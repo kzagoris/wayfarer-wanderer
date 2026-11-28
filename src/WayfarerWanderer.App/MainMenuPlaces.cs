@@ -112,6 +112,7 @@ public static class MainMenuPlaces
         [AppActions.AddToWatches] = [new("Run", 2, 2)],
         [EditorActions.ToggleBreakpoint] = [new("Run", 3, 0)],
         [EditorActions.ChooseRunJdk] = [new("Run", 4, 0)],
+        [EditorActions.EditVmOptions] = [new("Run", 4, 1)],
 
         [EditorActions.RunTests] = [new("Tests", 0, 0)],
 

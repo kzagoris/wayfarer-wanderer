@@ -231,6 +231,32 @@ public class WelcomeTests
         }
     }
 
+    [AvaloniaFact]
+    public async Task ToolbarHasProjectStructureBesideSettingsOnceAProjectIsOpen()
+    {
+        string folder = Directory.CreateTempSubdirectory("wayfarer-structure-").FullName;
+        var window = EditorApplication.CreateWindow(null);
+        window.Show();
+        try
+        {
+            List<Button> bound = [.. Avalonia.LogicalTree.LogicalExtensions.GetLogicalDescendants(window).OfType<Button>().Where(b => ActionButtons.GetAction(b) is not null)];
+            Button structure = bound.Single(b => ActionButtons.GetAction(b) == EditorActions.ProjectStructure);
+            Assert.Equal(AppActions.ShowSettings, ActionButtons.GetAction(bound[bound.IndexOf(structure) + 1]));
+            Assert.StartsWith("Project Structure", ToolTip.GetTip(structure) as string);
+            window.UpdateToolbar();
+            Assert.False(structure.IsEnabled);
+
+            await window.OpenWorkspaceAsync(folder);
+            window.UpdateToolbar();
+            Assert.True(structure.IsEnabled);
+        }
+        finally
+        {
+            window.Close();
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
     [Fact]
     public void ProjectBadgeTakesTheFirstLettersOfItsWords() =>
         Assert.Equal(["WW", "TE", "A"], new[] { "wayfarer-wanderer", "test", "a" }.Select(EditorWindow.Badge));

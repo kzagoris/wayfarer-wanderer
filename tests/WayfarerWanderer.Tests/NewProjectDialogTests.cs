@@ -117,7 +117,10 @@ public sealed class NewProjectDialogTests : IDisposable
         ProjectGenerationResult made = Assert.IsType<ProjectGenerationResult>(dialog.Created);
         Assert.Equal(Path.Combine(folder, "Course"), made.Destination);
         Assert.Equal(Path.Combine(made.Destination, "course.iml"), Directory.GetFiles(made.Destination, "*.iml").SingleOrDefault());
-        Assert.True(File.Exists(Path.Combine(made.Destination, "src", "com", "example", "course", "App.java")));
+        // On JDK 25 or later the starter is a compact source file without a package (ProjectGenerator.InstanceMainJdk).
+        Assert.True(File.Exists(NewProjectTests.JdkMajor(jdk) >= ProjectGenerator.InstanceMainJdk
+            ? Path.Combine(made.Destination, "src", "App.java")
+            : Path.Combine(made.Destination, "src", "com", "example", "course", "App.java")));
         Assert.False(dialog.IsVisible);
     }
 

@@ -65,6 +65,69 @@ public sealed class LaunchJdkTests : IDisposable
         }
     }
 
+    [Fact]
+    public void VmOptionsGoToTheJvmAheadOfTheClasspathAndTheMainClass()
+    {
+        Assert.Equal(["--enable-native-access=ALL-UNNAMED", "-Dname=a b", "-Xmx512m"],
+            VmOptionsLine.Split("  --enable-native-access=ALL-UNNAMED \"-Dname=a b\"   -Xmx512m "));
+        Assert.Equal("--enable-native-access=ALL-UNNAMED \"-Dname=a b\"", VmOptionsLine.Join(["--enable-native-access=ALL-UNNAMED", "-Dname=a b"]));
+        Assert.Empty(VmOptionsLine.Split("   "));
+
+        string java = FakeJdk("vm", "21.0.5", "Eclipse Adoptium");
+        JvmToolchain toolchain = new(java, 21, null);
+        JvmModule module = new("app", "app", root, [], new JvmClasspath(["app.jar"], [], ["app.jar"]), toolchain, toolchain, toolchain, ["run"],
+            [new JvmMainClass("example.App", string.Empty)]);
+        WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Idea, ".idea", toolchain, [module]);
+        ProcessStartInfo start = new DirectJvmLaunchAdapter().Command(snapshot,
+            new JvmLaunchConfiguration { Name = "App", Module = "app", MainClass = "example.App", VmOptions = ["--enable-native-access=ALL-UNNAMED"], Arguments = ["x"] });
+        Assert.Equal(["--enable-native-access=ALL-UNNAMED", "-cp", "app.jar", "example.App", "x"], start.ArgumentList);
+    }
+
+    [AvaloniaFact]
+    public async Task EditVmOptionsSavesThemInTheMainClasssRunConfiguration()
+    {
+        string project = WorkspaceImportTests.Copy("idea/course");
+        Jdk? own = JdkRegistry.Current.All().FirstOrDefault(jdk => jdk.Feature >= 8);
+        Assert.SkipWhen(own is null, "No JDK here for the project itself.");
+        string misc = Path.Combine(project, ".idea", "misc.xml");
+        File.WriteAllText(misc, File.ReadAllText(misc).Replace("project-jdk-name=\"openjdk-25\"", $"project-jdk-name=\"{own!.Name}\"", StringComparison.Ordinal)
+            .Replace("languageLevel=\"JDK_25\"", own.Feature <= 8 ? "languageLevel=\"JDK_1_8\"" : $"languageLevel=\"JDK_{own.Feature}\"", StringComparison.Ordinal));
+        WorkspaceTrust.Trust(project);
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.Show();
+        try
+        {
+            await window.OpenWorkspaceAsync(project, TestContext.Current.CancellationToken);
+            Assert.NotNull(window.Actions.Registry[EditorActions.EditVmOptions]);
+            string? shown = null;
+            window.AskVmOptions = configuration =>
+            {
+                shown = VmOptionsLine.Join(configuration.VmOptions);
+                return Task.FromResult<string?>("--enable-native-access=ALL-UNNAMED -Xmx256m");
+            };
+            await window.EditVmOptionsAsync();
+            Assert.Equal(string.Empty, shown);
+            JvmLaunchConfiguration saved = Assert.Single(await window.Session!.Launches.ListAsync(TestContext.Current.CancellationToken));
+            Assert.Equal(["--enable-native-access=ALL-UNNAMED", "-Xmx256m"], saved.VmOptions);
+
+            // Asked again, the field holds what was saved; Cancel leaves it.
+            window.AskVmOptions = configuration =>
+            {
+                shown = VmOptionsLine.Join(configuration.VmOptions);
+                return Task.FromResult<string?>(null);
+            };
+            await window.EditVmOptionsAsync();
+            Assert.Equal("--enable-native-access=ALL-UNNAMED -Xmx256m", shown);
+            Assert.Equal(["--enable-native-access=ALL-UNNAMED", "-Xmx256m"], Assert.Single(await window.Session!.Launches.ListAsync(TestContext.Current.CancellationToken)).VmOptions);
+        }
+        finally
+        {
+            window.Close();
+            await ProjectHosts.ReleaseAsync(project);
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(project) ?? project);
+        }
+    }
+
     [AvaloniaFact]
     public async Task ARunConfigurationsMissingJdkShowsTheBannerAndChoosingOneKeepsItUnderThatName()
     {

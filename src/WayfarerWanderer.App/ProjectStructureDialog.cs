@@ -78,6 +78,10 @@ public sealed partial class ProjectStructureDialog : IdeWindow
     /// <summary>Asks the person to agree before a removal; a test sets another.</summary>
     public Func<string, string, Control?, Task<bool>> Confirm { get; set; } = null!;
 
+    /// <summary>Asks the person to tick some of a list (the modules a new library goes to, the libraries a module takes),
+    /// all ticked at first or none; null on Cancel. A test sets another.</summary>
+    public Func<string, string, IReadOnlyList<string>, bool, Task<IReadOnlyList<string>?>> Choose { get; set; } = null!;
+
     /// <summary>Opens a file in the window (a build file); none when the dialog stands alone.</summary>
     public Action<string>? OpenFile { get; set; }
 
@@ -99,6 +103,7 @@ public sealed partial class ProjectStructureDialog : IdeWindow
         base.OnOpened(e);
         Ask ??= (title, label, value) => new AskDialog(title, label, value).ShowDialog<string?>(this);
         Confirm ??= (title, text, detail) => new ConfirmDialog(title, text, "Remove", detail: detail).ShowDialog<bool>(this);
+        Choose ??= (title, text, items, ticked) => new ChooseDialog(title, text, items, ticked).ShowDialog<IReadOnlyList<string>?>(this);
     }
 
     private void ShowPage()
@@ -305,6 +310,8 @@ public sealed partial class ProjectStructureDialog : IdeWindow
         ListBox list = new() { ItemsSource = entries.Select(e => $"{e.Name}    {e.Type}    {e.Scope}").ToList(), MaxHeight = 200, [Avalonia.Automation.AutomationProperties.NameProperty] = "Dependencies" };
         body.Children.Add(list);
         ComboBox scope = new() { ItemsSource = IdeaProjectWriter.Scopes, SelectedItem = "COMPILE", MinWidth = 120, [Avalonia.Automation.AutomationProperties.NameProperty] = "Scope" };
+        Button library = new() { Content = "Add Library…" };
+        library.Click += (_, _) => UnawaitedWork.Observe(AddProjectLibrariesAsync(iml, scope.SelectedItem as string ?? "COMPILE"));
         Button maven = new() { Content = "Add from Maven…" };
         maven.Click += (_, _) => UnawaitedWork.Observe(AddMavenAsync(iml, scope.SelectedItem as string ?? "COMPILE"));
         Button jars = new() { Content = "Add Jars or Folder…" };
@@ -322,7 +329,72 @@ public sealed partial class ProjectStructureDialog : IdeWindow
                 });
             }
         };
-        body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new TextBlock { Text = "Scope:", VerticalAlignment = VerticalAlignment.Center }, scope, maven, jars, remove } });
+        body.Children.Add(new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 8, LineSpacing = 8, Children = { new TextBlock { Text = "Scope:", VerticalAlignment = VerticalAlignment.Center }, scope, library, maven, jars, remove } });
+    }
+
+    /// <summary>The project's libraries a module has no entry for yet, which Add Library… offers it.</summary>
+    public IReadOnlyList<string> LibrariesNotIn(string iml)
+    {
+        HashSet<string> used = [.. OrderEntries(iml).Where(e => e.Type == "library").Select(e => e.Name)];
+        return [.. IdeaProjectWriter.Libraries(root).Select(l => l.Name).Distinct().Where(name => !used.Contains(name))];
+    }
+
+    /// <summary>The module files of the project's modules, which a new project library can be added to.</summary>
+    public IReadOnlyList<string> ModuleFiles() => [.. (snapshot?.Modules ?? []).Select(ImlOf).Where(File.Exists).Distinct()];
+
+    /// <summary>Adds a project library to each of <paramref name="imls"/> with a scope.</summary>
+    public void AddLibraryToModules(string library, IEnumerable<string> imls, string scope = "COMPILE")
+    {
+        foreach (string iml in imls)
+        {
+            IdeaProjectWriter.AddDependency(iml, library, scope);
+        }
+        Changed = true;
+    }
+
+    /// <summary>Add Library… on the Modules page: the person ticks project libraries the module doesn't use yet.</summary>
+    public async Task AddProjectLibrariesAsync(string iml, string scope)
+    {
+        IReadOnlyList<string> offered = LibrariesNotIn(iml);
+        if (offered.Count == 0)
+        {
+            problem.Text = "Every project library is in this module already. Add one with Add from Maven… or Add Jars or Folder….";
+            problem.IsVisible = true;
+            return;
+        }
+        if (await Choose("Choose Libraries", $"Libraries to add to {Path.GetFileNameWithoutExtension(iml)}:", offered, false) is not { Count: > 0 } chosen)
+        {
+            return;
+        }
+        Try(() =>
+        {
+            foreach (string name in chosen)
+            {
+                IdeaProjectWriter.AddDependency(iml, name, scope);
+            }
+            Changed = true;
+            ShowPage();
+        });
+    }
+
+    /// <summary>As IntelliJ asks after a library is added on the Libraries page: the modules it goes to, all ticked.
+    /// A project of one module still asks, so the person sees where the library went.</summary>
+    public async Task OfferToModulesAsync(string library)
+    {
+        Dictionary<string, string> modules = ModuleFiles().ToDictionary(iml => Path.GetFileNameWithoutExtension(iml), iml => iml);
+        if (modules.Count == 0)
+        {
+            return;
+        }
+        if (await Choose("Choose Modules", $"Library '{library}' will be added to the selected modules.", [.. modules.Keys], true) is not { Count: > 0 } chosen)
+        {
+            return;
+        }
+        Try(() =>
+        {
+            AddLibraryToModules(library, chosen.Select(name => modules[name]));
+            ShowPage();
+        });
     }
 
     /// <summary>A module's order entries as its .iml lists them: library and module entries with their scopes.</summary>
@@ -382,11 +454,12 @@ public sealed partial class ProjectStructureDialog : IdeWindow
         {
             return;
         }
+        string? added = null;
         Try(() =>
         {
             if (iml is null)
             {
-                IdeaProjectWriter.AddMavenLibrary(root, coordinates, transitive: true);
+                added = IdeaProjectWriter.AddMavenLibrary(root, coordinates, transitive: true).Name;
                 Changed = true;
             }
             else
@@ -395,6 +468,10 @@ public sealed partial class ProjectStructureDialog : IdeWindow
             }
             ShowPage();
         });
+        if (added is not null)
+        {
+            await OfferToModulesAsync(added);
+        }
     }
 
     private async Task AddJarsAsync(string? iml, string scope)
@@ -415,11 +492,12 @@ public sealed partial class ProjectStructureDialog : IdeWindow
         {
             return;
         }
+        string? added = null;
         Try(() =>
         {
             if (iml is null)
             {
-                IdeaProjectWriter.AddJarsLibrary(root, name, paths);
+                added = IdeaProjectWriter.AddJarsLibrary(root, name, paths).Name;
                 Changed = true;
             }
             else
@@ -428,6 +506,10 @@ public sealed partial class ProjectStructureDialog : IdeWindow
             }
             ShowPage();
         });
+        if (added is not null)
+        {
+            await OfferToModulesAsync(added);
+        }
     }
 
     // ---- Libraries ----
@@ -435,7 +517,7 @@ public sealed partial class ProjectStructureDialog : IdeWindow
     private void ShowLibraries()
     {
         IReadOnlyList<IdeaProjectLibrary> libraries = IdeaProjectWriter.Libraries(root);
-        ListBox list = new() { ItemsSource = libraries.Select(l => l.MavenId is { } id ? $"{l.Name}    (Maven: {id})" : $"{l.Name}    {string.Join(", ", l.Classes)}").ToList(), MaxHeight = 300, [Avalonia.Automation.AutomationProperties.NameProperty] = "Libraries" };
+        ListBox list = new() { ItemsSource = libraries.Select(l => l.MavenId is { } id ? $"{l.Name}    (Maven: {id})" : $"{l.Name}    {string.Join(", ", l.Classes.Select(RootName))}").ToList(), MaxHeight = 300, [Avalonia.Automation.AutomationProperties.NameProperty] = "Libraries" };
         body.Children.Add(list);
         Button maven = new() { Content = "Add from Maven…" };
         maven.Click += (_, _) => UnawaitedWork.Observe(AddMavenAsync(null, "COMPILE"));
@@ -450,7 +532,15 @@ public sealed partial class ProjectStructureDialog : IdeWindow
             }
         };
         body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { maven, jars, remove } });
-        body.Children.Add(DialogFooter.Paragraph("A library added here is the project's; add it to a module on the Modules page. A Maven library's jars are downloaded into the local repository when the project is imported."));
+        body.Children.Add(DialogFooter.Paragraph("A library added here is the project's, and goes to the modules you choose next. Add it to another module later with Add Library… on the Modules page. A Maven library's jars are downloaded into the local repository when the project is imported."));
+    }
+
+    /// <summary>A library root as the Libraries page names it: the jar's or folder's own name, as IntelliJ lists them,
+    /// not its whole URL (<c>jar://$PROJECT_DIR$/lib/sqlite-jdbc.jar!/</c> is <c>sqlite-jdbc.jar</c>).</summary>
+    public static string RootName(string url)
+    {
+        string path = url.EndsWith("!/", StringComparison.Ordinal) ? url[..^2] : url;
+        return Path.GetFileName(path.TrimEnd('/')) is { Length: > 0 } name ? name : url;
     }
 
     private async Task RemoveLibraryAsync(string name)
@@ -725,6 +815,25 @@ public sealed partial class ProjectStructureDialog : IdeWindow
         Decorator { Child: { } child } => Texts(child),
         _ => [],
     };
+}
+
+/// <summary>Asks the person to tick items of a list (IntelliJ's Choose Modules and Choose Libraries), closing with those
+/// ticked in the list's order, or null on Cancel.</summary>
+public sealed class ChooseDialog : IdeWindow
+{
+    public ChooseDialog(string title, string text, IReadOnlyList<string> items, bool ticked)
+    {
+        Title = title;
+        Width = 480;
+        List<CheckBox> boxes = [.. items.Select(item => new CheckBox { Content = item, IsChecked = ticked })];
+        StackPanel rows = new() { Spacing = 4 };
+        rows.Children.AddRange(boxes);
+        ScrollViewer list = new() { MaxHeight = 280, Content = rows };
+        Button ok = DialogFooter.Default();
+        ok.Click += (_, _) => Close((IReadOnlyList<string>)[.. boxes.Where(b => b.IsChecked == true).Select(b => (string)b.Content!)]);
+        DialogFooter.Question(this, title, [DialogFooter.Paragraph(text), list], DialogFooter.Of(ok, DialogFooter.Cancel(() => Close(null))));
+        Opened += (_, _) => boxes.FirstOrDefault()?.Focus();
+    }
 }
 
 /// <summary>Asks for one line of text, closing with it, or null.</summary>

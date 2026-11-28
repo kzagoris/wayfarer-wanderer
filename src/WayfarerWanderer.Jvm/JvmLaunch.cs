@@ -26,6 +26,11 @@ public sealed record JvmLaunchConfiguration
 
     public string Profile { get; init; } = string.Empty;
 
+    /// <summary>Options for the JVM itself, ahead of the main class (IntelliJ's VM options:
+    /// <c>--enable-native-access=ALL-UNNAMED</c>, <c>-Xmx512m</c>, <c>-Dkey=value</c>). A configuration with any is launched
+    /// directly, as one naming a <see cref="Jdk"/> is, so a build tool's run task never drops them.</summary>
+    public IReadOnlyList<string> VmOptions { get; init; } = [];
+
     public IReadOnlyList<string> Arguments { get; init; } = [];
 
     public IReadOnlyDictionary<string, string> Environment { get; init; } =
@@ -66,7 +71,7 @@ public sealed class DirectJvmLaunchAdapter : IJvmLaunchAdapter
         {
             throw new InvalidDataException($"Module '{module.Name}' has no resolved runtime or compile classpath.");
         }
-        List<string> arguments = [];
+        List<string> arguments = [.. configuration.VmOptions];
         if (configuration.Profile.Length > 0)
         {
             arguments.Add("-Dspring.profiles.active=" + configuration.Profile);
@@ -253,16 +258,59 @@ public sealed class JvmLaunch
             return new JvmPreparedLaunch(new DirectJvmLaunchAdapter().Command(snapshot, configuration), null);
         }
         // A configuration that names its JDK is launched directly on it once the build compiled it: a build tool's own
-        // run task would take the build's toolchain instead.
+        // run task would take the build's toolchain instead. One with VM options too, which the run task would drop.
         if (configuration.Jdk.Length > 0 && snapshot.Module(configuration.Module) is { } named)
         {
             LaunchJdks.Home(named, configuration, JdkRegistry.Current);
         }
-        ProcessStartInfo start = adapter is WrapperJvmLaunchAdapter && (configuration.Jdk.Length > 0 || WrapperJvmLaunchAdapter.LaunchesDirectly(snapshot, configuration))
+        ProcessStartInfo start = adapter is WrapperJvmLaunchAdapter && (configuration.Jdk.Length > 0 || configuration.VmOptions.Count > 0 || WrapperJvmLaunchAdapter.LaunchesDirectly(snapshot, configuration))
             ? await DirectJvmLaunchAdapter.ResolvedCommandAsync(snapshot, configuration, cancellationToken, output: output).ConfigureAwait(false)
             : adapter.Command(snapshot, configuration);
         return new JvmPreparedLaunch(start, null);
     }
+}
+
+/// <summary>VM options as one line, IntelliJ's field: split on spaces outside double quotes, the quotes dropped, and
+/// written back the same way.</summary>
+public static class VmOptionsLine
+{
+    public static IReadOnlyList<string> Split(string? line)
+    {
+        List<string> options = [];
+        System.Text.StringBuilder current = new();
+        bool quoted = false;
+        bool any = false;
+        foreach (char c in line ?? string.Empty)
+        {
+            if (c == '"')
+            {
+                quoted = !quoted;
+                any = true;
+            }
+            else if (char.IsWhiteSpace(c) && !quoted)
+            {
+                if (any)
+                {
+                    options.Add(current.ToString());
+                    current.Clear();
+                    any = false;
+                }
+            }
+            else
+            {
+                current.Append(c);
+                any = true;
+            }
+        }
+        if (any)
+        {
+            options.Add(current.ToString());
+        }
+        return options;
+    }
+
+    public static string Join(IEnumerable<string> options) =>
+        string.Join(" ", options.Select(option => option.Length == 0 || option.Any(char.IsWhiteSpace) ? $"\"{option}\"" : option));
 }
 
 /// <summary>A program ready to start (<see cref="Start"/>), or the build that failed before it (<see cref="Failed"/>).</summary>

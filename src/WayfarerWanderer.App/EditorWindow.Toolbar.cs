@@ -17,7 +17,7 @@ namespace WayfarerWanderer.App;
 /// <summary>The toolbar, which is the window's title bar too, as Passenger's and IntelliJ IDEA's new UI have it: at its
 /// left the main menu (<see cref="MainMenuPlace"/>), the project's widget (its recent projects, New, Open, Clone and
 /// Close Project) and Git's (the branch, and what Git does next); at its right the run configuration's widget, Build,
-/// Run, Debug and Stop, Find Action and Settings, then the window's own buttons. On Windows and macOS the window extends
+/// Run, Debug and Stop, Find Action, Project Structure and Settings, then the window's own buttons. On Windows and macOS the window extends
 /// into its frame and the bar's empty space moves it (Windows told which part is which by roles, so its snap, double
 /// click and window menu work on it); on Linux the system's title bar stays above it. The bar's names and buttons follow
 /// what the window can do as IDEA's toolbars do, looked at again a few times a second.</summary>
@@ -82,7 +82,7 @@ public sealed partial class EditorWindow
         RunConfigWidget.Content = new DockPanel { Children = { Docked(Chevron(), Dock.Right), runConfigName } };
         ToolTip.SetTip(RunConfigWidget, "Run configuration");
         ShrinkingRow.SetGoesWhole(RunConfigWidget, true);
-        RunConfigWidget.Click += (_, _) => ShowWidgetMenu(RunConfigWidget, [EditorActions.Run, EditorActions.Debug, null, EditorActions.ChooseRunJdk]);
+        RunConfigWidget.Click += (_, _) => ShowWidgetMenu(RunConfigWidget, [EditorActions.Run, EditorActions.Debug, null, EditorActions.ChooseRunJdk, EditorActions.EditVmOptions]);
 
         ShrinkingRow start = new() { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Children = { menuPlace, ProjectWidget, VcsWidget } };
         ShrinkingRow end = new()
@@ -98,6 +98,9 @@ public sealed partial class EditorWindow
                 ActionButton(EditorActions.Stop, IconKeys.Stop, "Stop", StyleClasses.ToolbarStop),
                 new Border { Classes = { StyleClasses.ToolbarRule } },
                 ActionButton(AppActions.FindAction, IconKeys.Search, "Find action"),
+                // IntelliJ's toolbar icon for Project Structure, beside Settings as IntelliJ has it: the JDK, the
+                // libraries (a JDBC driver's jars) and the modules, one click from the window.
+                ActionButton(EditorActions.ProjectStructure, IconKeys.PropertiesFolder, "Project Structure"),
                 ActionButton(AppActions.ShowSettings, IconKeys.Settings, "Settings"),
             },
         };

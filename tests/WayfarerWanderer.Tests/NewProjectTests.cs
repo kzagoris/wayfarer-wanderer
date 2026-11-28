@@ -135,8 +135,11 @@ public sealed class NewProjectTests
             if (build == NewProjectBuild.IntelliJ)
             {
                 Assert.Equal(JvmBuildSystem.Idea, snapshot.BuildSystem);
-                Assert.True(File.Exists(Path.Combine(generated.Destination, "out", "production", "wanderer-starter",
-                    "com", "example", "wanderer", "App.class")));
+                // On JDK 25 or later the starter is a compact source file without a package (ProjectGenerator.InstanceMainJdk).
+                string output = Path.Combine(generated.Destination, "out", "production", "wanderer-starter");
+                Assert.True(File.Exists(JdkMajor(JdkHome(language)) >= ProjectGenerator.InstanceMainJdk
+                    ? Path.Combine(output, "App.class")
+                    : Path.Combine(output, "com", "example", "wanderer", "App.class")));
                 return;
             }
             Assert.Contains(result.Output, line => line.Line.Contains("BUILD SUCCESS", StringComparison.OrdinalIgnoreCase) ||
@@ -710,7 +713,7 @@ public sealed class NewProjectTests
         }
     }
 
-    private static int? JdkMajor(string home)
+    internal static int? JdkMajor(string home)
     {
         string release = Path.Combine(home, "release");
         if (!File.Exists(release) ||

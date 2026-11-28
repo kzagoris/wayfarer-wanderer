@@ -52,7 +52,38 @@ public class ProjectStructureDialogTests
             File.WriteAllText(tools, string.Empty);
             dialog.AddJarsLibrary(ProjectStructureDialog.ImlOf(app), "tools", [tools], "TEST");
             Assert.Contains(ProjectStructureDialog.OrderEntries(ProjectStructureDialog.ImlOf(app)), entry => entry == ("library", "tools", "TEST"));
+            // Libraries › + › Java, as lecture slides tell students: the jars become a project library, then Choose
+            // Modules (all ticked) puts it on the chosen modules' classpath, as IntelliJ does.
+            string driver = Path.Combine(root, "sqlite-jdbc.jar");
+            File.WriteAllText(driver, string.Empty);
+            IdeaProjectWriter.AddJarsLibrary(root, "sqlite-jdbc", [driver]);
+            dialog.Choose = (title, _, items, ticked) =>
+            {
+                Assert.Equal(("Choose Modules", true), (title, ticked));
+                Assert.Equal(["app", "core"], items.Order(StringComparer.Ordinal));
+                return Task.FromResult<IReadOnlyList<string>?>(["app"]);
+            };
+            await dialog.OfferToModulesAsync("sqlite-jdbc");
+            Assert.Contains(ProjectStructureDialog.OrderEntries(ProjectStructureDialog.ImlOf(app)), entry => entry == ("library", "sqlite-jdbc", "COMPILE"));
+            string coreIml = ProjectStructureDialog.ImlOf(before.Module("core")!);
+            Assert.DoesNotContain(ProjectStructureDialog.OrderEntries(coreIml), entry => entry.Name == "sqlite-jdbc");
+
+            // Modules › Add Library… offers the project's libraries the module lacks, none ticked.
+            Assert.Equal(["sqlite-jdbc", "tools"], dialog.LibrariesNotIn(coreIml).Order(StringComparer.Ordinal));
+            dialog.Choose = (title, _, items, ticked) =>
+            {
+                Assert.Equal(("Choose Libraries", false), (title, ticked));
+                return Task.FromResult<IReadOnlyList<string>?>(["sqlite-jdbc"]);
+            };
+            await dialog.AddProjectLibrariesAsync(coreIml, "RUNTIME");
+            Assert.Contains(ProjectStructureDialog.OrderEntries(coreIml), entry => entry == ("library", "sqlite-jdbc", "RUNTIME"));
+
+            dialog.Page = ProjectStructureDialog.LibrariesPage;
+            Assert.Contains("sqlite-jdbc    sqlite-jdbc.jar", dialog.Shown);
+            Assert.Equal("lib", ProjectStructureDialog.RootName("file://$PROJECT_DIR$/lib"));
+
             dialog.Page = ProjectStructureDialog.ModulesPage;
+            Assert.Contains("Add Library…", dialog.Shown);
             Assert.Contains("Add from Maven…", dialog.Shown);
             Assert.DoesNotContain("Open Build File", dialog.Shown);
 
@@ -75,6 +106,9 @@ public class ProjectStructureDialogTests
             Assert.True(after.Module("core")!.Classpath.Compile.Any(path => PathNames.Same(path, Path.Combine(libs, "shared.jar"))),
                 $"{after.Module("core")!.Problem} | {string.Join(",", after.Module("core")!.Classpath.Compile)} | {string.Join(",", after.Module("core")!.AbsentLibraries)}");
             Assert.Null(after.Module("core")!.Problem);
+            // The library chosen for app is on its classpath, so DriverManager finds the driver when it runs.
+            Assert.Contains(after.Module("app")!.Classpath.Compile, path => PathNames.Same(path, driver));
+            Assert.Contains(after.Module("app")!.Classpath.Runtime, path => PathNames.Same(path, driver));
             // A test library: on no main classpath (app has no test folder, so no test classpath either).
             Assert.DoesNotContain(after.Module("app")!.Classpath.Compile, path => PathNames.Same(path, tools));
             Assert.DoesNotContain(after.Module("app")!.Classpath.Runtime, path => PathNames.Same(path, tools));

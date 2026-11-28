@@ -93,7 +93,7 @@ from `gradle-daemon-jvm.properties`. Maven picks toolchains from `~/.m2/toolchai
 | JDKs for language servers | `java.configuration.runtimes` lists module homes, plus the table's JDK for a feature a module asks for. `java.import.gradle.arguments` carries the same installation paths. | m2e in JDT LS reads no toolchains file (§3.3). |
 | Download | Step 4: `JdkCatalogue` (foojay) and `JdkDownloader` in `JdkDownloads.cs`, the Download JDK dialog, tooling-JVM recovery. The fixtures still turn Gradle's own foojay download off. | No vendor signature checks yet; no proxy or catalogue setting in Settings (§3.4). |
 | IntelliJ modules | Step 5: `IdeaEvaluator` reads every module `.idea/modules.xml` lists (or the folder's one `.iml`): scopes, `module` dependencies with exports, project, global and module libraries, jar directories, macros and path variables, repository libraries (downloaded with Maven Resolver) and Kotlin's bundled runtime. IntelliJ modules compile in dependency order. Step 6: `IdeaProjectWriter` writes libraries, order entries and the project JDK. | No module or module-dependency editing yet (add a module, add a module dependency). |
-| UI | New Project registers the chosen JDK and writes schema 2. The IntelliJ template writes the registry name as `project-jdk-name`. Step 6: **Project Structure** (File menu, Ctrl+Alt+Shift+S, ⌘; on macOS, and the missing-JDK banner) with Project, Modules, Libraries, JDKs and Problems pages. | Settings has no JDK page; the JDK list lives in Project Structure, as IntelliJ's SDKs page does. |
+| UI | New Project registers the chosen JDK and writes schema 2. The IntelliJ template writes the registry name as `project-jdk-name`. Step 6: **Project Structure** (File menu, the toolbar's icon beside Settings, Ctrl+Alt+Shift+S, ⌘; on macOS, and the missing-JDK banner) with Project, Modules, Libraries, JDKs and Problems pages. | Settings has no JDK page; the JDK list lives in Project Structure, as IntelliJ's SDKs page does. |
 
 ## 3. Proposed design
 
@@ -326,7 +326,9 @@ One dialog, opened from File › Project Structure… and the missing-JDK banner
   level, output folder (IntelliJ projects only).
 - **Modules:** sources, paths and dependencies tabs. They can be edited for IntelliJ projects. For Maven or Gradle they
   are read-only and show where each value came from.
-- **Libraries:** IntelliJ projects only.
+- **Libraries:** IntelliJ projects only. A library added here is followed by **Choose Modules** (every module ticked),
+  as in IntelliJ, so jars added the way a course's slides say (Libraries › + › Java) reach the module's classpath. The
+  Modules page's **Add Library…** adds an existing project library to one module.
 - **JDKs** (platform): the registry. Add, remove, rename, download, and see which projects use each.
 - **Problems:** missing JDKs, missing libraries and module `Problem`s, each with its fix.
 
@@ -337,6 +339,11 @@ current main class's configuration under `.wayfarer/launches`. A configuration t
 on it once the build compiled the module, for Gradle and Maven too: the build tool's own `run` task would take the
 build's toolchain instead. An older configuration's `javaHome` path is still read, for that configuration only. The
 starter template no longer writes one.
+
+Run › Edit VM Options… saves IntelliJ's VM options (`vmOptions`, such as `--enable-native-access=ALL-UNNAMED`) in the
+same configuration, one line split on spaces outside double quotes. They go to `java` ahead of the classpath, for Run
+and Debug. A configuration with VM options is also launched directly, because a build tool's `run` task would drop
+them.
 
 The initial spec asks each launch configuration to keep its own project JDK. Today `JvmLaunch` and `JvmBuild` take
 the module's runtime toolchain from the snapshot. Rules:

@@ -42,6 +42,7 @@ public sealed class EditorActions
     public const string NewProject = AppActions.NewProject;
     public const string ProjectStructure = AppActions.ProjectStructure;
     public const string ChooseRunJdk = "wayfarer.chooseRunJdk";
+    public const string EditVmOptions = "wayfarer.editVmOptions";
 
     /// <summary>The group Find Action lists Wayfarer's own actions under.</summary>
     private const string Group = "Wayfarer";

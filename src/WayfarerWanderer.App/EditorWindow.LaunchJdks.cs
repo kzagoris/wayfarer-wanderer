@@ -17,9 +17,18 @@ public sealed partial class EditorWindow
     /// dialog unless a test sets another.</summary>
     public Func<JvmLaunchConfiguration, Task<string?>> PickRunJdk { get; set; } = null!;
 
+    /// <summary>Asks for a run configuration's VM options as one line, null to leave them; the dialog unless a test sets
+    /// another.</summary>
+    public Func<JvmLaunchConfiguration, Task<string?>> AskVmOptions { get; set; } = null!;
+
     private void AddLaunchJdkActions()
     {
         PickRunJdk = configuration => new RunJdkDialog(configuration).ShowDialog<string?>(this);
+        AskVmOptions = configuration => new AskDialog("Edit VM Options",
+            $"VM options for {configuration.MainClass[(configuration.MainClass.LastIndexOf('.') + 1)..]} (as --enable-native-access=ALL-UNNAMED -Xmx512m):",
+            VmOptionsLine.Join(configuration.VmOptions)).ShowDialog<string?>(this);
+        Actions.Add(new EditorAction(EditorActions.EditVmOptions, "Edit VM Options…", () => Session is { IsTrusted: true } && CurrentLaunch() is not null,
+            () => UnawaitedWork.Observe(EditVmOptionsAsync())));
         Actions.Add(new EditorAction(EditorActions.ChooseRunJdk, "Choose JDK for Run…", () => Session is { IsTrusted: true } && CurrentLaunch() is not null,
             () => UnawaitedWork.Observe(ChooseRunJdkAsync())));
     }
@@ -104,6 +113,25 @@ public sealed partial class EditorWindow
         });
         launchMissing = null;
         ShowMissingJdks();
+    }
+}
+
+/// <summary>Edit VM Options…: the options the JVM starts with, saved in the current main class's configuration, as
+/// IntelliJ's run configuration keeps them.</summary>
+public sealed partial class EditorWindow
+{
+    public async Task EditVmOptionsAsync()
+    {
+        if (Session is not { } session || await CurrentLaunchAsync() is not { } configuration || await AskVmOptions(configuration) is not { } line)
+        {
+            return;
+        }
+        string main = configuration.MainClass[(configuration.MainClass.LastIndexOf('.') + 1)..];
+        await session.Launches.SaveAsync(configuration with
+        {
+            Name = configuration.Name is "Current" or "" ? main : configuration.Name,
+            VmOptions = VmOptionsLine.Split(line),
+        });
     }
 }
 
