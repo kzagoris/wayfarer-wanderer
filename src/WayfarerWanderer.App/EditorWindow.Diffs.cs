@@ -1,20 +1,26 @@
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
 using Passenger.Core;
 using Passenger.Editor;
 using Passenger.Text;
 using Passenger.Vcs;
 using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.App.Shell.Settings;
 using WayfarerWanderer.App.Shell.Vcs;
 using WayfarerWanderer.App.Shell.Workspace;
 
 namespace WayfarerWanderer.App;
 
-/// <summary>The window's diffs, change bars, blame and merges, as Passenger's MainWindow.Vcs, .History and .Conflicts have
-/// them: a diff in a window of its own (Wayfarer's editor has no tabs to put one in), the change bars and blame in the
-/// editor's gutter, and the Conflicts dialog with its merge window.</summary>
+/// <summary>The window's diffs, change bars, blame and merges: a diff opens inline in the editor pane or in a window of
+/// its own according to Settings' <see cref="AppSettings.OpenDiffsIn"/>, alongside change bars and blame in the gutter and
+/// the Conflicts dialog.</summary>
 public sealed partial class EditorWindow
 {
     private ConflictsDialog? conflictsDialog;
+    private readonly DockPanel inlineDiffHost = new() { IsVisible = false };
+    private DiffView? inlineDiffView;
 
     /// <summary>The editor's Git blame column, left of the breakpoints.</summary>
     private BlameColumn Blame { get; } = new();
@@ -27,6 +33,23 @@ public sealed partial class EditorWindow
 
     /// <summary>The diff windows open over this one.</summary>
     public IEnumerable<DiffWindow> DiffWindows => OwnedWindows.OfType<DiffWindow>();
+
+    /// <summary>The inline diff view currently shown in the editor pane when <see cref="AppSettings.OpenDiffsIn"/> is
+    /// <see cref="DiffPlace.Tab"/>, or null.</summary>
+    public DiffView? InlineDiffView => inlineDiffView;
+
+    /// <summary>Closes any inline diff shown in the editor area and restores the editor view.</summary>
+    public void CloseInlineDiff()
+    {
+        if (inlineDiffView is null)
+        {
+            return;
+        }
+        inlineDiffView = null;
+        inlineDiffHost.Children.Clear();
+        inlineDiffHost.IsVisible = false;
+        Editor.IsVisible = SourcePath is not null || Editor.Document.Snapshot.Length > 0;
+    }
 
     /// <summary>The gutter's columns: Git blame and the breakpoints at its left, the change bars at its right; a click on a
     /// change bar shows what the lines were, and one on a blamed line its commit.</summary>
@@ -145,7 +168,7 @@ public sealed partial class EditorWindow
     /// <summary>A version's text beside the file's, the right side the open file's own text when it is still open,
     /// <paramref name="note"/> said after the differences, <paramref name="noFile"/> the side whose version has no such
     /// file; the Commit window's boxes beside each change of HEAD's diff.</summary>
-    private DiffWindow ShowLocalDiff(string path, OpenDocument? open, TextDocument mine, FileDiff diff, string version, string? note = null,
+    private DiffWindow? ShowLocalDiff(string path, OpenDocument? open, TextDocument mine, FileDiff diff, string version, string? note = null,
         MergeSide? noFile = null)
     {
         // Closed while the differences were read, the file's text is one nothing would save: it is shown, not edited.
@@ -177,12 +200,16 @@ public sealed partial class EditorWindow
         }));
     }
 
-    /// <summary>Shows a diff in a window of its own over this one, closed once its file closes; Jump to Source shows the file.
-    /// The keys of a diff's own actions (Stage, Unstage, Rollback Lines, Diff Settings, Jump to Source, Go to Declaration)
-    /// run them in the diff.</summary>
-    private DiffWindow ShowDiff(DiffContent shown)
+    /// <summary>Shows a diff either inline in the editor area (<see cref="DiffPlace.Tab"/>) or in a window of its own
+    /// (<see cref="DiffPlace.Window"/>) per Settings' <see cref="AppSettings.OpenDiffsIn"/>.</summary>
+    private DiffWindow? ShowDiff(DiffContent shown)
     {
         DiffView view = shown.Make();
+        if (SettingsKept.Value.OpenDiffsIn == DiffPlace.Tab)
+        {
+            ShowDiffInline(shown, view);
+            return null;
+        }
         DiffWindow window = new(shown, view);
         view.SourceRequested += (_, _) =>
         {
@@ -198,11 +225,64 @@ public sealed partial class EditorWindow
             if (keys.ActionFor(new Shortcut(Keystroke.From(e))) is { } pressed && DiffActions.Contains(pressed))
             {
                 ActionContext context = new(Editor, window.FocusManager?.GetFocusedElement());
-                e.Handled = pressed == AppActions.GoToDeclaration ? GoToDeclarationFromDiff(view, window) : Actions.Registry.Run(pressed, context) is null;
+                e.Handled = pressed == AppActions.GoToDeclaration ? GoToDeclarationFromDiff(view, window.Close) : Actions.Registry.Run(pressed, context) is null;
             }
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         window.Show(this);
         return window;
+    }
+
+    private void ShowDiffInline(DiffContent shown, DiffView view)
+    {
+        CloseInlineDiff();
+        inlineDiffView = view;
+        view.SourceRequested += (_, _) =>
+        {
+            if (view.Source is { } file && File.Exists(file))
+            {
+                int line = view.Right.CaretPosition.Line;
+                CloseInlineDiff();
+                OpenFromExplorer(file);
+                Editor.GoTo(new TextPosition(Math.Min(line, Editor.Document.Snapshot.LineCount - 1), 0));
+            }
+        };
+        Button close = ToolButtons.Of(IconKeys.Close, "Close diff", CloseInlineDiff);
+        DockPanel.SetDock(close, Dock.Right);
+        TextBlock heading = new()
+        {
+            Text = shown.Title,
+            Classes = { StyleClasses.PaneTitle },
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis,
+        };
+        Border bar = new()
+        {
+            Padding = new Thickness(Gaps.Normal, Gaps.Tight),
+            BorderThickness = Hairlines.Below,
+            Child = new DockPanel { Children = { close, heading } },
+        };
+        bar.Bind(Border.BorderBrushProperty, bar.GetResourceObservable(TokenKeys.Divider));
+        DockPanel.SetDock(bar, Dock.Top);
+        inlineDiffHost.Children.Add(bar);
+        inlineDiffHost.Children.Add(view);
+        view.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None)
+            {
+                CloseInlineDiff();
+                Editor.Focus();
+                e.Handled = true;
+                return;
+            }
+            if (keys.ActionFor(new Shortcut(Keystroke.From(e))) is { } pressed && DiffActions.Contains(pressed))
+            {
+                ActionContext context = new(Editor, FocusManager?.GetFocusedElement());
+                e.Handled = pressed == AppActions.GoToDeclaration ? GoToDeclarationFromDiff(view, CloseInlineDiff) : Actions.Registry.Run(pressed, context) is null;
+            }
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        Editor.IsVisible = false;
+        inlineDiffHost.IsVisible = true;
+        view.Keyed.Focus();
     }
 
     /// <summary>The actions whose keys a diff's window takes for its diff.</summary>
@@ -211,14 +291,14 @@ public sealed partial class EditorWindow
 
     /// <summary>Go to Declaration asked on a diff's side that is the open file's own text: the file is shown at the diff's
     /// caret, where Go to Declaration goes from, as from the file's editor. False where no such side has the keys.</summary>
-    private bool GoToDeclarationFromDiff(DiffView view, DiffWindow window)
+    private bool GoToDeclarationFromDiff(DiffView view, Action close)
     {
         if (!view.IsEditable || !view.Right.IsKeyboardFocusWithin || view.Source is not { } file || !File.Exists(file))
         {
             return false;
         }
         TextPosition caret = view.Right.CaretPosition;
-        window.Close();
+        close();
         OpenFromExplorer(file);
         int line = Math.Min(caret.Line, Editor.Document.Snapshot.LineCount - 1);
         Editor.GoTo(new TextPosition(line, Math.Min(caret.Column, Editor.Document.Snapshot.GetLineText(line).Length)));

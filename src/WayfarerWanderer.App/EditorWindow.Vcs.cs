@@ -75,7 +75,7 @@ public sealed partial class EditorWindow
         treeQuiet = new Timer(_ => UiThread.Post(() => IdeErrors.Observe(Vcs.FolderChangedAsync(gitMoved: false))));
         Vcs.SaveFirst = SaveAllFirstAsync;
         Vcs.MoveToTrash = TrashForGitAsync;
-        Vcs.ChooseRemote = (_, remotes) => Task.FromResult<string?>(remotes.Contains("origin") ? "origin" : remotes[0]);
+        Vcs.ChooseRemote = ChooseRemoteAsync;
         Vcs.AskGit = AskGitAsync;
         Vcs.Work = Actions.Registry.Work;
         Vcs.Message += (_, message) => StatusText = message;
@@ -287,10 +287,30 @@ public sealed partial class EditorWindow
         ForgetFileMarks(document);
     }
 
+    private async Task<string?> ChooseRemoteAsync(string title, IReadOnlyList<string> remotes)
+    {
+        if (remotes.Count == 0)
+        {
+            return null;
+        }
+        if (remotes.Count == 1)
+        {
+            return remotes[0];
+        }
+        ListBox picker = new()
+        {
+            ItemsSource = remotes,
+            SelectedItem = remotes.Contains("origin", StringComparer.Ordinal) ? "origin" : remotes[0],
+        };
+        Window dialog = ChoiceDialog(title, picker, "OK", out _);
+        return await dialog.ShowDialog<bool>(this) ? picker.SelectedItem as string : null;
+    }
+
     /// <summary>Every open file with changes written before Git acts on the disk (a commit, a stash): the reason it could not
     /// be, else null.</summary>
     private Task<string?> SaveAllFirstAsync(Working? work, CancellationToken cancel)
     {
+        bool savedKotlin = false;
         foreach ((string path, OpenDocument open) in documents.Where(d => d.Value.IsModified).ToList())
         {
             try
@@ -298,11 +318,19 @@ public sealed partial class EditorWindow
                 var saved = FileText.SaveOver(path, open.File, open.Text.Snapshot.ToString());
                 open.Text.MarkSaved();
                 open.OnSaved(saved.Written);
+                if (Language(path) == "kotlin")
+                {
+                    savedKotlin = true;
+                }
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
                 return Task.FromResult<string?>($"{Path.GetFileName(path)} could not be saved: {error.Message}");
             }
+        }
+        if (savedKotlin)
+        {
+            RefreshKotlinClasses();
         }
         return Task.FromResult<string?>(null);
     }

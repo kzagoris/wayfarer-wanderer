@@ -27,11 +27,13 @@ public sealed partial class EditorWindow
     };
     private readonly Panel breadcrumbHost = new() { VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true };
     private readonly Button updateButton = StatusWidget();
+    private readonly Button problemsButton = StatusWidget();
     private readonly Button caretButton = StatusWidget();
     private readonly Button lineSeparatorButton = StatusWidget();
     private readonly Button encodingButton = StatusWidget();
     private readonly Button indentButton = StatusWidget();
 
+    private TextBlock problemsText => (TextBlock)problemsButton.Content!;
     private TextBlock caretText => (TextBlock)caretButton.Content!;
     private TextBlock lineEndingText => (TextBlock)lineSeparatorButton.Content!;
     private TextBlock encodingText => (TextBlock)encodingButton.Content!;
@@ -60,6 +62,9 @@ public sealed partial class EditorWindow
 
     /// <summary>The language as the status bar shows it, with its server's state ("Java · Importing…").</summary>
     public string LanguageShown => languageText.Text ?? string.Empty;
+
+    /// <summary>The shown file's problems summary in the status bar ("✓", "2E  1W"); empty for non-JVM files.</summary>
+    public string ProblemsShown => problemsText.Text ?? string.Empty;
 
     /// <summary>Whether the status bar shows the read-only lock.</summary>
     public bool ReadOnlyShown => readOnlyButton.IsVisible;
@@ -98,7 +103,7 @@ public sealed partial class EditorWindow
             Orientation = Orientation.Horizontal,
             Spacing = 18,
             VerticalAlignment = VerticalAlignment.Center,
-            Children = { updateButton, branchButton, caretButton, lineSeparatorButton, encodingButton, indentButton, languageText, readOnlyButton },
+            Children = { updateButton, problemsButton, branchButton, caretButton, lineSeparatorButton, encodingButton, indentButton, languageText, readOnlyButton },
         };
         DockPanel.SetDock(widgets, Dock.Right);
         // A gap before the widgets, as between them, so neither a deep path nor what the bar says runs on against them.
@@ -118,6 +123,7 @@ public sealed partial class EditorWindow
     {
         Opened += (_, _) => RefreshUpdateButton();
         updateButton.Click += (_, _) => IdeErrors.Observe(OpenUpdateNoticeAsync());
+        problemsButton.Click += (_, _) => ToolDock.Activate(ToolWindowIds.Problems);
         caretButton.Click += (_, _) => Actions.TryExecute(A.GoToLine);
         lineSeparatorButton.Click += (_, _) => ShowLineSeparatorMenu();
         encodingButton.Click += (_, _) => Actions.TryExecute(A.FileEncoding);
@@ -126,6 +132,7 @@ public sealed partial class EditorWindow
         Editor.SelectionChanged += (_, _) =>
         {
             ShowCaret();
+        ShowProblemsWidget();
             ShowBreadcrumbs();
         };
         Editor.AddHandler(CodeEditor.TypingRefusedEvent, (_, _) => StatusText = Editor.ReadOnlyWhy);
@@ -198,6 +205,7 @@ public sealed partial class EditorWindow
         shownCaret = default;
         caretText.Text = string.Empty;
         ShowCaret();
+        ShowProblemsWidget();
         ShowLanguage();
         BreadcrumbsFollowFile();
         HintsFollowFile();

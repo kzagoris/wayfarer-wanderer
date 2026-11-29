@@ -12,12 +12,35 @@ public sealed class FileIndex
     /// <summary>The most files read, so a folder that is really a disk does not hold the popup up.</summary>
     private const int Limit = 200_000;
 
-    /// <summary>Folders no one goes to a file in: version control, the IDE's and the build tools' own, build output and
-    /// dependencies.</summary>
-    private static readonly HashSet<string> Skipped = new(StringComparer.OrdinalIgnoreCase)
+    /// <summary>Folders no one goes to a file in: version control, the IDE's and the build tools' own, and dependencies.</summary>
+    private static readonly HashSet<string> AlwaysSkipped = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".git", ".hg", ".svn", ".idea", ".gradle", ".kotlin", ".vscode", "node_modules", "build", "target", "out", "bin",
+        ".git", ".hg", ".svn", ".idea", ".gradle", ".kotlin", ".vscode", "node_modules",
     };
+
+    /// <summary>Build output folder names skipped at the project or module level, but kept inside source trees (so Java or
+    /// Kotlin packages such as <c>com.example.target</c> or <c>com.example.build</c> stay searchable).</summary>
+    private static readonly HashSet<string> BuildOutputs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "build", "target", "out", "bin",
+    };
+
+    private static bool IsUnderSourceTree(string root, string folder)
+    {
+        string relative = Path.GetRelativePath(root, folder);
+        if (relative == ".")
+        {
+            return false;
+        }
+        foreach (string part in relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (part.Equals("src", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 
     private readonly string[] files;
     private readonly PathLetters[] letters;
@@ -62,7 +85,8 @@ public sealed class FileIndex
                 }
                 if (entry is DirectoryInfo)
                 {
-                    if (!Skipped.Contains(entry.Name))
+                    if (!AlwaysSkipped.Contains(entry.Name)
+                        && (!BuildOutputs.Contains(entry.Name) || IsUnderSourceTree(root, folder)))
                     {
                         under.Add(entry.FullName);
                     }

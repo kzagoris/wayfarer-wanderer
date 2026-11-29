@@ -84,18 +84,28 @@ public sealed partial class EditorWindow
         ShowSearch(popup, popup, match =>
         {
             KeepFindScope(popup.Scope, closing: true);
+            if (SettingsKept.Value.FindResultsIn() == Shell.FindResults.FindWindow && popup.Found.Matches.Count > 0)
+            {
+                FindTool.Show(popup.Query.Text, popup.Found, Session?.Root);
+                ToolDock.ShowBehind(ToolWindowIds.Find);
+            }
             if (match is null)
             {
                 return;
             }
-            NavigateTo(match.Path, new TextPosition(match.Line, match.Column));
-            if (SourcePath is { } shown && PathNames.Same(shown, match.Path) && match.Line < Editor.Document.Snapshot.LineCount)
-            {
-                int at = Editor.Document.Snapshot.GetOffset(new TextPosition(match.Line, match.Column));
-                Editor.Select(new TextRange(at, Math.Min(match.Length, Editor.Document.Snapshot.Length - at)));
-            }
+            OpenSearchMatch(match);
         });
         return popup;
+    }
+
+    private void OpenSearchMatch(SearchMatch match)
+    {
+        NavigateTo(match.Path, new TextPosition(match.Line, match.Column));
+        if (SourcePath is { } shown && PathNames.Same(shown, match.Path) && match.Line < Editor.Document.Snapshot.LineCount)
+        {
+            int at = Editor.Document.Snapshot.GetOffset(new TextPosition(match.Line, match.Column));
+            Editor.Select(new TextRange(at, Math.Min(match.Length, Editor.Document.Snapshot.Length - at)));
+        }
     }
 
     /// <summary>A file's text as the editor has it, else as the disk does; null for one that cannot be read as text.</summary>

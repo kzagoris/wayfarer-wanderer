@@ -17,6 +17,7 @@ public sealed class JvmLanguageClient : IAsyncDisposable
     private readonly object[] folders;
     private readonly SemaphoreSlim writes = new(1);
     private readonly ConcurrentDictionary<int, TaskCompletionSource<JsonElement>> pending = new();
+    private readonly ConcurrentDictionary<string, IReadOnlyList<JvmDiagnostic>> diagnostics = new(PathNames.Comparer);
     private readonly Task reader;
     private readonly Task errors;
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -74,7 +75,8 @@ public sealed class JvmLanguageClient : IAsyncDisposable
                 initializationOptions,
                 capabilities = new { workspace = new { configuration = true, workspaceFolders = true, workspaceEdit = new { documentChanges = true },
                         inlayHint = new { refreshSupport = true } },
-                    textDocument = new { completion = new { completionItem = new { snippetSupport = false } },
+                    textDocument = new { completion = new { completionItem = new { snippetSupport = true } },
+                        publishDiagnostics = new { relatedInformation = true },
                         hover = new { dynamicRegistration = false, contentFormat = new[] { "markdown", "plaintext" } },
                         documentSymbol = new { hierarchicalDocumentSymbolSupport = true },
                         inlayHint = new { dynamicRegistration = false, resolveSupport = new { properties = new[] { "tooltip", "label.tooltip", "label.location" } } } } }
@@ -252,14 +254,26 @@ public sealed class JvmLanguageClient : IAsyncDisposable
                 {
                     if (ImportEnded(message))
                         HintsChanged?.Invoke();
-                    if (message.TryGetProperty("method", out var notice) && notice.GetString() == "language/status" &&
-                        message.TryGetProperty("params", out var said))
+                    if (message.TryGetProperty("method", out var notice))
                     {
-                        if (said.TryGetProperty("type", out var status) && status.GetString() is "ServiceReady" or "Started")
-                            ready.TrySetResult();
-                        if (said.TryGetProperty("message", out var words) && words.GetString() is { Length: > 0 } text)
-                            Status = text;
-                        StatusChanged?.Invoke();
+                        string? name = notice.GetString();
+                        if (name == "language/status" && message.TryGetProperty("params", out var said))
+                        {
+                            if (said.TryGetProperty("type", out var status) && status.GetString() is "ServiceReady" or "Started")
+                                ready.TrySetResult();
+                            if (said.TryGetProperty("message", out var words) && words.GetString() is { Length: > 0 } text)
+                                Status = text;
+                            StatusChanged?.Invoke();
+                        }
+                        else if (name == "textDocument/publishDiagnostics" && message.TryGetProperty("params", out var diagParams)
+                            && JvmDiagnostic.ParseNotification(diagParams) is { } published)
+                        {
+                            if (published.Diagnostics.Count == 0)
+                                diagnostics.TryRemove(published.Path, out _);
+                            else
+                                diagnostics[published.Path] = published.Diagnostics;
+                            DiagnosticsChanged?.Invoke(published.Path, published.Diagnostics);
+                        }
                     }
                     continue;
                 }
@@ -310,8 +324,26 @@ public sealed class JvmLanguageClient : IAsyncDisposable
         return SendAsync(new { jsonrpc = "2.0", id, result }, default);
     }
 
+    public IReadOnlyDictionary<string, IReadOnlyList<JvmDiagnostic>> Diagnostics => diagnostics;
+
+    public event Action<string, IReadOnlyList<JvmDiagnostic>>? DiagnosticsChanged;
+
     public async ValueTask DisposeAsync()
     {
+        if (!process.HasExited)
+        {
+            try
+            {
+                using CancellationTokenSource stop = new(TimeSpan.FromSeconds(1));
+                await RequestAsync("shutdown", new { }, stop.Token).ConfigureAwait(false);
+                await NotifyAsync("exit", new { }, stop.Token).ConfigureAwait(false);
+                await process.WaitForExitAsync(stop.Token).ConfigureAwait(false);
+            }
+            catch
+            {
+                // Fall back to hard termination when the server does not stop promptly.
+            }
+        }
         ChildProcesses.Kill(process);
         await process.WaitForExitAsync().ConfigureAwait(false);
         await Task.WhenAll(errors, reader).ConfigureAwait(false);

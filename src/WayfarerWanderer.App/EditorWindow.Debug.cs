@@ -31,6 +31,7 @@ public sealed partial class EditorWindow
 
     public void OpenSource(string path)
     {
+        CloseInlineDiff();
         path = Path.GetFullPath(path);
         EditorTabs.Keep(Editor);
         bool opened = !documents.TryGetValue(path, out var source);
@@ -42,6 +43,7 @@ public sealed partial class EditorWindow
             FileOpened(source);
             ShowDocument(path, source.Document);
             source.Decorations = Decorated(source.Document);
+            ApplyKnownDiagnostics(source);
             DocumentOpened(source);
         }
         else
@@ -82,6 +84,7 @@ public sealed partial class EditorWindow
         }
         document.MarkSaved();
         source.OnSaved(saved.Written);
+        NotifyDocumentSaved(source.Path, document.Snapshot.ToString());
         if (Language(source.Path) == "kotlin") RefreshKotlinClasses();
     }
 
@@ -133,6 +136,19 @@ public sealed partial class EditorWindow
         Actions.Add(new EditorAction(EditorActions.OpenSource, "Open File…", () => true,
             () => UnawaitedWork.Observe(PickSourceAsync())) { KeepsMenuOrder = true });
         Actions.Add(new EditorAction(EditorActions.SaveSource, "Save Source", () => SourcePath != null, SaveSource));
+        Actions.Registry.Add(new Shell.IdeAction(Shell.AppActions.SaveAll, "Save All", "File", _ =>
+            UnawaitedWork.Observe(SaveAllAsync()))
+        {
+            WhyNot = _ => documents.Values.Any(d => d.IsModified) ? null : "No modified files to save",
+        });
+    }
+
+    private async Task SaveAllAsync()
+    {
+        if (await SaveAllFirstAsync(null, CancellationToken.None) is { } refused)
+        {
+            StatusText = refused;
+        }
     }
 
     private void ToggleCurrentBreakpoint()

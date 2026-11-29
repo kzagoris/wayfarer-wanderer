@@ -71,12 +71,34 @@ public sealed class GitUiTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task DiffHonorsOpenDiffsInSettingForInlineTabAndSeparateWindow()
+    {
+        Write("Main.java", Lines("a", "B", "c", "d", "e", "f", "g", "h", "I", "j"));
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            await Until(() => window.Vcs.Changes.Count == 1);
+            window.SettingsKept.Update(s => s with { OpenDiffsIn = App.Shell.Settings.DiffPlace.Tab });
+            Assert.Null(await window.ShowDiffAsync(Path.Combine(root, "Main.java")));
+            Assert.NotNull(window.InlineDiffView);
+            window.CloseInlineDiff();
+            Assert.Null(window.InlineDiffView);
+        }
+        finally
+        {
+            window.SettingsKept.Update(s => new App.Shell.Settings.AppSettings());
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
     public async Task StageInADiffTakesOnlyTheChangeAtTheCaretIntoTheIndex()
     {
         Write("Main.java", Lines("a", "B", "c", "d", "e", "f", "g", "h", "I", "j"));
         EditorWindow window = await OpenAsync();
         try
         {
+            window.SettingsKept.Update(s => s with { OpenDiffsIn = App.Shell.Settings.DiffPlace.Window });
             await Until(() => window.Vcs.Changes.Count == 1);
             DiffWindow diffs = (await window.ShowDiffAsync(Path.Combine(root, "Main.java")))!;
             DiffView view = diffs.View;
@@ -104,6 +126,7 @@ public sealed class GitUiTests : IDisposable
         EditorWindow window = await OpenAsync();
         try
         {
+            window.SettingsKept.Update(s => s with { OpenDiffsIn = App.Shell.Settings.DiffPlace.Window });
             await Until(() => window.Vcs.Changes.Count == 1);
             DiffWindow diffs = (await window.ShowDiffAsync(Path.Combine(root, "Main.java")))!;
             DiffView view = diffs.View;
@@ -131,6 +154,7 @@ public sealed class GitUiTests : IDisposable
         EditorWindow window = await OpenAsync();
         try
         {
+            window.SettingsKept.Update(s => s with { OpenDiffsIn = App.Shell.Settings.DiffPlace.Window });
             await Until(() => window.Vcs.Changes.Count == 1);
             DiffWindow diffs = (await window.ShowDiffAsync(main))!;
             DiffView view = diffs.View;
@@ -172,6 +196,7 @@ public sealed class GitUiTests : IDisposable
         EditorWindow window = await OpenAsync();
         try
         {
+            window.SettingsKept.Update(s => s with { OpenDiffsIn = App.Shell.Settings.DiffPlace.Window });
             await Until(() => window.Vcs.Repository is not null);
             Assert.Null(await window.CompareWithAsync(added, "refs/heads/main", "main", added));
             DiffWindow? shown = await window.CompareWithAsync(added, "refs/heads/main", "main", added, added: true);

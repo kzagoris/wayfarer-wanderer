@@ -2852,11 +2852,14 @@ class WayfarerDebugAdapter {
             }
             int begin = i;
             while (i < s.length() && ",]} \t\r\n".indexOf(s.charAt(i)) < 0) i++;
-            return switch (s.substring(begin, i)) {
+            String raw = s.substring(begin, i);
+            return switch (raw) {
                 case "true" -> true;
                 case "false" -> false;
                 case "null" -> null;
-                default -> Long.parseLong(s.substring(begin, i));
+                default -> raw.indexOf('.') >= 0 || raw.indexOf('e') >= 0 || raw.indexOf('E') >= 0
+                    ? (Object) Double.valueOf(raw)
+                    : Long.valueOf(raw);
             };
         }
 

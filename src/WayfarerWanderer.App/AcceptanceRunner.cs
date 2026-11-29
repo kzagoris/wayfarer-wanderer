@@ -18,6 +18,9 @@ public static class AcceptanceRunner
             string name = source.RootElement.TryGetProperty("name", out JsonElement named)
                 ? named.GetString() ?? "unnamed"
                 : "unnamed";
+            string[] selectors = source.RootElement.TryGetProperty("selectors", out JsonElement sel) && sel.ValueKind == JsonValueKind.Array
+                ? [.. sel.EnumerateArray().Select(e => e.GetString()).Where(s => !string.IsNullOrEmpty(s)).Cast<string>()]
+                : [];
 
             Program.BuildAvaloniaApp()
                 .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
@@ -28,6 +31,16 @@ public static class AcceptanceRunner
             window.Show();
             AvaloniaHeadlessPlatform.ForceRenderTimerTick(1);
             bool actionRan = window.Actions.TryExecute(EditorActions.ToggleBreakpoint);
+            bool trustGated = true;
+            if (selectors.Length == 0 || selectors.Contains("import") || selectors.Contains("recovery"))
+            {
+                string sample = Path.Combine(options.Results, "smoke-workspace");
+                Directory.CreateDirectory(sample);
+                File.WriteAllText(Path.Combine(sample, "pom.xml"), "<project />\n");
+                window.OpenWorkspaceAsync(sample).GetAwaiter().GetResult();
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick(1);
+                trustGated = window.TrustBanner.IsVisible && window.Session?.IsTrusted == false;
+            }
             Avalonia.Media.Imaging.WriteableBitmap? frame = window.CaptureRenderedFrame();
             if (frame is null)
             {
@@ -43,8 +56,10 @@ public static class AcceptanceRunner
             string json = JsonSerializer.Serialize(new
             {
                 name,
+                selectors,
                 exited = 0,
                 actionRan,
+                trustGated,
                 breakpoint = window.Breakpoints.IsMarked(0),
                 image,
                 elapsedMilliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds,
@@ -53,7 +68,7 @@ public static class AcceptanceRunner
                 peakWorkingSet = Process.GetCurrentProcess().PeakWorkingSet64
             }, new JsonSerializerOptions { WriteIndented = true }) + "\n";
             File.WriteAllText(Path.Combine(options.Results, "observations.json"), json);
-            return actionRan ? 0 : 1;
+            return actionRan && trustGated ? 0 : 1;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or FormatException)
         {

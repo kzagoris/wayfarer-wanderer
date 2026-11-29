@@ -35,7 +35,8 @@ public sealed partial class EditorWindow
             Words = ["Breadcrumbs", "Navigation Bar", "Focus Breadcrumbs"],
         });
         DockPanel.SetDock(NavigationBar.Bar, Dock.Top);
-        return new EditorDock(EditorTabs) { Children = { EditorTabs.TabStrip, NavigationBar.Bar, Editor } };
+        Grid center = new() { Children = { Editor, inlineDiffHost } };
+        return new EditorDock(EditorTabs) { Children = { EditorTabs.TabStrip, NavigationBar.Bar, center } };
     }
 
     /// <summary>The bar shown or hidden as Settings now says, the status bar's path naming the outline where it no longer does.</summary>

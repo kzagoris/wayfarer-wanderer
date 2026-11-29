@@ -70,7 +70,7 @@ public static class BuildLanguageSettings
         }
         return [.. homes.Select(pair => new
         {
-            name = "JavaSE-" + pair.Key.ToString(CultureInfo.InvariantCulture),
+            name = IdeaLanguageSettings.ExecutionEnvironment(pair.Key),
             path = pair.Value,
             @default = import.LanguageVersion == pair.Key,
         })];

@@ -17,7 +17,11 @@ public sealed record TestSelector(
         ? ClassName.Length == 0 ? TestSelectorScope.Module : TestSelectorScope.Class
         : TestSelectorScope.Method;
 
-    public string BuildArgument => MethodName is null ? ClassName : $"{ClassName}.{MethodName}";
+    public string BuildArgument => MethodName is null
+        ? ClassName
+        : BuildSystem == JvmBuildSystem.Maven
+            ? $"{ClassName}#{MethodName}"
+            : $"{ClassName}.{MethodName}";
 
     public IReadOnlyList<string> Arguments() => Scope == TestSelectorScope.Module
         ? []

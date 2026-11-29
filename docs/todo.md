@@ -25,15 +25,12 @@ To make it fail loudly instead of crashing, report to Avalonia that shaping with
 `ObjectDisposedException`, and that the teardown should run the queue before it disposes the font manager. The test
 attribute stays either way: a test's windows should end with it.
 
-## New Project: Spring Boot is unsupported
+## New Project: Spring Boot generator wizard
 
-**Status:** not offered in the New Project dialog (since 2026-11-21).
+**Status:** bundled Spring Boot starter is offered in New Project (`StarterFamily.All`, Java or Kotlin, Gradle or Maven).
 
-The dialog lists Java and Kotlin only. `ProjectGenerator` still has the Spring Boot starter (`NewProjectKind.SpringBoot`,
-Maven or Gradle, Java or Kotlin) and its tests, but nothing in the UI reaches it.
-
-To bring it back as IntelliJ's Spring Boot generator does (screenshot reference: IntelliJ › New Project › Generators ›
-Spring Boot):
+To upgrade it from the bundled starter to IntelliJ's multi-step `start.spring.io` generator (screenshot reference:
+IntelliJ › New Project › Generators › Spring Boot):
 
 - Its own page in the dialog under a **Generators** heading, apart from the plain **New Project** families.
 - Fields: Server URL (start.spring.io), Name, Location, Language (Java / Kotlin / Groovy), Type (Gradle - Groovy,
@@ -42,7 +39,6 @@ Spring Boot):
 - A **Next** step for choosing the Spring Boot version and dependencies, instead of Create on the first page.
 - Decide whether the starter comes from start.spring.io (network, the person's choice of dependencies) or stays the
   bundled template (offline, fixed dependencies).
-- Re-add the family in `StarterFamily.All` (`src/WayfarerWanderer.App/NewProjectDialog.cs`) and the dialog tests.
 
 ## New Project: closer to IntelliJ
 
@@ -55,27 +51,18 @@ Spring Boot):
 
 ## Status bar: the inspection widget
 
-**Status:** missing (since 2026-11-22). The status bar has the path, the caret, the line separator, the encoding, the
-indentation, the language with its server's state and the read-only lock (`EditorWindow.StatusBar.cs`), but not
-Passenger's ✓ / IntelliJ's error and warning counts.
+**Status:** wired (2026-11-29). `JvmLanguageClient` now parses `textDocument/publishDiagnostics`, `EditorWindow.Diagnostics.cs`
+draws squiggles/error stripe markers on open files, `ProblemsToolWindow` (`ToolWindowIds.Problems`) lists workspace
+diagnostics with click/Enter navigation, and the status bar inspection widget displays `✓` or error/warning counts and
+opens Problems on click.
 
-It needs the language servers' diagnostics first:
+## Maven library sources in Wayfarer's editor
 
-- `JvmLanguageClient` ignores `textDocument/publishDiagnostics`; keep each file's latest list and raise a change.
-- Draw them in the editor (squiggles, the error stripe) as Passenger's `CodeEditor` already can.
-- A Problems tool window (`ToolWindowIds.Problems` is reserved) listing them per file.
-- Then the widget: the shown file's errors and warnings, a click opening Problems, as Passenger's `AnalysisButton`.
+**Status:** wired for local `-sources.jar` and `jdt://` declarations (2026-11-29). `IdeaPlatform.ReadLibraries` reads
+`SOURCES` and `JAVADOC` roots, `IdeaLanguageSettings.ReferencedLibraries` attaches sibling `-sources.jar` files to JDT LS,
+and Go to Declaration resolves `jdt://` URIs via `java/classFileContents`.
 
-## Maven library sources reach IntelliJ, not Wayfarer's editor
+Remaining nice-to-have:
 
-**Status:** partial (since 2026-11-29). Add from Maven… fetches a library's `-sources` and `-javadoc` jars into the
-local repository and lists them in `.idea/libraries/*.xml` as IntelliJ does (`MavenCentral.cs`, `IdeaProjectWriter`),
-so IntelliJ shows them. Wayfarer's own Go to Declaration into such a library still finds no source.
-
-It needs:
-
-- `IdeaPlatform.ReadLibraries` and `HostLibrary` to carry a library's `SOURCES` roots, and the host to resolve them as it
-  resolves `CLASSES` (`RepositoryLibraries.java`, the `sources` classifier).
-- The classpath sent to JDT LS to attach them (a source attachment per jar).
-- The import to fetch a listed sources jar that is missing, as it fetches the classes, so a project opened on another
-  machine has them too.
+- Have the JVM host automatically fetch a listed `-sources.jar` on another machine when missing from `~/.m2/repository`,
+  as it already fetches missing `CLASSES` jars.

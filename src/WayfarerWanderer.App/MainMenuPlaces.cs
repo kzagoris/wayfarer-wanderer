@@ -18,9 +18,10 @@ public static class MainMenuPlaces
         [AppActions.CloneRepository] = [new("File", 0, 3), new("Git", 3, 2)],
         [AppActions.CloseSolution] = [new("File", 0, 5)],
         [EditorActions.SaveSource] = [new("File", 1, 0)],
-        // The file's properties, as the status bar's widgets: File Encoding, Line Separators (1, 2) and File Indentation.
-        [AppActions.FileEncoding] = [new("File", 1, 1)],
-        [AppActions.FileIndentation] = [new("File", 1, 3)],
+        [AppActions.SaveAll] = [new("File", 1, 1)],
+        // The file's properties, as the status bar's widgets: File Encoding, Line Separators (1, 3) and File Indentation.
+        [AppActions.FileEncoding] = [new("File", 1, 2)],
+        [AppActions.FileIndentation] = [new("File", 1, 4)],
         [AppActions.LineSeparatorsCrlf] = [new("File/Line Separators", 0, 0)],
         [AppActions.LineSeparatorsLf] = [new("File/Line Separators", 0, 1)],
         [AppActions.LineSeparatorsCr] = [new("File/Line Separators", 0, 2)],
@@ -49,8 +50,11 @@ public static class MainMenuPlaces
         [AppActions.ResetFontSize] = [new("View/Active Editor", 1, 2)],
         // View's tool windows (3) and Appearance (4, 0): the whole window's scale, Full Screen.
         [AppActions.HideSideWindows] = [new("View", 3, 0)],
-        [AppActions.LastToolWindow] = [new("View", 3, 1)],
-        [AppActions.CloseToolTab] = [new("View", 3, 2)],
+        [AppActions.HideAllToolWindows] = [new("View", 3, 1)],
+        [AppActions.MaximizeToolWindow] = [new("View", 3, 2)],
+        [AppActions.RestoreDefaultLayout] = [new("View", 3, 3)],
+        [AppActions.LastToolWindow] = [new("View", 3, 4)],
+        [AppActions.CloseToolTab] = [new("View", 3, 5)],
         [AppActions.FullScreen] = [new("View/Appearance", 0, 0)],
         [AppActions.ZoomIn] = [new("View/Appearance", 1, 0)],
         [AppActions.ZoomOut] = [new("View/Appearance", 1, 1)],

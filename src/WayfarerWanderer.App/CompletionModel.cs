@@ -73,9 +73,8 @@ public static class CompletionModel
         return start;
     }
 
-    /// <summary>The items of a <c>textDocument/completion</c> answer (a list or a <c>CompletionList</c>), snippets left
-    /// out since they are inserted as plain text; <paramref name="incomplete"/> says the server wants asking again as
-    /// the word grows.</summary>
+    /// <summary>The items of a <c>textDocument/completion</c> answer (a list or a <c>CompletionList</c>);
+    /// <paramref name="incomplete"/> says the server wants asking again as the word grows.</summary>
     public static IReadOnlyList<CompletionChoice> Parse(JsonElement result, out bool incomplete)
     {
         incomplete = false;
@@ -96,10 +95,6 @@ public static class CompletionModel
         int index = 0;
         foreach (JsonElement item in items.EnumerateArray())
         {
-            if (item.TryGetProperty("insertTextFormat", out JsonElement format) && format.ValueKind == JsonValueKind.Number && format.GetInt32() == 2)
-            {
-                continue;
-            }
             string label = Text(item, "label") ?? "";
             if (label.Length == 0)
             {
@@ -254,6 +249,25 @@ public static class CompletionModel
         }
         int after = main.Start + main.Text.Length + edits.Skip(1).Where(e => e.Start < main.Start).Sum(e => e.Text.Length - e.Length);
         return (edits, after);
+    }
+
+    /// <summary>Whether the server marked the item's inserted text as an LSP snippet (<c>insertTextFormat == 2</c>).</summary>
+    public static bool IsSnippet(JsonElement item) =>
+        item.ValueKind == JsonValueKind.Object &&
+        item.TryGetProperty("insertTextFormat", out JsonElement format) &&
+        format.ValueKind == JsonValueKind.Number &&
+        format.GetInt32() == 2;
+
+    /// <summary>For an LSP snippet item, returns any non-overlapping extra edits (such as imports), the range the snippet
+    /// replaces, and the parsed <see cref="Passenger.Editor.Snippet"/> ready for <see cref="Passenger.Editor.CodeEditor.InsertSnippet"/>.</summary>
+    public static (IReadOnlyList<TextEdit> ExtraEdits, TextRange Replace, Passenger.Editor.Snippet Snippet) SnippetEdits(
+        TextSnapshot text, JsonElement item, int wordStart, int caret)
+    {
+        (IReadOnlyList<TextEdit> edits, _) = Edits(text, item, wordStart, caret);
+        TextEdit main = edits[0];
+        List<TextEdit> extra = edits.Count > 1 ? [.. edits.Skip(1)] : [];
+        int shift = extra.Where(e => e.Start < main.Start).Sum(e => e.Text.Length - e.Length);
+        return (extra, new TextRange(main.Start + shift, main.Length), Passenger.Editor.Snippet.FromProtocol(main.Text));
     }
 
     /// <summary>A label without what JDT LS appends for the list: <c>System - java.lang</c>, <c>size() : int</c>.</summary>

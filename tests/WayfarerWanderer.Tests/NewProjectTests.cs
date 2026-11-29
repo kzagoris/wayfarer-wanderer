@@ -245,7 +245,7 @@ public sealed class NewProjectTests
     }
 
     [Theory]
-    [InlineData("GroupId", "Upper")]
+    [InlineData("GroupId", "123.bad")]
     [InlineData("GroupId", "bad..group")]
     [InlineData("ArtifactId", "-bad")]
     [InlineData("ArtifactId", "with space")]
@@ -266,7 +266,7 @@ public sealed class NewProjectTests
     }
 
     [Fact]
-    public void KotlinStarterRefusesJdkNewerThanKotlinTargets()
+    public async Task KotlinStarterAcceptsJdkNewerThanKotlinTargetsAndCapsJvmTarget()
     {
         using TestFolder folder = new();
         string jdk = Path.Combine(folder.Path, "newer-jdk");
@@ -278,10 +278,11 @@ public sealed class NewProjectTests
         ProjectGenerationOptions kotlin = Options(parent, language: NewProjectLanguage.Kotlin, jdk: jdk);
         ProjectGenerationOptions java = Options(parent, language: NewProjectLanguage.Java, jdk: jdk);
 
-        ProjectGenerationException refused = Assert.Throws<ProjectGenerationException>(() => ProjectGenerator.Validate(kotlin));
-        Assert.Contains($"Choose JDK {ProjectGenerator.KotlinHighestJdk} or older", refused.Message);
+        ProjectGenerator.Validate(kotlin);
         ProjectGenerator.Validate(java);
-        Assert.False(Directory.Exists(parent));
+        ProjectGenerationResult result = await ProjectGenerator.GenerateAsync(kotlin, TestContext.Current.CancellationToken);
+        string build = File.ReadAllText(Path.Combine(result.Destination, "build.gradle.kts"));
+        Assert.Contains($"jvmToolchain({ProjectGenerator.KotlinHighestJdk})", build, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -297,10 +298,10 @@ public sealed class NewProjectTests
         Directory.CreateDirectory(Path.Combine(jdk, "bin"));
         File.WriteAllText(Path.Combine(jdk, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java"), "");
         File.WriteAllText(Path.Combine(jdk, "bin", OperatingSystem.IsWindows() ? "javac.exe" : "javac"), "");
-        File.WriteAllText(Path.Combine(jdk, "release"), "JAVA_VERSION=\"17.0.10\"");
+        File.WriteAllText(Path.Combine(jdk, "release"), "JAVA_VERSION=\"11.0.22\"");
         ProjectGenerationException old = Assert.Throws<ProjectGenerationException>(
             () => ProjectGenerator.Validate(Options(folder.Path, jdk: jdk)));
-        Assert.Contains("21 or newer", old.Message);
+        Assert.Contains($"{ProjectGenerator.MinimumJdk} or newer", old.Message);
     }
 
     [Fact]

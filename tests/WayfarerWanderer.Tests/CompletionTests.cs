@@ -15,22 +15,26 @@ public sealed class CompletionTests
     private static JsonElement Json(string text) => JsonDocument.Parse(text).RootElement.Clone();
 
     [Fact]
-    public void ParsesAListLeavingOutSnippetsAndRepeatedDetail()
+    public void ParsesAListKeepingSnippetsAndLeavingOutRepeatedDetail()
     {
         var choices = CompletionModel.Parse(Json("""
             { "isIncomplete": true, "items": [
               { "label": "System - java.lang", "kind": 7, "detail": "java.lang.System", "sortText": "2", "filterText": "System" },
-              { "label": "sysout", "kind": 15, "insertTextFormat": 2, "insertText": "System.out.println(${0});" },
+              { "label": "sysout", "kind": 15, "insertTextFormat": 2, "insertText": "System.out.println(${1:value});$0" },
               { "label": "size", "kind": 2, "labelDetails": { "detail": "()", "description": "Int" }, "detail": "size" }
             ] }
             """), out bool incomplete);
 
         Assert.True(incomplete);
-        Assert.Equal(["System - java.lang", "size()"], choices.Select(c => c.Label));
-        Assert.Equal(["java.lang.System", "Int"], choices.Select(c => c.Detail));
-        Assert.Equal(["C", "m"], choices.Select(c => c.Badge));
+        Assert.Equal(["System - java.lang", "sysout", "size()"], choices.Select(c => c.Label));
+        Assert.Equal(["java.lang.System", "", "Int"], choices.Select(c => c.Detail));
+        Assert.True(CompletionModel.IsSnippet(choices[1].Item));
+        Assert.False(CompletionModel.IsSnippet(choices[0].Item));
+        var (_, replace, snippet) = CompletionModel.SnippetEdits(TextSnapshot.From("sys"), choices[1].Item, 0, 3);
+        Assert.Equal(new TextRange(0, 3), replace);
+        Assert.Equal("System.out.println(value);", snippet.Text);
         // Without a filter text the label's name narrows it, not what JDT LS appends.
-        Assert.Equal("size", choices[1].Filter);
+        Assert.Equal("size", choices[2].Filter);
     }
 
     [Fact]

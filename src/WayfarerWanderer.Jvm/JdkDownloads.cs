@@ -32,7 +32,7 @@ public sealed record JdkPlatform(string OperatingSystem, string Architecture, st
     }
 
     /// <summary>The archive types this platform unpacks, preferred first.</summary>
-    public IReadOnlyList<string> ArchiveTypes => OperatingSystem == "windows" ? ["zip"] : ["tar.gz", "zip"];
+    public IReadOnlyList<string> ArchiveTypes => OperatingSystem == "windows" ? ["zip", "tar.gz"] : ["tar.gz", "zip"];
 }
 
 /// <summary>A JDK vendor as the catalogue names it: its API name (<c>temurin</c>) and the name shown.</summary>
@@ -62,6 +62,9 @@ public sealed class JdkCatalogue(HttpClient http, Uri? baseUri = null)
 
     private readonly Uri root = AsFolder(baseUri ?? (Environment.GetEnvironmentVariable("WAYFARER_JDK_CATALOGUE") is { Length: > 0 } mirror ? new Uri(mirror) : DefaultUri));
 
+    /// <summary>The catalogue base URL (foojay by default, or <c>WAYFARER_JDK_CATALOGUE</c> for a company mirror).</summary>
+    public Uri Root => root;
+
     /// <summary>The vendors the catalogue lists, in its order.</summary>
     public async Task<IReadOnlyList<JdkDistribution>> DistributionsAsync(CancellationToken cancel = default)
     {
@@ -73,11 +76,10 @@ public sealed class JdkCatalogue(HttpClient http, Uri? baseUri = null)
             .Where(d => d.Id.Length > 0)];
     }
 
-    /// <summary>Whether Download JDK leaves a vendor out: GraalVM's builds (<c>graalvm</c>, <c>graalvm_community</c>,
-    /// <c>gluon_graalvm</c>, the old <c>graalvm_ce*</c>), Mandrel and Liberica Native make native images, and
-    /// JetBrains' is the runtime IDEs ship with, none of them a JDK to build and run a project on.</summary>
+    /// <summary>Whether Download JDK leaves a vendor out by default: native-image-only distributions (<c>mandrel</c>,
+    /// <c>liberica_native</c>). Full JDKs such as GraalVM and JetBrains Runtime remain offered.</summary>
     public static bool IsSpecialised(string id) =>
-        id.Contains("graalvm", StringComparison.OrdinalIgnoreCase) || id is "mandrel" or "liberica_native" or "jetbrains";
+        id is "mandrel" or "liberica_native";
 
     /// <summary>The vendors Download JDK offers: <paramref name="all"/> without the <see cref="IsSpecialised"/> ones,
     /// except <paramref name="wanted"/>, a catalogue id, when a project asks for it.</summary>
@@ -204,6 +206,33 @@ public sealed class JdkDownloader
     /// <summary><c>~/.jdks</c>, where IntelliJ puts the JDKs it downloads, which the scanner already looks in.</summary>
     public static string DefaultFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".jdks");
 
+    public static bool IsAllowedLink(Uri link, Uri catalogueRoot)
+    {
+        bool customMirror = !string.Equals(catalogueRoot.Host, JdkCatalogue.DefaultUri.Host, StringComparison.OrdinalIgnoreCase);
+        bool matchesMirror = customMirror && string.Equals(link.Host, catalogueRoot.Host, StringComparison.OrdinalIgnoreCase);
+        bool schemeOk = link.Scheme == Uri.UriSchemeHttps
+            || (matchesMirror && string.Equals(link.Scheme, catalogueRoot.Scheme, StringComparison.OrdinalIgnoreCase));
+        if (!schemeOk)
+        {
+            return false;
+        }
+        if (Hosts.Contains(link.Host) || matchesMirror)
+        {
+            return true;
+        }
+        if (Environment.GetEnvironmentVariable("WAYFARER_JDK_HOSTS") is { Length: > 0 } extra)
+        {
+            foreach (string host in extra.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (string.Equals(link.Host, host, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     public string Folder { get; }
 
     /// <summary>The folder a package's JDK goes in: <c>&lt;distribution&gt;-&lt;version&gt;</c>, the version without
@@ -244,7 +273,7 @@ public sealed class JdkDownloader
         }
         CheckSpace(package.Size);
         JdkPackageLink link = await catalogue.LinkAsync(package.Id, cancel).ConfigureAwait(false);
-        if (link.Uri.Scheme != Uri.UriSchemeHttps || !Hosts.Contains(link.Uri.Host))
+        if (!IsAllowedLink(link.Uri, catalogue.Root))
         {
             throw new JdkDownloadFailed($"The catalogue's link for {package.FileName} is on {link.Uri.Host}, which is not a host JDK vendors publish from. Nothing was downloaded.");
         }

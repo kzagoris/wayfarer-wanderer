@@ -63,15 +63,15 @@ public sealed class ProjectGenerationException : InvalidOperationException
 
 public static class ProjectGenerator
 {
-    public const int MinimumJdk = 21;
+    public const int MinimumJdk = 17;
     public const string TemplateVersion = "2";
     public const string GradleVersion = "9.7.1";
     public const string MavenVersion = "3.9.11";
     public const string KotlinVersion = "2.4.21";
     public const string SpringBootVersion = "4.1.2";
 
-    /// <summary>The newest JDK a Kotlin starter accepts: KotlinVersion's JvmTarget stops at JVM_26, and a starter
-    /// targets its JDK's own release, so a newer JDK is refused rather than compiled down.</summary>
+    /// <summary>The newest JVM target KotlinVersion emits (<c>JVM_26</c>). When a newer JDK is selected for a Kotlin
+    /// starter, the generated build caps its Kotlin JVM target at this version rather than refusing the JDK.</summary>
     public const int KotlinHighestJdk = 26;
 
     /// <summary>The first JDK whose launcher runs a compact source file (JEP 512). A template file ending in
@@ -211,11 +211,6 @@ public static class ProjectGenerator
         string artifact = RequireArtifact(options.ArtifactId);
         string package = RequirePackage(options.PackageName, options.Language);
         string jdk = ValidateJdk(options.JdkHome);
-        if (HighestJdk(options.Language) is int highest && JdkVersion(jdk) is int selected && selected > highest)
-        {
-            throw new ProjectGenerationException(
-                $"Kotlin {KotlinVersion} supports JDK {MinimumJdk} to {highest}; the selected JDK is version {selected}. Choose JDK {highest} or older for a Kotlin project.");
-        }
         string destination;
         try
         {
@@ -412,7 +407,7 @@ public static class ProjectGenerator
             .Replace("{{PACKAGE_PATH}}", values.Package.Replace('.', Path.DirectorySeparatorChar), StringComparison.Ordinal)
             .Replace("{{JDK}}", values.Jdk.Replace('\\', '/'), StringComparison.Ordinal)
             .Replace("{{JDK_NAME_XML}}", System.Security.SecurityElement.Escape(values.JdkName), StringComparison.Ordinal)
-            .Replace("{{JDK_VERSION}}", values.JdkVersion.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
+            .Replace("{{JDK_VERSION}}", EffectiveTargetJdk(values).ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
             .Replace("{{KOTLIN_VERSION}}", KotlinVersion, StringComparison.Ordinal)
             .Replace("{{SPRING_BOOT_VERSION}}", SpringBootVersion, StringComparison.Ordinal)
             .Replace("{{MAVEN_VERSION}}", MavenVersion, StringComparison.Ordinal)
@@ -601,16 +596,19 @@ public static class ProjectGenerator
         }
     }
 
+    private static int EffectiveTargetJdk(ProjectGenerationValues values) =>
+        HighestJdk(values.Options.Language) is int highest ? Math.Min(values.JdkVersion, highest) : values.JdkVersion;
+
     private static string RequireCoordinate(string value, string label)
     {
         string coordinate = Require(value, label);
-        if (!coordinate.All(IsCoordinateCharacter) || !char.IsAsciiLetterLower(coordinate[0]))
+        if (!coordinate.All(IsCoordinateCharacter) || !char.IsAsciiLetter(coordinate[0]))
         {
-            throw new ProjectGenerationException($"{label} must start with a lowercase letter and contain only lowercase letters, digits and dots.");
+            throw new ProjectGenerationException($"{label} must start with a letter and contain only letters, digits, '.', '-' and '_'.");
         }
-        if (coordinate.Split('.').Any(segment => segment.Length == 0 || !char.IsAsciiLetterLower(segment[0])))
+        if (coordinate.Split('.').Any(segment => segment.Length == 0 || !char.IsAsciiLetter(segment[0])))
         {
-            throw new ProjectGenerationException($"{label} segments must each start with a lowercase letter and must not be empty.");
+            throw new ProjectGenerationException($"{label} segments must each start with a letter and must not be empty.");
         }
         return coordinate;
     }
@@ -618,10 +616,10 @@ public static class ProjectGenerator
     private static string RequireArtifact(string value)
     {
         string artifact = Require(value, "Artifact");
-        if (!char.IsAsciiLetterLower(artifact[0]) ||
-            !artifact.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c is '-' or '.'))
+        if (!char.IsAsciiLetter(artifact[0]) ||
+            !artifact.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.'))
         {
-            throw new ProjectGenerationException("Artifact must start with a lowercase letter and contain only lowercase letters, digits, '-' and '.'.");
+            throw new ProjectGenerationException("Artifact must start with a letter and contain only letters, digits, '-', '_' and '.'.");
         }
         return artifact;
     }
@@ -665,15 +663,15 @@ public static class ProjectGenerator
             UnicodeCategory.ConnectorPunctuation or UnicodeCategory.Format;
     }
 
+    // Reserved Java keywords (plus boolean/null literals and '_'); contextual keywords such as module, record, var,
+    // yield, sealed, permits, open, to, with, when are valid package identifiers in Java.
     private static readonly string[] JavaKeywords =
     [
         "abstract", "assert", "boolean", "break", "byte", "case", "catch", "char", "class", "const", "continue",
-        "default", "do", "double", "else", "enum", "extends", "final", "finally", "float", "for", "goto", "if",
-        "implements", "import", "instanceof", "int", "interface", "long", "module", "native", "new", "non-sealed",
-        "null", "open", "opens", "package", "permits", "private", "protected", "provides", "public", "record",
-        "requires", "return", "sealed", "short", "static", "strictfp", "super", "switch", "synchronized",
-        "this", "throw", "throws", "to", "transient", "transitive", "true", "try", "uses", "var", "void",
-        "volatile", "when", "while", "with", "yield", "_"
+        "default", "do", "double", "else", "enum", "extends", "false", "final", "finally", "float", "for", "goto", "if",
+        "implements", "import", "instanceof", "int", "interface", "long", "native", "new", "null", "package",
+        "private", "protected", "public", "return", "short", "static", "strictfp", "super", "switch", "synchronized",
+        "this", "throw", "throws", "transient", "true", "try", "void", "volatile", "while", "_"
     ];
 
     private static readonly string[] KotlinKeywords =
@@ -684,7 +682,7 @@ public static class ProjectGenerator
     ];
 
     private static bool IsCoordinateCharacter(char c) =>
-        char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '.';
+        char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_';
 
     private static string Require(string value, string label)
     {
@@ -730,9 +728,18 @@ public static class ProjectGenerator
         string release = Path.Combine(home, "release");
         string? declared = File.ReadLines(release).FirstOrDefault(line =>
             line.StartsWith("JAVA_VERSION=", StringComparison.Ordinal));
-        if (declared is null ||
-            !int.TryParse(declared[14..].Trim().Trim('"').Split('.')[0].Split('-', 2)[0],
-                NumberStyles.None, CultureInfo.InvariantCulture, out int version))
+        if (declared is null)
+        {
+            throw new ProjectGenerationException("The selected JDK release file does not declare a valid Java version.");
+        }
+        string raw = declared["JAVA_VERSION=".Length..].Trim().Trim('"');
+        string[] parts = raw.Split('-', 2)[0].Split('.');
+        int version;
+        if (parts.Length >= 2 && parts[0] == "1" && int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out int legacy))
+        {
+            version = legacy;
+        }
+        else if (!int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out version))
         {
             throw new ProjectGenerationException("The selected JDK release file does not declare a valid Java version.");
         }

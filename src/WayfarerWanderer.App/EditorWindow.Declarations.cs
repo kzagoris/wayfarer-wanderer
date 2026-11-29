@@ -116,12 +116,76 @@ public sealed partial class EditorWindow
         {
             JvmLanguageClient client = await LanguageClientAsync(path, cancel);
             JsonElement answer = await client.RequestAsync("textDocument/definition", new { textDocument = DocumentId(path), position = Point(at) }, cancel);
-            return FirstDeclaration(answer);
+            if (FirstDeclaration(answer) is { } fileTarget)
+            {
+                return fileTarget;
+            }
+            if (FirstVirtualDeclaration(answer) is { } jdtTarget && jdtTarget.Uri.StartsWith("jdt://", StringComparison.OrdinalIgnoreCase))
+            {
+                string? materialized = await MaterializeJdtClassAsync(client, jdtTarget.Uri, cancel);
+                return materialized is null ? null : (materialized, jdtTarget.At);
+            }
+            return null;
         }
         catch (Exception error) when (error is IOException or InvalidOperationException or JsonException or KeyNotFoundException)
         {
             return null;
         }
+    }
+
+    /// <summary>The first non-file URI declaration target (such as JDT LS's <c>jdt://</c> for JDK and library classes).</summary>
+    public static (string Uri, TextPosition At)? FirstVirtualDeclaration(JsonElement answer)
+    {
+        List<JsonElement> places = answer.ValueKind switch
+        {
+            JsonValueKind.Array => [.. answer.EnumerateArray()],
+            JsonValueKind.Object => [answer],
+            _ => [],
+        };
+        foreach (JsonElement place in places)
+        {
+            string? uri = place.TryGetProperty("targetUri", out JsonElement target) ? target.GetString()
+                : place.TryGetProperty("uri", out JsonElement plain) ? plain.GetString() : null;
+            JsonElement range = place.TryGetProperty("targetSelectionRange", out JsonElement named) ? named
+                : place.TryGetProperty("range", out JsonElement whole) ? whole : default;
+            if (uri is null || range.ValueKind != JsonValueKind.Object || !Uri.TryCreate(uri, UriKind.Absolute, out Uri? parsed) || parsed.IsFile)
+            {
+                continue;
+            }
+            return (uri, PositionOf(range.GetProperty("start")));
+        }
+        return null;
+    }
+
+    /// <summary>Asks JDT LS for the source (from attached <c>-sources.jar</c> or JDK <c>src.zip</c>) or decompiled stub of
+    /// a <c>jdt://</c> class and writes it to a read-only cache file so the editor can open and highlight it.</summary>
+    private static async Task<string?> MaterializeJdtClassAsync(JvmLanguageClient client, string jdtUri, CancellationToken cancel)
+    {
+        JsonElement contents = await client.RequestAsync("java/classFileContents", new { uri = jdtUri }, cancel);
+        if (contents.ValueKind != JsonValueKind.String || contents.GetString() is not { Length: > 0 } source)
+        {
+            return null;
+        }
+        string hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(jdtUri)))[..12];
+        string fileName = "Class";
+        if (Uri.TryCreate(jdtUri, UriKind.Absolute, out Uri? parsed))
+        {
+            string segment = Path.GetFileNameWithoutExtension(Uri.UnescapeDataString(parsed.AbsolutePath));
+            if (segment.Length > 0)
+            {
+                fileName = string.Concat(segment.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+            }
+        }
+        string cacheDir = Path.Combine(Path.GetTempPath(), "wayfarer-jdt-sources", hash);
+        Directory.CreateDirectory(cacheDir);
+        string target = Path.Combine(cacheDir, fileName + ".java");
+        if (File.Exists(target))
+        {
+            File.SetAttributes(target, FileAttributes.Normal);
+        }
+        File.WriteAllText(target, source);
+        File.SetAttributes(target, FileAttributes.ReadOnly);
+        return target;
     }
 
     /// <summary>The first place a definition answer names in a file on disk: a Location, a list of them, or LocationLinks.</summary>

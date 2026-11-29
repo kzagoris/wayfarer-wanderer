@@ -116,7 +116,7 @@ public sealed partial class EditorWindow
             // A portable copy, or a package manager's, says what puts the release in its place.
             if (answer is ReleaseAnswer.Newer && installer is null && Updater.LeftElsewhere() is { } leftElsewhere)
                 message += $" {leftElsewhere.Why}";
-            else if (answer is ReleaseAnswer.Newer newer && installer is not null && SettingsKept.Value.CheckForUpdates)
+            else if (answer is ReleaseAnswer.Newer newer && installer is not null && (!automatic || SettingsKept.Value.CheckForUpdates))
             {
                 if (installer.Ready == newer.Release.Version)
                     message = ReadyMessage(newer.Release);
@@ -179,7 +179,7 @@ public sealed partial class EditorWindow
     private void RefreshUpdateButton()
     {
         updateButton.IsVisible = available is not null;
-        bool ready = installer?.Ready is not null && SettingsKept.Value.CheckForUpdates;
+        bool ready = installer?.Ready is not null;
         updateButton.Content = ready
             ? available?.SecurityUpdate == true ? "Restart for security update" : "Restart to update"
             : $"View {(available?.SecurityUpdate == true ? "security release" : "release")} {available?.Version}";
@@ -187,7 +187,7 @@ public sealed partial class EditorWindow
 
     private async Task OpenUpdateNoticeAsync()
     {
-        if (installer?.Ready is not null && SettingsKept.Value.CheckForUpdates) await RestartToUpdateAsync();
+        if (installer?.Ready is not null) await RestartToUpdateAsync();
         else if (available is { } offered) await Launcher.LaunchUriAsync(offered.Page);
     }
 
@@ -204,7 +204,7 @@ public sealed partial class EditorWindow
                 return;
             }
             if (ConfirmsQuit && !await ConfirmedAsync(quits: true)) return;
-            if (installer.Ready != version || !SettingsKept.Value.CheckForUpdates) return;
+            if (installer.Ready != version) return;
             restart = true;
             Quit();
             if (Windows.Any(window => window.IsVisible && !window.closing)) restart = false;

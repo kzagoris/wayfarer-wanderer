@@ -247,9 +247,14 @@ final class IdeaEvaluator {
                 continue;
             }
             String type = folder.getAttribute("type");
-            String kind = type.contains("resource") ? "resources" : "java";
-            boolean isTest = "true".equalsIgnoreCase(folder.getAttribute("isTestSource")) || type.equals("java-test-resource");
-            boolean generated = "true".equalsIgnoreCase(folder.getAttribute("generated"));
+            String kind = type.contains("resource") ? "resources" : type.startsWith("kotlin") ? "kotlin" : "java";
+            if ("kotlin".equals(kind)) {
+                module.kotlin = true;
+            }
+            boolean isTest = "true".equalsIgnoreCase(folder.getAttribute("isTestSource"))
+                    || type.equals("java-test-resource") || type.equals("kotlin-test") || type.equals("kotlin-test-resource");
+            boolean generated = "true".equalsIgnoreCase(folder.getAttribute("generated"))
+                    || "true".equalsIgnoreCase(folder.getAttribute("isGenerated"));
             (isTest ? module.test : module.main).add(new Protocol.SourceItem(macros.expand(url, dir, module.problems), kind, generated));
         }
         Element facets = component(element, "FacetManager");

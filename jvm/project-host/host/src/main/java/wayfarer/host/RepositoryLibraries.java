@@ -68,9 +68,13 @@ final class RepositoryLibraries {
         Path settings = m2.resolve("settings.xml");
         if (Files.isRegularFile(settings)) {
             try {
-                Matcher found = LOCAL_REPOSITORY.matcher(Files.readString(settings));
-                if (found.find() && !found.group(1).contains("${")) {
-                    return Path.of(found.group(1));
+                String raw = Files.readString(settings).replaceAll("(?s)<!--.*?-->", "");
+                Matcher found = LOCAL_REPOSITORY.matcher(raw);
+                if (found.find()) {
+                    String expanded = found.group(1).replace("${user.home}", System.getProperty("user.home"));
+                    if (!expanded.contains("${")) {
+                        return Path.of(expanded);
+                    }
                 }
             } catch (java.io.IOException unreadable) {
                 // The default below.

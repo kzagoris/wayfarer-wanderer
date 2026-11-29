@@ -9,6 +9,10 @@ import sys
 
 LIMIT = 6000
 
+# Git Bash truncation near 7,500 chars is a Windows-only limitation; do not block long commands on POSIX hosts.
+if sys.platform != "win32":
+    sys.exit(0)
+
 call = json.load(sys.stdin)
 command = call.get("tool_input", {}).get("command", "")
 if len(command) > LIMIT:

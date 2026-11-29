@@ -109,7 +109,8 @@ public sealed partial class MavenCentral(HttpClient http, string search = MavenC
         {
             try
             {
-                if (LocalSetting().Match(File.ReadAllText(settings)) is { Success: true } set)
+                string raw = XmlComments().Replace(File.ReadAllText(settings), string.Empty);
+                if (LocalSetting().Match(raw) is { Success: true } set)
                 {
                     return Path.GetFullPath(set.Groups[1].Value.Replace("${user.home}", user, StringComparison.Ordinal));
                 }
@@ -152,6 +153,9 @@ public sealed partial class MavenCentral(HttpClient http, string search = MavenC
 
     private static string? Text(JsonElement doc, string name) =>
         doc.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } text ? text : null;
+
+    [GeneratedRegex(@"<!--.*?-->", RegexOptions.Singleline)]
+    private static partial Regex XmlComments();
 
     [GeneratedRegex(@"<localRepository>\s*([^<]+?)\s*</localRepository>")]
     private static partial Regex LocalSetting();

@@ -22,6 +22,8 @@ public sealed partial class EditorWindow
         Editor.Highlighter = held.Colours;
         Editor.ShowWhitespaces = held.ShowWhitespaces;
         Editor.Markup = MarkupOf(held.Language);
+        Editor.LineCommentPrefix = held.Language?.LineComment;
+        Editor.BlockComment = held.Language?.BlockComment;
     }
 
     /// <summary>The markup whose tags Enter indents by and typing closes (Settings' Close tags): XML's for XML.</summary>
@@ -41,6 +43,8 @@ public sealed partial class EditorWindow
         {
             Editor.Highlighter = held.Colours;
             Editor.Markup = MarkupOf(held.Language);
+            Editor.LineCommentPrefix = held.Language?.LineComment;
+            Editor.BlockComment = held.Language?.BlockComment;
         }
     }
 

@@ -66,9 +66,10 @@ public sealed partial class EditorWindow
             // The editor's keys: elsewhere (the Debug window's evaluate box and variables) they are the focused control's.
             if (args.Source is Avalonia.Visual source && source != Editor && !Avalonia.VisualTree.VisualExtensions.IsVisualAncestorOf(Editor, source))
                 return;
-            if (args.Key == Key.Space && args.KeyModifiers == KeyModifiers.Control)
+            string? bound = keys.ActionFor(new Passenger.Editor.Shortcut(Passenger.Editor.Keystroke.From(args)));
+            if (bound == CompleteAction || (bound is null && args.Key == Key.Space && args.KeyModifiers == KeyModifiers.Control))
                 args.Handled = Actions.TryExecute(CompleteAction);
-            if (args.Key == Key.F2 && args.KeyModifiers == KeyModifiers.None)
+            else if (bound is RenameAction or Shell.AppActions.Rename || (bound is null && args.Key == Key.F2 && args.KeyModifiers == KeyModifiers.None))
                 args.Handled = Actions.TryExecute(RenameAction);
         }, RoutingStrategies.Tunnel);
         Editor.Typed += (_, text) => OnTypedForCompletion(text);
@@ -83,6 +84,7 @@ public sealed partial class EditorWindow
     {
         CloseCompletion();
         CloseQuickDoc();
+        ClearDiagnostics();
         Task[] starting = [.. startingClients.Values.Where(task => !task.IsCompleted)];
         startingClients.Clear();
         semanticLifetime.Cancel();
@@ -249,6 +251,7 @@ public sealed partial class EditorWindow
                 languageClients[language] = client;
                 client.StatusChanged += () => Shell.UiThread.Post(LanguageServerChanged);
                 FollowHints(client);
+                FollowDiagnostics(client);
                 if (language == "java") RefreshKotlinClasses();
                 return client;
             }
@@ -282,6 +285,24 @@ public sealed partial class EditorWindow
             catch (OperationCanceledException) { }
             catch (Exception error) when (!token.IsCancellationRequested) { BuildTool.Append(error.Message); }
         }
+    }
+
+    private void NotifyDocumentClosed(string path)
+    {
+        if (Language(path) is not { } language || !sentSources.Remove(path) || !languageClients.TryGetValue(language, out var client) || client.HasExited)
+        {
+            return;
+        }
+        UnawaitedWork.Observe(client.NotifyAsync("textDocument/didClose", new { textDocument = DocumentId(path) }, semanticLifetime.Token));
+    }
+
+    private void NotifyDocumentSaved(string path, string text)
+    {
+        if (Language(path) is not { } language || !sentSources.ContainsKey(path) || !languageClients.TryGetValue(language, out var client) || client.HasExited)
+        {
+            return;
+        }
+        UnawaitedWork.Observe(client.NotifyAsync("textDocument/didSave", new { textDocument = DocumentId(path), text }, semanticLifetime.Token));
     }
 
     private static object Point(TextPosition p) => new { line = p.Line, character = p.Column };
@@ -435,9 +456,22 @@ public sealed partial class EditorWindow
         if (caret < session.WordStart || CompletionModel.WordStart(snapshot, caret) != session.WordStart) return;
         try
         {
-            var (edits, after) = CompletionModel.Edits(snapshot, item, session.WordStart, caret);
-            session.Document.Edit(edits, SelectionSet.Single(caret), SelectionSet.Single(after));
-            Editor.GoTo(session.Document.Snapshot.GetPosition(after));
+            if (CompletionModel.IsSnippet(item))
+            {
+                var (extra, replace, snippet) = CompletionModel.SnippetEdits(snapshot, item, session.WordStart, caret);
+                if (extra.Count > 0)
+                {
+                    SelectionSet before = SelectionSet.Single(caret);
+                    session.Document.Edit(extra, before, TextEditing.MapThrough(before, extra));
+                }
+                Editor.InsertSnippet(replace, snippet);
+            }
+            else
+            {
+                var (edits, after) = CompletionModel.Edits(snapshot, item, session.WordStart, caret);
+                session.Document.Edit(edits, SelectionSet.Single(caret), SelectionSet.Single(after));
+                Editor.GoTo(session.Document.Snapshot.GetPosition(after));
+            }
         }
         catch (InvalidDataException error)
         {
@@ -467,10 +501,11 @@ public sealed partial class EditorWindow
         var path = SourcePath!;
         var caret = Editor.CaretPosition;
         var versions = OpenSourcePaths.ToDictionary(p => p, p => FindOpenDocument(p)!.Version, PathNames.Comparer);
-        TextBox name = new() { PlaceholderText = "New symbol name", VerticalAlignment = VerticalAlignment.Top, [Avalonia.Automation.AutomationProperties.NameProperty] = "New symbol name" };
+        string initialName = SelectedWord() ?? string.Empty;
+        TextBox name = new() { Text = initialName, PlaceholderText = "New symbol name", VerticalAlignment = VerticalAlignment.Top, [Avalonia.Automation.AutomationProperties.NameProperty] = "New symbol name" };
         var prompt = ChoiceDialog("Rename Symbol", name, "Preview", out var preview);
         prompt.Height = 150;
-        preview.IsEnabled = false;
+        preview.IsEnabled = !string.IsNullOrWhiteSpace(initialName);
         name.TextChanged += (_, _) => preview.IsEnabled = !string.IsNullOrWhiteSpace(name.Text);
         if (!await prompt.ShowDialog<bool>(this) || string.IsNullOrWhiteSpace(name.Text)) return;
         Validate();
@@ -499,10 +534,57 @@ public sealed partial class EditorWindow
         var mixed = snapshot.Modules.SelectMany(m => m.SourceRoots)
             .Where(s => Directory.Exists(s.Path)).SelectMany(s => Directory.EnumerateFiles(s.Path, "*", new EnumerationOptions { RecurseSubdirectories = true }))
             .Select(Language).Where(l => l != null).Distinct().Take(2).Count() == 2;
-        if (mixed) lines.Insert(0, "Preview only. Cross-language reference coverage has not been established.");
-        var review = ChoiceDialog("Review Rename", new ListBox { ItemsSource = lines }, "Apply", out var apply);
-        apply.IsEnabled = !mixed;
-        if (!await review.ShowDialog<bool>(this) || mixed) return;
+        if (mixed)
+        {
+            string? note = null;
+            try
+            {
+                MixedMethodRename coordinator = new(snapshot.Root);
+                if (coordinator.Mixed)
+                {
+                    Dictionary<string, List<TextEdit>> rawEdits = new(PathNames.Comparer);
+                    foreach (var (file, edits) in files)
+                    {
+                        var source = TextSnapshot.From(FileText.Load(file)!.Text);
+                        rawEdits[file] = [.. edits.EnumerateArray().Select(e => JvmSemanticEdits.Edit(source, e.GetProperty("range"), e.GetProperty("newText").GetString()!)).OrderBy(e => e.Start)];
+                    }
+                    note = await coordinator.CoordinateAsync(rawEdits, name.Text!, async (targetFile, pos) =>
+                    {
+                        var targetClient = await LanguageClientAsync(targetFile, token);
+                        return await targetClient.RequestAsync("textDocument/definition", new { textDocument = DocumentId(targetFile), position = Point(pos) }, token);
+                    });
+                    if (note is null)
+                    {
+                        coordinator.Revalidate();
+                        changes.Clear();
+                        lines.Clear();
+                        foreach (var (file, replacements) in rawEdits)
+                        {
+                            byte[] bytes = File.ReadAllBytes(file);
+                            FileText disk = FileText.Load(file)!;
+                            var source = TextSnapshot.From(disk.Text);
+                            var ordered = replacements.OrderBy(e => e.Start).ToArray();
+                            foreach (var change in ordered)
+                            {
+                                var location = source.GetPosition(change.Start);
+                                lines.Add($"{Path.GetRelativePath(snapshot.Root, file)}  {location.Line + 1}:{location.Column + 1}  {source.GetText(change.Start, change.Length)} → {change.Text}");
+                            }
+                            changes.Add(new(file, disk, source.Apply(ordered).ToString(), bytes));
+                        }
+                    }
+                }
+            }
+            catch (Exception error) when (error is IOException or InvalidOperationException)
+            {
+                note = error.Message;
+            }
+            if (note is not null && changes.Count > 1)
+            {
+                lines.Insert(0, $"Note: {note} Review edits carefully before applying.");
+            }
+        }
+        var review = ChoiceDialog("Review Rename", new ListBox { ItemsSource = lines }, "Apply", out _);
+        if (!await review.ShowDialog<bool>(this)) return;
         Validate();
         ApplyRename(changes, false);
         lastRename = changes;

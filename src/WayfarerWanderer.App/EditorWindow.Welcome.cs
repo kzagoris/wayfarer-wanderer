@@ -251,6 +251,7 @@ public sealed partial class EditorWindow
             FollowMainMenu(SettingsKept.Value);
             FollowTitleBar(SettingsKept.Value);
             FollowEditorTabs(SettingsKept.Value);
+            FollowToolDock(SettingsKept.Value);
             FollowNavigationBar(SettingsKept.Value);
         });
 

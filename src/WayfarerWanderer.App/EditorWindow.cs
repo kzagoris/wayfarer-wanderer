@@ -23,6 +23,8 @@ public sealed partial class EditorWindow : Window
     public BuildToolWindow BuildTool { get; } = new();
     public TestToolWindow TestsTool { get; } = new();
     public DebugToolWindow DebugTool { get; } = new();
+    public ProblemsToolWindow ProblemsTool { get; } = new();
+    public FindToolWindow FindTool { get; } = new();
     /// <summary>The open folder's files, its modules and source roots marked: the Project tool window, at the left.</summary>
     public ExplorerView Explorer { get; } = new();
     /// <summary>The tool windows' dock, around the editor: Build, Tests and Debug start at the bottom.</summary>
@@ -35,6 +37,7 @@ public sealed partial class EditorWindow : Window
         Title = "Wayfarer Wanderer";
         Width = 860;
         Height = 540;
+        RestorePlacement();
         Editor.Keymap = keys;
         if (document != null)
             Editor.Document = document;
@@ -74,8 +77,45 @@ public sealed partial class EditorWindow : Window
         KeyDown += (_, e) => e.Handled = FirstStart is null && keys.ActionFor(new Shortcut(Keystroke.From(e))) is { } pressed
             && Actions.Registry[pressed] is { InEditor: false } && Actions.TryExecute(pressed);
         Opened += (_, _) => Editor.Focus();
+        Closing += (_, _) => KeepPlacement();
         Closing += CloseSession;
         Closed += (_, _) => ForgetAllLanguages();
+    }
+
+    private void RestorePlacement()
+    {
+        if (EditorApplication.State?.Placement.Value is not { } place || !place.KeepsPlace())
+        {
+            return;
+        }
+        Width = place.Width;
+        Height = place.Height;
+        Position = new Avalonia.PixelPoint(place.X, place.Y);
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        if (place.State is WindowState.Maximized or WindowState.FullScreen)
+        {
+            WindowState = place.State;
+        }
+    }
+
+    private void KeepPlacement()
+    {
+        if (EditorApplication.State is not { } state)
+        {
+            return;
+        }
+        Shell.State.WindowPlacementState kept = state.Placement.Value;
+        bool normal = WindowState == WindowState.Normal;
+        double width = normal && Bounds.Width > 0 ? Bounds.Width : kept.KeepsPlace() ? kept.Width : Width;
+        double height = normal && Bounds.Height > 0 ? Bounds.Height : kept.KeepsPlace() ? kept.Height : Height;
+        state.Placement.Set(new Shell.State.WindowPlacementState
+        {
+            X = normal ? Position.X : kept.X,
+            Y = normal ? Position.Y : kept.Y,
+            Width = width,
+            Height = height,
+            State = WindowState is WindowState.Maximized or WindowState.FullScreen ? WindowState : WindowState.Normal,
+        }.Clamped());
     }
 
     /// <summary>Find Action: every action by name, the ones that cannot run where the keys were greyed, run by Enter.</summary>
@@ -94,6 +134,8 @@ public sealed partial class EditorWindow : Window
         ForgetPlaces();
         ResetOpenDocuments();
         DebugTool.Reset();
+        FindTool.Reset();
+        CloseInlineDiff();
         RunTool.Console.Reset();
         DebugTool.Console.Reset();
         lastLaunchDebugs = null;
@@ -170,11 +212,22 @@ public sealed partial class EditorWindow : Window
             OpenAtFirst = true,
         });
         ToolDock.Add(new ToolWindow(ToolWindowIds.Build, "Build", IconKeys.Build, BuildTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowBuild, ActionTitle = "Build Tool Window" });
+        TestsTool.CaseChosen += (_, chosen) =>
+        {
+            if (chosen.SourcePath is { Length: > 0 } path && File.Exists(path))
+            {
+                NavigateTo(path, new TextPosition(Math.Max(0, (chosen.Line ?? 1) - 1), 0));
+            }
+        };
         ToolDock.Add(new ToolWindow(ToolWindowIds.Tests, "Tests", IconKeys.Tests, TestsTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowTests, ActionTitle = "Tests Tool Window" });
         ToolDock.Add(new ToolWindow(ToolWindowIds.Debug, "Debug", IconKeys.Debug, DebugTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowDebug, ActionTitle = "Debug Tool Window" });
         AddRunAndDebugTools();
         AddTerminal();
         AddVcsToolWindows();
+        FindTool.MatchChosen += (_, match) => OpenSearchMatch(match);
+        ToolDock.Add(new ToolWindow(ToolWindowIds.Find, "Find", IconKeys.Search, FindTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowFind, ActionTitle = "Find Tool Window" });
+        ProblemsTool.ProblemChosen += (_, diagnostic) => NavigateTo(diagnostic.Path, new TextPosition(diagnostic.StartLine, diagnostic.StartColumn));
+        ToolDock.Add(new ToolWindow(ToolWindowIds.Problems, "Problems", IconKeys.Problems, ProblemsTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowProblems, ActionTitle = "Problems Tool Window" });
         if (EditorApplication.State is { } state)
         {
             if (state.Layout.IsKept)
@@ -187,11 +240,19 @@ public sealed partial class EditorWindow : Window
         EventHandler followTheme = (_, _) =>
         {
             ToolDock.UseDefault(Themes.Layout);
-            FollowEditorTabs(SettingsKept.Value);
+            FollowEditorTabs(SettingsKept.Effective);
+            FollowToolDock(SettingsKept.Effective);
         };
         followTheme(null, EventArgs.Empty);
         Themes.LayoutChanged += followTheme;
         Closed += (_, _) => Themes.LayoutChanged -= followTheme;
+    }
+
+    /// <summary>Applies Settings' tool-window appearance choices (stripe icons vs titled tabs; keep vs leave on close).</summary>
+    private void FollowToolDock(Shell.Settings.AppSettings settings)
+    {
+        ToolDock.TitledTabs = settings.ToolWindowsAs() == ToolWindowLook.TitledTabs;
+        ToolDock.ClosesOffStripe = settings.ClosedWindows() == ClosedToolWindows.LeaveStripe;
     }
 
     /// <summary>A file chosen in the Explorer, opened in the editor: a binary file has no text to show, so it stays as it was.</summary>
@@ -265,8 +326,11 @@ public sealed partial class EditorWindow : Window
     private void TestCurrent()
     {
         ToolDock.ShowBehind(ToolWindowIds.Tests);
-        JvmModule? module = Session?.Snapshot?.Modules.FirstOrDefault(candidate =>
-            candidate.SourceRoots.Any(root => root.Kind is JvmSourceKind.TestJava or JvmSourceKind.TestKotlin));
+        JvmModule? current = CurrentModule();
+        JvmModule? module = current is not null && current.SourceRoots.Any(root => root.Kind is JvmSourceKind.TestJava or JvmSourceKind.TestKotlin)
+            ? current
+            : Session?.Snapshot?.Modules.FirstOrDefault(candidate =>
+                candidate.SourceRoots.Any(root => root.Kind is JvmSourceKind.TestJava or JvmSourceKind.TestKotlin));
         if (module is not null)
         {
             UnawaitedWork.Observe(Session!.TestAsync(new TestSelector(

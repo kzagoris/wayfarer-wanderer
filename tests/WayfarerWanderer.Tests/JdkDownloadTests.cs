@@ -59,12 +59,15 @@ public sealed class JdkDownloadTests : IDisposable
     }
 
     [Fact]
-    public void NativeImageBuildsAndTheIdeRuntimeAreNotOffered()
+    public void NativeImageOnlyBuildsAreNotOfferedByDefaultWhileGraalVmAndMirrorsWork()
     {
-        JdkDistribution[] all = [.. new[] { "zulu", "temurin", "mandrel", "liberica_native", "liberica", "jetbrains", "graalvm_community", "graalvm_ce17", "graalvm", "gluon_graalvm", "corretto" }
+        JdkDistribution[] all = [.. new[] { "zulu", "temurin", "mandrel", "liberica_native", "liberica", "jetbrains", "graalvm_community", "graalvm", "corretto" }
             .Select(id => new JdkDistribution(id, id))];
-        Assert.Equal(["zulu", "temurin", "liberica", "corretto"], JdkCatalogue.Offered(all).Select(d => d.Id));
-        Assert.Equal(["zulu", "temurin", "liberica", "graalvm", "corretto"], JdkCatalogue.Offered(all, "graalvm").Select(d => d.Id));
+        Assert.Equal(["zulu", "temurin", "liberica", "jetbrains", "graalvm_community", "graalvm", "corretto"], JdkCatalogue.Offered(all).Select(d => d.Id));
+        Assert.Equal(["zulu", "temurin", "mandrel", "liberica", "jetbrains", "graalvm_community", "graalvm", "corretto"], JdkCatalogue.Offered(all, "mandrel").Select(d => d.Id));
+        // Custom corporate catalogue mirrors are allowed to serve JDK archives from their own host.
+        Assert.True(JdkDownloader.IsAllowedLink(new Uri("https://jdk-mirror.corp.example/files/temurin-21.zip"), new Uri("https://jdk-mirror.corp.example/disco/v3.0/")));
+        Assert.False(JdkDownloader.IsAllowedLink(new Uri("https://untrusted.example/temurin-21.zip"), JdkCatalogue.DefaultUri));
     }
 
     [Fact]

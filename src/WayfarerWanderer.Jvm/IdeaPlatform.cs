@@ -5,9 +5,15 @@ using Passenger.Core;
 
 namespace WayfarerWanderer.Jvm;
 
-/// <summary>An IntelliJ application-level library: its name, its class roots as IntelliJ writes them, and for a
-/// repository library its Maven coordinates.</summary>
-public sealed record IdeaLibrary(string Name, IReadOnlyList<string> Classes, string? MavenId = null, bool? Transitive = null);
+/// <summary>An IntelliJ application-level library: its name, its class/source/javadoc roots as IntelliJ writes them,
+/// and for a repository library its Maven coordinates.</summary>
+public sealed record IdeaLibrary(
+    string Name,
+    IReadOnlyList<string> Classes,
+    string? MavenId = null,
+    bool? Transitive = null,
+    IReadOnlyList<string>? Sources = null,
+    IReadOnlyList<string>? Javadoc = null);
 
 /// <summary>
 /// IntelliJ's platform-level settings an IntelliJ project refers to: path variables (<c>$NAME$</c> in project files,
@@ -118,7 +124,10 @@ public sealed class IdeaPlatform
         try
         {
             return Directory.Exists(root)
-                ? [.. Directory.GetDirectories(root).OrderByDescending(Path.GetFileName, StringComparer.Ordinal).Select(product => Path.Combine(product, "options"))]
+                ? [.. Directory.GetDirectories(root)
+                    .OrderByDescending(JdkRegistry.ProductVersionKey, StringComparer.Ordinal)
+                    .ThenByDescending(Path.GetFileName, StringComparer.Ordinal)
+                    .Select(product => Path.Combine(product, "options"))]
                 : [];
         }
         catch (Exception unreadable) when (unreadable is IOException or UnauthorizedAccessException)
@@ -164,10 +173,20 @@ public sealed class IdeaPlatform
                 classes.AddRange(roots.ChildNodes.OfType<XmlElement>().Where(e => e.Name == "root").Select(e => e.GetAttribute("url")).Where(url => url.Length > 0));
             }
             classes.AddRange(library.ChildNodes.OfType<XmlElement>().Where(e => e.Name == "jarDirectory").Select(e => e.GetAttribute("url")).Where(url => url.Length > 0));
+            List<string> sources = [];
+            foreach (XmlElement roots in library.ChildNodes.OfType<XmlElement>().Where(e => e.Name == "SOURCES"))
+            {
+                sources.AddRange(roots.ChildNodes.OfType<XmlElement>().Where(e => e.Name == "root").Select(e => e.GetAttribute("url")).Where(url => url.Length > 0));
+            }
+            List<string> javadoc = [];
+            foreach (XmlElement roots in library.ChildNodes.OfType<XmlElement>().Where(e => e.Name == "JAVADOC"))
+            {
+                javadoc.AddRange(roots.ChildNodes.OfType<XmlElement>().Where(e => e.Name == "root").Select(e => e.GetAttribute("url")).Where(url => url.Length > 0));
+            }
             XmlElement? properties = library.ChildNodes.OfType<XmlElement>().FirstOrDefault(e => e.Name == "properties");
             string? mavenId = library.GetAttribute("type") == "repository" && properties?.GetAttribute("maven-id") is { Length: > 0 } id ? id : null;
             bool? transitive = mavenId is null ? null : properties!.GetAttribute("include-transitive-deps") != "false";
-            yield return new IdeaLibrary(name, classes, mavenId, transitive);
+            yield return new IdeaLibrary(name, classes, mavenId, transitive, sources.Count > 0 ? sources : null, javadoc.Count > 0 ? javadoc : null);
         }
     }
 

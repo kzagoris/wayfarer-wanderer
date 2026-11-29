@@ -27,7 +27,7 @@ public sealed class NewProjectDialogTests : IDisposable
     public void ListsJvmFamiliesWithIntelliJFirstForJava()
     {
         NewProjectDialog dialog = new(folder, jdkHome: folder);
-        Assert.Equal(["Java", "Kotlin"], dialog.Listed.Select(f => f.Name));
+        Assert.Equal(["Java", "Kotlin", "Spring Boot"], dialog.Listed.Select(f => f.Name));
         Assert.Equal("Java", dialog.Family?.Name);
         Assert.Equal([NewProjectBuild.IntelliJ, NewProjectBuild.Maven, NewProjectBuild.Gradle], dialog.Builds);
         Assert.Equal(NewProjectBuild.IntelliJ, dialog.Build);
@@ -53,9 +53,9 @@ public sealed class NewProjectDialogTests : IDisposable
         Assert.Equal(["Kotlin"], dialog.Listed.Select(f => f.Name));
         Assert.Equal([NewProjectLanguage.Kotlin], dialog.Languages);
 
-        // Spring Boot is not offered (docs/todo.md).
         dialog.Query = "spring";
-        Assert.Empty(dialog.Listed);
+        Assert.Equal(["Spring Boot"], dialog.Listed.Select(f => f.Name));
+        Assert.Equal([NewProjectLanguage.Java, NewProjectLanguage.Kotlin], dialog.Languages);
 
         dialog.Query = "intellij";
         Assert.Equal(["Java"], dialog.Listed.Select(f => f.Name));

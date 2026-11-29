@@ -36,8 +36,9 @@ together (on Maven, Kotlin is compiled with the wrapper and attached to JDT LS s
   language-server import).
 - Import Maven reactors and Gradle builds (Groovy or Kotlin DSL) through the repository wrapper; modules, packages,
   production and test sources appear in the Project view.
-- New Project: Java (IntelliJ, Maven or Gradle build) or Kotlin (Maven or Gradle), with a JDK drop-down that lists kept
-  and detected JDKs, Download JDK… and Add JDK from Disk…. Projects are staged and published only when complete.
+- New Project: Java (IntelliJ, Maven or Gradle build), Kotlin (Maven or Gradle), and Spring Boot (Java or Kotlin, Maven
+  or Gradle), with a JDK drop-down that lists kept and detected JDKs, Download JDK… and Add JDK from Disk…. Projects are
+  staged and published only when complete.
 - Build, run named launch configurations, run JUnit tests through the build, debug with breakpoints (F9), step,
   stack and locals.
 - Editor: completion, diagnostics, hover cards, parameter and type name hints, Quick Documentation, rename.
@@ -47,13 +48,13 @@ together (on Maven, Kotlin is compiled with the wrapper and attached to JDT LS s
 
 ## Capabilities and Constraints
 
-- Version 0.1.0. No public release has shipped yet; the release pipeline (Windows x64, Linux x64, macOS arm64 via GitHub
-  Releases) is planned. Download buttons point to GitHub Releases as placeholders until then.
-- Spring Boot generation is not offered in the New Project dialog for now (on the to-do list); do not advertise it as
-  available.
+- Version 0.1.0. Licensed under MIT (`LICENSE`). No public release has shipped yet; the release pipeline (GitHub
+  Releases) is configured in `.github/workflows/release.yml`. Download buttons point to GitHub Releases as placeholders
+  until then.
+- Spring Boot generation is available in New Project using bundled Maven and Gradle starters (a multi-step
+  `start.spring.io` dependency wizard is on the to-do list).
 - IntelliJ backend (JetBrains' "Java and Kotlin by IntelliJ IDEA" language server with the user's own licence) is a
   planned later release, not available now.
-- Undecided: licence wording for Wayfarer itself, supported JDK/Gradle/Maven version ranges, performance figures.
 
 ## Brand Commitments
 

@@ -31,7 +31,8 @@ public sealed record StarterFamily(
             [NewProjectLanguage.Java], [NewProjectBuild.IntelliJ, NewProjectBuild.Maven, NewProjectBuild.Gradle]),
         new("Kotlin", "A Kotlin application with a main function and a JUnit test.", NewProjectKind.Application,
             [NewProjectLanguage.Kotlin], [NewProjectBuild.Gradle, NewProjectBuild.Maven]),
-        // Spring Boot is not offered for now (docs/todo.md); ProjectGenerator still makes it (NewProjectKind.SpringBoot).
+        new("Spring Boot", "A Spring Boot web application with a main class and a JUnit test.", NewProjectKind.SpringBoot,
+            [NewProjectLanguage.Java, NewProjectLanguage.Kotlin], [NewProjectBuild.Gradle, NewProjectBuild.Maven]),
     ];
 
     public bool Matches(string[] words) =>

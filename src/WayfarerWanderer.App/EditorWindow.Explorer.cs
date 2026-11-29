@@ -212,7 +212,19 @@ public sealed partial class EditorWindow
             edit.AddRange([new Separator(), Item(E.Delete), Item(A.Rename)]);
         }
         items.Add(Sub("Edit", [.. edit]));
-        items.AddRange([Item(A.CopyPath), Sub("Open In", Item(A.RevealInFileManager))]);
+        if (node.Kind == NodeKind.Folder)
+        {
+            items.Add(Item(A.FindInFiles));
+        }
+        MenuItem openTerminal = Shell.ToolWindows.ListMenus.Item("Terminal", () =>
+        {
+            string? dir = node.Path is { } p ? (Directory.Exists(p) ? p : Path.GetDirectoryName(p)) : Session?.Root;
+            if (dir is not null)
+            {
+                IdeErrors.Observe(OpenTerminalAt(dir));
+            }
+        });
+        items.AddRange([Item(A.CopyPath), Sub("Open In", Item(A.RevealInFileManager), openTerminal)]);
         if (node.Path is { } versioned && Vcs.Repository?.IsInside(versioned) == true)
         {
             items.AddRange([new Separator(), Sub("Git", Item(A.AddToGitIgnore), Item(A.GoToIgnoringLine))]);

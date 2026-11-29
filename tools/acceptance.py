@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import json
+import os
 import platform
 import subprocess
 import sys
@@ -13,11 +14,11 @@ ROOT = Path(__file__).resolve().parents[1]
 SELECTORS = ("shared-editor", "import", "rename", "debug", "existing-projects", "new-projects", "recovery")
 
 
-def run(command, *, cwd, log):
+def run(command, *, cwd, log, env=None):
     with log.open("a", encoding="utf-8") as output:
         output.write(f"$ {' '.join(map(str, command))}\n")
         output.flush()
-        completed = subprocess.run(command, cwd=cwd, stdout=output, stderr=subprocess.STDOUT, check=False)
+        completed = subprocess.run(command, cwd=cwd, stdout=output, stderr=subprocess.STDOUT, check=False, env=env)
     return completed.returncode
 
 
@@ -67,13 +68,17 @@ def main():
     for selector in selected:
         started = time.monotonic()
         test_log = results / f"{selector}.log"
+        env = dict(os.environ)
+        if selector == "debug":
+            env.setdefault("WAYFARER_DEBUG_ACCEPTANCE", "1")
+        configuration = "Release" if arguments.app else "Debug"
         code = run(
             [
                 "dotnet",
                 "test",
                 "WayfarerWanderer.slnx",
                 "-c",
-                "Debug",
+                configuration,
                 "--no-restore",
                 "--nologo",
                 "--filter",
@@ -85,6 +90,7 @@ def main():
             ],
             cwd=ROOT,
             log=test_log,
+            env=env,
         )
         passed, detail = trx_passed(results / f"{selector}.trx")
         observation = {

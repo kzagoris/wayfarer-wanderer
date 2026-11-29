@@ -190,6 +190,7 @@ public sealed partial class EditorWindow
         {
             ForgetOutline(document.Document);
             ForgetLanguage(document.Document);
+            NotifyDocumentClosed(document.Path);
             DocumentClosed(document);
         }
         closedTabs.Add(new ClosedTab(document.Path, index, caret, scroll, pinned));
@@ -373,6 +374,14 @@ public sealed partial class EditorWindow
         MenuItem reveal = ListMenus.Item(FileManager.Showing, () => FileManager.Show(this, file.Path));
         Actions.Registry.ShowKeys(reveal, A.RevealInFileManager);
         openIn.Items.Add(reveal);
+        openIn.Items.Add(ListMenus.Item("Terminal", () =>
+        {
+            string? dir = Path.GetDirectoryName(file.Path) ?? Session?.Root;
+            if (dir is not null)
+            {
+                IdeErrors.Observe(OpenTerminalAt(dir));
+            }
+        }));
         opening.Menu.Items.Add(openIn);
         opening.Menu.Items.Add(new Separator());
         AddItem("Reopen Closed Tab", A.ReopenClosedTab, () =>

@@ -104,15 +104,45 @@ final class GradleEvaluator {
         GradleConnector connector = GradleConnector.newConnector().forProjectDirectory(root.toFile());
         boolean wrapper = Files.isRegularFile(root.resolve("gradle").resolve("wrapper").resolve("gradle-wrapper.properties"));
         if (!wrapper) {
-            if (params.buildTool() == null || params.buildTool().isBlank()) {
+            Path installation = resolveInstallation(params.buildTool());
+            if (installation == null) {
                 throw new Problems.Problem(root + " has no Gradle wrapper (gradle/wrapper/gradle-wrapper.properties), and no Gradle "
-                        + "installation is configured. Add the wrapper with 'gradle wrapper', or choose a Gradle installation in Settings.");
+                        + "installation was found in Settings, GRADLE_HOME, or PATH. Add the wrapper with 'gradle wrapper', or install Gradle.");
             }
-            connector.useInstallation(Path.of(params.buildTool()).toFile());
+            connector.useInstallation(installation.toFile());
         } else {
             connector.useBuildDistribution();
         }
         return connector.connect();
+    }
+
+    private static Path resolveInstallation(String configured) {
+        if (configured != null && !configured.isBlank()) {
+            return Path.of(configured);
+        }
+        String gradleHome = System.getenv("GRADLE_HOME");
+        if (gradleHome != null && !gradleHome.isBlank() && Files.isDirectory(Path.of(gradleHome))) {
+            return Path.of(gradleHome);
+        }
+        String pathEnv = System.getenv("PATH");
+        if (pathEnv == null || pathEnv.isBlank()) {
+            return null;
+        }
+        boolean windows = System.getProperty("os.name", "").toLowerCase().contains("win");
+        String[] names = windows ? new String[]{"gradle.bat", "gradle.cmd", "gradle"} : new String[]{"gradle"};
+        for (String dir : pathEnv.split(java.io.File.pathSeparator)) {
+            if (dir.isBlank()) continue;
+            for (String name : names) {
+                Path candidate = Path.of(dir, name);
+                if (Files.isRegularFile(candidate)) {
+                    Path bin = candidate.toAbsolutePath().normalize().getParent();
+                    if (bin != null && "bin".equalsIgnoreCase(bin.getFileName().toString()) && bin.getParent() != null) {
+                        return bin.getParent();
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     /** The JDK homes a project's toolchain names are its own; a module without one compiles on the import JDK. */

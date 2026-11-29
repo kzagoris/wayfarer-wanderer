@@ -112,8 +112,7 @@ final class MavenEvaluator {
         }
         ProcessBuilder builder = new ProcessBuilder(command).directory(root.toFile()).redirectErrorStream(true);
         builder.environment().put("JAVA_HOME", jvm.home());
-        // Only the distribution is wanted here; MAVEN_OPTS from the environment is read by the evaluation itself, and a
-        // malformed one would stop the download.
+        // Only the distribution is wanted here; a malformed MAVEN_OPTS breaks mvnw.cmd on Windows.
         builder.environment().remove("MAVEN_OPTS");
         StringBuilder output = new StringBuilder();
         try {

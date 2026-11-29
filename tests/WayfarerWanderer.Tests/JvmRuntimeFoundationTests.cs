@@ -47,7 +47,7 @@ public sealed class JvmRuntimeFoundationTests
         Assert.Equal(TestSelectorScope.Method, method.Scope);
         Assert.Equal(["--tests", "demo.SampleSpec.works with spaces"], method.Arguments());
         TestSelector kotlin = new(JvmBuildSystem.Maven, "library", "demo.SampleSpec", "`a name`");
-        Assert.Equal(["-Dtest=demo.SampleSpec.`a name`"], kotlin.Arguments());
+        Assert.Equal(["-Dtest=demo.SampleSpec#`a name`"], kotlin.Arguments());
         Assert.Empty(new TestSelector(JvmBuildSystem.Gradle, "library", string.Empty).Arguments());
     }
 

@@ -112,6 +112,8 @@ public sealed partial class EditorWindow
         if (before is not null)
         {
             FollowViewSettings(before, next);
+            FollowEditorTabs(next);
+            FollowToolDock(next);
         }
         Editor.InvalidateMeasure();
         Editor.InvalidateVisual();

@@ -364,7 +364,8 @@ public sealed class JdkRegistry
         try
         {
             tables = [.. Directory.GetDirectories(configRoot)
-                .OrderByDescending(Path.GetFileName, StringComparer.Ordinal)
+                .OrderByDescending(ProductVersionKey, StringComparer.Ordinal)
+                .ThenByDescending(Path.GetFileName, StringComparer.Ordinal)
                 .Select(product => Path.Combine(product, "options", "jdk.table.xml"))
                 .Where(System.IO.File.Exists)];
         }
@@ -383,6 +384,19 @@ public sealed class JdkRegistry
             }
         }
         return found;
+    }
+
+    /// <summary>Extracts the trailing version from a JetBrains config folder name (e.g. <c>IntelliJIdea2025.3</c> →
+    /// <c>2025.3</c>) so newer IDE versions sort ahead of older ones regardless of product name.</summary>
+    internal static string ProductVersionKey(string directory)
+    {
+        string name = Path.GetFileName(directory);
+        int i = name.Length;
+        while (i > 0 && (char.IsAsciiDigit(name[i - 1]) || name[i - 1] == '.'))
+        {
+            i--;
+        }
+        return i < name.Length ? name[i..] : string.Empty;
     }
 
     private static IEnumerable<(string Name, string Home)> ReadTable(string table)

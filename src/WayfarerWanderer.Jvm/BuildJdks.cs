@@ -119,7 +119,9 @@ public static class BuildJdks
         {
             Toolchain(xml, jdk.Version, jdk, jdk.Name);
         }
-        foreach (Jdk newest in table.GroupBy(jdk => jdk.Feature).Select(group => group.OrderByDescending(jdk => jdk.Version, Comparer<string>.Create(JdkResolution.CompareVersions)).First()))
+        foreach (Jdk newest in table
+            .GroupBy(jdk => (jdk.Feature, Vendor: JdkRegistry.Distribution(jdk.Vendor)))
+            .Select(group => group.OrderByDescending(jdk => jdk.Version, Comparer<string>.Create(JdkResolution.CompareVersions)).First()))
         {
             string feature = newest.Feature <= 8 ? $"1.{newest.Feature}" : newest.Feature.ToString(CultureInfo.InvariantCulture);
             if (feature != newest.Version)

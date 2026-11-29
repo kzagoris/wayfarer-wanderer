@@ -148,7 +148,7 @@ def macos(publish, output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rid", required=True, choices=(
-        "win-x64", "osx-arm64", "linux-x64"
+        "win-x64", "win-arm64", "osx-arm64", "osx-x64", "linux-x64", "linux-arm64"
     ))
     parser.add_argument("--output", type=Path, required=True)
     arguments = parser.parse_args()

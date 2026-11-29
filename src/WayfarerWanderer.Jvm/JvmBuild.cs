@@ -79,6 +79,7 @@ public sealed class MavenJvmBuildAdapter : JvmBuildAdapter
 
     protected override void Configure(ProcessStartInfo start)
     {
+        // Windows mvnw.cmd mis-splits non-standard MAVEN_ARGS/MAVEN_OPTS; remove them to keep wrapper runs reliable.
         start.Environment.Remove("MAVEN_ARGS");
         start.Environment.Remove("MAVEN_OPTS");
     }
@@ -89,6 +90,11 @@ public sealed class MavenJvmBuildAdapter : JvmBuildAdapter
         if (request.Module.Length > 0 && request.Module != ".")
         {
             arguments.AddRange(["-pl", request.Module, "-am"]);
+        }
+        IReadOnlyList<string> profiles = ProjectJdk.MavenProfiles(request.WorkspaceRoot);
+        if (profiles.Count > 0)
+        {
+            arguments.Add("-P" + string.Join(',', profiles));
         }
         arguments.Add(request.Task == "classes" ? "compile" : request.Task);
         arguments.AddRange(request.AdditionalArguments);
@@ -149,6 +155,7 @@ public sealed class IdeaJvmBuildAdapter : IJvmBuildAdapter
             throw new InvalidDataException($"Module '{module.Name}' has no Java sources to compile.");
         }
         Directory.CreateDirectory(output);
+        CopyResources(module, output);
         List<string> arguments = [];
         if (toolchain.LanguageVersion is int level)
         {
@@ -222,6 +229,24 @@ public sealed class IdeaJvmBuildAdapter : IJvmBuildAdapter
         }
         files.Sort(StringComparer.Ordinal);
         return files;
+    }
+
+    private static void CopyResources(JvmModule module, string output)
+    {
+        foreach (JvmSourceRoot root in module.SourceRoots)
+        {
+            if (root.Kind != JvmSourceKind.MainResources || !Directory.Exists(root.Path))
+            {
+                continue;
+            }
+            foreach (string file in Directory.EnumerateFiles(root.Path, "*", SearchOption.AllDirectories))
+            {
+                string relative = Path.GetRelativePath(root.Path, file);
+                string destination = Path.Combine(output, relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                File.Copy(file, destination, overwrite: true);
+            }
+        }
     }
 }
 
