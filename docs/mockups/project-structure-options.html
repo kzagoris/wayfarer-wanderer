@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Project Structure — redesign options</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3/dist/tabler-icons.min.css">
+<style>
+:root{--bg:#14171c;--panel:#1b1f26;--raise:#232832;--line:#2f3540;--line2:#444c59;--text:#e6e8eb;--sub:#9aa3ae;--muted:#6c7581;--accent:#5b9cf5;--accentbg:#1f3352;--bad:#f07a7a;--badbg:#4a2224;--good:#6fcf97;--goodbg:#1e3b2b;--mono:"Cascadia Mono",Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;padding:28px;background:var(--bg);color:var(--text);font:13px/1.45 "Segoe UI",Inter,system-ui,sans-serif}
+h1{font-size:20px;font-weight:600;margin:0 0 4px}
+.lede{color:var(--sub);margin:0 0 24px;max-width:760px}
+h2{font-size:15px;font-weight:600;margin:28px 0 4px}
+.note{color:var(--sub);margin:0 0 10px;max-width:760px}
+.rec{display:inline-block;font-size:11px;padding:1px 8px;border-radius:6px;background:var(--accentbg);color:var(--accent);margin-left:8px;vertical-align:2px}
+.win{border:1px solid var(--line2);border-radius:10px;overflow:hidden;background:var(--panel);max-width:900px}
+.title{padding:7px 12px;border-bottom:1px solid var(--line);color:var(--sub);font-size:12px}
+.foot{display:flex;justify-content:flex-end;gap:8px;padding:8px 12px;border-top:1px solid var(--line);background:var(--bg)}
+.flex{display:flex}
+.nav{width:130px;border-right:1px solid var(--line);padding:8px 0;flex:none}
+.nav div{padding:4px 12px;color:var(--sub);display:flex;justify-content:space-between;align-items:center}
+.nav .on{background:var(--accentbg);color:var(--text);box-shadow:inset 2px 0 0 var(--accent)}
+.nav .grp{font-size:11px;color:var(--muted);padding-top:10px}
+.col{width:170px;border-right:1px solid var(--line);flex:none}
+.tb{display:flex;gap:10px;align-items:center;padding:7px 10px;border-bottom:1px solid var(--line);color:var(--sub)}
+.it{padding:5px 10px;display:flex;justify-content:space-between;align-items:center}
+.it.on{background:var(--raise)}
+.tag{font-size:11px;padding:0 7px;border-radius:6px;background:var(--raise);color:var(--sub)}
+.bad{background:var(--badbg);color:var(--bad)}
+.good{background:var(--goodbg);color:var(--good)}
+.tabs{display:flex;gap:18px;border-bottom:1px solid var(--line);padding:0 14px}
+.tabs span{padding:7px 0;color:var(--sub)}
+.tabs .on{color:var(--text);box-shadow:inset 0 -2px 0 var(--accent)}
+.row{display:flex;align-items:center;gap:8px;padding:4px 0}
+.lbl{width:110px;color:var(--sub);flex:none}
+.fld{flex:1;border:1px solid var(--line2);border-radius:6px;padding:3px 8px;display:flex;justify-content:space-between;align-items:center;background:var(--bg)}
+.btn{border:1px solid var(--line2);border-radius:6px;padding:3px 10px;background:var(--raise);white-space:nowrap}
+.primary{background:#f2b84b;border-color:#f2b84b;color:#1b1f26}
+table{width:100%;border-collapse:collapse;table-layout:fixed}
+th{font-weight:600;text-align:left;color:var(--sub);padding:5px 10px;border-bottom:1px solid var(--line)}
+td{padding:5px 10px;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mono{font-family:var(--mono);font-size:12px}
+.pad{padding:10px 14px}
+.card{background:var(--raise);border-radius:8px;padding:10px 12px}
+.big{font-size:16px;font-weight:600}
+.link{color:var(--accent)}
+.bad-t{color:var(--bad)}
+</style>
+</head>
+<body>
+<h1>Project Structure — three directions</h1>
+<p class="lede">Same data as the idea/multi fixture: modules app and core, the JDKs on this machine, and app needing a missing JDK 17.</p>
+
+<h2>A · Three panes, as IntelliJ lays it out — Modules <span class="rec">recommended</span></h2>
+<p class="note">Page list, then the page's items with + − copy, then the selected item in tabs. Dependencies are a table with a scope per row; the module's JDK has its fix beside it.</p>
+<div class="win">
+<div class="title">Project Structure</div>
+<div class="flex" style="min-height:280px">
+<div class="nav"><div class="grp">Project</div><div>Project</div><div class="on">Modules <span class="tag bad">1</span></div><div>Libraries</div><div class="grp">Platform</div><div>JDKs</div><div>Problems <span class="tag bad">1</span></div></div>
+<div class="col"><div class="tb"><i class="ti ti-plus"></i><i class="ti ti-minus"></i><i class="ti ti-copy"></i></div><div class="it on">app <i class="ti ti-alert-triangle bad-t"></i></div><div class="it">core</div></div>
+<div style="flex:1;min-width:0">
+<div class="pad" style="padding-bottom:6px"><div class="row"><span class="lbl">Name</span><span class="fld">app</span></div></div>
+<div class="tabs"><span>Sources</span><span>Paths</span><span class="on">Dependencies</span></div>
+<div class="pad">
+<div class="row"><span class="lbl">Module JDK</span><span class="fld" style="border-color:var(--bad)">Project JDK (17 — missing) <i class="ti ti-chevron-down"></i></span><span class="btn">Download JDK 17…</span></div>
+<div class="tb" style="padding:8px 0;border:none"><span class="btn"><i class="ti ti-plus"></i> Library</span><span class="btn">Maven…</span><span class="btn">Jars…</span><span class="btn">Module</span><span style="margin-left:auto"><i class="ti ti-arrow-up"></i> <i class="ti ti-arrow-down"></i> <i class="ti ti-minus"></i></span></div>
+<table><tr><th style="width:65%">Dependency</th><th>Scope</th></tr>
+<tr><td><i class="ti ti-coffee"></i> JDK 17 (module JDK)</td><td style="color:var(--muted)">—</td></tr>
+<tr><td><i class="ti ti-box"></i> core</td><td><span class="fld" style="padding:1px 8px">Compile <i class="ti ti-chevron-down"></i></span></td></tr>
+<tr><td><i class="ti ti-books"></i> sqlite-jdbc</td><td><span class="fld" style="padding:1px 8px">Runtime <i class="ti ti-chevron-down"></i></span></td></tr></table>
+</div></div></div>
+<div class="foot"><span class="btn primary">Close</span></div>
+</div>
+
+<h2>A · Three panes — JDKs</h2>
+<p class="note">Each JDK is a list item with its version; missing ones are red; detected-but-not-kept sit apart with Keep. The detail pane says what it's used for.</p>
+<div class="win">
+<div class="title">Project Structure</div>
+<div class="flex" style="min-height:250px">
+<div class="nav"><div class="grp">Project</div><div>Project</div><div>Modules</div><div>Libraries</div><div class="grp">Platform</div><div class="on">JDKs</div><div>Problems</div></div>
+<div class="col" style="width:200px"><div class="tb"><i class="ti ti-plus"></i><i class="ti ti-download"></i><i class="ti ti-minus"></i></div>
+<div class="it on">temurin-27 <span class="tag">27</span></div><div class="it">temurin-24 <span class="tag">24</span></div><div class="it">openjdk-22 <span class="tag">22</span></div><div class="it">jdk-8 <span class="tag">8</span></div><div class="it bad-t">gone-a1b2 <span class="tag bad">missing</span></div>
+<div style="font-size:11px;color:var(--muted);padding:8px 10px 2px">Detected, not kept</div><div class="it" style="color:var(--sub)">jdk-1.8.0_392 <span class="btn" style="padding:0 8px">Keep</span></div></div>
+<div class="pad" style="flex:1;min-width:0">
+<div class="row"><span class="lbl">Name</span><span class="fld">temurin-27</span></div>
+<div class="row"><span class="lbl">Home</span><span class="fld mono">~\.jdks\temurin-27.0.1 <i class="ti ti-folder"></i></span></div>
+<div class="row"><span class="lbl">Version</span><span>27.0.1 · Eclipse Temurin · has sources</span></div>
+<div class="row"><span class="lbl">Used by</span><span>untitled122 <span class="tag good">project JDK</span></span></div>
+<div class="row"><span class="lbl">Wayfarer's tools</span><span><i class="ti ti-circle-check" style="color:var(--good)"></i> Runs the language servers</span></div>
+</div></div>
+<div class="foot"><span class="btn primary">Close</span></div>
+</div>
+
+<h2>B · A table with an inspector on every page — JDKs</h2>
+<p class="note">Sortable columns, status tags and a search; the selected row's actions in a bar below. Densest; best with many JDKs, less natural for editing modules.</p>
+<div class="win">
+<div class="title">Project Structure › JDKs</div>
+<div class="tb"><span class="btn"><i class="ti ti-plus"></i> Add</span><span class="btn"><i class="ti ti-download"></i> Download</span><span class="fld" style="margin-left:auto;max-width:200px;flex:none;width:200px"><i class="ti ti-search"></i></span></div>
+<table><tr><th style="width:22%">Name</th><th style="width:10%">Version</th><th style="width:13%">Vendor</th><th>Home</th><th style="width:14%">Status</th></tr>
+<tr style="background:var(--raise)"><td>temurin-27 <i class="ti ti-tool" title="Wayfarer's tools"></i></td><td>27.0.1</td><td>Temurin</td><td class="mono">~\.jdks\temurin-27.0.1</td><td><span class="tag good">project</span></td></tr>
+<tr><td>temurin-24</td><td>24.0.2</td><td>Temurin</td><td class="mono">~\scoop\apps\temurin24-jdk\24.0.2-12</td><td><span class="tag">kept</span></td></tr>
+<tr><td>openjdk-22</td><td>22.0.1</td><td>OpenJDK</td><td class="mono">~\.jdks\openjdk-22.0.1</td><td><span class="tag">detected</span></td></tr>
+<tr><td>jdk-8</td><td>1.8.0_372</td><td>Corretto</td><td class="mono">~\.jdks\corretto-1.8.0_372</td><td><span class="tag">detected</span></td></tr>
+<tr><td>gone-a1b2</td><td>11.0.99</td><td>Zulu</td><td class="mono">C:\Temp\wayfarer-gone-jdk</td><td><span class="tag bad">missing</span></td></tr></table>
+<div class="tb" style="border:none;border-top:1px solid var(--line)"><span>temurin-27 · used by untitled122</span><span style="margin-left:auto" class="btn">Rename…</span><span class="btn">Use for Wayfarer's tools</span><span class="btn">Remove…</span></div>
+</div>
+
+<h2>C · Open on an overview</h2>
+<p class="note">A health summary first, with each problem's fix where it shows; click through to A- or B-style pages for detail.</p>
+<div class="win">
+<div class="title">Project Structure › Overview</div>
+<div class="pad">
+<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px">
+<div class="card"><div style="color:var(--sub)">Project JDK</div><div class="big">temurin-27</div><div class="link">Change</div></div>
+<div class="card" style="background:var(--badbg);color:var(--bad)"><div>Modules</div><div class="big">2 · 1 needs JDK 17</div><div>Download JDK 17…</div></div>
+<div class="card"><div style="color:var(--sub)">Libraries</div><div class="big">3</div><div class="link">Manage</div></div></div>
+<table style="margin-top:12px"><tr><th style="width:20%">Module</th><th style="width:22%">JDK</th><th style="width:14%">Level</th><th>Sources</th><th style="width:12%">Deps</th></tr>
+<tr><td>app</td><td class="bad-t">17 missing</td><td>17</td><td class="mono">app/src</td><td>2</td></tr>
+<tr><td>core</td><td>project</td><td>17</td><td class="mono">core/src</td><td>1</td></tr></table>
+</div></div>
+</body>
+</html>
