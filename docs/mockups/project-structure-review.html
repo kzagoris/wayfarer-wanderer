@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Project Structure — review options</title>
+<style>
+:root{--bg:#eef1f6;--panel:#f6f8fb;--white:#fff;--line:#d9dee7;--line2:#b9c1cd;--text:#1d2430;--sub:#5d6775;--muted:#8a93a0;--sel:#dbe6f8;--accent:#2f5fd8;--teal:#123c3e;--tag:#e3e8ef;--bad:#c63b3b;--src:#2f5fd8;--test:#2e8b57;--res:#8a5cc2;--exc:#c27a1e;--rec:#e2ecff}
+*{box-sizing:border-box}
+body{margin:0;padding:26px;background:#fff;color:var(--text);font:13px/1.45 "Segoe UI",system-ui,sans-serif}
+section{display:none}
+section.shown{display:block}
+h1{font-size:19px;font-weight:600;margin:0 0 6px}
+.lede{color:var(--sub);margin:0 0 18px;max-width:1150px}
+.lede b{color:var(--text);font-weight:600}
+.opts{display:flex;gap:22px;align-items:flex-start}
+.opt{flex:1;min-width:0}
+h2{font-size:14px;font-weight:600;margin:0 0 3px}
+.rec{display:inline-block;font-size:11px;padding:1px 8px;border-radius:6px;background:var(--rec);color:var(--accent);margin-left:6px;vertical-align:1px;font-weight:600}
+.note{color:var(--sub);margin:0 0 10px;min-height:38px}
+.win{border:1px solid var(--line2);border-radius:8px;overflow:hidden;background:var(--panel);box-shadow:0 4px 14px rgba(20,30,50,.08)}
+.title{padding:6px 12px;background:#9c6b1e;color:#fff;font-size:12px;display:flex;gap:7px;align-items:center}
+.title .w{background:#f2c84b;color:#3a2a00;font-weight:700;border-radius:3px;font-size:10px;padding:0 4px}
+.foot{display:flex;justify-content:flex-end;gap:8px;padding:9px 12px;background:#e4e8ef}
+.flex{display:flex}
+.nav{width:104px;border-right:1px solid var(--line);padding:8px 0;flex:none;font-size:12px}
+.nav div{padding:3px 10px}
+.nav .grp{font-weight:600;color:var(--sub);padding-top:8px}
+.nav .on{background:var(--sel);border-radius:4px;margin:0 4px;padding:3px 6px}
+.page{flex:1;min-width:0;padding:12px 14px}
+.ph{font-size:15px;font-weight:600;margin-bottom:10px}
+.col{width:170px;border-right:1px solid var(--line);flex:none;padding-right:8px}
+.it{padding:3px 8px;display:flex;justify-content:space-between;align-items:center;border-radius:4px}
+.it.on{background:var(--sel);box-shadow:inset 2px 0 0 var(--accent)}
+.hd{font-size:12px;font-weight:600;color:var(--sub);padding:8px 8px 2px}
+.hd small{display:block;font-weight:400;color:var(--muted);font-size:11px;line-height:1.3}
+.tag{font-size:11px;padding:0 6px;border-radius:6px;background:var(--tag);color:var(--sub);margin-left:4px}
+.tags{display:flex}
+.det{flex:1;min-width:0;padding-left:14px}
+.row{display:flex;align-items:flex-start;gap:8px;padding:4px 0}
+.lbl{width:96px;color:var(--text);flex:none;padding-top:2px}
+.val{flex:1;min-width:0}
+.sm{color:var(--sub);font-size:12px;margin-top:2px}
+.btn{display:inline-block;border:1px solid var(--line2);border-radius:5px;padding:2px 10px;background:var(--white);white-space:nowrap}
+.primary{background:var(--teal);border-color:var(--teal);color:#fff;padding:3px 18px}
+.combo{display:inline-flex;justify-content:space-between;align-items:center;gap:14px;border:1px solid var(--line2);border-radius:5px;padding:2px 8px;background:var(--white);min-width:180px}
+.combo:after{content:"⌄";color:var(--sub);font-size:12px;margin-top:-4px}
+.field{display:inline-block;border:1.5px solid var(--teal);border-radius:5px;padding:2px 8px;background:var(--white);min-width:200px}
+.band{background:var(--white);border:1px solid var(--line);border-radius:6px;padding:8px 10px;margin-bottom:10px;display:flex;gap:10px;align-items:flex-start}
+.band .k{font-weight:600;padding-top:2px;white-space:nowrap}
+.menu{position:absolute;background:var(--white);border:1px solid var(--line2);border-radius:6px;box-shadow:0 8px 24px rgba(20,30,50,.18);padding:4px 0;z-index:3;min-width:220px}
+.menu div{padding:3px 12px;display:flex;justify-content:space-between;gap:14px}
+.menu .on{background:var(--sel)}
+.menu .mh{font-size:11px;color:var(--muted);font-weight:600;padding-top:6px}
+.menu hr{border:0;border-top:1px solid var(--line);margin:4px 0}
+.menu .d{display:block}
+.menu .d span{display:block;color:var(--sub);font-size:11.5px}
+table{width:100%;border-collapse:collapse;table-layout:fixed}
+th{font-weight:600;text-align:left;color:var(--sub);padding:4px 8px;border-bottom:1px solid var(--line);font-size:12px}
+td{padding:4px 8px;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+tr.on td{background:var(--sel)}
+.mono{font-family:"Cascadia Mono",Consolas,monospace;font-size:11.5px}
+.dlg{background:var(--white)}
+.dlg .body{padding:12px 14px}
+.chk{display:flex;gap:6px;align-items:center;padding:2px 0}
+.box{width:13px;height:13px;border:1.5px solid var(--line2);border-radius:3px;background:#fff;display:inline-block;flex:none}
+.box.on{background:var(--teal);border-color:var(--teal);position:relative}
+.box.on:after{content:"✓";color:#fff;font-size:10px;position:absolute;left:1.5px;top:-3px}
+.drop{border:1px solid var(--line2);border-radius:5px;background:#fff;margin-top:3px;box-shadow:0 6px 18px rgba(20,30,50,.14)}
+.drop div{padding:3px 8px}
+.drop .on{background:var(--sel)}
+.list{border:1px solid var(--line);border-radius:5px;background:#fff;min-height:70px}
+.list div{padding:3px 8px}
+.seg{display:flex;gap:16px;margin:8px 0}
+.seg span{color:var(--sub)}
+.seg .on{color:var(--text);box-shadow:inset 0 -2px 0 var(--accent);padding-bottom:2px}
+.tree div{padding:2px 6px;white-space:nowrap}
+.tree .on{background:var(--sel)}
+.k-src{color:var(--src);font-weight:600}.k-test{color:var(--test);font-weight:600}.k-res{color:var(--res);font-weight:600}.k-exc{color:var(--exc);font-weight:600}
+.mk{display:inline-block;border:1px solid var(--line2);border-radius:5px;padding:1px 8px;background:#fff;font-size:12px;margin-right:4px}
+.mk i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px}
+.say{background:#fff8e6;border:1px solid #efd9a0;border-radius:6px;padding:7px 10px;color:#5a4710;font-size:12px;margin-top:10px}
+.link{color:var(--accent)}
+.dim{color:var(--muted)}
+.rel{position:relative}
+</style>
+</head>
+<body>
+
+<!-- 1 · JDKs -->
+<section id="jdks">
+<h1>1 · JDKs — what “Keep” and “Wayfarer's tools” mean</h1>
+<p class="lede"><b>Today:</b> the top group is the JDK list Wayfarer saves (added, downloaded, or read from IntelliJ). <b>Found on this machine</b> are JDKs it scans from the usual install folders each start: they work, but aren't saved, so they can't be renamed and are forgotten if their folder moves. <b>Keep</b> saves one. <b>Wayfarer's tools</b> is the JDK the Java language server and Wayfarer's own helpers run on (Java 21+). It has nothing to do with what a project builds with, which is why it doesn't belong on every JDK. All three options move it to one line at the top of the page.</p>
+<div class="opts">
+
+<div class="opt">
+<h2>A · Two groups, said plainly</h2>
+<p class="note">Same split as now, with headings that say what each group is. Keep becomes <b>Save to My JDKs</b>, and the note says why you would.</p>
+<div class="win"><div class="title"><span class="w">W</span>Project Structure</div><div class="flex" style="min-height:330px">
+<div class="nav"><div class="grp">Project Settings</div><div>Project</div><div>Modules</div><div>Libraries</div><div class="grp">Platform Settings</div><div class="on">JDKs</div><div>Problems</div></div>
+<div class="page"><div class="ph">JDKs</div>
+<div class="band"><span class="k">Wayfarer runs on</span><div><span class="combo">temurin-27</span><div class="sm">The JDK for the Java language server and code tools. Projects build with their own JDK, set on the Project page.</div></div></div>
+<div class="flex">
+<div class="col"><div style="margin-bottom:6px"><span class="btn">Add…</span> <span class="btn">Download…</span></div>
+<div class="hd">My JDKs</div>
+<div class="it">temurin-27 <span class="tags"><span class="tag">project</span><span class="tag">27</span></span></div>
+<div class="it">temurin-24 <span class="tag">24</span></div>
+<div class="hd">Found, not saved<small>In the usual install folders. Usable as they are.</small></div>
+<div class="it on">openjdk-22 <span class="tag">22</span></div>
+<div class="it">jdk-8 <span class="tag">8</span></div>
+<div class="it">jdk-1.8.0_392 <span class="tag">8</span></div>
+</div>
+<div class="det">
+<div class="row"><span class="lbl">Name</span><div class="val">openjdk-22</div></div>
+<div class="row"><span class="lbl"></span><div class="val"><span class="btn">Save to My JDKs</span><div class="sm">Saving lets you rename it, and Wayfarer remembers it if its folder moves.</div></div></div>
+<div class="row"><span class="lbl">Home</span><div class="val sm" style="margin:0">C:\Users\…\.jdks\openjdk-22.0.1</div></div>
+<div class="row"><span class="lbl">Version</span><div class="val">Java 22.0.1 · openjdk</div></div>
+<div class="row"><span class="lbl">Used by</span><div class="val">No project</div></div>
+</div></div></div></div>
+<div class="foot"><span class="btn primary">Close</span></div></div>
+</div>
+
+<div class="opt">
+<h2>B · One list, as IntelliJ does it <span class="rec">recommended</span></h2>
+<p class="note">The list holds only your JDKs. JDKs found on the machine are offered under <b>Add</b>; picking one saves it. Nothing in the list needs explaining.</p>
+<div class="win"><div class="title"><span class="w">W</span>Project Structure</div><div class="flex" style="min-height:330px">
+<div class="nav"><div class="grp">Project Settings</div><div>Project</div><div>Modules</div><div>Libraries</div><div class="grp">Platform Settings</div><div class="on">JDKs</div><div>Problems</div></div>
+<div class="page"><div class="ph">JDKs</div>
+<div class="band"><span class="k">Wayfarer runs on</span><div><span class="combo">temurin-27</span><div class="sm">The JDK for the Java language server and code tools. Projects build with their own JDK, set on the Project page.</div></div></div>
+<div class="flex">
+<div class="col rel"><div style="margin-bottom:6px"><span class="btn" style="background:var(--sel)">Add ⌄</span></div>
+<div class="menu" style="top:26px;left:0">
+<div>Download JDK…</div><div>Add JDK from Disk…</div><hr>
+<div class="mh">Found on this machine</div>
+<div class="on">openjdk-22 <span class="dim">22</span></div><div>jdk-8 <span class="dim">8</span></div><div>jdk-1.8.0_392 <span class="dim">8</span></div>
+</div>
+<div class="it on">temurin-27 <span class="tags"><span class="tag">project</span><span class="tag">27</span></span></div>
+<div class="it">temurin-24 <span class="tag">24</span></div>
+</div>
+<div class="det">
+<div class="row"><span class="lbl">Name</span><div class="val"><span class="field" style="border-width:1px;border-color:var(--line2)">temurin-27</span></div></div>
+<div class="row"><span class="lbl">Home</span><div class="val sm" style="margin:0">C:\Users\…\.jdks\temurin-27</div></div>
+<div class="row"><span class="lbl">Version</span><div class="val">Java 27 · Temurin</div></div>
+<div class="row"><span class="lbl">Origin</span><div class="val">Downloaded by Wayfarer</div></div>
+<div class="row"><span class="lbl">Used by</span><div class="val">untitled122</div></div>
+</div></div></div></div>
+<div class="foot"><span class="btn primary">Close</span></div></div>
+</div>
+
+<div class="opt">
+<h2>C · One list, everything saved</h2>
+<p class="note">Wayfarer saves every JDK it finds, so there is no second kind. Simplest to read, but it writes to the JDK list without asking.</p>
+<div class="win"><div class="title"><span class="w">W</span>Project Structure</div><div class="flex" style="min-height:330px">
+<div class="nav"><div class="grp">Project Settings</div><div>Project</div><div>Modules</div><div>Libraries</div><div class="grp">Platform Settings</div><div class="on">JDKs</div><div>Problems</div></div>
+<div class="page"><div class="ph">JDKs</div>
+<div class="band"><span class="k">Wayfarer runs on</span><div><span class="combo">temurin-27</span><div class="sm">The JDK for the Java language server and code tools. Projects build with their own JDK, set on the Project page.</div></div></div>
+<div class="flex">
+<div class="col"><div style="margin-bottom:6px"><span class="btn">Add…</span> <span class="btn">Download…</span></div>
+<div class="it">temurin-27 <span class="tags"><span class="tag">project</span><span class="tag">27</span></span></div>
+<div class="it">temurin-24 <span class="tag">24</span></div>
+<div class="it on">openjdk-22 <span class="tag">22</span></div>
+<div class="it">jdk-8 <span class="tag">8</span></div>
+<div class="it">jdk-1.8.0_392 <span class="tag">8</span></div>
+</div>
+<div class="det">
+<div class="row"><span class="lbl">Name</span><div class="val"><span class="field" style="border-width:1px;border-color:var(--line2)">openjdk-22</span></div></div>
+<div class="row"><span class="lbl">Home</span><div class="val sm" style="margin:0">C:\Users\…\.jdks\openjdk-22.0.1</div></div>
+<div class="row"><span class="lbl">Version</span><div class="val">Java 22.0.1 · openjdk</div></div>
+<div class="row"><span class="lbl">Origin</span><div class="val">Found in an install folder</div></div>
+<div class="row"><span class="lbl">Used by</span><div class="val">No project</div></div>
+</div></div></div></div>
+<div class="foot"><span class="btn primary">Close</span></div></div>
+</div>
+
+</div>
+</section>
+
+<!-- 2 · Maven -->
+<section id="maven">
+<h1>2 · Add from Maven — today it asks you to type exact coordinates</h1>
+<p class="lede"><b>IntelliJ</b> opens “Download Library from Maven Repository”: you type part of a name, it searches Maven Central and offers matching <span class="mono">group:artifact:version</span> lines, with tick boxes for transitive dependencies, sources and Javadoc. Both options search Maven Central as you type; B also shows the versions apart and says what will happen.</p>
+<div class="opts">
+
+<div class="opt">
+<h2>A · IntelliJ's dialog</h2>
+<p class="note">A search box with one list of coordinates under it, newest first. Familiar to IntelliJ users; versions of one artifact fill the list.</p>
+<div class="win dlg"><div class="title"><span class="w">W</span>Download Library from Maven Repository</div>
+<div class="body">
+<div style="display:flex;gap:6px"><span class="field" style="flex:1">jackson-databind</span><span class="btn">Search</span></div>
+<div class="drop mono">
+<div class="on">com.fasterxml.jackson.core:jackson-databind:2.18.2</div>
+<div>com.fasterxml.jackson.core:jackson-databind:2.18.1</div>
+<div>com.fasterxml.jackson.core:jackson-databind:2.18.0</div>
+<div>com.fasterxml.jackson.core:jackson-databind:2.17.3</div>
+<div>com.fasterxml.jackson.core:jackson-databind:2.17.2</div>
+</div>
+<div style="margin-top:10px">
+<div class="chk"><span class="box on"></span>Transitive dependencies</div>
+<div class="chk"><span class="box"></span>Sources</div>
+<div class="chk"><span class="box"></span>JavaDocs</div>
+</div>
+</div>
+<div class="foot"><span class="btn primary">OK</span><span class="btn">Cancel</span></div></div>
+</div>
+
+<div class="opt">
+<h2>B · Search, then pick the version <span class="rec">recommended</span></h2>
+<p class="note">Artifacts first, one row each with its latest version; the version is a choice beside it. The bottom line says what Add will do.</p>
+<div class="win dlg"><div class="title"><span class="w">W</span>Add Library from Maven</div>
+<div class="body">
+<div class="row" style="align-items:center"><span class="lbl" style="width:70px">Search</span><span class="field" style="flex:1">jackson databind</span></div>
+<table style="margin-top:6px"><tr><th style="width:38%">Artifact</th><th>Group</th><th style="width:70px">Latest</th></tr>
+<tr class="on"><td>jackson-databind</td><td class="dim">com.fasterxml.jackson.core</td><td>2.18.2</td></tr>
+<tr><td>jackson-datatype-jsr310</td><td class="dim">com.fasterxml.jackson.datatype</td><td>2.18.2</td></tr>
+<tr><td>jackson-dataformat-yaml</td><td class="dim">com.fasterxml.jackson.dataformat</td><td>2.18.2</td></tr>
+<tr><td>jackson-module-kotlin</td><td class="dim">com.fasterxml.jackson.module</td><td>2.18.2</td></tr></table>
+<div class="row" style="align-items:center;margin-top:8px"><span class="lbl" style="width:70px">Version</span><span class="combo" style="min-width:120px">2.18.2</span></div>
+<div class="chk" style="margin-left:78px"><span class="box on"></span>Also add what it depends on</div>
+<div class="chk" style="margin-left:78px"><span class="box on"></span>Download sources, for Go to Declaration</div>
+<div class="chk" style="margin-left:78px"><span class="box"></span>Download Javadoc</div>
+<div class="sm" style="margin-top:8px">Adds <span class="mono">com.fasterxml.jackson.core:jackson-databind:2.18.2</span> to the project, then asks which modules use it.</div>
+</div>
+<div class="foot"><span class="btn primary">Add</span><span class="btn">Cancel</span></div></div>
+</div>
+
+</div>
+</section>
+
+<!-- 3 · Jars or folder -->
+<section id="jars">
+<h1>3 · Add Jars or Folder — one button opens two pickers in a row</h1>
+<p class="lede"><b>Today</b> it opens a jar picker; if you cancel it, a folder picker opens next, so Cancel doesn't cancel. Windows can't pick jars and folders in one picker, so the two need their own doors. (A folder can hold .class files or jars; Wayfarer adds both.)</p>
+<div class="opts">
+
+<div class="opt">
+<h2>A · Two buttons</h2>
+<p class="note">Add Jars… and Add Folder…, each with its own picker; Cancel stops. Then it asks the library's name, as now.</p>
+<div class="win"><div class="title"><span class="w">W</span>Project Structure</div><div class="flex" style="min-height:190px">
+<div class="nav"><div class="grp">Project Settings</div><div>Project</div><div>Modules</div><div class="on">Libraries</div><div class="grp">Platform Settings</div><div>JDKs</div><div>Problems</div></div>
+<div class="page"><div class="ph">Libraries</div>
+<div><span class="btn">Add from Maven…</span> <span class="btn" style="background:var(--sel)">Add Jars…</span> <span class="btn">Add Folder…</span></div>
+<table style="margin-top:8px"><tr><th>Library</th><th>Classes</th></tr>
+<tr><td>sqlite-jdbc</td><td class="dim">sqlite-jdbc-3.46.jar</td></tr></table>
+</div></div>
+<div class="foot"><span class="btn primary">Close</span></div></div>
+</div>
+
+<div class="opt">
+<h2>B · One dialog that builds the library <span class="rec">recommended</span></h2>
+<p class="note">Add from Disk… opens a dialog: a name, and a list you fill with jars and folders in any mix. You see what you're adding before you add it.</p>
+<div class="win dlg"><div class="title"><span class="w">W</span>Add Library from Disk</div>
+<div class="body">
+<div class="row" style="align-items:center"><span class="lbl" style="width:60px">Name</span><span class="field" style="flex:1">sqlite-jdbc</span></div>
+<div style="margin:8px 0 4px">Jars and folders</div>
+<div style="display:flex;gap:8px">
+<div class="list mono" style="flex:1"><div>lib/sqlite-jdbc-3.46.jar</div><div style="background:var(--sel)">lib/native/</div></div>
+<div style="display:flex;flex-direction:column;gap:5px"><span class="btn">Add Jars…</span><span class="btn">Add Folder…</span><span class="btn">Remove</span></div>
+</div>
+<div class="sm" style="margin-top:6px">A jar goes on the classpath as it is. A folder adds the .class files and the jars in it.</div>
+</div>
+<div class="foot"><span class="btn primary">Add</span><span class="btn">Cancel</span></div></div>
+</div>
+
+</div>
+</section>
+
+<!-- 4a · Module JDK -->
+<section id="modjdk">
+<h1>4 · A JDK on the Project page and again on each module — is it needed?</h1>
+<p class="lede"><b>Why both exist:</b> IntelliJ makes the project's JDK the default and lets one module use another, e.g. a library that must still build on Java 8 beside an app on 21. In a one-module project the module's box only repeats the project's, so it reads as a second setting to keep in step. Both options keep the override for those who need it.</p>
+<div class="opts">
+
+<div class="opt">
+<h2>A · Inherit, override on request <span class="rec">recommended</span></h2>
+<p class="note">The module says which JDK it uses and that it comes from the project. A box appears only once you choose another, with a way back.</p>
+<div class="win"><div class="title"><span class="w">W</span>Project Structure</div><div class="flex" style="min-height:170px">
+<div class="nav"><div class="grp">Project Settings</div><div>Project</div><div class="on">Modules</div><div>Libraries</div><div class="grp">Platform Settings</div><div>JDKs</div><div>Problems</div></div>
+<div class="page"><div class="ph">Modules</div>
+<div class="row"><span class="lbl">Name</span><div class="val">untitled122</div></div>
+<div class="row"><span class="lbl">JDK</span><div class="val">temurin-27 · Java 27 <span class="tag">from the project</span> <span class="btn" style="margin-left:6px">Use Another JDK…</span><div class="sm">Set on the Project page. Choose another only if this module must build on a different Java.</div></div></div>
+<div class="row"><span class="lbl">Language level</span><div class="val">27, as the JDK</div></div>
+</div></div>
+<div class="foot"><span class="btn primary">Close</span></div></div>
+</div>
+
+<div class="opt">
+<h2>B · Only where there is more than one module</h2>
+<p class="note">A one-module project shows no module JDK at all, just where it is set. Projects with several modules keep today's box.</p>
+<div class="win"><div class="title"><span class="w">W</span>Project Structure</div><div class="flex" style="min-height:170px">
+<div class="nav"><div class="grp">Project Settings</div><div>Project</div><div class="on">Modules</div><div>Libraries</div><div class="grp">Platform Settings</div><div>JDKs</div><div>Problems</div></div>
+<div class="page"><div class="ph">Modules</div>
+<div class="row"><span class="lbl">Name</span><div class="val">untitled122</div></div>
+<div class="row"><span class="lbl">JDK</span><div class="val sm" style="margin:0">The project's JDK, temurin-27 (Java 27). <span class="link">Change it on the Project page</span>.</div></div>
+<div class="row"><span class="lbl">Language level</span><div class="val">27</div></div>
+</div></div>
+<div class="foot"><span class="btn primary">Close</span></div></div>
+</div>
+
+</div>
+</section>
+
+<!-- 4b · Mark folder -->
+<section id="mark">
+<h1>4 · “Mark Folder…” — say what marking is and what each mark does</h1>
+<p class="lede"><b>Marking</b> tells Wayfarer what a folder holds: <span class="k-src">Sources</span> are compiled, <span class="k-test">Tests</span> are compiled apart and see test-only libraries, <span class="k-res">Resources</span> are copied beside the classes, <span class="k-exc">Excluded</span> is left out of search and compiling. Today the button only says “Mark Folder…” and always marks Sources. <b>IntelliJ</b> shows the module's folders as a tree, with a Mark as button per kind above it.</p>
+<div class="opts">
+
+<div class="opt">
+<h2>A · Folder tree, as IntelliJ shows it <span class="rec">recommended</span></h2>
+<p class="note">Every folder of the module, marked ones coloured. Pick a folder, press what it holds. The legend under the buttons explains each mark.</p>
+<div class="win"><div class="title"><span class="w">W</span>Project Structure</div><div class="flex" style="min-height:290px">
+<div class="nav"><div class="grp">Project Settings</div><div>Project</div><div class="on">Modules</div><div>Libraries</div><div class="grp">Platform Settings</div><div>JDKs</div><div>Problems</div></div>
+<div class="page"><div class="ph">Modules</div>
+<div class="seg"><span class="on">Sources</span><span>Paths</span><span>Dependencies</span></div>
+<div style="margin-bottom:4px"><span class="dim" style="margin-right:6px">Mark as</span><span class="mk"><i style="background:var(--src)"></i>Sources</span><span class="mk"><i style="background:var(--test)"></i>Tests</span><span class="mk"><i style="background:var(--res)"></i>Resources</span><span class="mk"><i style="background:var(--exc)"></i>Excluded</span></div>
+<div class="sm" style="margin-bottom:6px">Sources compile into the program; Tests compile apart; Resources are copied as they are; Excluded is ignored.</div>
+<div class="list tree"><div>▾ untitled122</div><div>&nbsp;&nbsp;&nbsp;▸ .idea</div><div>&nbsp;&nbsp;&nbsp;▸ <span class="k-exc">out</span></div><div class="on">&nbsp;&nbsp;&nbsp;▾ <span class="k-src">src</span> <span class="dim">Sources</span></div><div>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;▸ com</div><div>&nbsp;&nbsp;&nbsp;▸ <span class="k-test">test</span> <span class="dim">Tests</span></div><div>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;docs</div></div>
+</div></div>
+<div class="foot"><span class="btn primary">Close</span></div></div>
+</div>
+
+<div class="opt">
+<h2>B · Today's table, with a described menu</h2>
+<p class="note">The button names the action and opens a menu with each mark explained; a folder picker follows. Less to build, but you don't see unmarked folders.</p>
+<div class="win"><div class="title"><span class="w">W</span>Project Structure</div><div class="flex" style="min-height:290px">
+<div class="nav"><div class="grp">Project Settings</div><div>Project</div><div class="on">Modules</div><div>Libraries</div><div class="grp">Platform Settings</div><div>JDKs</div><div>Problems</div></div>
+<div class="page"><div class="ph">Modules</div>
+<div class="seg"><span class="on">Sources</span><span>Paths</span><span>Dependencies</span></div>
+<div class="sm" style="margin:0 0 6px">Marked folders tell Wayfarer what each folder holds. A folder that isn't marked isn't compiled.</div>
+<div class="rel"><span class="btn" style="background:var(--sel)">Mark a Folder as ⌄</span>
+<div class="menu" style="top:24px;left:0;width:300px">
+<div class="d on"><b class="k-src">Sources…</b><span>Java code the module compiles into the program</span></div>
+<div class="d"><b class="k-test">Tests…</b><span>Test code, compiled apart, with test-only libraries</span></div>
+<div class="d"><b class="k-res">Resources…</b><span>Files copied beside the classes as they are</span></div>
+<div class="d"><b class="k-exc">Excluded…</b><span>Left out of search, indexing and compiling</span></div>
+</div></div>
+<table style="margin-top:8px"><tr><th>Folder</th><th style="width:110px">Marked as</th></tr>
+<tr><td>src</td><td>Sources</td></tr><tr><td>test</td><td>Tests</td></tr></table>
+</div></div>
+<div class="foot"><span class="btn primary">Close</span></div></div>
+</div>
+
+</div>
+</section>
+
+<script>
+const id = location.hash.slice(1);
+document.querySelectorAll('section').forEach(s => { if (!id || s.id === id) s.classList.add('shown'); });
+</script>
+</body>
+</html>

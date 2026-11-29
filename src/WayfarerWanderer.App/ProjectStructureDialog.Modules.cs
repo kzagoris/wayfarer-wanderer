@@ -4,7 +4,6 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Platform.Storage;
 using Passenger.Core;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.Jvm;
@@ -20,10 +19,15 @@ public sealed partial class ProjectStructureDialog
     public const string PathsTab = "Paths";
     public const string DependenciesTab = "Dependencies";
 
-    /// <summary>What the module JDK box offers first: the project's own JDK, as IntelliJ's "Project SDK".</summary>
-    private const string ProjectJdkChoice = "Project JDK";
-
     private string moduleTab = SourcesTab;
+
+    /// <summary>The module whose JDK box is open after Use Another JDK…, before a JDK of its own is chosen.</summary>
+    private string? choosingJdkFor;
+
+    /// <summary>The folders open in the Sources tab's tree, and the one chosen there.</summary>
+    private readonly HashSet<string> openFolders = new(PathNames.Comparer);
+    private string? chosenFolder;
+    private string? foldersOpenedFor;
 
     /// <summary>The tab the Modules page shows for its module; Sources at first, as IntelliJ opens it.</summary>
     public string ModuleTab
@@ -150,17 +154,40 @@ public sealed partial class ProjectStructureDialog
 
     // ---- the module's JDK ----
 
-    /// <summary>The module's JDK: an IntelliJ module's to choose (the project's or one of the table's), another's as the
-    /// build resolved it; a missing one with Download JDK… beside it.</summary>
+    /// <summary>Whether an IntelliJ module takes the project's JDK: it then says so, with Use Another JDK… to give it its own.</summary>
+    private bool InheritsJdk(JvmModule module) =>
+        IsIdea && File.Exists(ImlOf(module)) && IdeaProjectWriter.ModuleJdk(ImlOf(module)) is null && choosingJdkFor != module.Id;
+
+    /// <summary>The project's JDK in words, as a module that takes it shows it.</summary>
+    private string ProjectJdkWords() => ProjectJdkName() is not { } name ? "No project JDK chosen"
+        : JdkRegistry.Current.Named(name) is { } jdk ? $"{jdk.Name} · Java {jdk.Feature}"
+        : $"{name}, not on this machine";
+
+    /// <summary>The module's JDK: an IntelliJ module's the project's (said so, with Use Another JDK…) or its own, chosen in a
+    /// box whose first choice is the project's again; another's as the build resolved it; a missing one with Download
+    /// JDK… beside it.</summary>
     private Control ModuleJdkField(JvmModule module)
     {
         JvmToolchain jdk = module.CompileToolchain;
-        StackPanel field = new() { Orientation = Orientation.Horizontal, Spacing = Gaps.Normal };
-        if (IsIdea && File.Exists(ImlOf(module)))
+        WrapPanel field = new() { Orientation = Orientation.Horizontal, ItemSpacing = Gaps.Normal, LineSpacing = Gaps.Tight };
+        if (InheritsJdk(module))
+        {
+            field.Children.Add(new TextBlock { Text = ProjectJdkWords(), VerticalAlignment = VerticalAlignment.Center });
+            field.Children.Add(FactTag("from the project"));
+            Button another = new() { Content = "Use Another JDK…" };
+            ToolTip.SetTip(another, "Give this module a JDK of its own instead of the project's");
+            another.Click += (_, _) =>
+            {
+                choosingJdkFor = module.Id;
+                ShowPage();
+            };
+            field.Children.Add(another);
+        }
+        else if (IsIdea && File.Exists(ImlOf(module)))
         {
             string iml = ImlOf(module);
             string? own = IdeaProjectWriter.ModuleJdk(iml);
-            string projectChoice = ProjectJdkName() is { } project ? $"{ProjectJdkChoice} ({project})" : ProjectJdkChoice;
+            string projectChoice = ProjectJdkName() is { } project ? $"The project's JDK ({project})" : "The project's JDK";
             List<string> choices = [projectChoice, .. JdkRegistry.Current.All().Select(j => j.Name)];
             if (own is not null && !choices.Contains(own))
             {
@@ -176,9 +203,15 @@ public sealed partial class ProjectStructureDialog
                     {
                         Try(() =>
                         {
-                            IdeaProjectWriter.SetModuleJdk(iml, name);
+                            IdeaProjectWriter.SetModuleJdk(iml, name is null ? null : KeptName(name));
                             Changed = true;
                         });
+                    }
+                    if (name is null)
+                    {
+                        // Back to the project's: the field says so again.
+                        choosingJdkFor = null;
+                        Avalonia.Threading.Dispatcher.UIThread.Post(ShowPage);
                     }
                 }
             };
@@ -212,6 +245,10 @@ public sealed partial class ProjectStructureDialog
 
     private string ModuleJdkNote(JvmModule module)
     {
+        if (InheritsJdk(module))
+        {
+            return "Set on the Project page. Use another only if this module must build on a different Java.";
+        }
         JvmToolchain jdk = module.CompileToolchain;
         string asked = jdk.Requirement is { } requirement ? $"Asked for by {requirement.Source}: {requirement.Describe()}." : "Nothing asks for a particular JDK.";
         if (jdk.Missing)
@@ -226,40 +263,13 @@ public sealed partial class ProjectStructureDialog
     private void ShowModuleSources(StackPanel tab, JvmModule module)
     {
         string iml = ImlOf(module);
-        bool editable = IsIdea && File.Exists(iml);
-        ColumnTitles titles = ColumnTitles.Of(editable ? "*,170,32" : "*,170", ["Folder", "Marked as"]);
-        StackPanel table = new() { Children = { titles } };
-        if (editable)
+        if (IsIdea && File.Exists(iml))
         {
-            Button add = new() { Content = "Mark Folder…" };
-            add.Click += (_, _) => UnawaitedWork.Observe(MarkFolderAsync(iml, module.Root));
-            tab.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = Gaps.Normal, Children = { add } });
-            IReadOnlyList<(string Folder, string Kind)> folders = IdeaProjectWriter.SourceFolders(iml);
-            foreach ((string folder, string kind) in folders)
-            {
-                if (kind == "Excluded")
-                {
-                    table.Children.Add(titles.Ruled(Cell(Relative(folder)), Cell(kind, muted: true)));
-                    continue;
-                }
-                ComboBox box = new() { ItemsSource = IdeaProjectWriter.FolderKinds, SelectedItem = kind, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, Gaps.Hair),
-                    [Avalonia.Automation.AutomationProperties.NameProperty] = $"{Relative(folder)} marked as" };
-                box.SelectionChanged += (_, _) =>
-                {
-                    if (box.SelectedItem is string chosen && chosen != kind)
-                    {
-                        Try(() => MarkFolder(iml, folder, chosen));
-                    }
-                };
-                table.Children.Add(titles.Ruled(Cell(Relative(folder)), box, RemoveButton($"Unmark {Relative(folder)}", () => Try(() => MarkFolder(iml, folder, null)))));
-            }
-            if (folders.Count == 0)
-            {
-                table.Children.Add(MutedText.Wrapped("No folder is marked, so the module compiles nothing. Mark its source folder."));
-            }
-            tab.Children.Add(table);
+            ShowFolderTree(tab, module, iml);
             return;
         }
+        ColumnTitles titles = ColumnTitles.Of("*,170", ["Folder", "Marked as"]);
+        StackPanel table = new() { Children = { titles } };
         foreach (JvmSourceRoot source in module.SourceRoots)
         {
             table.Children.Add(titles.Ruled(Cell(Relative(source.Path)), Cell(KindWords(source.Kind), muted: true)));
@@ -277,14 +287,217 @@ public sealed partial class ProjectStructureDialog
         ShowPage();
     }
 
-    private async Task MarkFolderAsync(string iml, string moduleRoot)
+    /// <summary>A row of the Sources tab's tree: a folder of the module, how deep it is, whether it has folders in it and
+    /// is open, and what it is marked as (null for nothing).</summary>
+    private sealed record FolderRow(string Path, string Name, int Depth, bool HasFolders, bool Open, string? Kind);
+
+    /// <summary>What each mark means, on its button's tip and in the line under the buttons.</summary>
+    public static string MarkMeaning(string kind) => kind switch
     {
-        IStorageFolder? start = await StorageProvider.TryGetFolderFromPathAsync(moduleRoot);
-        IReadOnlyList<IStorageFolder> folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Mark Folder as Sources", SuggestedStartLocation = start });
-        if (folders.FirstOrDefault()?.TryGetLocalPath() is { } folder)
+        "Sources" => "Java code the module compiles into the program",
+        "Tests" => "Test code, compiled apart, with the test-only libraries",
+        "Resources" => "Files copied beside the program's classes as they are",
+        "Test Resources" => "Files copied beside the tests' classes as they are",
+        _ => "Left out of search, indexing and compiling",
+    };
+
+    /// <summary>The colour a mark is drawn in, in the tree and on its button.</summary>
+    private static string MarkColour(string kind) => kind switch
+    {
+        "Sources" => TokenKeys.Link,
+        "Tests" or "Test Resources" => TokenKeys.Vcs_File_Added,
+        "Resources" => TokenKeys.Vcs_File_Unversioned,
+        _ => TokenKeys.Warning,
+    };
+
+    /// <summary>The Sources tab of an IntelliJ module, as IntelliJ lays it out: Mark as buttons, one per kind, over the
+    /// module's folders as a tree, each marked one in its kind's colour. A folder is chosen in the tree, then marked.</summary>
+    private void ShowFolderTree(StackPanel tab, JvmModule module, string iml)
+    {
+        Dictionary<string, string> marks = new(PathNames.Comparer);
+        foreach ((string folder, string kind) in IdeaProjectWriter.SourceFolders(iml))
         {
-            Try(() => MarkFolder(iml, folder, "Sources"));
+            marks[folder] = kind;
         }
+        string top = Path.GetFullPath(module.Root);
+        if (foldersOpenedFor != module.Id)
+        {
+            // Opened at first down to every marked folder, so each mark shows.
+            foldersOpenedFor = module.Id;
+            openFolders.Clear();
+            openFolders.Add(top);
+            foreach (string marked in marks.Keys)
+            {
+                for (string? up = Path.GetDirectoryName(marked); up is not null && PathNames.Within(up, top); up = Path.GetDirectoryName(up))
+                {
+                    openFolders.Add(up);
+                }
+            }
+            chosenFolder = marks.Keys.FirstOrDefault(k => marks[k] != "Excluded") ?? top;
+        }
+        WrapPanel buttons = new() { Orientation = Orientation.Horizontal, ItemSpacing = Gaps.Tight, LineSpacing = Gaps.Tight };
+        buttons.Children.Add(new TextBlock { Text = "Mark as", Classes = { StyleClasses.Muted }, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, Gaps.Tight, 0) });
+        List<Button> markButtons = [];
+        foreach (string kind in IdeaProjectWriter.FolderKinds)
+        {
+            Border swatch = new() { Width = 9, Height = 9, CornerRadius = new CornerRadius(2), Margin = new Thickness(0, 0, Gaps.Tight, 0), VerticalAlignment = VerticalAlignment.Center };
+            swatch.Bind(Border.BackgroundProperty, swatch.GetResourceObservable(MarkColour(kind)));
+            Button mark = new() { Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { swatch, new TextBlock { Text = kind } } } };
+            ToolTip.SetTip(mark, $"{kind}: {MarkMeaning(kind)}");
+            string chosenKind = kind;
+            mark.Click += (_, _) =>
+            {
+                if (chosenFolder is { } folder)
+                {
+                    Try(() => MarkFolder(iml, folder, chosenKind));
+                }
+            };
+            buttons.Children.Add(mark);
+            markButtons.Add(mark);
+        }
+        Button unmark = new() { Content = "Unmark" };
+        ToolTip.SetTip(unmark, "Take the chosen folder's mark off");
+        unmark.Click += (_, _) =>
+        {
+            if (chosenFolder is { } folder)
+            {
+                Try(() => MarkFolder(iml, folder, null));
+            }
+        };
+        buttons.Children.Add(unmark);
+        tab.Children.Add(buttons);
+        tab.Children.Add(FormRows.Note("Marks tell Wayfarer what a folder holds. Sources compile into the program; Tests compile apart, with the test-only libraries; Resources are copied beside the classes; Excluded is left out. A folder that isn't marked isn't compiled."));
+        if (!marks.Values.Any(kind => kind == "Sources"))
+        {
+            tab.Children.Add(MutedText.Wrapped("No folder is marked as Sources, so the module compiles nothing. Choose its source folder below and press Sources."));
+        }
+        ListBox tree = new() { Classes = { StyleClasses.Tree }, [Avalonia.Automation.AutomationProperties.NameProperty] = "Folders" };
+        List<FolderRow> rows = [];
+        void Walk(string folder, int depth)
+        {
+            List<string> inside = SubFolders(folder);
+            bool open = openFolders.Contains(folder);
+            rows.Add(new FolderRow(folder, depth == 0 ? module.Name : Path.GetFileName(folder), depth, inside.Count > 0, open, marks.GetValueOrDefault(folder)));
+            if (open)
+            {
+                foreach (string sub in inside)
+                {
+                    Walk(sub, depth + 1);
+                }
+            }
+        }
+        Walk(top, 0);
+        void Toggle(FolderRow row)
+        {
+            if (!row.HasFolders)
+            {
+                return;
+            }
+            if (!openFolders.Remove(row.Path))
+            {
+                openFolders.Add(row.Path);
+            }
+            chosenFolder = row.Path;
+            ShowPage();
+        }
+        ReusedRows.Use(tree, () =>
+        {
+            TextBlock chevron = new() { Width = 14, VerticalAlignment = VerticalAlignment.Center, Classes = { StyleClasses.Muted } };
+            TextBlock name = new() { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+            TextBlock kind = ListRow.DetailText();
+            kind.HorizontalAlignment = HorizontalAlignment.Left;
+            DockPanel.SetDock(kind, Dock.Left);
+            DockPanel.SetDock(chevron, Dock.Left);
+            DockPanel.SetDock(name, Dock.Left);
+            FolderRow? shown = null;
+            chevron.Tapped += (_, e) =>
+            {
+                if (shown is not null)
+                {
+                    Toggle(shown);
+                    e.Handled = true;
+                }
+            };
+            DockPanel row = new() { LastChildFill = false, Children = { chevron, name, kind } };
+            row.DoubleTapped += (_, _) =>
+            {
+                if (shown is not null)
+                {
+                    Toggle(shown);
+                }
+            };
+            return row.Showing<FolderRow>(folder =>
+            {
+                shown = folder;
+                row.Margin = new Thickness(folder.Depth * 16, 0, 0, 0);
+                chevron.Text = folder.HasFolders ? (folder.Open ? "▾" : "▸") : string.Empty;
+                name.Text = folder.Name;
+                name.FontWeight = folder.Kind is null ? FontWeight.Normal : FontWeight.SemiBold;
+                if (folder.Kind is { } marked)
+                {
+                    name.Bind(TextBlock.ForegroundProperty, name.GetResourceObservable(MarkColour(marked)));
+                }
+                else
+                {
+                    name.ClearValue(TextBlock.ForegroundProperty);
+                }
+                kind.Text = folder.Kind ?? string.Empty;
+                ToolTip.SetTip(row, folder.Kind is { } k ? $"{Relative(folder.Path)}: {k}, {MarkMeaning(k).ToLowerInvariant()}" : Relative(folder.Path));
+            });
+        });
+        tree.ItemsSource = rows;
+        tree.SelectedItem = rows.FirstOrDefault(r => PathNames.Same(r.Path, chosenFolder ?? top));
+        void Enable()
+        {
+            FolderRow? chosen = tree.SelectedItem as FolderRow;
+            foreach (Button mark in markButtons)
+            {
+                mark.IsEnabled = chosen is not null;
+            }
+            unmark.IsEnabled = chosen?.Kind is not null;
+        }
+        tree.SelectionChanged += (_, _) =>
+        {
+            if (tree.SelectedItem is FolderRow row)
+            {
+                chosenFolder = row.Path;
+            }
+            Enable();
+        };
+        tree.KeyDown += (_, e) =>
+        {
+            if (tree.SelectedItem is FolderRow row && ((e.Key == Avalonia.Input.Key.Right && !row.Open) || (e.Key == Avalonia.Input.Key.Left && row.Open)))
+            {
+                Toggle(row);
+                e.Handled = true;
+            }
+        };
+        Enable();
+        Border box = new() { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Child = tree };
+        box.Bind(Border.BorderBrushProperty, box.GetResourceObservable(TokenKeys.Divider));
+        tab.Children.Add(box);
+    }
+
+    /// <summary>The folders in a folder, by name; none where it can't be read.</summary>
+    private static List<string> SubFolders(string folder)
+    {
+        try
+        {
+            return [.. Directory.EnumerateDirectories(folder).Order(StringComparer.OrdinalIgnoreCase)];
+        }
+        catch (Exception unreadable) when (unreadable is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>The folders the Sources tab's tree shows now, each with its depth and mark, for tests.</summary>
+    public IReadOnlyList<string> FolderRows(JvmModule module)
+    {
+        StackPanel tab = new();
+        ShowFolderTree(tab, module, ImlOf(module));
+        return tab.Children.OfType<Border>().Select(b => b.Child).OfType<ListBox>().SelectMany(l => l.ItemsSource!.Cast<FolderRow>())
+            .Select(r => $"{new string(' ', r.Depth * 2)}{r.Name}{(r.Kind is null ? string.Empty : $"    {r.Kind}")}").ToList();
     }
 
     private static string KindWords(JvmSourceKind kind) => kind switch
@@ -355,7 +568,8 @@ public sealed partial class ProjectStructureDialog
         library.Click += (_, _) => UnawaitedWork.Observe(AddProjectLibrariesAsync(iml, "COMPILE"));
         Button maven = new() { Content = "Add from Maven…" };
         maven.Click += (_, _) => UnawaitedWork.Observe(AddMavenAsync(iml, "COMPILE"));
-        Button jars = new() { Content = "Add Jars or Folder…" };
+        Button jars = new() { Content = "Add from Disk…" };
+        ToolTip.SetTip(jars, "A library of jars and folders on disk");
         jars.Click += (_, _) => UnawaitedWork.Observe(AddJarsAsync(iml, "COMPILE"));
         tab.Children.Add(new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = Gaps.Normal, LineSpacing = Gaps.Normal, Children = { library, maven, jars } });
         ColumnTitles titles = ColumnTitles.Of("*,110,130,32", ["Dependency", "Kind", "Scope"]);
@@ -432,7 +646,7 @@ public sealed partial class ProjectStructureDialog
         IReadOnlyList<string> offered = LibrariesNotIn(iml);
         if (offered.Count == 0)
         {
-            problem.Text = "Every project library is in this module already. Add one with Add from Maven… or Add Jars or Folder….";
+            problem.Text = "Every project library is in this module already. Add one with Add from Maven… or Add from Disk….";
             problem.IsVisible = true;
             return;
         }
@@ -506,10 +720,10 @@ public sealed partial class ProjectStructureDialog
     }
 
     /// <summary>Adds a Maven library to the project and to a module's dependencies.</summary>
-    public void AddMavenLibrary(string iml, string coordinates, bool transitive, string scope)
+    public void AddMavenLibrary(string iml, string coordinates, bool transitive, string scope, bool sources = false, bool javadoc = false)
     {
         string name = IdeaProjectWriter.Libraries(root).FirstOrDefault(l => l.MavenId == coordinates.Trim())?.Name
-            ?? IdeaProjectWriter.AddMavenLibrary(root, coordinates, transitive).Name;
+            ?? IdeaProjectWriter.AddMavenLibrary(root, coordinates, transitive, sources, javadoc).Name;
         IdeaProjectWriter.AddDependency(iml, name, scope);
         Changed = true;
     }
@@ -522,9 +736,12 @@ public sealed partial class ProjectStructureDialog
         Changed = true;
     }
 
-    private async Task AddMavenAsync(string? iml, string scope)
+    /// <summary>Add from Maven…: the library is the project's, and goes to <paramref name="iml"/>'s module, or with none to
+    /// the modules the person ticks next.</summary>
+    public async Task AddMavenAsync(string? iml, string scope)
     {
-        if (await Ask("Add Library from Maven", "Coordinates (group:artifact:version):", string.Empty) is not { Length: > 0 } coordinates)
+        string where = iml is null ? "to the project, then asks which modules use it" : $"to the project and to {Path.GetFileNameWithoutExtension(iml)}";
+        if (await AskMaven(where) is not { } choice)
         {
             return;
         }
@@ -533,12 +750,12 @@ public sealed partial class ProjectStructureDialog
         {
             if (iml is null)
             {
-                added = IdeaProjectWriter.AddMavenLibrary(root, coordinates, transitive: true).Name;
+                added = IdeaProjectWriter.AddMavenLibrary(root, choice.Coordinates, choice.Transitive, choice.Sources, choice.Javadoc).Name;
                 Changed = true;
             }
             else
             {
-                AddMavenLibrary(iml, coordinates, transitive: true, scope);
+                AddMavenLibrary(iml, choice.Coordinates, choice.Transitive, scope, choice.Sources, choice.Javadoc);
             }
             ShowPage();
         });
@@ -548,24 +765,14 @@ public sealed partial class ProjectStructureDialog
         }
     }
 
-    private async Task AddJarsAsync(string? iml, string scope)
+    /// <summary>Add from Disk…: a library of jars and folders, the project's, going where Add from Maven's goes.</summary>
+    public async Task AddJarsAsync(string? iml, string scope)
     {
-        IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-        {
-            Title = "Add Jars",
-            AllowMultiple = true,
-            FileTypeFilter = [new FilePickerFileType("Jars") { Patterns = ["*.jar"] }],
-        });
-        List<string> paths = [.. files.Select(f => f.TryGetLocalPath()).OfType<string>()];
-        if (paths.Count == 0)
-        {
-            IReadOnlyList<IStorageFolder> folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Add Folder of Jars" });
-            paths = [.. folders.Select(f => f.TryGetLocalPath()).OfType<string>()];
-        }
-        if (paths.Count == 0 || await Ask("Add Library", "Library name:", Path.GetFileNameWithoutExtension(paths[0])) is not { Length: > 0 } name)
+        if (await AskDiskLibrary() is not { Paths.Count: > 0 } library)
         {
             return;
         }
+        (string name, IReadOnlyList<string> paths) = (library.Name, library.Paths);
         string? added = null;
         Try(() =>
         {

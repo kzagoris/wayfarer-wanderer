@@ -1,3 +1,4 @@
+using Passenger.Core;
 using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.Tests;
@@ -132,6 +133,45 @@ public sealed class ProjectStructureTests : IDisposable
         Assert.Single(IdeaProjectWriter.Libraries(project));
         Assert.Throws<ArgumentException>(() => IdeaProjectWriter.AddMavenLibrary(project, "org.junit.jupiter:junit-jupiter:5.11.0", true));
         Assert.Throws<ArgumentException>(() => IdeaProjectWriter.AddMavenLibrary(project, "not-coordinates", true));
+
+        // Sources and Javadoc are listed as IntelliJ lists them, beside the classes in the local repository.
+        IdeaProjectLibrary gson = IdeaProjectWriter.AddMavenLibrary(project, "com.google.code.gson:gson:2.11.0", transitive: false, sources: true, javadoc: true);
+        string written = File.ReadAllText(gson.File);
+        Assert.Contains("<JAVADOC>\n      <root url=\"jar://$MAVEN_REPOSITORY$/com/google/code/gson/gson/2.11.0/gson-2.11.0-javadoc.jar!/\" />\n    </JAVADOC>", written, StringComparison.Ordinal);
+        Assert.Contains("<SOURCES>\n      <root url=\"jar://$MAVEN_REPOSITORY$/com/google/code/gson/gson/2.11.0/gson-2.11.0-sources.jar!/\" />\n    </SOURCES>", written, StringComparison.Ordinal);
+        Assert.Contains("include-transitive-deps=\"false\"", written, StringComparison.Ordinal);
+        Assert.Equal(["jar://$MAVEN_REPOSITORY$/com/google/code/gson/gson/2.11.0/gson-2.11.0.jar!/"], IdeaProjectWriter.Libraries(project).Single(l => l.Name == gson.Name).Classes);
+    }
+
+    [Fact]
+    public void AFolderIsMarkedExcludedAndBackAsIntelliJWritesIt()
+    {
+        string project = Directory.CreateDirectory(Path.Combine(root, "marks")).FullName;
+        string iml = Path.Combine(project, "marks.iml");
+        File.WriteAllText(iml, """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <module type="JAVA_MODULE" version="4">
+              <component name="NewModuleRootManager" inherit-compiler-output="true">
+                <content url="file://$MODULE_DIR$">
+                  <sourceFolder url="file://$MODULE_DIR$/src" isTestSource="false" />
+                </content>
+                <orderEntry type="inheritedJdk" />
+              </component>
+            </module>
+            """);
+        string output = Directory.CreateDirectory(Path.Combine(project, "out")).FullName;
+        string src = Path.Combine(project, "src");
+
+        IdeaProjectWriter.SetSourceFolder(iml, output, "Excluded");
+        Assert.Contains("<excludeFolder url=\"file://$MODULE_DIR$/out\" />", File.ReadAllText(iml), StringComparison.Ordinal);
+        Assert.Contains(IdeaProjectWriter.SourceFolders(iml), f => PathNames.Same(f.Folder, output) && f.Kind == "Excluded");
+        // Excluding a source folder takes its source mark off; marking it again takes the exclusion off.
+        IdeaProjectWriter.SetSourceFolder(iml, src, "Excluded");
+        Assert.DoesNotContain("<sourceFolder", File.ReadAllText(iml), StringComparison.Ordinal);
+        IdeaProjectWriter.SetSourceFolder(iml, src, "Tests");
+        Assert.Equal([(src, "Tests"), (output, "Excluded")], IdeaProjectWriter.SourceFolders(iml).Select(f => (f.Folder, f.Kind)));
+        IdeaProjectWriter.SetSourceFolder(iml, output, null);
+        Assert.DoesNotContain("excludeFolder", File.ReadAllText(iml), StringComparison.Ordinal);
     }
 
     private JdkRegistry Isolated(string? file) => new(file, () => [], Path.Combine(root, "no-intellij"));

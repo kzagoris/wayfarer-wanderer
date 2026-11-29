@@ -102,6 +102,12 @@ public sealed partial class ProjectStructureDialog : IdeWindow
     /// all ticked at first or none; null on Cancel. A test sets another.</summary>
     public Func<string, string, IReadOnlyList<string>, bool, Task<IReadOnlyList<string>?>> Choose { get; set; } = null!;
 
+    /// <summary>Add Library from Maven, told where Add puts the library; null on Cancel. A test sets another.</summary>
+    public Func<string, Task<MavenChoice?>> AskMaven { get; set; } = null!;
+
+    /// <summary>Add Library from Disk; null on Cancel. A test sets another.</summary>
+    public Func<Task<DiskLibrary?>> AskDiskLibrary { get; set; } = null!;
+
     /// <summary>Opens a file in the window (a build file); none when the dialog stands alone.</summary>
     public Action<string>? OpenFile { get; set; }
 
@@ -132,6 +138,8 @@ public sealed partial class ProjectStructureDialog : IdeWindow
         Ask ??= (title, label, value) => new AskDialog(title, label, value).ShowDialog<string?>(this);
         Confirm ??= (title, text, detail) => new ConfirmDialog(title, text, "Remove", detail: detail).ShowDialog<bool>(this);
         Choose ??= (title, text, items, ticked) => new ChooseDialog(title, text, items, ticked).ShowDialog<IReadOnlyList<string>?>(this);
+        AskMaven ??= where => new MavenLibraryDialog(new MavenCentral(JdkDownloads.Http), where).ShowDialog<MavenChoice?>(this);
+        AskDiskLibrary ??= () => new DiskLibraryDialog(root).ShowDialog<DiskLibrary?>(this);
     }
 
     private void ShowPage()
@@ -307,6 +315,7 @@ public sealed partial class ProjectStructureDialog : IdeWindow
     /// choice for the project.</summary>
     public void ChooseProjectJdk(string name)
     {
+        name = KeptName(name);
         if (IsIdea)
         {
             IdeaProjectWriter.SetProjectJdk(root, name);
@@ -352,7 +361,8 @@ public sealed partial class ProjectStructureDialog : IdeWindow
         IReadOnlyList<IdeaProjectLibrary> libraries = IdeaProjectWriter.Libraries(root);
         Button maven = new() { Content = "Add from Maven…" };
         maven.Click += (_, _) => UnawaitedWork.Observe(AddMavenAsync(null, "COMPILE"));
-        Button jars = new() { Content = "Add Jars or Folder…" };
+        Button jars = new() { Content = "Add from Disk…" };
+        ToolTip.SetTip(jars, "A library of jars and folders on disk");
         jars.Click += (_, _) => UnawaitedWork.Observe(AddJarsAsync(null, "COMPILE"));
         body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = Gaps.Normal, Children = { maven, jars } });
         ColumnTitles titles = ColumnTitles.Of("*,2*,32", ["Library", "Classes"]);
@@ -366,7 +376,7 @@ public sealed partial class ProjectStructureDialog : IdeWindow
         }
         if (libraries.Count == 0)
         {
-            table.Children.Add(MutedText.Wrapped("The project has no libraries. Add one from Maven, or from jars on disk."));
+            table.Children.Add(MutedText.Wrapped("The project has no libraries. Add one from Maven, or from jars and folders on disk."));
         }
         body.Children.Add(table);
         body.Children.Add(FormRows.Note("A library added here is the project's, and goes to the modules you choose next. Add it to another module later from its Dependencies. A Maven library's jars are downloaded into the local repository when the project is imported."));

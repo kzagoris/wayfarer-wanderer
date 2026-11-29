@@ -11,13 +11,20 @@ using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App;
 
-/// <summary>The JDKs page: the JDK table in a list, each JDK with its Java version (missing ones marked, the project's
-/// tagged, those found but not kept in a group of their own), beside the chosen JDK's name, home, version, sources, where
-/// it came from, who uses it and whether Wayfarer's tools run on it, with what can be done to it.</summary>
+/// <summary>The JDKs page, as IntelliJ's Platform SDKs: the JDK Wayfarer itself runs on, in one box over the page; then
+/// the JDKs kept in the table in a list, each with its Java version (missing ones marked, the project's tagged), beside
+/// the chosen JDK's name, home, version, sources, where it came from and who uses it, with what can be done to it. The
+/// JDKs found in the usual install folders but not kept are offered under Add, where choosing one keeps it.</summary>
 public sealed partial class ProjectStructureDialog
 {
-    /// <summary>A row of the JDK list: a group's heading, a JDK, or a kept JDK whose folder is gone.</summary>
-    private sealed record JdkRow(string Name, string? Heading = null, Jdk? Jdk = null, MissingKeptJdk? Missing = null);
+    /// <summary>A row of the JDK list: a JDK, or a kept JDK whose folder is gone.</summary>
+    private sealed record JdkRow(string Name, Jdk? Jdk = null, MissingKeptJdk? Missing = null);
+
+    /// <summary>A choice of the Wayfarer runs on box: a JDK by name, or none to let Wayfarer pick.</summary>
+    private sealed record ToolingChoice(string Text, Jdk? Jdk)
+    {
+        public override string ToString() => Text;
+    }
 
     /// <summary>The JDK table as the page lists it: each JDK's name, version, distribution, home and what it lacks.</summary>
     public IReadOnlyList<string> JdkRows() =>
@@ -27,62 +34,155 @@ public sealed partial class ProjectStructureDialog
             .. JdkRegistry.Current.MissingKept().Select(jdk => $"{jdk.Name}    missing    {jdk.Home}"),
         ];
 
-    private List<JdkRow> JdkList()
+    /// <summary>The JDKs the page lists: those kept in the table, newest first, then kept ones whose folder is gone.</summary>
+    private static List<JdkRow> JdkList()
     {
-        IReadOnlyList<Jdk> jdks = JdkRegistry.Current.All();
-        List<JdkRow> rows = [.. jdks.Where(j => j.Origin != JdkOrigin.Detected).OrderByDescending(j => j.Feature).ThenBy(j => j.Name, StringComparer.OrdinalIgnoreCase).Select(j => new JdkRow(j.Name, Jdk: j))];
+        List<JdkRow> rows = [.. JdkRegistry.Current.All().Where(j => j.Origin != JdkOrigin.Detected).OrderByDescending(j => j.Feature).ThenBy(j => j.Name, StringComparer.OrdinalIgnoreCase).Select(j => new JdkRow(j.Name, Jdk: j))];
         rows.AddRange(JdkRegistry.Current.MissingKept().Select(m => new JdkRow(m.Name, Missing: m)));
-        List<Jdk> detected = [.. jdks.Where(j => j.Origin == JdkOrigin.Detected).OrderByDescending(j => j.Feature)];
-        if (detected.Count > 0)
-        {
-            rows.Add(new JdkRow("Found on this machine", Heading: "Found on this machine"));
-            rows.AddRange(detected.Select(j => new JdkRow(j.Name, Jdk: j)));
-        }
         return rows;
     }
+
+    /// <summary>The JDKs found in the usual install folders and not kept, newest first, which Add offers.</summary>
+    public static IReadOnlyList<Jdk> FoundJdks() => [.. JdkRegistry.Current.All().Where(j => j.Origin == JdkOrigin.Detected).OrderByDescending(j => j.Feature)];
+
+    /// <summary>The name a JDK chosen by name is kept under: a found one is kept first, as choosing it in a box keeps it.</summary>
+    public static string KeptName(string name) =>
+        JdkRegistry.Current.Named(name) is { Origin: JdkOrigin.Detected } found ? JdkRegistry.Current.Add(found.Home).Name : name;
 
     private void ShowJdks()
     {
         List<JdkRow> rows = JdkList();
         ListBox list = new() { Classes = { StyleClasses.Tree }, [Avalonia.Automation.AutomationProperties.NameProperty] = "JDKs" };
         ReusedRows.Use(list, JdkItem);
-        ListRow.Headings(list, item => item is JdkRow { Heading: not null });
         list.ItemsSource = rows;
         ContentControl detail = new();
         list.SelectionChanged += (_, _) =>
         {
-            if (list.SelectedItem is JdkRow { Heading: null } row)
+            if (list.SelectedItem is JdkRow row)
             {
                 selectedJdk = row.Name;
                 problem.IsVisible = false;
                 detail.Content = new ScrollViewer { Content = JdkDetail(row) };
             }
         };
-        Button add = new() { Content = "Add…" };
-        ToolTip.SetTip(add, "Add a JDK from a folder on disk");
-        add.Click += (_, _) => UnawaitedWork.Observe(AddJdkFromDiskAsync());
-        Button download = new() { Content = "Download…" };
-        ToolTip.SetTip(download, "Download a JDK");
-        download.Click += (_, _) => UnawaitedWork.Observe(DownloadJdkAsync(null));
-        StackPanel actions = new() { Orientation = Orientation.Horizontal, Spacing = Gaps.Normal, Margin = new Thickness(0, 0, Gaps.Normal, Gaps.Normal), Children = { add, download } };
+        Button add = new() { Content = "Add ▾" };
+        ToolTip.SetTip(add, "Download a JDK, add one from disk, or keep one found on this machine");
+        add.Click += (_, _) => AddMenu().ShowAt(add);
+        StackPanel actions = new() { Orientation = Orientation.Horizontal, Spacing = Gaps.Normal, Margin = new Thickness(0, 0, Gaps.Normal, Gaps.Normal), Children = { add } };
         DockPanel.SetDock(actions, Dock.Top);
         Border column = new() { BorderThickness = Hairlines.After, Margin = new Thickness(0, 0, Gaps.Page, 0), Child = new DockPanel { Children = { actions, list } } };
         column.Bind(Border.BorderBrushProperty, column.GetResourceObservable(TokenKeys.Divider));
-        Grid page = new() { ColumnDefinitions = new ColumnDefinitions("230,*"), Children = { column, detail } };
+        Grid lists = new() { ColumnDefinitions = new ColumnDefinitions("230,*"), Children = { column, detail } };
         Grid.SetColumn(detail, 1);
-        pageHost.Content = page;
-        JdkRow? chosen = rows.FirstOrDefault(r => r.Heading is null && r.Name == selectedJdk) ?? rows.FirstOrDefault(r => r.Heading is null && r.Name == ProjectJdkName()) ?? rows.FirstOrDefault(r => r.Heading is null);
+        Control tooling = ToolingBand();
+        DockPanel.SetDock(tooling, Dock.Top);
+        pageHost.Content = new DockPanel { Children = { tooling, lists } };
+        JdkRow? chosen = rows.FirstOrDefault(r => r.Name == selectedJdk) ?? rows.FirstOrDefault(r => r.Name == ProjectJdkName()) ?? rows.FirstOrDefault();
         if (chosen is null)
         {
-            detail.Content = MutedText.Wrapped("No JDK is on this machine yet. Download one, or add one from a folder on disk.");
+            detail.Content = MutedText.Wrapped(FoundJdks().Count > 0
+                ? "No JDK is kept yet. Add offers the ones found on this machine, or downloads one."
+                : "No JDK is on this machine yet. Add downloads one, or adds one from a folder on disk.");
             return;
         }
         list.SelectedItem = chosen;
     }
 
+    /// <summary>Add's menu: Download JDK…, Add JDK from Disk…, then each JDK found on this machine, which choosing keeps.</summary>
+    private MenuFlyout AddMenu()
+    {
+        MenuFlyout menu = new() { Placement = Avalonia.Controls.PlacementMode.BottomEdgeAlignedLeft };
+        MenuItem download = new() { Header = "Download JDK…" };
+        download.Click += (_, _) => UnawaitedWork.Observe(DownloadJdkAsync(null));
+        MenuItem disk = new() { Header = "Add JDK from Disk…" };
+        disk.Click += (_, _) => UnawaitedWork.Observe(AddJdkFromDiskAsync());
+        menu.Items.Add(download);
+        menu.Items.Add(disk);
+        IReadOnlyList<Jdk> found = FoundJdks();
+        if (found.Count > 0)
+        {
+            menu.Items.Add(new Separator());
+            menu.Items.Add(new MenuItem { Header = "Found on this machine", IsEnabled = false });
+            foreach (Jdk jdk in found)
+            {
+                MenuItem keep = new() { Header = $"{jdk.Name}    Java {jdk.Feature}" };
+                ToolTip.SetTip(keep, $"Keep {jdk.Home} in the JDK list");
+                keep.Click += (_, _) => Try(() => KeepJdk(jdk.Home));
+                menu.Items.Add(keep);
+            }
+        }
+        return menu;
+    }
+
+    /// <summary>Keeps a JDK found on this machine in the table, and shows it.</summary>
+    public void KeepJdk(string home)
+    {
+        selectedJdk = JdkRegistry.Current.Add(home).Name;
+        Changed = true;
+        ShowPage();
+    }
+
+    /// <summary>The box over the page: the JDK Wayfarer's own tools run on, Automatic or one of Java 21 or later.</summary>
+    private Control ToolingBand()
+    {
+        List<ToolingChoice> choices = [new ToolingChoice(AutomaticWords(), null)];
+        choices.AddRange(JdkRegistry.Current.All().Where(j => j.Feature >= ToolingJvms.Minimum).OrderByDescending(j => j.Feature)
+            .Select(j => new ToolingChoice($"{j.Name} · Java {j.Feature}", j)));
+        string? named = JdkRegistry.Current.ToolingName;
+        ComboBox box = new()
+        {
+            MinWidth = 280,
+            ItemsSource = choices,
+            SelectedItem = choices.FirstOrDefault(c => c.Jdk is not null && string.Equals(c.Jdk.Name, named, StringComparison.OrdinalIgnoreCase)) ?? choices[0],
+            [Avalonia.Automation.AutomationProperties.NameProperty] = "Wayfarer runs on",
+        };
+        box.SelectionChanged += (_, _) =>
+        {
+            if (box.SelectedItem is ToolingChoice chosen && !string.Equals(chosen.Jdk?.Name, JdkRegistry.Current.ToolingName, StringComparison.OrdinalIgnoreCase))
+            {
+                Try(() =>
+                {
+                    if (chosen.Jdk is { } jdk)
+                    {
+                        UseForTools(jdk);
+                    }
+                    else
+                    {
+                        JdkRegistry.Current.ToolingName = null;
+                        ShowPage();
+                    }
+                });
+            }
+        };
+        Grid row = FormRows.Of("Wayfarer runs on", new StackPanel { Children = { box } },
+            [FormRows.Note($"The JDK for the Java language server and Wayfarer's own tools; Java {ToolingJvms.Minimum} or later. Projects build with their own JDK, set on the Project page.")]);
+        Border band = new() { BorderThickness = Hairlines.Below, Padding = new Thickness(0, 0, Gaps.Group, Gaps.Wide), Margin = new Thickness(0, 0, 0, Gaps.Wide), Child = row };
+        band.Bind(Border.BorderBrushProperty, band.GetResourceObservable(TokenKeys.Divider));
+        return band;
+    }
+
+    /// <summary>Automatic, with the JDK it comes to now when nothing is chosen.</summary>
+    private static string AutomaticWords()
+    {
+        if (JdkRegistry.Current.ToolingName is not null)
+        {
+            return "Automatic";
+        }
+        try
+        {
+            ToolingJvm jvm = ToolingJvms.Find();
+            string real = JdkRegistry.Resolved(jvm.Home);
+            string name = JdkRegistry.Current.All().FirstOrDefault(j => PathNames.Same(j.Home, jvm.Home) || PathNames.Same(JdkRegistry.Resolved(j.Home), real))?.Name ?? jvm.Home;
+            return $"Automatic: {name} · Java {jvm.Feature}";
+        }
+        catch (ToolingJvmMissingException)
+        {
+            return $"Automatic: none of Java {ToolingJvms.Minimum} or later found";
+        }
+    }
+
     private Control JdkItem()
     {
-        TextBlock group = ListRow.Heading();
         TextBlock name = new() { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         Border project = FactTag("project");
         Border version = FactTag(string.Empty);
@@ -90,14 +190,10 @@ public sealed partial class ProjectStructureDialog
         StackPanel tags = new() { Orientation = Orientation.Horizontal, Spacing = Gaps.Tight, Margin = new Thickness(Gaps.Normal, 0, Gaps.Tight, 0), Children = { project, version, missing } };
         DockPanel.SetDock(tags, Dock.Right);
         DockPanel item = new() { Children = { tags, name } };
-        Panel shown = new() { Children = { group, item } };
-        return shown.Showing<JdkRow>(row =>
+        return item.Showing<JdkRow>(row =>
         {
-            group.IsVisible = row.Heading is not null;
-            item.IsVisible = row.Heading is null;
-            group.Text = row.Heading;
             name.Text = row.Name;
-            project.IsVisible = row.Heading is null && row.Name == ProjectJdkName();
+            project.IsVisible = row.Name == ProjectJdkName();
             version.IsVisible = row.Jdk is not null;
             Tags.WordsOf(version).Text = row.Jdk?.Feature.ToString(CultureInfo.InvariantCulture);
             missing.IsVisible = row.Missing is not null;
@@ -109,41 +205,24 @@ public sealed partial class ProjectStructureDialog
     {
         StackPanel detail = new() { Spacing = Gaps.Normal, Margin = new Thickness(0, 0, Gaps.Group, Gaps.Group) };
         Jdk? jdk = row.Jdk;
-        bool kept = jdk is null || jdk.Origin != JdkOrigin.Detected;
-        // The name: renamed in place where Wayfarer keeps the JDK; a JDK only found is kept first.
-        if (kept)
+        TextBox name = new() { Text = row.Name, MinWidth = 260, [Avalonia.Automation.AutomationProperties.NameProperty] = "JDK name" };
+        void Commit()
         {
-            TextBox name = new() { Text = row.Name, MinWidth = 260, [Avalonia.Automation.AutomationProperties.NameProperty] = "JDK name" };
-            void Commit()
+            if (name.Text?.Trim() is { Length: > 0 } newName && newName != row.Name)
             {
-                if (name.Text?.Trim() is { Length: > 0 } newName && newName != row.Name)
-                {
-                    Try(() => RenameJdk(row.Name, newName));
-                }
+                Try(() => RenameJdk(row.Name, newName));
             }
-            name.KeyDown += (_, e) =>
-            {
-                if (e.Key == Key.Enter)
-                {
-                    Commit();
-                    e.Handled = true;
-                }
-            };
-            name.LostFocus += (_, _) => Commit();
-            detail.Children.Add(FormRows.Of("Name", new StackPanel { Children = { name } }, [FormRows.Note("Renaming changes this machine's choices and Wayfarer's tools; a project's own files keep the name they hold.")]));
         }
-        else
+        name.KeyDown += (_, e) =>
         {
-            Button keep = new() { Content = "Keep" };
-            keep.Click += (_, _) => Try(() =>
+            if (e.Key == Key.Enter)
             {
-                selectedJdk = JdkRegistry.Current.Add(jdk!.Home).Name;
-                Changed = true;
-                ShowPage();
-            });
-            detail.Children.Add(FormRows.Of("Name", new StackPanel { Orientation = Orientation.Horizontal, Spacing = Gaps.Normal, Children = { new TextBlock { Text = row.Name, VerticalAlignment = VerticalAlignment.Center }, keep } },
-                [FormRows.Note("Found where JDKs are installed. Keep it to rename it or to remember it if it moves.")]));
-        }
+                Commit();
+                e.Handled = true;
+            }
+        };
+        name.LostFocus += (_, _) => Commit();
+        detail.Children.Add(FormRows.Of("Name", new StackPanel { Children = { name } }, [FormRows.Note("Renaming changes this machine's choices and Wayfarer's tools; a project's own files keep the name they hold.")]));
         string home = jdk?.Home ?? row.Missing!.Home;
         SelectableTextBlock path = new() { Text = home, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
         path.Classes.Add(StyleClasses.Muted);
@@ -173,33 +252,15 @@ public sealed partial class ProjectStructureDialog
         {
             usedBy.Children.Add(FactTag("this project's JDK"));
         }
+        if (string.Equals(row.Name, JdkRegistry.Current.ToolingName, StringComparison.OrdinalIgnoreCase))
+        {
+            usedBy.Children.Add(FactTag("Wayfarer runs on it"));
+        }
         detail.Children.Add(FormRows.Of("Used by", usedBy));
-        if (jdk is not null)
-        {
-            detail.Children.Add(FormRows.Of("Wayfarer's tools", ToolsField(jdk), [FormRows.Note("The JDK the language servers and Wayfarer's own tools run on.")]));
-        }
-        if (kept)
-        {
-            Button remove = new() { Content = "Remove…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, Gaps.Wide, 0, 0) };
-            remove.Click += (_, _) => UnawaitedWork.Observe(RemoveJdkAsync());
-            detail.Children.Add(FormRows.Of(null, remove));
-        }
+        Button remove = new() { Content = "Remove…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, Gaps.Wide, 0, 0) };
+        remove.Click += (_, _) => UnawaitedWork.Observe(RemoveJdkAsync());
+        detail.Children.Add(FormRows.Of(null, remove));
         return detail;
-    }
-
-    private Control ToolsField(Jdk jdk)
-    {
-        if (jdk.Name == JdkRegistry.Current.ToolingName)
-        {
-            return Words("Runs Wayfarer's tools");
-        }
-        Button use = new() { Content = "Use for Wayfarer's Tools" };
-        if (jdk.Feature < ToolingJvms.Minimum)
-        {
-            ToolButtons.Grey(use, $"Wayfarer's tools need Java {ToolingJvms.Minimum} or later");
-        }
-        use.Click += (_, _) => Try(() => UseForTools(jdk));
-        return new StackPanel { Orientation = Orientation.Horizontal, Children = { use } };
     }
 
     private static TextBlock Words(string text) => new() { Text = text, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
@@ -209,7 +270,7 @@ public sealed partial class ProjectStructureDialog
         JdkOrigin.Added => "Added from disk",
         JdkOrigin.Downloaded => "Downloaded by Wayfarer",
         JdkOrigin.IntelliJ => "IntelliJ IDEA's JDK table",
-        _ => "Found where JDKs are installed, not kept",
+        _ => "Found in an install folder",
     };
 
     public void UseForTools(Jdk jdk)

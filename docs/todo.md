@@ -68,3 +68,17 @@ It needs the language servers' diagnostics first:
 - Draw them in the editor (squiggles, the error stripe) as Passenger's `CodeEditor` already can.
 - A Problems tool window (`ToolWindowIds.Problems` is reserved) listing them per file.
 - Then the widget: the shown file's errors and warnings, a click opening Problems, as Passenger's `AnalysisButton`.
+
+## Maven library sources reach IntelliJ, not Wayfarer's editor
+
+**Status:** partial (since 2026-11-29). Add from Maven… fetches a library's `-sources` and `-javadoc` jars into the
+local repository and lists them in `.idea/libraries/*.xml` as IntelliJ does (`MavenCentral.cs`, `IdeaProjectWriter`),
+so IntelliJ shows them. Wayfarer's own Go to Declaration into such a library still finds no source.
+
+It needs:
+
+- `IdeaPlatform.ReadLibraries` and `HostLibrary` to carry a library's `SOURCES` roots, and the host to resolve them as it
+  resolves `CLASSES` (`RepositoryLibraries.java`, the `sources` classifier).
+- The classpath sent to JDT LS to attach them (a source attachment per jar).
+- The import to fetch a listed sources jar that is missing, as it fetches the classes, so a project opened on another
+  machine has them too.

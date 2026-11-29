@@ -86,7 +86,7 @@ from `gradle-daemon-jvm.properties`. Maven picks toolchains from `~/.m2/toolchai
 |---|---|---|
 | Project JDK | `.wayfarer/project.json` schema 2 holds a **requirement** (name, feature, vendor). The starter templates commit it (`!.wayfarer/project.json` in their `.gitignore`). A person's choice for one project on this machine lives in Wayfarer's state (`ProjectJdkChoices`) and wins over the shared requirement. Schema 1 paths still read. | None for the project level. |
 | JDK table | `JdkRegistry` (`jdks.json`): kept JDKs, then IntelliJ's `jdk.table.xml` names, then JDKs `JdkScanner` detects. The client sends the table in `HostImportParams.Jdks`. The host doesn't search the disk. Step 6: rename and remove update what points at a name, a kept JDK whose home is gone is listed as missing with Locate…, each JDK records its `src.zip`, and changes are merged with another window's. | No Javadoc roots. |
-| Tooling JVM | A registry **name** (`JdkRegistry.ToolingName`, kept in `jdks.json`), then `JAVA_HOME`, `PATH`, then the newest Java 21 or later in the registry (`ToolingJvm.cs`). An older path setting is registered and replaced by its name. When none is found, a banner offers **Download Temurin 21…** and **Choose…**. Project Structure's JDKs page sets it (**Use for Wayfarer's Tools**). | None. |
+| Tooling JVM | A registry **name** (`JdkRegistry.ToolingName`, kept in `jdks.json`), then `JAVA_HOME`, `PATH`, then the newest Java 21 or later in the registry (`ToolingJvm.cs`). An older path setting is registered and replaced by its name. When none is found, a banner offers **Download Temurin 21…** and **Choose…**. Project Structure's JDKs page sets it (**Wayfarer runs on**). | None. |
 | Per-module JDKs | `JvmEnvironment` carries `required {name, feature, vendor, source}`. The host settles each module against the table in the shared order (`protocol/jdk-resolution.json`). An unmet requirement leaves `Home` null (`JvmToolchain.Missing`). | None. |
 | Missing-JDK banner | Names the first missing requirement and how many more. **Choose…** picks from the table or adds from disk; **Download…** opens the Download JDK dialog for the requirement. Either reimports. | None. |
 | JDKs for Gradle and Maven | Step 3: `BuildJdks` passes the table to the wrappers (`-Porg.gradle.java.installations.paths`, `--global-toolchains`) and the host passes it to the Tooling API (`GradleJdks.java`). | None. |
@@ -305,8 +305,8 @@ opens the same in the other.
   exported entries (theirs in turn), and runtime everything it runs with. An unresolved macro is a module `Problem`
   naming the variable and the library; Wayfarer's own path variables live in `path-variables.json` (`IdeaPlatform`).
   "Set path variable…" in the window comes with Project Structure's Problems page (step 6).
-- **Writer (client):** *built in step 6 as `IdeaProjectWriter`.* "Add library → From Maven…" (coordinates, transitive yes or no, scope) writes
-  `.idea/libraries/<name>.xml` and the `orderEntry`. "Add jars or folder" writes a plain library. Writes are
+- **Writer (client):** *built in step 6 as `IdeaProjectWriter`.* "Add from Maven…" (coordinates, transitive yes or no, sources and Javadoc roots, scope) writes
+  `.idea/libraries/<name>.xml` and the `orderEntry`. "Add from Disk…" writes a plain library. Writes are
   atomic, keep unknown elements and attributes, and trigger the normal reimport through `buildInputs`.
 
 For **Maven and Gradle projects**, Wayfarer doesn't keep a library table. Project Structure shows the imported modules
@@ -325,11 +325,22 @@ One dialog, opened from File › Project Structure… and the missing-JDK banner
 - **Project:** name, JDK (a combo box of registry names plus "Download JDK…" and "Add JDK from disk…"), language
   level, output folder (IntelliJ projects only).
 - **Modules:** sources, paths and dependencies tabs. They can be edited for IntelliJ projects. For Maven or Gradle they
-  are read-only and show where each value came from.
+  are read-only and show where each value came from. An IntelliJ module that takes the project's JDK says so ("from
+  the project") with **Use Another JDK…**; only then does a box appear, its first choice the project's JDK again. The
+  Sources tab is IntelliJ's folder tree: **Mark as** Sources, Tests, Resources, Test Resources or Excluded (each
+  explained on its tip and in a line under the buttons), then the module's folders, each marked one in its colour.
 - **Libraries:** IntelliJ projects only. A library added here is followed by **Choose Modules** (every module ticked),
   as in IntelliJ, so jars added the way a course's slides say (Libraries › + › Java) reach the module's classpath. The
-  Modules page's **Add Library…** adds an existing project library to one module.
-- **JDKs** (platform): the registry. Add, remove, rename, download, and see which projects use each.
+  Modules page's **Add Library…** adds an existing project library to one module. **Add from Maven…** searches Maven
+  Central as you type (`MavenCentral.cs`): one row per artifact with its newest version, the versions in a box, tick
+  boxes for what it depends on, its sources and its Javadoc (fetched into the local repository and listed in the
+  library as IntelliJ lists them), and a line saying what Add does. Coordinates typed whole are added as they are when
+  the search can't be reached. **Add from Disk…** opens one dialog with a name and a list of jars and folders, each
+  picker on a button of its own.
+- **JDKs** (platform): the registry, as IntelliJ's Platform SDKs. **Wayfarer runs on** (the tooling JVM, Automatic or
+  a JDK of Java 21 or later) is one box over the page. The list holds the kept JDKs only; JDKs found in the usual
+  install folders are offered under **Add** with Download JDK… and Add JDK from Disk…, and choosing one keeps it (as
+  choosing a found JDK in the Project or module box does). Remove, rename, and see which projects use each.
 - **Problems:** missing JDKs, missing libraries and module `Problem`s, each with its fix.
 
 ### 3.7 The JDK a launch runs on

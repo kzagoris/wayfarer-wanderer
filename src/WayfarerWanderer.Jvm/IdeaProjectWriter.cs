@@ -44,8 +44,9 @@ public static class IdeaProjectWriter
     }
 
     /// <summary>Writes a repository library for <paramref name="coordinates"/> (<c>group:artifact:version</c>) whose jar
-    /// sits in <c>$MAVEN_REPOSITORY$</c>; the import downloads it there when it is missing.</summary>
-    public static IdeaProjectLibrary AddMavenLibrary(string root, string coordinates, bool transitive)
+    /// sits in <c>$MAVEN_REPOSITORY$</c>; the import downloads it there when it is missing. With <paramref name="sources"/>
+    /// or <paramref name="javadoc"/> its <c>-sources</c> and <c>-javadoc</c> jars are listed as IntelliJ lists them.</summary>
+    public static IdeaProjectLibrary AddMavenLibrary(string root, string coordinates, bool transitive, bool sources = false, bool javadoc = false)
     {
         string[] parts = coordinates.Trim().Split(':');
         if (parts.Length < 3 || parts.Any(part => part.Length == 0))
@@ -53,7 +54,9 @@ public static class IdeaProjectWriter
             throw new ArgumentException($"{coordinates} is not group:artifact:version.", nameof(coordinates));
         }
         (string group, string artifact, string version) = (parts[0], parts[1], parts[^1]);
-        string jar = $"jar://$MAVEN_REPOSITORY$/{group.Replace('.', '/')}/{artifact}/{version}/{artifact}-{version}.jar!/";
+        string Jar(string suffix) => $"jar://$MAVEN_REPOSITORY$/{group.Replace('.', '/')}/{artifact}/{version}/{artifact}-{version}{suffix}.jar!/";
+        string jar = Jar(string.Empty);
+        static string Roots(string tag, string? url) => url is null ? $"<{tag} />" : $"<{tag}>\n      <root url=\"{Escape(url)}\" />\n    </{tag}>";
         string name = coordinates.Trim();
         string xml = $"""
             <component name="libraryTable">
@@ -62,8 +65,8 @@ public static class IdeaProjectWriter
                 <CLASSES>
                   <root url="{Escape(jar)}" />
                 </CLASSES>
-                <JAVADOC />
-                <SOURCES />
+                {Roots("JAVADOC", javadoc ? Jar("-javadoc") : null)}
+                {Roots("SOURCES", sources ? Jar("-sources") : null)}
               </library>
             </component>
             """;
@@ -193,8 +196,8 @@ public static class IdeaProjectWriter
             }
         });
 
-    /// <summary>What a module's folder can be marked as, in IntelliJ's words.</summary>
-    public static readonly IReadOnlyList<string> FolderKinds = ["Sources", "Tests", "Resources", "Test Resources"];
+    /// <summary>What a module's folder can be marked as, in IntelliJ's words; Excluded is written as an exclude folder.</summary>
+    public static readonly IReadOnlyList<string> FolderKinds = ["Sources", "Tests", "Resources", "Test Resources", "Excluded"];
 
     /// <summary>A module's marked folders as its .iml lists them: each folder's full path and its kind
     /// (<see cref="FolderKinds"/>), and its excluded folders as <c>Excluded</c>.</summary>
@@ -225,7 +228,7 @@ public static class IdeaProjectWriter
 
     /// <summary>Marks a folder of a module as one of <see cref="FolderKinds"/>, or unmarks it when <paramref name="kind"/>
     /// is null; a folder already marked keeps its place and takes the kind. It is written under the module's content root
-    /// through <c>$MODULE_DIR$</c>.</summary>
+    /// through <c>$MODULE_DIR$</c>: a source folder, or for Excluded an exclude folder, as IntelliJ writes them.</summary>
     public static void SetSourceFolder(string iml, string folder, string? kind)
     {
         if (kind is not null && !FolderKinds.Contains(kind))
@@ -243,24 +246,39 @@ public static class IdeaProjectWriter
             XmlElement manager = Manager(document, iml);
             XmlElement content = Children(manager, "content").FirstOrDefault()
                 ?? throw new InvalidDataException($"{iml} has no content root.");
-            XmlElement? marked = Children(content, "sourceFolder").FirstOrDefault(f => PathNames.Same(FolderPath(moduleDir, f.GetAttribute("url")), full));
-            if (kind is null)
+            void Drop(string element)
             {
-                if (marked is not null)
+                foreach (XmlElement gone in Children(content, element).Where(f => PathNames.Same(FolderPath(moduleDir, f.GetAttribute("url")), full)).ToList())
                 {
-                    if (marked.PreviousSibling is XmlWhitespace space)
+                    if (gone.PreviousSibling is XmlWhitespace space)
                     {
                         content.RemoveChild(space);
                     }
-                    content.RemoveChild(marked);
+                    content.RemoveChild(gone);
+                }
+            }
+            string relative = Path.GetRelativePath(moduleDir, full).Replace('\\', '/');
+            string url = relative == "." ? "file://$MODULE_DIR$" : "file://$MODULE_DIR$/" + relative;
+            if (kind != "Excluded")
+            {
+                Drop("excludeFolder");
+            }
+            if (kind is null or "Excluded")
+            {
+                Drop("sourceFolder");
+                if (kind is not null && !Children(content, "excludeFolder").Any(f => PathNames.Same(FolderPath(moduleDir, f.GetAttribute("url")), full)))
+                {
+                    XmlElement excluded = document.CreateElement("excludeFolder");
+                    excluded.SetAttribute("url", url);
+                    Append(content, excluded);
                 }
                 return;
             }
+            XmlElement? marked = Children(content, "sourceFolder").FirstOrDefault(f => PathNames.Same(FolderPath(moduleDir, f.GetAttribute("url")), full));
             if (marked is null)
             {
                 marked = document.CreateElement("sourceFolder");
-                string relative = Path.GetRelativePath(moduleDir, full).Replace('\\', '/');
-                marked.SetAttribute("url", relative == "." ? "file://$MODULE_DIR$" : "file://$MODULE_DIR$/" + relative);
+                marked.SetAttribute("url", url);
                 Append(content, marked);
             }
             marked.RemoveAttribute("isTestSource");

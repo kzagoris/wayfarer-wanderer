@@ -50,8 +50,28 @@ public class ProjectStructureDialogTests
             JvmModule app = before.Module("app")!;
             string tools = Path.Combine(root, "tools.jar");
             File.WriteAllText(tools, string.Empty);
-            dialog.AddJarsLibrary(ProjectStructureDialog.ImlOf(app), "tools", [tools], "TEST");
+            // Add from Disk… opens one dialog for jars and folders together; Cancel there adds nothing.
+            dialog.AskDiskLibrary = () => Task.FromResult<DiskLibrary?>(null);
+            await dialog.AddJarsAsync(ProjectStructureDialog.ImlOf(app), "TEST");
+            Assert.DoesNotContain(IdeaProjectWriter.Libraries(root), library => library.Name == "tools");
+            dialog.AskDiskLibrary = () => Task.FromResult<DiskLibrary?>(new DiskLibrary("tools", [tools]));
+            await dialog.AddJarsAsync(ProjectStructureDialog.ImlOf(app), "TEST");
             Assert.Contains(ProjectStructureDialog.OrderEntries(ProjectStructureDialog.ImlOf(app)), entry => entry == ("library", "tools", "TEST"));
+
+            // Add from Maven… on the Libraries page: told where the library goes, it adds what the search chose, with
+            // its sources listed; none of the modules ticked, it stays the project's alone.
+            string? toldWhere = null;
+            dialog.AskMaven = where =>
+            {
+                toldWhere = where;
+                return Task.FromResult<MavenChoice?>(new MavenChoice("com.google.code.gson:gson:2.11.0", Transitive: false, Sources: true, Javadoc: false));
+            };
+            dialog.Choose = (_, _, _, _) => Task.FromResult<IReadOnlyList<string>?>([]);
+            await dialog.AddMavenAsync(null, "COMPILE");
+            Assert.Equal("to the project, then asks which modules use it", toldWhere);
+            IdeaProjectLibrary gson = IdeaProjectWriter.Libraries(root).Single(library => library.MavenId == "com.google.code.gson:gson:2.11.0");
+            Assert.Contains("gson-2.11.0-sources.jar", File.ReadAllText(gson.File), StringComparison.Ordinal);
+            IdeaProjectWriter.RemoveLibrary(root, gson.Name, dialog.ModuleFiles());
             // Libraries › + › Java, as lecture slides tell students: the jars become a project library, then Choose
             // Modules (all ticked) puts it on the chosen modules' classpath, as IntelliJ does.
             string driver = Path.Combine(root, "sqlite-jdbc.jar");
@@ -87,7 +107,11 @@ public class ProjectStructureDialogTests
             // own JDK and the project's again, a folder marked as tests and unmarked.
             dialog.Page = ProjectStructureDialog.ModulesPage;
             Assert.Equal(ProjectStructureDialog.SourcesTab, dialog.ModuleTab);
-            Assert.Contains("Mark Folder…", dialog.Shown);
+            Assert.Contains("Mark as", dialog.Shown);
+            Assert.Contains("Excluded", dialog.Shown);
+            // A module taking the project's JDK says so, with a way to give it its own.
+            Assert.Contains("from the project", dialog.Shown);
+            Assert.Contains("Use Another JDK…", dialog.Shown);
             dialog.ModuleTab = ProjectStructureDialog.DependenciesTab;
             Assert.Contains("Add Library…", dialog.Shown);
             Assert.Contains("Add from Maven…", dialog.Shown);
@@ -106,11 +130,23 @@ public class ProjectStructureDialogTests
             dialog.MarkFolder(appIml, tests, "Tests");
             Assert.Contains(IdeaProjectWriter.SourceFolders(appIml), folder => PathNames.Same(folder.Folder, tests) && folder.Kind == "Tests");
             Assert.Contains(IdeaProjectWriter.SourceFolders(appIml), folder => folder.Folder.EndsWith("src", StringComparison.Ordinal) && folder.Kind == "Sources");
+            // The Sources tab's tree: the module's folders, each mark beside its folder.
+            IReadOnlyList<string> rows = dialog.FolderRows(app);
+            Assert.Equal("app", rows[0]);
+            Assert.Contains("  src    Sources", rows);
+            Assert.Contains("  test    Tests", rows);
+            dialog.MarkFolder(appIml, tests, "Excluded");
+            Assert.Contains("  test    Excluded", dialog.FolderRows(app));
             dialog.MarkFolder(appIml, tests, null);
             Assert.DoesNotContain(IdeaProjectWriter.SourceFolders(appIml), folder => PathNames.Same(folder.Folder, tests));
             dialog.SetDependencyScope(appIml, "module", "core", "COMPILE");
 
             dialog.Page = ProjectStructureDialog.JdksPage;
+            // The JDK Wayfarer runs on is one box over the page; JDKs only found are offered under Add, not listed.
+            Assert.Contains("Wayfarer runs on", dialog.Shown);
+            Assert.Contains("Add ▾", dialog.Shown);
+            Assert.DoesNotContain("Keep", dialog.Shown);
+            Assert.DoesNotContain("Found on this machine", dialog.Shown);
             Assert.Contains(dialog.JdkRows(), row => row.StartsWith($"{goneName}    missing", StringComparison.Ordinal));
             Assert.True(dialog.ProblemCount(ProjectStructureDialog.JdksPage) >= 1);
             dialog.RemoveJdk(goneName, deleteFiles: false);
