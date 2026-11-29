@@ -95,7 +95,11 @@ public sealed class JdkDownloadDialog : IdeWindow
 
     private async Task LoadAsync()
     {
-        details.Text = "Asking the JDK catalogue…";
+        // The first ask of a session can take seconds: say so in the empty boxes and run the bar until it answers.
+        version.PlaceholderText = vendor.PlaceholderText = "Loading…";
+        version.IsEnabled = vendor.IsEnabled = false;
+        Busy(true);
+        details.Text = "Asking the JDK catalogue for versions and vendors…";
         JdkCatalogue catalogue = JdkDownloads.Catalogue();
         try
         {
@@ -115,6 +119,9 @@ public sealed class JdkDownloadDialog : IdeWindow
             List<VendorRow> rows = [.. JdkCatalogue.Offered(await vendors, chosenVendor).Select(d => new VendorRow(d))];
             // Temurin first: free for production use and TCK-tested.
             rows.Sort((a, b) => (b.Distribution.Id == "temurin").CompareTo(a.Distribution.Id == "temurin"));
+            version.PlaceholderText = vendor.PlaceholderText = null;
+            version.IsEnabled = vendor.IsEnabled = true;
+            Busy(false); // the look-up the selections below start runs it again
             version.ItemsSource = offered;
             vendor.ItemsSource = rows;
             vendor.DisplayMemberBinding = new Avalonia.Data.Binding(nameof(VendorRow.Text));
@@ -124,10 +131,19 @@ public sealed class JdkDownloadDialog : IdeWindow
         }
         catch (JdkDownloadFailed unreachable)
         {
+            version.PlaceholderText = vendor.PlaceholderText = "Unavailable";
+            Busy(false);
             Say($"{unreachable.Message} Add a JDK from disk instead, or try again later.");
             details.Text = string.Empty;
             addFromDisk.IsVisible = true;
         }
+    }
+
+    /// <summary>The bar, indeterminate, while the catalogue is being asked; the download drives it itself.</summary>
+    private void Busy(bool asking)
+    {
+        bar.IsIndeterminate = asking;
+        bar.IsVisible = asking;
     }
 
     /// <summary>The package the catalogue offers for the chosen version and vendor on this machine.</summary>
@@ -142,6 +158,7 @@ public sealed class JdkDownloadDialog : IdeWindow
         download.IsEnabled = false;
         problem.IsVisible = false;
         details.Text = $"Looking for {row.Distribution.Name} {feature}…";
+        Busy(true);
         try
         {
             IReadOnlyList<JdkPackage> packages = await JdkDownloads.Catalogue().PackagesAsync(feature, row.Distribution.Id, platform);
@@ -149,6 +166,7 @@ public sealed class JdkDownloadDialog : IdeWindow
             {
                 return;
             }
+            Busy(false);
             if (packages.FirstOrDefault() is not { } found)
             {
                 details.Text = $"{row.Distribution.Name} has no JDK {feature} for {platform.OperatingSystem} {platform.Architecture}. Choose another vendor.";
@@ -162,6 +180,7 @@ public sealed class JdkDownloadDialog : IdeWindow
         }
         catch (JdkDownloadFailed unreachable) when (ask == asked)
         {
+            Busy(false);
             details.Text = string.Empty;
             Say(unreachable.Message);
             addFromDisk.IsVisible = true;
