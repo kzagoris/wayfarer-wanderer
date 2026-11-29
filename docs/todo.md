@@ -2,31 +2,28 @@
 
 Work left for later, each with what it needs.
 
-## Avalonia is held at 12.1.6
+## Avalonia: shaping with a disposed typeface kills the process
 
-**Status:** pinned (since 2026-11-27), while the Passenger copy is at v0.4.6, which moved to Avalonia 12.2.0.
+**Status:** avoided in the tests (since 2026-11-29, `tests/WayfarerWanderer.Tests/WindowsCloseWithTheirTest.cs`); not
+reported to Avalonia yet.
 
-On 12.2.0 Wayfarer's test host died with an access violation (0xC0000005) in HarfBuzz's `hb_shape_full`, reached from
-`CodeEditor.Format` → `FormatWhole` → `PrepareFrame` in a layout pass (`OnSizeChanged`). It crashed in 3 of 5 full runs
-of `dotnet test tests/WayfarerWanderer.Tests` on Windows x64, and in none of 5 on 12.1.6, two of those on the v0.4.2 copy
-and three on v0.4.6's libraries. Upstream's own change to the editor's line shaping (Passenger `43e51aa4`) is not the
-cause: the suite still crashed with it undone. The HarfBuzzSharp and SkiaSharp natives are the same on both. The crash
-sits in the editor's normal layout path, so the app can likely hit it too.
+On Avalonia 12.2.0 the test host died in about half of full runs with an access violation in HarfBuzz's
+`hb_shape_full`, under `CodeEditor.PrepareFrame`. Avalonia's headless session gives each test its own `FontManager` and
+disposes it, and so every `GlyphTypeface`, as the test ends. Up to 12.1.6 `GlyphTypeface.Dispose` let go of the Skia
+typeface only. From 12.2.0 it also disposes its HarfBuzz font and face. HarfBuzzSharp then sets the handle to zero, so
+`HarfBuzzTextShaper` passes a null font to `hb_shape_full`. Two things shaped with an earlier test's typefaces:
 
-What the pin costs: Passenger 0.4.4's AltGr fix (#2209) reads `KeyEventArgs.PlatformKeyInfo`, which 12.1.6 lacks, so
-`Keymap.HeldAsCtrlAlt` in `vendor/passenger/src/Passenger.Editor/Keymap.cs` answers false. On Windows a Ctrl+Alt
-shortcut on a key that types a character with AltGr (Ctrl+Alt+L on a Polish layout) still types, as before.
+- An `EditorWindow` with a folder open: `CloseSession` cancels the close until the session has stopped. A test's
+  `window.Close()` left it open, and its late close laid it out during a later test
+  (`EditorWindowTests.BuildCurrentModuleCompilesAnIntelliJModuleAndShowsOutput`, caught by `WelcomeTests`).
+- An editor frame asked for in a test's last moments. The session's teardown (`EnsureIsolatedApplication`) disposes
+  the font manager before `Dispatcher.ResetForUnitTests` runs what is still queued.
 
-To lift it:
+The app never disposes its font manager while it runs, so it can't reach this.
 
-- Watch for an Avalonia 12.2.x release whose notes fix text shaping or font lifetimes (12.2.0's #22662, #22774 and
-  #22659 touched them).
-- Set every `Avalonia*` `12.1.6` back to the new version in `vendor/passenger/Directory.Packages.props` and drop the
-  Wayfarer comment there, restore with `--force-evaluate`, and put upstream's `HeldAsCtrlAlt` test back (its text is in
-  the method's remarks).
-- Run the full suite at least five times; a single clean run proves little.
-- If it still crashes, capture a dump (`dotnet test --blame-crash`) and read it with the `libHarfBuzzSharp.pdb` the
-  package ships, then report it to Avalonia.
+To make it fail loudly instead of crashing, report to Avalonia that shaping with a disposed typeface should throw
+`ObjectDisposedException`, and that the teardown should run the queue before it disposes the font manager. The test
+attribute stays either way: a test's windows should end with it.
 
 ## New Project: Spring Boot is unsupported
 

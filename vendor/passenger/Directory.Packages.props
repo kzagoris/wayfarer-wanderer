@@ -133,23 +133,18 @@
     <ProjectEvaluationSerilogVersion>4.0.0</ProjectEvaluationSerilogVersion>
   </PropertyGroup>
   <ItemGroup>
-    <!-- Wayfarer: Avalonia stays at 12.1.6 where upstream moved to 12.2.0. On 12.2.0, Wayfarer's test host died with an
-         access violation in HarfBuzz's hb_shape_full, under CodeEditor.Format's line shaping in a layout pass, in 3 of 5
-         full runs on Windows, and in none of 5 on 12.1.6 with the same libraries. Move it on once an Avalonia 12.2.x
-         release runs the suite clean (docs/todo.md). Passenger.Editor's Keymap.HeldAsCtrlAlt needs 12.2's PlatformKeyInfo
-         and says no until then. -->
-    <PackageVersion Include="Avalonia" Version="12.1.6" />
-    <PackageVersion Include="Avalonia.Desktop" Version="12.1.6" />
-    <PackageVersion Include="Avalonia.Fonts.Inter" Version="12.1.6" />
+    <PackageVersion Include="Avalonia" Version="12.2.0" />
+    <PackageVersion Include="Avalonia.Desktop" Version="12.2.0" />
+    <PackageVersion Include="Avalonia.Fonts.Inter" Version="12.2.0" />
     <!-- An HTML file's preview beside its text, the system's own web view (MIT since it left Accelerate, at 11.4.0). -->
     <PackageVersion Include="Avalonia.Controls.WebView" Version="12.1.2" />
-    <PackageVersion Include="Avalonia.HarfBuzz" Version="12.1.6" />
+    <PackageVersion Include="Avalonia.HarfBuzz" Version="12.2.0" />
     <!-- XAML Hot Reload's compiler, carried by the inspector into an app that has none: at Avalonia's version, as it reaches
          into Avalonia's own insides. -->
-    <PackageVersion Include="Avalonia.Markup.Xaml.Loader" Version="12.1.6" />
-    <PackageVersion Include="Avalonia.Headless" Version="12.1.6" />
-    <PackageVersion Include="Avalonia.Skia" Version="12.1.6" />
-    <PackageVersion Include="Avalonia.Themes.Fluent" Version="12.1.6" />
+    <PackageVersion Include="Avalonia.Markup.Xaml.Loader" Version="12.2.0" />
+    <PackageVersion Include="Avalonia.Headless" Version="12.2.0" />
+    <PackageVersion Include="Avalonia.Skia" Version="12.2.0" />
+    <PackageVersion Include="Avalonia.Themes.Fluent" Version="12.2.0" />
     <!-- Skia and HarfBuzz under Avalonia's renderer, Svg.Skia and the MAUI previewer, at their newest stable line rather
          than the older ones Avalonia.Skia and Avalonia.Controls.Maui name as their least, each with the Linux native
          library of its own version (macOS's and Windows' come with the managed package). -->
@@ -258,9 +253,9 @@
     <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="$(NpgsqlEfVersion)" />
     <PackageVersion Include="ReactiveUI" Version="$(ReactiveUiVersion)" />
     <PackageVersion Include="ReactiveUI.SourceGenerators" Version="$(ReactiveUiGeneratorsVersion)" />
-    <PackageVersion Include="Avalonia.Headless.XUnit" Version="12.1.6" />
+    <PackageVersion Include="Avalonia.Headless.XUnit" Version="12.2.0" />
     <!-- The theme Avalonia's templates give an app they make, restored for the tests' package cache (tests/AvaloniaGraphs). -->
-    <PackageVersion Include="Avalonia.Themes.Fluent2" Version="12.1.6" />
+    <PackageVersion Include="Avalonia.Themes.Fluent2" Version="12.2.0" />
     <PackageVersion Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="5.6.0" />
     <!-- The analyzers' (src/Passenger.Analyzers): the last release, MIT where netstandard2.0's 1.1.0 is not. -->
     <PackageVersion Include="Microsoft.NETCore.Platforms" Version="7.0.4" />

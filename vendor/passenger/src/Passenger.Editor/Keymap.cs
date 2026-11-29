@@ -739,10 +739,8 @@ public sealed class KeymapDispatcher(Keymap keymap, Func<long>? timestamps = nul
 
     /// <summary>Whether Windows says a left Alt or a right Ctrl holds the press's Ctrl+Alt, which AltGr, the right Alt with
     /// the left Ctrl Windows adds to it, never is; a press Windows says nothing of may be AltGr's.</summary>
-    /// <remarks>Wayfarer: Avalonia 12.1.6, which Wayfarer keeps (Directory.Packages.props), has no PlatformKeyInfo, so every
-    /// press is one Windows says nothing of, as before upstream's 0.4.4. Upstream's test, for when Avalonia moves to 12.2:
-    /// <c>e.PlatformKeyInfo is { Format: KnownPlatformKeyInfoFormats.Win32, Modifiers: { } held } &amp;&amp; (held &amp; (LeftAltHeld | RightCtrlHeld)) != 0</c>.</remarks>
-    private static bool HeldAsCtrlAlt(KeyEventArgs e) => false;
+    private static bool HeldAsCtrlAlt(KeyEventArgs e) =>
+        e.PlatformKeyInfo is { Format: KnownPlatformKeyInfoFormats.Win32, Modifiers: { } held } && (held & (LeftAltHeld | RightCtrlHeld)) != 0;
 
     /// <summary>The flags of a left Alt and a right Ctrl held among the modifiers of Avalonia's Win32 key info, which are
     /// a console's (dwControlKeyState's LEFT_ALT_PRESSED and RIGHT_CTRL_PRESSED).</summary>
