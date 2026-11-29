@@ -132,19 +132,174 @@ public static class IdeaProjectWriter
                 entry.SetAttribute("level", "project");
                 Append(manager, entry);
             }
-            if (scope == "COMPILE")
+            Scope(entry, scope);
+        });
+    }
+
+    /// <summary>Changes the scope of a module's entry for a library or another module (<paramref name="type"/>
+    /// <c>library</c> or <c>module</c>, as <c>OrderEntries</c> lists them), keeping its place.</summary>
+    public static void SetDependencyScope(string iml, string type, string name, string scope)
+    {
+        if (!Scopes.Contains(scope))
+        {
+            throw new ArgumentException($"{scope} is not a scope.", nameof(scope));
+        }
+        Edit(iml, document =>
+        {
+            XmlElement manager = Manager(document, iml);
+            XmlElement entry = Children(manager, "orderEntry").FirstOrDefault(e => e.GetAttribute("type") == type
+                && e.GetAttribute(type == "module" ? "module-name" : "name") == name)
+                ?? throw new ArgumentException($"{Path.GetFileNameWithoutExtension(iml)} has no {type} entry {name}.", nameof(name));
+            Scope(entry, scope);
+        });
+    }
+
+    /// <summary>A module's own JDK by name, or null where it takes the project's (<c>inheritedJdk</c>).</summary>
+    public static string? ModuleJdk(string iml) =>
+        Load(iml) is { } document
+            && document.GetElementsByTagName("orderEntry").OfType<XmlElement>().FirstOrDefault(e => e.GetAttribute("type") == "jdk") is { } entry
+            && entry.GetAttribute("jdkName") is { Length: > 0 } name ? name : null;
+
+    /// <summary>Gives a module its own JDK by name, or the project's again when <paramref name="jdkName"/> is null, in the
+    /// place its JDK entry holds (else ahead of its other entries), as IntelliJ writes it.</summary>
+    public static void SetModuleJdk(string iml, string? jdkName) =>
+        Edit(iml, document =>
+        {
+            XmlElement manager = Manager(document, iml);
+            XmlElement entry = document.CreateElement("orderEntry");
+            if (jdkName is null)
             {
-                entry.RemoveAttribute("scope");
+                entry.SetAttribute("type", "inheritedJdk");
             }
             else
             {
-                // IntelliJ writes the scope ahead of the name.
-                entry.RemoveAttribute("scope");
-                XmlAttribute attribute = document.CreateAttribute("scope");
-                attribute.Value = scope;
-                entry.Attributes.InsertAfter(attribute, entry.Attributes["type"]);
+                entry.SetAttribute("type", "jdk");
+                entry.SetAttribute("jdkName", jdkName);
+                entry.SetAttribute("jdkType", "JavaSDK");
+            }
+            List<XmlElement> entries = [.. Children(manager, "orderEntry")];
+            if (entries.FirstOrDefault(e => e.GetAttribute("type") is "jdk" or "inheritedJdk") is { } old)
+            {
+                manager.ReplaceChild(entry, old);
+            }
+            else if (entries.FirstOrDefault() is { } first)
+            {
+                manager.InsertBefore(entry, first);
+                manager.InsertBefore(document.CreateWhitespace(first.PreviousSibling is XmlWhitespace space ? space.Value ?? "\n    " : "\n    "), first);
+            }
+            else
+            {
+                Append(manager, entry);
             }
         });
+
+    /// <summary>What a module's folder can be marked as, in IntelliJ's words.</summary>
+    public static readonly IReadOnlyList<string> FolderKinds = ["Sources", "Tests", "Resources", "Test Resources"];
+
+    /// <summary>A module's marked folders as its .iml lists them: each folder's full path and its kind
+    /// (<see cref="FolderKinds"/>), and its excluded folders as <c>Excluded</c>.</summary>
+    public static IReadOnlyList<(string Folder, string Kind)> SourceFolders(string iml)
+    {
+        List<(string, string)> found = [];
+        if (Load(iml) is not { } document)
+        {
+            return found;
+        }
+        string moduleDir = Path.GetDirectoryName(Path.GetFullPath(iml))!;
+        foreach (XmlElement folder in document.GetElementsByTagName("sourceFolder").OfType<XmlElement>())
+        {
+            string kind = folder.GetAttribute("type") switch
+            {
+                "java-resource" => "Resources",
+                "java-test-resource" => "Test Resources",
+                _ => folder.GetAttribute("isTestSource") == "true" ? "Tests" : "Sources",
+            };
+            found.Add((FolderPath(moduleDir, folder.GetAttribute("url")), kind));
+        }
+        foreach (XmlElement folder in document.GetElementsByTagName("excludeFolder").OfType<XmlElement>())
+        {
+            found.Add((FolderPath(moduleDir, folder.GetAttribute("url")), "Excluded"));
+        }
+        return found;
+    }
+
+    /// <summary>Marks a folder of a module as one of <see cref="FolderKinds"/>, or unmarks it when <paramref name="kind"/>
+    /// is null; a folder already marked keeps its place and takes the kind. It is written under the module's content root
+    /// through <c>$MODULE_DIR$</c>.</summary>
+    public static void SetSourceFolder(string iml, string folder, string? kind)
+    {
+        if (kind is not null && !FolderKinds.Contains(kind))
+        {
+            throw new ArgumentException($"{kind} is not a kind of folder.", nameof(kind));
+        }
+        string moduleDir = Path.GetDirectoryName(Path.GetFullPath(iml))!;
+        string full = Path.GetFullPath(folder);
+        if (!PathNames.Within(full, moduleDir))
+        {
+            throw new ArgumentException($"{full} is outside the module's folder {moduleDir}.", nameof(folder));
+        }
+        Edit(iml, document =>
+        {
+            XmlElement manager = Manager(document, iml);
+            XmlElement content = Children(manager, "content").FirstOrDefault()
+                ?? throw new InvalidDataException($"{iml} has no content root.");
+            XmlElement? marked = Children(content, "sourceFolder").FirstOrDefault(f => PathNames.Same(FolderPath(moduleDir, f.GetAttribute("url")), full));
+            if (kind is null)
+            {
+                if (marked is not null)
+                {
+                    if (marked.PreviousSibling is XmlWhitespace space)
+                    {
+                        content.RemoveChild(space);
+                    }
+                    content.RemoveChild(marked);
+                }
+                return;
+            }
+            if (marked is null)
+            {
+                marked = document.CreateElement("sourceFolder");
+                string relative = Path.GetRelativePath(moduleDir, full).Replace('\\', '/');
+                marked.SetAttribute("url", relative == "." ? "file://$MODULE_DIR$" : "file://$MODULE_DIR$/" + relative);
+                Append(content, marked);
+            }
+            marked.RemoveAttribute("isTestSource");
+            marked.RemoveAttribute("type");
+            switch (kind)
+            {
+                case "Sources":
+                    marked.SetAttribute("isTestSource", "false");
+                    break;
+                case "Tests":
+                    marked.SetAttribute("isTestSource", "true");
+                    break;
+                case "Resources":
+                    marked.SetAttribute("type", "java-resource");
+                    break;
+                default:
+                    marked.SetAttribute("type", "java-test-resource");
+                    break;
+            }
+        });
+    }
+
+    private static string FolderPath(string moduleDir, string url)
+    {
+        string path = url.StartsWith("file://", StringComparison.Ordinal) ? url["file://".Length..] : url;
+        path = path.Replace("$MODULE_DIR$", moduleDir, StringComparison.Ordinal);
+        return Path.GetFullPath(path);
+    }
+
+    /// <summary>Writes an entry's scope as IntelliJ does: none for COMPILE, else ahead of the name.</summary>
+    private static void Scope(XmlElement entry, string scope)
+    {
+        entry.RemoveAttribute("scope");
+        if (scope != "COMPILE")
+        {
+            XmlAttribute attribute = entry.OwnerDocument.CreateAttribute("scope");
+            attribute.Value = scope;
+            entry.Attributes.InsertAfter(attribute, entry.Attributes["type"]);
+        }
     }
 
     /// <summary>Removes a library's entry from a module; nothing when it has none.</summary>

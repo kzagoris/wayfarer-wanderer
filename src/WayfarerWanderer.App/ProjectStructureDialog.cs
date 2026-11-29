@@ -5,7 +5,6 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Platform.Storage;
 using Passenger.Core;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.Jvm;
@@ -13,11 +12,12 @@ using WayfarerWanderer.Jvm;
 namespace WayfarerWanderer.App;
 
 /// <summary>
-/// Project Structure, as IntelliJ lays it out: the project (its JDK, language level and, for an IntelliJ project, its
-/// output folder), the modules (sources, paths, JDK and dependencies; editable for an IntelliJ project, read-only with
-/// where each value came from for Maven or Gradle), the project libraries (IntelliJ projects), the JDK table (add,
-/// download, rename, remove, locate a missing home, choose the tooling JDK) and the problems, each with its fix.
-/// What it changes is written at once; <see cref="Changed"/> says the folder needs importing again when it closes.
+/// Project Structure, as IntelliJ lays it out: a page list in two groups (Project Settings, Platform Settings), each page
+/// with its problem count beside it; the project (its JDK, language level and, for an IntelliJ project, its output folder);
+/// the modules, a list beside the chosen module's JDK and its Sources, Paths and Dependencies (editable for an IntelliJ
+/// project, read-only with where each value came from for Maven or Gradle); the project libraries (IntelliJ projects); the
+/// JDKs, a list beside the chosen JDK's details and actions; and the problems, each with its fix. What it changes is written
+/// at once; <see cref="Changed"/> says the folder needs importing again when it closes.
 /// </summary>
 public sealed partial class ProjectStructureDialog : IdeWindow
 {
@@ -29,10 +29,13 @@ public sealed partial class ProjectStructureDialog : IdeWindow
 
     private readonly string root;
     private readonly WorkspaceSnapshot? snapshot;
-    private readonly ListBox pages = new() { Classes = { StyleClasses.Tree, StyleClasses.Pages } };
-    private readonly TextBlock heading = new() { FontSize = 16, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 0, 16, 14) };
-    private readonly StackPanel body = new() { Spacing = 10, Margin = new Thickness(0, 0, 16, 16) };
-    private readonly TextBlock problem = new() { TextWrapping = TextWrapping.Wrap, IsVisible = false, Foreground = Brushes.IndianRed };
+    private readonly ListBox pages = new() { Classes = { StyleClasses.Tree, StyleClasses.Pages }, [Avalonia.Automation.AutomationProperties.NameProperty] = "Pages" };
+    private readonly List<PageRow> pageRows = [];
+    private readonly TextBlock heading = new() { FontSize = 16, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 0, Gaps.Group, Gaps.Wide) };
+    private readonly ContentControl pageHost = new();
+    private readonly StackPanel body = new() { Spacing = Gaps.Normal, Margin = new Thickness(0, 0, Gaps.Group, Gaps.Group) };
+    private readonly ScrollViewer bodyScroll = new();
+    private readonly TextBlock problem = new() { TextWrapping = TextWrapping.Wrap, IsVisible = false, Margin = new Thickness(0, Gaps.Normal, Gaps.Group, Gaps.Normal) };
     private string? selectedModule;
     private string? selectedJdk;
 
@@ -43,32 +46,47 @@ public sealed partial class ProjectStructureDialog : IdeWindow
         this.snapshot = snapshot;
         selectedModule = module;
         Title = "Project Structure";
-        Width = 920;
-        Height = 640;
-        MinWidth = 640;
-        MinHeight = 420;
+        Width = 980;
+        Height = 660;
+        MinWidth = 760;
+        MinHeight = 460;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        List<string> names = [ProjectPage, ModulesPage];
+        FormRows.Scope(this);
+        problem.Bind(TextBlock.ForegroundProperty, problem.GetResourceObservable(TokenKeys.Error));
+        // IntelliJ's two groups: what the project holds, and what this machine gives every project.
+        pageRows.Add(new PageRow("Project Settings", heading: true));
+        pageRows.Add(new PageRow(ProjectPage));
+        pageRows.Add(new PageRow(ModulesPage));
         if (IsIdea)
         {
-            names.Add(LibrariesPage);
+            pageRows.Add(new PageRow(LibrariesPage));
         }
-        names.AddRange([JdksPage, ProblemsPage]);
-        pages.ItemsSource = names;
-        pages.SelectionChanged += (_, _) => ShowPage();
-        Border left = new() { Width = 200, BorderThickness = new Thickness(0, 0, 1, 0), Child = pages };
+        pageRows.Add(new PageRow("Platform Settings", heading: true));
+        pageRows.Add(new PageRow(JdksPage));
+        pageRows.Add(new PageRow(ProblemsPage));
+        ReusedRows.Use(pages, PageItem);
+        ListRow.Headings(pages, item => item is PageRow { Heading: true });
+        pages.ItemsSource = pageRows;
+        pages.SelectionChanged += (_, _) =>
+        {
+            if (pages.SelectedItem is PageRow { Heading: false })
+            {
+                ShowPage();
+            }
+        };
+        Border left = new() { Width = 180, BorderThickness = Hairlines.After, Child = pages };
         left.Bind(Border.BorderBrushProperty, left.GetResourceObservable(TokenKeys.Divider));
-        DockPanel right = new() { Margin = new Thickness(20, 16, 0, 0) };
+        DockPanel right = new() { Margin = new Thickness(Gaps.Page, Gaps.Group, 0, 0) };
         DockPanel.SetDock(heading, Dock.Top);
         DockPanel.SetDock(problem, Dock.Bottom);
         right.Children.Add(heading);
         right.Children.Add(problem);
-        right.Children.Add(new ScrollViewer { Content = body });
+        right.Children.Add(pageHost);
         DockPanel.SetDock(left, Dock.Left);
         Button close = DialogFooter.Default("Close");
         close.Click += (_, _) => Close(Changed);
         Content = DialogFooter.Page(new DockPanel { Children = { left, right } }, DialogFooter.Bar(DialogFooter.Listed(close)));
-        Page = page is not null && names.Contains(page) ? page : ProjectPage;
+        Page = page is not null && Pages.Contains(page) ? page : ProjectPage;
     }
 
     /// <summary>Whether something the import reads changed: the folder is imported again when the dialog closes.</summary>
@@ -89,19 +107,24 @@ public sealed partial class ProjectStructureDialog : IdeWindow
 
     public bool IsIdea => snapshot?.BuildSystem == JvmBuildSystem.Idea || (snapshot is null && Directory.Exists(Path.Combine(root, ".idea")));
 
-    public IReadOnlyList<string> Pages => pages.ItemsSource as IReadOnlyList<string> ?? [];
+    /// <summary>The pages in the order the list shows them, its group headings left out.</summary>
+    public IReadOnlyList<string> Pages => [.. pageRows.Where(r => !r.Heading).Select(r => r.Name)];
 
     /// <summary>The module the Modules page shows, by id.</summary>
     public string? SelectedModule => selectedModule;
 
     public string? Page
     {
-        get => pages.SelectedItem as string;
-        set => pages.SelectedItem = value;
+        get => pages.SelectedItem is PageRow { Heading: false } row ? row.Name : null;
+        set => pages.SelectedItem = pageRows.FirstOrDefault(r => !r.Heading && r.Name == value);
     }
 
+    /// <summary>The problem count beside a page in the list (Modules: the modules with a problem; JDKs: the missing ones;
+    /// Problems: every problem), zero where it shows none.</summary>
+    public int ProblemCount(string page) => pageRows.FirstOrDefault(r => !r.Heading && r.Name == page)?.Problems ?? 0;
+
     /// <summary>The words the page shows now, for tests and the IDE's log.</summary>
-    public IReadOnlyList<string> Shown => [.. Texts(body)];
+    public IReadOnlyList<string> Shown => pageHost.Content is Control shown ? [.. Texts(shown)] : [];
 
     protected override void OnOpened(EventArgs e)
     {
@@ -116,6 +139,8 @@ public sealed partial class ProjectStructureDialog : IdeWindow
         problem.IsVisible = false;
         heading.Text = Page;
         body.Children.Clear();
+        bodyScroll.Content = body;
+        pageHost.Content = bodyScroll;
         switch (Page)
         {
             case ProjectPage:
@@ -134,14 +159,73 @@ public sealed partial class ProjectStructureDialog : IdeWindow
                 ShowProblems();
                 break;
         }
+        CountProblems();
     }
+
+    /// <summary>Puts each page's problem count beside it in the list, as things stand now.</summary>
+    private void CountProblems()
+    {
+        foreach (PageRow row in pageRows.Where(r => !r.Heading))
+        {
+            row.Problems = row.Name switch
+            {
+                ModulesPage => (snapshot?.Modules ?? []).Count(m => ModuleProblems(m).Count > 0),
+                JdksPage => JdkRegistry.Current.MissingKept().Count,
+                ProblemsPage => Problems().Count,
+                _ => 0,
+            };
+        }
+    }
+
+    /// <summary>A row of the page list: a group's heading, or a page with its problem count.</summary>
+    private sealed class PageRow(string name, bool heading = false) : Observable
+    {
+        private int problems;
+
+        public string Name => name;
+
+        public bool Heading => heading;
+
+        public int Problems
+        {
+            get => problems;
+            set => Set(ref problems, value);
+        }
+    }
+
+    private static Control PageItem()
+    {
+        TextBlock group = ListRow.Heading();
+        TextBlock name = new() { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        Border count = ProblemTag(null);
+        count.Margin = new Thickness(Gaps.Normal, 0, Gaps.Tight, 0);
+        DockPanel.SetDock(count, Dock.Right);
+        DockPanel item = new() { Children = { count, name } };
+        Panel shown = new() { Children = { group, item } };
+        return shown.Showing<PageRow>(row =>
+        {
+            group.IsVisible = row.Heading;
+            item.IsVisible = !row.Heading;
+            group.Text = row.Name;
+            name.Text = row.Name;
+            count.IsVisible = row.Problems > 0;
+            Tags.WordsOf(count).Text = row.Problems.ToString(CultureInfo.InvariantCulture);
+            ToolTip.SetTip(count, row.Problems == 1 ? "1 problem" : $"{row.Problems} problems");
+        });
+    }
+
+    /// <summary>The tag that marks something wrong (a count, missing): the badge's words on the error colour.</summary>
+    private static Border ProblemTag(string? words) => Tags.Of(words, TokenKeys.BadgeText, TokenKeys.Editor_Error);
+
+    /// <summary>A tag of plain fact beside a name (a version, the project's JDK): its words on the hover tint.</summary>
+    private static Border FactTag(string words) => Tags.Of(words, TokenKeys.Text, TokenKeys.Hover);
 
     // ---- Project ----
 
     private void ShowProject()
     {
-        body.Children.Add(FormRows.Of("Name:", new TextBlock { Text = Path.GetFileName(root), VerticalAlignment = VerticalAlignment.Center }));
-        body.Children.Add(FormRows.Of("Build:", new TextBlock { Text = snapshot?.BuildSystem.ToString() ?? "not imported", VerticalAlignment = VerticalAlignment.Center }));
+        body.Children.Add(FormRows.Of("Name", new TextBlock { Text = Path.GetFileName(root), VerticalAlignment = VerticalAlignment.Center }));
+        body.Children.Add(FormRows.Of("Build", new TextBlock { Text = BuildName(), VerticalAlignment = VerticalAlignment.Center }));
         List<Jdk> jdks = [.. JdkRegistry.Current.All()];
         ComboBox jdk = new() { MinWidth = 280, ItemsSource = jdks.Select(j => j.Name).ToList(), SelectedItem = ProjectJdkName(), [Avalonia.Automation.AutomationProperties.NameProperty] = "Project JDK" };
         jdk.SelectionChanged += (_, _) =>
@@ -155,23 +239,31 @@ public sealed partial class ProjectStructureDialog : IdeWindow
         download.Click += (_, _) => UnawaitedWork.Observe(DownloadJdkAsync(null));
         Button add = new() { Content = "Add JDK from Disk…" };
         add.Click += (_, _) => UnawaitedWork.Observe(AddJdkFromDiskAsync());
-        body.Children.Add(FormRows.Of("JDK:", new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { jdk, download, add } }));
-        if (!IsIdea)
+        TextBlock version = FormRows.Note(ProjectJdkName() is { } chosen && JdkRegistry.Current.Named(chosen) is { } named
+            ? $"Java {named.Version} · {JdkRegistry.Distribution(named.Vendor)}"
+            : ProjectJdkName() is { } absent ? $"{absent} is not on this machine." : "No JDK chosen.");
+        StackPanel jdkField = new() { Orientation = Orientation.Horizontal, Spacing = Gaps.Normal, Children = { jdk } };
+        if (ProjectJdkName() is { } wanted && JdkRegistry.Current.Named(wanted) is null)
         {
-            body.Children.Add(DialogFooter.Paragraph("The JDK chosen here is this machine's choice for the project. The project's own requirement (.wayfarer/project.json) and its build's toolchains are left as they are."));
+            jdkField.Children.Add(ProblemTag("missing"));
         }
+        jdkField.Children.Add(download);
+        jdkField.Children.Add(add);
+        body.Children.Add(FormRows.Of("JDK", jdkField, [version]));
         int? level = snapshot?.Modules.FirstOrDefault()?.CompileToolchain.LanguageVersion;
         if (IsIdea)
         {
-            TextBox levelBox = new() { Text = level?.ToString(CultureInfo.InvariantCulture) ?? string.Empty, Width = 80 };
-            levelBox.LostFocus += (_, _) =>
+            int newest = Math.Max(level ?? 8, jdks.Select(j => j.Feature).DefaultIfEmpty(8).Max());
+            List<string> levels = [.. Enumerable.Range(8, newest - 7).Reverse().Select(n => n.ToString(CultureInfo.InvariantCulture))];
+            ComboBox levelBox = new() { ItemsSource = levels, SelectedItem = level?.ToString(CultureInfo.InvariantCulture), MinWidth = 120, [Avalonia.Automation.AutomationProperties.NameProperty] = "Language level" };
+            levelBox.SelectionChanged += (_, _) =>
             {
-                if (int.TryParse(levelBox.Text, NumberStyles.None, CultureInfo.InvariantCulture, out int value) && value != level && ProjectJdkName() is { } name)
+                if (levelBox.SelectedItem is string chosen && int.TryParse(chosen, NumberStyles.None, CultureInfo.InvariantCulture, out int value) && value != level && ProjectJdkName() is { } name)
                 {
                     Try(() => SetLanguageLevel(name, value));
                 }
             };
-            body.Children.Add(FormRows.Of("Language level:", levelBox));
+            body.Children.Add(FormRows.Of("Language level", new StackPanel { Children = { levelBox } }, [FormRows.Note("The Java version the compiler and editor hold the sources to; at most the JDK's own.")]));
             TextBox output = new() { Text = snapshot?.OutputRoot ?? Path.Combine(root, "out"), MinWidth = 360 };
             output.LostFocus += (_, _) =>
             {
@@ -184,13 +276,21 @@ public sealed partial class ProjectStructureDialog : IdeWindow
                     });
                 }
             };
-            body.Children.Add(FormRows.Of("Output folder:", output));
+            body.Children.Add(FormRows.Of("Compiler output", output, [FormRows.Note("Each module's classes go under it, in production and test folders.")]));
         }
         else
         {
-            body.Children.Add(FormRows.Of("Language level:", new TextBlock { Text = level?.ToString(CultureInfo.InvariantCulture) ?? "as the build says", VerticalAlignment = VerticalAlignment.Center }));
+            body.Children.Add(FormRows.Of("Language level", new TextBlock { Text = level?.ToString(CultureInfo.InvariantCulture) ?? "as the build says", VerticalAlignment = VerticalAlignment.Center }));
+            body.Children.Add(DialogFooter.Paragraph("The JDK chosen here is this machine's choice for the project. The project's own requirement (.wayfarer/project.json) and its build's toolchains are left as they are."));
         }
     }
+
+    private string BuildName() => snapshot?.BuildSystem switch
+    {
+        null => "not imported",
+        JvmBuildSystem.Idea => "IntelliJ IDEA project",
+        { } build => build.ToString(),
+    };
 
     /// <summary>The project's JDK by name: an IntelliJ project's <c>project-jdk-name</c>; for another, this machine's
     /// choice, else the requirement's name, else the name of the JDK it resolved to.</summary>
@@ -245,300 +345,37 @@ public sealed partial class ProjectStructureDialog : IdeWindow
         }
     }
 
-    // ---- Modules ----
-
-    private void ShowModules()
-    {
-        if (snapshot is null)
-        {
-            body.Children.Add(DialogFooter.Paragraph("The project has not been imported yet."));
-            return;
-        }
-        ListBox modules = new() { ItemsSource = snapshot.Modules.Select(m => m.Id).ToList(), MaxHeight = 140, [Avalonia.Automation.AutomationProperties.NameProperty] = "Modules" };
-        modules.SelectedItem = selectedModule is not null && snapshot.Module(selectedModule) is not null ? selectedModule : snapshot.Modules.FirstOrDefault()?.Id;
-        modules.SelectionChanged += (_, _) =>
-        {
-            selectedModule = modules.SelectedItem as string;
-            ShowPage();
-        };
-        body.Children.Add(modules);
-        if (modules.SelectedItem is not string id || snapshot.Module(id) is not { } module)
-        {
-            return;
-        }
-        selectedModule = id;
-        body.Children.Add(Section("Sources"));
-        foreach (JvmSourceRoot source in module.SourceRoots)
-        {
-            body.Children.Add(Line($"{Relative(source.Path)}    {source.Kind}"));
-        }
-        body.Children.Add(Section("Paths"));
-        foreach (JvmSourceSet set in module.SourceSets)
-        {
-            body.Children.Add(Line($"{set.Name}: {string.Join(", ", set.Outputs.Select(Relative))}"));
-        }
-        body.Children.Add(Section("JDK"));
-        JvmToolchain jdk = module.CompileToolchain;
-        string asked = jdk.Requirement is { } requirement ? $", asked for by {requirement.Source}: {requirement.Describe()}" : string.Empty;
-        body.Children.Add(Line(jdk.Home is null ? $"missing{asked}" : $"{jdk.Home} (language level {jdk.LanguageVersion}){asked}"));
-        body.Children.Add(Section("Dependencies"));
-        if (IsIdea)
-        {
-            ShowIdeaDependencies(module);
-            return;
-        }
-        body.Children.Add(DialogFooter.Paragraph($"From {Path.GetFileName(snapshot.BuildFile)}. Change dependencies in the build file; the project is imported again when it changes."));
-        Button open = new() { Content = "Open Build File" };
-        open.Click += (_, _) =>
-        {
-            OpenFile?.Invoke(snapshot.BuildFile);
-            Close(Changed);
-        };
-        body.Children.Add(open);
-        foreach (JvmClasspathEntry entry in module.SourceSet("main")?.CompileClasspath ?? [])
-        {
-            body.Children.Add(Line($"{entry.Coordinates ?? entry.ModuleRef ?? Path.GetFileName(entry.Path)}    compile"));
-        }
-        foreach (JvmClasspathEntry entry in (module.SourceSet("main")?.RuntimeClasspath ?? []).Where(e => module.SourceSet("main")!.CompileClasspath.All(c => c.Path != e.Path) && e.ModuleRef != module.Id + ":main"))
-        {
-            body.Children.Add(Line($"{entry.Coordinates ?? entry.ModuleRef ?? Path.GetFileName(entry.Path)}    runtime"));
-        }
-    }
-
-    /// <summary>The module file an IntelliJ module is kept in.</summary>
-    public static string ImlOf(JvmModule module) => Path.Combine(module.Root, module.Id + ".iml");
-
-    private void ShowIdeaDependencies(JvmModule module)
-    {
-        string iml = ImlOf(module);
-        List<(string Type, string Name, string Scope)> entries = OrderEntries(iml);
-        ListBox list = new() { ItemsSource = entries.Select(e => $"{e.Name}    {e.Type}    {e.Scope}").ToList(), MaxHeight = 200, [Avalonia.Automation.AutomationProperties.NameProperty] = "Dependencies" };
-        body.Children.Add(list);
-        ComboBox scope = new() { ItemsSource = IdeaProjectWriter.Scopes, SelectedItem = "COMPILE", MinWidth = 120, [Avalonia.Automation.AutomationProperties.NameProperty] = "Scope" };
-        Button library = new() { Content = "Add Library…" };
-        library.Click += (_, _) => UnawaitedWork.Observe(AddProjectLibrariesAsync(iml, scope.SelectedItem as string ?? "COMPILE"));
-        Button maven = new() { Content = "Add from Maven…" };
-        maven.Click += (_, _) => UnawaitedWork.Observe(AddMavenAsync(iml, scope.SelectedItem as string ?? "COMPILE"));
-        Button jars = new() { Content = "Add Jars or Folder…" };
-        jars.Click += (_, _) => UnawaitedWork.Observe(AddJarsAsync(iml, scope.SelectedItem as string ?? "COMPILE"));
-        Button remove = new() { Content = "Remove" };
-        remove.Click += (_, _) =>
-        {
-            if (list.SelectedIndex >= 0 && entries[list.SelectedIndex].Type == "library")
-            {
-                Try(() =>
-                {
-                    IdeaProjectWriter.RemoveDependency(iml, entries[list.SelectedIndex].Name);
-                    Changed = true;
-                    ShowPage();
-                });
-            }
-        };
-        body.Children.Add(new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 8, LineSpacing = 8, Children = { new TextBlock { Text = "Scope:", VerticalAlignment = VerticalAlignment.Center }, scope, library, maven, jars, remove } });
-    }
-
-    /// <summary>The project's libraries a module has no entry for yet, which Add Library… offers it.</summary>
-    public IReadOnlyList<string> LibrariesNotIn(string iml)
-    {
-        HashSet<string> used = [.. OrderEntries(iml).Where(e => e.Type == "library").Select(e => e.Name)];
-        return [.. IdeaProjectWriter.Libraries(root).Select(l => l.Name).Distinct().Where(name => !used.Contains(name))];
-    }
-
-    /// <summary>The module files of the project's modules, which a new project library can be added to.</summary>
-    public IReadOnlyList<string> ModuleFiles() => [.. (snapshot?.Modules ?? []).Select(ImlOf).Where(File.Exists).Distinct()];
-
-    /// <summary>Adds a project library to each of <paramref name="imls"/> with a scope.</summary>
-    public void AddLibraryToModules(string library, IEnumerable<string> imls, string scope = "COMPILE")
-    {
-        foreach (string iml in imls)
-        {
-            IdeaProjectWriter.AddDependency(iml, library, scope);
-        }
-        Changed = true;
-    }
-
-    /// <summary>Add Library… on the Modules page: the person ticks project libraries the module doesn't use yet.</summary>
-    public async Task AddProjectLibrariesAsync(string iml, string scope)
-    {
-        IReadOnlyList<string> offered = LibrariesNotIn(iml);
-        if (offered.Count == 0)
-        {
-            problem.Text = "Every project library is in this module already. Add one with Add from Maven… or Add Jars or Folder….";
-            problem.IsVisible = true;
-            return;
-        }
-        if (await Choose("Choose Libraries", $"Libraries to add to {Path.GetFileNameWithoutExtension(iml)}:", offered, false) is not { Count: > 0 } chosen)
-        {
-            return;
-        }
-        Try(() =>
-        {
-            foreach (string name in chosen)
-            {
-                IdeaProjectWriter.AddDependency(iml, name, scope);
-            }
-            Changed = true;
-            ShowPage();
-        });
-    }
-
-    /// <summary>As IntelliJ asks after a library is added on the Libraries page: the modules it goes to, all ticked.
-    /// A project of one module still asks, so the person sees where the library went.</summary>
-    public async Task OfferToModulesAsync(string library)
-    {
-        Dictionary<string, string> modules = ModuleFiles().ToDictionary(iml => Path.GetFileNameWithoutExtension(iml), iml => iml);
-        if (modules.Count == 0)
-        {
-            return;
-        }
-        if (await Choose("Choose Modules", $"Library '{library}' will be added to the selected modules.", [.. modules.Keys], true) is not { Count: > 0 } chosen)
-        {
-            return;
-        }
-        Try(() =>
-        {
-            AddLibraryToModules(library, chosen.Select(name => modules[name]));
-            ShowPage();
-        });
-    }
-
-    /// <summary>A module's order entries as its .iml lists them: library and module entries with their scopes.</summary>
-    public static List<(string Type, string Name, string Scope)> OrderEntries(string iml)
-    {
-        List<(string, string, string)> found = [];
-        try
-        {
-            XmlDocument document = new() { XmlResolver = null };
-            using XmlReader reader = XmlReader.Create(iml, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
-            document.Load(reader);
-            foreach (XmlElement entry in document.GetElementsByTagName("orderEntry").OfType<XmlElement>())
-            {
-                string type = entry.GetAttribute("type");
-                string scope = entry.GetAttribute("scope") is { Length: > 0 } s ? s : "COMPILE";
-                switch (type)
-                {
-                    case "library":
-                        found.Add(("library", entry.GetAttribute("name"), scope));
-                        break;
-                    case "module":
-                        found.Add(("module", entry.GetAttribute("module-name"), scope));
-                        break;
-                    case "module-library":
-                        found.Add(("module library", entry.GetElementsByTagName("library").OfType<XmlElement>().FirstOrDefault()?.GetAttribute("name") is { Length: > 0 } n ? n : "(unnamed)", scope));
-                        break;
-                }
-            }
-        }
-        catch (Exception unreadable) when (unreadable is XmlException or IOException or UnauthorizedAccessException)
-        {
-            // Nothing to list.
-        }
-        return found;
-    }
-
-    /// <summary>Adds a Maven library to the project and to a module's dependencies.</summary>
-    public void AddMavenLibrary(string iml, string coordinates, bool transitive, string scope)
-    {
-        string name = IdeaProjectWriter.Libraries(root).FirstOrDefault(l => l.MavenId == coordinates.Trim())?.Name
-            ?? IdeaProjectWriter.AddMavenLibrary(root, coordinates, transitive).Name;
-        IdeaProjectWriter.AddDependency(iml, name, scope);
-        Changed = true;
-    }
-
-    /// <summary>Adds a library of jars and folders to the project and to a module's dependencies.</summary>
-    public void AddJarsLibrary(string iml, string name, IReadOnlyList<string> paths, string scope)
-    {
-        IdeaProjectWriter.AddJarsLibrary(root, name, paths);
-        IdeaProjectWriter.AddDependency(iml, name, scope);
-        Changed = true;
-    }
-
-    private async Task AddMavenAsync(string? iml, string scope)
-    {
-        if (await Ask("Add Library from Maven", "Coordinates (group:artifact:version):", string.Empty) is not { Length: > 0 } coordinates)
-        {
-            return;
-        }
-        string? added = null;
-        Try(() =>
-        {
-            if (iml is null)
-            {
-                added = IdeaProjectWriter.AddMavenLibrary(root, coordinates, transitive: true).Name;
-                Changed = true;
-            }
-            else
-            {
-                AddMavenLibrary(iml, coordinates, transitive: true, scope);
-            }
-            ShowPage();
-        });
-        if (added is not null)
-        {
-            await OfferToModulesAsync(added);
-        }
-    }
-
-    private async Task AddJarsAsync(string? iml, string scope)
-    {
-        IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-        {
-            Title = "Add Jars",
-            AllowMultiple = true,
-            FileTypeFilter = [new FilePickerFileType("Jars") { Patterns = ["*.jar"] }],
-        });
-        List<string> paths = [.. files.Select(f => f.TryGetLocalPath()).OfType<string>()];
-        if (paths.Count == 0)
-        {
-            IReadOnlyList<IStorageFolder> folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Add Folder of Jars" });
-            paths = [.. folders.Select(f => f.TryGetLocalPath()).OfType<string>()];
-        }
-        if (paths.Count == 0 || await Ask("Add Library", "Library name:", Path.GetFileNameWithoutExtension(paths[0])) is not { Length: > 0 } name)
-        {
-            return;
-        }
-        string? added = null;
-        Try(() =>
-        {
-            if (iml is null)
-            {
-                added = IdeaProjectWriter.AddJarsLibrary(root, name, paths).Name;
-                Changed = true;
-            }
-            else
-            {
-                AddJarsLibrary(iml, name, paths, scope);
-            }
-            ShowPage();
-        });
-        if (added is not null)
-        {
-            await OfferToModulesAsync(added);
-        }
-    }
-
     // ---- Libraries ----
 
     private void ShowLibraries()
     {
         IReadOnlyList<IdeaProjectLibrary> libraries = IdeaProjectWriter.Libraries(root);
-        ListBox list = new() { ItemsSource = libraries.Select(l => l.MavenId is { } id ? $"{l.Name}    (Maven: {id})" : $"{l.Name}    {string.Join(", ", l.Classes.Select(RootName))}").ToList(), MaxHeight = 300, [Avalonia.Automation.AutomationProperties.NameProperty] = "Libraries" };
-        body.Children.Add(list);
         Button maven = new() { Content = "Add from Maven…" };
         maven.Click += (_, _) => UnawaitedWork.Observe(AddMavenAsync(null, "COMPILE"));
         Button jars = new() { Content = "Add Jars or Folder…" };
         jars.Click += (_, _) => UnawaitedWork.Observe(AddJarsAsync(null, "COMPILE"));
-        Button remove = new() { Content = "Remove" };
-        remove.Click += (_, _) =>
+        body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = Gaps.Normal, Children = { maven, jars } });
+        ColumnTitles titles = ColumnTitles.Of("*,2*,32", ["Library", "Classes"]);
+        StackPanel table = new() { Children = { titles } };
+        foreach (IdeaProjectLibrary library in libraries)
         {
-            if (list.SelectedIndex >= 0)
-            {
-                UnawaitedWork.Observe(RemoveLibraryAsync(libraries[list.SelectedIndex].Name));
-            }
-        };
-        body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { maven, jars, remove } });
-        body.Children.Add(DialogFooter.Paragraph("A library added here is the project's, and goes to the modules you choose next. Add it to another module later with Add Library… on the Modules page. A Maven library's jars are downloaded into the local repository when the project is imported."));
+            string classes = library.MavenId is { } id ? $"Maven: {id}" : string.Join(", ", library.Classes.Select(RootName));
+            string name = library.Name;
+            table.Children.Add(titles.Ruled(Cell(library.Name), Cell(classes, muted: true),
+                RemoveButton($"Remove {name}", () => UnawaitedWork.Observe(RemoveLibraryAsync(name)))));
+        }
+        if (libraries.Count == 0)
+        {
+            table.Children.Add(MutedText.Wrapped("The project has no libraries. Add one from Maven, or from jars on disk."));
+        }
+        body.Children.Add(table);
+        body.Children.Add(FormRows.Note("A library added here is the project's, and goes to the modules you choose next. Add it to another module later from its Dependencies. A Maven library's jars are downloaded into the local repository when the project is imported."));
     }
+
+    /// <summary>The project's libraries as the Libraries page lists them: each name, and its Maven coordinates or the names
+    /// of its jars and folders.</summary>
+    public IReadOnlyList<string> LibraryRows() =>
+        [.. IdeaProjectWriter.Libraries(root).Select(l => l.MavenId is { } id ? $"{l.Name}    (Maven: {id})" : $"{l.Name}    {string.Join(", ", l.Classes.Select(RootName))}")];
 
     /// <summary>A library root as the Libraries page names it: the jar's or folder's own name, as IntelliJ lists them,
     /// not its whole URL (<c>jar://$PROJECT_DIR$/lib/sqlite-jdbc.jar!/</c> is <c>sqlite-jdbc.jar</c>).</summary>
@@ -560,166 +397,6 @@ public sealed partial class ProjectStructureDialog : IdeWindow
             Changed = true;
             ShowPage();
         });
-    }
-
-    // ---- JDKs ----
-
-    /// <summary>The JDK table as the page lists it: each JDK's name, version, distribution, home and what it lacks.</summary>
-    public IReadOnlyList<string> JdkRows() =>
-        [
-            .. JdkRegistry.Current.All().Select(jdk =>
-                $"{jdk.Name}{(jdk.Name == JdkRegistry.Current.ToolingName ? " (Wayfarer's tools)" : string.Empty)}    {jdk.Version}    {JdkRegistry.Distribution(jdk.Vendor)}    {jdk.Home}    {jdk.Origin}{(jdk.Sources is null ? "    no sources" : string.Empty)}"),
-            .. JdkRegistry.Current.MissingKept().Select(jdk => $"{jdk.Name}    missing    {jdk.Home}"),
-        ];
-
-    private void ShowJdks()
-    {
-        IReadOnlyList<Jdk> jdks = JdkRegistry.Current.All();
-        IReadOnlyList<MissingKeptJdk> missing = JdkRegistry.Current.MissingKept();
-        List<string> names = [.. jdks.Select(j => j.Name), .. missing.Select(m => m.Name)];
-        IReadOnlyList<string> rows = JdkRows();
-        ListBox list = new() { ItemsSource = rows, MaxHeight = 280, [Avalonia.Automation.AutomationProperties.NameProperty] = "JDKs" };
-        list.SelectedIndex = selectedJdk is not null ? names.IndexOf(selectedJdk) : -1;
-        TextBlock users = new() { TextWrapping = TextWrapping.Wrap };
-        list.SelectionChanged += (_, _) =>
-        {
-            selectedJdk = list.SelectedIndex >= 0 ? names[list.SelectedIndex] : null;
-            users.Text = selectedJdk is null ? string.Empty : UsersText(selectedJdk);
-        };
-        if (selectedJdk is not null)
-        {
-            users.Text = UsersText(selectedJdk);
-        }
-        body.Children.Add(list);
-        Button add = new() { Content = "Add from Disk…" };
-        add.Click += (_, _) => UnawaitedWork.Observe(AddJdkFromDiskAsync());
-        Button download = new() { Content = "Download…" };
-        download.Click += (_, _) => UnawaitedWork.Observe(DownloadJdkAsync(null));
-        Button rename = new() { Content = "Rename…" };
-        rename.Click += (_, _) => UnawaitedWork.Observe(RenameAsync());
-        Button remove = new() { Content = "Remove…" };
-        remove.Click += (_, _) => UnawaitedWork.Observe(RemoveJdkAsync());
-        Button locate = new() { Content = "Locate…" };
-        locate.Click += (_, _) => UnawaitedWork.Observe(LocateAsync());
-        Button tooling = new() { Content = "Use for Wayfarer's Tools" };
-        tooling.Click += (_, _) =>
-        {
-            if (selectedJdk is { } name && jdks.FirstOrDefault(j => j.Name == name) is { } jdk)
-            {
-                Try(() => UseForTools(jdk));
-            }
-        };
-        body.Children.Add(new WrapPanel { Orientation = Orientation.Horizontal, Children = { add, download, rename, remove, locate, tooling }, ItemSpacing = 8, LineSpacing = 8 });
-        body.Children.Add(users);
-        body.Children.Add(DialogFooter.Paragraph("A missing JDK is one Wayfarer kept whose folder is gone; Locate… points it at its new folder. Renaming changes this machine's choices and Wayfarer's tools; a project's own files keep the name they hold."));
-    }
-
-    private static string UsersText(string name) =>
-        JdkRegistry.Current.Users(name, ProjectJdkChoices.Current) is { Count: > 0 } users ? $"Used by: {string.Join(", ", users)}" : "Used by no project on this machine.";
-
-    public void UseForTools(Jdk jdk)
-    {
-        if (jdk.Feature < ToolingJvms.Minimum)
-        {
-            throw new ArgumentException($"Wayfarer's tools need Java {ToolingJvms.Minimum} or later; {jdk.Name} is Java {jdk.Feature}.");
-        }
-        JdkRegistry.Current.ToolingName = (jdk.Origin == JdkOrigin.Detected ? JdkRegistry.Current.Add(jdk.Home) : jdk).Name;
-        ShowPage();
-    }
-
-    public void RenameJdk(string name, string newName)
-    {
-        JdkRegistry.Current.Rename(name, newName, ProjectJdkChoices.Current);
-        selectedJdk = newName;
-        Changed = true;
-        ShowPage();
-    }
-
-    /// <summary>Removes a JDK from the table, and its folder when <paramref name="deleteFiles"/> and Wayfarer downloaded
-    /// it under <c>~/.jdks</c>.</summary>
-    public void RemoveJdk(string name, bool deleteFiles)
-    {
-        Jdk? jdk = JdkRegistry.Current.Named(name);
-        if (!JdkRegistry.Current.Remove(name, ProjectJdkChoices.Current))
-        {
-            throw new ArgumentException($"{name} was found where JDKs are installed and is not kept; there is nothing to remove from the table.");
-        }
-        if (deleteFiles && jdk is not null && JdkRegistry.DeletableFolder(jdk) is { } folder)
-        {
-            Directory.Delete(folder, recursive: true);
-        }
-        selectedJdk = null;
-        Changed = true;
-        ShowPage();
-    }
-
-    public void LocateJdk(string name, string home)
-    {
-        JdkRegistry.Current.Locate(name, home);
-        Changed = true;
-        ShowPage();
-    }
-
-    private async Task RenameAsync()
-    {
-        if (selectedJdk is { } name && await Ask("Rename JDK", "Name:", name) is { Length: > 0 } newName && newName != name)
-        {
-            Try(() => RenameJdk(name, newName));
-        }
-    }
-
-    private async Task RemoveJdkAsync()
-    {
-        if (selectedJdk is not { } name)
-        {
-            return;
-        }
-        Jdk? jdk = JdkRegistry.Current.Named(name);
-        CheckBox delete = new() { Content = "Also delete its files", IsVisible = jdk is not null && JdkRegistry.DeletableFolder(jdk) is not null };
-        IReadOnlyList<string> users = JdkRegistry.Current.Users(name, ProjectJdkChoices.Current);
-        string text = users.Count == 0 ? $"Remove {name} from the JDK table?"
-            : $"Remove {name} from the JDK table? These fall back to their own requirement: {string.Join(", ", users)}.";
-        if (await Confirm("Remove JDK", text, delete))
-        {
-            Try(() => RemoveJdk(name, delete.IsChecked == true));
-        }
-    }
-
-    private async Task LocateAsync()
-    {
-        if (selectedJdk is not { } name)
-        {
-            return;
-        }
-        IReadOnlyList<IStorageFolder> folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = $"Locate {name}" });
-        if (folders.FirstOrDefault()?.TryGetLocalPath() is { } home)
-        {
-            Try(() => LocateJdk(name, home));
-        }
-    }
-
-    private async Task AddJdkFromDiskAsync()
-    {
-        IReadOnlyList<IStorageFolder> folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Add JDK from Disk" });
-        if (folders.FirstOrDefault()?.TryGetLocalPath() is { } home)
-        {
-            Try(() =>
-            {
-                selectedJdk = JdkRegistry.Current.Add(home).Name;
-                Changed = true;
-                ShowPage();
-            });
-        }
-    }
-
-    private async Task DownloadJdkAsync(JdkRequirement? wanted)
-    {
-        if (await new JdkDownloadDialog(wanted).ShowDialog<Jdk?>(this) is { } jdk)
-        {
-            selectedJdk = jdk.Name;
-            Changed = true;
-            ShowPage();
-        }
     }
 
     // ---- Problems ----
@@ -744,12 +421,15 @@ public sealed partial class ProjectStructureDialog : IdeWindow
         IReadOnlyList<string> problems = Problems();
         if (problems.Count == 0)
         {
-            body.Children.Add(DialogFooter.Paragraph("No problems."));
+            body.Children.Add(DialogFooter.Paragraph("No problems: every module has its JDK and libraries."));
             return;
         }
         foreach (string said in problems)
         {
-            StackPanel row = new() { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new TextBlock { Text = said, TextWrapping = TextWrapping.Wrap, MaxWidth = 520, VerticalAlignment = VerticalAlignment.Center } } };
+            Border tag = ProblemTag("Problem");
+            tag.VerticalAlignment = VerticalAlignment.Top;
+            TextBlock words = new() { Text = said, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+            StackPanel row = new() { Orientation = Orientation.Horizontal, Spacing = Gaps.Normal, Children = { tag, new Border { MaxWidth = 520, Child = words } } };
             if (UnsetVariable().Match(said) is { Success: true } unset)
             {
                 string variable = unset.Groups[1].Value;
@@ -804,16 +484,40 @@ public sealed partial class ProjectStructureDialog : IdeWindow
 
     private string Relative(string path) => PathNames.Within(path, root) ? Path.GetRelativePath(root, path).Replace('\\', '/') : path;
 
-    private static TextBlock Section(string text) => new() { Text = text, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 8, 0, 0) };
+    /// <summary>A table cell's words, in line with its column's title, cut short where the column is narrow.</summary>
+    private static TextBlock Cell(string text, bool muted = false)
+    {
+        TextBlock cell = new()
+        {
+            Text = text,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(Gaps.Normal, 0),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        if (muted)
+        {
+            cell.Classes.Add(StyleClasses.Muted);
+        }
+        ToolTip.SetTip(cell, text);
+        return cell;
+    }
 
-    private static TextBlock Line(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap };
+    /// <summary>A row's own remove button, at its end.</summary>
+    private static Button RemoveButton(string tip, Action remove)
+    {
+        Button button = ToolButtons.Small(IconKeys.Close, tip, remove);
+        button.Focusable = true;
+        button.HorizontalAlignment = HorizontalAlignment.Center;
+        return button;
+    }
 
     private static IEnumerable<string> Texts(Control control) => control switch
     {
         TextBlock { Text: { } text } => [text],
         Button { Content: string content } => [content],
-        ListBox { ItemsSource: IEnumerable<string> items } => items,
         ComboBox { SelectedItem: string selected } => [selected],
+        ListBox { ItemsSource: IEnumerable<string> items } => items,
+        ItemsControl { ItemsSource: IEnumerable<Control> items } => items.SelectMany(Texts),
         TextBox { Text: { } text } => [text],
         Panel panel => panel.Children.SelectMany(Texts),
         ContentControl { Content: Control child } => Texts(child),

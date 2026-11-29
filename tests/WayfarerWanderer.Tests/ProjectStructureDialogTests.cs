@@ -79,16 +79,40 @@ public class ProjectStructureDialogTests
             Assert.Contains(ProjectStructureDialog.OrderEntries(coreIml), entry => entry == ("library", "sqlite-jdbc", "RUNTIME"));
 
             dialog.Page = ProjectStructureDialog.LibrariesPage;
-            Assert.Contains("sqlite-jdbc    sqlite-jdbc.jar", dialog.Shown);
+            Assert.Contains("sqlite-jdbc    sqlite-jdbc.jar", dialog.LibraryRows());
+            Assert.Contains("sqlite-jdbc", dialog.Shown);
             Assert.Equal("lib", ProjectStructureDialog.RootName("file://$PROJECT_DIR$/lib"));
 
+            // Modules: Sources first, as IntelliJ opens it; a dependency's scope changed in its row, a module given its
+            // own JDK and the project's again, a folder marked as tests and unmarked.
             dialog.Page = ProjectStructureDialog.ModulesPage;
+            Assert.Equal(ProjectStructureDialog.SourcesTab, dialog.ModuleTab);
+            Assert.Contains("Mark Folder…", dialog.Shown);
+            dialog.ModuleTab = ProjectStructureDialog.DependenciesTab;
             Assert.Contains("Add Library…", dialog.Shown);
             Assert.Contains("Add from Maven…", dialog.Shown);
             Assert.DoesNotContain("Open Build File", dialog.Shown);
+            dialog.SetDependencyScope(coreIml, "library", "sqlite-jdbc", "PROVIDED");
+            Assert.Contains(ProjectStructureDialog.OrderEntries(coreIml), entry => entry == ("library", "sqlite-jdbc", "PROVIDED"));
+            string appIml = ProjectStructureDialog.ImlOf(app);
+            dialog.SetDependencyScope(appIml, "module", "core", "TEST");
+            Assert.Contains(ProjectStructureDialog.OrderEntries(appIml), entry => entry == ("module", "core", "TEST"));
+            IdeaProjectWriter.SetModuleJdk(appIml, "17");
+            Assert.Equal("17", IdeaProjectWriter.ModuleJdk(appIml));
+            IdeaProjectWriter.SetModuleJdk(appIml, null);
+            Assert.Null(IdeaProjectWriter.ModuleJdk(appIml));
+            Assert.Contains("<orderEntry type=\"inheritedJdk\" />", File.ReadAllText(appIml), StringComparison.Ordinal);
+            string tests = Directory.CreateDirectory(Path.Combine(app.Root, "test")).FullName;
+            dialog.MarkFolder(appIml, tests, "Tests");
+            Assert.Contains(IdeaProjectWriter.SourceFolders(appIml), folder => PathNames.Same(folder.Folder, tests) && folder.Kind == "Tests");
+            Assert.Contains(IdeaProjectWriter.SourceFolders(appIml), folder => folder.Folder.EndsWith("src", StringComparison.Ordinal) && folder.Kind == "Sources");
+            dialog.MarkFolder(appIml, tests, null);
+            Assert.DoesNotContain(IdeaProjectWriter.SourceFolders(appIml), folder => PathNames.Same(folder.Folder, tests));
+            dialog.SetDependencyScope(appIml, "module", "core", "COMPILE");
 
             dialog.Page = ProjectStructureDialog.JdksPage;
             Assert.Contains(dialog.JdkRows(), row => row.StartsWith($"{goneName}    missing", StringComparison.Ordinal));
+            Assert.True(dialog.ProblemCount(ProjectStructureDialog.JdksPage) >= 1);
             dialog.RemoveJdk(goneName, deleteFiles: false);
             Assert.DoesNotContain(dialog.JdkRows(), row => row.StartsWith(goneName, StringComparison.Ordinal));
             Assert.True(dialog.Changed);
