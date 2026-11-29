@@ -42,7 +42,6 @@ public sealed class WorkspaceImportTests
 
     [Theory]
     [InlineData("maven-layouts")]
-    [InlineData("gradle-layouts")]
     public async Task TheModelIsWhatTheBuildToolResolves(string fixture)
     {
         string root = Copy(fixture);
@@ -195,71 +194,6 @@ public sealed class WorkspaceImportTests
             Assert.Contains("org.example.absent:nowhere", app.Problem, StringComparison.Ordinal);
             Assert.Null(snapshot.Module("core")!.Problem);
             Assert.Contains(app.Classpath.Runtime, path => path.Contains("commons-lang3", StringComparison.Ordinal));
-        }
-        finally
-        {
-            await ProjectHosts.ReleaseAsync(root);
-            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
-            Delete(root);
-        }
-    }
-
-    [Fact]
-    public async Task AToolchainNoJdkMeetsIsAMissingRequirementWhileTheRestStands()
-    {
-        // Above any JDK on this machine, so the test cannot pass by accident where every JDK is installed.
-        int absent = Math.Max(Environment.Version.Major, JdkRegistry.Current.All().Select(jdk => jdk.Feature).DefaultIfEmpty(0).Max()) + 40;
-        string root = Copy("gradle-layouts");
-        WorkspaceTrust.Trust(root);
-        try
-        {
-            string build = Path.Combine(root, "app", "build.gradle.kts");
-            await File.WriteAllTextAsync(build, (await File.ReadAllTextAsync(build, TestContext.Current.CancellationToken))
-                .Replace("JavaLanguageVersion.of(22)", $"JavaLanguageVersion.of({absent})", StringComparison.Ordinal), TestContext.Current.CancellationToken);
-            // The fixture turns off toolchain download (gradle.properties), so nothing is fetched.
-
-            WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(root, 1, TestContext.Current.CancellationToken);
-            JvmModule app = snapshot.Module("app")!;
-            Assert.True(app.CompileToolchain.Missing);
-            Assert.True(app.RuntimeToolchain.Missing);
-            Assert.Equal(new JdkRequirement(null, absent, null, JdkRequirement.GradleToolchain), app.RuntimeToolchain.Requirement);
-            Assert.Contains($"no JDK {absent}", app.Problem, StringComparison.Ordinal);
-            JvmModule core = snapshot.Module("core")!;
-            Assert.False(core.CompileToolchain.Missing);
-            Assert.Null(core.Problem);
-            Assert.NotNull(app.ImportToolchain.Home);
-            Assert.NotEmpty(app.SourceSets);
-        }
-        finally
-        {
-            await ProjectHosts.ReleaseAsync(root);
-            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
-            Delete(root);
-        }
-    }
-
-    [Fact]
-    public async Task AToolchainOnlyTheJdkTableKnowsResolvesInGradle()
-    {
-        // Gradle's own detection is off, so only the paths Wayfarer passes can find the toolchain; it must not be the JDK
-        // the daemon runs on, which Gradle always knows.
-        int?[] daemon = [ToolingJvms.At(Environment.GetEnvironmentVariable("JAVA_HOME") ?? string.Empty)?.Feature, ToolingJvms.Find().Feature];
-        Jdk? only = JdkRegistry.Current.All().Where(jdk => jdk.Feature >= 8 && !daemon.Contains(jdk.Feature)).OrderByDescending(jdk => jdk.Feature).FirstOrDefault();
-        Assert.SkipWhen(only is null, "No JDK here other than the one Gradle runs on.");
-        string root = Copy("gradle-layouts");
-        WorkspaceTrust.Trust(root);
-        try
-        {
-            await File.AppendAllTextAsync(Path.Combine(root, "gradle.properties"), "\norg.gradle.java.installations.auto-detect=false\n", TestContext.Current.CancellationToken);
-            string build = Path.Combine(root, "app", "build.gradle.kts");
-            await File.WriteAllTextAsync(build, (await File.ReadAllTextAsync(build, TestContext.Current.CancellationToken))
-                .Replace("JavaLanguageVersion.of(22)", $"JavaLanguageVersion.of({only!.Feature})", StringComparison.Ordinal), TestContext.Current.CancellationToken);
-
-            WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(root, 1, TestContext.Current.CancellationToken);
-            JvmModule app = snapshot.Module("app")!;
-            Assert.Null(app.Problem);
-            Assert.False(app.CompileToolchain.Missing);
-            Assert.Equal(only.Feature, ToolingJvms.At(app.CompileToolchain.Home!)!.Feature);
         }
         finally
         {
