@@ -36,10 +36,12 @@ public sealed partial class ProjectStructureDialog : IdeWindow
     private string? selectedModule;
     private string? selectedJdk;
 
-    public ProjectStructureDialog(string root, WorkspaceSnapshot? snapshot, string? page = null)
+    /// <summary>The dialog at <paramref name="page"/>, its Modules page showing <paramref name="module"/> (by id) first.</summary>
+    public ProjectStructureDialog(string root, WorkspaceSnapshot? snapshot, string? page = null, string? module = null)
     {
         this.root = Path.GetFullPath(root);
         this.snapshot = snapshot;
+        selectedModule = module;
         Title = "Project Structure";
         Width = 920;
         Height = 640;
@@ -88,6 +90,9 @@ public sealed partial class ProjectStructureDialog : IdeWindow
     public bool IsIdea => snapshot?.BuildSystem == JvmBuildSystem.Idea || (snapshot is null && Directory.Exists(Path.Combine(root, ".idea")));
 
     public IReadOnlyList<string> Pages => pages.ItemsSource as IReadOnlyList<string> ?? [];
+
+    /// <summary>The module the Modules page shows, by id.</summary>
+    public string? SelectedModule => selectedModule;
 
     public string? Page
     {

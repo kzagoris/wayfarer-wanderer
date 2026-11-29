@@ -39,7 +39,7 @@ public sealed partial class EditorWindow
     /// <summary>The actions a row's keys run while the Explorer has them, those the editor shares (the clipboard's, Delete)
     /// taken from it there.</summary>
     private static readonly HashSet<string> ExplorerKeys =
-        [E.Cut, E.Copy, E.Paste, E.Delete, E.Backspace, E.Undo, E.Redo, A.Rename, A.CopyPath, A.RevealInFileManager, A.NewFile, A.NewFolder, A.NewType];
+        [E.Cut, E.Copy, E.Paste, E.Delete, E.Backspace, E.Undo, E.Redo, A.Rename, A.CopyPath, A.RevealInFileManager, A.NewFile, A.NewFolder, A.NewType, A.OpenModuleSettings];
 
     /// <summary>The Explorer's deletes Undo takes back out of the Trash, the last on top, each what one Delete moved there.</summary>
     private readonly Stack<IReadOnlyList<Trashed>> deletesDone = [];
@@ -116,6 +116,9 @@ public sealed partial class EditorWindow
             },
             row => ModuleOf(row) is null ? $"{row.Name} is no module" : Session is not { IsTrusted: true } ? "The folder is not trusted"
                 : Session.IsRunning ? "A build or run is under way" : null);
+        Row(A.OpenModuleSettings, "Open Module Settings",
+            row => UnawaitedWork.Observe(ShowProjectStructureAsync(ProjectStructureDialog.ModulesPage, ModuleOf(row)!.Id)),
+            row => ModuleOf(row) is null ? $"{row.Name} is no module" : null);
 
         static string? Holds(ExplorerNode row) => row.Into is null ? $"Nothing new goes in {row.Name}" : null;
         static string? Movable(ExplorerNode row) => row.IsMovable ? null : $"{row.Name} is the folder opened";
@@ -191,7 +194,7 @@ public sealed partial class EditorWindow
         List<Control> items = [];
         if (ModuleOf(node) is not null)
         {
-            items.AddRange([Item(A.BuildSelected), new Separator()]);
+            items.AddRange([Item(A.BuildSelected), Item(A.OpenModuleSettings), new Separator()]);
         }
         if (node.Into is not null)
         {

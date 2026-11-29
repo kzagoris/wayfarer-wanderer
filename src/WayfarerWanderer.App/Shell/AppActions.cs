@@ -257,6 +257,10 @@ public static class AppActions
     // Alt+Shift+L), SelectInProjectView in its VS Code keymaps (Ctrl+K, E; Cmd+K, E on macOS), no key in IntelliJ IDEA's.
     public const string SelectOpenedFile = "app.explorer.selectOpenedFile";
 
+    // IntelliJ's OpenModuleSettings, a module row's Open Module Settings: Project Structure at that module. F4 in IntelliJ
+    // IDEA's $default keymap; its Mac Cmd+Down is the editor's Text End here, and Rider's keymaps give it no keys.
+    public const string OpenModuleSettings = "app.explorer.openModuleSettings";
+
     // The Explorer switched between the solution's projects and the folder's files on disk: no key of Rider's.
     public const string SwitchExplorerView = "app.explorer.switchView";
 
@@ -1489,6 +1493,7 @@ public static class AppActions
             .Bind(FindPrevious, "shift F3", "control shift L")
             .Bind(FocusExplorer, "alt 1")
             .Bind(CopyPath, "control shift C")
+            .Bind(OpenModuleSettings, "F4")
             .Bind(OpenInBrowser, "alt F2")
             .Bind(Build, "control F9")
             .Bind(RunProgram, "shift F10")

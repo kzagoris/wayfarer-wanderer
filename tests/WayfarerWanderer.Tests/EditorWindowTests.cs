@@ -364,6 +364,25 @@ public class EditorWindowTests
             Assert.True(window.ToolDock.IsShown(WayfarerWanderer.App.Shell.ToolWindowIds.Build));
             Assert.True(await ended);
             Assert.Contains(window.BuildTool.Output, line => line.StartsWith("Build succeeded in ", StringComparison.Ordinal));
+
+            // The module row's menu has Open Module Settings beside Build Module: Project Structure at that module.
+            var row = window.Explorer.Tree.Rows[0];
+            Assert.True(window.Explorer.OpenMenuOn(row));
+            Assert.Contains(window.Explorer.OpenMenu!.Items.OfType<MenuItem>(),
+                item => Equals(item.Tag, WayfarerWanderer.App.Shell.AppActions.OpenModuleSettings) && item.IsEnabled && Equals(item.Header, "Open Module Settings"));
+            window.Explorer.OpenMenu.Close();
+            WayfarerWanderer.App.ProjectStructureDialog? shown = null;
+            window.ShowStructure = dialog =>
+            {
+                shown = dialog;
+                return Task.FromResult(false);
+            };
+            Assert.Null(window.Actions.Registry.Run(
+                WayfarerWanderer.App.Shell.AppActions.OpenModuleSettings,
+                window.Actions.Registry.Context().In(window.ToolDock[WayfarerWanderer.App.Shell.ToolWindowIds.Explorer])));
+            Assert.NotNull(shown);
+            Assert.Equal(WayfarerWanderer.App.ProjectStructureDialog.ModulesPage, shown.Page);
+            Assert.Equal(module.Snapshot.Modules[0].Id, shown.SelectedModule);
         }
         finally
         {

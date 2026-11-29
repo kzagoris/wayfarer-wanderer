@@ -178,14 +178,15 @@ public sealed partial class EditorWindow
         ShowMissingJdks();
     }
 
-    /// <summary>Project Structure, at <paramref name="page"/>; what it changed is imported again as it closes.</summary>
-    public async Task ShowProjectStructureAsync(string? page = null)
+    /// <summary>Project Structure, at <paramref name="page"/> (and on the Modules page at <paramref name="module"/>); what
+    /// it changed is imported again as it closes.</summary>
+    public async Task ShowProjectStructureAsync(string? page = null, string? module = null)
     {
         if (Session is not { } session)
         {
             return;
         }
-        ProjectStructureDialog dialog = new(session.Root, session.Snapshot, page) { OpenFile = OpenSource };
+        ProjectStructureDialog dialog = new(session.Root, session.Snapshot, page, module) { OpenFile = OpenSource };
         if (await ShowStructure(dialog) && Session == session && session.IsTrusted)
         {
             await ImportAgainAsync(session);
