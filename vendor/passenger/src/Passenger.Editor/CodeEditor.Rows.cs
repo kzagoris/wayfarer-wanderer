@@ -384,9 +384,10 @@ public sealed partial class CodeEditor
         {
             after++;
         }
-        if (after > annotation)
+        LineAnnotation? message = LineEndMessage(text, line);
+        if (after > annotation || message is not null)
         {
-            DrawAnnotations(context, annotations, annotation, after, end, y, slot);
+            DrawAnnotations(context, annotations, annotation, after, message, end, y, slot);
         }
     }
 
@@ -568,6 +569,11 @@ public sealed partial class CodeEditor
             {
                 key.Add(annotations[i].Text);
                 key.Add((int)annotations[i].Look);
+            }
+            if (LineEndMessage(frameText!, line) is { } message)
+            {
+                key.Add(message.Text);
+                key.Add((int)message.Look);
             }
         }
         if (span.Row == 0)

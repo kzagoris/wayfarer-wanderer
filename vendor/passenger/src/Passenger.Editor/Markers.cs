@@ -12,6 +12,15 @@ public enum MarkerKind
     Unnecessary,
 }
 
+/// <summary>Which markers' messages an editor writes after the code of the line each starts on, each line its most severe
+/// one's (<see cref="CodeEditor.LineEndMessages"/>).</summary>
+public enum LineEndMessages
+{
+    Off,
+    Errors,
+    ErrorsAndWarnings,
+}
+
 /// <summary>A range the language service has something to say about, and what it says; <see cref="Link"/> is a page that
 /// explains it (an ESLint rule's), which the words <see cref="LinkText"/> of the message stand for.</summary>
 public readonly record struct Marker(TextRange Range, MarkerKind Kind, string Message)

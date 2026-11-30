@@ -11,6 +11,9 @@ public enum LineAnnotationLook
 
     /// <summary>In the error colour, italic, on a tinted ground that sets it apart from the rest.</summary>
     ErrorOnGround,
+
+    /// <summary>In the warning colour, italic, on no ground.</summary>
+    Warning,
 }
 
 /// <summary>Text drawn after a line's (from zero) code, part of no document: never selected, copied or

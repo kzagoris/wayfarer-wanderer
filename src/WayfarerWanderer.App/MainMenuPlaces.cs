@@ -72,6 +72,8 @@ public static class MainMenuPlaces
         [AppActions.GoToDeclaration] = [new("Navigate", 2, 0)],
         [AppActions.RecentFiles] = [new("Navigate", 3, 0)],
         [AppActions.RecentChangedFiles] = [new("Navigate", 3, 1)],
+        [AppActions.NextError] = [new("Navigate", 4, 0)],
+        [AppActions.PreviousError] = [new("Navigate", 4, 1)],
 
         // Code and Refactor: the language servers'.
         [EditorWindow.CompleteAction] = [new("Code", 0, 0)],

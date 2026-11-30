@@ -306,28 +306,88 @@ public sealed partial class CodeEditor
         }
     }
 
-    /// <summary>A line's annotations after its code, a few spaces on, each in its look.</summary>
-    private void DrawAnnotations(DrawingContext context, LineOrdered<LineAnnotation> annotations, int from, int to, double x, double y, RowSlot slot)
+    /// <summary>A line's annotations after its code, a few spaces on, each in its look, then its marker's message
+    /// (<see cref="LineEndMessage"/>) where it has one.</summary>
+    private void DrawAnnotations(DrawingContext context, LineOrdered<LineAnnotation> annotations, int from, int to, LineAnnotation? message, double x, double y, RowSlot slot)
     {
         x += metrics.CharWidth * 3;
         for (int i = from; i < to; i++)
         {
-            LineAnnotation annotation = annotations[i];
-            bool ground = annotation.Look == LineAnnotationLook.ErrorOnGround;
-            bool error = ground || annotation.Look == LineAnnotationLook.Error;
-            if (!labels.TryGet((annotation.Text, error ? -4 : -3), out TextLine? text))
-            {
-                text = labels.Add((annotation.Text, error ? -4 : -3), Format(annotation.Text, [], error ? annotationRuns.Error : annotationRuns.Value));
-            }
-            double top = y + (metrics.LineHeight - text.Height) / 2;
-            if (ground)
-            {
-                context.FillRectangle(palette.ErrorGround, new Rect(x - metrics.CharWidth / 2, y + 1, text.WidthIncludingTrailingWhitespace + metrics.CharWidth, metrics.LineHeight - 2), 3);
-            }
-            text.Draw(context, new Point(x, top));
-            slot.Annotations.Add((annotation, new Rect(x - metrics.CharWidth / 2, (slot.Row * metrics.LineHeight) + y, text.WidthIncludingTrailingWhitespace + metrics.CharWidth, metrics.LineHeight)));
-            x += text.WidthIncludingTrailingWhitespace + metrics.CharWidth * 2;
+            x = DrawAnnotation(context, annotations[i], x, y, slot);
         }
+        if (message is { } said)
+        {
+            DrawAnnotation(context, said, x, y, slot);
+        }
+    }
+
+    /// <summary>One annotation at x, kept for the pointer to rest on; where the next one goes.</summary>
+    private double DrawAnnotation(DrawingContext context, LineAnnotation annotation, double x, double y, RowSlot slot)
+    {
+        bool ground = annotation.Look == LineAnnotationLook.ErrorOnGround;
+        bool error = ground || annotation.Look == LineAnnotationLook.Error;
+        bool warning = annotation.Look == LineAnnotationLook.Warning;
+        int look = error ? -4 : warning ? -5 : -3;
+        if (!labels.TryGet((annotation.Text, look), out TextLine? text))
+        {
+            text = labels.Add((annotation.Text, look), Format(annotation.Text, [], error ? annotationRuns.Error : warning ? annotationRuns.Warning : annotationRuns.Value));
+        }
+        double top = y + (metrics.LineHeight - text.Height) / 2;
+        if (ground)
+        {
+            context.FillRectangle(palette.ErrorGround, new Rect(x - metrics.CharWidth / 2, y + 1, text.WidthIncludingTrailingWhitespace + metrics.CharWidth, metrics.LineHeight - 2), 3);
+        }
+        text.Draw(context, new Point(x, top));
+        slot.Annotations.Add((annotation, new Rect(x - metrics.CharWidth / 2, (slot.Row * metrics.LineHeight) + y, text.WidthIncludingTrailingWhitespace + metrics.CharWidth, metrics.LineHeight)));
+        return x + text.WidthIncludingTrailingWhitespace + metrics.CharWidth * 2;
+    }
+
+    /// <summary>Which markers' messages are written after the code of the line each starts on: off by default.</summary>
+    public LineEndMessages LineEndMessages
+    {
+        get => lineEndMessages;
+        set
+        {
+            if (value == lineEndMessages)
+            {
+                return;
+            }
+            lineEndMessages = value;
+            Redraw();
+        }
+    }
+
+    private LineEndMessages lineEndMessages;
+
+    /// <summary>The message written after a line's (from zero) code: the first line of what its most severe marker that
+    /// <see cref="LineEndMessages"/> shows says, of those starting on it; null for none.</summary>
+    private LineAnnotation? LineEndMessage(TextSnapshot text, int line)
+    {
+        MarkerList markers = decorations.Markers;
+        if (lineEndMessages == LineEndMessages.Off || markers.Count == 0 || line >= text.LineCount)
+        {
+            return null;
+        }
+        LineSpan span = text.GetLine(line);
+        Marker? shown = null;
+        for (int i = markers.FirstReaching(span.Start); i < markers.Count && markers[i].Range.Start <= span.End; i++)
+        {
+            Marker marker = markers[i];
+            bool counts = marker.Kind == MarkerKind.Error
+                || (marker.Kind == MarkerKind.Warning && lineEndMessages == LineEndMessages.ErrorsAndWarnings);
+            if (marker.Range.Start >= span.Start && counts && (shown is null || (marker.Kind == MarkerKind.Error && shown.Value.Kind != MarkerKind.Error)))
+            {
+                shown = marker;
+            }
+        }
+        if (shown is not { } worst)
+        {
+            return null;
+        }
+        string said = worst.Said;
+        int cut = said.AsSpan().IndexOfAny('\r', '\n');
+        return new LineAnnotation(line, (cut < 0 ? said : said[..cut]).Trim(),
+            worst.Kind == MarkerKind.Error ? LineAnnotationLook.Error : LineAnnotationLook.Warning);
     }
 
     /// <summary>An underline from x1 to x2 in its shape, drawn only where it can be seen: whole repeats of its pattern off

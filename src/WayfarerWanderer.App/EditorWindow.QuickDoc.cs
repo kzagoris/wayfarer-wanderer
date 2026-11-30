@@ -13,7 +13,8 @@ namespace WayfarerWanderer.App;
 /// resting the pointer on a symbol asks its running language server for <c>textDocument/hover</c> and opens
 /// <see cref="QuickDocCard"/> under the line; pressing Quick Documentation asks at the caret (starting the server when the
 /// workspace is trusted) and pins the card until Escape or a click outside. Yields to the debugger's value card while paused
-/// and to the completion popup while completing.</summary>
+/// and to the completion popup while completing. Over a squiggle, or a problem's message after a line, the card shows the
+/// problems there above the documentation (<see cref="ProblemsAt"/>).</summary>
 public sealed partial class EditorWindow
 {
     private QuickDocCard? quickDocCard;
@@ -49,8 +50,12 @@ public sealed partial class EditorWindow
                 CloseQuickDoc();
                 return;
             }
-            if (e.Annotation is not null)
+            if (e.Annotation is { } annotation)
             {
+                if (annotation.Look is LineAnnotationLook.Error or LineAnnotationLook.Warning && !(quickDocCard is { IsOpen: true, IsSticky: true }))
+                {
+                    ShowLineProblems(annotation.Line, e.Point);
+                }
                 return;
             }
             if (Session?.IsPaused == true && FrameShown() is not null)
@@ -133,9 +138,19 @@ public sealed partial class EditorWindow
             TextSnapshot snapshot = document.Snapshot;
             int clamped = Math.Clamp(offset, 0, snapshot.Length);
             TextPosition position = snapshot.GetPosition(clamped);
-            string? markdown = await HoverMarkdownAtAsync(path, document, position, startServer, ask.Token);
+            IReadOnlyList<Marker> problems = ProblemsAt(clamped);
+            string? markdown;
+            try
+            {
+                markdown = await HoverMarkdownAtAsync(path, document, position, startServer, ask.Token);
+            }
+            catch (Exception error) when (problems.Count > 0 && error is IOException or InvalidOperationException or JsonException or TimeoutException)
+            {
+                // The server could not say what is there; what is wrong there still shows.
+                markdown = null;
+            }
             if (ask.IsCancellationRequested || SourcePath != path || !ReferenceEquals(Editor.Document, document)
-                || !ReferenceEquals(document.Snapshot, snapshot) || string.IsNullOrWhiteSpace(markdown))
+                || !ReferenceEquals(document.Snapshot, snapshot) || (string.IsNullOrWhiteSpace(markdown) && problems.Count == 0))
             {
                 if (!sticky && !ask.IsCancellationRequested)
                 {
@@ -153,11 +168,11 @@ public sealed partial class EditorWindow
             JvmModule? module = AssistFor(path) is null ? CurrentModule() : null;
             (QuickDoc doc, string? footer) = await Task.Run(() =>
             {
-                QuickDoc parsed = QuickDocParser.Parse(markdown, language);
+                QuickDoc parsed = QuickDocParser.Parse(markdown ?? string.Empty, language);
                 return (parsed, parsed.IsEmpty ? null : QuickDocFooter(parsed, module));
             }, ask.Token);
             if (ask.IsCancellationRequested || SourcePath != path || !ReferenceEquals(Editor.Document, document)
-                || !ReferenceEquals(document.Snapshot, snapshot) || doc.IsEmpty)
+                || !ReferenceEquals(document.Snapshot, snapshot) || (doc.IsEmpty && problems.Count == 0))
             {
                 return false;
             }
@@ -167,7 +182,7 @@ public sealed partial class EditorWindow
             double lineTop = Editor.PointOf(clamped).Y;
             Point anchor = new(point.X, lineTop + Editor.LineHeight + 4);
             bool canGo = DeclarationFinder is not null || (Language(path) is not null && SemanticAvailable());
-            QuickDocCard.Show(doc, anchor, lineTop, footer, sticky, canGo);
+            QuickDocCard.Show(doc, anchor, lineTop, footer, sticky, canGo, problems);
             return QuickDocCard.IsOpen;
         }
         catch (Exception error) when (error is OperationCanceledException or IOException or InvalidOperationException or JsonException or TimeoutException)

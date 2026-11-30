@@ -4,6 +4,7 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
@@ -21,7 +22,9 @@ namespace WayfarerWanderer.App;
 /// syntax-coloured signature (wrapping parameters onto indented lines when long), hairline divider, scrollable rich
 /// documentation body (paragraphs, inline code chips, bold/italic, clickable links, structured Params/Returns/Throws
 /// sections, bullet lists, and fenced code blocks), and a footer bar with the JDK/module/source name plus Copy and
-/// Go to Declaration actions. Interactive on hover so the pointer can enter to scroll, select text or click links; sticky
+/// Go to Declaration actions. Over a squiggle, the problems there come first, each with its severity's dot, its message and
+/// its checker's code, above the documentation (or alone where there is none), as IntelliJ IDEA's and VS Code's hovers show
+/// them. Interactive on hover so the pointer can enter to scroll, select text or click links; sticky
 /// when opened via Quick Documentation (<c>Ctrl+Q</c>) until Escape or a click outside.</summary>
 public sealed class QuickDocCard
 {
@@ -105,8 +108,16 @@ public sealed class QuickDocCard
     /// <summary>The structured document currently displayed, or null when closed: for tests.</summary>
     public QuickDoc? Document => IsOpen ? current : null;
 
+    /// <summary>The problems the open card shows above its documentation, or none: for tests.</summary>
+    public IReadOnlyList<Marker> Problems { get; private set; } = [];
+
+    /// <summary>The note the open card shows under its problems (which of the file's they are), or null: for tests.</summary>
+    public string? ProblemsNote { get; private set; }
+
     /// <summary>Plain-text content of the open card, or empty when closed: for tests and clipboard copy.</summary>
-    public string Text => IsOpen && current is not null ? current.PlainText() : string.Empty;
+    public string Text => IsOpen && current is not null
+        ? string.Join("\n", Problems.Select(p => p.Message).Append(current.PlainText()).Where(t => t.Length > 0))
+        : string.Empty;
 
     /// <summary>The footer label currently shown, or empty when no footer is shown: for tests.</summary>
     public string FooterText { get; private set; } = string.Empty;
@@ -115,16 +126,22 @@ public sealed class QuickDocCard
     public Border Frame => frame;
 
     /// <summary>Shows a structured Quick Documentation card anchored to <paramref name="below"/> (under the line whose top
-    /// is <paramref name="lineTop"/>), flipping above the line when there is insufficient room below.</summary>
-    public void Show(QuickDoc doc, Point below, double lineTop, string? footer = null, bool sticky = false, bool canGoToDeclaration = false)
+    /// is <paramref name="lineTop"/>), flipping above the line when there is insufficient room below; the
+    /// <paramref name="problems"/> there go first, with <paramref name="problemsNote"/> under them (which of the file's
+    /// problems they are, and the keys to the others).</summary>
+    public void Show(QuickDoc doc, Point below, double lineTop, string? footer = null, bool sticky = false, bool canGoToDeclaration = false,
+        IReadOnlyList<Marker>? problems = null, string? problemsNote = null)
     {
-        if (doc.IsEmpty)
+        problems ??= [];
+        if (doc.IsEmpty && problems.Count == 0)
         {
             Close();
             return;
         }
         Close();
         current = doc;
+        Problems = problems;
+        ProblemsNote = problems.Count > 0 ? problemsNote : null;
         IsSticky = sticky;
         closeGeneration++;
 
@@ -134,7 +151,18 @@ public sealed class QuickDocCard
         scroller.MaxHeight = Math.Clamp(room.Height * 0.58, 180, MaxCardHeight);
 
         BuildContent(doc, maxWidth);
-        BuildFooter(doc, footer, canGoToDeclaration);
+        if (problems.Count > 0)
+        {
+            if (content.Children.Count > 0)
+            {
+                content.Children.Insert(0, Divider(inset: false));
+            }
+            content.Children.Insert(0, BuildProblems(problems, problemsNote));
+        }
+        if (!doc.IsEmpty)
+        {
+            BuildFooter(doc, footer, canGoToDeclaration);
+        }
 
         if (content.Children.Count == 0 || OverlayLayer.GetOverlayLayer(editor) is not { } layer
             || editor.TranslatePoint(below, layer) is not { } place
@@ -203,6 +231,8 @@ public sealed class QuickDocCard
         footerBar.IsVisible = false;
         FooterText = string.Empty;
         current = null;
+        Problems = [];
+        ProblemsNote = null;
         IsSticky = false;
         (frame.Parent as Panel)?.Children.Remove(frame);
         if (returnFocus && editor.IsVisible)
@@ -259,6 +289,63 @@ public sealed class QuickDocCard
                 content.Children.Add(body);
             }
         }
+    }
+
+    /// <summary>Each problem as a row: its severity's dot, then what it says, and its checker's code under it, muted.</summary>
+    private Control BuildProblems(IReadOnlyList<Marker> problems, string? note)
+    {
+        StackPanel list = new()
+        {
+            Spacing = Gaps.Normal,
+            Margin = new Thickness(Gaps.Wide, Gaps.Normal, Gaps.Wide, Gaps.Normal),
+        };
+        foreach (Marker problem in problems)
+        {
+            Ellipse dot = new()
+            {
+                Width = 8,
+                Height = 8,
+                Margin = new Thickness(0, 5, 0, 0),
+                VerticalAlignment = VerticalAlignment.Top,
+                [DockPanel.DockProperty] = Dock.Left,
+            };
+            dot.Bind(Shape.FillProperty, dot.GetResourceObservable(problem.Kind switch
+            {
+                MarkerKind.Error => TokenKeys.Editor_Error,
+                MarkerKind.Info => TokenKeys.Editor_Info,
+                _ => TokenKeys.Editor_Warning,
+            }));
+            SelectableTextBlock said = new()
+            {
+                Text = problem.Said,
+                FontWeight = FontWeight.SemiBold,
+                TextWrapping = TextWrapping.Wrap,
+            };
+            said.Bind(TextElement.ForegroundProperty, said.GetResourceObservable(TokenKeys.Text));
+            StackPanel words = new() { Spacing = Gaps.Hair, Children = { said } };
+            if (problem.Code is { Length: > 0 } code)
+            {
+                words.Children.Add(Muted(code));
+            }
+            list.Children.Add(new DockPanel { HorizontalSpacing = Gaps.Normal, Children = { dot, words } });
+        }
+        if (note is { Length: > 0 })
+        {
+            list.Children.Add(Muted(note));
+        }
+        return list;
+    }
+
+    private TextBlock Muted(string text)
+    {
+        TextBlock block = new()
+        {
+            Text = text,
+            FontSize = Math.Max(11, editor.FontSize - 1.5),
+            TextWrapping = TextWrapping.Wrap,
+        };
+        block.Bind(TextElement.ForegroundProperty, block.GetResourceObservable(TokenKeys.TextMuted));
+        return block;
     }
 
     private Control BuildOwnerRow(string owner)

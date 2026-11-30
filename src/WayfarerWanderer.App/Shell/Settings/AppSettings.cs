@@ -125,6 +125,10 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     /// file typed in; those it no longer finds clear at once. 0 shows them as they come.</summary>
     public int DiagnosticsDelay { get; init; } = DefaultDiagnosticsDelay;
 
+    /// <summary>"Show problems at the end of the line": the message of a line's most severe error (or warning) written
+    /// after its code, as VS Code's Error Lens and Zed do.</summary>
+    public Passenger.Editor.LineEndMessages ProblemsAtLineEnd { get; init; } = Passenger.Editor.LineEndMessages.ErrorsAndWarnings;
+
     /// <summary>The pause <see cref="DiagnosticsDelay"/> waits at first: long enough for a name being typed, short enough to
     /// follow a mistake left behind.</summary>
     public const int DefaultDiagnosticsDelay = 800;

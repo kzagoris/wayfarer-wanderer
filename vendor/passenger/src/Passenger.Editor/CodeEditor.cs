@@ -74,7 +74,7 @@ public sealed partial class CodeEditor : Control
     private Palette palette;
     private bool rainbowBraces = true;
     private IndentOptions indent = new();
-    private (TextRunProperties Value, TextRunProperties Error) annotationRuns;
+    private (TextRunProperties Value, TextRunProperties Error, TextRunProperties Warning) annotationRuns;
 
     public CodeEditor()
     {
@@ -123,7 +123,7 @@ public sealed partial class CodeEditor : Control
         numberRuns = (
             RunWith(palette.LineNumberCurrent),
             RunWith(palette.LineNumber));
-        annotationRuns = (ItalicRunWith(palette.Annotation), ItalicRunWith(palette.Error));
+        annotationRuns = (ItalicRunWith(palette.Annotation), ItalicRunWith(palette.Error), ItalicRunWith(palette.Warning));
         CodeFonts.Follow(this, FontFamilyProperty);
         Carets.FollowBlink(this, CaretBlinkProperty);
         Carets.FollowWidth(this, CaretWidthProperty);
@@ -1032,7 +1032,7 @@ public sealed partial class CodeEditor : Control
         numberRuns = (
             RunWith(palette.LineNumberCurrent),
             RunWith(palette.LineNumber));
-        annotationRuns = (ItalicRunWith(palette.Annotation), ItalicRunWith(palette.Error));
+        annotationRuns = (ItalicRunWith(palette.Annotation), ItalicRunWith(palette.Error), ItalicRunWith(palette.Warning));
         ForgetGutterLook();
         ForgetLines();
         // The stripe paints with the palette too, so it is drawn again with the next frame.

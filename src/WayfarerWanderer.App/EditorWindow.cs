@@ -58,6 +58,7 @@ public sealed partial class EditorWindow : Window
         AddSwitcher();
         AddDeclarations();
         AddQuickDocumentation();
+        AddProblemNavigation();
         AddReadAsText();
         AddActiveEditor();
         AddFrameActions();

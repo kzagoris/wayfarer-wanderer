@@ -104,6 +104,7 @@ public sealed partial class EditorWindow
         bool hinted = ShowsHints;
         Editor.ShowParameterHints = next.ParameterHints;
         Editor.ShowTypeHints = next.TypeHints;
+        Editor.LineEndMessages = next.ProblemsAtLineEnd;
         FollowDiagnosticsDelay(next.DiagnosticsDelay);
         if (!hinted && ShowsHints)
         {

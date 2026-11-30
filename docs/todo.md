@@ -54,7 +54,12 @@ IntelliJ › New Project › Generators › Spring Boot):
 **Status:** wired (2026-11-29). `JvmLanguageClient` now parses `textDocument/publishDiagnostics`, `EditorWindow.Diagnostics.cs`
 draws squiggles/error stripe markers on open files, `ProblemsToolWindow` (`ToolWindowIds.Problems`) lists workspace
 diagnostics with click/Enter navigation, and the status bar inspection widget displays `✓` or error/warning counts and
-opens Problems on click.
+opens Problems on click. Reading a problem in place (2026-11-30, `EditorWindow.ProblemCards.cs`): the hover and Quick
+Documentation card lists the problems under the pointer above the documentation, Next/Previous Highlighted Error (F2,
+Alt+F8, Alt+PgDn by keymap) jump between the file's problems and show each in that card, and Settings' "Show problems at
+the end of the line" (default: errors and warnings) writes the line's worst message after its code (Passenger
+`CodeEditor.LineEndMessages`). Still to do: quick fixes (code actions) in the card, and a hover tooltip on error stripe
+marks.
 
 ## Maven library sources in Wayfarer's editor
 
