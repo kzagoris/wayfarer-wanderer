@@ -1,0 +1,74 @@
+---
+name: wayfarer-release
+description: Publish a Wayfarer Wanderer release through the Release workflow, write its user-facing notes from git history, or verify published downloads.
+---
+
+Work from the repository root on `main`. For notes alone, do the notes step. For a release, do every step: a release
+request includes tagging, pushing and publication. The workflow and its checks are
+[`.github/workflows/release.yml`](../../../.github/workflows/release.yml); the platform packages are built by
+[`tools/package-release.py`](../../../tools/package-release.py).
+
+## Version
+
+A version is plain `X.Y.Z`: the workflow refuses a prerelease suffix. Set `<Version>` in `Directory.Build.props`; every
+package, the Velopack feed and the macOS bundle take it from there. The tag is `vX.Y.Z`; the notes file has no `v`.
+
+## Notes
+
+Find the preceding published release with `gh release list` and confirm its tag is an ancestor:
+`git merge-base --is-ancestor "$previous_tag" HEAD`. Read
+`git log --no-merges --format='%h %s%n%b' "$previous_tag..HEAD"`. Inspect the diff behind any entry whose user-visible
+effect is unclear. Combine related commits into one user-facing change, account for reverts, and leave out test,
+refactor and release bookkeeping. Mention a known issue when evidence establishes its impact. Done means every commit in
+the range is either reflected in a change or deliberately omitted.
+
+Write the notes in `docs/release-notes/X.Y.Z.md` with the `wayfarer-copy` skill's voice. The file becomes the GitHub
+release body verbatim. Group changes under short headings, name the downloads as the
+[v0.1.0 release](https://github.com/kzagoris/wayfarer-wanderer/releases/tag/v0.1.0) does, and end with the comparison
+link `https://github.com/kzagoris/wayfarer-wanderer/compare/$previous_tag...vX.Y.Z`, using the final tag so the notes
+commit before the tag exists. Also update any README or `site/` sentence the release makes stale (a version number, a
+"coming soon").
+
+Commit the version change and the notes together, then push `main`.
+
+## Publish
+
+Run `git status --porcelain` (empty) and `git log -1 origin/main` (the release commit). Create and push an annotated tag
+on that exact commit:
+
+```sh
+git tag -a "v$version" -m "Wayfarer Wanderer $version" && git push origin "v$version"
+gh workflow run release.yml --ref "v$version" -f target=all -f publish=true
+```
+
+Identify the run with `gh run list -w release.yml -L 3 --json databaseId,headBranch,headSha,status` (its `headSha` is
+the tagged commit) and watch it in the background with `gh run watch "$run_id" --exit-status`. Each platform job tests,
+packages, installs and runs acceptance on its own runner, so expect about half an hour. Publication happens only after
+`win-x64`, `linux-x64` and `osx-arm64` all pass and the assemble job's checksum and file-list check passes.
+
+When the release pipeline itself changed since the last release, rehearse first: dispatch the same workflow on `main`
+with `-f target=all` and no publish flag, and tag only once it is green on that commit.
+
+## Failure
+
+Read the failed job with `gh run view "$run_id" --log-failed`. Fix the cause on `main` through the normal flow. While
+the release is unpublished, the tag may move: ask the user before deleting it, then
+`git push origin ":refs/tags/v$version"`, `git tag -d "v$version"`, and redo the publish step on the fixed commit. Once
+a release is published, its tag stays; ship the fix as the next patch version.
+
+## Verify
+
+Download into a new empty directory outside the checkout and check it:
+
+```sh
+gh release download "v$version" --dir "$dir"
+(cd "$dir" && sha256sum -c SHA256SUMS)
+gh release view "v$version" --json isDraft,isPrerelease,isLatest,url,body
+```
+
+Done means the release is published as latest, not a draft or prerelease; every line of `SHA256SUMS` checks; the files
+are exactly the installer, portable and Velopack set that the assemble job lists
+(`WayfarerWanderer-windows-x64.exe`, `-windows-x64-portable.zip`, `-macos-arm64.dmg`, `-macos-arm64.zip`,
+`-linux-x64.tar.gz`, `WayfarerWanderer-X.Y.Z-win-x64-full.nupkg`, `releases.win-x64.json`, `SHA256SUMS`); and the
+body matches the notes file. The in-app updater reads these names (`src/WayfarerWanderer.App/Updates/Releases.cs`), so a
+missing one breaks updates for that platform. Report the release URL.

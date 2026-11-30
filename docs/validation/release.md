@@ -53,4 +53,6 @@ The Apple Silicon DMG uses ad hoc signing. The Windows installer is unsigned.
 
 To publish, add release notes in `docs/release-notes/X.Y.Z.md`, match
 `Directory.Build.props` to that version, and tag the commit `vX.Y.Z`.
-Dispatch Release from that tag with target `all` and publish enabled.
+Dispatch Release from that tag with target `all` and publish enabled. For notes
+written from git history, retries and checking the published downloads, follow
+the [wayfarer-release skill](../../.claude/skills/wayfarer-release/SKILL.md).
