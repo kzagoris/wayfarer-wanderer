@@ -25,7 +25,7 @@ Use this skill whenever writing or revising public-facing text in `README.md`, `
 
 ## Factual Guardrails (from `PRODUCT.md`)
 
-- **Honest about current state:** Do not advertise unfinished features as shipped. Spring Boot project generation and the optional IntelliJ backend (using the user's own JetBrains licence) are planned for future releases.
+- **Honest about current state:** Do not advertise unfinished features as shipped. New Project's Spring Boot starter has shipped, but its start.spring.io dependency wizard and the optional IntelliJ backend (using the user's own JetBrains licence) are planned for future releases.
 - **No fabricated proof:** Never invent benchmarks, startup timings, memory numbers, download counts, testimonials, or release dates.
 - **Passenger boundary:** Public docs and the website may mention that Wayfarer is built on [Passenger](https://github.com/Zaneris/passenger). The application UI itself must never display the word "Passenger".
 - **Preserve technical accuracy:** Never alter CLI commands, environment variable names (`WAYFARER_JDTLS_HOME`, `WAYFARER_KOTLIN_LSP_HOME`), file paths, key bindings, or SDK versions while polishing prose.

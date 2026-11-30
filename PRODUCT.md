@@ -48,9 +48,9 @@ together (on Maven, Kotlin is compiled with the wrapper and attached to JDT LS s
 
 ## Capabilities and Constraints
 
-- Version 0.1.0. Licensed under MIT (`LICENSE`). No public release has shipped yet; the release pipeline (GitHub
-  Releases) is configured in `.github/workflows/release.yml`. Download buttons point to GitHub Releases as placeholders
-  until then.
+- Version 0.2.0. Licensed under MIT (`LICENSE`). Releases are published on GitHub Releases by
+  `.github/workflows/release.yml`, with each release's notes in `docs/releases/X.Y.Z.md`; the download buttons point to
+  the latest one.
 - Spring Boot generation is available in New Project using bundled Maven and Gradle starters (a multi-step
   `start.spring.io` dependency wizard is on the to-do list).
 - IntelliJ backend (JetBrains' "Java and Kotlin by IntelliJ IDEA" language server with the user's own licence) is a

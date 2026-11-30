@@ -202,8 +202,8 @@ an IntelliJ `.iml`. Mixed Java and Kotlin repositories are supported out of the 
 <details>
 <summary><b>Does it create Spring Boot projects?</b></summary>
 
-Not yet. The New Project wizard currently covers Java and Kotlin applications; Spring Boot templates are
-planned for a future release.
+Yes. New Project offers a Spring Boot web application in Java or Kotlin, built with Maven or Gradle. Choosing
+Spring Boot dependencies from start.spring.io, as IntelliJ's generator does, is planned for a future release.
 </details>
 
 <details>
@@ -362,11 +362,11 @@ exercises and accepts the prompt. Run the complete selector matrix with:
 python3 tools/acceptance.py --results artifacts/test-results/acceptance
 ```
 
-New Project generates application starters for Java (IntelliJ, Maven or Gradle)
-or Kotlin (Maven or Gradle). Its JDK drop-down lists the JDKs Wayfarer keeps and
-detects, with Download JDK… and Add JDK from Disk…; the module name or
-coordinates and the package sit under Advanced Settings. Spring Boot is not
-offered for now; see [docs/todo.md](docs/todo.md). Projects are staged beside the destination and published only
+New Project generates application starters for Java (IntelliJ, Maven or Gradle),
+Kotlin (Maven or Gradle) and Spring Boot (Java or Kotlin, Maven or Gradle). Its JDK
+drop-down lists the JDKs Wayfarer keeps and detects, with Download JDK… and Add JDK
+from Disk…; the module name or coordinates and the package sit under Advanced
+Settings. Projects are staged beside the destination and published only
 after every file has landed. The generated wrapper, source, test, launch
 configuration and notices form one complete project.
 

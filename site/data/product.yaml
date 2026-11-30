@@ -1,6 +1,6 @@
 name: Wayfarer Wanderer
 short: Wayfarer
-version: "0.1.0"
+version: "0.2.0"
 repo: https://github.com/kzagoris/wayfarer-wanderer
 releases: https://github.com/kzagoris/wayfarer-wanderer/releases
 passenger: https://github.com/Zaneris/passenger
