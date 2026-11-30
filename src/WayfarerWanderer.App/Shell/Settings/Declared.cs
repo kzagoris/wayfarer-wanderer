@@ -190,6 +190,11 @@ public static class Declared
         new(D.EditorPage, "Show problems at the end of the line", "errors warnings diagnostics problems messages inline end of line error lens virtual text squiggles java kotlin",
             "The message of a line's most severe problem, written after its code. Hover a squiggle or the message for all of them."));
 
+    public static readonly NumberSetting ProblemsAtLineEndOpacity = new(s => s.ProblemsAtLineEndOpacity,
+        (s, v) => s with { ProblemsAtLineEndOpacity = (int)Math.Round(v) }, 10, 100, 10,
+        new(D.EditorPage, "Opacity of problems at the end of the line", "errors warnings diagnostics problems messages inline end of line error lens virtual text opacity transparency fade dim faded java kotlin",
+            "How strongly the messages written after the code show. Lower fades them so they draw the eye less than the code."), "%");
+
     public static readonly ToggleSetting SoftWrapIndent = new(s => s.SoftWrapIndent, (s, v) => s with { SoftWrapIndent = v },
         new(D.EditorPage, "Use the original line's indent for wrapped fragments", "soft wrap wrapped indent indentation fragments"));
 

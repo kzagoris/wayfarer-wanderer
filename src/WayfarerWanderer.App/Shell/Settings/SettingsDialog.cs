@@ -232,6 +232,7 @@ public sealed partial class SettingsDialog : IdeWindow
         Add(Declared.TypeHints);
         Add(Declared.DiagnosticsDelay);
         Add(Declared.ProblemsAtLineEnd);
+        Add(Declared.ProblemsAtLineEndOpacity);
         TextBox masks = new() { Text = Working.SoftWrapFiles, PlaceholderText = "No files", IsEnabled = Working.SoftWrap };
         ToolTip.SetTip(masks, "Use * and ? as wildcards and ; to separate patterns");
         masks.TextChanged += (_, _) => Change(s => s with { SoftWrapFiles = masks.Text ?? string.Empty });

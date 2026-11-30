@@ -317,7 +317,10 @@ public sealed partial class CodeEditor
         }
         if (message is { } said)
         {
-            DrawAnnotation(context, said, x, y, slot);
+            using (context.PushOpacity(lineEndOpacity))
+            {
+                DrawAnnotation(context, said, x, y, slot);
+            }
         }
     }
 
@@ -358,6 +361,25 @@ public sealed partial class CodeEditor
     }
 
     private LineEndMessages lineEndMessages;
+
+    /// <summary>How opaque the messages <see cref="LineEndMessages"/> writes after the code are, from 0.1 to 1: lower keeps
+    /// them from drawing the eye from the code. 1 by default.</summary>
+    public double LineEndMessageOpacity
+    {
+        get => lineEndOpacity;
+        set
+        {
+            double clamped = Math.Clamp(double.IsFinite(value) ? value : 1, 0.1, 1);
+            if (clamped == lineEndOpacity)
+            {
+                return;
+            }
+            lineEndOpacity = clamped;
+            Redraw();
+        }
+    }
+
+    private double lineEndOpacity = 1;
 
     /// <summary>The message written after a line's (from zero) code: the first line of what its most severe marker that
     /// <see cref="LineEndMessages"/> shows says, of those starting on it; null for none.</summary>

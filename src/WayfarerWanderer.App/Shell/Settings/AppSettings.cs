@@ -129,6 +129,13 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     /// after its code, as VS Code's Error Lens and Zed do.</summary>
     public Passenger.Editor.LineEndMessages ProblemsAtLineEnd { get; init; } = Passenger.Editor.LineEndMessages.ErrorsAndWarnings;
 
+    /// <summary>How opaque, in percent, the messages <see cref="ProblemsAtLineEnd"/> writes after the code are: below 100
+    /// they recede behind the code they follow.</summary>
+    public int ProblemsAtLineEndOpacity { get; init; } = DefaultProblemsAtLineEndOpacity;
+
+    /// <summary>The opacity <see cref="ProblemsAtLineEndOpacity"/> starts at: readable, yet quieter than the code.</summary>
+    public const int DefaultProblemsAtLineEndOpacity = 60;
+
     /// <summary>The pause <see cref="DiagnosticsDelay"/> waits at first: long enough for a name being typed, short enough to
     /// follow a mistake left behind.</summary>
     public const int DefaultDiagnosticsDelay = 800;

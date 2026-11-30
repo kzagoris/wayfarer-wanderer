@@ -105,6 +105,7 @@ public sealed partial class EditorWindow
         Editor.ShowParameterHints = next.ParameterHints;
         Editor.ShowTypeHints = next.TypeHints;
         Editor.LineEndMessages = next.ProblemsAtLineEnd;
+        Editor.LineEndMessageOpacity = next.ProblemsAtLineEndOpacity / 100.0;
         FollowDiagnosticsDelay(next.DiagnosticsDelay);
         if (!hinted && ShowsHints)
         {

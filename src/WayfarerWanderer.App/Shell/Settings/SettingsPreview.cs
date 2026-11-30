@@ -67,6 +67,7 @@ public sealed class SettingsPreview : IDisposable
         ParameterHints = Shown(from.ParameterHints, to.ParameterHints, saved.ParameterHints),
         TypeHints = Shown(from.TypeHints, to.TypeHints, saved.TypeHints),
         ProblemsAtLineEnd = Shown(from.ProblemsAtLineEnd, to.ProblemsAtLineEnd, saved.ProblemsAtLineEnd),
+        ProblemsAtLineEndOpacity = Shown(from.ProblemsAtLineEndOpacity, to.ProblemsAtLineEndOpacity, saved.ProblemsAtLineEndOpacity),
         SoftWrap = Shown(from.SoftWrap, to.SoftWrap, saved.SoftWrap),
         SoftWrapFiles = Shown(from.SoftWrapFiles, to.SoftWrapFiles, saved.SoftWrapFiles),
         SoftWrapIndent = Shown(from.SoftWrapIndent, to.SoftWrapIndent, saved.SoftWrapIndent),

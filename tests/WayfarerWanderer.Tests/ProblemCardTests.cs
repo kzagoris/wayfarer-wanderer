@@ -5,6 +5,7 @@ using Passenger.Editor;
 using Passenger.Text;
 using WayfarerWanderer.App;
 using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.App.Shell.Settings;
 using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.Tests;
@@ -71,6 +72,18 @@ public sealed class ProblemCardTests
                 Assert.NotNull(window.Editor.AnnotationBox(2, "The value of the field Main.unused is not used"));
             }
             Save(window, "problem-line-end.png");
+
+            // They are faded by default, as much as the setting says, and still there to hover at the faintest.
+            Assert.Equal(AppSettings.DefaultProblemsAtLineEndOpacity / 100.0, window.Editor.LineEndMessageOpacity);
+            window.SettingsKept.Update(s => s with { ProblemsAtLineEndOpacity = 10 });
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(0.1, window.Editor.LineEndMessageOpacity, 6);
+            using (window.CaptureRenderedFrame())
+            {
+                Assert.NotNull(window.Editor.AnnotationBox(1, "missing cannot be resolved to a variable"));
+            }
+            window.SettingsKept.Update(s => s with { ProblemsAtLineEndOpacity = AppSettings.DefaultProblemsAtLineEndOpacity });
+            Dispatcher.UIThread.RunJobs();
 
             window.SettingsKept.Update(s => s with { ProblemsAtLineEnd = LineEndMessages.Errors });
             Dispatcher.UIThread.RunJobs();
