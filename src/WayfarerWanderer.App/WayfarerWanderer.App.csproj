@@ -7,6 +7,9 @@
     <ApplicationIcon>Shell/Assets/wayfarer.ico</ApplicationIcon>
     <!-- Windows makes a layered child window only for a program whose manifest names Windows 8 or later; the docked tool windows need one. -->
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- The name the executable's version details carry, which Task Manager and Open with show. -->
+    <Product>Wayfarer Wanderer</Product>
+    <AssemblyTitle>Wayfarer Wanderer</AssemblyTitle>
   </PropertyGroup>
   <ItemGroup>
     <!-- The window's typeface (Shell/Theme/WindowFonts.cs), Inter's hinted faces, and the looks Wayfarer carries. -->

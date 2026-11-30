@@ -82,8 +82,9 @@ def linux(publish, output):
 
 def windows(publish, output, rid):
     command(["dotnet", "tool", "restore"])
-    command(["dotnet", "tool", "run", "vpk", "pack", "--packId", "WayfarerWanderer", "--packVersion", version(),
-             "--packDir", publish, "--mainExe", "WayfarerWanderer.App.exe",
+    # The title names the shortcuts and the installed app in Windows' search and app list; left out, they take the id.
+    command(["dotnet", "tool", "run", "vpk", "pack", "--packId", "WayfarerWanderer", "--packTitle", "Wayfarer Wanderer",
+             "--packVersion", version(), "--packDir", publish, "--mainExe", "WayfarerWanderer.App.exe",
              "--outputDir", output.parent, "--runtime", rid, "--channel", rid, "--noPortable"])
     setup, = output.parent.glob("*-Setup.exe")
     setup.replace(output)
