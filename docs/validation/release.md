@@ -51,6 +51,13 @@ job has a 30-minute timeout and retains its downloads for two days. Windows
 ships Setup and its Velopack update feed. Linux ships the installable tarball.
 The Apple Silicon DMG uses ad hoc signing. The Windows installer is unsigned.
 
+`tools/package-release.py` also packages Windows and Linux off their own
+systems: on Linux it builds the Windows Setup, update feed and portable ZIP
+through Velopack's `[win]` directive, and on Windows it writes the Linux
+archive with executable modes taken from each file's content. The macOS DMG
+needs `hdiutil` and `codesign`, so it is built only on macOS, which the Release
+workflow's `macos-15` job provides.
+
 To publish, add release notes in `docs/release-notes/X.Y.Z.md`, match
 `Directory.Build.props` to that version, and tag the commit `vX.Y.Z`.
 Dispatch Release from that tag with target `all` and publish enabled. For notes

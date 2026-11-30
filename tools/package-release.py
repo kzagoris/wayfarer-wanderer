@@ -4,6 +4,7 @@ import argparse
 import json
 import re
 import shutil
+import platform
 import subprocess
 import sys
 import tarfile
@@ -35,6 +36,22 @@ def command(arguments, *, cwd=ROOT):
     subprocess.run([str(argument) for argument in arguments], cwd=cwd, check=True)
 
 
+def unix_mode(source):
+    """Sets each packed file's mode from its content rather than the file system, so a Linux archive made on Windows,
+    whose files carry no executable bit, starts the same: executables and scripts 755, everything else 644."""
+    def chosen(member):
+        member.uid = member.gid = 0
+        member.uname = member.gname = ""
+        if member.isdir():
+            member.mode = 0o755
+        elif member.isfile():
+            with open(source / member.name, "rb") as file:
+                start = file.read(4)
+            member.mode = 0o755 if start == b"\x7fELF" or start.startswith(b"#!") else 0o644
+        return member
+    return chosen
+
+
 def linux(publish, output):
     staging = output.parent / "linux-package"
     if staging.exists():
@@ -50,6 +67,7 @@ def linux(publish, output):
         'cp -R WayfarerWanderer/. "$prefix/"\n'
         'sh "$prefix/refresh-desktop.sh" "$prefix"\n',
         encoding="utf-8",
+        newline="\n",
     )
     (staging / "WayfarerWanderer" / "refresh-desktop.sh").write_text(
         "#!/usr/bin/env sh\n"
@@ -73,17 +91,20 @@ def linux(publish, output):
         "EOF\n"
         'command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$applications" || true\n',
         encoding="utf-8",
+        newline="\n",
     )
-    installer.chmod(0o755)
     with tarfile.open(output, "w:gz") as archive:
-        for item in staging.iterdir():
-            archive.add(item, arcname=item.name)
+        for item in sorted(staging.iterdir()):
+            archive.add(item, arcname=item.name, filter=unix_mode(staging))
 
 
 def windows(publish, output, rid):
     command(["dotnet", "tool", "restore"])
     # The title names the shortcuts and the installed app in Windows' search and app list; left out, they take the id.
-    command(["dotnet", "tool", "run", "vpk", "pack", "--packId", "WayfarerWanderer", "--packTitle", "Wayfarer Wanderer",
+    # Off Windows, Velopack's [win] directive builds the same Setup and update feed, unsigned as on Windows.
+    # vpk targets .NET 10; rolling forward lets it run where only the repository's .NET 11 SDK is installed.
+    cross = [] if platform.system() == "Windows" else ["[win]"]
+    command(["dotnet", "tool", "run", "--allow-roll-forward", "vpk", *cross, "pack", "--packId", "WayfarerWanderer", "--packTitle", "Wayfarer Wanderer",
              "--packVersion", version(), "--packDir", publish, "--mainExe", "WayfarerWanderer.App.exe",
              "--outputDir", output.parent, "--runtime", rid, "--channel", rid, "--noPortable"])
     setup, = output.parent.glob("*-Setup.exe")
