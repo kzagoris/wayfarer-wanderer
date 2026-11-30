@@ -16,53 +16,45 @@ public sealed class ProjectHostTests
         Environment = new Dictionary<string, string> { ["WAYFARER_HOST_TEST"] = "1" },
     };
 
+    /// <summary>One host, kept running throughout: its first line names the protocol and the tooling JVM, partial answers
+    /// arrive before the result, an error fails only its request, a cancel ends a request in the host, and a host with
+    /// nothing to do outlasts several missed-ping intervals of silence.</summary>
     [Fact]
-    public async Task FirstLineNamesTheProtocolAndTheToolingJvm()
+    public async Task OneHostNamesItselfAnswersInPartsSurvivesAnErrorAndACancelAndOutlastsSilence()
     {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
         ToolingJvm jvm = ToolingJvms.Find();
-        await using JvmProjectHost host = await JvmProjectHost.StartAsync(jvm, Testing, TestContext.Current.CancellationToken);
+        await using JvmProjectHost host = await JvmProjectHost.StartAsync(jvm, Testing, cancel);
         Assert.Equal(HostProtocol.Version, host.Ready.Protocol);
         Assert.True(PathNames.Same(Path.GetFullPath(jvm.Home), Path.GetFullPath(host.Ready.Java.Home)), $"{jvm.Home} vs {host.Ready.Java.Home}");
         Assert.Equal(jvm.Feature, host.Ready.Java.Feature);
         Assert.Equal(host.ProcessId, host.Ready.Pid);
-    }
 
-    [Fact]
-    public async Task PartialAnswersArriveBeforeTheResult()
-    {
-        await using JvmProjectHost host = await StartAsync();
         List<int> partials = [];
-        JsonElement result = await host.RequestAsync("test.partials", new { count = 3 }, partial => partials.Add(partial.GetInt32()), TestContext.Current.CancellationToken);
+        JsonElement result = await host.RequestAsync("test.partials", new { count = 3 }, partial => partials.Add(partial.GetInt32()), cancel);
         Assert.Equal([0, 1, 2], partials);
         Assert.Equal(3, result.GetInt32());
-    }
 
-    [Fact]
-    public async Task AnErrorFailsTheRequestAndTheHostGoesOn()
-    {
-        await using JvmProjectHost host = await StartAsync();
         ProjectHostFailed failed = await Assert.ThrowsAsync<ProjectHostFailed>(
-            () => host.RequestAsync("test.fail", new { reason = "no build here" }, cancel: TestContext.Current.CancellationToken));
+            () => host.RequestAsync("test.fail", new { reason = "no build here" }, cancel: cancel));
         Assert.Equal("no build here", failed.Reason);
         Assert.False(failed.HostEnded);
-        JsonElement after = await host.RequestAsync("test.partials", new { count = 0 }, cancel: TestContext.Current.CancellationToken);
-        Assert.Equal(0, after.GetInt32());
-    }
+        Assert.Equal(0, (await host.RequestAsync("test.partials", new { count = 0 }, cancel: cancel)).GetInt32());
 
-    [Fact]
-    public async Task CancelEndsTheRequestInTheHost()
-    {
-        await using JvmProjectHost host = await StartAsync();
-        using CancellationTokenSource cancel = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        TaskCompletionSource waiting = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task<JsonElement> request = host.RequestAsync("test.wait", null, _ => waiting.TrySetResult(), cancel.Token);
-        await waiting.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
-        await cancel.CancelAsync();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
-        // The host is still there, and answers the next request.
-        JsonElement after = await host.RequestAsync("test.partials", new { count = 1 }, cancel: TestContext.Current.CancellationToken);
-        Assert.Equal(1, after.GetInt32());
+        using (CancellationTokenSource cancelling = CancellationTokenSource.CreateLinkedTokenSource(cancel))
+        {
+            TaskCompletionSource waiting = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task<JsonElement> request = host.RequestAsync("test.wait", null, _ => waiting.TrySetResult(), cancelling.Token);
+            await waiting.Task.WaitAsync(TimeSpan.FromSeconds(30), cancel);
+            await cancelling.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
+        }
+        Assert.Equal(1, (await host.RequestAsync("test.partials", new { count = 1 }, cancel: cancel)).GetInt32());
         Assert.False(host.HasExited);
+
+        await Task.Delay(Testing.PingInterval * (Testing.MissedPings + 3), cancel);
+        Assert.False(host.HasExited);
+        Assert.Equal(0, (await host.RequestAsync("test.partials", new { count = 0 }, cancel: cancel)).GetInt32());
     }
 
     [Fact]
@@ -88,16 +80,6 @@ public sealed class ProjectHostTests
         Assert.Contains("stopped answering", failed.Reason, StringComparison.Ordinal);
         Assert.True(waited.Elapsed < TimeSpan.FromSeconds(10), $"took {waited.Elapsed}");
         await WaitUntilAsync(() => host.HasExited);
-    }
-
-    [Fact]
-    public async Task AHostWithNothingToDoIsNotEndedForSilence()
-    {
-        await using JvmProjectHost host = await StartAsync();
-        await Task.Delay(Testing.PingInterval * (Testing.MissedPings + 3), TestContext.Current.CancellationToken);
-        Assert.False(host.HasExited);
-        JsonElement after = await host.RequestAsync("test.partials", new { count = 0 }, cancel: TestContext.Current.CancellationToken);
-        Assert.Equal(0, after.GetInt32());
     }
 
     [Fact]

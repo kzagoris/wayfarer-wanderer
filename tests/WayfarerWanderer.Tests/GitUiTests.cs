@@ -91,10 +91,12 @@ public sealed class GitUiTests : IDisposable
         }
     }
 
+    /// <summary>One diff of three changes: Stage at the caret takes the change there alone, then Stage on a selection takes
+    /// only the selected one of two added lines, and the third change stays out of the index throughout.</summary>
     [AvaloniaFact]
-    public async Task StageInADiffTakesOnlyTheChangeAtTheCaretIntoTheIndex()
+    public async Task StageInADiffTakesOnlyTheChangeAtTheCaretOrTheSelectedLinesIntoTheIndex()
     {
-        Write("Main.java", Lines("a", "B", "c", "d", "e", "f", "g", "h", "I", "j"));
+        Write("Main.java", Lines("a", "B", "c", "d", "e", "f", "new1", "new2", "g", "h", "I", "j"));
         EditorWindow window = await OpenAsync();
         try
         {
@@ -103,42 +105,28 @@ public sealed class GitUiTests : IDisposable
             DiffWindow diffs = (await window.ShowDiffAsync(Path.Combine(root, "Main.java")))!;
             DiffView view = diffs.View;
             await Until(() => view.Stages && view.HeldAt(0) is not null);
+
             view.Right.Selections = SelectionSet.Single(view.Right.Document.Snapshot.GetOffset(new TextPosition(1, 0)));
             Assert.Null(window.Actions.Registry.Run(A.Stage, new ActionContext(window.Editor, view.Right)));
             await Until(() => Git("diff", "--cached").Contains("+B"));
             string staged = Git("diff", "--cached");
             Assert.Contains("+B", staged);
+            Assert.DoesNotContain("+new1", staged);
             Assert.DoesNotContain("+I", staged);
             await Until(() => view.HeldAt(0) == true);
+            Assert.True(view.HeldAt(0));
             Assert.False(view.HeldAt(1));
-            diffs.Close();
-        }
-        finally
-        {
-            window.Close();
-        }
-    }
 
-    [AvaloniaFact]
-    public async Task StageInADiffTakesOnlyTheSelectedLinesOfAChange()
-    {
-        Write("Main.java", Lines("a", "b", "new1", "new2", "c", "d", "e", "f", "g", "h", "i", "j"));
-        EditorWindow window = await OpenAsync();
-        try
-        {
-            window.SettingsKept.Update(s => s with { OpenDiffsIn = App.Shell.Settings.DiffPlace.Window });
-            await Until(() => window.Vcs.Changes.Count == 1);
-            DiffWindow diffs = (await window.ShowDiffAsync(Path.Combine(root, "Main.java")))!;
-            DiffView view = diffs.View;
-            await Until(() => view.Stages && view.HeldAt(0) is not null);
             TextSnapshot text = view.Right.Document.Snapshot;
             // The first added line alone, ending at the next line's start.
-            view.Right.Selections = SelectionSet.Single(new Selection(text.GetOffset(new TextPosition(2, 0)), text.GetOffset(new TextPosition(3, 0))));
+            view.Right.Selections = SelectionSet.Single(new Selection(text.GetOffset(new TextPosition(6, 0)), text.GetOffset(new TextPosition(7, 0))));
             Assert.Null(window.Actions.Registry.Run(A.Stage, new ActionContext(window.Editor, view.Right)));
             await Until(() => Git("diff", "--cached").Contains("+new1"));
-            string staged = Git("diff", "--cached");
+            staged = Git("diff", "--cached");
+            Assert.Contains("+B", staged);
             Assert.Contains("+new1", staged);
             Assert.DoesNotContain("+new2", staged);
+            Assert.DoesNotContain("+I", staged);
             diffs.Close();
         }
         finally

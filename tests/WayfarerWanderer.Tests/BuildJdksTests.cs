@@ -37,7 +37,8 @@ public sealed class BuildJdksTests : IDisposable
                 <configuration><jdkHome>/opt/company-11</jdkHome></configuration></toolchain>
             </toolchains>
             """);
-        Jdk[] table = [Jdk("temurin-21", "/opt/t21", "21.0.5", "Eclipse Adoptium"), Jdk("temurin-21.0.7", "/opt/t217", "21.0.7", "Eclipse Adoptium"), Jdk("corretto-8", "/opt/c8", "1.8.0_402", "Amazon.com Inc.")];
+        // Two temurin 21s share one plain "21"; a corretto 21 gets a plain "21" of its own, one per vendor.
+        Jdk[] table = [Jdk("temurin-21", "/opt/t21", "21.0.5", "Eclipse Adoptium"), Jdk("temurin-21.0.7", "/opt/t217", "21.0.7", "Eclipse Adoptium"), Jdk("corretto-8", "/opt/c8", "1.8.0_402", "Amazon.com Inc."), Jdk("corretto-21", "/opt/c21", "21.0.3", "Amazon.com Inc.")];
 
         XNamespace ns = "http://maven.apache.org/TOOLCHAINS/1.1.0";
         XDocument document = XDocument.Parse(BuildJdks.MavenToolchains(table, installation));
@@ -53,8 +54,10 @@ public sealed class BuildJdksTests : IDisposable
                 ("21.0.5", "temurin", "temurin-21", "/opt/t21"),
                 ("21.0.7", "temurin", "temurin-21.0.7", "/opt/t217"),
                 ("1.8.0_402", "corretto", "corretto-8", "/opt/c8"),
+                ("21.0.3", "corretto", "corretto-21", "/opt/c21"),
                 ("21", "temurin", null, "/opt/t217"),
                 ("1.8", "corretto", null, "/opt/c8"),
+                ("21", "corretto", null, "/opt/c21"),
             ],
             toolchains);
         Assert.Equal(string.Empty, BuildJdks.MavenToolchains([], installation));

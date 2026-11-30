@@ -201,19 +201,6 @@ public sealed class LiftedLimitationsTests
         }
     }
 
-    [Fact]
-    public void BuildJdksEmitsPlainFeatureToolchainsPerVendor()
-    {
-        Jdk[] table =
-        [
-            new("temurin-17", "/jdks/temurin-17", "17.0.12", 17, "Eclipse Adoptium", JdkOrigin.Detected),
-            new("corretto-17", "/jdks/corretto-17", "17.0.10", 17, "Amazon Corretto", JdkOrigin.Detected),
-        ];
-        string xml = BuildJdks.MavenToolchains(table, null);
-        Assert.Contains("<version>17</version>\n      <vendor>temurin</vendor>", xml, StringComparison.Ordinal);
-        Assert.Contains("<version>17</version>\n      <vendor>corretto</vendor>", xml, StringComparison.Ordinal);
-    }
-
     [AvaloniaFact]
     public void TestToolWindowSummarizesOutcomesAndDetails()
     {

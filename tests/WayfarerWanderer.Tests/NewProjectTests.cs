@@ -104,9 +104,12 @@ public sealed class NewProjectTests
         Assert.NotEmpty(provenance.RootElement.GetProperty("wrappers").EnumerateObject());
     }
 
+    /// <summary>One import of each starter serves its build and its launch: the build runs the starter's own test (javac
+    /// alone for an IntelliJ module, which has no JUnit build), then the launch runs it without a build file edited. The
+    /// build and an application's launch use Gradle's daemon, so they pay for no cold Gradle.</summary>
     [Theory]
     [MemberData(nameof(Templates))]
-    public async Task GeneratedStarterBuildsAndRunsItsTest(
+    public async Task GeneratedStarterBuildsRunsItsTestAndLaunchesWithoutEditingBuildFiles(
         NewProjectKind kind,
         NewProjectLanguage language,
         NewProjectBuild build)
@@ -123,15 +126,14 @@ public sealed class NewProjectTests
                 1,
                 TestContext.Current.CancellationToken);
             JvmModule module = Assert.Single(snapshot.Modules);
-            // An IntelliJ module has no JUnit build: javac compiling it is its whole build.
             JvmBuildRequest request = new(generated.Destination, module.Id, build == NewProjectBuild.IntelliJ ? "classes" : "test", []);
-            ProcessResult result = await new JvmBuild().RunAsync(
+            ProcessResult built = await new JvmBuild().RunAsync(
                 snapshot,
                 request,
                 cancellationToken: TestContext.Current.CancellationToken);
             Assert.True(
-                result.ExitCode == 0,
-                "The generated wrapper build failed:\n" + string.Join(Environment.NewLine, result.Output.Select(line => line.Line)));
+                built.ExitCode == 0,
+                "The generated wrapper build failed:\n" + string.Join(Environment.NewLine, built.Output.Select(line => line.Line)));
             if (build == NewProjectBuild.IntelliJ)
             {
                 Assert.Equal(JvmBuildSystem.Idea, snapshot.BuildSystem);
@@ -140,44 +142,13 @@ public sealed class NewProjectTests
                 Assert.True(File.Exists(JdkMajor(JdkHome(language)) >= ProjectGenerator.InstanceMainJdk
                     ? Path.Combine(output, "App.class")
                     : Path.Combine(output, "com", "example", "wanderer", "App.class")));
-                return;
             }
-            Assert.Contains(result.Output, line => line.Line.Contains("BUILD SUCCESS", StringComparison.OrdinalIgnoreCase) ||
-                                                 line.Line.Contains("BUILD SUCCESSFUL", StringComparison.OrdinalIgnoreCase));
-        }
-        finally
-        {
-            WorkspaceTrust.TakeBack(generated.Destination);
-        }
-    }
+            else
+            {
+                Assert.Contains(built.Output, line => line.Line.Contains("BUILD SUCCESS", StringComparison.OrdinalIgnoreCase) ||
+                                                    line.Line.Contains("BUILD SUCCESSFUL", StringComparison.OrdinalIgnoreCase));
+            }
 
-    [Theory]
-    [MemberData(nameof(Templates))]
-    public async Task GeneratedStarterLaunchesWithoutEditingBuildFiles(
-        NewProjectKind kind,
-        NewProjectLanguage language,
-        NewProjectBuild build)
-    {
-        using TestFolder folder = new();
-        ProjectGenerationResult generated = await ProjectGenerator.GenerateAsync(
-            Options(folder.Path, kind, language, build),
-            TestContext.Current.CancellationToken);
-        WorkspaceTrust.Trust(generated.Destination);
-        try
-        {
-            WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(
-                generated.Destination,
-                1,
-                TestContext.Current.CancellationToken);
-            JvmModule module = Assert.Single(snapshot.Modules);
-            ProcessResult built = await new JvmBuild().RunAsync(
-                snapshot,
-                new JvmBuildRequest(generated.Destination, module.Id, "classes",
-                    build == NewProjectBuild.Gradle ? ["--no-daemon"] : []),
-                cancellationToken: TestContext.Current.CancellationToken);
-            Assert.True(
-                built.ExitCode == 0,
-                "The generated wrapper build failed:\n" + string.Join(Environment.NewLine, built.Output.Select(line => line.Line)));
             JvmLaunchConfiguration configuration = new()
             {
                 Name = "Acceptance",
@@ -185,7 +156,9 @@ public sealed class NewProjectTests
                 MainClass = module.MainClasses[0].ClassName,
                 WorkingDirectory = module.Root,
                 JavaHome = JdkHome(language),
-                BuildArguments = build == NewProjectBuild.Gradle ? ["--no-daemon"] : [],
+                // A service's bootRun is cancelled below: run in the daemon, it would go on holding the project's
+                // .gradle locks after the cancel and the folder could not be deleted. A Gradle of its own ends with it.
+                BuildArguments = build == NewProjectBuild.Gradle && kind == NewProjectKind.SpringBoot ? ["--no-daemon"] : [],
                 Arguments = kind == NewProjectKind.SpringBoot ? ["--server.port=0"] : []
             };
             using CancellationTokenSource stopping = CancellationTokenSource.CreateLinkedTokenSource(

@@ -58,24 +58,20 @@ public sealed class GitIgnoreTests : IDisposable
         Assert.False(GitIgnoreAssist.IsGitIgnore(Path.Combine(root, ".dockerignore")));
     }
 
+    /// <summary>On one repository: completion lists the untracked paths git does not ignore and a pattern for each kind, the
+    /// card says what a line ignores, and the marks fade a line ignoring nothing.</summary>
     [Fact]
-    public async Task CompletionListsTheUntrackedPathsGitDoesNotIgnoreAndAPatternForEachKind()
-    {
-        Git git = await RepositoryAsync();
-        GitIgnoreAssist assist = new(() => git);
-        string text = "*.log\n*.tmp\n";
-        IReadOnlyList<AssistItem> items = await assist.ItemsAsync(Path.Combine(root, ".gitignore"), text, text.Length, TestContext.Current.CancellationToken);
-        Assert.Equal(["notes/", "todo.md", "*.md"], items.Select(i => i.Label));
-        Assert.Equal("untracked folder", items[0].Detail);
-        Assert.DoesNotContain(items, i => i.Label == "app.log");
-    }
-
-    [Fact]
-    public async Task TheCardSaysWhatALineIgnoresAndTheMarksFadeALineIgnoringNothing()
+    public async Task CompletionListsUntrackedPathsTheCardSaysWhatALineIgnoresAndTheMarksFadeALineIgnoringNothing()
     {
         Git git = await RepositoryAsync();
         GitIgnoreAssist assist = new(() => git);
         string path = Path.Combine(root, ".gitignore");
+        string saved = "*.log\n*.tmp\n";
+        IReadOnlyList<AssistItem> items = await assist.ItemsAsync(path, saved, saved.Length, TestContext.Current.CancellationToken);
+        Assert.Equal(["notes/", "todo.md", "*.md"], items.Select(i => i.Label));
+        Assert.Equal("untracked folder", items[0].Detail);
+        Assert.DoesNotContain(items, i => i.Label == "app.log");
+
         TextSnapshot text = TextSnapshot.From(File.ReadAllText(path));
         string? card = await assist.HoverAsync(path, text, modified: false, offset: 1, TestContext.Current.CancellationToken);
         Assert.Contains("Ignores 1 path here: app.log", card);
@@ -116,32 +112,10 @@ public sealed class GitIgnoreTests : IDisposable
         Assert.Contains("```gitattributes", await assist.HoverAsync(path, wrong, false, 6, TestContext.Current.CancellationToken));
     }
 
+    /// <summary>The open .gitignore is marked and Quick Documentation on a line says what it ignores; then typing at the start
+    /// of a new line lists the untracked paths, and Enter puts one in.</summary>
     [AvaloniaFact]
-    public async Task TypingAtTheStartOfALineListsUntrackedPathsAndEnterPutsOneIn()
-    {
-        EditorWindow window = await OpenAsync();
-        try
-        {
-            await Until(() => window.Vcs.Repository is not null);
-            window.OpenSource(Path.Combine(root, ".gitignore"));
-            TextDocument document = window.Editor.Document;
-            window.Editor.GoTo(document.Snapshot.GetPosition(document.Snapshot.Length));
-            window.Editor.Focus();
-            window.KeyTextInput("t");
-            await Until(() => window.Completion.Shown.Count > 0);
-            Assert.Equal("todo.md", window.Completion.Selected?.Label);
-            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
-            await Until(() => !window.Completion.IsOpen);
-            Assert.Equal("*.log\n*.tmp\ntodo.md", document.Snapshot.ToString());
-        }
-        finally
-        {
-            window.Close();
-        }
-    }
-
-    [AvaloniaFact]
-    public async Task QuickDocumentationOnALineSaysWhatItIgnoresAndTheOpenFileIsMarked()
+    public async Task TheOpenFileIsMarkedQuickDocumentationSaysWhatALineIgnoresAndTypingListsUntrackedPaths()
     {
         EditorWindow window = await OpenAsync();
         try
@@ -154,6 +128,16 @@ public sealed class GitIgnoreTests : IDisposable
             window.Editor.GoTo(new TextPosition(0, 1));
             await window.QuickDocumentationAsync();
             Assert.True(window.QuickDocCard.IsOpen);
+
+            TextDocument document = window.Editor.Document;
+            window.Editor.GoTo(document.Snapshot.GetPosition(document.Snapshot.Length));
+            window.Editor.Focus();
+            window.KeyTextInput("t");
+            await Until(() => window.Completion.Shown.Count > 0);
+            Assert.Equal("todo.md", window.Completion.Selected?.Label);
+            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            await Until(() => !window.Completion.IsOpen);
+            Assert.Equal("*.log\n*.tmp\ntodo.md", document.Snapshot.ToString());
         }
         finally
         {
