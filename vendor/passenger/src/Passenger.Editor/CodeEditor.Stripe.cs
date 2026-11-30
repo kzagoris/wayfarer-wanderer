@@ -270,8 +270,43 @@ public sealed partial class CodeEditor
         errorMarks.Clear();
     }
 
-    /// <summary>What a mark says: a problem's, the messages of its kind on its line, each once, in order; read as the pointer
-    /// rests on it rather than for every mark.</summary>
+    /// <summary>A mark's tooltip, as the pointer rests on it: for a problem's, each message of its kind on its line (without
+    /// its checker's code) after a glyph in the mark's colour (● an error, ▲ a warning, ◆ a suggestion); for another mark,
+    /// what it is; and the line it is on, muted, after the first.</summary>
+    public Control StripeTip(StripeMark mark)
+    {
+        TextSnapshot text = document.Snapshot;
+        int line = mark.Line >= 0 && mark.Line < text.LineCount ? mark.Line : text.GetLineFromOffset(Math.Min(OffsetOf(mark), text.Length));
+        string glyph = mark.Kind switch
+        {
+            StripeMarkKind.Error => "●",
+            StripeMarkKind.Warning => "▲",
+            StripeMarkKind.Info => "◆",
+            _ => string.Empty,
+        };
+        IBrush tint = ErrorStripe.BrushOf(palette, mark);
+        StackPanel rows = new() { Spacing = 2, MaxWidth = 520 };
+        string[] messages = Said(mark).Split('\n');
+        for (int i = 0; i < messages.Length; i++)
+        {
+            TextBlock row = new() { TextWrapping = TextWrapping.Wrap };
+            if (glyph.Length > 0)
+            {
+                row.Inlines!.Add(new Run(glyph + "  ") { Foreground = tint, FontSize = 10, BaselineAlignment = BaselineAlignment.Center });
+            }
+            row.Inlines!.Add(new Run(messages[i]));
+            if (i == 0)
+            {
+                // Held together by no-break spaces, so a wrap takes the line's number down whole.
+                row.Inlines.Add(new Run($"  ·  line {line + 1}") { Foreground = palette.LineNumber });
+            }
+            rows.Children.Add(row);
+        }
+        return rows;
+    }
+
+    /// <summary>What a mark says: a problem's, the messages of its kind on its line (without their checkers' codes), each
+    /// once, in order; read as the pointer rests on it rather than for every mark.</summary>
     private string Said(StripeMark mark)
     {
         TextSnapshot text = document.Snapshot;
@@ -296,11 +331,11 @@ public sealed partial class CodeEditor
             }
             if (first is null)
             {
-                first = marker.Message;
+                first = marker.Said;
             }
-            else if (marker.Message != first && all?.Contains(marker.Message) != true)
+            else if (marker.Said != first && all?.Contains(marker.Said) != true)
             {
-                (all ??= [first]).Add(marker.Message);
+                (all ??= [first]).Add(marker.Said);
             }
         }
         return all is null ? first ?? mark.Message : string.Join('\n', all);
@@ -612,7 +647,7 @@ public sealed partial class CodeEditor
             return (built, track, scale);
         }
 
-        private static IBrush BrushOf(Palette palette, StripeMark mark) =>
+        public static IBrush BrushOf(Palette palette, StripeMark mark) =>
             mark.Kind switch
             {
                 StripeMarkKind.Error => palette.Error,
@@ -654,13 +689,29 @@ public sealed partial class CodeEditor
         /// mark until the pointer moves past <see cref="Reach"/>, and from then the thumb's drag.</summary>
         private (StripeMark Mark, double Y, double Value, bool Dragging)? held;
 
+        /// <summary>The mark the tooltip was made for, or null for none.</summary>
+        private StripeMark? tipFor;
+
+        protected override void OnPointerExited(PointerEventArgs e)
+        {
+            base.OnPointerExited(e);
+            tipFor = null;
+            ToolTip.SetTip(this, null);
+        }
+
         protected override void OnPointerMoved(PointerEventArgs e)
         {
             base.OnPointerMoved(e);
             Point point = e.GetPosition(this);
             if (held is not { } press)
             {
-                ToolTip.SetTip(this, At(point) is { } mark ? editor.Said(mark) : null);
+                // Made again only for another mark, so the tip open stays open while the pointer moves within its mark.
+                StripeMark? mark = At(point);
+                if (mark != tipFor)
+                {
+                    tipFor = mark;
+                    ToolTip.SetTip(this, mark is { } shown ? editor.StripeTip(shown) : null);
+                }
                 return;
             }
             if ((press.Dragging || Math.Abs(point.Y - press.Y) > Reach) && editor.BarTrack() is { } track)
@@ -682,6 +733,7 @@ public sealed partial class CodeEditor
             e.Handled = true;
             if (OnThumb(point) && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
             {
+                tipFor = null;
                 ToolTip.SetTip(this, null);
                 held = (mark, point.Y, editor.vertical.Value, false);
                 return;

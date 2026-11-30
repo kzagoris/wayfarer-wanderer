@@ -58,8 +58,13 @@ opens Problems on click. Reading a problem in place (2026-11-30, `EditorWindow.P
 Documentation card lists the problems under the pointer above the documentation, Next/Previous Highlighted Error (F2,
 Alt+F8, Alt+PgDn by keymap) jump between the file's problems and show each in that card, and Settings' "Show problems at
 the end of the line" (default: errors and warnings) writes the line's worst message after its code (Passenger
-`CodeEditor.LineEndMessages`). Still to do: quick fixes (code actions) in the card, and a hover tooltip on error stripe
-marks.
+`CodeEditor.LineEndMessages`). Quick fixes (2026-11-30, `EditorWindow.QuickFixes.cs`): the card offers the server's
+first fix under its problems and More actions… for the rest, and Show Context Actions (Alt+Enter, Ctrl+. by keymap)
+lists every code action at the caret. An error stripe mark's tooltip gives its problems, each after a glyph in its
+colour, and its line. Still to do: fixes whose edit changes another file or creates, renames or deletes one (JDT LS's
+Create class, or Create method in another class), and those that run a server command (`java.action.*` prompts). Wayfarer leaves
+these out of the list for now (`QuickFixes.Parse`), because applying them needs a reviewed multi-file preview like
+Rename's, plus `workspace/applyEdit`, which `JvmLanguageClient` refuses today.
 
 ## Maven library sources in Wayfarer's editor
 

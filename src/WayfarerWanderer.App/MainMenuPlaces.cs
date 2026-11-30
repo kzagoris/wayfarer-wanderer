@@ -77,6 +77,7 @@ public static class MainMenuPlaces
 
         // Code and Refactor: the language servers'.
         [EditorWindow.CompleteAction] = [new("Code", 0, 0)],
+        [AppActions.QuickFix] = [new("Code", 0, 1)],
         // Code's Folding (3, 0), its levels' submenus at (0, 3) and (0, 4).
         [EditorKeys.Unfold] = [new("Code/Folding", 0, 0)],
         [EditorKeys.UnfoldAll] = [new("Code/Folding", 0, 1)],

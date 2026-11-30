@@ -65,6 +65,7 @@ public sealed partial class EditorWindow
         CloseHintCard();
         double lineTop = Editor.PointOf(span.Start).Y;
         QuickDocCard.Show(QuickDocParser.Parse(string.Empty), new Point(point.X, lineTop + Editor.LineHeight + 4), lineTop, problems: problems);
+        OfferFixesInCard();
     }
 
     /// <summary>Next (or Previous) Highlighted Error: the caret to the start of the file's next problem after it (or the
@@ -113,5 +114,6 @@ public sealed partial class EditorWindow
         QuickDocCard.Show(QuickDocParser.Parse(string.Empty), new Point(at.X, at.Y + Editor.LineHeight + 4), at.Y, sticky: true,
             problems: here, problemsNote: note);
         problemCaret = QuickDocCard.IsOpen ? start : null;
+        OfferFixesInCard();
     }
 }

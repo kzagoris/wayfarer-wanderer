@@ -32,6 +32,12 @@ public sealed partial class EditorWindow
         QuickDocCard card = new(Editor);
         card.LinkClicked += FollowQuickDocLink;
         card.GoToDeclarationRequested += () => IdeErrors.Observe(GoToQuickDocDeclarationAsync());
+        card.FixChosen += fix => ApplyQuickFix(fix);
+        card.MoreFixesRequested += fixes =>
+        {
+            int at = card.Problems.Count > 0 ? card.Problems[0].Range.Start : Editor.Selections.Primary.Caret;
+            ShowQuickFixList(fixes, at);
+        };
         return card;
     }
 
@@ -90,6 +96,8 @@ public sealed partial class EditorWindow
     {
         quickDocAsk?.Cancel();
         quickDocAsk = null;
+        quickFixAsk?.Cancel();
+        quickFixAsk = null;
         quickDocTarget = null;
         quickDocCard?.Close();
     }
@@ -183,6 +191,7 @@ public sealed partial class EditorWindow
             Point anchor = new(point.X, lineTop + Editor.LineHeight + 4);
             bool canGo = DeclarationFinder is not null || (Language(path) is not null && SemanticAvailable());
             QuickDocCard.Show(doc, anchor, lineTop, footer, sticky, canGo, problems);
+            OfferFixesInCard();
             return QuickDocCard.IsOpen;
         }
         catch (Exception error) when (error is OperationCanceledException or IOException or InvalidOperationException or JsonException or TimeoutException)

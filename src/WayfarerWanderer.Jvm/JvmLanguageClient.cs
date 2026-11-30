@@ -79,6 +79,8 @@ public sealed class JvmLanguageClient : IAsyncDisposable
                         publishDiagnostics = new { relatedInformation = true, versionSupport = true },
                         hover = new { dynamicRegistration = false, contentFormat = new[] { "markdown", "plaintext" } },
                         documentSymbol = new { hierarchicalDocumentSymbolSupport = true },
+                        codeAction = new { dynamicRegistration = false, isPreferredSupport = true,
+                            codeActionLiteralSupport = new { codeActionKind = new { valueSet = new[] { "quickfix", "refactor", "refactor.extract", "refactor.inline", "refactor.rewrite", "source" } } } },
                         inlayHint = new { dynamicRegistration = false, resolveSupport = new { properties = new[] { "tooltip", "label.tooltip", "label.location" } } } } }
             }, cancel).ConfigureAwait(false);
             JsonElement capabilities = initialized.ValueKind == JsonValueKind.Object && initialized.TryGetProperty("capabilities", out JsonElement caps) ? caps : default;

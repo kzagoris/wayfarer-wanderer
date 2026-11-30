@@ -24,8 +24,9 @@ namespace WayfarerWanderer.App;
 /// sections, bullet lists, and fenced code blocks), and a footer bar with the JDK/module/source name plus Copy and
 /// Go to Declaration actions. Over a squiggle, the problems there come first, each with its severity's dot, its message and
 /// its checker's code, above the documentation (or alone where there is none), as IntelliJ IDEA's and VS Code's hovers show
-/// them. Interactive on hover so the pointer can enter to scroll, select text or click links; sticky
-/// when opened via Quick Documentation (<c>Ctrl+Q</c>) until Escape or a click outside.</summary>
+/// them, and once the language server says how to fix them, the first fix under them and More actions… for the rest.
+/// Interactive on hover so the pointer can enter to scroll, select text or click links; sticky when opened via Quick
+/// Documentation (<c>Ctrl+Q</c>) until Escape or a click outside.</summary>
 public sealed class QuickDocCard
 {
     private const double MinCardWidth = 260;
@@ -44,6 +45,14 @@ public sealed class QuickDocCard
     private TopLevel? watched;
     private QuickDoc? current;
     private int closeGeneration;
+
+    /// <summary>Where the open card was asked to go: under <c>Below</c>, or above the line whose top is <c>LineTop</c>.</summary>
+    private (Point Below, double LineTop) placedAt;
+
+    /// <summary>The problems' list at the card's top while it shows problems, which the fixes join.</summary>
+    private StackPanel? problemsList;
+
+    private const string FixesRowName = "fixes";
 
     public QuickDocCard(CodeEditor editor)
     {
@@ -96,6 +105,12 @@ public sealed class QuickDocCard
     /// <summary>Raised when the user clicks the Go to Declaration icon in the card's footer.</summary>
     public event Action? GoToDeclarationRequested;
 
+    /// <summary>Raised when the user clicks the fix the card offers.</summary>
+    public event Action<QuickFix>? FixChosen;
+
+    /// <summary>Raised when the user clicks More actions…, with all the fixes the card was given.</summary>
+    public event Action<IReadOnlyList<QuickFix>>? MoreFixesRequested;
+
     public bool IsOpen => frame.IsVisible && frame.Parent is not null;
 
     /// <summary>Whether the card stays open until Escape or a click outside (opened by Quick Documentation).</summary>
@@ -113,6 +128,12 @@ public sealed class QuickDocCard
 
     /// <summary>The note the open card shows under its problems (which of the file's they are), or null: for tests.</summary>
     public string? ProblemsNote { get; private set; }
+
+    /// <summary>The fixes the open card was given for its problems, or none: for tests.</summary>
+    public IReadOnlyList<QuickFix> Fixes { get; private set; } = [];
+
+    /// <summary>The fix the open card offers by name, or null: for tests.</summary>
+    public QuickFix? OfferedFix => Fixes.FirstOrDefault(f => f.FixesProblem);
 
     /// <summary>Plain-text content of the open card, or empty when closed: for tests and clipboard copy.</summary>
     public string Text => IsOpen && current is not null
@@ -157,16 +178,15 @@ public sealed class QuickDocCard
             {
                 content.Children.Insert(0, Divider(inset: false));
             }
-            content.Children.Insert(0, BuildProblems(problems, problemsNote));
+            problemsList = BuildProblems(problems, problemsNote);
+            content.Children.Insert(0, problemsList);
         }
         if (!doc.IsEmpty)
         {
             BuildFooter(doc, footer, canGoToDeclaration);
         }
 
-        if (content.Children.Count == 0 || OverlayLayer.GetOverlayLayer(editor) is not { } layer
-            || editor.TranslatePoint(below, layer) is not { } place
-            || editor.TranslatePoint(new Point(below.X, lineTop), layer) is not { } top)
+        if (content.Children.Count == 0 || OverlayLayer.GetOverlayLayer(editor) is not { } layer)
         {
             Close();
             return;
@@ -180,7 +200,26 @@ public sealed class QuickDocCard
         Watch();
         scroller.Offset = default;
         frame.IsVisible = true;
-        frame.Measure(new Size(maxWidth, Math.Max(120, room.Height - Gaps.Group)));
+        placedAt = (below, lineTop);
+        if (!Place())
+        {
+            Close();
+        }
+    }
+
+    /// <summary>Puts the open card under where it was asked to go, or above the line when it does not fit below and there
+    /// is more room above; whether it could.</summary>
+    private bool Place()
+    {
+        (Point below, double lineTop) = placedAt;
+        if (OverlayLayer.GetOverlayLayer(editor) is not { } layer
+            || editor.TranslatePoint(below, layer) is not { } place
+            || editor.TranslatePoint(new Point(below.X, lineTop), layer) is not { } top)
+        {
+            return false;
+        }
+        Size room = TopLevel.GetTopLevel(editor)?.ClientSize ?? layer.Bounds.Size;
+        frame.Measure(new Size(frame.MaxWidth, Math.Max(120, room.Height - Gaps.Group)));
         Size size = frame.DesiredSize;
         double left = Math.Max(Gaps.Normal, Math.Min(place.X, room.Width - size.Width - Gaps.Normal));
         double belowRoom = room.Height - place.Y - Gaps.Normal;
@@ -190,6 +229,90 @@ public sealed class QuickDocCard
             : Math.Max(Gaps.Normal, top.Y - size.Height - Gaps.Tight);
         Canvas.SetLeft(frame, left);
         Canvas.SetTop(frame, y);
+        return true;
+    }
+
+    /// <summary>Offers <paramref name="fixes"/> for the problems the open card shows, under them: the first fix for a
+    /// problem by name, and More actions… (with <paramref name="moreKeys"/>, the keys that list them all) when there are
+    /// others; the card placed again for its new height.</summary>
+    public void ShowFixes(IReadOnlyList<QuickFix> fixes, string? moreKeys)
+    {
+        if (!IsOpen || problemsList is null || fixes.Count == 0)
+        {
+            return;
+        }
+        if (problemsList.Children.OfType<WrapPanel>().FirstOrDefault(p => p.Name == FixesRowName) is { } shown)
+        {
+            problemsList.Children.Remove(shown);
+        }
+        Fixes = fixes;
+        WrapPanel row = new() { Name = FixesRowName, ItemSpacing = Gaps.Wide, LineSpacing = Gaps.Small };
+        if (OfferedFix is { } offered)
+        {
+            row.Children.Add(FixLink(offered.Title, null, () => FixChosen?.Invoke(offered)));
+        }
+        if (fixes.Count > (OfferedFix is null ? 0 : 1))
+        {
+            row.Children.Add(FixLink("More actions…", moreKeys, () => MoreFixesRequested?.Invoke(fixes)));
+        }
+        // Under the problems, above the note saying which of the file's they are.
+        problemsList.Children.Insert(ProblemsNote is null ? problemsList.Children.Count : problemsList.Children.Count - 1, row);
+        // Measured again from the list up, since a measure of the frame alone keeps the size it had.
+        for (Visual? at = problemsList; at is not null; at = at.GetVisualParent())
+        {
+            (at as Layoutable)?.InvalidateMeasure();
+            if (ReferenceEquals(at, frame))
+            {
+                break;
+            }
+        }
+        Place();
+    }
+
+    /// <summary>A fix's link: its words in the link colour, underlined under the pointer, then its keys in a chip.</summary>
+    private Button FixLink(string words, string? keys, Action chosen)
+    {
+        TextBlock label = new() { Text = words, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+        label.Bind(TextElement.ForegroundProperty, label.GetResourceObservable(TokenKeys.Link));
+        StackPanel inside = new() { Orientation = Orientation.Horizontal, Spacing = Gaps.Small, Children = { label } };
+        if (keys is { Length: > 0 })
+        {
+            TextBlock chip = new()
+            {
+                Text = keys,
+                FontSize = Math.Max(10.5, editor.FontSize - 2),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            chip.Bind(TextElement.ForegroundProperty, chip.GetResourceObservable(TokenKeys.TextMuted));
+            Border box = new()
+            {
+                Child = chip,
+                Padding = new Thickness(Gaps.Small, 0),
+                CornerRadius = new CornerRadius(3),
+                BorderThickness = new Thickness(1),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            box.Bind(Border.BorderBrushProperty, box.GetResourceObservable(TokenKeys.PopupBorder));
+            inside.Children.Add(box);
+        }
+        Button link = new()
+        {
+            Content = inside,
+            Padding = new Thickness(0),
+            MinHeight = 0,
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Cursor = handCursor ??= new Cursor(StandardCursorType.Hand),
+            [AutomationProperties.NameProperty] = words,
+        };
+        link.PointerEntered += (_, _) => label.TextDecorations = TextDecorations.Underline;
+        link.PointerExited += (_, _) => label.TextDecorations = null;
+        link.Click += (_, e) =>
+        {
+            e.Handled = true;
+            chosen();
+        };
+        return link;
     }
 
     /// <summary>Promotes an open hover card to sticky (e.g., pressing Quick Documentation while already hovered).</summary>
@@ -233,6 +356,8 @@ public sealed class QuickDocCard
         current = null;
         Problems = [];
         ProblemsNote = null;
+        Fixes = [];
+        problemsList = null;
         IsSticky = false;
         (frame.Parent as Panel)?.Children.Remove(frame);
         if (returnFocus && editor.IsVisible)
@@ -292,7 +417,7 @@ public sealed class QuickDocCard
     }
 
     /// <summary>Each problem as a row: its severity's dot, then what it says, and its checker's code under it, muted.</summary>
-    private Control BuildProblems(IReadOnlyList<Marker> problems, string? note)
+    private StackPanel BuildProblems(IReadOnlyList<Marker> problems, string? note)
     {
         StackPanel list = new()
         {

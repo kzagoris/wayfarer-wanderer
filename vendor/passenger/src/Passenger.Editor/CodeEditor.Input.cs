@@ -476,6 +476,11 @@ public sealed partial class CodeEditor
         {
             return;
         }
+        // Over a scrollbar (the error stripe says what its marks are itself) is not over the code beside it.
+        if ((vertical.IsVisible && vertical.Bounds.Contains(hoverAt)) || (horizontal.IsVisible && horizontal.Bounds.Contains(hoverAt)))
+        {
+            return;
+        }
         if (hoverAt.X < GutterWidth)
         {
             int rested = LineAtY(hoverAt.Y);

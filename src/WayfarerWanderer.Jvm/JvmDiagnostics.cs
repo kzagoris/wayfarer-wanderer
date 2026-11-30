@@ -12,7 +12,8 @@ public enum JvmDiagnosticSeverity
     Hint = 4,
 }
 
-/// <summary>One diagnostic published by a Java or Kotlin language server for a workspace file.</summary>
+/// <summary>One diagnostic published by a Java or Kotlin language server for a workspace file; <see cref="Data"/> is what
+/// the server attached to it for later asks (its JSON), handed back when asking how to fix it.</summary>
 public sealed record JvmDiagnostic(
     string Path,
     int StartLine,
@@ -23,7 +24,8 @@ public sealed record JvmDiagnostic(
     string Message,
     string? Code = null,
     string? Source = null,
-    bool Unnecessary = false)
+    bool Unnecessary = false,
+    string? Data = null)
 {
     /// <summary>Parses a <c>textDocument/publishDiagnostics</c> params object into a local file path, the version of the
     /// file's text they were found in (null where the server does not say), and its diagnostics.</summary>
@@ -76,7 +78,9 @@ public sealed record JvmDiagnostic(
             string? source = item.TryGetProperty("source", out JsonElement srcEl) && srcEl.ValueKind == JsonValueKind.String ? srcEl.GetString() : null;
             bool unnecessary = item.TryGetProperty("tags", out JsonElement tags) && tags.ValueKind == JsonValueKind.Array
                 && tags.EnumerateArray().Any(tag => tag.ValueKind == JsonValueKind.Number && tag.GetInt32() == 1);
-            list.Add(new JvmDiagnostic(path, startLine, startCol, endLine, endCol, severity, message, code, source, unnecessary));
+            string? data = item.TryGetProperty("data", out JsonElement dataEl) && dataEl.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined)
+                ? dataEl.GetRawText() : null;
+            list.Add(new JvmDiagnostic(path, startLine, startCol, endLine, endCol, severity, message, code, source, unnecessary, data));
         }
         return (path, version, list);
     }
