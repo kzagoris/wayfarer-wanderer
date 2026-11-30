@@ -13,7 +13,7 @@
   <a href="#development">Development</a>
 </p>
 
-<p align="center"><sub>Windows, macOS, and Linux · First release (v0.1.0) coming soon on
+<p align="center"><sub>Windows, macOS, and Linux · Download the latest release from
 <a href="https://github.com/kzagoris/wayfarer-wanderer/releases">GitHub Releases</a>.</sub></p>
 
 ## Features
@@ -146,8 +146,10 @@ Wayfarer focuses on the desktop IDE shell and delegates language intelligence an
 | x64 | x64 | Apple Silicon |
 | [`WayfarerWanderer-linux-x64.tar.gz`](https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-linux-x64.tar.gz) | [`WayfarerWanderer-windows-x64.exe`](https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-windows-x64.exe) | [`WayfarerWanderer-macos-arm64.dmg`](https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-macos-arm64.dmg) |
 
-Pre-built binaries will be published with v0.1.0 on GitHub Releases. In the meantime, you can build from
-source below.
+The Windows installer isn't code-signed, so SmartScreen may ask you to confirm it. The macOS app is ad hoc
+signed: the first time you open it, allow it in **System Settings → Privacy & Security**. On Linux, unpack the
+archive and run `install.sh`. Every release lists its checksums in `SHA256SUMS` on the
+[releases page](https://github.com/kzagoris/wayfarer-wanderer/releases).
 
 ### Build from source
 
@@ -214,8 +216,8 @@ future release, while the open-source language servers will remain the default.
 <details>
 <summary><b>Which platforms are supported?</b></summary>
 
-Windows (x64), Linux (x64), and macOS (Apple Silicon). Until v0.1.0 is published, you can build from
-source on any of these platforms.
+Windows (x64), Linux (x64), and macOS (Apple Silicon). You can also build from source on any of these
+platforms.
 </details>
 
 ## Development

@@ -6,7 +6,7 @@ releases: https://github.com/kzagoris/wayfarer-wanderer/releases
 passenger: https://github.com/Zaneris/passenger
 jdtls: https://github.com/eclipse-jdtls/eclipse.jdt.ls
 kotlinLsp: https://github.com/Kotlin/kotlin-lsp/releases
-releaseNote: Pre-built binaries for v0.1.0 are coming soon on GitHub Releases.
+releaseNote: Download the latest release from GitHub Releases.
 
 downloads:
   - id: linux
