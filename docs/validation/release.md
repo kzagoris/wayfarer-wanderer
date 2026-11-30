@@ -47,7 +47,7 @@ matching targets before those targets can be marked supported.
 
 Run the Release workflow manually. Its default rehearsal builds Windows x64 only.
 Choose linux-x64, osx-arm64, or all to exercise other packages. Each platform
-job has a 30-minute timeout and retains its downloads for two days. Windows
+job only builds and packages, running no tests; it has a 30-minute timeout and retains its downloads for two days. Windows
 ships Setup and its Velopack update feed. Linux ships the installable tarball.
 The Apple Silicon DMG uses ad hoc signing. The Windows installer is unsigned.
 

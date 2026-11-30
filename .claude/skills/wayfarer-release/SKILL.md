@@ -34,21 +34,38 @@ Commit the version change and the notes together, then push `main`.
 
 ## Publish
 
-Run `git status --porcelain` (empty) and `git log -1 origin/main` (the release commit). Create and push an annotated tag
-on that exact commit:
+Build Windows and Linux locally and only macOS in CI: CI minutes and watching runs cost far more than a local build.
+`tools/package-release.py` packages both from Windows or from Linux; macOS needs `hdiutil` and `codesign`. The release
+runs no tests, locally or in CI: the workflow only builds, packages and checks each package's version and portable
+start.
+
+Run `git status --porcelain` (empty) and `git log -1 origin/main` (the release commit). Tag that exact commit and start
+the macOS build:
 
 ```sh
 git tag -a "v$version" -m "Wayfarer Wanderer $version" && git push origin "v$version"
-gh workflow run release.yml --ref "v$version" -f target=all -f publish=true
+gh workflow run release.yml --ref "v$version" -f target=osx-arm64
 ```
 
-Identify the run with `gh run list -w release.yml -L 3 --json databaseId,headBranch,headSha,status` (its `headSha` is
-the tagged commit) and watch it in the background with `gh run watch "$run_id" --exit-status`. Each platform job tests,
-packages, installs and runs acceptance on its own runner, so expect about half an hour. Publication happens only after
-`win-x64`, `linux-x64` and `osx-arm64` all pass and the assemble job's checksum and file-list check passes.
+Wait for it in the background with `gh run watch "$run_id" --exit-status >/dev/null` and read only the result. Meanwhile,
+on the clean tagged checkout, build each local target into its own folder under `artifacts/`:
 
-When the release pipeline itself changed since the last release, rehearse first: dispatch the same workflow on `main`
-with `-f target=all` and no publish flag, and tag only once it is green on that commit.
+```sh
+python tools/package-release.py --rid win-x64 --output artifacts/rel-win/WayfarerWanderer-windows-x64.exe
+python tools/package-release.py --rid linux-x64 --output artifacts/rel-linux/WayfarerWanderer-linux-x64.tar.gz
+```
+
+Collect the public files in one new folder: from `rel-win` the installer, `-portable.zip`, the `-full.nupkg` and
+`releases.win-x64.json`; from `rel-linux` the archive; and the macOS DMG and ZIP from
+`gh run download "$run_id" -n package-osx-arm64 -D "$dir"`. Check that `releases.win-x64.json` names the nupkg with its
+SHA-256 and this version, write `sha256sum * > SHA256SUMS`, then publish:
+
+```sh
+gh release create "v$version" "$dir"/* --verify-tag --title "Wayfarer Wanderer $version" --notes-file "docs/releases/$version.md"
+```
+
+The workflow can still build and publish everything in CI (`-f target=all -f publish=true` on the tag) when no local
+machine is available.
 
 ## Failure
 
