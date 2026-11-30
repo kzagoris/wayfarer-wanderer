@@ -33,6 +33,24 @@ public sealed partial class EditorWindow
         });
     }
 
+    /// <summary>Supplies a <c>codeAction/resolve</c> answer in place of the language servers: for tests.</summary>
+    public Func<JsonElement, CancellationToken, Task<JsonElement>>? QuickFixResolver { get; set; }
+
+    /// <summary>The server's edits for an action it offered without them, asked of <paramref name="path"/>'s running server.</summary>
+    private async Task<JsonElement> ResolveQuickFixAsync(string path, JsonElement action, CancellationToken cancel)
+    {
+        if (QuickFixResolver is { } resolver)
+        {
+            return await resolver(action, cancel);
+        }
+        if (Language(path) is null || RunningServerFor(path) is null)
+        {
+            throw new InvalidOperationException("its language server is not running");
+        }
+        JvmLanguageClient client = await LanguageClientAsync(path, cancel);
+        return await client.RequestAsync("codeAction/resolve", action, cancel);
+    }
+
     /// <summary>The fixes for <paramref name="problems"/> of <paramref name="path"/>, asked over <paramref name="range"/> of
     /// its text as it reads now; none when the text changes meanwhile, or when no server is running and
     /// <paramref name="startServer"/> is false.</summary>
@@ -211,7 +229,7 @@ public sealed partial class EditorWindow
         {
             if (chosen is not null)
             {
-                ApplyQuickFix(chosen);
+                IdeErrors.Observe(ApplyQuickFixAsync(chosen));
             }
             else
             {
@@ -221,8 +239,8 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>Applies a fix to the open file as one undo step, while its text is still the text the fix was worked out
-    /// for; whether it did.</summary>
-    public bool ApplyQuickFix(QuickFix fix)
+    /// for, its edits asked of the server first where it gave none yet; whether it did.</summary>
+    public async Task<bool> ApplyQuickFixAsync(QuickFix fix)
     {
         CloseQuickDoc();
         if (SourcePath is not { } path || !PathNames.Same(path, fix.Path) || !Editor.IsVisible)
@@ -239,6 +257,30 @@ public sealed partial class EditorWindow
         {
             StatusText = $"{Path.GetFileName(path)} is read-only";
             return false;
+        }
+        if (fix.Unresolved is { } action)
+        {
+            JsonElement answer;
+            try
+            {
+                answer = await ResolveQuickFixAsync(path, action, semanticLifetime.Token);
+            }
+            catch (Exception error) when (error is OperationCanceledException or IOException or InvalidOperationException or JsonException or TimeoutException)
+            {
+                StatusText = $"{fix.Title} could not be worked out: {error.Message}";
+                return false;
+            }
+            if (SourcePath != path || !ReferenceEquals(Editor.Document, document) || !ReferenceEquals(document.Snapshot, fix.Text))
+            {
+                StatusText = "The file changed since the fix was offered; ask for it again";
+                return false;
+            }
+            if (QuickFixes.Resolved(fix, answer) is not { } resolved)
+            {
+                StatusText = $"{fix.Title} changes more than {Path.GetFileName(path)}; only fixes within the open file are applied";
+                return false;
+            }
+            fix = resolved;
         }
         SelectionSet before = Editor.Selections;
         document.BreakUndoGroup();

@@ -3,6 +3,7 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Threading;
+using Avalonia;
 using Passenger.Core;
 using Passenger.Text;
 using WayfarerWanderer.App;
@@ -181,6 +182,102 @@ public sealed class CompletionTests
             window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
             await UntilAsync(() => document.Snapshot.ToString().Contains("import java.util.ArrayList;", StringComparison.Ordinal), "ArrayList's import was never added.");
             Assert.Equal("ArrayList", LineAtCaret(window).TrimStart());
+        }
+        finally
+        {
+            window.Close();
+            await ProjectHosts.ReleaseAsync(root);
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root) ?? root);
+            try { Directory.Delete(parent, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    [AvaloniaFact(SkipUnless = nameof(KotlinClassBridgeTests.RunLanguageAcceptance), SkipType = typeof(KotlinClassBridgeTests),
+        Skip = "Set WAYFARER_LANGUAGE_ACCEPTANCE=1 and install JDT LS to complete Java after a problem's card offered its fixes.")]
+    public async Task SuggestionsStillComeAfterAProblemsCardOfferedItsFixes()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string parent = Directory.CreateTempSubdirectory("wayfarer completion ").FullName;
+        ProjectGenerationResult generated = await ProjectGenerator.GenerateAsync(new ProjectGenerationOptions
+        {
+            ProjectName = "Leaky",
+            Destination = Path.Combine(parent, "leaky"),
+            GroupId = "com.example",
+            ArtifactId = "leaky",
+            PackageName = "com.example.leaky",
+            JdkHome = NewProjectTests.JdkHome(),
+            Kind = NewProjectKind.Application,
+            Language = NewProjectLanguage.Java,
+            Build = NewProjectBuild.IntelliJ,
+            LaunchName = "Run",
+        }, cancel);
+        string root = generated.Destination;
+        string source = Path.Combine(root, "src", "App.java");
+        if (!File.Exists(source))
+        {
+            source = Path.Combine(root, "src", "com", "example", "leaky", "App.java");
+        }
+        string package = source.EndsWith(Path.Combine("leaky", "App.java"), StringComparison.Ordinal) ? "package com.example.leaky;\n\n" : string.Empty;
+        // A compact source file where the JDK has them (25 and newer), as the starter writes it there.
+        await File.WriteAllTextAsync(source, package.Length == 0
+            ? "import java.util.Scanner;\n\nvoid main() {\n    int k = 3;\n    IO.println(\"Hello from leaky!\");\n    int y = 5;\n\n" +
+              "    Scanner myScanner = new Scanner(System.in);\n\n}\n"
+            : package + "import java.util.Scanner;\n\npublic class App {\n    public static void main(String[] args) {\n" +
+              "        int k = 3;\n        Scanner myScanner = new Scanner(System.in);\n\n    }\n}\n", cancel);
+        WorkspaceTrust.Trust(root);
+        var window = EditorApplication.CreateWindow(new TextDocument());
+        window.Width = 1600;
+        window.Height = 900;
+        window.Show();
+        try
+        {
+            await window.OpenWorkspaceAsync(root, cancel);
+            window.OpenSource(source);
+            TextDocument document = window.Editor.Document;
+            int line = Enumerable.Range(0, document.Snapshot.LineCount).First(l => document.Snapshot.GetLineText(l).Contains("myScanner", StringComparison.Ordinal)) + 1;
+            // Suggestions come at first (asking starts the server, which then reports the leak).
+            window.Editor.GoTo(new TextPosition(line, 0));
+            window.Editor.Focus();
+            window.KeyTextInput("Sys");
+            await UntilAsync(() => window.Completion.Shown.Any(c => c.Label.StartsWith("System ", StringComparison.Ordinal)), "System was never suggested at first.");
+            window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            window.KeyPress(Key.Back, RawInputModifiers.None, PhysicalKey.Backspace, null);
+            window.KeyPress(Key.Back, RawInputModifiers.None, PhysicalKey.Backspace, null);
+            window.KeyPress(Key.Back, RawInputModifiers.None, PhysicalKey.Backspace, null);
+            Assert.Equal(string.Empty, LineAtCaret(window));
+            await UntilAsync(() => window.Editor.Markers.Any(m => m.Said.Contains("myScanner", StringComparison.Ordinal)),
+                () => "The leak was never reported: " + string.Join(" | ", window.Editor.Markers.Select(m => m.Said)));
+
+            // The pointer rests on the leak, the card opens with the server's fix, the pointer goes onto it and then away.
+            using (window.CaptureRenderedFrame())
+            {
+            }
+            int at = document.Snapshot.ToString().IndexOf("myScanner", StringComparison.Ordinal) + 2;
+            Avalonia.Point over = window.Editor.TranslatePoint(window.Editor.PointOf(at) + new Avalonia.Vector(2, window.Editor.LineHeight / 2), window)!.Value;
+            window.MouseMove(over, RawInputModifiers.None);
+            await UntilAsync(() => window.QuickDocCard.Fixes.Count > 0, "The card never offered a fix.");
+            Avalonia.Point onCard = window.QuickDocCard.Frame.TranslatePoint(new Avalonia.Point(20, 10), window)!.Value;
+            window.MouseMove(new Avalonia.Point(over.X, (over.Y + onCard.Y) / 2), RawInputModifiers.None);
+            window.MouseMove(onCard, RawInputModifiers.None);
+            await Task.Delay(500, cancel);
+            Dispatcher.UIThread.RunJobs();
+            Avalonia.Point away = new(window.Bounds.Width - 300, window.Bounds.Height - 200);
+            window.MouseMove(away, RawInputModifiers.None);
+            await UntilAsync(() => !window.QuickDocCard.IsOpen, "The card never went.");
+            // Asking how to fix the leak leaves the file's problems shown.
+            await Task.Delay(3000, cancel);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Contains(window.Editor.Markers, m => m.Said.Contains("myScanner", StringComparison.Ordinal));
+
+            // A click on the empty line, and a word typed there still opens the suggestions.
+            Avalonia.Point empty = window.Editor.TranslatePoint(window.Editor.PointOf(document.Snapshot.GetLine(line).Start) + new Avalonia.Vector(40, window.Editor.LineHeight / 2), window)!.Value;
+            window.MouseMove(empty, RawInputModifiers.None);
+            window.MouseDown(empty, MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(empty, MouseButton.Left, RawInputModifiers.None);
+            Assert.Equal(line, window.Editor.CaretPosition.Line);
+            window.KeyTextInput("Sys");
+            await UntilAsync(() => window.Completion.Shown.Any(c => c.Label.StartsWith("System ", StringComparison.Ordinal)),
+                () => "System was never suggested: " + window.StatusText);
         }
         finally
         {

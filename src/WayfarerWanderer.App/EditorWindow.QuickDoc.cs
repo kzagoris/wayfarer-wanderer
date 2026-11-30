@@ -32,7 +32,7 @@ public sealed partial class EditorWindow
         QuickDocCard card = new(Editor);
         card.LinkClicked += FollowQuickDocLink;
         card.GoToDeclarationRequested += () => IdeErrors.Observe(GoToQuickDocDeclarationAsync());
-        card.FixChosen += fix => ApplyQuickFix(fix);
+        card.FixChosen += fix => IdeErrors.Observe(ApplyQuickFixAsync(fix));
         card.MoreFixesRequested += fixes =>
         {
             int at = card.Problems.Count > 0 ? card.Problems[0].Range.Start : Editor.Selections.Primary.Caret;

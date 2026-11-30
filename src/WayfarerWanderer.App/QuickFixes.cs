@@ -6,9 +6,14 @@ namespace WayfarerWanderer.App;
 
 /// <summary>A code action a language server offers where the caret or a squiggle is (<c>textDocument/codeAction</c>),
 /// kept only when its edits change nothing but the file it was asked for: its title, its kind (<c>quickfix</c>,
-/// <c>refactor.extract</c>, …), whether the server prefers it, and the edits to that file's text as it was asked in.</summary>
+/// <c>refactor.extract</c>, …), whether the server prefers it, and the edits to that file's text as it was asked in. One
+/// whose edits the server works out only when it is chosen has none yet, and <see cref="Unresolved"/> holds what to hand
+/// back for them (<c>codeAction/resolve</c>).</summary>
 public sealed record QuickFix(string Title, string? Kind, bool Preferred, string Path, TextSnapshot Text, IReadOnlyList<TextEdit> Edits)
 {
+    /// <summary>The action as the server gave it, to resolve for its edit; null once it carries its edits.</summary>
+    public JsonElement? Unresolved { get; init; }
+
     /// <summary>Whether it fixes a problem, as the card offers, rather than reworks code that is fine.</summary>
     public bool FixesProblem => Kind is null || Kind == "quickfix" || Kind.StartsWith("quickfix.", StringComparison.Ordinal);
 
@@ -28,10 +33,15 @@ public static class QuickFixes
     /// <summary>The command JDT LS gives an action whose edit is its only argument, which the client applies itself.</summary>
     private const string ApplyEditCommand = "java.apply.workspaceEdit";
 
+    /// <summary>JDT LS's action that turns the problems off in every project's settings rather than editing the file, as
+    /// resolving it does: left out, so a fix chosen never changes how the project is checked.</summary>
+    private const string IgnoreProblemsTitle = "Ignore compiler problem(s)";
+
     /// <summary>The actions of a <c>textDocument/codeAction</c> answer for <paramref name="path"/> asked in
     /// <paramref name="text"/> that Wayfarer can apply, fixes first and the server's preferred one first among them: those
-    /// carrying their edit (or JDT LS's command to apply one) whose edit changes only that file's text. One that runs a
-    /// command on the server, creates, renames or deletes a file, or changes another file is left out.</summary>
+    /// carrying their edit (or JDT LS's command to apply one) whose edit changes only that file's text, and those the
+    /// server works out when chosen (<see cref="QuickFix.Unresolved"/>). One that runs a command on the server, creates,
+    /// renames or deletes a file, or changes another file is left out.</summary>
     public static IReadOnlyList<QuickFix> Parse(JsonElement answer, string path, TextSnapshot text)
     {
         if (answer.ValueKind != JsonValueKind.Array)
@@ -42,30 +52,48 @@ public static class QuickFixes
         foreach (JsonElement item in answer.EnumerateArray())
         {
             if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("title", out JsonElement title)
-                || title.GetString() is not { Length: > 0 } said
-                || (item.TryGetProperty("disabled", out JsonElement disabled) && disabled.ValueKind == JsonValueKind.Object)
-                || EditOf(item) is not { } edit)
-            {
-                continue;
-            }
-            IReadOnlyList<TextEdit>? edits;
-            try
-            {
-                edits = Edits(edit, path, text);
-            }
-            catch (Exception error) when (error is InvalidDataException or FormatException or InvalidOperationException or KeyNotFoundException)
-            {
-                continue;
-            }
-            if (edits is not { Count: > 0 })
+                || title.GetString() is not { Length: > 0 } said || said == IgnoreProblemsTitle
+                || (item.TryGetProperty("disabled", out JsonElement disabled) && disabled.ValueKind == JsonValueKind.Object))
             {
                 continue;
             }
             string? kind = item.TryGetProperty("kind", out JsonElement k) && k.ValueKind == JsonValueKind.String ? k.GetString() : null;
             bool preferred = item.TryGetProperty("isPreferred", out JsonElement p) && p.ValueKind == JsonValueKind.True;
-            fixes.Add(new QuickFix(said, kind, preferred, path, text, edits));
+            if (EditOf(item) is not { } edit)
+            {
+                // Its edit comes when it is resolved; one that is only a command for the server stays out.
+                if (!item.TryGetProperty("command", out _) && item.TryGetProperty("data", out JsonElement data)
+                    && data.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
+                {
+                    fixes.Add(new QuickFix(said, kind, preferred, path, text, []) { Unresolved = item.Clone() });
+                }
+                continue;
+            }
+            if (EditsOrNull(edit, path, text) is { Count: > 0 } edits)
+            {
+                fixes.Add(new QuickFix(said, kind, preferred, path, text, edits));
+            }
         }
         return [.. fixes.OrderBy(f => f.FixesProblem ? 0 : 1).ThenBy(f => f.Preferred ? 0 : 1)];
+    }
+
+    /// <summary><paramref name="fix"/> with the edits of the server's <c>codeAction/resolve</c> answer for it; null when
+    /// the answer changes anything but its file's text, or nothing.</summary>
+    public static QuickFix? Resolved(QuickFix fix, JsonElement answer) =>
+        answer.ValueKind == JsonValueKind.Object && EditOf(answer) is { } edit && EditsOrNull(edit, fix.Path, fix.Text) is { Count: > 0 } edits
+            ? fix with { Edits = edits, Unresolved = null }
+            : null;
+
+    private static IReadOnlyList<TextEdit>? EditsOrNull(JsonElement edit, string path, TextSnapshot text)
+    {
+        try
+        {
+            return Edits(edit, path, text);
+        }
+        catch (Exception error) when (error is InvalidDataException or FormatException or InvalidOperationException or KeyNotFoundException)
+        {
+            return null;
+        }
     }
 
     /// <summary>An action's workspace edit: its own, or the one argument of JDT LS's command to apply one; a bare command

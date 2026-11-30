@@ -60,6 +60,11 @@ public sealed partial class EditorWindow
         {
             if (completionPopup?.TakeKey(args.Key, args.KeyModifiers) == true)
             {
+                // Escape gives the list up: the next word asks again rather than narrowing the answer it dismissed.
+                if (args.Key == Key.Escape)
+                {
+                    CloseCompletion();
+                }
                 args.Handled = true;
                 return;
             }

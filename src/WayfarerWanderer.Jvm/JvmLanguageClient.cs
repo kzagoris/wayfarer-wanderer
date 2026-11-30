@@ -79,7 +79,11 @@ public sealed class JvmLanguageClient : IAsyncDisposable
                         publishDiagnostics = new { relatedInformation = true, versionSupport = true },
                         hover = new { dynamicRegistration = false, contentFormat = new[] { "markdown", "plaintext" } },
                         documentSymbol = new { hierarchicalDocumentSymbolSupport = true },
-                        codeAction = new { dynamicRegistration = false, isPreferredSupport = true,
+                        // An action's edit is worked out when it is chosen (codeAction/resolve). Asked for up front, JDT LS
+                        // works out every action's, and its "Ignore compiler problem(s)" does so by turning those problems
+                        // off in every project's settings: the file's warnings go, unasked.
+                        codeAction = new { dynamicRegistration = false, isPreferredSupport = true, dataSupport = true,
+                            resolveSupport = new { properties = new[] { "edit" } },
                             codeActionLiteralSupport = new { codeActionKind = new { valueSet = new[] { "quickfix", "refactor", "refactor.extract", "refactor.inline", "refactor.rewrite", "source" } } } },
                         inlayHint = new { dynamicRegistration = false, resolveSupport = new { properties = new[] { "tooltip", "label.tooltip", "label.location" } } } } }
             }, cancel).ConfigureAwait(false);

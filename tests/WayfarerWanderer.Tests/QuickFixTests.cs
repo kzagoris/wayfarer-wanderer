@@ -73,6 +73,65 @@ public sealed class QuickFixTests
     }
 
     [AvaloniaFact]
+    public async Task AFixOfferedWithoutItsEditIsResolvedWhenChosenAndIgnoringTheProblemIsNeverOffered()
+    {
+        string root = Directory.CreateTempSubdirectory("wayfarer-quick-fix-resolve-").FullName;
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.Show();
+        try
+        {
+            string java = Open(window, root);
+            window.ApplyDiagnostics(java, [Missing(java)]);
+            string uri = new Uri(java).AbsoluteUri;
+            // As JDT LS answers a client that resolves: no edits yet, each action's data to hand back for them.
+            window.QuickFixProvider = (_, _, _) => Task.FromResult(JsonDocument.Parse("""
+                [ { "title": "Create local variable 'missing'", "kind": "quickfix", "isPreferred": true, "data": { "rid": "1", "pid": "0" } },
+                  { "title": "Ignore compiler problem(s)", "kind": "quickfix", "data": { "rid": "1", "pid": "1" } },
+                  { "title": "Generate constructors...", "kind": "source", "command": { "title": "Generate", "command": "java.action.generateConstructorsPrompt" } } ]
+                """).RootElement.Clone());
+            List<string> resolved = [];
+            window.QuickFixResolver = (action, _) =>
+            {
+                resolved.Add(action.GetProperty("title").GetString()!);
+                return Task.FromResult(JsonDocument.Parse($$"""
+                    { "title": "Create local variable 'missing'", "kind": "quickfix",
+                      "edit": { "changes": { "{{uri}}": [ { "range": { "start": { "line": 1, "character": 0 }, "end": { "line": 1, "character": 0 } }, "newText": "    int missing;\n" } ] } } }
+                    """).RootElement.Clone());
+            };
+            window.HoverProvider = (_, _, _) => Task.FromResult<string?>(null);
+            int at = window.Editor.Document.Snapshot.GetOffset(new TextPosition(1, 14));
+
+            Assert.True(await window.ShowQuickDocAtAsync(at, window.Editor.PointOf(at), sticky: false, startServer: false));
+            await Settled(() => window.QuickDocCard.Fixes.Count > 0);
+            Assert.Equal(["Create local variable 'missing'"], window.QuickDocCard.Fixes.Select(f => f.Title));
+            // Nothing is resolved until a fix is chosen.
+            Assert.Empty(resolved);
+
+            Link(window, "Create local variable 'missing'").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Settled(() => window.StatusText == "Create local variable 'missing'");
+            Assert.Equal(["Create local variable 'missing'"], resolved);
+            Assert.Equal("class Main {\n    int missing;\n    int x = missing;\n    int unused;\n}\n", window.Editor.Document.Snapshot.ToString());
+
+            // A resolved fix that would change another file is not applied.
+            window.Editor.Document.Undo();
+            window.QuickFixResolver = (_, _) => Task.FromResult(JsonDocument.Parse($$"""
+                { "title": "Create local variable 'missing'",
+                  "edit": { "changes": { "{{new Uri(Path.Combine(root, "Other.java")).AbsoluteUri}}": [ { "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 0 } }, "newText": "x" } ] } } }
+                """).RootElement.Clone());
+            QuickFix again = (await window.QuickFixesAsync(java, window.Editor.Document, new TextRange(at, 0), window.ProblemsAt(at), startServer: false,
+                TestContext.Current.CancellationToken))[0];
+            Assert.False(await window.ApplyQuickFixAsync(again));
+            Assert.Equal("Create local variable 'missing' changes more than Main.java; only fixes within the open file are applied", window.StatusText);
+            Assert.Equal(Source, window.Editor.Document.Snapshot.ToString());
+        }
+        finally
+        {
+            window.Close();
+            Directory.Delete(root, true);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task ShowContextActionsListsTheActionsAtTheCaretAndAppliesTheOneChosen()
     {
         string root = Directory.CreateTempSubdirectory("wayfarer-quick-fix-list-").FullName;
@@ -103,7 +162,7 @@ public sealed class QuickFixTests
 
             // A fix worked out for text since changed is not applied.
             QuickFix stale = popup.Rows[0];
-            Assert.False(window.ApplyQuickFix(stale));
+            Assert.False(await window.ApplyQuickFixAsync(stale));
             Assert.Equal("The file changed since the fix was offered; ask for it again", window.StatusText);
 
             // Nothing to do here: said so, no list.
@@ -219,7 +278,12 @@ public sealed class QuickFixTests
             TextSnapshot text = TextSnapshot.From(Broken);
             IReadOnlyList<QuickFix> fixes = QuickFixes.Parse(answer, java, text);
             Assert.True(fixes.Count > 0, answer.ToString());
-            QuickFix local = Assert.Single(fixes, f => f.FixesProblem && f.Title.Contains("local variable", StringComparison.OrdinalIgnoreCase));
+            // Offered without edits, never "Ignore compiler problem(s)"; the one chosen resolved for them.
+            Assert.DoesNotContain(fixes, f => f.Title.StartsWith("Ignore compiler problem", StringComparison.Ordinal));
+            QuickFix offered = Assert.Single(fixes, f => f.FixesProblem && f.Title.Contains("local variable", StringComparison.OrdinalIgnoreCase));
+            Assert.NotNull(offered.Unresolved);
+            QuickFix? local = QuickFixes.Resolved(offered, await server.RequestAsync("codeAction/resolve", offered.Unresolved!.Value, cancel));
+            Assert.NotNull(local);
             string fixedText = text.Apply([.. local.Edits]).ToString();
             Assert.Contains("missingName", fixedText.Split('\n').First(l => l.Contains(" missingName", StringComparison.Ordinal) && !l.Contains("return", StringComparison.Ordinal)),
                 StringComparison.Ordinal);
