@@ -22,9 +22,10 @@ effect is unclear. Combine related commits into one user-facing change, account 
 refactor and release bookkeeping. Mention a known issue when evidence establishes its impact. Done means every commit in
 the range is either reflected in a change or deliberately omitted.
 
-Write the notes in `docs/release-notes/X.Y.Z.md` with the `wayfarer-copy` skill's voice. The file becomes the GitHub
-release body verbatim. Group changes under short headings, name the downloads as the
-[v0.1.0 release](https://github.com/kzagoris/wayfarer-wanderer/releases/tag/v0.1.0) does, and end with the comparison
+Write the notes in `docs/releases/X.Y.Z.md` with the `wayfarer-copy` skill's voice. The file becomes the GitHub
+release body verbatim when the workflow publishes; for a release already published, push the corrected file with
+`gh release edit "v$version" --notes-file "docs/releases/$version.md"` so the two stay identical. Group changes under
+short headings, name the downloads as [`docs/releases/0.1.0.md`](../../../docs/releases/0.1.0.md) does, and end with the comparison
 link `https://github.com/kzagoris/wayfarer-wanderer/compare/$previous_tag...vX.Y.Z`, using the final tag so the notes
 commit before the tag exists. Also update any README or `site/` sentence the release makes stale (a version number, a
 "coming soon").

@@ -58,7 +58,7 @@ archive with executable modes taken from each file's content. The macOS DMG
 needs `hdiutil` and `codesign`, so it is built only on macOS, which the Release
 workflow's `macos-15` job provides.
 
-To publish, add release notes in `docs/release-notes/X.Y.Z.md`, match
+To publish, add release notes in `docs/releases/X.Y.Z.md`, match
 `Directory.Build.props` to that version, and tag the commit `vX.Y.Z`.
 Dispatch Release from that tag with target `all` and publish enabled. For notes
 written from git history, retries and checking the published downloads, follow

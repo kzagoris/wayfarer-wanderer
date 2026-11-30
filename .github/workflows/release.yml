@@ -41,7 +41,7 @@ jobs:
         run: |
           version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props)
           [[ "$TARGET" == all && "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" == "v$version" && "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          test -s "docs/release-notes/$version.md"
+          test -s "docs/releases/$version.md"
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           global-json-file: global.json
@@ -186,4 +186,4 @@ jobs:
         run: |
           cd downloads
           sha256sum -c SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" ./* --verify-tag --notes-file "../docs/release-notes/${GITHUB_REF_NAME#v}.md"
+          gh release create "$GITHUB_REF_NAME" ./* --verify-tag --notes-file "../docs/releases/${GITHUB_REF_NAME#v}.md"
