@@ -104,6 +104,66 @@ public sealed class DiagnosticsDelayTests
     }
 
     [AvaloniaFact]
+    public async Task WarningsOfTheLastAnswerWithoutErrorsStayWhileTheFileHasErrors()
+    {
+        string root = Directory.CreateTempSubdirectory("wayfarer-diag-good-").FullName;
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.Show();
+        try
+        {
+            string java = Path.Combine(root, "Main.java");
+            File.WriteAllText(java, "class Main {\n    void main() {\n        int k = 3;\n        int y = 5;\n        go();\n    }\n}\n");
+            window.OpenSource(java);
+            // The window takes the file from disk again as it is first activated, over edits made without typing.
+            Dispatcher.UIThread.RunJobs();
+            TextDocument document = window.Editor.Document;
+            int semicolon = document.Snapshot.GetLineStart(4) + 12;
+            JvmDiagnostic insert = new(java, 4, 11, 4, 12, JvmDiagnosticSeverity.Error,
+                "Syntax error, insert \";\" to complete BlockStatements", "1610612976");
+
+            window.TrackSentText(java, document);
+            window.ApplyDiagnostics(java, [Unused(java, "k", 2), Unused(java, "y", 3)], document.Version);
+            await Settled(() => window.Editor.Decorations.Markers.Count == 2);
+
+            // The semicolon deleted: the compiler stops looking into the method, so it no longer says k and y are unused.
+            document.Rewrite(semicolon, 1, string.Empty);
+            window.TrackSentText(java, document);
+            window.ApplyDiagnostics(java, [insert], document.Version);
+            await Settled(() => window.Editor.Decorations.Markers.Count == 3);
+            Assert.Equal(["k", "y"], Underlined(window, MarkerKind.Warning));
+            Assert.Equal(3, window.ProblemsTool.Items.Count);
+
+            // One it still says shows once.
+            window.ApplyDiagnostics(java, [insert, Unused(java, "y", 3)], document.Version);
+            Assert.Equal(["k", "y"], Underlined(window, MarkerKind.Warning));
+            Assert.Equal(3, window.ProblemsTool.Items.Count);
+
+            // Typed against k: its warning no longer stands for what is there.
+            document.Rewrite(document.Snapshot.GetLineStart(2) + 13, 0, "k");
+            window.TrackSentText(java, document);
+            window.ApplyDiagnostics(java, [insert], document.Version);
+            await Settled(() => window.Editor.Decorations.Markers.Count == 2);
+            Assert.Equal(["y"], Underlined(window, MarkerKind.Warning));
+
+            // An answer without errors says what stands, and the next error keeps only that.
+            document.Rewrite(semicolon + 1, 0, ";");
+            window.TrackSentText(java, document);
+            window.ApplyDiagnostics(java, [], document.Version);
+            Assert.Empty(window.Editor.Decorations.Markers);
+            document.Rewrite(semicolon + 1, 1, string.Empty);
+            window.TrackSentText(java, document);
+            window.ApplyDiagnostics(java, [insert], document.Version);
+            await Settled(() => window.Editor.Decorations.Markers.Count == 1);
+            Assert.Empty(Underlined(window, MarkerKind.Warning));
+        }
+        finally
+        {
+            window.Close();
+            Directory.Delete(root, true);
+        }
+    }
+
+    [AvaloniaFact]
     public void SettingsSetsTheDelayAndNoneShowsWhatComesWhileTyping()
     {
         string root = Directory.CreateTempSubdirectory("wayfarer-diag-setting-").FullName;
@@ -139,6 +199,12 @@ public sealed class DiagnosticsDelayTests
 
     private static JvmDiagnostic Unresolved(string path, string name, int line, int column) =>
         new(path, line, column, line, column + name.Length, JvmDiagnosticSeverity.Error, $"{name} cannot be resolved to a variable", "570425394");
+
+    private static JvmDiagnostic Unused(string path, string name, int line) =>
+        new(path, line, 12, line, 13, JvmDiagnosticSeverity.Warning, $"The value of the local variable {name} is not used", "536870973");
+
+    private static List<string> Underlined(EditorWindow window, MarkerKind kind) =>
+        [.. window.Editor.Decorations.Markers.Where(m => m.Kind == kind).Select(m => window.Editor.Document.Snapshot.GetText(m.Range)).Order()];
 
     /// <summary>Waits, running the window's work, until a condition holds; fails after three seconds.</summary>
     private static async Task Settled(Func<bool> holds)

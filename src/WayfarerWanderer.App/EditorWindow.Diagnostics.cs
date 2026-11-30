@@ -12,13 +12,21 @@ namespace WayfarerWanderer.App;
 /// and error stripe, the Problems tool window, and the status bar's inspection widget. While typing in the shown file, a
 /// diagnostic the server has not given before waits until typing pauses (Settings' error highlighting delay), and one it
 /// no longer gives clears at once. Each answer is placed in the text it was found in, carried to where that text has moved
-/// since; an answer for a text older than the one the server was last sent is dropped, the newer one's on its way.</summary>
+/// since; an answer for a text older than the one the server was last sent is dropped, the newer one's on its way. While
+/// an open file has errors, the warnings of its last answer without any stay (see <see cref="WithGoodWarnings"/>).</summary>
 public sealed partial class EditorWindow
 {
     private readonly Dictionary<string, IReadOnlyList<JvmDiagnostic>> workspaceDiagnostics = new(PathNames.Comparer);
 
     /// <summary>Each open source's text as last sent to its server, with its changes since.</summary>
     private readonly Dictionary<string, ChangeTracker> sentTexts = new(PathNames.Comparer);
+
+    /// <summary>Each open source's warnings from its last answer without errors, placed in the text as last sent: carried to
+    /// each text sent after it, less those whose text was changed on the way.</summary>
+    private readonly Dictionary<string, GoodWarnings> goodWarnings = new(PathNames.Comparer);
+
+    /// <summary>Warnings whose lines and columns are in the text of <paramref name="Version"/>.</summary>
+    private sealed record GoodWarnings(int Version, IReadOnlyList<JvmDiagnostic> Items);
 
     /// <summary>Waits for typing in the shown file to pause before what the server newly found there shows.</summary>
     private Debounce? diagnosticsPause;
@@ -110,12 +118,37 @@ public sealed partial class EditorWindow
     /// <summary>Follows the text of <paramref name="path"/> as it is about to be sent to its server, in place of the last.</summary>
     public void TrackSentText(string path, TextDocument document)
     {
-        ForgetSentText(path);
-        sentTexts[path] = new ChangeTracker(document);
+        sentTexts.Remove(path, out ChangeTracker? last);
+        ChangeTracker next = new(document);
+        sentTexts[path] = next;
+        if (goodWarnings.Remove(path, out GoodWarnings? good) && last is not null && ReferenceEquals(last.Document, document)
+            && good.Version == last.Version)
+        {
+            goodWarnings[path] = new GoodWarnings(next.Version, Carried(good.Items, last, next.Snapshot));
+        }
+        last?.Dispose();
+    }
+
+    /// <summary>Warnings placed in the text <paramref name="since"/> began at, placed in <paramref name="now"/>, the text it
+    /// has changed into; those whose text was changed, or typed against, are left out.</summary>
+    private static List<JvmDiagnostic> Carried(IReadOnlyList<JvmDiagnostic> items, ChangeTracker since, TextSnapshot now)
+    {
+        List<JvmDiagnostic> carried = new(items.Count);
+        foreach (JvmDiagnostic item in items)
+        {
+            if (since.MapUntouched(RangeOf(since.Snapshot, item)) is { } range)
+            {
+                TextPosition start = now.GetPosition(Math.Min(range.Start, now.Length));
+                TextPosition end = now.GetPosition(Math.Min(range.End, now.Length));
+                carried.Add(item with { StartLine = start.Line, StartColumn = start.Column, EndLine = end.Line, EndColumn = end.Column });
+            }
+        }
+        return carried;
     }
 
     private void ForgetSentText(string path)
     {
+        goodWarnings.Remove(path);
         if (sentTexts.Remove(path, out ChangeTracker? tracker))
         {
             tracker.Dispose();
@@ -139,6 +172,7 @@ public sealed partial class EditorWindow
         {
             return;
         }
+        list = WithGoodWarnings(canonical, list, version);
         if (TypingIn(canonical))
         {
             IReadOnlyList<JvmDiagnostic> known = StillFound(workspaceDiagnostics.GetValueOrDefault(canonical) ?? [], list);
@@ -164,32 +198,69 @@ public sealed partial class EditorWindow
         RefreshProblemsViews();
     }
 
+    /// <summary>The server's answer for the text of an open source as last sent, with the warnings it no longer gives from
+    /// the last answer that found no errors, while this one finds some. An error in a method stops the Java compiler looking
+    /// further into it, so the warnings it found there go unsaid rather than fixed; they come and go as a line is typed.
+    /// A warning whose text was changed since is not kept, and the next answer without errors says what stands.</summary>
+    private IReadOnlyList<JvmDiagnostic> WithGoodWarnings(string path, IReadOnlyList<JvmDiagnostic> list, int? version)
+    {
+        if (!sentTexts.TryGetValue(path, out ChangeTracker? sent) || version is { } found && found != sent.Version)
+        {
+            goodWarnings.Remove(path);
+            return list;
+        }
+        if (!list.Any(d => d.Severity == JvmDiagnosticSeverity.Error))
+        {
+            goodWarnings[path] = new GoodWarnings(sent.Version, list);
+            return list;
+        }
+        if (goodWarnings.GetValueOrDefault(path) is not { } good || good.Version != sent.Version)
+        {
+            return list;
+        }
+        List<JvmDiagnostic> unsaid = Unsaid(list, good.Items);
+        return unsaid.Count == 0 ? list : [.. list, .. unsaid];
+    }
+
     /// <summary>Those of <paramref name="next"/> that <paramref name="shown"/> already says, by what they say rather than
     /// where, since typing moves them: each shown one stands for one of the next.</summary>
-    private static IReadOnlyList<JvmDiagnostic> StillFound(IReadOnlyList<JvmDiagnostic> shown, IReadOnlyList<JvmDiagnostic> next)
+    private static IReadOnlyList<JvmDiagnostic> StillFound(IReadOnlyList<JvmDiagnostic> shown, IReadOnlyList<JvmDiagnostic> next) =>
+        Matched(shown, next, said: true);
+
+    /// <summary>Those of <paramref name="others"/> that <paramref name="said"/> does not say, matched as in
+    /// <see cref="StillFound"/>.</summary>
+    private static List<JvmDiagnostic> Unsaid(IReadOnlyList<JvmDiagnostic> said, IReadOnlyList<JvmDiagnostic> others) =>
+        Matched(said, others, said: false);
+
+    private static List<JvmDiagnostic> Matched(IReadOnlyList<JvmDiagnostic> by, IReadOnlyList<JvmDiagnostic> items, bool said)
     {
         Dictionary<(JvmDiagnosticSeverity, string?, string, bool), int> left = [];
-        foreach (JvmDiagnostic item in shown)
+        foreach (JvmDiagnostic item in by)
         {
             var key = (item.Severity, item.Code, item.Message, item.Unnecessary);
             left[key] = left.GetValueOrDefault(key) + 1;
         }
-        List<JvmDiagnostic> kept = [];
-        foreach (JvmDiagnostic item in next)
+        List<JvmDiagnostic> matched = [];
+        foreach (JvmDiagnostic item in items)
         {
             var key = (item.Severity, item.Code, item.Message, item.Unnecessary);
-            if (left.GetValueOrDefault(key) is > 0 and int count)
+            bool found = left.GetValueOrDefault(key) > 0;
+            if (found)
             {
-                left[key] = count - 1;
-                kept.Add(item);
+                left[key]--;
+            }
+            if (found == said)
+            {
+                matched.Add(item);
             }
         }
-        return kept;
+        return matched;
     }
 
     private void ClearDiagnostics()
     {
         heldDiagnostics = null;
+        goodWarnings.Clear();
         foreach (string path in workspaceDiagnostics.Keys.ToArray())
         {
             if (documents.TryGetValue(path, out OpenDocument? open) && AssistFor(open.Path) is null)

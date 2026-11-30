@@ -61,7 +61,10 @@ the end of the line" (default: errors and warnings) writes the line's worst mess
 `CodeEditor.LineEndMessages`). Quick fixes (2026-11-30, `EditorWindow.QuickFixes.cs`): the card offers the server's
 first fix under its problems and More actions… for the rest, and Show Context Actions (Alt+Enter, Ctrl+. by keymap)
 lists every code action at the caret. An error stripe mark's tooltip gives its problems, each after a glyph in its
-colour, and its line. Still to do: fixes whose edit changes another file or creates, renames or deletes one (JDT LS's
+colour, and its line. While a file has errors, the warnings of its last answer without errors stay (2026-11-30,
+`EditorWindow.WithGoodWarnings`): JDT stops analysing a method once it finds an error there, so it stops sending that
+method's warnings (an unused local, a resource leak) until the code compiles again. A kept warning whose text is edited is
+dropped. Still to do: fixes whose edit changes another file or creates, renames or deletes one (JDT LS's
 Create class, or Create method in another class), and those that run a server command (`java.action.*` prompts). Wayfarer leaves
 these out of the list for now (`QuickFixes.Parse`), because applying them needs a reviewed multi-file preview like
 Rename's, plus `workspace/applyEdit`, which `JvmLanguageClient` refuses today.
