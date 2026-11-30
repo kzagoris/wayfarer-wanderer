@@ -104,6 +104,7 @@ public sealed partial class EditorWindow
         bool hinted = ShowsHints;
         Editor.ShowParameterHints = next.ParameterHints;
         Editor.ShowTypeHints = next.TypeHints;
+        FollowDiagnosticsDelay(next.DiagnosticsDelay);
         if (!hinted && ShowsHints)
         {
             // Nothing was asked while neither kind showed.

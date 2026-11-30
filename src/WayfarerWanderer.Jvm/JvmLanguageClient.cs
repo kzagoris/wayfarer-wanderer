@@ -76,7 +76,7 @@ public sealed class JvmLanguageClient : IAsyncDisposable
                 capabilities = new { workspace = new { configuration = true, workspaceFolders = true, workspaceEdit = new { documentChanges = true },
                         inlayHint = new { refreshSupport = true } },
                     textDocument = new { completion = new { completionItem = new { snippetSupport = true } },
-                        publishDiagnostics = new { relatedInformation = true },
+                        publishDiagnostics = new { relatedInformation = true, versionSupport = true },
                         hover = new { dynamicRegistration = false, contentFormat = new[] { "markdown", "plaintext" } },
                         documentSymbol = new { hierarchicalDocumentSymbolSupport = true },
                         inlayHint = new { dynamicRegistration = false, resolveSupport = new { properties = new[] { "tooltip", "label.tooltip", "label.location" } } } } }
@@ -272,7 +272,7 @@ public sealed class JvmLanguageClient : IAsyncDisposable
                                 diagnostics.TryRemove(published.Path, out _);
                             else
                                 diagnostics[published.Path] = published.Diagnostics;
-                            DiagnosticsChanged?.Invoke(published.Path, published.Diagnostics);
+                            DiagnosticsChanged?.Invoke(published.Path, published.Version, published.Diagnostics);
                         }
                     }
                     continue;
@@ -326,7 +326,9 @@ public sealed class JvmLanguageClient : IAsyncDisposable
 
     public IReadOnlyDictionary<string, IReadOnlyList<JvmDiagnostic>> Diagnostics => diagnostics;
 
-    public event Action<string, IReadOnlyList<JvmDiagnostic>>? DiagnosticsChanged;
+    /// <summary>A file's diagnostics published: its path, the version of its text they were found in (null where the server
+    /// does not say), and the diagnostics.</summary>
+    public event Action<string, int?, IReadOnlyList<JvmDiagnostic>>? DiagnosticsChanged;
 
     public async ValueTask DisposeAsync()
     {

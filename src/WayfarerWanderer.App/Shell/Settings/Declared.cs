@@ -179,6 +179,11 @@ public static class Declared
         new(D.EditorPage, "Show type name hints", "inlay hints type names var val inferred lambda parameters it return java kotlin",
             "The type of a name that does not write it: a Java var or lambda parameter, a Kotlin val, var, lambda parameter or expression-bodied function."));
 
+    public static readonly NumberSetting DiagnosticsDelay = new(s => s.DiagnosticsDelay, (s, v) => s with { DiagnosticsDelay = (int)Math.Round(v) }, 0, 5000, 100,
+        new(D.EditorPage, "Error highlighting delay", "errors warnings diagnostics problems squiggles underline red wavy highlighting typing pause delay wait debounce autoreparse java kotlin",
+            "How long typing must pause before new errors and warnings are underlined in the file you are typing in. "
+            + "Those you fix clear at once. 0 underlines them as soon as the language server finds them."), "ms");
+
     public static readonly ToggleSetting SoftWrapIndent = new(s => s.SoftWrapIndent, (s, v) => s with { SoftWrapIndent = v },
         new(D.EditorPage, "Use the original line's indent for wrapped fragments", "soft wrap wrapped indent indentation fragments"));
 

@@ -1,0 +1,153 @@
+using Avalonia.Headless.XUnit;
+using Avalonia.Threading;
+using Passenger.Editor;
+using Passenger.Text;
+using WayfarerWanderer.App;
+using WayfarerWanderer.App.Shell.Settings;
+using WayfarerWanderer.Jvm;
+
+namespace WayfarerWanderer.Tests;
+
+/// <summary>Diagnostics while typing: what the server newly finds in the file typed in waits for typing to pause, what it
+/// no longer finds clears at once, and each answer lands where the text it was found in has moved to, an older one dropped.</summary>
+public sealed class DiagnosticsDelayTests
+{
+    private const string Source = "class Main {\n    int x = missing;\n}\n";
+
+    [AvaloniaFact]
+    public async Task NewDiagnosticsWaitForTypingToPauseAndFixedOnesClearAtOnce()
+    {
+        string root = Directory.CreateTempSubdirectory("wayfarer-diag-delay-").FullName;
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.Show();
+        try
+        {
+            string java = Path.Combine(root, "Main.java");
+            File.WriteAllText(java, Source);
+            window.OpenSource(java);
+            JvmDiagnostic missing = Unresolved(java, "missing", 1, 12);
+            JvmDiagnostic other = Unresolved(java, "other", 1, 12);
+
+            // Not typing: shown as it comes.
+            window.ApplyDiagnostics(java, [missing]);
+            Assert.Single(window.Editor.Decorations.Markers);
+
+            using (window.HoldDiagnosticsPause())
+            {
+                window.Editor.Document.Rewrite(0, 0, " ");
+                Dispatcher.UIThread.RunJobs();
+
+                // A new one waits; the one still found stays.
+                window.ApplyDiagnostics(java, [missing, other]);
+                Assert.Equal(["missing cannot be resolved to a variable"], window.Editor.Decorations.Markers.Select(m => m.Said));
+                Assert.Single(window.ProblemsTool.Items);
+                Assert.True(window.HoldsDiagnostics);
+
+                // The one fixed clears at once; the new one still waits.
+                window.ApplyDiagnostics(java, [other]);
+                Assert.Empty(window.Editor.Decorations.Markers);
+                Assert.Empty(window.ProblemsTool.Items);
+                Assert.True(window.HoldsDiagnostics);
+            }
+
+            // Typing paused: the new one shows.
+            await Settled(() => window.Editor.Decorations.Markers.Count == 1);
+            Assert.Equal("other cannot be resolved to a variable", window.Editor.Decorations.Markers[0].Said);
+            Assert.Single(window.ProblemsTool.Items);
+            Assert.False(window.HoldsDiagnostics);
+        }
+        finally
+        {
+            window.Close();
+            Directory.Delete(root, true);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task DiagnosticsLandWhereTheTextTheyWereFoundInMovedAndOlderOnesAreDropped()
+    {
+        string root = Directory.CreateTempSubdirectory("wayfarer-diag-version-").FullName;
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.Show();
+        try
+        {
+            string java = Path.Combine(root, "Main.java");
+            File.WriteAllText(java, Source);
+            window.OpenSource(java);
+            TextDocument document = window.Editor.Document;
+            int older = document.Version;
+            document.Rewrite(0, 0, "\n");
+            window.TrackSentText(java, document);
+            int sent = document.Version;
+
+            // Typed after the send: a line above, and a word before the name on its own line.
+            document.Rewrite(0, 0, "// note\n");
+            int line = document.Snapshot.GetLineStart(3);
+            document.Rewrite(line + 4, 0, "final ");
+            Dispatcher.UIThread.RunJobs();
+
+            // Found in the text as sent, where "missing" stood on line 2 at column 12.
+            window.ApplyDiagnostics(java, [Unresolved(java, "missing", 2, 12)], sent);
+            await Settled(() => window.Editor.Decorations.Markers.Count == 1);
+            Assert.Equal("missing", document.Snapshot.GetText(window.Editor.Decorations.Markers[0].Range));
+
+            // An answer for a text older than the one sent changes nothing.
+            window.ApplyDiagnostics(java, [], older);
+            Assert.Single(window.Editor.Decorations.Markers);
+            Assert.Single(window.ProblemsTool.Items);
+        }
+        finally
+        {
+            window.Close();
+            Directory.Delete(root, true);
+        }
+    }
+
+    [AvaloniaFact]
+    public void SettingsSetsTheDelayAndNoneShowsWhatComesWhileTyping()
+    {
+        string root = Directory.CreateTempSubdirectory("wayfarer-diag-setting-").FullName;
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.Show();
+        SettingsDialog dialog = window.ShowSettings();
+        try
+        {
+            dialog.Page = SettingsDialog.EditorPage;
+            Assert.Contains("Error highlighting delay", dialog.Shown);
+            Assert.Equal(AppSettings.DefaultDiagnosticsDelay, window.SettingsKept.Value.DiagnosticsDelay);
+            dialog.Change(s => s with { DiagnosticsDelay = 0 });
+            dialog.Ok();
+            Dispatcher.UIThread.RunJobs();
+
+            string java = Path.Combine(root, "Main.java");
+            File.WriteAllText(java, Source);
+            window.OpenSource(java);
+            window.Editor.Document.Rewrite(0, 0, " ");
+            Dispatcher.UIThread.RunJobs();
+            window.ApplyDiagnostics(java, [Unresolved(java, "missing", 1, 12)]);
+            Assert.Single(window.Editor.Decorations.Markers);
+            Assert.False(window.HoldsDiagnostics);
+        }
+        finally
+        {
+            dialog.Close();
+            window.SettingsKept.Update(_ => new AppSettings());
+            window.Close();
+            Directory.Delete(root, true);
+        }
+    }
+
+    private static JvmDiagnostic Unresolved(string path, string name, int line, int column) =>
+        new(path, line, column, line, column + name.Length, JvmDiagnosticSeverity.Error, $"{name} cannot be resolved to a variable", "570425394");
+
+    /// <summary>Waits, running the window's work, until a condition holds; fails after three seconds.</summary>
+    private static async Task Settled(Func<bool> holds)
+    {
+        for (int i = 0; i < 300 && !holds(); i++)
+        {
+            await Task.Delay(10);
+            Dispatcher.UIThread.RunJobs();
+        }
+        Assert.True(holds());
+    }
+}

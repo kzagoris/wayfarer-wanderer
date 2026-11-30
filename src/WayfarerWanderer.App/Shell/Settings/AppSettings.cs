@@ -121,6 +121,14 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     /// expression-bodied function shown after it where the code does not say it.</summary>
     public bool TypeHints { get; init; } = true;
 
+    /// <summary>How long typing pauses, in milliseconds, before new errors and warnings from the language server show in the
+    /// file typed in; those it no longer finds clear at once. 0 shows them as they come.</summary>
+    public int DiagnosticsDelay { get; init; } = DefaultDiagnosticsDelay;
+
+    /// <summary>The pause <see cref="DiagnosticsDelay"/> waits at first: long enough for a name being typed, short enough to
+    /// follow a mistake left behind.</summary>
+    public const int DefaultDiagnosticsDelay = 800;
+
     /// <summary>"Soft-wrap these files": a file whose name matches <see cref="SoftWrapFiles"/> opens with its lines
     /// wrapped at the editor's width (View, Active Editor, Soft-Wrap turns it on and off for one file).</summary>
     public bool SoftWrap { get; init; } = true;

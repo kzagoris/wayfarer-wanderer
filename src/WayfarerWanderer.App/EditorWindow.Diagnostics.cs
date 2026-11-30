@@ -2,24 +2,153 @@ using Passenger.Core;
 using Passenger.Editor;
 using Passenger.Text;
 using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.App.Shell.Settings;
 using WayfarerWanderer.App.Shell.Workspace;
 using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App;
 
 /// <summary>Live language-server diagnostics: maps <c>textDocument/publishDiagnostics</c> onto the open editor's squiggles
-/// and error stripe, the Problems tool window, and the status bar's inspection widget.</summary>
+/// and error stripe, the Problems tool window, and the status bar's inspection widget. While typing in the shown file, a
+/// diagnostic the server has not given before waits until typing pauses (Settings' error highlighting delay), and one it
+/// no longer gives clears at once. Each answer is placed in the text it was found in, carried to where that text has moved
+/// since; an answer for a text older than the one the server was last sent is dropped, the newer one's on its way.</summary>
 public sealed partial class EditorWindow
 {
     private readonly Dictionary<string, IReadOnlyList<JvmDiagnostic>> workspaceDiagnostics = new(PathNames.Comparer);
 
-    private void FollowDiagnostics(JvmLanguageClient client) =>
-        client.DiagnosticsChanged += (path, list) => UiThread.Post(() => ApplyDiagnostics(path, list));
+    /// <summary>Each open source's text as last sent to its server, with its changes since.</summary>
+    private readonly Dictionary<string, ChangeTracker> sentTexts = new(PathNames.Comparer);
 
-    /// <summary>Updates diagnostics for a single workspace file and refreshes editor markers, Problems, and the status bar.</summary>
-    public void ApplyDiagnostics(string path, IReadOnlyList<JvmDiagnostic> list)
+    /// <summary>Waits for typing in the shown file to pause before what the server newly found there shows.</summary>
+    private Debounce? diagnosticsPause;
+
+    private TimeSpan diagnosticsDelay = TimeSpan.FromMilliseconds(AppSettings.DefaultDiagnosticsDelay);
+
+    /// <summary>The shown file whose typing puts new diagnostics off, and its path as diagnostics name it.</summary>
+    private TextDocument? typedText;
+    private string? typedPath;
+
+    /// <summary>The shown file's latest diagnostics, while some of them wait for typing to pause.</summary>
+    private (string Path, int? Version, IReadOnlyList<JvmDiagnostic> List)? heldDiagnostics;
+
+    private void FollowDiagnostics(JvmLanguageClient client) =>
+        client.DiagnosticsChanged += (path, version, list) => UiThread.Post(() => ApplyDiagnostics(path, list, version));
+
+    /// <summary>Whether some of the shown file's diagnostics wait for typing to pause.</summary>
+    public bool HoldsDiagnostics => heldDiagnostics is not null;
+
+    /// <summary>The pause before new diagnostics show held open until let go, for a test of what shows while typing.</summary>
+    public IDisposable HoldDiagnosticsPause()
+    {
+        diagnosticsPause ??= new Debounce(diagnosticsDelay, ShowHeldDiagnosticsAsync);
+        return diagnosticsPause.HoldOpen();
+    }
+
+    /// <summary>Settings' error highlighting delay taken: what waits under the former delay shows now.</summary>
+    private void FollowDiagnosticsDelay(int milliseconds)
+    {
+        TimeSpan delay = TimeSpan.FromMilliseconds(Math.Max(0, milliseconds));
+        if (delay == diagnosticsDelay && diagnosticsPause is not null)
+        {
+            return;
+        }
+        diagnosticsDelay = delay;
+        diagnosticsPause?.Stop();
+        diagnosticsPause = new Debounce(delay, ShowHeldDiagnosticsAsync);
+        ShowHeldDiagnostics();
+    }
+
+    /// <summary>Another file shown, or none: the last one's typing no longer puts anything off, so what waited shows.</summary>
+    private void DiagnosticsFollowFile()
+    {
+        TextDocument? text = Editor.IsVisible && SourcePath is not null ? Editor.Document : null;
+        if (ReferenceEquals(text, typedText))
+        {
+            return;
+        }
+        if (typedText is not null)
+        {
+            typedText.Changed -= OnTypedTextChanged;
+        }
+        typedText = text;
+        typedPath = text is null ? null : PathNames.Canonical(SourcePath!);
+        diagnosticsPause?.Stop();
+        ShowHeldDiagnostics();
+        if (text is not null)
+        {
+            text.Changed += OnTypedTextChanged;
+        }
+    }
+
+    private void OnTypedTextChanged(object? sender, DocumentChangedEventArgs e)
+    {
+        if (diagnosticsDelay > TimeSpan.Zero && typedPath is { } path && Language(path) is not null)
+        {
+            diagnosticsPause?.Restart();
+        }
+    }
+
+    /// <summary>Whether typing in <paramref name="path"/> has not paused yet.</summary>
+    private bool TypingIn(string path) => diagnosticsPause is { IsWaiting: true } && typedPath is { } typed && PathNames.Same(typed, path);
+
+    private Task ShowHeldDiagnosticsAsync()
+    {
+        ShowHeldDiagnostics();
+        return Task.CompletedTask;
+    }
+
+    private void ShowHeldDiagnostics()
+    {
+        if (heldDiagnostics is { } held)
+        {
+            heldDiagnostics = null;
+            ApplyDiagnostics(held.Path, held.List, held.Version);
+        }
+    }
+
+    /// <summary>Follows the text of <paramref name="path"/> as it is about to be sent to its server, in place of the last.</summary>
+    public void TrackSentText(string path, TextDocument document)
+    {
+        ForgetSentText(path);
+        sentTexts[path] = new ChangeTracker(document);
+    }
+
+    private void ForgetSentText(string path)
+    {
+        if (sentTexts.Remove(path, out ChangeTracker? tracker))
+        {
+            tracker.Dispose();
+        }
+    }
+
+    private void ForgetSentTexts(Func<string, bool> which)
+    {
+        foreach (string path in sentTexts.Keys.Where(which).ToArray())
+        {
+            ForgetSentText(path);
+        }
+    }
+
+    /// <summary>Updates diagnostics for a single workspace file and refreshes editor markers, Problems, and the status bar.
+    /// <paramref name="version"/> is the version of the file's text they were found in, where the server says.</summary>
+    public void ApplyDiagnostics(string path, IReadOnlyList<JvmDiagnostic> list, int? version = null)
     {
         string canonical = PathNames.Canonical(path);
+        if (version is { } found && sentTexts.TryGetValue(canonical, out ChangeTracker? sent) && found < sent.Version)
+        {
+            return;
+        }
+        if (TypingIn(canonical))
+        {
+            IReadOnlyList<JvmDiagnostic> known = StillFound(workspaceDiagnostics.GetValueOrDefault(canonical) ?? [], list);
+            heldDiagnostics = known.Count < list.Count ? (canonical, version, list) : null;
+            list = known;
+        }
+        else if (heldDiagnostics is { } held && PathNames.Same(held.Path, canonical))
+        {
+            heldDiagnostics = null;
+        }
         if (list.Count == 0)
         {
             workspaceDiagnostics.Remove(canonical);
@@ -30,13 +159,37 @@ public sealed partial class EditorWindow
         }
         if (documents.TryGetValue(canonical, out OpenDocument? open))
         {
-            ApplyDiagnosticsToDocument(open, list);
+            ApplyDiagnosticsToDocument(open, list, version);
         }
         RefreshProblemsViews();
     }
 
+    /// <summary>Those of <paramref name="next"/> that <paramref name="shown"/> already says, by what they say rather than
+    /// where, since typing moves them: each shown one stands for one of the next.</summary>
+    private static IReadOnlyList<JvmDiagnostic> StillFound(IReadOnlyList<JvmDiagnostic> shown, IReadOnlyList<JvmDiagnostic> next)
+    {
+        Dictionary<(JvmDiagnosticSeverity, string?, string, bool), int> left = [];
+        foreach (JvmDiagnostic item in shown)
+        {
+            var key = (item.Severity, item.Code, item.Message, item.Unnecessary);
+            left[key] = left.GetValueOrDefault(key) + 1;
+        }
+        List<JvmDiagnostic> kept = [];
+        foreach (JvmDiagnostic item in next)
+        {
+            var key = (item.Severity, item.Code, item.Message, item.Unnecessary);
+            if (left.GetValueOrDefault(key) is > 0 and int count)
+            {
+                left[key] = count - 1;
+                kept.Add(item);
+            }
+        }
+        return kept;
+    }
+
     private void ClearDiagnostics()
     {
+        heldDiagnostics = null;
         foreach (string path in workspaceDiagnostics.Keys.ToArray())
         {
             if (documents.TryGetValue(path, out OpenDocument? open) && AssistFor(open.Path) is null)
@@ -60,13 +213,18 @@ public sealed partial class EditorWindow
         }
     }
 
-    private void ApplyDiagnosticsToDocument(OpenDocument open, IReadOnlyList<JvmDiagnostic> list)
+    /// <summary>The markers of <paramref name="list"/>, placed in the text the server was last sent where they were found
+    /// in it (or where it does not say), carried to where that text is now; one whose text was since deleted is left out.</summary>
+    private void ApplyDiagnosticsToDocument(OpenDocument open, IReadOnlyList<JvmDiagnostic> list, int? version = null)
     {
         if (Decorated(open.Document) is not { } decorations)
         {
             return;
         }
-        TextSnapshot snapshot = open.Document.Snapshot;
+        ChangeTracker? sent = sentTexts.GetValueOrDefault(PathNames.Canonical(open.Path)) is { } tracker
+            && ReferenceEquals(tracker.Document, open.Document) && (version is null || version == tracker.Version) ? tracker : null;
+        TextSnapshot snapshot = sent?.Snapshot ?? open.Document.Snapshot;
+        int length = open.Document.Snapshot.Length;
         List<Marker> markers = new(list.Count);
         foreach (JvmDiagnostic item in list)
         {
@@ -77,6 +235,16 @@ public sealed partial class EditorWindow
                 _ => MarkerKind.Info,
             };
             TextRange range = RangeOf(snapshot, item);
+            if (sent is not null)
+            {
+                int start = Math.Min(sent.MapOffset(range.Start), length);
+                int end = Math.Clamp(sent.MapOffset(range.End), start, length);
+                if (range.Length > 0 && end == start)
+                {
+                    continue;
+                }
+                range = TextRange.FromBounds(start, end);
+            }
             markers.Add(Marker.Coded(range, kind, item.Code, item.Message));
         }
         decorations.SetMarkers(markers);

@@ -94,7 +94,7 @@ public sealed class LiftedLimitationsTests
 
             var parsed = JvmDiagnostic.ParseNotification(payload);
             Assert.NotNull(parsed);
-            window.ApplyDiagnostics(parsed.Value.Path, parsed.Value.Diagnostics);
+            window.ApplyDiagnostics(parsed.Value.Path, parsed.Value.Diagnostics, parsed.Value.Version);
 
             Assert.Equal(2, window.ProblemsTool.Items.Count);
             Assert.Equal((1, 1), window.ProblemsTool.Counts);

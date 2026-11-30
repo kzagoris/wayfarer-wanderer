@@ -99,6 +99,7 @@ public sealed partial class EditorWindow
         }
         languageClients.Clear();
         sentSources.Clear();
+        ForgetSentTexts(_ => true);
         kotlinClasses?.Dispose();
         kotlinClasses = null;
         kotlinRefreshQueued = false;
@@ -196,18 +197,29 @@ public sealed partial class EditorWindow
                 string uri = new Uri(source).AbsoluteUri;
                 var snapshot = document.Snapshot;
                 int version = document.Version;
-                if (sentSources.TryGetValue(source, out var previous))
+                bool sentBefore = sentSources.TryGetValue(source, out var previous);
+                if (sentBefore && ReferenceEquals(previous.Text, snapshot)) continue;
+                // Followed from before the send, so diagnostics found in this text land where it has moved to meanwhile.
+                TrackSentText(source, document);
+                try
                 {
-                    if (ReferenceEquals(previous.Text, snapshot)) continue;
-                    var end = previous.Text.GetPosition(previous.Text.Length);
-                    await client.NotifyAsync("textDocument/didChange", new
+                    if (sentBefore)
                     {
-                        textDocument = new { uri, version },
-                        contentChanges = new[] { new { range = new { start = Point(default), end = Point(end) }, text = snapshot.ToString() } }
-                    }, token);
+                        var end = previous.Text.GetPosition(previous.Text.Length);
+                        await client.NotifyAsync("textDocument/didChange", new
+                        {
+                            textDocument = new { uri, version },
+                            contentChanges = new[] { new { range = new { start = Point(default), end = Point(end) }, text = snapshot.ToString() } }
+                        }, token);
+                    }
+                    else
+                        await client.NotifyAsync("textDocument/didOpen", new { textDocument = new { uri, languageId = language, version, text = snapshot.ToString() } }, token);
                 }
-                else
-                    await client.NotifyAsync("textDocument/didOpen", new { textDocument = new { uri, languageId = language, version, text = snapshot.ToString() } }, token);
+                catch
+                {
+                    ForgetSentText(source);
+                    throw;
+                }
                 sentSources[source] = (version, snapshot);
             }
         }
@@ -236,6 +248,7 @@ public sealed partial class EditorWindow
             {
                 await exited.DisposeAsync();
                 foreach (string key in sentSources.Keys.Where(p => Language(p) == language).ToArray()) sentSources.Remove(key);
+                ForgetSentTexts(p => Language(p) == language);
             }
             string message = language == "kotlin" ? "Starting the Kotlin language server…" : "Starting the Java language server…";
             string? was = StatusText;
@@ -289,6 +302,7 @@ public sealed partial class EditorWindow
 
     private void NotifyDocumentClosed(string path)
     {
+        ForgetSentText(path);
         if (Language(path) is not { } language || !sentSources.Remove(path) || !languageClients.TryGetValue(language, out var client) || client.HasExited)
         {
             return;

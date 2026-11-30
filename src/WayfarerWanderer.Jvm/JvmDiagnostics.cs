@@ -25,8 +25,9 @@ public sealed record JvmDiagnostic(
     string? Source = null,
     bool Unnecessary = false)
 {
-    /// <summary>Parses a <c>textDocument/publishDiagnostics</c> params object into a local file path and its diagnostics.</summary>
-    public static (string Path, IReadOnlyList<JvmDiagnostic> Diagnostics)? ParseNotification(JsonElement parameters)
+    /// <summary>Parses a <c>textDocument/publishDiagnostics</c> params object into a local file path, the version of the
+    /// file's text they were found in (null where the server does not say), and its diagnostics.</summary>
+    public static (string Path, int? Version, IReadOnlyList<JvmDiagnostic> Diagnostics)? ParseNotification(JsonElement parameters)
     {
         if (parameters.ValueKind != JsonValueKind.Object
             || !parameters.TryGetProperty("uri", out JsonElement uriElement)
@@ -37,9 +38,11 @@ public sealed record JvmDiagnostic(
             return null;
         }
         string path = PathNames.Canonical(uri.LocalPath);
+        int? version = parameters.TryGetProperty("version", out JsonElement versionElement)
+            && versionElement.ValueKind == JsonValueKind.Number && versionElement.TryGetInt32(out int number) ? number : null;
         if (!parameters.TryGetProperty("diagnostics", out JsonElement items) || items.ValueKind != JsonValueKind.Array)
         {
-            return (path, []);
+            return (path, version, []);
         }
         List<JvmDiagnostic> list = [];
         foreach (JsonElement item in items.EnumerateArray())
@@ -75,6 +78,6 @@ public sealed record JvmDiagnostic(
                 && tags.EnumerateArray().Any(tag => tag.ValueKind == JsonValueKind.Number && tag.GetInt32() == 1);
             list.Add(new JvmDiagnostic(path, startLine, startCol, endLine, endCol, severity, message, code, source, unnecessary));
         }
-        return (path, list);
+        return (path, version, list);
     }
 }
