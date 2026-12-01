@@ -1,12 +1,15 @@
 {
   "name": "wayfarer-wanderer-site",
   "private": true,
+  "type": "module",
   "scripts": {
     "dev": "hugo server",
-    "build": "hugo --minify"
+    "build": "hugo --minify",
+    "deploy": "hugo --minify && cf deploy ./public"
   },
   "devDependencies": {
     "@tailwindcss/cli": "4.3.5",
+    "cf": "^1.0.0-rc.7",
     "tailwindcss": "4.3.5"
   },
   "dependencies": {
