@@ -14,8 +14,8 @@
   <a href="#development">Development</a>
 </p>
 
-<p align="center"><sub>Latest release: <a href="https://github.com/kzagoris/wayfarer-wanderer/releases/tag/v0.2.0"><b>0.2.0</b></a>
-(<a href="docs/releases/0.2.0.md">what's new</a>) · Windows, macOS, and Linux · <a href="#download">Download</a></sub></p>
+<p align="center"><sub>Latest release: <a href="https://github.com/kzagoris/wayfarer-wanderer/releases/tag/v0.2.1"><b>0.2.1</b></a>
+(<a href="docs/releases/0.2.1.md">what's new</a>) · Windows, macOS, and Linux · <a href="#download">Download</a></sub></p>
 
 ## Features
 
@@ -172,7 +172,7 @@ Wayfarer focuses on the desktop IDE shell and delegates language intelligence an
 
 ### Download
 
-The current release is **0.2.0** ([release notes](docs/releases/0.2.0.md)). These links always fetch the latest
+The current release is **0.2.1** ([release notes](docs/releases/0.2.1.md)). These links always fetch the latest
 release.
 
 | | Linux x64 | Windows x64 | macOS Apple Silicon |

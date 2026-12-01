@@ -1,10 +1,10 @@
 name: Wayfarer Wanderer
 short: Wayfarer
-version: "0.2.0"
+version: "0.2.1"
 repo: https://github.com/kzagoris/wayfarer-wanderer
 releases: https://github.com/kzagoris/wayfarer-wanderer/releases
-releaseTagUrl: https://github.com/kzagoris/wayfarer-wanderer/releases/tag/v0.2.0
-releaseNotesUrl: https://github.com/kzagoris/wayfarer-wanderer/blob/main/docs/releases/0.2.0.md
+releaseTagUrl: https://github.com/kzagoris/wayfarer-wanderer/releases/tag/v0.2.1
+releaseNotesUrl: https://github.com/kzagoris/wayfarer-wanderer/blob/main/docs/releases/0.2.1.md
 licenseUrl: https://github.com/kzagoris/wayfarer-wanderer/blob/main/LICENSE
 passenger: https://passenger-ide.net/
 jdtls: https://github.com/eclipse-jdtls/eclipse.jdt.ls
