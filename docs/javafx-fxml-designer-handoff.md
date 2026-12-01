@@ -15,7 +15,7 @@ Update this table at the end of every session before closing it.
 | Step | Scope | Suggested Branch | Status | Commit | Verification |
 |---|---|---|---|---|---|
 | **0** | Architecture, Passenger audit & visual mockup | `main` | **Done** | `bd6a198` + mockup | Visual PNG verified |
-| **1** | JavaFX project templates, New FXML View & Run/Debug | `javafx-step-1-templates` | **Done** | `d354ff0` | Maven & Gradle starters import, build & test; Run opens the window; Debug stops in `MainController` from `Launcher` and `App` (see Step 1 notes) |
+| **1** | JavaFX project templates, New FXML View & Run/Debug | `javafx-step-1-templates` | **Done** | `d354ff0` + review fixes `62836dc` | Maven & Gradle starters import, build & test; Run opens the window; Debug stops in `MainController` from `Launcher` and `App` (see Step 1 notes) |
 | **2** | Out-of-process JavaFX previewer (`jvm/fxml-previewer`) | `javafx-step-2-previewer` | `[ ] Not started` | — | Java unit tests + golden `PreviewWire` JSON round-trip (PNG + `PreviewBox[]`) |
 | **3** | Live `Code \| Split` FXML preview pane in `EditorWindow` | `javafx-step-3-split-preview` | `[ ] Not started` | — | Headless Avalonia test: edit FXML → live PNG updates, click → caret jumps, caret → outline moves |
 | **4** | Interactive `Design` mode (Palette, Component Tree, D&D, Inspector) | `javafx-step-4-visual-designer` | `[ ] Not started` | — | Headless Avalonia test: drag control from Palette + edit Inspector → atomic `TextDocument` Undo/Redo |
@@ -145,6 +145,19 @@ Every session should build on these existing files instead of duplicating them:
   - `dotnet test tests/WayfarerWanderer.Tests -c Debug --no-build --filter "FullyQualifiedName~JavaFxLaunchTests|FullyQualifiedName~NewProjectDialogTests|FullyQualifiedName~ExplorerActionsTests|FullyQualifiedName~NewProjectTests"`: generation, manifest, launch module-path, dialog and Explorer tests, plus `NewProjectTests.JavaFxStarterImportsBuildsAndPutsJavaFxOnTheRuntimeClasspath` (Maven + Gradle: import, `test` build, `Launcher`/`App` in `MainClasses`, JavaFX on `Classpath.Runtime` and on the module path of a direct `App` launch).
   - `WAYFARER_DEBUG_ACCEPTANCE=1 dotnet test … --filter FullyQualifiedName~JavaFxLaunchTests.DebuggingAJavaFxStarter`: Maven + Gradle, a breakpoint in `MainController.initialize()` is hit with `Launcher` and with `App` as the main class (opens the window for a moment).
   - Manual: the starters' own Run tasks (`mvnw javafx:run`, `gradlew run`) open the window on JDK 24.
+- *Codex review (gpt-6.2-astra, high), fixed in `62836dc`:*
+  - `starter.json` now names a Maven or Gradle root module `.`, matching the import. This fixes every Maven and Gradle starter: before, Run and Debug never matched their saved configuration.
+  - The Maven starter names `Launcher` through `exec-maven-plugin` (`${exec.mainClass}`), so the import lists it first and marks it configured.
+  - Only OpenJFX's own jars (`javafx-{base,graphics,controls,fxml,media,swing,web}-<version>`) move to the module path.
+  - `--add-modules` in VM options no longer turns the module-path handling off.
+  - `javafx:run` passes the program's arguments as `-Djavafx.args`.
+  - *JavaFX View* keeps the main-source-set root it was opened in and applies the `src/main` convention only before import. It writes the controller with `SaveNewOnly`, and names made only of `_` and `$` are refused.
+- *Known limitation (ARM), not fixed:* JavaFX 21.0.2+ and 17.0.x publish no `linux-aarch64` jars on Maven Central (21, 21.0.1 and 22+ do). No version publishes `win-aarch64`. A JavaFX starter therefore does not build on Linux ARM, and on Windows ARM it needs an x64 JDK. A fix means choosing a different JavaFX version per platform in both templates, or warning in New Project.
+- *Review findings not taken:*
+  - Choosing between several platform jars of one module (neither starter produces that).
+  - `opens` directives for new packages in modular projects (the starters are not modular; better handled with Step 5's controller sync).
+  - A UTF-8 declaration vs a `.editorconfig` non-UTF-8 charset for `.fxml`.
+  - Java-keyword package folders. *New Java Class* has the same gap.
 - *For later:* on JDK 24+ JavaFX 21 prints native-access and `sun.misc.Unsafe` warnings. Adding `--enable-native-access=javafx.graphics` to the direct launch would silence the first. `WelcomeTests.WelcomeShowsWhileNothingIsOpenAndSaysWayfarer` was already failing before this step (it expects version `0.1.0`).
 
 ---
