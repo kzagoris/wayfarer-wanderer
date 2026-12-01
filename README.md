@@ -1,5 +1,6 @@
 <!-- The top half follows the landing page (site/layouts/home.html, facts in site/data/product.yaml).
-     Pictures: docs/readme/, taken from the running app; theme renders: site/static/img/. -->
+     Pictures: docs/readme/, rendered from the real window (run-wayfarer skill); theme renders: site/static/img/.
+     Each release updates the version lines and pictures here (wayfarer-release skill, README step). -->
 
 <p align="center">
   <img src="docs/readme/banner.webp" width="100%" alt="Wayfarer Wanderer. An open IDE for Java and Kotlin. Wayfarer Wanderer keeps IntelliJ IDEA's way of working (the keymap, navigation, run configurations, tests and debugging) on an open language backend. Free and open source. Below the headline, the app paused at a breakpoint in Main.java, showing each variable's value beside its line.">
@@ -13,8 +14,8 @@
   <a href="#development">Development</a>
 </p>
 
-<p align="center"><sub>Windows, macOS, and Linux · Download the latest release from
-<a href="https://github.com/kzagoris/wayfarer-wanderer/releases">GitHub Releases</a>.</sub></p>
+<p align="center"><sub>Latest release: <a href="https://github.com/kzagoris/wayfarer-wanderer/releases/tag/v0.2.0"><b>0.2.0</b></a>
+(<a href="docs/releases/0.2.0.md">what's new</a>) · Windows, macOS, and Linux · <a href="#download">Download</a></sub></p>
 
 ## Features
 
@@ -30,6 +31,18 @@ so Java code can resolve Kotlin declarations, letting you jump between languages
 </p>
 <p align="center"><sub>Quick Documentation (<kbd>Ctrl</kbd>+<kbd>Q</kbd>) on a Kotlin function called from Java (using the
 <code>tests/fixtures/jvm/maven</code> fixture).</sub></p>
+
+### Problems and quick fixes
+
+Errors and warnings from JDT LS and `kotlin-lsp` are underlined in the editor, marked on the error stripe, and
+repeated at the end of their line. The Problems tool window lists them for the whole project, and the status bar
+shows the open file's error and warning counts. Hover over a problem to see the server's preferred fix, or press
+<kbd>Alt</kbd>+<kbd>Enter</kbd> for every fix at the caret. A fix is applied as one undo step. New problems wait
+until you pause typing, so the line you're editing doesn't light up mid-word.
+
+<p align="center">
+  <img src="docs/readme/problems.webp" width="100%" alt="Main.java with an unresolved name, lines, underlined in red. Its card says lines cannot be resolved to a variable and offers Change to 'line' and More actions…. Two unused-code warnings are faded at the end of their lines, and the Problems tool window lists 1 error and 2 warnings.">
+</p>
 
 ### Safe opening with Workspace Trust
 
@@ -80,14 +93,32 @@ variable values inline next to each line.
 
 ### New project wizard
 
-Create Java projects using IntelliJ, Maven, or Gradle, or Kotlin projects using Maven or Gradle. You can
-pick a detected JDK, add one from disk, or download one directly from the dialog. New projects are staged
-first and moved into place only after every file is generated, so you won't be left with a partial
-directory if creation fails.
+Create Java projects using IntelliJ, Maven, or Gradle, Kotlin projects using Maven or Gradle, or a Spring Boot
+web application in Java or Kotlin. You can pick a detected JDK, add one from disk, or download one directly
+from the dialog. New Project can also create a Git repository with a `.gitattributes` and an `.editorconfig`.
+New projects are staged first and moved into place only after every file is generated, so you won't be left
+with a partial directory if creation fails.
 
 <p align="center">
-  <img src="docs/readme/new-project.webp" width="640" alt="New Project dialog: Kotlin with a Gradle build. The JDK list is open, offering Download JDK…, Add JDK from Disk… and a detected JDK 27.">
+  <img src="docs/readme/new-project.webp" width="640" alt="New Project dialog: a Spring Boot project named trailhead, in Java with a Gradle build, on JDK temurin-21. Create Git repository is ticked, with a .gitattributes and an .editorconfig.">
 </p>
+
+### Project Structure
+
+Project Structure follows IntelliJ's layout: each page lists its items beside the chosen one's details, with a
+count of problems on each page. Give a module its own JDK, change a dependency's scope in its row, mark folders
+in the Sources tab, and add libraries from Maven Central or from disk. In the IntelliJ keymap, <kbd>F4</kbd> on a
+module in the project tree opens it here.
+
+<p align="center">
+  <img src="docs/readme/project-structure.webp" width="760" alt="Project Structure, Modules page, with the app module chosen: its JDK is temurin-24 at language level 17, and the Sources tab lists app/src/main/java as Sources, resources as Resources, and the test folders as Tests and Test Resources.">
+</p>
+
+### Git files
+
+`.gitignore` files get completion for untracked paths, a card explaining what each line ignores, and warnings
+for lines that match nothing or only tracked files. `.gitattributes` files get completion, cards, and syntax
+colouring. The project tree's Git menu has **Add to .gitignore** and **Go to Ignoring Line**.
 
 ### JUnit test runner
 
@@ -141,10 +172,17 @@ Wayfarer focuses on the desktop IDE shell and delegates language intelligence an
 
 ### Download
 
-| Linux | Windows | macOS |
-|---|---|---|
-| x64 | x64 | Apple Silicon |
-| [`WayfarerWanderer-linux-x64.tar.gz`](https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-linux-x64.tar.gz) | [`WayfarerWanderer-windows-x64.exe`](https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-windows-x64.exe) | [`WayfarerWanderer-macos-arm64.dmg`](https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-macos-arm64.dmg) |
+The current release is **0.2.0** ([release notes](docs/releases/0.2.0.md)). These links always fetch the latest
+release.
+
+| | Linux x64 | Windows x64 | macOS Apple Silicon |
+|---|---|---|---|
+| **Installer** | [`WayfarerWanderer-linux-x64.tar.gz`](https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-linux-x64.tar.gz) | [`WayfarerWanderer-windows-x64.exe`](https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-windows-x64.exe) | [`WayfarerWanderer-macos-arm64.dmg`](https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-macos-arm64.dmg) |
+| **Portable** | | [`WayfarerWanderer-windows-x64-portable.zip`](https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-windows-x64-portable.zip) | [`WayfarerWanderer-macos-arm64.zip`](https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-macos-arm64.zip) |
+
+Installed copies update themselves. To run a portable copy, unpack it and put a folder named `data` beside the
+app (beside `WayfarerWanderer.app` on macOS): Wayfarer then keeps all its settings and state there. Portable
+copies don't update themselves.
 
 The Windows installer isn't code-signed, so SmartScreen may ask you to confirm it. The macOS app is ad hoc
 signed: the first time you open it, allow it in **System Settings → Privacy & Security**. On Linux, unpack the

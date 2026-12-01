@@ -1,6 +1,6 @@
 ---
 name: wayfarer-release
-description: Publish a Wayfarer Wanderer release through the Release workflow, write its user-facing notes from git history, or verify published downloads.
+description: Publish a Wayfarer Wanderer release through the Release workflow, write its user-facing notes from git history, bring the README (version, downloads, features, pictures) up to a release, or verify published downloads.
 ---
 
 Work from the repository root on `main`. For notes alone, do the notes step. For a release, do every step: a release
@@ -27,10 +27,28 @@ release body verbatim when the workflow publishes; for a release already publish
 `gh release edit "v$version" --notes-file "docs/releases/$version.md"` so the two stay identical. Group changes under
 short headings, name the downloads as [`docs/releases/0.1.0.md`](../../../docs/releases/0.1.0.md) does, and end with the comparison
 link `https://github.com/kzagoris/wayfarer-wanderer/compare/$previous_tag...vX.Y.Z`, using the final tag so the notes
-commit before the tag exists. Also update any README or `site/` sentence the release makes stale (a version number, a
-"coming soon").
+commit before the tag exists.
 
-Commit the version change and the notes together, then push `main`.
+## README
+
+Bring `README.md` up to the release before it is tagged, in the `wayfarer-copy` voice:
+
+- **Version:** the "Latest release" line under the banner and the sentence above the Download table name `X.Y.Z` and
+  link `docs/releases/X.Y.Z.md`; the tag link is `releases/tag/vX.Y.Z`. Set `version` in `site/data/product.yaml` too.
+- **Downloads:** the table lists every public file the Verify step names except the nupkg, feed and `SHA256SUMS`. The
+  links use `releases/latest/download/<file>`, so they change only when a file is added, renamed or dropped.
+- **Features:** a notes heading whose change a user would look for (a tool window, a dialog, a new kind of project)
+  gets a Features section or a sentence in an existing one. Fix any sentence or FAQ answer the release makes stale (a
+  "planned" that shipped, a list of starters or platforms). The same goes for `site/layouts/home.html`.
+- **Pictures:** a section whose screen the release changed, or a new one, gets a fresh picture in `docs/readme/`.
+  Render it headlessly as the `run-wayfarer` skill's Headless picture describes: a temporary `[AvaloniaFact]` that opens
+  the real window or dialog on a fixture copy (`WorkspaceImportTests.Copy`, moved into a folder named for the fixture so
+  the project tree says `maven`, not a temp name), sized like the existing picture (the main window 1600×975). Read
+  each PNG before using it. Nothing private may show: give JDKs neutral names through `JdkRegistry`, and use a neutral
+  location such as `D:\Projects` instead of a home or temp folder. Convert to WebP (Pillow, quality 90) under the old
+  name, update the `alt` text to what the new picture shows, then delete the temporary test and any files it made.
+
+Commit the version change, the notes and the README together, then push `main`.
 
 ## Publish
 
