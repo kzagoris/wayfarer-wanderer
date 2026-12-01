@@ -90,6 +90,20 @@ class PreviewerProcessTest {
     }
 
     @Test
+    void aDesignSizeLaysTheRootOutAtIt() throws Exception {
+        Path file = SAMPLES.resolve("temp-converter.fxml");
+        String text = Files.readString(file);
+        Map<?, ?> sized = draw(file, text, 1, ",\"width\":640,\"height\":480");
+        assertEquals("frame", sized.get("kind"), () -> String.valueOf(sized.get("message")));
+        assertArrayEquals(new int[] {640, 480}, pngSize(sized));
+        Map<?, ?> root = elements(sized).get(0);
+        assertEquals(640.0, number(root, "width"), 0.01);
+        assertEquals(480.0, number(root, "height"), 0.01);
+        Map<?, ?> row = elements(sized).get(1);
+        assertEquals(640 - 2 * 16, number(row, "width"), 0.5, "the HBox fills the wider VBox inside its padding: " + row);
+    }
+
+    @Test
     void xmlThatIsNotWellFormedSaysWhere() throws Exception {
         Map<?, ?> reply = draw(SAMPLES.resolve("broken.fxml"), "<VBox>\n  <Button text=\"x\">\n</VBox>\n", 1);
         assertEquals("error", reply.get("kind"));
@@ -157,13 +171,17 @@ class PreviewerProcessTest {
     }
 
     private static Map<?, ?> draw(Path file, String text, double scale) throws Exception {
+        return draw(file, text, scale, "");
+    }
+
+    private static Map<?, ?> draw(Path file, String text, double scale, String members) throws Exception {
         if (shared == null) {
             boolean linux = System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("linux");
             assumeTrue(!linux || System.getenv("DISPLAY") != null || System.getenv("WAYLAND_DISPLAY") != null,
                     "JavaFX needs a display on Linux: run the tests under xvfb-run");
             shared = Previewer.start(System.getProperty("wayfarer.previewerClasspath"));
         }
-        return shared.draw(++sequence, file.toString(), text, scale);
+        return shared.draw(++sequence, file.toString(), text, scale, members);
     }
 
     private static List<Map<?, ?>> elements(Map<?, ?> reply) {
@@ -232,13 +250,17 @@ class PreviewerProcessTest {
         }
 
         Map<?, ?> draw(int sequence, String path, String xaml, double scale) throws Exception {
+            return draw(sequence, path, xaml, scale, "");
+        }
+
+        Map<?, ?> draw(int sequence, String path, String xaml, double scale, String members) throws Exception {
             StringBuilder line = new StringBuilder("{\"sequence\":").append(sequence).append(",\"path\":");
             Json.string(line, path);
             line.append(",\"xaml\":");
             Json.string(line, xaml);
             line.append(",\"scale\":");
             Json.number(line, scale);
-            requests.write(line.append("}\n").toString());
+            requests.write(line.append(members).append("}\n").toString());
             requests.flush();
             while (true) {
                 String reply = replies.poll(60, TimeUnit.SECONDS);

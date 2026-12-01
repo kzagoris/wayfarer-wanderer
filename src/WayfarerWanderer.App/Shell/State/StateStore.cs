@@ -18,6 +18,9 @@ public sealed class StateStore
     /// <summary>The file of what New Project made for Git with the last project (<see cref="NewProject"/>).</summary>
     public const string NewProjectFile = "newProject.json";
 
+    /// <summary>The file of how each folder's .fxml files were last shown (<see cref="FxmlViews"/>).</summary>
+    public const string FxmlViewsFile = "fxmlViews.json";
+
     private static readonly Dictionary<string, StateStore> Shared = new(StringComparer.Ordinal);
 
     private readonly Dictionary<string, (ProjectState Documents, int Holds)> projects = new(StringComparer.Ordinal);
@@ -35,6 +38,7 @@ public sealed class StateStore
         Trust = new(Path.Combine(root, "trust.json"));
         Templates = new(Path.Combine(root, TemplatesFile));
         NewProject = new(Path.Combine(root, NewProjectFile));
+        FxmlViews = new(Path.Combine(root, FxmlViewsFile));
         // Before this process writes any: a change is written a moment after it is made, and only through this store.
         UsedBefore = File.Exists(Path.Combine(root, SettingsFile)) || File.Exists(Recent.Path) || Directory.Exists(Path.Combine(root, "workspaces"));
     }
@@ -89,6 +93,9 @@ public sealed class StateStore
 
     /// <summary>What New Project made for Git with the last project, which it offers next.</summary>
     public StateDocument<RepositoryChoices> NewProject { get; }
+
+    /// <summary>How each folder's .fxml files were last shown, code alone or with their preview.</summary>
+    public StateDocument<FxmlViewState> FxmlViews { get; }
 
     public static StateStore Open(string root)
     {
@@ -153,6 +160,7 @@ public sealed class StateStore
         Trust.Flush();
         Templates.Flush();
         NewProject.Flush();
+        FxmlViews.Flush();
         foreach ((ProjectState documents, _) in projects.Values)
         {
             documents.Flush();

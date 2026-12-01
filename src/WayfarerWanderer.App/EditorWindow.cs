@@ -136,6 +136,7 @@ public sealed partial class EditorWindow : Window
         Breakpoints.Reset();
         ForgetPlaces();
         ResetOpenDocuments();
+        FxmlPreviews.Restart();
         DebugTool.Reset();
         FindTool.Reset();
         CloseInlineDiff();
@@ -150,6 +151,7 @@ public sealed partial class EditorWindow : Window
         Task git = OpenVcsAsync(root);
         FollowDebugSession(Session);
         BindSoundCues(Session);
+        FollowFxmlBuilds(Session);
         ProjectSession opened = Session;
         // A build file changed and the folder was imported again: the tree shows the new model, or the kept one stale.
         opened.SnapshotChanged += () =>
@@ -169,6 +171,7 @@ public sealed partial class EditorWindow : Window
                 await Session.OpenAsync(cancellationToken);
                 ShowToolingJvmMissing(false);
                 if (request == workspaceRequest && !closing) StartLanguageServers();
+                if (request == workspaceRequest && !closing) RedrawFxmlPreview();
             }
             catch (OperationCanceledException) when (request != workspaceRequest || closing)
             {
@@ -363,9 +366,11 @@ public sealed partial class EditorWindow : Window
         TrustBanner.IsVisible = false;
         try
         {
+            RedrawFxmlPreview();
             await Session.OpenAsync();
             ShowToolingJvmMissing(false);
             StartLanguageServers();
+            RedrawFxmlPreview();
         }
         catch (Exception failure) when (ToolingJvmMissing(failure))
         {

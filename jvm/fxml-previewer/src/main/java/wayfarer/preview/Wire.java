@@ -25,10 +25,15 @@ final class Wire {
     }
 
     /**
-     * A file to draw: its path and text as they stand, the scale its pane's window draws at, and the folders its
-     * project's resources are found in besides the classpath (a module's resource roots, its build output's first).
+     * A file to draw: its path and text as they stand, the scale its pane's window draws at, the folders its
+     * project's resources are found in besides the classpath (a module's resource roots, its build output's first), and
+     * the size to lay the design out at, in its units, each side 0 where the root's own size stands.
      */
-    record Request(int sequence, String path, String xaml, double scale, List<String> resourceRoots) {
+    record Request(int sequence, String path, String xaml, double scale, List<String> resourceRoots, double width, double height) {
+
+        Request(int sequence, String path, String xaml, double scale, List<String> resourceRoots) {
+            this(sequence, path, xaml, scale, resourceRoots, 0, 0);
+        }
     }
 
     /** An element's start tag (line and column from 1, at its name) and its box in the design's units. */
@@ -66,6 +71,8 @@ final class Wire {
         Object xaml = member(members, "xaml");
         Object scale = member(members, "scale");
         Object roots = member(members, "resourceRoots");
+        Object wide = member(members, "width");
+        Object high = member(members, "height");
         if (!(sequence instanceof Double number) || !(xaml instanceof String text)) {
             throw new IllegalArgumentException("A request needs its sequence and its xaml");
         }
@@ -78,7 +85,13 @@ final class Wire {
             }
         }
         double drawnAt = scale instanceof Double factor && factor > 0 ? factor : 1;
-        return new Request(number.intValue(), path instanceof String file ? file : "", text, drawnAt, List.copyOf(resourceRoots));
+        return new Request(number.intValue(), path instanceof String file ? file : "", text, drawnAt, List.copyOf(resourceRoots),
+            side(wide), side(high));
+    }
+
+    /** A design side asked for: a positive number of the design's units, else 0 for the root's own. */
+    private static double side(Object value) {
+        return value instanceof Double units && units > 0 && units <= LARGEST ? units : 0;
     }
 
     /** A member by its name in any case, as System.Text.Json's web defaults read them. */

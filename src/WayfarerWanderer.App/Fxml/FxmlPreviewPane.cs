@@ -1,0 +1,360 @@
+using System.Globalization;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using WayfarerWanderer.App.Shell;
+
+namespace WayfarerWanderer.App.Fxml;
+
+/// <summary>A .fxml file's live preview beside the editor (Split): a header naming it with how the drawing stands and the
+/// design size it is laid out at; the frame the real JavaFX drew, shrunk to fit, with the element the caret is in outlined
+/// in the accent and labelled with its name, <c>fx:id</c> and line; an error laid over the last frame while the text does
+/// not load (half typed); why nothing draws where nothing does; and under it the outlined element's attributes, read
+/// only. A click on the frame picks the deepest element under the pointer (<see cref="ElementClicked"/>).</summary>
+public sealed class FxmlPreviewPane : DockPanel
+{
+    /// <summary>Room left round the frame.</summary>
+    private const double Room = Gaps.Group;
+
+    private readonly TextBlock status = new() { Classes = { StyleClasses.Caption }, VerticalAlignment = VerticalAlignment.Center };
+    private readonly FrameView frame;
+    private readonly Border errorBanner;
+    private readonly TextBlock errorText = new() { TextWrapping = TextWrapping.Wrap, Classes = { StyleClasses.Caption } };
+    private readonly TextBlock emptyText = new()
+    {
+        Classes = { StyleClasses.Muted },
+        TextWrapping = TextWrapping.Wrap,
+        TextAlignment = TextAlignment.Center,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center,
+        MaxWidth = 320,
+        Margin = new Thickness(Gaps.Group),
+    };
+    private readonly TextBlock notesText = new() { Classes = { StyleClasses.Muted, StyleClasses.Caption }, TextWrapping = TextWrapping.Wrap };
+    private readonly Border properties;
+    private readonly TextBlock propertiesTitle = new() { Classes = { StyleClasses.Code, StyleClasses.Strong }, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock propertiesWhere = new() { Classes = { StyleClasses.Code, StyleClasses.Muted }, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Grid propertyRows = new() { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = Gaps.Wide, RowSpacing = Gaps.Hair };
+    private FxmlPreviewElement? outlined;
+
+    public FxmlPreviewPane(FxmlPreviewModel model)
+    {
+        Model = model;
+        frame = new FrameView(this);
+
+        TextBlock title = new() { Text = "Preview", Classes = { StyleClasses.Strong, StyleClasses.Caption }, VerticalAlignment = VerticalAlignment.Center };
+        status.Bind(TextBlock.ForegroundProperty, status.GetResourceObservable(TokenKeys.TextMuted));
+        DesignSizes = new FormDropDown
+        {
+            ItemsSource = FxmlDesignSize.Offered,
+            SelectedItem = FxmlDesignSize.Own,
+            Classes = { StyleClasses.Compact, StyleClasses.Caption },
+            VerticalAlignment = VerticalAlignment.Center,
+            MinWidth = 120,
+        };
+        ToolTip.SetTip(DesignSizes, "The size the root is laid out at");
+        DesignSizes.SelectionChanged += (_, _) =>
+        {
+            if (DesignSizes.SelectedItem is FxmlDesignSize chosen)
+            {
+                Model.DesignSize = chosen;
+            }
+        };
+        Grid headerRow = new()
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
+            ColumnSpacing = Gaps.Normal,
+            Children = { title, status, DesignSizes },
+        };
+        Grid.SetColumn(status, 1);
+        Grid.SetColumn(DesignSizes, 2);
+        Border header = new()
+        {
+            Padding = new Thickness(Gaps.Wide, Gaps.Tight),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Child = headerRow,
+            [DockPanel.DockProperty] = Dock.Top,
+        };
+        header.Bind(Border.BorderBrushProperty, header.GetResourceObservable(TokenKeys.Divider));
+
+        errorBanner = new Border
+        {
+            IsVisible = false,
+            Padding = new Thickness(Gaps.Wide, Gaps.Small),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            VerticalAlignment = VerticalAlignment.Top,
+            Child = errorText,
+        };
+        errorBanner.Bind(Border.BackgroundProperty, errorBanner.GetResourceObservable(TokenKeys.Banner));
+        errorBanner.Bind(Border.BorderBrushProperty, errorBanner.GetResourceObservable(TokenKeys.Error));
+        errorText.Bind(TextBlock.ForegroundProperty, errorText.GetResourceObservable(TokenKeys.Error));
+
+        Grid propertiesHead = new()
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            Children = { propertiesTitle, propertiesWhere },
+        };
+        Grid.SetColumn(propertiesWhere, 1);
+        properties = new Border
+        {
+            IsVisible = false,
+            Padding = new Thickness(Gaps.Wide, Gaps.Small),
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            MaxHeight = 160,
+            [DockPanel.DockProperty] = Dock.Bottom,
+            Child = new ScrollViewer
+            {
+                HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+                Content = new StackPanel { Spacing = Gaps.Tight, Children = { propertiesHead, propertyRows, notesText } },
+            },
+        };
+        properties.Bind(Border.BorderBrushProperty, properties.GetResourceObservable(TokenKeys.Divider));
+
+        Panel body = new() { Children = { frame, emptyText, errorBanner }, ClipToBounds = true };
+        body.Bind(Panel.BackgroundProperty, body.GetResourceObservable(TokenKeys.Panel));
+        Children.Add(header);
+        Children.Add(properties);
+        Children.Add(body);
+
+        Model.Changed += (_, _) => Show();
+        Show();
+    }
+
+    /// <summary>What the pane shows.</summary>
+    public FxmlPreviewModel Model { get; }
+
+    /// <summary>The design size chooser in the header.</summary>
+    public FormDropDown DesignSizes { get; }
+
+    /// <summary>The words of the header's status.</summary>
+    public string StatusShown => status.Text ?? string.Empty;
+
+    /// <summary>The error laid over the frame, while one is.</summary>
+    public string? ErrorShown => errorBanner.IsVisible ? errorText.Text : null;
+
+    /// <summary>Why nothing draws, while nothing does.</summary>
+    public string? EmptyShown => emptyText.IsVisible ? emptyText.Text : null;
+
+    /// <summary>The label over the outlined element: <c>Button #convertBtn · L13</c>, or null.</summary>
+    public string? OutlineLabel => outlined is { } element ? $"{element.Label} · L{element.Box.Line}" : null;
+
+    /// <summary>The attributes the strip under the frame shows, as name and value.</summary>
+    public IReadOnlyList<(string Name, string Value)> PropertiesShown =>
+        outlined?.Attributes.Select(a => (a.Name, a.Value)).ToArray() ?? [];
+
+    /// <summary>The element outlined in the frame (the caret's), or null.</summary>
+    public FxmlPreviewElement? Outlined
+    {
+        get => outlined;
+        set
+        {
+            if (Equals(value, outlined))
+            {
+                return;
+            }
+            outlined = value;
+            ShowProperties();
+            frame.InvalidateArrange();
+            frame.InvalidateVisual();
+        }
+    }
+
+    /// <summary>An element clicked in the frame, the deepest under the pointer.</summary>
+    public event EventHandler<FxmlPreviewElement>? ElementClicked;
+
+    /// <summary>Clicks the frame at a point in the design's units, as a click there does: for tests.</summary>
+    public bool ClickAt(Point design)
+    {
+        int index = Model.ElementAt(design);
+        if (index < 0)
+        {
+            return false;
+        }
+        ElementClicked?.Invoke(this, Model.Elements[index]);
+        return true;
+    }
+
+    /// <summary>How much the frame is shrunk to fit the pane: at most 1.</summary>
+    public double Zoom => frame.Zoom;
+
+    private void Show()
+    {
+        bool drawn = Model.Frame is not null;
+        status.Text = Model.Status;
+        emptyText.Text = Model.Empty;
+        emptyText.IsVisible = !drawn && Model.Empty is { Length: > 0 };
+        errorText.Text = Model.Error;
+        errorBanner.IsVisible = Model.Error is not null;
+        notesText.Text = string.Join(Environment.NewLine, Model.Notes.Select(n => n.Line is { } line ? $"Line {line}: {n.Message}" : n.Message));
+        notesText.IsVisible = Model.Notes.Count > 0;
+        if (outlined is not null && !Model.Elements.Contains(outlined))
+        {
+            // Drawn again or moved: the outline follows the same element where it still is.
+            outlined = Model.Elements.FirstOrDefault(e => e.Box == outlined.Box && e.Name == outlined.Name)
+                ?? Model.Elements.FirstOrDefault(e => e.NameStart == outlined.NameStart);
+        }
+        ShowProperties();
+        frame.Image = Model.Frame;
+        frame.AskScale();
+        frame.InvalidateMeasure();
+        frame.InvalidateArrange();
+        frame.InvalidateVisual();
+    }
+
+    private void ShowProperties()
+    {
+        properties.IsVisible = outlined is not null || Model.Notes.Count > 0;
+        propertyRows.Children.Clear();
+        propertyRows.RowDefinitions.Clear();
+        if (outlined is not { } element)
+        {
+            propertiesTitle.Text = string.Empty;
+            propertiesWhere.Text = string.Empty;
+            return;
+        }
+        propertiesTitle.Text = element.Label;
+        propertiesWhere.Text = string.Create(CultureInfo.InvariantCulture, $"Line {element.Box.Line} · {element.Box.Width:0} × {element.Box.Height:0}");
+        int row = 0;
+        foreach (FxmlAttribute attribute in element.Attributes.Where(a => !a.Name.StartsWith("xmlns", StringComparison.Ordinal)))
+        {
+            propertyRows.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            TextBlock name = new() { Text = attribute.Name, Classes = { StyleClasses.Caption, StyleClasses.Muted } };
+            TextBlock value = new() { Text = attribute.Value, Classes = { StyleClasses.Code }, TextTrimming = TextTrimming.CharacterEllipsis };
+            Grid.SetRow(name, row);
+            Grid.SetRow(value, row);
+            Grid.SetColumn(value, 1);
+            propertyRows.Children.Add(name);
+            propertyRows.Children.Add(value);
+            row++;
+        }
+    }
+
+    /// <summary>The frame shrunk to fit and centred, the outline and its label over it, a click picking an element.</summary>
+    private sealed class FrameView : Panel
+    {
+        private readonly FxmlPreviewPane pane;
+        private readonly Image image = new() { Stretch = Stretch.Fill };
+        private readonly Border outline = new() { BorderThickness = new Thickness(2), IsHitTestVisible = false, IsVisible = false };
+        private readonly Border badge;
+        private readonly TextBlock badgeText = new() { Classes = { StyleClasses.Code }, FontSize = 11 };
+        private Rect drawnAt;
+
+        public FrameView(FxmlPreviewPane pane)
+        {
+            this.pane = pane;
+            Background = Brushes.Transparent;
+            Cursor = new Cursor(StandardCursorType.Hand);
+            outline.Bind(Border.BorderBrushProperty, outline.GetResourceObservable(TokenKeys.Accent));
+            badge = new Border { Classes = { StyleClasses.Tag }, IsHitTestVisible = false, IsVisible = false, Child = badgeText };
+            badge.Bind(Border.BackgroundProperty, badge.GetResourceObservable(TokenKeys.Accent));
+            badgeText.Bind(TextBlock.ForegroundProperty, badgeText.GetResourceObservable(TokenKeys.AccentText));
+            Children.Add(image);
+            Children.Add(outline);
+            Children.Add(badge);
+            SizeChanged += (_, _) => AskScale();
+        }
+
+        public Avalonia.Media.Imaging.Bitmap? Image
+        {
+            get => image.Source as Avalonia.Media.Imaging.Bitmap;
+            set => image.Source = value;
+        }
+
+        public double Zoom { get; private set; } = 1;
+
+        protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+        {
+            base.OnAttachedToVisualTree(e);
+            if (TopLevel.GetTopLevel(this) is { } top)
+            {
+                top.ScalingChanged += OnScalingChanged;
+            }
+            AskScale();
+        }
+
+        protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+        {
+            if (TopLevel.GetTopLevel(this) is { } top)
+            {
+                top.ScalingChanged -= OnScalingChanged;
+            }
+            base.OnDetachedFromVisualTree(e);
+        }
+
+        private void OnScalingChanged(object? sender, EventArgs e) => AskScale();
+
+        /// <summary>The scale the frame should be drawn at for the pixels it covers: the window's, by the zoom that fits it.</summary>
+        public void AskScale()
+        {
+            double window = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
+            pane.Model.Scale = window * FitZoom(Bounds.Size);
+        }
+
+        private double FitZoom(Size room)
+        {
+            Size design = pane.Model.FrameSize;
+            if (design.Width <= 0 || design.Height <= 0 || room.Width <= 0 || room.Height <= 0)
+            {
+                return 1;
+            }
+            return Math.Min(1, Math.Min((room.Width - (2 * Room)) / design.Width, (room.Height - (2 * Room)) / design.Height)) is var fit && fit > 0.05 ? fit : 0.05;
+        }
+
+        protected override Size MeasureOverride(Size availableSize)
+        {
+            foreach (Control child in Children)
+            {
+                child.Measure(Size.Infinity);
+            }
+            return default;
+        }
+
+        protected override Size ArrangeOverride(Size finalSize)
+        {
+            Size design = pane.Model.FrameSize;
+            Zoom = FitZoom(finalSize);
+            Size shown = new(design.Width * Zoom, design.Height * Zoom);
+            drawnAt = new Rect(new Point(Math.Max(Room, (finalSize.Width - shown.Width) / 2), Math.Max(Room, (finalSize.Height - shown.Height) / 2)), shown);
+            image.IsVisible = image.Source is not null;
+            image.Arrange(drawnAt);
+            if (pane.outlined is { } element && image.IsVisible)
+            {
+                Rect box = new(drawnAt.X + (element.Box.X * Zoom), drawnAt.Y + (element.Box.Y * Zoom), element.Box.Width * Zoom, element.Box.Height * Zoom);
+                Rect around = box.Inflate(2);
+                outline.IsVisible = true;
+                outline.Arrange(around);
+                badgeText.Text = pane.OutlineLabel;
+                badge.IsVisible = true;
+                badge.Measure(Size.Infinity);
+                Size label = badge.DesiredSize;
+                double y = around.Y - label.Height;
+                badge.Arrange(new Rect(new Point(around.X, y < 0 ? around.Bottom : y), label));
+            }
+            else
+            {
+                outline.IsVisible = false;
+                badge.IsVisible = false;
+                outline.Arrange(default);
+                badge.Arrange(default);
+            }
+            return finalSize;
+        }
+
+        protected override void OnPointerPressed(PointerPressedEventArgs e)
+        {
+            base.OnPointerPressed(e);
+            if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed || image.Source is null || Zoom <= 0)
+            {
+                return;
+            }
+            Point at = e.GetPosition(this);
+            if (!drawnAt.Contains(at))
+            {
+                return;
+            }
+            e.Handled = pane.ClickAt(new Point((at.X - drawnAt.X) / Zoom, (at.Y - drawnAt.Y) / Zoom));
+        }
+    }
+}

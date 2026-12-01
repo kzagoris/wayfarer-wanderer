@@ -69,7 +69,11 @@ public sealed partial class EditorWindow
         NavigationBar.Show(path);
         if (switched && text is not null && path is not null)
         {
-            if (cachedOutlines.TryGetValue(text, out (int Version, IReadOnlyList<SymbolRow> Rows) cached))
+            if (IsFxml(path))
+            {
+                ShowFxmlOutline(path);
+            }
+            else if (cachedOutlines.TryGetValue(text, out (int Version, IReadOnlyList<SymbolRow> Rows) cached))
             {
                 outline = cached.Rows;
                 outlined = path;
@@ -89,6 +93,19 @@ public sealed partial class EditorWindow
 
     private void ForgetOutline(TextDocument document) => cachedOutlines.Remove(document);
 
+    /// <summary>A .fxml file's outline, read from its text (no server reads FXML): its objects for the bar and the path.</summary>
+    private void ShowFxmlOutline(string path)
+    {
+        if (!Editor.IsVisible || SourcePath != path)
+        {
+            return;
+        }
+        outline = FxmlOutline(path);
+        outlined = path;
+        NavigationBar.ShowOutline(path, outline);
+        ShowBreadcrumbs();
+    }
+
     private void ClearOutlines() => cachedOutlines.Clear();
 
     private void OnFollowedTextChanged(object? sender, DocumentChangedEventArgs e) => OutlineLater();
@@ -101,7 +118,7 @@ public sealed partial class EditorWindow
     /// <summary>Asks for the outline once editing pauses, for a file a running server has.</summary>
     private void OutlineLater()
     {
-        if (SourcePath is { } path && RunningServerFor(path) is not null)
+        if (SourcePath is { } path && (RunningServerFor(path) is not null || IsFxml(path)))
         {
             outlineAgain?.Restart();
         }
@@ -120,6 +137,11 @@ public sealed partial class EditorWindow
     private async Task OutlineAsync()
     {
         int asked = ++outlining;
+        if (SourcePath is { } fxml && IsFxml(fxml))
+        {
+            ShowFxmlOutline(fxml);
+            return;
+        }
         if (SourcePath is not { } path || RunningServerFor(path) is null)
         {
             return;

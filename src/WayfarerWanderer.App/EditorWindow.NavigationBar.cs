@@ -35,7 +35,7 @@ public sealed partial class EditorWindow
             Words = ["Breadcrumbs", "Navigation Bar", "Focus Breadcrumbs"],
         });
         DockPanel.SetDock(NavigationBar.Bar, Dock.Top);
-        Grid center = new() { Children = { Editor, inlineDiffHost } };
+        Grid center = EditorArea();
         return new EditorDock(EditorTabs) { Children = { EditorTabs.TabStrip, NavigationBar.Bar, center } };
     }
 

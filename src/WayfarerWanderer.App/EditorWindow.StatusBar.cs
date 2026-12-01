@@ -208,6 +208,7 @@ public sealed partial class EditorWindow
         ShowProblemsWidget();
         ShowLanguage();
         BreadcrumbsFollowFile();
+        FxmlFollowsFile();
         HintsFollowFile();
         DiagnosticsFollowFile();
     }

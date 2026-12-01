@@ -131,7 +131,7 @@ public sealed class DirectJvmLaunchAdapter : IJvmLaunchAdapter
 
     /// <summary>A classpath with the main source set's outputs on disk that it lacks (its classes and its resources, an
     /// FXML view among them) added at its end.</summary>
-    private static IReadOnlyList<string> WithMainOutputs(JvmModule module, IReadOnlyList<string> classpath)
+    internal static IReadOnlyList<string> WithMainOutputs(JvmModule module, IReadOnlyList<string> classpath)
     {
         string[] missing = [.. (module.SourceSet("main")?.Outputs ?? [])
             .Where(output => Path.IsPathFullyQualified(output) && Directory.Exists(output))

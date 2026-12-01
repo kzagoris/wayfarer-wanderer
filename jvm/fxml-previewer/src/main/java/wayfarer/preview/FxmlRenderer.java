@@ -161,6 +161,9 @@ final class FxmlRenderer implements FxmlPreviewMain.Drawing {
         }
         width = width > 0 ? width : DEFAULT_WIDTH;
         height = height > 0 ? height : DEFAULT_HEIGHT;
+        // A design size the pane asks for lays the root out at it, as a window of that size would.
+        width = request.width() > 0 ? request.width() : width;
+        height = request.height() > 0 ? request.height() : height;
         if (width * scale > Wire.LARGEST || height * scale > Wire.LARGEST) {
             return Wire.Reply.nothing(sequence, scale, String.format(Locale.ROOT, "The design is too large to draw: %.0f × %.0f", width, height));
         }

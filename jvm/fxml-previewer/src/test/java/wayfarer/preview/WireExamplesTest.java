@@ -52,6 +52,11 @@ class WireExamplesTest {
         assertEquals("<VBox/> —", request.xaml());
         assertEquals(1, request.scale());
         assertEquals(List.of(), request.resourceRoots());
+        assertEquals(0, request.width());
+        assertEquals(0, request.height());
+        Wire.Request sized = Wire.request("{\"sequence\":4,\"xaml\":\"<VBox/>\",\"width\":380,\"height\":-2}");
+        assertEquals(380, sized.width());
+        assertEquals(0, sized.height());
         assertThrows(IllegalArgumentException.class, () -> Wire.request("{\"sequence\":1}"));
         assertThrows(IllegalArgumentException.class, () -> Wire.request("[1,2]"));
         assertThrows(IllegalArgumentException.class, () -> Wire.request("{\"sequence\":1,"));

@@ -65,6 +65,17 @@ public sealed class EditorTabs
     /// <summary>At the strip's end, shown while tabs are out of its sight: the list of them.</summary>
     private readonly Button hiddenTabs;
 
+    /// <summary>At the strip's end, past the list of hidden tabs: what the shown file's tab offers (a .fxml file's
+    /// <c>Code | Split | Design</c>), empty for most files.</summary>
+    public StackPanel Tools { get; } = new()
+    {
+        Orientation = Orientation.Horizontal,
+        Spacing = Gaps.Small,
+        VerticalAlignment = VerticalAlignment.Center,
+        Margin = new Thickness(Gaps.Small, 0),
+        [DockPanel.DockProperty] = Dock.Right,
+    };
+
     private EditorTab? active;
     private EditorTabsPlace tabsPlace;
 
@@ -100,7 +111,7 @@ public sealed class EditorTabs
             {
                 Children =
                 {
-                    new DockPanel { Children = { hiddenTabs, stripView } },
+                    new DockPanel { Children = { Tools, hiddenTabs, stripView } },
                     new ThemeBackdrop(BackgroundPlaces.Frame),
                 },
             },
@@ -184,6 +195,8 @@ public sealed class EditorTabs
             stripView.HorizontalScrollBarVisibility = down ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Hidden;
             stripView.VerticalScrollBarVisibility = down ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
             hiddenTabs[DockPanel.DockProperty] = down ? Dock.Bottom : Dock.Right;
+            Tools[DockPanel.DockProperty] = down ? Dock.Bottom : Dock.Right;
+            Tools.Orientation = down ? Orientation.Vertical : Orientation.Horizontal;
             tabBar.Styles.Clear();
             if (down)
             {
