@@ -147,10 +147,7 @@ public sealed partial class EditorWindow
         fxmlDivider.IsVisible = FxmlPreview.IsVisible = split;
         if (fxml)
         {
-            string? controller = FxmlControllerPath(out string why);
-            FxmlControllerButton.IsEnabled = controller is not null;
-            ToolTip.SetTip(FxmlControllerButton, controller is not null ? $"Open {Path.GetFileName(controller)}" : why);
-            ToolTip.SetShowOnDisabled(FxmlControllerButton, true);
+            ShowFxmlController();
         }
         if (split)
         {
@@ -166,11 +163,25 @@ public sealed partial class EditorWindow
             FxmlPreviewModel.Follow(null, null);
             FxmlPreview.Outlined = null;
         }
-        // No .fxml file left open: the previewer kept hidden goes with the last one.
+        FxmlPreviewerFollowsOpenFiles();
+    }
+
+    /// <summary>No .fxml file left open (the last one closed, shown or not): the previewer kept hidden goes with it.</summary>
+    private void FxmlPreviewerFollowsOpenFiles()
+    {
         if (!documents.Keys.Any(IsFxml))
         {
             FxmlPreviews.Restart();
         }
+    }
+
+    /// <summary>Controller ↗ follows the shown file's <c>fx:controller</c>: as the file is shown, and as its editing pauses.</summary>
+    private void ShowFxmlController()
+    {
+        string? controller = FxmlControllerPath(out string why);
+        FxmlControllerButton.IsEnabled = controller is not null;
+        ToolTip.SetTip(FxmlControllerButton, controller is not null ? $"Open {Path.GetFileName(controller)}" : why);
+        ToolTip.SetShowOnDisabled(FxmlControllerButton, true);
     }
 
     /// <summary>Draws the preview again where it shows: the folder trusted or read since, a build done, a new model.</summary>

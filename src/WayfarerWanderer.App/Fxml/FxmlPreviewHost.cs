@@ -22,6 +22,7 @@ public sealed class FxmlPreviewHost : IDisposable
     private IFxmlPreviewTransport? live;
     private string? liveKey;
     private DispatcherTimer? hung;
+    private int newest;
     private bool disposed;
 
     /// <summary>Starts a previewer for a target, or says why it cannot be: the FXML previewer's process unless a test
@@ -33,6 +34,9 @@ public sealed class FxmlPreviewHost : IDisposable
 
     /// <summary>Whether a previewer is running, shown or kept hidden.</summary>
     public bool IsRunning => live is not null;
+
+    /// <summary>Whether the newest drawing sent is still unanswered, so a hang is watched for: for tests.</summary>
+    public bool IsWaiting => hung is { IsEnabled: true };
 
     /// <summary>An answer of the running previewer, on the UI thread.</summary>
     public event EventHandler<PreviewReply>? Replied;
@@ -63,6 +67,7 @@ public sealed class FxmlPreviewHost : IDisposable
             transport.Replied += OnReplied;
             transport.Ended += OnEnded;
         }
+        newest = request.Sequence;
         live.Send(request);
         WatchForHang();
         return null;
@@ -115,7 +120,11 @@ public sealed class FxmlPreviewHost : IDisposable
         {
             return;
         }
-        hung?.Stop();
+        // An older drawing's answer leaves the newer one sent after it watched.
+        if (reply.Sequence >= newest)
+        {
+            hung?.Stop();
+        }
         Replied?.Invoke(this, reply);
     });
 

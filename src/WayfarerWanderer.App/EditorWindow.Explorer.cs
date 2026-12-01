@@ -1115,6 +1115,7 @@ public sealed partial class EditorWindow
                 activeGone = true;
             }
         }
+        FxmlPreviewerFollowsOpenFiles();
         if (activeGone)
         {
             if (next is not null && documents.ContainsKey(next.Path))

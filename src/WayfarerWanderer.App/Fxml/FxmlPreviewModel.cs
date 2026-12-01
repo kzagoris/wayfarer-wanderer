@@ -390,6 +390,8 @@ public sealed class FxmlPreviewModel : IDisposable
     {
         Error = line is { } at ? column is { } col ? $"Line {at}, column {col}: {message}" : $"Line {at}: {message}" : message;
         ErrorLine = line;
+        // An error replaces why nothing drew (an empty file now being typed): it alone shows where no frame is.
+        Empty = null;
         Status = "Error";
     }
 

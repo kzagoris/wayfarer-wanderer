@@ -104,6 +104,7 @@ public sealed partial class EditorWindow
         outlined = path;
         NavigationBar.ShowOutline(path, outline);
         ShowBreadcrumbs();
+        ShowFxmlController();
     }
 
     private void ClearOutlines() => cachedOutlines.Clear();

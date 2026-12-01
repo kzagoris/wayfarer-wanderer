@@ -237,6 +237,91 @@ public sealed class FxmlPreviewPaneTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task AnErrorAfterNothingDrewShowsTheErrorAlone()
+    {
+        EditorWindow window = await OpenSplitAsync();
+        try
+        {
+            FxmlPreviewPane pane = window.FxmlPreview;
+            TextDocument text = window.Editor.Document;
+            stub.Nothing = true;
+            text.Edit([new TextEdit(0, 0, " ")], SelectionSet.Single(0), SelectionSet.Single(1));
+            await PauseAsync(window, () => pane.EmptyShown is not null);
+            Assert.Null(window.FxmlPreviewModel.Frame);
+
+            stub.Nothing = false;
+            stub.Broken = true;
+            text.Edit([new TextEdit(text.Snapshot.Length, 0, "<Buttton")], SelectionSet.Single(0), SelectionSet.Single(0));
+            await PauseAsync(window, () => pane.ErrorShown is not null);
+            Assert.Null(pane.EmptyShown);
+            Assert.Null(window.FxmlPreviewModel.Empty);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task TheControllerButtonFollowsEditsToFxController()
+    {
+        EditorWindow window = await OpenAsync(trust: false);
+        try
+        {
+            Assert.True(window.FxmlControllerButton.IsEnabled);
+            TextDocument text = window.Editor.Document;
+            int at = text.Snapshot.ToString().IndexOf("app.MainController", StringComparison.Ordinal);
+            text.Edit([new TextEdit(at, "app.MainController".Length, "app.Missing")], SelectionSet.Single(at), SelectionSet.Single(at));
+            await PauseAsync(window, () => !window.FxmlControllerButton.IsEnabled);
+            text.Edit([new TextEdit(at, "app.Missing".Length, "app.MainController")], SelectionSet.Single(at), SelectionSet.Single(at));
+            await PauseAsync(window, () => window.FxmlControllerButton.IsEnabled);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task ClosingTheLastFxmlTabBehindAnotherStopsThePreviewer()
+    {
+        EditorWindow window = await OpenSplitAsync();
+        try
+        {
+            window.OpenSource(controller);
+            Settle(window);
+            Assert.True(window.FxmlPreviews.IsRunning);
+            Assert.True(window.CloseTab(window.EditorTabs.Tabs.First(t => PathNames.Same(t.Document.Path, view)).Document));
+            Settle(window);
+            Assert.Equal(controller, window.SourcePath);
+            Assert.False(window.FxmlPreviews.IsRunning);
+            Assert.True(stub.Disposed);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void AnOlderAnswerLeavesTheNewerDrawingWatchedForAHang()
+    {
+        StubTransport held = new() { Holding = true };
+        using FxmlPreviewHost host = new() { Connect = _ => (held, null) };
+        FxmlPreviewTarget a = new(view, root, null);
+        FxmlPreviewRequest request = new() { Sequence = 1, Path = view, Xaml = View };
+        Assert.Null(host.Send(a, request));
+        Assert.Null(host.Send(a, request with { Sequence = 2 }));
+        Assert.True(host.IsWaiting);
+        held.Answer(1);
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(host.IsWaiting);
+        held.Answer(2);
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(host.IsWaiting);
+    }
+
+    [AvaloniaFact]
     public async Task TheNavigationBarOutlinesTheFxmlObjects()
     {
         EditorWindow window = await OpenAsync(trust: false);
@@ -399,12 +484,19 @@ public sealed class FxmlPreviewPaneTests : IDisposable
 
     /// <summary>A previewer that draws a 200 × 120 frame of each text at once: the VBox's box the whole frame, the Button's
     /// and the Label's inside it, each pointing at its tag's name in the text sent; an error at line 3, column 6 while
-    /// <see cref="Broken"/>.</summary>
+    /// <see cref="Broken"/>, nothing to draw while <see cref="Nothing"/>, and its answers held for <see cref="Answer"/>
+    /// while <see cref="Holding"/>.</summary>
     private sealed class StubTransport : IFxmlPreviewTransport
     {
+        private readonly Dictionary<int, PreviewReply> held = [];
+
         public List<FxmlPreviewRequest> Requests { get; } = [];
 
         public bool Broken { get; set; }
+
+        public bool Nothing { get; set; }
+
+        public bool Holding { get; init; }
 
         public bool Disposed { get; private set; }
 
@@ -417,6 +509,8 @@ public sealed class FxmlPreviewPaneTests : IDisposable
             Requests.Add(request);
             PreviewReply reply = Broken
                 ? new PreviewReply { Kind = PreviewKinds.Error, Sequence = request.Sequence, Message = "Unexpected element", Line = 3, Column = 6 }
+                : Nothing
+                ? new PreviewReply { Kind = PreviewKinds.Nothing, Sequence = request.Sequence, Message = "There is nothing to draw" }
                 : new PreviewReply
                 {
                     Kind = PreviewKinds.Frame,
@@ -425,7 +519,21 @@ public sealed class FxmlPreviewPaneTests : IDisposable
                     Png = Png((int)Math.Ceiling(200 * request.Scale), (int)Math.Ceiling(120 * request.Scale)),
                     Elements = [.. Boxes(request.Xaml).Select(b => b.Box)],
                 };
+            if (Holding)
+            {
+                held[request.Sequence] = reply;
+                return;
+            }
             Replied?.Invoke(this, reply);
+        }
+
+        /// <summary>Sends the held answer to a request.</summary>
+        public void Answer(int sequence)
+        {
+            if (held.Remove(sequence, out PreviewReply? reply))
+            {
+                Replied?.Invoke(this, reply);
+            }
         }
 
         public void Dispose()
