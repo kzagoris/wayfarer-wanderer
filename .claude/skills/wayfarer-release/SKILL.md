@@ -108,3 +108,15 @@ are exactly the installer, portable and Velopack set that the assemble job lists
 `-linux-x64.tar.gz`, `WayfarerWanderer-X.Y.Z-win-x64-full.nupkg`, `releases.win-x64.json`, `SHA256SUMS`); and the
 body matches the notes file. The in-app updater reads these names (`src/WayfarerWanderer.App/Updates/Releases.cs`), so a
 missing one breaks updates for that platform. Report the release URL.
+
+## Site
+
+Once the GitHub release is published and verified, deploy the website from `site/` so the live landing page serves the
+new version and release links:
+
+```sh
+(cd site && npm run deploy)
+```
+
+This runs `hugo --minify && cf deploy ./public` using `site/cloudflare.config.ts`. Verify the live site at
+`https://wayfarer-wanderer-ide.net` shows `X.Y.Z`.
