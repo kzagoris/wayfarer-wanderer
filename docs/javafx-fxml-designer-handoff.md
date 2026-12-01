@@ -16,7 +16,7 @@ Update this table at the end of every session before closing it.
 |---|---|---|---|---|---|
 | **0** | Architecture, Passenger audit & visual mockup | `main` | **Done** | `bd6a198` + mockup | Visual PNG verified |
 | **1** | JavaFX project templates, New FXML View & Run/Debug | `javafx-step-1-templates` | **Done** | `d354ff0` + review fixes `62836dc` | Maven & Gradle starters import, build & test; Run opens the window; Debug stops in `MainController` from `Launcher` and `App` (see Step 1 notes) |
-| **2** | Out-of-process JavaFX previewer (`jvm/fxml-previewer`) | `javafx-step-2-previewer` | **Done** (not yet committed) | — | 21 Gradle tests (8 drive the real previewer process over stdio) + `FxmlPreviewWireTests` golden round trip (PNG + `PreviewBox[]`) (see Step 2 notes) |
+| **2** | Out-of-process JavaFX previewer (`jvm/fxml-previewer`) | `javafx-step-2-previewer` | **Done** | `ddea237` | 21 Gradle tests (8 drive the real previewer process over stdio) + `FxmlPreviewWireTests` golden round trip (PNG + `PreviewBox[]`) (see Step 2 notes) |
 | **3** | Live `Code \| Split` FXML preview pane in `EditorWindow` | `javafx-step-3-split-preview` | `[ ] Not started` | — | Headless Avalonia test: edit FXML → live PNG updates, click → caret jumps, caret → outline moves |
 | **4** | Interactive `Design` mode (Palette, Component Tree, D&D, Inspector) | `javafx-step-4-visual-designer` | `[ ] Not started` | — | Headless Avalonia test: drag control from Palette + edit Inspector → atomic `TextDocument` Undo/Redo |
 | **5** | `@FXML` Controller Sync, Create Handler & FXML Navigation | `javafx-step-5-controller-sync` | `[ ] Not started` | — | Integration test: `fx:id` / Create Handler edits `.java` controller cleanly + `Ctrl+B` jumps to handler |
@@ -205,7 +205,7 @@ Every session should build on these existing files instead of duplicating them:
   - C# deserialization test confirms `PreviewWire.Reply` reads the Java helper's JSON output losslessly.
 - Update §1 Status Tracker.
 
-**Session notes (done 2026-12-01, branch `javafx-step-2-previewer`, not yet committed):**
+**Session notes (done 2026-12-01, `ddea237`):**
 - *As built, where it differs from the plan above:*
   - `jvm/fxml-previewer` is a subproject of `jvm/project-host`'s Gradle build (`settings.gradle.kts` points `:fxml-previewer` at `../fxml-previewer`). It shares the host's wrapper, repositories, `-Werror` lint, dependency locks (`jvm/fxml-previewer/gradle.lockfile`) and `gradle/verification-metadata.xml`. The new `stagePreviewer` task stages `fxml-previewer.jar` alone. `tools/build-jvm-host.py` (new `--previewer-stage`) runs both stage tasks in one Gradle call. `JvmHost.targets` builds both and carries `fxml-previewer/` beside `jvm-host/`, and the release workflow checks the jar is published.
   - JavaFX is `compileOnly`: 17.0.14's API, from the `linux` jars, since the API is the same on every platform. Classes target `--release 17`. The tests run on this machine's 21.0.7 jars; verification hashes are recorded for `win`, `linux`, `mac` and `mac-aarch64` (`-PjavafxPlatform=` picks another). The jar has no dependencies: a small JSON reader and writer (`Json`, `Wire`) and a pure-Java PNG encoder (`Png`: RGBA, Sub filter, `Deflater`).
