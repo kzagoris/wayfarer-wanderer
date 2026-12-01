@@ -1,0 +1,6 @@
+<?import javafx.scene.layout.VBox?>
+<?import javafx.scene.control.Label?>
+<VBox xmlns:fx="http://javafx.com/fxml">
+    <Label text="Above"/>
+    <fx:include source="exploding-row.fxml"/>
+</VBox>

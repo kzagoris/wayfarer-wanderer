@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<?import javafx.geometry.Insets?>
+<?import javafx.scene.control.Button?>
+<?import javafx.scene.control.ComboBox?>
+<?import javafx.scene.control.Label?>
+<?import javafx.scene.control.TextField?>
+<?import javafx.scene.layout.HBox?>
+<?import javafx.scene.layout.VBox?>
+
+<!-- CS121's temperature converter: its controller is never made, its handlers never resolved. -->
+<VBox xmlns="http://javafx.com/javafx/21" xmlns:fx="http://javafx.com/fxml/1"
+      fx:controller="cs121.TempConverterController" spacing="10" stylesheets="@temp-converter.css">
+    <padding>
+        <Insets top="16" right="16" bottom="16" left="16"/>
+    </padding>
+    <HBox spacing="8">
+        <TextField fx:id="input" promptText="Temperature" onAction="#onConvert"/>
+        <ComboBox fx:id="unit" promptText="Unit"/>
+    </HBox>
+    <Button text="Convert" onAction="#onConvert" defaultButton="true"/>
+    <Label fx:id="result" text="—" styleClass="result"/>
+</VBox>

@@ -1,0 +1,5 @@
+<?import javafx.scene.layout.HBox?>
+<?import javafx.scene.control.Button?>
+<HBox xmlns:fx="http://javafx.com/fxml" fx:controller="wayfarer.preview.samples.ExplodingController">
+    <Button text="Boom" onAction="#boom"/>
+</HBox>

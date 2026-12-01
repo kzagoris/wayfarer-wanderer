@@ -2,6 +2,7 @@
 // host           - the process: protocol on stdio, the evaluators' drivers, IntelliJ modules
 // gradle-model   - loaded into the build under evaluation by an init script; Java 8 bytecode
 // maven-model    - loaded beside the wrapper-selected Maven's own jars, in a class loader of its own
+// fxml-previewer - draws .fxml files with a project's own JavaFX for the preview pane (jvm/fxml-previewer)
 pluginManagement {
     repositories { gradlePluginPortal() }
 }
@@ -15,4 +16,5 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "wayfarer-project-host"
-include("host", "gradle-model", "maven-model")
+include("host", "gradle-model", "maven-model", "fxml-previewer")
+project(":fxml-previewer").projectDir = file("../fxml-previewer")

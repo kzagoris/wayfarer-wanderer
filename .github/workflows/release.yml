@@ -93,6 +93,7 @@ jobs:
           $actual = [Diagnostics.FileVersionInfo]::GetVersionInfo($assembly).ProductVersion
           if ($actual -ne "$version+$env:GITHUB_SHA") { throw "Unexpected product version $actual" }
           if (!(Test-Path "$publish/jvm-host/host.jar")) { throw "Missing JVM project host" }
+          if (!(Test-Path "$publish/fxml-previewer/fxml-previewer.jar")) { throw "Missing FXML previewer" }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: package-${{ matrix.rid }}

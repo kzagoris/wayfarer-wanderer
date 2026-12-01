@@ -1,0 +1,1 @@
+{"resourceRoots":["/work/app/target/classes","/work/app/src/main/resources"],"sequence":7,"path":"/work/app/src/main/resources/app/main-view.fxml","xaml":"<VBox xmlns:fx=\"http://javafx.com/fxml\">\n  <Label text=\"Wayfarer — preview\"/>\n</VBox>\n","scale":1.5}

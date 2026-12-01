@@ -20,3 +20,11 @@ tasks.register<Sync>("stage") {
     from(project(":host").configurations.named("runtimeClasspath")) { into("lib") }
     from(project(":maven-model").tasks.named("jar")) { rename { "maven-model.jar" } }
 }
+
+// Stages the FXML previewer's jar on its own (it needs nothing beside it but a project's runtime classpath):
+// ./gradlew stagePreviewer -PpreviewerStageDir=<folder>
+tasks.register<Sync>("stagePreviewer") {
+    val target = providers.gradleProperty("previewerStageDir").orElse(layout.buildDirectory.dir("stage-previewer").map { it.asFile.path })
+    into(target)
+    from(project(":fxml-previewer").tasks.named("jar")) { rename { "fxml-previewer.jar" } }
+}

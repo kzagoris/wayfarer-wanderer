@@ -417,6 +417,13 @@ continue, or stop. Set `JAVA_HOME` to a full JDK compatible with the build.
 Wayfarer does not bundle language servers: see [Language servers](#language-servers)
 for where it finds JDT LS and `kotlin-lsp`.
 
+`tools/build-jvm-host.py` also builds the FXML previewer (`jvm/fxml-previewer`,
+staged to `artifacts/fxml-previewer`). It draws a `.fxml` file offscreen with
+the project's own JDK, JavaFX and classpath, and never makes its controller.
+`python3 tools/build-jvm-host.py --test` runs the host's and the previewer's
+tests. On Linux JavaFX needs a display even offscreen: without one the drawing
+tests are skipped, so run them under `xvfb-run`.
+
 See [JVM backend validation](docs/validation/jvm-backends.md) for the
 mixed-language fixture results.
 

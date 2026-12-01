@@ -1,12 +1,16 @@
 <Project>
-  <!-- Builds the JVM project host (jvm/project-host) with its own Gradle wrapper and stages it under
-       artifacts/jvm-host, then carries the staged files to the output as jvm-host/, beside the app and in every
-       project that references this one. Incremental on the host's sources and pinned build files; never part of
-       restore. -p:WayfarerSkipJvmHost=true skips the Gradle build (whatever is staged already is still carried). -->
+  <!-- Builds the JVM project host (jvm/project-host) and the FXML previewer (jvm/fxml-previewer, a subproject of the
+       host's build) with the host's own Gradle wrapper and stages them under artifacts/jvm-host and
+       artifacts/fxml-previewer, then carries the staged files to the output as jvm-host/ and fxml-previewer/, beside
+       the app and in every project that references this one. Incremental on their sources and pinned build files;
+       never part of restore. -p:WayfarerSkipJvmHost=true skips the Gradle build (whatever is staged already is still
+       carried). -->
   <PropertyGroup>
     <WayfarerRepositoryRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../'))</WayfarerRepositoryRoot>
     <WayfarerJvmHostSource>$(WayfarerRepositoryRoot)jvm/project-host/</WayfarerJvmHostSource>
     <WayfarerJvmHostStage>$(WayfarerRepositoryRoot)artifacts/jvm-host/</WayfarerJvmHostStage>
+    <WayfarerFxmlPreviewerSource>$(WayfarerRepositoryRoot)jvm/fxml-previewer/</WayfarerFxmlPreviewerSource>
+    <WayfarerFxmlPreviewerStage>$(WayfarerRepositoryRoot)artifacts/fxml-previewer/</WayfarerFxmlPreviewerStage>
     <WayfarerPython Condition="'$(WayfarerPython)' == '' and '$(OS)' == 'Windows_NT'">python</WayfarerPython>
     <WayfarerPython Condition="'$(WayfarerPython)' == ''">python3</WayfarerPython>
   </PropertyGroup>
@@ -15,6 +19,7 @@
     <WayfarerJvmHostInput Include="$(WayfarerJvmHostSource)**/src/main/**/*;$(WayfarerJvmHostSource)**/src/launcher/**/*" />
     <WayfarerJvmHostInput Include="$(WayfarerJvmHostSource)**/*.gradle.kts;$(WayfarerJvmHostSource)**/gradle.lockfile" />
     <WayfarerJvmHostInput Include="$(WayfarerJvmHostSource)gradle/**/*" />
+    <WayfarerJvmHostInput Include="$(WayfarerFxmlPreviewerSource)src/main/**/*;$(WayfarerFxmlPreviewerSource)*.gradle.kts;$(WayfarerFxmlPreviewerSource)gradle.lockfile" />
     <WayfarerJvmHostInput Include="$(WayfarerRepositoryRoot)tools/build-jvm-host.py" />
     <WayfarerJvmHostInput Remove="$(WayfarerJvmHostSource)**/build/**;$(WayfarerJvmHostSource)**/.gradle/**" />
   </ItemGroup>
@@ -22,12 +27,12 @@
   <Target Name="WayfarerBuildJvmHost"
           Condition="'$(WayfarerSkipJvmHost)' != 'true'"
           Inputs="@(WayfarerJvmHostInput)"
-          Outputs="$(WayfarerJvmHostStage)host.jar">
-    <Exec Command="&quot;$(WayfarerPython)&quot; &quot;$(WayfarerRepositoryRoot)tools/build-jvm-host.py&quot; --stage &quot;$(WayfarerJvmHostStage.TrimEnd('/'))&quot;"
+          Outputs="$(WayfarerJvmHostStage)host.jar;$(WayfarerFxmlPreviewerStage)fxml-previewer.jar">
+    <Exec Command="&quot;$(WayfarerPython)&quot; &quot;$(WayfarerRepositoryRoot)tools/build-jvm-host.py&quot; --stage &quot;$(WayfarerJvmHostStage.TrimEnd('/'))&quot; --previewer-stage &quot;$(WayfarerFxmlPreviewerStage.TrimEnd('/'))&quot;"
           WorkingDirectory="$(WayfarerRepositoryRoot)"
           IgnoreStandardErrorWarningFormat="true" />
     <!-- The stage keeps its old timestamps when nothing changed, so mark it current for the next incremental check. -->
-    <Touch Files="$(WayfarerJvmHostStage)host.jar" />
+    <Touch Files="$(WayfarerJvmHostStage)host.jar;$(WayfarerFxmlPreviewerStage)fxml-previewer.jar" />
   </Target>
 
   <Target Name="WayfarerCarryJvmHost" BeforeTargets="AssignTargetPaths" DependsOnTargets="WayfarerBuildJvmHost">
@@ -35,6 +40,11 @@
       <WayfarerJvmHostStaged Include="$(WayfarerJvmHostStage)**/*" />
       <None Include="@(WayfarerJvmHostStaged)"
             Link="jvm-host/%(RecursiveDir)%(Filename)%(Extension)"
+            CopyToOutputDirectory="PreserveNewest"
+            CopyToPublishDirectory="PreserveNewest" />
+      <WayfarerFxmlPreviewerStaged Include="$(WayfarerFxmlPreviewerStage)**/*" />
+      <None Include="@(WayfarerFxmlPreviewerStaged)"
+            Link="fxml-previewer/%(RecursiveDir)%(Filename)%(Extension)"
             CopyToOutputDirectory="PreserveNewest"
             CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
