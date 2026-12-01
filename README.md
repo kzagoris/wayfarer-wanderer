@@ -15,7 +15,7 @@
 </p>
 
 <p align="center"><sub>Latest release: <a href="https://github.com/kzagoris/wayfarer-wanderer/releases/tag/v0.2.1"><b>0.2.1</b></a>
-(<a href="docs/releases/0.2.1.md">what's new</a>) · Windows, macOS, and Linux · <a href="#download">Download</a></sub></p>
+(<a href="docs/releases/0.2.1.md">what's new</a>) · Windows, macOS (alpha), and Linux · <a href="#download">Download</a></sub></p>
 
 ## Features
 
@@ -175,7 +175,7 @@ Wayfarer focuses on the desktop IDE shell and delegates language intelligence an
 The current release is **0.2.1** ([release notes](docs/releases/0.2.1.md)). These links always fetch the latest
 release.
 
-| | Linux x64 | Windows x64 | macOS Apple Silicon |
+| | Linux x64 | Windows x64 | macOS Apple Silicon *(alpha)* |
 |---|---|---|---|
 | **Installer** | [`WayfarerWanderer-linux-x64.tar.gz`](https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-linux-x64.tar.gz) | [`WayfarerWanderer-windows-x64.exe`](https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-windows-x64.exe) | [`WayfarerWanderer-macos-arm64.dmg`](https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-macos-arm64.dmg) |
 | **Portable** | | [`WayfarerWanderer-windows-x64-portable.zip`](https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-windows-x64-portable.zip) | [`WayfarerWanderer-macos-arm64.zip`](https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-macos-arm64.zip) |
@@ -184,10 +184,10 @@ Installed copies update themselves. To run a portable copy, unpack it and put a 
 app (beside `WayfarerWanderer.app` on macOS): Wayfarer then keeps all its settings and state there. Portable
 copies don't update themselves.
 
-The Windows installer isn't code-signed, so SmartScreen may ask you to confirm it. The macOS app is ad hoc
-signed: the first time you open it, allow it in **System Settings → Privacy & Security**. On Linux, unpack the
-archive and run `install.sh`. Every release lists its checksums in `SHA256SUMS` on the
-[releases page](https://github.com/kzagoris/wayfarer-wanderer/releases).
+The Windows installer isn't code-signed, so SmartScreen may ask you to confirm it. macOS support is currently
+in **alpha** and the app is ad hoc signed: the first time you open it, allow it in
+**System Settings → Privacy & Security**. On Linux, unpack the archive and run `install.sh`. Every release
+lists its checksums in `SHA256SUMS` on the [releases page](https://github.com/kzagoris/wayfarer-wanderer/releases).
 
 ### Build from source
 
@@ -254,7 +254,7 @@ future release, while the open-source language servers will remain the default.
 <details>
 <summary><b>Which platforms are supported?</b></summary>
 
-Windows (x64), Linux (x64), and macOS (Apple Silicon). You can also build from source on any of these
+Windows (x64), Linux (x64), and macOS (Apple Silicon, alpha). You can also build from source on any of these
 platforms.
 </details>
 

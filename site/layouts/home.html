@@ -39,10 +39,10 @@
       <h1 class="display hero-title mx-auto max-w-[16ch]">An <em>open</em> IDE for Java and Kotlin.</h1>
       <p class="lede mx-auto mt-5 max-w-[58ch]">IntelliJ IDEA's daily workflow — keymaps, navigation, diagnostics, tests, and debugging — on an open language backend. Free, MIT-licensed, and built on <a class="text-snow underline" href="{{ $p.passenger }}">Passenger</a> for real Maven and Gradle projects.</p>
       <div class="mt-8 flex flex-wrap items-center justify-center gap-3">
-        <a class="btn btn-amber" :href="download.url" href="{{ (index $p.downloads 0).url }}">{{ $down | safeHTML }}<span>Download for <span x-text="download.os">Linux</span></span></a>
+        <a class="btn btn-amber" :href="download.url" href="{{ (index $p.downloads 0).url }}">{{ $down | safeHTML }}<span>Download for <span x-text="download.os">Linux</span><span x-show="download.status" x-text="' (' + download.status + ')'" x-cloak></span></span></a>
         <a class="btn btn-ghost" href="{{ $p.repo }}">{{ $gh | safeHTML }}<span>View on GitHub</span></a>
       </div>
-      <p class="mt-3.5 text-sm text-fog">Windows, macOS, and Linux · <span class="whitespace-nowrap">Installers &amp; portable ZIPs</span> · <a class="text-snow/90 underline hover:text-snow whitespace-nowrap" href="#start">All downloads</a></p>
+      <p class="mt-3.5 text-sm text-fog">Windows, macOS (alpha), and Linux · <span class="whitespace-nowrap">Installers &amp; portable ZIPs</span> · <a class="text-snow/90 underline hover:text-snow whitespace-nowrap" href="#start">All downloads</a></p>
 
       <!-- Real 0.2.0 window renders -->
       <div class="mt-11">
@@ -267,7 +267,7 @@
           <li class="flex flex-col justify-between rounded-lg bg-night-3 p-4 ring-1 ring-line transition hover:ring-amber/60" :class="os === '{{ .id }}' ? 'ring-amber/70' : ''">
             <div>
               <div class="flex items-baseline justify-between gap-2">
-                <span class="font-semibold text-snow">{{ .os }}</span>
+                <span class="flex items-center gap-2 font-semibold text-snow">{{ .os }}{{ with .status }}<span class="rounded bg-amber/15 px-1.5 py-0.5 text-[0.68rem] font-semibold uppercase tracking-wide text-amber ring-1 ring-amber/40">{{ . }}</span>{{ end }}</span>
                 <span class="text-xs text-fog">{{ .arch }}</span>
               </div>
               <a class="mt-3 block rounded-md bg-night-2 px-3 py-2 font-mono text-xs text-snow ring-1 ring-line transition hover:bg-teal hover:ring-amber/60" href="{{ .url }}">{{ .file }}</a>
@@ -316,7 +316,7 @@
         (dict "q" "Does it create Spring Boot projects?" "a" "Yes. New Project creates a Spring Boot web application in Java or Kotlin, built with Maven or Gradle. Choosing dependencies interactively from start.spring.io is planned for a future release.")
         (dict "q" "Can I run a portable copy?" "a" "Yes. Windows and macOS have portable ZIP downloads. Unpack the archive and create a folder named data beside the app (beside WayfarerWanderer.app on macOS) to keep all settings and state inside it. Portable copies do not auto-update.")
         (dict "q" "Can I use JetBrains' own language server?" "a" "Not yet. Support for an optional IntelliJ backend (using your own JetBrains licence) is planned for a future release, while the open-source language servers will remain the default.")
-        (dict "q" "Which platforms are supported?" "a" "Windows (x64), Linux (x64), and macOS (Apple Silicon). You can also build from source on any of these platforms.")
+        (dict "q" "Which platforms are supported?" "a" "Windows (x64), Linux (x64), and macOS (Apple Silicon, alpha). You can also build from source on any of these platforms.")
       }}
       {{ range $i, $f := $faq }}
       <details class="faq py-1">
@@ -335,7 +335,7 @@
     <div class="wrap relative text-center">
       <h2 class="display sec-title mx-auto max-w-[18ch] !text-[clamp(2.2rem,4.6vw,3.6rem)]">Ready for your next JVM project.</h2>
       <div class="mt-9 flex flex-wrap justify-center gap-3">
-        <a class="btn bg-amber-ink text-snow hover:bg-night-3" :href="download.url" href="{{ (index $p.downloads 0).url }}">{{ $down | safeHTML }}<span>Download for <span x-text="download.os">Linux</span></span></a>
+        <a class="btn bg-amber-ink text-snow hover:bg-night-3" :href="download.url" href="{{ (index $p.downloads 0).url }}">{{ $down | safeHTML }}<span>Download for <span x-text="download.os">Linux</span><span x-show="download.status" x-text="' (' + download.status + ')'" x-cloak></span></span></a>
         <a class="btn text-amber-ink ring-1 ring-amber-ink/55 hover:bg-amber-ink/10" href="{{ $p.repo }}">View source</a>
       </div>
       <p class="mt-4 text-sm text-amber-ink/90">v{{ $p.version }} · MIT Open Source · {{ $p.releaseNote }}</p>

@@ -29,11 +29,12 @@ downloads:
   - id: macos
     os: macOS
     arch: Apple Silicon
+    status: alpha
     file: WayfarerWanderer-macos-arm64.dmg
     url: https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-macos-arm64.dmg
     portableFile: WayfarerWanderer-macos-arm64.zip
     portableUrl: https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-macos-arm64.zip
-    note: Ad hoc signed; allow once in System Settings › Privacy & Security.
+    note: Alpha build; ad hoc signed — allow once in System Settings › Privacy & Security.
 
 source:
   needs: .NET SDK 11.0.100, Python 3, and JDK 21
