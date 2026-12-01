@@ -101,6 +101,8 @@ public sealed partial class EditorWindow
         Row(A.NewFile, "New File…", row => AskName("New File", string.Empty, name => CreateFile(row.Into!, name, string.Empty)), Holds);
         Row(A.NewFolder, "New Folder…", row => AskName("New Folder", string.Empty, name => CreateFolder(row.Into!, name)), Holds);
         Row(A.NewType, "Java/Kotlin Class…", row => AskType(row.Into!), Holds);
+        Row(A.NewFxmlView, "JavaFX View…", row => AskName("New JavaFX View", string.Empty, name => CreateFxmlView(row.Into!, name)),
+            row => row.Into is null ? $"Nothing new goes in {row.Name}" : FxmlViewFolders(row.Into) is null ? $"{row.Name} is no package of main sources or resources" : null);
         ClipboardAction(E.Cut, "Cut", row => IdeErrors.Observe(HoldAsync(row, cut: true)), Movable, box => box.Cut());
         ClipboardAction(E.Copy, "Copy", row => IdeErrors.Observe(HoldAsync(row, cut: false)), Movable, box => box.Copy());
         ClipboardAction(E.Paste, "Paste", row => IdeErrors.Observe(PasteAsync(row)),
@@ -198,8 +200,10 @@ public sealed partial class EditorWindow
         }
         if (node.Into is not null)
         {
-            items.AddRange([Sub("Add", Item(A.NewFile), Item(A.NewFolder), Item(A.NewType), new Separator(), Item(A.NewEditorConfig), Item(A.NewGitIgnore),
-                Item(A.NewGitAttributes)), new Separator()]);
+            // A JavaFX view is offered only in a package of main sources or resources, where it can be made.
+            Control[] fxml = FxmlViewFolders(node.Into) is null ? [] : [Item(A.NewFxmlView)];
+            items.AddRange([Sub("Add", [Item(A.NewFile), Item(A.NewFolder), Item(A.NewType), .. fxml, new Separator(), Item(A.NewEditorConfig), Item(A.NewGitIgnore),
+                Item(A.NewGitAttributes)]), new Separator()]);
         }
         List<Control> edit = [];
         if (node.IsMovable)
@@ -490,6 +494,145 @@ public sealed partial class EditorWindow
             }
         }
         return null;
+    }
+
+    /// <summary>New JavaFX View: <c>NameController.java</c> in the folder's package under the module's main Java root,
+    /// and <c>name.fxml</c> naming it as its <c>fx:controller</c> in the same package under the resources root, the view
+    /// opened. A name typed with "Controller" at its end is taken without it. Null when made, else why not.</summary>
+    public string? CreateFxmlView(string into, string name)
+    {
+        const string Suffix = "Controller";
+        string typed = name.Trim();
+        string view = typed.Length > Suffix.Length && typed.EndsWith(Suffix, StringComparison.Ordinal) ? typed[..^Suffix.Length] : typed;
+        if (!IsIdentifier(view))
+        {
+            return $"{typed} is not a view name";
+        }
+        if (FxmlViewFolders(into) is not { } folders)
+        {
+            return $"{Path.GetFileName(Path.TrimEndingDirectorySeparator(into))} is no package of main sources or resources";
+        }
+        string controller = view + Suffix;
+        string below = folders.Package.Replace('.', Path.DirectorySeparatorChar);
+        string javaFolder = Path.Combine(folders.Java, below);
+        string viewFolder = Path.Combine(folders.Resources, below);
+        string fxml = KebabCase(view) + ".fxml";
+        string controllerPath = Path.GetFullPath(Path.Combine(javaFolder, controller + ".java"));
+        if (Stands(controllerPath))
+        {
+            return $"{controller}.java is already there";
+        }
+        if (Stands(Path.Combine(viewFolder, fxml)))
+        {
+            return $"{fxml} is already there";
+        }
+        string qualified = folders.Package.Length == 0 ? controller : $"{folders.Package}.{controller}";
+        string head = folders.Package.Length == 0 ? string.Empty : $"package {folders.Package};\n\n";
+        try
+        {
+            Directory.CreateDirectory(javaFolder);
+            FileText.SaveNew(controllerPath,
+                $"{head}import javafx.fxml.FXML;\n\npublic class {controller} {{\n\n    @FXML\n    private void initialize() {{\n    }}\n}}\n");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return NotMade(controller + ".java", error);
+        }
+        CameOrWent([controllerPath]);
+        string? problem = CreateFile(viewFolder, fxml,
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\n" +
+            "<?import javafx.geometry.Insets?>\n" +
+            "<?import javafx.scene.layout.VBox?>\n\n" +
+            "<VBox xmlns=\"http://javafx.com/javafx\" xmlns:fx=\"http://javafx.com/fxml\"\n" +
+            $"      fx:controller=\"{qualified}\" spacing=\"12\">\n" +
+            "    <padding>\n" +
+            "        <Insets top=\"16\" right=\"16\" bottom=\"16\" left=\"16\"/>\n" +
+            "    </padding>\n" +
+            "</VBox>\n");
+        if (problem is not null)
+        {
+            // The pair is made whole or not at all: the controller made for a view that could not be is taken back.
+            try
+            {
+                File.Delete(controllerPath);
+                CameOrWent([controllerPath]);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+        return problem;
+    }
+
+    /// <summary>Where a JavaFX view made in a folder goes: the main Java and resources roots of the module whose main
+    /// source or resources root holds the folder, and the package the folder is under it; null outside one, or for a
+    /// folder whose path is no package. Before the import has named the roots, Maven's and Gradle's own are taken.</summary>
+    private (string Java, string Resources, string Package)? FxmlViewFolders(string folder)
+    {
+        string canonical = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        string? root = null;
+        string? java = null;
+        string? resources = null;
+        foreach (JvmModule module in Session?.Snapshot?.Modules ?? [])
+        {
+            foreach (JvmSourceRoot source in module.SourceRoots.Where(r => r.Kind is JvmSourceKind.MainJava or JvmSourceKind.MainResources))
+            {
+                string path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(source.Path));
+                if (PathNames.Within(canonical, path) && (root is null || path.Length > root.Length))
+                {
+                    root = path;
+                    string main = Path.Combine(module.Root, "src", "main");
+                    java = module.SourceRoots.FirstOrDefault(r => r.Kind == JvmSourceKind.MainJava)?.Path ?? Path.Combine(main, "java");
+                    resources = module.SourceRoots.FirstOrDefault(r => r.Kind == JvmSourceKind.MainResources)?.Path ?? Path.Combine(main, "resources");
+                }
+            }
+        }
+        if (root is null)
+        {
+            for (string? at = canonical; at is not null; at = Path.GetDirectoryName(at))
+            {
+                if (Path.GetFileName(at) is "java" or "resources" && Path.GetDirectoryName(at) is { } main
+                    && Path.GetFileName(main) == "main" && Path.GetFileName(Path.GetDirectoryName(main)) == "src")
+                {
+                    (root, java, resources) = (at, Path.Combine(main, "java"), Path.Combine(main, "resources"));
+                    break;
+                }
+            }
+        }
+        if (root is null)
+        {
+            return null;
+        }
+        string below = Path.GetRelativePath(root, canonical);
+        string[] parts = below == "." ? [] : below.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return parts.All(IsIdentifier) ? (java!, resources!, string.Join('.', parts)) : null;
+    }
+
+    /// <summary>A type's name as an FXML file's: its words in lower case joined by '-' (TempConverter, temp-converter;
+    /// HTTPStatus, http-status).</summary>
+    public static string KebabCase(string name)
+    {
+        System.Text.StringBuilder made = new(name.Length + 4);
+        for (int i = 0; i < name.Length; i++)
+        {
+            char c = name[i];
+            if (c is '_' or '$')
+            {
+                if (made.Length > 0 && made[^1] != '-')
+                {
+                    made.Append('-');
+                }
+                continue;
+            }
+            bool wordStarts = char.IsUpper(c) && i > 0 && made.Length > 0 && made[^1] != '-' &&
+                (!char.IsUpper(name[i - 1]) || (i + 1 < name.Length && char.IsLower(name[i + 1])));
+            if (wordStarts)
+            {
+                made.Append('-');
+            }
+            made.Append(char.ToLowerInvariant(c));
+        }
+        return made.ToString().Trim('-');
     }
 
     private static bool IsIdentifier(string name) =>

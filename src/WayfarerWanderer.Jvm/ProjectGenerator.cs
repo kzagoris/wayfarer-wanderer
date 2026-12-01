@@ -10,7 +10,11 @@ namespace WayfarerWanderer.Jvm;
 public enum NewProjectKind
 {
     Application,
-    SpringBoot
+    SpringBoot,
+
+    /// <summary>A JavaFX desktop application: an FXML view, its controller, and a Launcher that starts it from the
+    /// classpath on any JDK.</summary>
+    JavaFx
 }
 
 public enum NewProjectLanguage
@@ -70,6 +74,18 @@ public static class ProjectGenerator
     public const string KotlinVersion = "2.4.21";
     public const string SpringBootVersion = "4.1.2";
 
+    /// <summary>The JavaFX a JavaFX starter takes on JDK <see cref="JavaFxModernJdk"/> or newer (an LTS release).</summary>
+    public const string JavaFxVersion = "21.0.7";
+
+    /// <summary>The JavaFX a JavaFX starter takes below JDK <see cref="JavaFxModernJdk"/> (an LTS release).</summary>
+    public const string JavaFxLegacyVersion = "17.0.14";
+
+    /// <summary>The first JDK a JavaFX starter takes <see cref="JavaFxVersion"/> on.</summary>
+    public const int JavaFxModernJdk = 21;
+
+    /// <summary>The javafx-maven-plugin a Maven JavaFX starter runs with (<c>javafx:run</c>).</summary>
+    public const string JavaFxMavenPluginVersion = "0.0.8";
+
     /// <summary>The newest JVM target KotlinVersion emits (<c>JVM_26</c>). When a newer JDK is selected for a Kotlin
     /// starter, the generated build caps its Kotlin JVM target at this version rather than refusing the JDK.</summary>
     public const int KotlinHighestJdk = 26;
@@ -93,9 +109,15 @@ public static class ProjectGenerator
         language == NewProjectLanguage.Kotlin ? KotlinHighestJdk : null;
 
     /// <summary>Whether a starter exists for this kind, language and build. An IntelliJ module is compiled with javac
-    /// alone, so it makes a plain Java application only.</summary>
+    /// alone, so it makes a plain Java application only. A JavaFX starter is Java with Maven or Gradle, which fetch
+    /// JavaFX's jars from Maven Central.</summary>
     public static bool Supports(NewProjectKind kind, NewProjectLanguage language, NewProjectBuild build) =>
-        build != NewProjectBuild.IntelliJ || (kind == NewProjectKind.Application && language == NewProjectLanguage.Java);
+        kind == NewProjectKind.JavaFx
+            ? language == NewProjectLanguage.Java && build != NewProjectBuild.IntelliJ
+            : build != NewProjectBuild.IntelliJ || (kind == NewProjectKind.Application && language == NewProjectLanguage.Java);
+
+    /// <summary>The JavaFX a JavaFX starter on JDK <paramref name="jdk"/> takes.</summary>
+    public static string JavaFxVersionFor(int jdk) => jdk >= JavaFxModernJdk ? JavaFxVersion : JavaFxLegacyVersion;
 
     public static async Task<ProjectGenerationResult> GenerateAsync(
         ProjectGenerationOptions options,
@@ -197,8 +219,9 @@ public static class ProjectGenerator
         }
         if (!Supports(options.Kind, options.Language, options.Build))
         {
-            throw new ProjectGenerationException(
-                "An IntelliJ module builds a plain Java application with javac. Choose Maven or Gradle for a Kotlin or Spring Boot project.");
+            throw new ProjectGenerationException(options.Kind == NewProjectKind.JavaFx
+                ? "A JavaFX project is a Java project built with Maven or Gradle, which fetch JavaFX from Maven Central. Choose Java with Maven or Gradle."
+                : "An IntelliJ module builds a plain Java application with javac. Choose Maven or Gradle for a Kotlin or Spring Boot project.");
         }
 
         string name = options.ProjectName.Trim();
@@ -410,12 +433,18 @@ public static class ProjectGenerator
             .Replace("{{JDK_VERSION}}", EffectiveTargetJdk(values).ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
             .Replace("{{KOTLIN_VERSION}}", KotlinVersion, StringComparison.Ordinal)
             .Replace("{{SPRING_BOOT_VERSION}}", SpringBootVersion, StringComparison.Ordinal)
+            .Replace("{{JAVAFX_VERSION}}", JavaFxVersionFor(values.JdkVersion), StringComparison.Ordinal)
+            .Replace("{{JAVAFX_MAVEN_PLUGIN_VERSION}}", JavaFxMavenPluginVersion, StringComparison.Ordinal)
             .Replace("{{MAVEN_VERSION}}", MavenVersion, StringComparison.Ordinal)
             .Replace("{{GRADLE_VERSION}}", GradleVersion, StringComparison.Ordinal)
             .Replace("{{LAUNCH}}", values.Options.LaunchName, StringComparison.Ordinal);
 
-    private static string TemplateName(NewProjectKind kind) =>
-        kind == NewProjectKind.Application ? "application" : "boot";
+    private static string TemplateName(NewProjectKind kind) => kind switch
+    {
+        NewProjectKind.Application => "application",
+        NewProjectKind.JavaFx => "javafx",
+        _ => "boot",
+    };
 
     private static void WriteTemplateProvenance(
         string staging,
@@ -437,6 +466,7 @@ public static class ProjectGenerator
             maven = values.Options.Build == NewProjectBuild.Maven ? MavenVersion : null,
             kotlin = values.Options.Language == NewProjectLanguage.Kotlin ? KotlinVersion : null,
             springBoot = values.Options.Kind == NewProjectKind.SpringBoot ? SpringBootVersion : null,
+            javafx = values.Options.Kind == NewProjectKind.JavaFx ? JavaFxVersionFor(values.JdkVersion) : null,
             junit = "5.12.2",
             wrappers = Checksums(staging, values.Options.Build),
             source = "Bundled with Wayfarer Wanderer; see THIRD_PARTY_NOTICES.md"
@@ -451,11 +481,15 @@ public static class ProjectGenerator
     {
         string path = Path.Combine(staging, ".wayfarer", "launches", "starter.json");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        string main = values.Options.Kind == NewProjectKind.SpringBoot
-            ? values.Package + ".Application"
-            : IsCompactApp(values)
-                ? "App"
-                : values.Package + ".App";
+        // A JavaFX starter runs its Launcher, which is no Application: the java launcher then asks for no JavaFX modules,
+        // so it starts from the classpath (and under the debugger) on any JDK.
+        string main = values.Options.Kind switch
+        {
+            NewProjectKind.SpringBoot => values.Package + ".Application",
+            NewProjectKind.JavaFx => values.Package + ".Launcher",
+            _ when IsCompactApp(values) => "App",
+            _ => values.Package + ".App",
+        };
         if (values.Options.Language == NewProjectLanguage.Kotlin)
         {
             main += "Kt";
@@ -473,6 +507,7 @@ public static class ProjectGenerator
                 (_, NewProjectBuild.IntelliJ) => "classes",
                 (NewProjectKind.SpringBoot, NewProjectBuild.Maven) => "spring-boot:run",
                 (NewProjectKind.SpringBoot, _) => "bootRun",
+                (NewProjectKind.JavaFx, NewProjectBuild.Maven) => "javafx:run",
                 (_, NewProjectBuild.Maven) => "exec:java",
                 _ => "run"
             },

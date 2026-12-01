@@ -273,6 +273,10 @@ public static class AppActions
     public const string NewFolder = "app.explorer.newFolder";
     public const string NewType = "app.explorer.newType";
 
+    // A JavaFX view: an FXML file and its controller class, made in a package's main source and resources folders: no
+    // keys of Rider's.
+    public const string NewFxmlView = "app.explorer.newFxmlView";
+
     // A folder's .editorconfig, .gitignore and .gitattributes made, or opened where one is: no keys of Rider's.
     public const string NewEditorConfig = "app.explorer.newEditorConfig";
     public const string NewGitIgnore = "app.explorer.newGitIgnore";

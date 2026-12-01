@@ -76,10 +76,20 @@ public sealed class DirectJvmLaunchAdapter : IJvmLaunchAdapter
         {
             arguments.Add("-Dspring.profiles.active=" + configuration.Profile);
         }
-        arguments.Add("-cp");
-        IReadOnlyList<string> classpath = module.Classpath.Runtime.Count > 0
+        IReadOnlyList<string> classpath = WithMainOutputs(module, module.Classpath.Runtime.Count > 0
             ? module.Classpath.Runtime
-            : module.Classpath.Compile;
+            : module.Classpath.Compile);
+        // JavaFX's jars go on the module path, so an Application subclass launched as the main class finds its runtime:
+        // the java launcher refuses one otherwise ("JavaFX runtime components are missing"). VM options that set a
+        // module path are the person's own, and left as they are.
+        if (!NamesModulePath(configuration.VmOptions) && JavaFxModules.Split(classpath) is { Modules.Count: > 0 } javaFx)
+        {
+            arguments.AddRange([
+                "--module-path", string.Join(Path.PathSeparator, javaFx.Modules.Select(m => m.Jar)),
+                "--add-modules", string.Join(',', javaFx.Modules.Select(m => m.Name))]);
+            classpath = javaFx.Classpath;
+        }
+        arguments.Add("-cp");
         arguments.Add(string.Join(Path.PathSeparator, classpath));
         arguments.Add(configuration.MainClass);
         arguments.AddRange(configuration.Arguments);
@@ -118,6 +128,70 @@ public sealed class DirectJvmLaunchAdapter : IJvmLaunchAdapter
 
     private static string FirstNotEmpty(params string?[] values) =>
         values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)) ?? string.Empty;
+
+    /// <summary>A classpath with the main source set's outputs on disk that it lacks (its classes and its resources, an
+    /// FXML view among them) added at its end.</summary>
+    private static IReadOnlyList<string> WithMainOutputs(JvmModule module, IReadOnlyList<string> classpath)
+    {
+        string[] missing = [.. (module.SourceSet("main")?.Outputs ?? [])
+            .Where(output => Path.IsPathFullyQualified(output) && Directory.Exists(output))
+            .Where(output => !classpath.Any(entry => PathNames.Same(entry, output)))];
+        return missing.Length == 0 ? classpath : [.. classpath, .. missing];
+    }
+
+    /// <summary>Whether VM options set the module path or the modules to resolve themselves.</summary>
+    private static bool NamesModulePath(IReadOnlyList<string> options) =>
+        options.Any(option => option is "-p" or "--module-path" or "--add-modules" ||
+            option.StartsWith("--module-path=", StringComparison.Ordinal) ||
+            option.StartsWith("--add-modules=", StringComparison.Ordinal));
+}
+
+/// <summary>The JavaFX modules on a classpath: each <c>javafx-*.jar</c> that is a module (holds <c>module-info.class</c>:
+/// the jars made for a platform) by its module name, and the classpath without any JavaFX jar (Maven's empty jars, which
+/// only name the platform's, among them).</summary>
+public sealed record JavaFxModules(IReadOnlyList<(string Name, string Jar)> Modules, IReadOnlyList<string> Classpath)
+{
+    public static JavaFxModules Split(IReadOnlyList<string> classpath)
+    {
+        List<(string Name, string Jar)> modules = [];
+        List<string> rest = [];
+        foreach (string entry in classpath)
+        {
+            string file = Path.GetFileName(entry);
+            if (!file.StartsWith("javafx-", StringComparison.Ordinal) || !file.EndsWith(".jar", StringComparison.OrdinalIgnoreCase))
+            {
+                rest.Add(entry);
+                continue;
+            }
+            string name = "javafx." + file["javafx-".Length..].Split('-', 2)[0];
+            bool? module = IsModule(entry);
+            if (module is null)
+            {
+                rest.Add(entry);
+            }
+            else if (module.Value && !modules.Any(m => m.Name == name))
+            {
+                modules.Add((name, entry));
+            }
+        }
+        return modules.Count == 0 ? new JavaFxModules([], classpath) : new JavaFxModules(modules, rest);
+    }
+
+    /// <summary>Whether a jar holds <c>module-info.class</c>; null for one that cannot be read, which is left on the
+    /// classpath as it was.</summary>
+    private static bool? IsModule(string jar)
+    {
+        try
+        {
+            using System.IO.Compression.ZipArchive archive = System.IO.Compression.ZipFile.OpenRead(jar);
+            return archive.Entries.Any(e => e.FullName == "module-info.class" ||
+                (e.FullName.StartsWith("META-INF/versions/", StringComparison.Ordinal) && e.FullName.EndsWith("/module-info.class", StringComparison.Ordinal)));
+        }
+        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return null;
+        }
+    }
 }
 
 public sealed class WrapperJvmLaunchAdapter : IJvmLaunchAdapter

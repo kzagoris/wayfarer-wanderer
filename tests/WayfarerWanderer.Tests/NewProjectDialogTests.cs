@@ -27,7 +27,7 @@ public sealed class NewProjectDialogTests : IDisposable
     public void ListsJvmFamiliesWithIntelliJFirstForJava()
     {
         NewProjectDialog dialog = new(folder, jdkHome: folder);
-        Assert.Equal(["Java", "Kotlin", "Spring Boot"], dialog.Listed.Select(f => f.Name));
+        Assert.Equal(["Java", "Kotlin", "Spring Boot", "JavaFX"], dialog.Listed.Select(f => f.Name));
         Assert.Equal("Java", dialog.Family?.Name);
         Assert.Equal([NewProjectBuild.IntelliJ, NewProjectBuild.Maven, NewProjectBuild.Gradle], dialog.Builds);
         Assert.Equal(NewProjectBuild.IntelliJ, dialog.Build);
@@ -63,6 +63,26 @@ public sealed class NewProjectDialogTests : IDisposable
         dialog.Query = "cobol";
         Assert.Empty(dialog.Listed);
         Assert.Null(dialog.Family);
+    }
+
+    [AvaloniaFact]
+    public void JavaFxIsAJavaStarterBuiltWithMavenOrGradle()
+    {
+        NewProjectDialog dialog = new(folder, jdkHome: folder) { Query = "javafx" };
+        Assert.Equal(["JavaFX"], dialog.Listed.Select(f => f.Name));
+        Assert.Equal(NewProjectKind.JavaFx, dialog.Family?.Kind);
+        Assert.Equal([NewProjectLanguage.Java], dialog.Languages);
+        Assert.Equal([NewProjectBuild.Maven, NewProjectBuild.Gradle], dialog.Builds);
+        Assert.True(dialog.AsksCoordinates);
+        Assert.Contains("JavaFX comes from Maven Central", dialog.BuildNote);
+        Assert.Contains("Launcher.java", dialog.Writes);
+        Assert.Contains("main-view.fxml", dialog.Writes);
+        Assert.Contains("pom.xml", dialog.Writes);
+        Assert.Equal(NewProjectKind.JavaFx, dialog.Options().Kind);
+
+        dialog.Build = NewProjectBuild.Gradle;
+        Assert.Contains("build.gradle.kts", dialog.Writes);
+        Assert.Equal(NewProjectBuild.Gradle, dialog.Options().Build);
     }
 
     [AvaloniaFact]

@@ -33,6 +33,8 @@ public sealed record StarterFamily(
             [NewProjectLanguage.Kotlin], [NewProjectBuild.Gradle, NewProjectBuild.Maven]),
         new("Spring Boot", "A Spring Boot web application with a main class and a JUnit test.", NewProjectKind.SpringBoot,
             [NewProjectLanguage.Java, NewProjectLanguage.Kotlin], [NewProjectBuild.Gradle, NewProjectBuild.Maven]),
+        new("JavaFX", "A JavaFX desktop application with an FXML view, its controller and a JUnit test.", NewProjectKind.JavaFx,
+            [NewProjectLanguage.Java], [NewProjectBuild.Maven, NewProjectBuild.Gradle]),
     ];
 
     public bool Matches(string[] words) =>
@@ -785,6 +787,10 @@ public sealed class NewProjectDialog : IdeWindow
             NewProjectBuild.Gradle => $"Gradle {ProjectGenerator.GradleVersion} through its wrapper, which downloads Gradle and the dependencies on the first build. Needs {jdks}.",
             _ => string.Empty,
         };
+        if (family.Kind == NewProjectKind.JavaFx)
+        {
+            buildNote.Text += " JavaFX comes from Maven Central with them, so any JDK runs it.";
+        }
         ShowWrites();
     }
 
@@ -828,12 +834,12 @@ public sealed class NewProjectDialog : IdeWindow
         string main = family.Kind == NewProjectKind.SpringBoot ? "Application" : "App";
         string source = $"{main}.{(chosen == NewProjectLanguage.Kotlin ? "kt" : "java")}";
         string packageName = Package.Length > 0 ? Package : "its package";
-        writes.Text = made switch
-        {
-            NewProjectBuild.IntelliJ => $"Writes {source} in {packageName} under src, {Artifact}.iml and .idea, and a Run {ProjectName} configuration.",
-            NewProjectBuild.Maven => $"Writes {source} and its test in {packageName}, pom.xml and the Maven wrapper, and a Run {ProjectName} configuration.",
-            _ => $"Writes {source} and its test in {packageName}, build.gradle.kts and the Gradle wrapper, and a Run {ProjectName} configuration.",
-        };
+        string buildFiles = made == NewProjectBuild.Maven ? "pom.xml and the Maven wrapper" : "build.gradle.kts and the Gradle wrapper";
+        writes.Text = made == NewProjectBuild.IntelliJ
+            ? $"Writes {source} in {packageName} under src, {Artifact}.iml and .idea, and a Run {ProjectName} configuration."
+            : family.Kind == NewProjectKind.JavaFx
+                ? $"Writes App.java, Launcher.java and MainController.java with its test in {packageName}, main-view.fxml and styles.css in its resources, {buildFiles}, and a Run {ProjectName} configuration."
+                : $"Writes {source} and its test in {packageName}, {buildFiles}, and a Run {ProjectName} configuration.";
     }
 
     /// <summary>An artifact made from a name: lowercase letters, digits, '-' and '.', starting with a letter.</summary>

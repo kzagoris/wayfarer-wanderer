@@ -132,6 +132,65 @@ public sealed class ExplorerActionsTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task NewJavaFxViewMakesTheControllerAndItsFxmlAndOpensTheView()
+    {
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            window.Explorer.Reveal(Path.Combine(root, "app", "src", "main", "java", "demo"));
+            IReadOnlyList<Control> add = Sub(window.Explorer.MenuFor!(window.Explorer.Selected!)!, "Add");
+            Assert.Equal(["New File…", "New Folder…", "Java/Kotlin Class…", "JavaFX View…", ".editorconfig File", ".gitignore File", ".gitattributes File"],
+                Headers(add));
+            Click(Item(add, A.NewFxmlView));
+            NamePopup popup = Assert.IsType<NamePopup>(window.Asking);
+            popup.Text = "not a name";
+            await popup.SubmitAsync();
+            Assert.Equal("not a name is not a view name", popup.Problem);
+            // A name typed with Controller at its end names the view without it.
+            popup.Text = "TempConverterController";
+            await popup.SubmitAsync();
+
+            string controller = Path.Combine(root, "app", "src", "main", "java", "demo", "TempConverterController.java");
+            string view = Path.Combine(root, "app", "src", "main", "resources", "demo", "temp-converter.fxml");
+            Assert.Equal("package demo;\n\nimport javafx.fxml.FXML;\n\npublic class TempConverterController {\n\n    @FXML\n    private void initialize() {\n    }\n}\n",
+                File.ReadAllText(controller));
+            string fxml = File.ReadAllText(view);
+            Assert.Contains("fx:controller=\"demo.TempConverterController\"", fxml, StringComparison.Ordinal);
+            Assert.StartsWith("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n", fxml, StringComparison.Ordinal);
+            Assert.Null(window.Asking);
+            Assert.Equal(view, window.SourcePath);
+
+            // Again from the view's own folder: the same package, and a pair already there is refused whole.
+            window.Explorer.Reveal(Path.GetDirectoryName(view)!);
+            Click(Item(Sub(window.Explorer.MenuFor!(window.Explorer.Selected!)!, "Add"), A.NewFxmlView));
+            popup = Assert.IsType<NamePopup>(window.Asking);
+            popup.Text = "TempConverter";
+            await popup.SubmitAsync();
+            Assert.Equal("TempConverterController.java is already there", popup.Problem);
+            popup.Text = "Settings";
+            await popup.SubmitAsync();
+            Assert.True(File.Exists(Path.Combine(root, "app", "src", "main", "java", "demo", "SettingsController.java")));
+            Assert.Equal(Path.Combine(root, "app", "src", "main", "resources", "demo", "settings.fxml"), window.SourcePath);
+
+            // Outside a package of main sources or resources it is not offered.
+            Assert.DoesNotContain("JavaFX View…", Headers(Sub(window.Explorer.MenuFor!(Choose(window, "docs"))!, "Add")));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [Theory]
+    [InlineData("TempConverter", "temp-converter")]
+    [InlineData("Main", "main")]
+    [InlineData("HTTPStatus", "http-status")]
+    [InlineData("LoginView2", "login-view2")]
+    [InlineData("user_profile", "user-profile")]
+    public void AViewsFxmlFileIsItsNameInKebabCase(string name, string file) =>
+        Assert.Equal(file, EditorWindow.KebabCase(name));
+
+    [AvaloniaFact]
     public async Task RenameMovesTheFileAndTheEditorFollowsIt()
     {
         EditorWindow window = await OpenAsync();

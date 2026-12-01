@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using WayfarerWanderer.Jvm;
@@ -8,10 +9,12 @@ namespace WayfarerWanderer.Tests;
 [Collection(JvmTrustCollection.Name)]
 public sealed class NewProjectTests
 {
+    /// <summary>The console and service starters. A JavaFX starter opens a window and runs until it is closed, so it has
+    /// tests of its own (<see cref="JavaFxBuilds"/>).</summary>
     public static TheoryData<NewProjectKind, NewProjectLanguage, NewProjectBuild> Templates()
     {
         TheoryData<NewProjectKind, NewProjectLanguage, NewProjectBuild> data = new();
-        foreach (NewProjectKind kind in Enum.GetValues<NewProjectKind>())
+        foreach (NewProjectKind kind in Enum.GetValues<NewProjectKind>().Where(kind => kind != NewProjectKind.JavaFx))
         {
             foreach (NewProjectLanguage language in Enum.GetValues<NewProjectLanguage>())
             {
@@ -586,6 +589,194 @@ public sealed class NewProjectTests
         ProjectGenerationException refused = Assert.Throws<ProjectGenerationException>(() =>
             ProjectGenerator.Validate(Options(folder.Path, kind, language, NewProjectBuild.IntelliJ)));
         Assert.Contains("Maven or Gradle", refused.Message);
+    }
+
+    public static TheoryData<NewProjectBuild> JavaFxBuilds() => [NewProjectBuild.Maven, NewProjectBuild.Gradle];
+
+    [Theory]
+    [MemberData(nameof(JavaFxBuilds))]
+    public async Task GeneratesJavaFxStarterWithItsViewControllerAndLauncher(NewProjectBuild build)
+    {
+        using TestFolder folder = new();
+        ProjectGenerationOptions options = Options(folder.Path, NewProjectKind.JavaFx, NewProjectLanguage.Java, build);
+        ProjectGenerationResult result = await ProjectGenerator.GenerateAsync(options, TestContext.Current.CancellationToken);
+
+        string destination = result.Destination;
+        string sources = Path.Combine(destination, "src", "main", "java", "com", "example", "wanderer");
+        string resources = Path.Combine(destination, "src", "main", "resources", "com", "example", "wanderer");
+        foreach (string source in (string[])["App.java", "Launcher.java", "MainController.java"])
+        {
+            Assert.True(File.Exists(Path.Combine(sources, source)), source);
+        }
+        Assert.True(File.Exists(Path.Combine(destination, "src", "test", "java", "com", "example", "wanderer", "MainControllerTest.java")));
+        Assert.True(File.Exists(Path.Combine(resources, "styles.css")));
+        string view = File.ReadAllText(Path.Combine(resources, "main-view.fxml"));
+        Assert.Contains("fx:controller=\"com.example.wanderer.MainController\"", view, StringComparison.Ordinal);
+        Assert.Contains("onAction=\"#onGreet\"", view, StringComparison.Ordinal);
+        Assert.DoesNotContain('\r', view);
+
+        // The Launcher is no Application, so it starts JavaFX from the classpath on any JDK.
+        string launcher = File.ReadAllText(Path.Combine(sources, "Launcher.java"));
+        Assert.Contains("Application.launch(App.class, args);", launcher, StringComparison.Ordinal);
+        Assert.DoesNotContain("extends Application", launcher, StringComparison.Ordinal);
+        Assert.Contains("extends Application", File.ReadAllText(Path.Combine(sources, "App.java")), StringComparison.Ordinal);
+        Assert.Contains("stage.setTitle(\"Wanderer Starter\");", File.ReadAllText(Path.Combine(sources, "App.java")), StringComparison.Ordinal);
+
+        string javaFx = ProjectGenerator.JavaFxVersionFor(JdkMajor(options.JdkHome)!.Value);
+        string descriptor = File.ReadAllText(Path.Combine(destination, build == NewProjectBuild.Maven ? "pom.xml" : "build.gradle.kts"));
+        Assert.DoesNotContain("{{", descriptor, StringComparison.Ordinal);
+        Assert.Contains(javaFx, descriptor, StringComparison.Ordinal);
+        Assert.Contains("com.example.wanderer.Launcher", descriptor, StringComparison.Ordinal);
+        if (build == NewProjectBuild.Maven)
+        {
+            Assert.Contains("<artifactId>javafx-controls</artifactId>", descriptor, StringComparison.Ordinal);
+            Assert.Contains("<artifactId>javafx-fxml</artifactId>", descriptor, StringComparison.Ordinal);
+            Assert.Contains($"<artifactId>javafx-maven-plugin</artifactId><version>{ProjectGenerator.JavaFxMavenPluginVersion}</version>", descriptor, StringComparison.Ordinal);
+            Assert.True(File.Exists(Path.Combine(destination, ".mvn", "wrapper", "maven-wrapper.properties")));
+        }
+        else
+        {
+            Assert.Contains("org.openjfx:javafx-$module:$javafxVersion:$javafxPlatform", descriptor, StringComparison.Ordinal);
+            Assert.Contains("\"fxml\"", descriptor, StringComparison.Ordinal);
+            Assert.True(File.Exists(Path.Combine(destination, "settings.gradle.kts")));
+            Assert.True(File.Exists(Path.Combine(destination, "gradle", "wrapper", "gradle-wrapper.jar")));
+        }
+
+        using JsonDocument launch = JsonDocument.Parse(File.ReadAllText(result.LaunchConfigurationPath));
+        Assert.Equal("com.example.wanderer.Launcher", launch.RootElement.GetProperty("mainClass").GetString());
+        Assert.Equal(build == NewProjectBuild.Maven ? "javafx:run" : "run", launch.RootElement.GetProperty("buildTask").GetString());
+        using JsonDocument provenance = JsonDocument.Parse(File.ReadAllText(Path.Combine(destination, ".wayfarer", "template.json")));
+        Assert.Equal("JavaFx", provenance.RootElement.GetProperty("kind").GetString());
+        Assert.Equal(javaFx, provenance.RootElement.GetProperty("javafx").GetString());
+    }
+
+    [Fact]
+    public async Task JavaFxVersionFollowsTheJdk()
+    {
+        Assert.Equal(ProjectGenerator.JavaFxLegacyVersion, ProjectGenerator.JavaFxVersionFor(17));
+        Assert.Equal(ProjectGenerator.JavaFxLegacyVersion, ProjectGenerator.JavaFxVersionFor(ProjectGenerator.JavaFxModernJdk - 1));
+        Assert.Equal(ProjectGenerator.JavaFxVersion, ProjectGenerator.JavaFxVersionFor(ProjectGenerator.JavaFxModernJdk));
+        Assert.Equal(ProjectGenerator.JavaFxVersion, ProjectGenerator.JavaFxVersionFor(26));
+
+        using TestFolder folder = new();
+        foreach ((string release, string expected) in (ValueTuple<string, string>[])[("17.0.12", ProjectGenerator.JavaFxLegacyVersion), ("25", ProjectGenerator.JavaFxVersion)])
+        {
+            string jdk = Path.Combine(folder.Path, "jdk-" + release);
+            Directory.CreateDirectory(Path.Combine(jdk, "bin"));
+            File.WriteAllText(Path.Combine(jdk, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java"), "");
+            File.WriteAllText(Path.Combine(jdk, "bin", OperatingSystem.IsWindows() ? "javac.exe" : "javac"), "");
+            File.WriteAllText(Path.Combine(jdk, "release"), $"JAVA_VERSION=\"{release}\"");
+            ProjectGenerationOptions options = Options(Path.Combine(folder.Path, "projects-" + release), NewProjectKind.JavaFx,
+                NewProjectLanguage.Java, NewProjectBuild.Maven, jdk);
+            ProjectGenerationResult result = await ProjectGenerator.GenerateAsync(options, TestContext.Current.CancellationToken);
+            Assert.Contains($"<javafx.version>{expected}</javafx.version>", File.ReadAllText(Path.Combine(result.Destination, "pom.xml")), StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
+    [InlineData(NewProjectLanguage.Java, NewProjectBuild.IntelliJ)]
+    [InlineData(NewProjectLanguage.Kotlin, NewProjectBuild.Maven)]
+    [InlineData(NewProjectLanguage.Kotlin, NewProjectBuild.Gradle)]
+    public void JavaFxIsJavaWithMavenOrGradleOnly(NewProjectLanguage language, NewProjectBuild build)
+    {
+        Assert.True(ProjectGenerator.Supports(NewProjectKind.JavaFx, NewProjectLanguage.Java, NewProjectBuild.Maven));
+        Assert.True(ProjectGenerator.Supports(NewProjectKind.JavaFx, NewProjectLanguage.Java, NewProjectBuild.Gradle));
+        Assert.False(ProjectGenerator.Supports(NewProjectKind.JavaFx, language, build));
+        using TestFolder folder = new();
+        ProjectGenerationException refused = Assert.Throws<ProjectGenerationException>(() =>
+            ProjectGenerator.Validate(Options(folder.Path, NewProjectKind.JavaFx, language, build)));
+        Assert.Contains("JavaFX", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Maven or Gradle", refused.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>The bundled manifest names exactly the template folders there are, and the versions the generator writes.</summary>
+    [Fact]
+    public void ManifestNamesEveryTemplateAndTheVersionsTheGeneratorWrites()
+    {
+        string root = Repo.At("templates/jvm");
+        using JsonDocument manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "manifest.json")));
+        JsonElement document = manifest.RootElement;
+        Assert.Equal(ProjectGenerator.TemplateVersion, document.GetProperty("templateVersion").GetString());
+
+        string templates = Path.Combine(root, "templates");
+        string[] folders = [.. Directory.EnumerateDirectories(templates)
+            .SelectMany(Directory.EnumerateDirectories)
+            .SelectMany(Directory.EnumerateDirectories)
+            .Select(folder => Path.GetRelativePath(templates, folder).Replace('\\', '/'))
+            .Order(StringComparer.Ordinal)];
+        string[] listed = [.. document.GetProperty("templates").EnumerateArray().Select(t => t.GetString()!).Order(StringComparer.Ordinal)];
+        Assert.Equal(folders, listed);
+        foreach (NewProjectKind kind in Enum.GetValues<NewProjectKind>())
+        {
+            foreach (NewProjectLanguage language in Enum.GetValues<NewProjectLanguage>())
+            {
+                foreach (NewProjectBuild build in Enum.GetValues<NewProjectBuild>().Where(build => ProjectGenerator.Supports(kind, language, build)))
+                {
+                    string name = kind switch { NewProjectKind.Application => "application", NewProjectKind.JavaFx => "javafx", _ => "boot" };
+                    Assert.Contains($"{name}/{language}/{build}".ToLowerInvariant(), listed);
+                }
+            }
+        }
+
+        JsonElement versions = document.GetProperty("versions");
+        Assert.Equal(ProjectGenerator.MavenVersion, versions.GetProperty("maven").GetString());
+        Assert.Equal(ProjectGenerator.GradleVersion, versions.GetProperty("gradle").GetString());
+        Assert.Equal(ProjectGenerator.KotlinVersion, versions.GetProperty("kotlin").GetString());
+        Assert.Equal(ProjectGenerator.SpringBootVersion, versions.GetProperty("springBoot").GetString());
+        Assert.Equal(ProjectGenerator.JavaFxVersion, versions.GetProperty("javafx").GetString());
+        Assert.Equal(ProjectGenerator.JavaFxLegacyVersion, versions.GetProperty("javafxLegacy").GetString());
+        Assert.Equal(ProjectGenerator.JavaFxMavenPluginVersion, versions.GetProperty("javafxMavenPlugin").GetString());
+    }
+
+    /// <summary>A JavaFX starter imports, builds and runs its test without a build file edited; its Launcher and App are
+    /// both main classes, JavaFX's controls and FXML are on the runtime classpath, and a direct launch of App (an
+    /// Application) puts JavaFX on the module path.</summary>
+    [Theory]
+    [MemberData(nameof(JavaFxBuilds))]
+    public async Task JavaFxStarterImportsBuildsAndPutsJavaFxOnTheRuntimeClasspath(NewProjectBuild build)
+    {
+        using TestFolder folder = new();
+        ProjectGenerationResult generated = await ProjectGenerator.GenerateAsync(
+            Options(folder.Path, NewProjectKind.JavaFx, NewProjectLanguage.Java, build),
+            TestContext.Current.CancellationToken);
+        WorkspaceTrust.Trust(generated.Destination);
+        try
+        {
+            WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(generated.Destination, 1, TestContext.Current.CancellationToken);
+            JvmModule module = Assert.Single(snapshot.Modules);
+            ProcessResult built = await new JvmBuild().RunAsync(
+                snapshot,
+                new JvmBuildRequest(generated.Destination, module.Id, "test", []),
+                cancellationToken: TestContext.Current.CancellationToken);
+            string output = string.Join(Environment.NewLine, built.Output.Select(line => line.Line));
+            Assert.True(built.ExitCode == 0, "The generated JavaFX build failed:\n" + output);
+            Assert.Contains(built.Output, line => line.Line.Contains("BUILD SUCCESS", StringComparison.OrdinalIgnoreCase));
+
+            Assert.Contains(module.MainClasses, main => main.ClassName == "com.example.wanderer.Launcher");
+            Assert.Contains(module.MainClasses, main => main.ClassName == "com.example.wanderer.App");
+            Assert.Contains(module.Classpath.Runtime, entry => Path.GetFileName(entry).StartsWith("javafx-controls-", StringComparison.Ordinal));
+            Assert.Contains(module.Classpath.Runtime, entry => Path.GetFileName(entry).StartsWith("javafx-fxml-", StringComparison.Ordinal));
+
+            ProcessStartInfo start = new DirectJvmLaunchAdapter().Command(snapshot, new JvmLaunchConfiguration
+            {
+                Name = "App", Module = module.Id, MainClass = "com.example.wanderer.App", WorkingDirectory = module.Root,
+            });
+            List<string> arguments = [.. start.ArgumentList];
+            int modules = arguments.IndexOf("--add-modules");
+            Assert.True(modules >= 0, string.Join(' ', arguments));
+            Assert.Contains("javafx.controls", arguments[modules + 1].Split(','));
+            Assert.Contains("javafx.fxml", arguments[modules + 1].Split(','));
+            string modulePath = arguments[arguments.IndexOf("--module-path") + 1];
+            Assert.Contains(modulePath.Split(Path.PathSeparator), jar => Path.GetFileName(jar).StartsWith("javafx-graphics-", StringComparison.Ordinal));
+            string classpath = arguments[arguments.IndexOf("-cp") + 1];
+            Assert.DoesNotContain(classpath.Split(Path.PathSeparator), entry => Path.GetFileName(entry).StartsWith("javafx-", StringComparison.Ordinal));
+            Assert.Contains(classpath.Split(Path.PathSeparator), entry =>
+                File.Exists(Path.Combine(entry, "com", "example", "wanderer", "main-view.fxml")));
+        }
+        finally
+        {
+            WorkspaceTrust.TakeBack(generated.Destination);
+        }
     }
 
     private static ProjectGenerationOptions Options(
