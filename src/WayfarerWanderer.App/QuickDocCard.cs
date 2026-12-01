@@ -166,7 +166,9 @@ public sealed class QuickDocCard
         IsSticky = sticky;
         closeGeneration++;
 
-        Size room = TopLevel.GetTopLevel(editor)?.ClientSize ?? OverlayLayer.GetOverlayLayer(editor)?.Bounds.Size ?? new Size(800, 600);
+        // The room in the card's own units, since it is drawn at the interface's scale.
+        Size room = (TopLevel.GetTopLevel(editor)?.ClientSize ?? OverlayLayer.GetOverlayLayer(editor)?.Bounds.Size ?? new Size(800, 600))
+            / InterfaceScale.Factor;
         double maxWidth = Math.Clamp(room.Width - (Gaps.Group * 2), MinCardWidth, PopupFrame.Medium);
         frame.MaxWidth = maxWidth;
         scroller.MaxHeight = Math.Clamp(room.Height * 0.58, 180, MaxCardHeight);
@@ -219,8 +221,9 @@ public sealed class QuickDocCard
             return false;
         }
         Size room = TopLevel.GetTopLevel(editor)?.ClientSize ?? layer.Bounds.Size;
-        frame.Measure(new Size(frame.MaxWidth, Math.Max(120, room.Height - Gaps.Group)));
-        Size size = frame.DesiredSize;
+        double scale = InterfaceScale.Overlaid(frame);
+        frame.Measure(new Size(frame.MaxWidth, Math.Max(120, (room.Height / scale) - Gaps.Group)));
+        Size size = frame.DesiredSize * scale;
         double left = Math.Max(Gaps.Normal, Math.Min(place.X, room.Width - size.Width - Gaps.Normal));
         double belowRoom = room.Height - place.Y - Gaps.Normal;
         double aboveRoom = top.Y - Gaps.Normal;

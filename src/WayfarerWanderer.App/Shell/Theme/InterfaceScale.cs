@@ -18,6 +18,21 @@ internal static class InterfaceScale
 
     public static void Use(Application app, double factor) => app.Resources[Key] = new ScaleTransform(factor, factor);
 
+    /// <summary>The scale the windows' content is drawn at.</summary>
+    public static double Factor =>
+        Application.Current?.Resources.TryGetValue(Key, out object? found) == true && found is ScaleTransform scale ? scale.ScaleX : 1;
+
+    /// <summary>Draws a card put in a window's overlay layer (which lies above the scaled content, so is not scaled with
+    /// it) at the content's scale, growing from its top left corner; the scale, by which its measured size grows on
+    /// screen.</summary>
+    public static double Overlaid(Control card)
+    {
+        double factor = Factor;
+        card.RenderTransformOrigin = RelativePoint.TopLeft;
+        card.RenderTransform = factor == 1 ? null : new ScaleTransform(factor, factor);
+        return factor;
+    }
+
     public static void Install()
     {
         TemplatedControl.TemplateAppliedEvent.AddClassHandler<Window>((window, e) =>

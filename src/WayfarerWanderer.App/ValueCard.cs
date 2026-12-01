@@ -57,8 +57,9 @@ public sealed class ValueCard
         }
         Watch();
         frame.IsVisible = true;
+        double scale = InterfaceScale.Overlaid(frame);
         frame.Measure(Size.Infinity);
-        Size size = frame.DesiredSize;
+        Size size = frame.DesiredSize * scale;
         Size room = TopLevel.GetTopLevel(anchor)?.ClientSize ?? layer.Bounds.Size;
         Canvas.SetLeft(frame, Math.Max(0, Math.Min(place.X, room.Width - size.Width)));
         Canvas.SetTop(frame, place.Y + size.Height > room.Height ? Math.Max(0, place.Y - size.Height - 20) : place.Y);

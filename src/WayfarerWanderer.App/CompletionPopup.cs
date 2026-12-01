@@ -6,6 +6,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Passenger.Editor;
+using WayfarerWanderer.App.Shell;
 
 namespace WayfarerWanderer.App;
 
@@ -73,7 +74,7 @@ public sealed class CompletionPopup
 
     /// <summary>Where the list stands in the editor's coordinates while it is open: for tests.</summary>
     public Rect? Place => IsOpen && frame.Parent is Visual layer && layer.TranslatePoint(new Point(Canvas.GetLeft(frame), Canvas.GetTop(frame)), editor) is { } at
-        ? new Rect(at, frame.DesiredSize) : null;
+        ? new Rect(at, frame.DesiredSize * InterfaceScale.Factor) : null;
 
     /// <summary>How far right of the list's left edge a suggestion's name begins: the list stands that far left of the
     /// word so the names line up under what was typed.</summary>
@@ -129,8 +130,9 @@ public sealed class CompletionPopup
             layer.Children.Add(frame);
         }
         frame.IsVisible = true;
+        double scale = InterfaceScale.Overlaid(frame);
         frame.Measure(Size.Infinity);
-        Size size = frame.DesiredSize;
+        Size size = frame.DesiredSize * scale;
         // The overlay may be laid out at no size of its own; the window's client area is the room it draws in.
         Size room = TopLevel.GetTopLevel(editor)?.ClientSize ?? layer.Bounds.Size;
         double top = at.Y + lineHeight;
@@ -138,7 +140,7 @@ public sealed class CompletionPopup
         {
             top = at.Y - size.Height;
         }
-        double left = Math.Max(0, Math.Min(at.X - TextInset, room.Width - size.Width));
+        double left = Math.Max(0, Math.Min(at.X - (TextInset * scale), room.Width - size.Width));
         Canvas.SetLeft(frame, left);
         Canvas.SetTop(frame, top);
         return true;
