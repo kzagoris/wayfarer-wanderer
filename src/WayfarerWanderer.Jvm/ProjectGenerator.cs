@@ -498,7 +498,9 @@ public static class ProjectGenerator
         {
             Id = "starter",
             Name = values.Options.LaunchName,
-            Module = values.Artifact,
+            // The module as the import names it: an IntelliJ module by its name, a Maven or Gradle root project as ".",
+            // so Run and Debug find this configuration for its main class.
+            Module = values.Options.Build == NewProjectBuild.IntelliJ ? values.Artifact : ".",
             MainClass = main,
             WorkingDirectory = values.Destination,
             Profile = string.Empty,

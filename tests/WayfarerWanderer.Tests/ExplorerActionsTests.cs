@@ -146,6 +146,10 @@ public sealed class ExplorerActionsTests : IDisposable
             popup.Text = "not a name";
             await popup.SubmitAsync();
             Assert.Equal("not a name is not a view name", popup.Problem);
+            // Nothing but separators would leave the view's file only its extension.
+            popup.Text = "__";
+            await popup.SubmitAsync();
+            Assert.Equal("__ is not a view name", popup.Problem);
             // A name typed with Controller at its end names the view without it.
             popup.Text = "TempConverterController";
             await popup.SubmitAsync();

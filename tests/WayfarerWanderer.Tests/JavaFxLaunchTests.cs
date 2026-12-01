@@ -51,11 +51,63 @@ public sealed class JavaFxLaunchTests : IDisposable
     }
 
     [Fact]
+    public void AJarNamedLikeJavaFxThatOpenJfxDidNotMakeStaysOnTheClasspath()
+    {
+        string classes = Directory.CreateDirectory(Path.Combine(root, "classes")).FullName;
+        string controlsWin = Jar("javafx-controls-21.0.7-win.jar", module: true);
+        string widgets = Jar("javafx-widgets-1.0.jar", module: false);
+        string weaver = Jar("javafx-weaver-core-1.3.0.jar", module: true);
+
+        ProcessStartInfo start = Command([classes, controlsWin, widgets, weaver]);
+
+        Assert.Equal(
+        [
+            "--module-path", controlsWin, "--add-modules", "javafx.controls",
+            "-cp", string.Join(Path.PathSeparator, classes, widgets, weaver), "example.App",
+        ], start.ArgumentList);
+    }
+
+    [Fact]
+    public void ModulesTheVmOptionsAddAreAddedBesideJavaFxs()
+    {
+        string classes = Directory.CreateDirectory(Path.Combine(root, "classes")).FullName;
+        string controlsWin = Jar("javafx-controls-21.0.7-win.jar", module: true);
+
+        ProcessStartInfo start = Command([classes, controlsWin], ["--add-modules=jdk.incubator.vector"]);
+
+        Assert.Equal(
+        [
+            "--add-modules=jdk.incubator.vector", "--module-path", controlsWin, "--add-modules", "javafx.controls",
+            "-cp", classes, "example.App",
+        ], start.ArgumentList);
+    }
+
+    [Fact]
+    public void JavaFxRunTakesTheProgramsArgumentsAsOneProperty()
+    {
+        File.WriteAllText(Path.Combine(root, OperatingSystem.IsWindows() ? "mvnw.cmd" : "mvnw"), "");
+        JvmToolchain toolchain = new(Path.Combine(root, "jdk"), 21, null);
+        JvmModule module = new(".", "app", root, [], new JvmClasspath([], [], []), toolchain, toolchain, toolchain, ["compile"],
+            [new JvmMainClass("example.Launcher", string.Empty)]);
+        WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Maven, "pom.xml", toolchain, [module]);
+
+        ProcessStartInfo start = new WrapperJvmLaunchAdapter().Command(snapshot, new JvmLaunchConfiguration
+        {
+            Name = "Run", Module = ".", MainClass = "example.Launcher", BuildTask = "javafx:run", Arguments = ["demo", "two words"],
+        });
+
+        string command = string.Join(" ", start.ArgumentList);
+        Assert.Contains("javafx:run", command, StringComparison.Ordinal);
+        Assert.Contains("-Djavafx.args=demo \"two words\"", command, StringComparison.Ordinal);
+        Assert.DoesNotContain("demo", start.ArgumentList);
+    }
+
+    [Fact]
     public void VmOptionsThatSetAModulePathAreLeftAsThePersonWroteThem()
     {
         string classes = Directory.CreateDirectory(Path.Combine(root, "classes")).FullName;
         string controlsWin = Jar("javafx-controls-21.0.7-win.jar", module: true);
-        string[] options = ["--module-path", "C:/fx/lib", "--add-modules", "javafx.controls"];
+        string[] options = ["-p", "C:/fx/lib", "--add-modules", "javafx.controls"];
 
         ProcessStartInfo start = Command([classes, controlsWin], options);
 

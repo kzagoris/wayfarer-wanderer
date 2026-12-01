@@ -504,7 +504,8 @@ public sealed partial class EditorWindow
         const string Suffix = "Controller";
         string typed = name.Trim();
         string view = typed.Length > Suffix.Length && typed.EndsWith(Suffix, StringComparison.Ordinal) ? typed[..^Suffix.Length] : typed;
-        if (!IsIdentifier(view))
+        // A name of '_' and '$' alone would leave the view's file nothing but its extension.
+        if (!IsIdentifier(view) || KebabCase(view).Length == 0)
         {
             return $"{typed} is not a view name";
         }
@@ -528,11 +529,15 @@ public sealed partial class EditorWindow
         }
         string qualified = folders.Package.Length == 0 ? controller : $"{folders.Package}.{controller}";
         string head = folders.Package.Length == 0 ? string.Empty : $"package {folders.Package};\n\n";
+        string controllerText = $"{head}import javafx.fxml.FXML;\n\npublic class {controller} {{\n\n    @FXML\n    private void initialize() {{\n    }}\n}}\n";
         try
         {
             Directory.CreateDirectory(javaFolder);
-            FileText.SaveNew(controllerPath,
-                $"{head}import javafx.fxml.FXML;\n\npublic class {controller} {{\n\n    @FXML\n    private void initialize() {{\n    }}\n}}\n");
+            // Only where no file is there yet: one another program made since the check above is left as it is.
+            if (FileText.SaveNewOnly(controllerPath, controllerText) is null)
+            {
+                return $"{controller}.java is already there";
+            }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -551,11 +556,15 @@ public sealed partial class EditorWindow
             "</VBox>\n");
         if (problem is not null)
         {
-            // The pair is made whole or not at all: the controller made for a view that could not be is taken back.
+            // The pair is made whole or not at all: the controller made for a view that could not be is taken back, while
+            // it is still the file written here.
             try
             {
-                File.Delete(controllerPath);
-                CameOrWent([controllerPath]);
+                if (FileText.Load(controllerPath)?.Text.ReplaceLineEndings("\n") == controllerText)
+                {
+                    File.Delete(controllerPath);
+                    CameOrWent([controllerPath]);
+                }
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
@@ -564,9 +573,10 @@ public sealed partial class EditorWindow
         return problem;
     }
 
-    /// <summary>Where a JavaFX view made in a folder goes: the main Java and resources roots of the module whose main
-    /// source or resources root holds the folder, and the package the folder is under it; null outside one, or for a
-    /// folder whose path is no package. Before the import has named the roots, Maven's and Gradle's own are taken.</summary>
+    /// <summary>Where a JavaFX view made in a folder goes: the main source or resources root of the module's main source
+    /// set that holds the folder, with the first root of the other kind in that set (Maven's and Gradle's own where it has
+    /// none), and the package the folder is under it; null outside one, or for a folder whose path is no package. Before
+    /// the import has named the roots, Maven's and Gradle's own are taken.</summary>
     private (string Java, string Resources, string Package)? FxmlViewFolders(string folder)
     {
         string canonical = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
@@ -575,19 +585,24 @@ public sealed partial class EditorWindow
         string? resources = null;
         foreach (JvmModule module in Session?.Snapshot?.Modules ?? [])
         {
-            foreach (JvmSourceRoot source in module.SourceRoots.Where(r => r.Kind is JvmSourceKind.MainJava or JvmSourceKind.MainResources))
+            JvmSourceRoot[] roots = [.. (module.SourceSet("main")?.Roots ?? module.SourceRoots)
+                .Where(r => r.Kind is JvmSourceKind.MainJava or JvmSourceKind.MainResources)];
+            foreach (JvmSourceRoot source in roots)
             {
                 string path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(source.Path));
                 if (PathNames.Within(canonical, path) && (root is null || path.Length > root.Length))
                 {
                     root = path;
                     string main = Path.Combine(module.Root, "src", "main");
-                    java = module.SourceRoots.FirstOrDefault(r => r.Kind == JvmSourceKind.MainJava)?.Path ?? Path.Combine(main, "java");
-                    resources = module.SourceRoots.FirstOrDefault(r => r.Kind == JvmSourceKind.MainResources)?.Path ?? Path.Combine(main, "resources");
+                    java = source.Kind == JvmSourceKind.MainJava ? path
+                        : roots.FirstOrDefault(r => r.Kind == JvmSourceKind.MainJava)?.Path ?? Path.Combine(main, "java");
+                    resources = source.Kind == JvmSourceKind.MainResources ? path
+                        : roots.FirstOrDefault(r => r.Kind == JvmSourceKind.MainResources)?.Path ?? Path.Combine(main, "resources");
                 }
             }
         }
-        if (root is null)
+        // The convention stands in only until the import names the roots: a folder the build leaves out takes no view.
+        if (root is null && Session?.Snapshot is null)
         {
             for (string? at = canonical; at is not null; at = Path.GetDirectoryName(at))
             {

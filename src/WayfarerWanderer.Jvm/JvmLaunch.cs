@@ -81,7 +81,7 @@ public sealed class DirectJvmLaunchAdapter : IJvmLaunchAdapter
             : module.Classpath.Compile);
         // JavaFX's jars go on the module path, so an Application subclass launched as the main class finds its runtime:
         // the java launcher refuses one otherwise ("JavaFX runtime components are missing"). VM options that set a
-        // module path are the person's own, and left as they are.
+        // module path are the person's own, and left as they are; modules they add are added beside JavaFX's.
         if (!NamesModulePath(configuration.VmOptions) && JavaFxModules.Split(classpath) is { Modules.Count: > 0 } javaFx)
         {
             arguments.AddRange([
@@ -139,18 +139,19 @@ public sealed class DirectJvmLaunchAdapter : IJvmLaunchAdapter
         return missing.Length == 0 ? classpath : [.. classpath, .. missing];
     }
 
-    /// <summary>Whether VM options set the module path or the modules to resolve themselves.</summary>
+    /// <summary>Whether VM options set the module path themselves.</summary>
     private static bool NamesModulePath(IReadOnlyList<string> options) =>
-        options.Any(option => option is "-p" or "--module-path" or "--add-modules" ||
-            option.StartsWith("--module-path=", StringComparison.Ordinal) ||
-            option.StartsWith("--add-modules=", StringComparison.Ordinal));
+        options.Any(option => option is "-p" or "--module-path" || option.StartsWith("--module-path=", StringComparison.Ordinal));
 }
 
-/// <summary>The JavaFX modules on a classpath: each <c>javafx-*.jar</c> that is a module (holds <c>module-info.class</c>:
-/// the jars made for a platform) by its module name, and the classpath without any JavaFX jar (Maven's empty jars, which
-/// only name the platform's, among them).</summary>
+/// <summary>The JavaFX modules on a classpath: each OpenJFX jar (<c>javafx-base</c>, <c>-graphics</c>, <c>-controls</c>,
+/// <c>-fxml</c>, <c>-media</c>, <c>-swing</c>, <c>-web</c>) that is a module (holds <c>module-info.class</c>: the jars made
+/// for a platform) by its module name, and the classpath without those jars and their empty companions (Maven's jars
+/// without a platform, which only name the platform's). Any other jar, whatever its name, stays on the classpath.</summary>
 public sealed record JavaFxModules(IReadOnlyList<(string Name, string Jar)> Modules, IReadOnlyList<string> Classpath)
 {
+    private static readonly string[] OpenJfx = ["base", "graphics", "controls", "fxml", "media", "swing", "web"];
+
     public static JavaFxModules Split(IReadOnlyList<string> classpath)
     {
         List<(string Name, string Jar)> modules = [];
@@ -158,12 +159,14 @@ public sealed record JavaFxModules(IReadOnlyList<(string Name, string Jar)> Modu
         foreach (string entry in classpath)
         {
             string file = Path.GetFileName(entry);
-            if (!file.StartsWith("javafx-", StringComparison.Ordinal) || !file.EndsWith(".jar", StringComparison.OrdinalIgnoreCase))
+            string[] parts = file.Split('-', 3);
+            if (parts.Length < 3 || parts[0] != "javafx" || !OpenJfx.Contains(parts[1], StringComparer.Ordinal) ||
+                !char.IsAsciiDigit(parts[2].FirstOrDefault()) || !file.EndsWith(".jar", StringComparison.OrdinalIgnoreCase))
             {
                 rest.Add(entry);
                 continue;
             }
-            string name = "javafx." + file["javafx-".Length..].Split('-', 2)[0];
+            string name = "javafx." + parts[1];
             bool? module = IsModule(entry);
             if (module is null)
             {
@@ -236,6 +239,13 @@ public sealed class WrapperJvmLaunchAdapter : IJvmLaunchAdapter
                     arguments.RemoveAll(argument => configuration.Arguments.Contains(argument, StringComparer.Ordinal));
                     arguments.Add("-Dexec.args=" + string.Join(" ", configuration.Arguments.Select(QuoteArgument)));
                 }
+            }
+            else if (task == "javafx:run")
+            {
+                // The javafx-maven-plugin takes the program's arguments as one property, never as Maven goals.
+                arguments = configuration.Arguments.Count > 0
+                    ? ["-Djavafx.args=" + string.Join(" ", configuration.Arguments.Select(QuoteArgument))]
+                    : [];
             }
             else if (task == "spring-boot:run")
             {

@@ -100,6 +100,8 @@ public sealed class NewProjectTests
         Assert.Equal("Run starter", launchElement.GetProperty("name").GetString());
         Assert.Equal("com.example.wanderer." + entry + (language == NewProjectLanguage.Kotlin ? "Kt" : ""),
             launchElement.GetProperty("mainClass").GetString());
+        // A Maven or Gradle root project imports as module ".", which is how Run and Debug look the configuration up.
+        Assert.Equal(".", launchElement.GetProperty("module").GetString());
         LaunchConfigurationStore store = new(Path.Combine(destination, ".wayfarer", "launches"));
         Assert.Single(await store.ListAsync(TestContext.Current.CancellationToken));
         using JsonDocument provenance = JsonDocument.Parse(
@@ -644,6 +646,7 @@ public sealed class NewProjectTests
 
         using JsonDocument launch = JsonDocument.Parse(File.ReadAllText(result.LaunchConfigurationPath));
         Assert.Equal("com.example.wanderer.Launcher", launch.RootElement.GetProperty("mainClass").GetString());
+        Assert.Equal(".", launch.RootElement.GetProperty("module").GetString());
         Assert.Equal(build == NewProjectBuild.Maven ? "javafx:run" : "run", launch.RootElement.GetProperty("buildTask").GetString());
         using JsonDocument provenance = JsonDocument.Parse(File.ReadAllText(Path.Combine(destination, ".wayfarer", "template.json")));
         Assert.Equal("JavaFx", provenance.RootElement.GetProperty("kind").GetString());
@@ -752,8 +755,17 @@ public sealed class NewProjectTests
             Assert.True(built.ExitCode == 0, "The generated JavaFX build failed:\n" + output);
             Assert.Contains(built.Output, line => line.Line.Contains("BUILD SUCCESS", StringComparison.OrdinalIgnoreCase));
 
-            Assert.Contains(module.MainClasses, main => main.ClassName == "com.example.wanderer.Launcher");
+            // The build names Launcher, so it is the main class Run takes first; App is found in the sources after it.
+            Assert.Equal("com.example.wanderer.Launcher", module.MainClasses[0].ClassName);
+            Assert.True(module.MainClasses[0].Configured);
             Assert.Contains(module.MainClasses, main => main.ClassName == "com.example.wanderer.App");
+
+            // The starter's own configuration names the module as the import does, as Run and Debug match it.
+            JvmLaunchConfiguration starter = Assert.Single(await new LaunchConfigurationStore(
+                Path.Combine(generated.Destination, ".wayfarer", "launches")).ListAsync(TestContext.Current.CancellationToken));
+            Assert.Equal(module.Id, starter.Module);
+            Assert.Same(module, snapshot.Module(starter.Module));
+            Assert.Equal(module.MainClasses[0].ClassName, starter.MainClass);
             Assert.Contains(module.Classpath.Runtime, entry => Path.GetFileName(entry).StartsWith("javafx-controls-", StringComparison.Ordinal));
             Assert.Contains(module.Classpath.Runtime, entry => Path.GetFileName(entry).StartsWith("javafx-fxml-", StringComparison.Ordinal));
 
