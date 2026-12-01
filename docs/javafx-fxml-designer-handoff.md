@@ -15,7 +15,7 @@ Update this table at the end of every session before closing it.
 | Step | Scope | Suggested Branch | Status | Commit | Verification |
 |---|---|---|---|---|---|
 | **0** | Architecture, Passenger audit & visual mockup | `main` | **Done** | `bd6a198` + mockup | Visual PNG verified |
-| **1** | JavaFX project templates, New FXML View & Run/Debug | `javafx-step-1-templates` | `[ ] Not started` | — | Maven & Gradle JavaFX fixtures build, run & hit debug breakpoint |
+| **1** | JavaFX project templates, New FXML View & Run/Debug | `javafx-step-1-templates` | **Done** | `d354ff0` | Maven & Gradle starters import, build & test; Run opens the window; Debug stops in `MainController` from `Launcher` and `App` (see Step 1 notes) |
 | **2** | Out-of-process JavaFX previewer (`jvm/fxml-previewer`) | `javafx-step-2-previewer` | `[ ] Not started` | — | Java unit tests + golden `PreviewWire` JSON round-trip (PNG + `PreviewBox[]`) |
 | **3** | Live `Code \| Split` FXML preview pane in `EditorWindow` | `javafx-step-3-split-preview` | `[ ] Not started` | — | Headless Avalonia test: edit FXML → live PNG updates, click → caret jumps, caret → outline moves |
 | **4** | Interactive `Design` mode (Palette, Component Tree, D&D, Inspector) | `javafx-step-4-visual-designer` | `[ ] Not started` | — | Headless Avalonia test: drag control from Palette + edit Inspector → atomic `TextDocument` Undo/Redo |
@@ -134,6 +134,18 @@ Every session should build on these existing files instead of duplicating them:
 - Unit tests in `tests/WayfarerWanderer.Tests/` verify Maven & Gradle JavaFX project generation, `manifest.json` integrity, and `JvmLaunch.cs` automatic `--module-path` detection.
 - End-to-end test generates a Maven JavaFX project, imports it through `ProjectHost`, builds it, and verifies `Launcher` and `App` appear in `MainClasses` with `javafx-controls` & `javafx-fxml` on `Classpath.Runtime`.
 - Update §1 Status Tracker.
+
+**Session notes (done 2026-12-01, `d354ff0`):**
+- *As built, where it differs from the plan above:*
+  - The Gradle starter does not use `org.openjfx.javafxplugin`. JavaFX publishes no Gradle module metadata, so `build.gradle.kts` picks the platform classifier from `os.name`/`os.arch` and declares `javafx-base`, `-graphics`, `-controls` and `-fxml` with `isTransitive = false`. That puts the native jars on the runtime classpath without a third-party plugin on Gradle 9.7.1. The Maven starter relies on JavaFX's own OS profiles and runs with `javafx-maven-plugin` 0.0.8 (`javafx:run`, `mainClass` = `Launcher`).
+  - JavaFX version: `21.0.7` on JDK 21 and newer, `17.0.14` below (`ProjectGenerator.JavaFxVersionFor`). The versions are recorded in `manifest.json` (`javafx`, `javafxLegacy`, `javafxMavenPlugin`), and a test checks them against the constants.
+  - Direct launch (`DirectJvmLaunchAdapter`, which Run uses for direct launches and Debug always uses) moves every `javafx-*.jar` that holds `module-info.class` to `--module-path`, adds them with `--add-modules`, and drops Maven's empty JavaFX jars from `-cp`. It does this for **any** main class whenever such jars are on the classpath, not only for `Application` subclasses. This is JavaFX's supported layout and needs no class inspection. VM options that already set `--module-path`, `-p` or `--add-modules` turn it off. The main source set's existing outputs missing from the classpath are added at its end.
+  - *Add › JavaFX View…* is listed only in folders that are a package under a main Java or resources root (the snapshot's roots, or the `src/main/{java,resources}` convention before import). A name ending in `Controller` loses that suffix. The controller and the `.fxml` are created together or not at all.
+- *Verification run:*
+  - `dotnet test tests/WayfarerWanderer.Tests -c Debug --no-build --filter "FullyQualifiedName~JavaFxLaunchTests|FullyQualifiedName~NewProjectDialogTests|FullyQualifiedName~ExplorerActionsTests|FullyQualifiedName~NewProjectTests"`: generation, manifest, launch module-path, dialog and Explorer tests, plus `NewProjectTests.JavaFxStarterImportsBuildsAndPutsJavaFxOnTheRuntimeClasspath` (Maven + Gradle: import, `test` build, `Launcher`/`App` in `MainClasses`, JavaFX on `Classpath.Runtime` and on the module path of a direct `App` launch).
+  - `WAYFARER_DEBUG_ACCEPTANCE=1 dotnet test … --filter FullyQualifiedName~JavaFxLaunchTests.DebuggingAJavaFxStarter`: Maven + Gradle, a breakpoint in `MainController.initialize()` is hit with `Launcher` and with `App` as the main class (opens the window for a moment).
+  - Manual: the starters' own Run tasks (`mvnw javafx:run`, `gradlew run`) open the window on JDK 24.
+- *For later:* on JDK 24+ JavaFX 21 prints native-access and `sun.misc.Unsafe` warnings. Adding `--enable-native-access=javafx.graphics` to the direct launch would silence the first. `WelcomeTests.WelcomeShowsWhileNothingIsOpenAndSaysWayfarer` was already failing before this step (it expects version `0.1.0`).
 
 ---
 
