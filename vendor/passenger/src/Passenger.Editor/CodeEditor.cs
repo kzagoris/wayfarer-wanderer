@@ -135,6 +135,10 @@ public sealed partial class CodeEditor : Control
     /// <summary>Raised when any caret or selection changes, by an edit or a move.</summary>
     public event EventHandler? SelectionChanged;
 
+    /// <summary>Whether the change under way is the editor's own at its carets (a key typed, a deletion, a paste, a line
+    /// broken), rather than one made to its document from outside (a reload from disk, an undo, a refactoring).</summary>
+    public bool IsEditingAtCarets => editing;
+
     /// <summary>A press on the text whose gesture the keymap gives an action not the editor's own (Cmd+click's): the caret
     /// is put at the press first, for the host to run the action there.</summary>
     public event EventHandler<string>? ActionRequested;

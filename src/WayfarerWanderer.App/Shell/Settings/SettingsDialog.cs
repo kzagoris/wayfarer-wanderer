@@ -231,6 +231,7 @@ public sealed partial class SettingsDialog : IdeWindow
         Add(Declared.ParameterHints);
         Add(Declared.TypeHints);
         Add(Declared.DiagnosticsDelay);
+        Add(Declared.EditedLineDiagnosticsDelay);
         Add(Declared.ProblemsAtLineEnd);
         Add(Declared.ProblemsAtLineEndOpacity);
         TextBox masks = new() { Text = Working.SoftWrapFiles, PlaceholderText = "No files", IsEnabled = Working.SoftWrap };

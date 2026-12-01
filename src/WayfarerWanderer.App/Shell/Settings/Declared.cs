@@ -184,6 +184,12 @@ public static class Declared
             "How long typing must pause before new errors and warnings are underlined in the file you are typing in. "
             + "Those you fix clear at once. 0 underlines them as soon as the language server finds them."), "ms");
 
+    public static readonly NumberSetting EditedLineDiagnosticsDelay = new(s => s.EditedLineDiagnosticsDelay,
+        (s, v) => s with { EditedLineDiagnosticsDelay = (int)Math.Round(v) }, 0, 10000, 500,
+        new(D.EditorPage, "Error highlighting delay on the line you are typing", "errors warnings diagnostics problems squiggles underline red wavy highlighting typing pause delay wait debounce current line caret cursor edited noise java kotlin",
+            "How long new errors and warnings on the line you are typing on wait after you stop typing, unless you move off the line first. "
+            + "Other lines wait only the error highlighting delay. 0 treats the line like the rest of the file."), "ms");
+
     public static readonly ChoiceSetting<Passenger.Editor.LineEndMessages> ProblemsAtLineEnd = new(s => s.ProblemsAtLineEnd, (s, v) => s with { ProblemsAtLineEnd = v },
         [(Passenger.Editor.LineEndMessages.ErrorsAndWarnings, "Errors and warnings"), (Passenger.Editor.LineEndMessages.Errors, "Errors"),
             (Passenger.Editor.LineEndMessages.Off, "Off")],

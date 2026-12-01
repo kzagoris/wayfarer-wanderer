@@ -11,7 +11,8 @@ namespace WayfarerWanderer.App;
 /// <summary>Live language-server diagnostics: maps <c>textDocument/publishDiagnostics</c> onto the open editor's squiggles
 /// and error stripe, the Problems tool window, and the status bar's inspection widget. While typing in the shown file, a
 /// diagnostic the server has not given before waits until typing pauses (Settings' error highlighting delay), and one it
-/// no longer gives clears at once. Each answer is placed in the text it was found in, carried to where that text has moved
+/// no longer gives clears at once. One on the line typed on waits longer still, until the caret leaves the line or the
+/// edited line's delay runs out: a statement half written is not yet a mistake. Each answer is placed in the text it was found in, carried to where that text has moved
 /// since; an answer for a text older than the one the server was last sent is dropped, the newer one's on its way. While
 /// an open file has errors, the warnings of its last answer without any stay (see <see cref="WithGoodWarnings"/>).</summary>
 public sealed partial class EditorWindow
@@ -32,6 +33,15 @@ public sealed partial class EditorWindow
     private Debounce? diagnosticsPause;
 
     private TimeSpan diagnosticsDelay = TimeSpan.FromMilliseconds(AppSettings.DefaultDiagnosticsDelay);
+
+    /// <summary>Waits, after typing on <see cref="editedLines"/>, before what the server newly found there shows, unless the
+    /// caret leaves them first.</summary>
+    private Debounce? editedLinePause;
+
+    private TimeSpan editedLineDelay = TimeSpan.FromMilliseconds(AppSettings.DefaultEditedLineDiagnosticsDelay);
+
+    /// <summary>The lines (from zero) of the shown file the last change ended on: where the caret types.</summary>
+    private HashSet<int> editedLines = [];
 
     /// <summary>The shown file whose typing puts new diagnostics off, and its path as diagnostics name it.</summary>
     private TextDocument? typedText;
@@ -67,6 +77,62 @@ public sealed partial class EditorWindow
         ShowHeldDiagnostics();
     }
 
+    /// <summary>The wait on the edited line held open until let go, for a test of what shows while it lasts.</summary>
+    public IDisposable HoldEditedLinePause()
+    {
+        editedLinePause ??= new Debounce(editedLineDelay, LeaveEditedLineAsync);
+        return editedLinePause.HoldOpen();
+    }
+
+    /// <summary>Settings' edited line delay taken: what waits on the edited line under the former delay shows now.</summary>
+    private void FollowEditedLineDelay(int milliseconds)
+    {
+        TimeSpan delay = TimeSpan.FromMilliseconds(Math.Max(0, milliseconds));
+        if (delay == editedLineDelay && editedLinePause is not null)
+        {
+            return;
+        }
+        editedLineDelay = delay;
+        editedLinePause?.Stop();
+        editedLinePause = new Debounce(delay, LeaveEditedLineAsync);
+        LeaveEditedLine();
+    }
+
+    /// <summary>The caret moved off the lines typed on: what waited there shows, as typing elsewhere has paused.</summary>
+    private void AddEditedLineHold() => Editor.SelectionChanged += (_, _) =>
+    {
+        if (editedLinePause is { IsWaiting: true } && editedLines.Count > 0 && CaretLine() is { } caret && !editedLines.Contains(caret))
+        {
+            LeaveEditedLine();
+        }
+    };
+
+    private Task LeaveEditedLineAsync()
+    {
+        LeaveEditedLine();
+        return Task.CompletedTask;
+    }
+
+    private void LeaveEditedLine()
+    {
+        editedLinePause?.Stop();
+        editedLines = [];
+        ShowHeldDiagnostics();
+    }
+
+    /// <summary>The lines (from zero) a change ends its edits on, in the text it made: the line a key typed on, the new line
+    /// Enter opens, the last line of what is pasted.</summary>
+    private static HashSet<int> EndLines(DocumentChangedEventArgs e)
+    {
+        HashSet<int> lines = [];
+        foreach (TextEdit edit in e.Edits)
+        {
+            int end = TextEditing.MapOffset(edit.End, e.Edits, afterInsertions: true);
+            lines.Add(e.After.GetPosition(Math.Clamp(end, 0, e.After.Length)).Line);
+        }
+        return lines;
+    }
+
     /// <summary>Another file shown, or none: the last one's typing no longer puts anything off, so what waited shows.</summary>
     private void DiagnosticsFollowFile()
     {
@@ -82,6 +148,8 @@ public sealed partial class EditorWindow
         typedText = text;
         typedPath = text is null ? null : PathNames.Canonical(SourcePath!);
         diagnosticsPause?.Stop();
+        editedLinePause?.Stop();
+        editedLines = [];
         ShowHeldDiagnostics();
         if (text is not null)
         {
@@ -91,14 +159,69 @@ public sealed partial class EditorWindow
 
     private void OnTypedTextChanged(object? sender, DocumentChangedEventArgs e)
     {
-        if (diagnosticsDelay > TimeSpan.Zero && typedPath is { } path && Language(path) is not null)
+        if (typedPath is not { } path || Language(path) is null)
+        {
+            return;
+        }
+        if (diagnosticsDelay > TimeSpan.Zero)
         {
             diagnosticsPause?.Restart();
+        }
+        if (editedLineDelay > TimeSpan.Zero && editedLinePause is not null)
+        {
+            if (Editor.IsEditingAtCarets && ReferenceEquals(Editor.Document, typedText))
+            {
+                editedLines = EndLines(e);
+                editedLinePause.Restart();
+            }
+            else if (editedLines.Count > 0)
+            {
+                // Changed from outside (a reload, an undo, a refactoring): the lines typed on move with their text.
+                editedLines = [.. editedLines.Select(line => TextEditing.MapLine(e.Before, e.Edits, e.After, line))];
+            }
         }
     }
 
     /// <summary>Whether typing in <paramref name="path"/> has not paused yet.</summary>
     private bool TypingIn(string path) => diagnosticsPause is { IsWaiting: true } && typedPath is { } typed && PathNames.Same(typed, path);
+
+    /// <summary>Whether lines of <paramref name="path"/> were typed on with the caret still there and their wait not over;
+    /// a change made away from the caret (a format, a rename) holds no line.</summary>
+    private bool EditingLinesIn(string path) =>
+        editedLinePause is { IsWaiting: true } && editedLines.Count > 0 && typedPath is { } typed && PathNames.Same(typed, path)
+        && CaretLine() is { } caret && editedLines.Contains(caret);
+
+    /// <summary>The line (from zero) of the shown file the caret is on; null when the editor shows another text.</summary>
+    private int? CaretLine()
+    {
+        if (typedText is null || !ReferenceEquals(Editor.Document, typedText))
+        {
+            return null;
+        }
+        TextSnapshot now = typedText.Snapshot;
+        return now.GetPosition(Math.Min(Editor.Selections.Primary.Caret, now.Length)).Line;
+    }
+
+    /// <summary>Whether <paramref name="item"/>, found in the text of <paramref name="version"/>, stands on an edited line
+    /// of the shown file now.</summary>
+    private bool OnEditedLine(string path, JvmDiagnostic item, int? version)
+    {
+        if (typedText is null)
+        {
+            return false;
+        }
+        TextSnapshot now = typedText.Snapshot;
+        int startLine = item.StartLine;
+        int endLine = item.EndLine;
+        if (sentTexts.GetValueOrDefault(path) is { } sent && ReferenceEquals(sent.Document, typedText)
+            && (version is null || version == sent.Version))
+        {
+            TextRange range = RangeOf(sent.Snapshot, item);
+            startLine = now.GetPosition(Math.Clamp(sent.MapOffset(range.Start), 0, now.Length)).Line;
+            endLine = now.GetPosition(Math.Clamp(sent.MapOffset(range.End), 0, now.Length)).Line;
+        }
+        return editedLines.Any(line => line >= startLine && line <= endLine);
+    }
 
     private Task ShowHeldDiagnosticsAsync()
     {
@@ -173,11 +296,14 @@ public sealed partial class EditorWindow
             return;
         }
         list = WithGoodWarnings(canonical, list, version);
-        if (TypingIn(canonical))
+        bool typing = TypingIn(canonical);        if (typing || EditingLinesIn(canonical))
         {
+            // New ones wait: all of them while typing goes on, then those on the lines typed on until the caret leaves them.
             IReadOnlyList<JvmDiagnostic> known = StillFound(workspaceDiagnostics.GetValueOrDefault(canonical) ?? [], list);
-            heldDiagnostics = known.Count < list.Count ? (canonical, version, list) : null;
-            list = known;
+            HashSet<JvmDiagnostic> waiting = new(Unsaid(known, list).Where(d => typing || OnEditedLine(canonical, d, version)),
+                ReferenceEqualityComparer.Instance);
+            heldDiagnostics = waiting.Count > 0 ? (canonical, version, list) : null;
+            list = waiting.Count > 0 ? [.. list.Where(d => !waiting.Contains(d))] : list;
         }
         else if (heldDiagnostics is { } held && PathNames.Same(held.Path, canonical))
         {

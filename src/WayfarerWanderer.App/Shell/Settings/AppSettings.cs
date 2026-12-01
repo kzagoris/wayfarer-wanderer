@@ -125,6 +125,11 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     /// file typed in; those it no longer finds clear at once. 0 shows them as they come.</summary>
     public int DiagnosticsDelay { get; init; } = DefaultDiagnosticsDelay;
 
+    /// <summary>How long, in milliseconds, new errors and warnings on the line being typed on wait after typing there, unless
+    /// the caret leaves the line first: a statement half written is not yet a mistake. Other lines wait only
+    /// <see cref="DiagnosticsDelay"/>. 0 holds the line no longer than the rest of the file.</summary>
+    public int EditedLineDiagnosticsDelay { get; init; } = DefaultEditedLineDiagnosticsDelay;
+
     /// <summary>"Show problems at the end of the line": the message of a line's most severe error (or warning) written
     /// after its code, as VS Code's Error Lens and Zed do.</summary>
     public Passenger.Editor.LineEndMessages ProblemsAtLineEnd { get; init; } = Passenger.Editor.LineEndMessages.ErrorsAndWarnings;
@@ -139,6 +144,9 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     /// <summary>The pause <see cref="DiagnosticsDelay"/> waits at first: long enough for a name being typed, short enough to
     /// follow a mistake left behind.</summary>
     public const int DefaultDiagnosticsDelay = 800;
+
+    /// <summary>The wait <see cref="EditedLineDiagnosticsDelay"/> starts at: long enough to stop and think mid-statement.</summary>
+    public const int DefaultEditedLineDiagnosticsDelay = 3000;
 
     /// <summary>"Soft-wrap these files": a file whose name matches <see cref="SoftWrapFiles"/> opens with its lines
     /// wrapped at the editor's width (View, Active Editor, Soft-Wrap turns it on and off for one file).</summary>
