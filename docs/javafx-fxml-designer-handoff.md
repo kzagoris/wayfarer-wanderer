@@ -1,0 +1,310 @@
+# JavaFX + FXML Visual Designer — Implementation Plan & Session Handoff
+
+Created: 2026-12-01 · Baseline commit: `bd6a198` · Visual mockup: [`docs/mockups/javafx-fxml-designer.png`](mockups/javafx-fxml-designer.png) ([HTML source](mockups/javafx-fxml-designer.html))
+
+This document is the living handoff for bringing a modern, tag-based visual GUI workflow (**JavaFX + FXML**) to Wayfarer Wanderer — supporting CS121 Lectures 11–12's drag-and-drop GUI pedagogy while adopting [`Zaneris/passenger`](https://github.com/Zaneris/passenger)'s real out-of-process previewer architecture (`PreviewWire.cs`, already vendored in this repo).
+
+Each step below is scoped for **one clean-context coding session** so you can start a fresh conversation per step without carrying prior context.
+
+---
+
+## 1. Status Tracker (Where We Are → Where We Want to Go)
+
+Update this table at the end of every session before closing it.
+
+| Step | Scope | Suggested Branch | Status | Commit | Verification |
+|---|---|---|---|---|---|
+| **0** | Architecture, Passenger audit & visual mockup | `main` | **Done** | `bd6a198` + mockup | Visual PNG verified |
+| **1** | JavaFX project templates, New FXML View & Run/Debug | `javafx-step-1-templates` | `[ ] Not started` | — | Maven & Gradle JavaFX fixtures build, run & hit debug breakpoint |
+| **2** | Out-of-process JavaFX previewer (`jvm/fxml-previewer`) | `javafx-step-2-previewer` | `[ ] Not started` | — | Java unit tests + golden `PreviewWire` JSON round-trip (PNG + `PreviewBox[]`) |
+| **3** | Live `Code \| Split` FXML preview pane in `EditorWindow` | `javafx-step-3-split-preview` | `[ ] Not started` | — | Headless Avalonia test: edit FXML → live PNG updates, click → caret jumps, caret → outline moves |
+| **4** | Interactive `Design` mode (Palette, Component Tree, D&D, Inspector) | `javafx-step-4-visual-designer` | `[ ] Not started` | — | Headless Avalonia test: drag control from Palette + edit Inspector → atomic `TextDocument` Undo/Redo |
+| **5** | `@FXML` Controller Sync, Create Handler & FXML Navigation | `javafx-step-5-controller-sync` | `[ ] Not started` | — | Integration test: `fx:id` / Create Handler edits `.java` controller cleanly + `Ctrl+B` jumps to handler |
+
+### Starting a Clean Context Session
+
+Open a fresh conversation and paste:
+
+> Implement **Step N** of `docs/javafx-fxml-designer-handoff.md` on a new branch. Read only the files listed under Step N's "Read first" section before planning edits. When finished, run the step's verification commands and update the Status Tracker table in `docs/javafx-fxml-designer-handoff.md`.
+
+---
+
+## 2. Decisions Settled (Do Not Re-Litigate)
+
+1. **GUI stack: JavaFX + FXML first.** Clean XML tag language + CSS, standard Maven/Gradle runtime loading (`FXMLLoader`), zero IntelliJ-proprietary bytecode instrumentation (`javac2`/`forms_rt`). Swing support may be added later using the exact same `PreviewWire` host (see §7).
+2. **Real JavaFX rendering out-of-process — no Avalonia widget proxies.** Following `Zaneris/passenger`'s `Passenger.WpfPreview` / `Passenger.MauiPreview` architecture, an offscreen Java helper (`jvm/fxml-previewer`) loads the `.fxml` with the project's real JDK, real `FXMLLoader`, real CSS, and real classpath, returning a crisp native-DPI PNG plus exact `PreviewBox(Line, Column, X, Y, Width, Height)` rectangles.
+3. **Reuse Passenger's vendored wire protocol.** Use `Passenger.Core.PreviewWire` (`PreviewRequest`, `PreviewReply`, `PreviewBox`, `PreviewNote`, `PreviewKinds`) and `PreviewRequests<T>` directly — do not invent a parallel protocol.
+4. **`TextDocument` is the single source of truth.** Every Palette drop, Component Tree reorder/delete, and Inspector property change applies a surgical `TextEdit` to `Editor.Document` as a single Undo step. Unsaved work survival, dirty-tab indicators, and `Ctrl+Z` / `Ctrl+Y` stay unified across `Code`, `Split`, and `Design` modes.
+5. **Workspace Trust respected.** Never spawn `jvm/fxml-previewer` in an untrusted workspace (`Session?.IsTrusted != true`); show a clear muted empty state explaining why until trusted.
+6. **Repo conventions (`CLAUDE.md`).** LF line endings; preserve non-ASCII UI punctuation (`×`, `…`, `—`); never show the word `"Passenger"` in Wayfarer's UI; match Night Teal / Trail Amber theme tokens.
+
+---
+
+## 3. Architecture Overview
+
+```
+┌─────────────────────────────────────────────────────────────────────────┐
+│ WayfarerWanderer.App (Avalonia)                                         │
+│                                                                         │
+│  EditorWindow.NavigationBar.cs (Grid center)                            │
+│   ├─ Code mode:   CodeEditor (Passenger.Editor, *.fxml XML grammar)     │
+│   ├─ Split mode:  CodeEditor │ HairlineDivider │ FxmlPreviewPane        │
+│   └─ Design mode: Palette + TreeList │ FxmlCanvasPane │ FxmlInspector   │
+│                                           ▲                             │
+│         AnchoredList<PreviewElement> ─────┘ (hit-test + DragGesture +   │
+│         TextDocument (single Undo stack)     DropOverlay over real      │
+│                                              PreviewBox[] coordinates)  │
+│                                  │                                      │
+│                    FxmlPreviewHost (ChildPreviewHost pattern)           │
+└──────────────────────────────────┼──────────────────────────────────────┘
+                                   │ stdin / stdout JSON-lines
+                                   │ (vendored Passenger.Core.PreviewWire)
+                                   ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│ jvm/fxml-previewer (packaged like jvm/project-host via JvmHost.targets) │
+│                                                                         │
+│  Launched on project JDK + resolved module-path / classpath             │
+│   1. Strip/neutralize fx:controller & event handlers (design-safe XML)  │
+│   2. Track XML (Line, Column) per instantiated javafx.scene.Node        │
+│   3. Load via real FXMLLoader → offscreen Scene → applyCss() + layout() │
+│   4. Walk scene graph → localToScene() → PreviewBox(line,col,x,y,w,h)   │
+│   5. Snapshot at requested Scale → PNG bytes → PreviewReply JSON line   │
+└─────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 4. Seams That Already Exist in This Repo
+
+Every session should build on these existing files instead of duplicating them:
+
+- **XML / FXML language already registered:** `src/WayfarerWanderer.App/Shell/Languages/Language.cs` (`Language.Xml` already matches `*.fxml` with TextMate highlighting, `FoldScan.Xml`, and `Tags.Xml` + `CodeEditor.EndTags.cs`).
+- **Preview wire protocol already vendored:**
+  - `vendor/passenger/src/Passenger.Core/PreviewWire.cs` (`PreviewRequest`, `PreviewSource`, `PreviewReply`, `PreviewBox`, `PreviewNote`, `PreviewKinds`)
+  - `vendor/passenger/src/Passenger.Core/PreviewRequests.cs` (latest-wins request queue)
+  - `vendor/passenger/src/Passenger.Text/AnchoredList.cs` (keeps `PreviewBox` source spans anchored while typing)
+  - `vendor/passenger/src/Passenger.Editor/Debounce.cs` (400 ms typing settle + 150 ms resize settle)
+- **Shell UI controls already themed and accessible:**
+  - `src/WayfarerWanderer.App/Shell/Segments.cs` (`Segments<TKey>` for `Code | Split | Design`)
+  - `src/WayfarerWanderer.App/Shell/HairlineSplitter.cs` (`HairlineDivider` for 1 px pane dividers)
+  - `src/WayfarerWanderer.App/Shell/TreeList.cs` (Component Tree)
+  - `src/WayfarerWanderer.App/Shell/EditableTable.cs`, `FormRows.cs`, `FormDropDown.cs` (Inspector)
+  - `src/WayfarerWanderer.App/Shell/Docking/DragGesture.cs` & `DropOverlay.cs` (Palette drag-and-drop)
+- **Editor host slot:** `src/WayfarerWanderer.App/EditorWindow.NavigationBar.cs` (`Grid center = new() { Children = { Editor, inlineDiffHost } }`) and `src/WayfarerWanderer.App/EditorWindow.Diffs.cs` (inline view swap pattern).
+- **JVM helper build pipeline:** `jvm/project-host/` + `src/WayfarerWanderer.Jvm/JvmHost.targets` + `tools/build-jvm-host.py` (exact model for building and staging `jvm/fxml-previewer`).
+- **Project templates & launch:**
+  - `templates/jvm/manifest.json` and `templates/jvm/templates/`
+  - `src/WayfarerWanderer.Jvm/ProjectGenerator.cs` (`NewProjectKind`, `Supports`, `GenerateAsync`)
+  - `src/WayfarerWanderer.App/NewProjectDialog.cs`
+  - `src/WayfarerWanderer.Jvm/JvmLaunch.cs` (`DirectJvmLaunchAdapter`, `JvmLaunchConfiguration.VmOptions`)
+
+---
+
+## 5. Step-by-Step Session Plans
+
+---
+
+### Step 1 — JavaFX Project Templates, New FXML View & Run/Debug
+
+**Goal:** A student or developer can create a JavaFX project (Maven or Gradle) from **New Project**, create a new paired FXML View + Controller from the Explorer, and **Build / Run / Debug** (including breakpoints and inline values) on any standard JDK 17–26 without needing a special FX-bundled JDK.
+
+**Read first:**
+- `templates/jvm/manifest.json`
+- `src/WayfarerWanderer.Jvm/ProjectGenerator.cs`
+- `src/WayfarerWanderer.App/NewProjectDialog.cs`
+- `src/WayfarerWanderer.Jvm/JvmLaunch.cs`
+- `src/WayfarerWanderer.App/EditorWindow.Explorer.cs` (search for `New` context menu items)
+
+**Changes:**
+1. **`NewProjectKind.JavaFx`** in `src/WayfarerWanderer.Jvm/ProjectGenerator.cs`:
+   - Support `Java` + (`Maven` | `Gradle`) initially (`Supports(...)` returns `false` for plain `IntelliJ` build since JavaFX jars come from Maven Central).
+   - Pin JavaFX version (`21.0.7` LTS or `23.0.2` based on `values.JdkVersion >= 21 ? "21.0.7" : "17.0.14"`, stored in `templates/jvm/manifest.json` under `versions`).
+2. **Starter templates under `templates/jvm/templates/javafx/java/{maven,gradle}/`:**
+   - **Important launch detail (standard JDK compatibility):** Include a tiny non-`Application` entry point `Launcher.java` (`public static void main(String[] args) { Application.launch(App.class, args); }`) alongside `App.java` (`extends Application`) + `MainController.java` + `src/main/resources/<pkg>/main-view.fxml` + `styles.css`.
+     - *Why:* Calling `Application.launch(...)` from a class that does **not** extend `Application` works seamlessly with `DirectJvmLaunchAdapter`'s `-cp` launch and JDI debugging (`JvmInteractiveDebugger`) on standard OpenJDK/Temurin without module-graph headaches, while Maven `javafx:run` / Gradle `run` also work out of the box!
+   - Still configure `javafx-controls` + `javafx-fxml` with platform-resolved classifiers (via Maven `javafx-maven-plugin` or OS-activated profile / Gradle `org.openjfx.javafxplugin` 0.1.0) so `mvn compile` and `DirectJvmLaunchAdapter` both have the native graphics jar on the runtime classpath.
+   - Register the new starter in `NewProjectDialog.cs` alongside `Application` and `SpringBoot`.
+3. **Explorer action — *New › JavaFX View (FXML + Controller)*:**
+   - In `EditorWindow.Explorer.cs`, when right-clicking a package/source directory in a module whose classpath contains `javafx-fxml` (or any Maven/Gradle module), offer **New › JavaFX View…** prompting for a base name (e.g., `TempConverter`).
+   - Generates `<Name>Controller.java` in `src/main/java/<pkg>/` and `<kebab-name>.fxml` in `src/main/resources/<pkg>/` with `fx:controller="<pkg>.<Name>Controller"` already wired, and opens the `.fxml` tab.
+4. **JavaFX launch polish in `JvmLaunch.cs`:**
+   - Ensure `DirectJvmLaunchAdapter` automatically includes `src/main/resources` (or compiled `target/classes` / `build/resources/main`) and, if a user launches an `Application` subclass directly without `Launcher.java`, detects `javafx-*.jar` on the classpath and automatically adds `--module-path <javafx-jars> --add-modules javafx.controls,javafx.fxml` so Run & Debug never fail with `"JavaFX runtime components are missing"`.
+
+**Exit criteria & verification:**
+- Unit tests in `tests/WayfarerWanderer.Tests/` verify Maven & Gradle JavaFX project generation, `manifest.json` integrity, and `JvmLaunch.cs` automatic `--module-path` detection.
+- End-to-end test generates a Maven JavaFX project, imports it through `ProjectHost`, builds it, and verifies `Launcher` and `App` appear in `MainClasses` with `javafx-controls` & `javafx-fxml` on `Classpath.Runtime`.
+- Update §1 Status Tracker.
+
+---
+
+### Step 2 — Out-of-Process Real JavaFX Previewer (`jvm/fxml-previewer`)
+
+**Goal:** Build and package a standalone JavaFX offscreen previewer (`jvm/fxml-previewer`) that speaks the exact vendored `Passenger.Core.PreviewWire` JSON-lines protocol over `stdin`/`stdout`, rendering real JavaFX PNGs + exact `PreviewBox[]` rectangles for any `.fxml` file.
+
+**Read first:**
+- `vendor/passenger/src/Passenger.Core/PreviewWire.cs`
+- `vendor/passenger/src/Passenger.Core/PreviewRequests.cs`
+- `src/WayfarerWanderer.Jvm/JvmHost.targets`
+- `tools/build-jvm-host.py`
+- Reference (optional, via GitHub if needed): `Zaneris/passenger` `src/Passenger.WpfPreview/Previewer.cs` & `LooseXaml.cs`
+
+**Changes:**
+1. **New Gradle subproject `jvm/fxml-previewer/`** (staged to `artifacts/fxml-previewer/fxml-previewer.jar` alongside `jvm-host/` via `JvmHost.targets` or a companion `FxmlPreviewer.targets`):
+   - Keep zero heavy runtime dependencies beyond JDK stdlib + `javafx-graphics`/`javafx-controls`/`javafx-fxml` provided by the **target project's own runtime classpath** (compileOnly in `fxml-previewer`'s Gradle build!). A tiny minimal JSON reader/writer (or reusing Gson/Jackson already in `jvm/project-host`) keeps the jar tiny.
+2. **Protocol & stdio isolation (`FxmlPreviewMain.java`):**
+   - Save real `System.out` as the JSON-lines protocol writer (UTF-8, auto-flush), then redirect `System.out` to `System.err` so any user constructor/logging never corrupts the wire.
+   - Start a reader thread reading `PreviewRequest` JSON lines with latest-wins coalescing (identical to `PreviewRequests<T>`).
+   - Start JavaFX toolkit once via `Platform.startup(() -> {})` with `Platform.setImplicitExit(false)` — never call `Stage.show()`, so no window flashes on the user's desktop.
+3. **Design-safe FXML preprocessing & `(Line, Column)` tracking (`LooseFxml.java`):**
+   - Parse the incoming `request.xaml` with StAX (`XMLInputFactory` with `Location` enabled) or SAX `Locator`:
+     - Strip `fx:controller="..."` (so design mode never executes arbitrary user constructors/DB/network code during typing!).
+     - Strip `onAction="#..."`, `onMouseClicked="#..."`, etc. (so `FXMLLoader` never throws `LoadException: No controller specified` when loading handler attributes!).
+     - Inject a benign marker attribute or custom `BuilderFactory` / `userData` key (e.g., rewrite start tags or wrap `FXMLLoader`'s `Node` creation via a `Map<Node, SourceLoc>` populated via custom `BuilderFactory` + StAX location tracking) so every instantiated `javafx.scene.Node` records its exact 1-based `(Line, Column)` in the original untouched FXML text!
+   - Also record any stylesheet URIs or relative `@...` resource paths resolved against `request.path`'s directory / `target/classes` / `build/resources/main` (fallback to `src/main/resources` for unsaved/unbuilt edits).
+4. **Offscreen Layout, Bounding Boxes & PNG Snapshot (`FxmlRenderer.java`):**
+   - On the JavaFX Application Thread:
+     - Load `Object root = loader.load(stream)`. If `root` is not a `Parent`/`Node`, return `PreviewKinds.Nothing` with a helpful message.
+     - Attach `Parent` into an offscreen `Scene` (wrapping a non-`Parent` `Node` in a `StackPane` if needed). Apply any project CSS stylesheets referenced via `stylesheets`.
+     - Run `root.applyCss(); root.layout();` (using `prefWidth`/`prefHeight` or default preview dimensions if unconstrained).
+     - Check `PreviewWire.Largest` (8192 px guard).
+     - Walk the scene graph in pre-order (parents before children — matching Passenger's `XamlPreview.Elements` contract) and for every `Node` with a recorded `(Line, Column)`, compute `Bounds b = node.localToScene(node.getBoundsInLocal())` and emit `PreviewBox(line, col, b.getMinX(), b.getMinY(), b.getWidth(), b.getHeight())`.
+     - Snapshot with `SnapshotParameters` scaled by `Transform.scale(scale, scale)` into a `WritableImage`, encode to PNG (using `javax.imageio.ImageIO` + `SwingFXUtils` or a tiny pure-Java PNG encoder using `java.util.zip.Deflater` so `javafx.swing` is **not** required!). *Prefer a ~60-line pure-Java `Deflater` PNG encoder so projects without `javafx-swing` work out of the box!*
+     - Catch `LoadException` / `XMLStreamException` and return `PreviewKinds.Error` with `Message`, `Line`, and `Column`.
+5. **Headless Linux / CI note:**
+   - Document & handle running on Linux (Wayland/X11) and headless CI (`xvfb-run` or Monocle if needed in CI tests).
+
+**Exit criteria & verification:**
+- Gradle tests inside `jvm/fxml-previewer` feed sample FXML (including CS121's `TempConverter` with `fx:controller` and `onAction="#onConvert"` and invalid XML error cases) through stdin and assert:
+  - Valid `PreviewReply` with `Kind == "frame"`, non-empty valid PNG header (`\x89PNG`), and accurate `PreviewBox` lines matching `<VBox>`, `<HBox>`, `<TextField>`, `<ComboBox>`, `<Button>`, `<Label>`.
+  - Invalid XML returns `Kind == "error"` with non-null `Line` and `Column`.
+  - C# deserialization test confirms `PreviewWire.Reply` reads the Java helper's JSON output losslessly.
+- Update §1 Status Tracker.
+
+---
+
+### Step 3 — Live `Code | Split` FXML Preview Pane in `EditorWindow`
+
+**Goal:** Opening any `.fxml` file in a trusted JavaFX project shows a `Code | Split` toggle (`Segments<FxmlViewMode>`) in the editor tab bar; **Split** displays the real JavaFX PNG beside `CodeEditor`, updating live 400 ms after typing pauses, with bidirectional click-to-tag and caret-to-outline highlighting (matching the top half of [`docs/mockups/javafx-fxml-designer.png`](mockups/javafx-fxml-designer.png)).
+
+**Read first:**
+- `src/WayfarerWanderer.App/EditorWindow.NavigationBar.cs`
+- `src/WayfarerWanderer.App/EditorWindow.Diffs.cs` (lines 1–60)
+- `src/WayfarerWanderer.App/EditorWindow.Tabs.cs`
+- `src/WayfarerWanderer.App/Shell/Segments.cs`
+- `src/WayfarerWanderer.App/Shell/HairlineSplitter.cs`
+- `vendor/passenger/src/Passenger.Text/AnchoredList.cs`
+- Reference (optional): `Zaneris/passenger` `src/Passenger.App/Xaml/ChildPreviewHost.cs` & `XamlPreviewPane.cs`
+
+**Changes:**
+1. **`FxmlPreviewHost.cs` (`WayfarerWanderer.App/Fxml/`):**
+   - Port Passenger's `ChildPreviewHost` pattern to launch `java` (from `module.RuntimeToolchain.Home`) with `fxml-previewer.jar` + module's runtime classpath (and JavaFX `--module-path`/`--add-modules` when needed).
+   - Manage process lifecycle: lazy start when a `.fxml` preview is visible, `KeptHidden = 1` so switching to `Controller.java` and back is instant, clean disposal on tab close / workspace close, and automatic restart after `Build` completes.
+   - Respect `Session.IsTrusted` (never launch in Restricted Mode).
+2. **`FxmlPreviewModel.cs` (`WayfarerWanderer.App/Fxml/`):**
+   - Owns `Bitmap? Frame`, `Size FrameSize`, `string Status`, `string? Error`, `IReadOnlyList<PreviewNote> Notes`, and `AnchoredList<FxmlPreviewElement>` mapping `PreviewBox(Line, Column, ...)` onto `TextRange`s of the `TextDocument` snapshot (start tag + whole element range).
+   - 400 ms `Debounce` on `TextDocument` changes; 150 ms `Debounce` on pane resize / DPI scale changes.
+3. **`FxmlPreviewPane.cs` (`WayfarerWanderer.App/Fxml/`):**
+   - Header bar: `"Preview"`, live status/timing, design-size chooser (`Design size`, `380 × 260`, `640 × 480`, `800 × 600`).
+   - Error banner (non-destructive: stays over the last valid frame when XML is temporarily incomplete while typing!).
+   - Scaled `Image` + transparent `Canvas` overlay with Trail Amber selection `Border` + tag label badge (`Button #convertBtn · L13`).
+   - Pointer hit-testing: clicking the frame picks the smallest (deepest) `PreviewBox` under the pointer and selects its start tag in `CodeEditor`.
+   - Compact bottom read-only properties strip (showing selected element's FXML attributes + line numbers; becomes the stepping stone for Step 4's full Inspector).
+4. **Editor host integration (`EditorWindow.Fxml.cs` + `EditorWindow.NavigationBar.cs`):**
+   - Upgrade `Grid center` in `EditorWindow.NavigationBar.cs` so `.fxml` tabs show a right-aligned `Segments<FxmlViewMode>` (`Code | Split | Design` — with `Design` disabled/tooltipped until Step 4, or wired as a placeholder) plus a `Controller ↗` jump button.
+   - Persist last chosen mode (`Code` vs `Split`) per workspace in `EditorApplication.State`.
+   - Feed FXML element hierarchy into `NavigationBar` breadcrumbs (`temp-converter.fxml › VBox › Button#convertBtn`).
+
+**Exit criteria & verification:**
+- Headless Avalonia test (`FxmlPreviewPaneTests.cs`) using a stubbed/mock `IFxmlPreviewTransport` verifies:
+  - Switching `Code` ↔ `Split` shows/hides the preview pane without losing `CodeEditor` focus or unsaved edits.
+  - Clicking a `PreviewBox` moves `CodeEditor` caret to that tag's line/column.
+  - Moving `CodeEditor` caret updates `FxmlPreviewPane.Outlined` to the matching `PreviewBox`.
+  - Restricted (untrusted) workspace never spawns the previewer process.
+- Live manual check (via `run-wayfarer` skill) opening the Step 1 JavaFX fixture and editing `main-view.fxml` live.
+- Update §1 Status Tracker.
+
+---
+
+### Step 4 — Interactive Visual Designer (`Design` Mode: Palette, Component Tree, Drag-and-Drop & Editable Inspector)
+
+**Goal:** Enable **Design** mode in `Segments<FxmlViewMode>` with CS121 Lecture 11's full 4-pane visual builder (matching the bottom half of [`docs/mockups/javafx-fxml-designer.png`](mockups/javafx-fxml-designer.png)): **Palette** + **Component Tree** (left), interactive **Real JavaFX Canvas** with drag-and-drop guides (center), and **Editable Property / Layout / Events Inspector** (right) — all editing `TextDocument` atomically.
+
+**Read first:**
+- `docs/mockups/javafx-fxml-designer.png`
+- `src/WayfarerWanderer.App/Fxml/` (files created in Step 3)
+- `src/WayfarerWanderer.App/Shell/TreeList.cs`
+- `src/WayfarerWanderer.App/Shell/EditableTable.cs`
+- `src/WayfarerWanderer.App/Shell/Docking/DragGesture.cs` & `DropOverlay.cs`
+- `vendor/passenger/src/Passenger.Text/TextDocument.cs` & `MarkupIndent.cs`
+
+**Changes:**
+1. **`FxmlDocumentModel.cs` & `FxmlTextEdits.cs` (`WayfarerWanderer.App/Fxml/`):**
+   - Parse `TextDocument.Snapshot` into a lightweight span-accurate FXML tree (`FxmlNode`: tag name, `fx:id`, attributes with exact value spans, start-tag span, whole-element span, children, container capability).
+   - Pure, well-tested XML edit builders returning `TextEdit[]` (preserving existing indentation via `MarkupIndent` and comments/imports):
+     - `SetAttribute(node, name, value)` / `RemoveAttribute(node, name)`
+     - `InsertChild(container, index, controlTemplate)` (also ensures missing `<?import javafx.scene.control.CheckBox?>` processing instruction is inserted at top of file!)
+     - `DeleteNode(node)` / `MoveNode(node, targetContainer, targetIndex)`
+   - Every operation applies through `Editor.Document` as **one Undo entry** (`Ctrl+Z` reverts both the tag insertion and its `<?import ...?>` line together).
+2. **`FxmlPalette.cs`:**
+   - Curated CS121-ready control catalog grouped into **Containers** (`VBox`, `HBox`, `GridPane`, `BorderPane`, `StackPane`, `AnchorPane`) and **Controls** (`Label`, `TextField`, `PasswordField`, `Button`, `ComboBox`, `CheckBox`, `RadioButton`, `TextArea`, `ListView`, `Separator`), each with default XML snippet, required `<?import?>`, and container-drop rules.
+   - Uses `DragGesture<PaletteEntry>` + `DropOverlay` over both the **Canvas** (computing container hit & vertical/horizontal child insertion slot from real `PreviewBox[]`) and the **Component Tree** (so precise nesting inside empty containers like `BorderPane` regions is effortless!).
+3. **`FxmlComponentTree.cs`:**
+   - Built on `Shell/TreeList.cs`, showing `TagName #fxId` and key hint (`spacing=12`, `"Μετατροπή"`).
+   - Bidirectional selection sync with Canvas & Inspector; supports `Delete` key, Up/Down keyboard navigation, and drag-reordering.
+4. **`FxmlInspector.cs`:**
+   - Three tabs: **Properties** (`fx:id`, `text`, `promptText`, `styleClass`, `disable`, `defaultButton`, etc. per control metadata), **Layout** (`spacing`, `padding`, `alignment`, `prefWidth`, `prefHeight`, `maxWidth`, `GridPane.rowIndex`/`columnIndex`, `HBox.hgrow`), and **Events** (`onAction`, `onMouseClicked`, `onKeyPressed`).
+   - Editing any field debounces/commits on Enter or blur as a clean `TextEdit` → `FxmlPreviewHost` re-renders the real JavaFX frame in ~30 ms.
+5. **`FxmlDesignerView.cs`:**
+   - Composes Left (`FxmlPalette` / `HairlineDivider` / `FxmlComponentTree`) │ `HairlineDivider` │ Center (`FxmlPreviewPane` in interactive mode) │ `HairlineDivider` │ Right (`FxmlInspector`).
+   - Wired to the `Design` segment in `EditorWindow.Fxml.cs`.
+
+**Exit criteria & verification:**
+- Pure unit tests for `FxmlTextEdits` (attribute add/update/delete, child insert with auto `<?import?>`, self-closing `<VBox/>` expansion into `<VBox>...</VBox>`, node delete, node move).
+- Headless Avalonia tests verifying:
+  - Dragging `CheckBox` onto a `VBox` inserts `<CheckBox .../>` + `<?import javafx.scene.control.CheckBox?>`, and a single `Undo` restores the exact original FXML text.
+  - Editing `text` in `FxmlInspector` updates `TextDocument` cleanly.
+  - Deleting a selected node in `FxmlComponentTree` removes it in one Undo step.
+- Render a real window screenshot (via `run-wayfarer` skill) comparing against `docs/mockups/javafx-fxml-designer.png`.
+- Update §1 Status Tracker.
+
+---
+
+### Step 5 — `@FXML` Controller Sync, Create Handler & FXML Navigation
+
+**Goal:** Complete the CS121 IntelliJ workflow parity ("right-click → Create Listener" + field binding) with clean JavaFX `@FXML` integration: binding `fx:id` inserts `@FXML private Type id;`, clicking **Create Handler** in the Inspector generates `@FXML private void onXxx(ActionEvent event)` in the controller and jumps the caret there, and `Ctrl+B` navigates between FXML and Java.
+
+**Read first:**
+- `src/WayfarerWanderer.App/Fxml/FxmlInspector.cs` & `FxmlDocumentModel.cs` (from Step 4)
+- `src/WayfarerWanderer.App/EditorWindow.Navigation.cs`
+- `src/WayfarerWanderer.App/EditorWindow.Declarations.cs`
+- `src/WayfarerWanderer.App/CompletionModel.cs`
+
+**Changes:**
+1. **`FxmlControllerBridge.cs` (`WayfarerWanderer.App/Fxml/`):**
+   - Resolve `fx:controller="edu.nup.TempConverterController"` to its `.java` file in the current module's source roots (`module.SourceRoots`).
+   - Parse existing `@FXML` fields and handler method names in the controller (works on open unsaved `TextDocument` if open in a tab, or reads/opens the file cleanly — never overwrites unsaved student edits!).
+   - **`EnsureFxmlField(controllerDoc, javafxType, fxId)`:** inserts `import javafx.scene.control.<Type>;`, `import javafx.fxml.FXML;` (if missing), and `@FXML\n    private <Type> <fxId>;` at the top of the class body as one undoable edit.
+   - **`EnsureEventHandler(controllerDoc, handlerName, eventType)`:** sets `onAction="#<handlerName>"` in FXML, inserts `import javafx.event.ActionEvent;` (or `MouseEvent`/`KeyEvent`) + `@FXML\n    private void <handlerName>(ActionEvent event) {\n        \n    }` before the closing `}` of the controller class, switches to the controller tab, and places the caret inside the new method body.
+   - Show green `@FXML ✓` status badge in `FxmlInspector` when `fx:id` is bound, or a one-click **`Bind @FXML`** button when missing.
+2. **Navigation & `Controller ↗` button:**
+   - Top-right `Controller ↗` button opens the paired controller `.java` file (and on a controller `.java` file that has `@FXML`, optional quick jump back to its `.fxml`).
+   - `Ctrl+B` (Go to Declaration) on `fx:controller="..."`, `fx:id="..."`, or `onAction="#onConvert"` inside `.fxml` jumps straight to the class, `@FXML` field, or `@FXML` method in the Java controller.
+3. **Lightweight FXML completion & diagnostics (bonus polish):**
+   - Offer completion for common JavaFX tags, attributes (`fx:id`, `onAction`, `spacing`, `text`, `prefWidth`), and existing `#handlerMethod` names discovered in the bound controller.
+
+**Exit criteria & verification:**
+- Integration tests verifying:
+  - Setting `fx:id="convertBtn"` + clicking **Bind @FXML** adds `@FXML private Button convertBtn;` and imports without clobbering existing methods or breaking formatting.
+  - Clicking **Create Handler** on `onAction` creates `#onConvert` in FXML + `@FXML private void onConvert(ActionEvent event)` in Java, and a second click jumps directly to the existing method without duplicating it.
+  - `Ctrl+B` on `onAction="#onConvert"` navigates to the exact line in `TempConverterController.java`.
+- End-to-end CS121 Lecture 12 smoke test: build the entire **Temperature Converter** app using only Wayfarer's New Project → Design mode → Inspector Create Handler → Run & Debug!
+- Update §1 Status Tracker.
+
+---
+
+## 6. Deferred / Future Enhancements (Out of Scope for Steps 1–5)
+
+- **Swing `.form` / FlatLaf Designer (if needed later):** Because `PreviewWire.cs` is framework-agnostic, adding a Swing visual designer later only requires a tiny `jvm/swing-previewer` (rendering `JPanel` offscreen via `BufferedImage` + `Component.getBounds()` → `PreviewBox[]`) and a Swing control palette — `FxmlPreviewHost` / `FxmlPreviewPane` / `FxmlDesignerView` generalize cleanly into a shared UI designer surface.
+- **External Scene Builder fallback:** An optional *Open in Scene Builder…* action on `.fxml` files if Gluon Scene Builder is detected on disk.
+- **Live CSS editing:** Auto-refreshing `FxmlPreviewHost` whenever a referenced `.css` file in the project is edited.
+- **Kotlin JavaFX templates:** Adding `NewProjectLanguage.Kotlin` support to the `JavaFx` starter family.

@@ -1,0 +1,1095 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Wayfarer Wanderer — JavaFX FXML Designer Mockup</title>
+<style>
+:root {
+  --night: #0c1719;
+  --night-2: #122124;
+  --night-3: #192d31;
+  --teal: #103d40;
+  --teal-hi: #175257;
+  --line: #243c41;
+  --line-2: #335258;
+  --snow: #eef4f4;
+  --fog: #9cb3b6;
+  --muted: #698185;
+  --amber: #ffbe50;
+  --amber-deep: #e8a435;
+  --amber-ink: #103d40;
+  --java: #78d5de;
+  --kotlin: #c299f2;
+  --str: #8ee09c;
+  --tag: #6ecfd9;
+  --attr: #d9c27a;
+  --fx: #c299f2;
+  --err: #f07a7a;
+  --mono: "JetBrains Mono", "Cascadia Mono", "DejaVu Sans Mono", ui-monospace, monospace;
+  --sans: "Inter", "Segoe UI", "DejaVu Sans", system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  padding: 28px 32px 36px;
+  background: var(--night);
+  color: var(--snow);
+  font: 12.5px/1.45 var(--sans);
+  width: 1440px;
+}
+
+.header-block {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  margin-bottom: 22px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+h1 {
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  margin: 0 0 4px;
+  color: var(--snow);
+}
+
+h1 em {
+  font-style: normal;
+  color: var(--amber);
+}
+
+.lede {
+  margin: 0;
+  color: var(--fog);
+  font-size: 13px;
+  max-width: 920px;
+}
+
+.badge-row {
+  display: flex;
+  gap: 8px;
+  flex: none;
+}
+
+.pill {
+  font: 500 11px/1 var(--mono);
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: var(--night-3);
+  border: 1px solid var(--line-2);
+  color: var(--fog);
+  white-space: nowrap;
+}
+
+.pill.amber {
+  background: rgba(255, 190, 80, 0.14);
+  border-color: rgba(255, 190, 80, 0.5);
+  color: var(--amber);
+}
+
+.section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 22px 0 10px;
+}
+
+.section-head h2 {
+  font-size: 15px;
+  font-weight: 700;
+  margin: 0;
+  color: var(--snow);
+}
+
+.section-head .sub {
+  color: var(--fog);
+  font-size: 12.5px;
+}
+
+.tag-step {
+  font: 600 11px/1 var(--mono);
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: var(--teal);
+  border: 1px solid rgba(255, 190, 80, 0.45);
+  color: var(--amber);
+  white-space: nowrap;
+  flex: none;
+}
+
+/* IDE Window Frame */
+.ide {
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--night-2);
+  box-shadow: 0 24px 56px -20px rgba(0, 0, 0, 0.75);
+}
+
+/* Top Toolbar */
+.toolbar {
+  height: 36px;
+  background: var(--night);
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  gap: 12px;
+  font-size: 12px;
+}
+
+.brand-mark {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  background: var(--teal);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 900;
+  font-size: 11px;
+  color: var(--amber);
+  letter-spacing: -0.05em;
+}
+
+.proj-name {
+  font-weight: 600;
+  color: var(--snow);
+}
+
+.branch {
+  font: 400 11px/1 var(--mono);
+  color: var(--fog);
+  background: var(--night-3);
+  padding: 3px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+}
+
+.toolbar-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.run-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--night-3);
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  padding: 3px 9px;
+  color: var(--snow);
+  font-size: 11.5px;
+}
+
+.run-play {
+  color: var(--str);
+  font-size: 10px;
+}
+
+.run-bug {
+  color: var(--amber);
+  font-size: 11px;
+}
+
+/* Editor Tabs + Mode Switcher */
+.tabbar {
+  height: 34px;
+  background: var(--night-2);
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: stretch;
+  padding-right: 10px;
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 14px;
+  font: 500 12px/1 var(--sans);
+  color: var(--fog);
+  border-right: 1px solid var(--line);
+}
+
+.tab.active {
+  background: var(--night-3);
+  color: var(--snow);
+  box-shadow: inset 0 -2px 0 var(--amber);
+}
+
+.dot-icon {
+  font: 700 10px/1 var(--mono);
+  padding: 2px 4px;
+  border-radius: 3px;
+}
+
+.dot-icon.fxml { background: rgba(194, 153, 242, 0.18); color: var(--kotlin); }
+.dot-icon.java { background: rgba(120, 213, 222, 0.16); color: var(--java); }
+
+/* Segments control (Shell/Segments.cs) */
+.segments {
+  margin-left: auto;
+  align-self: center;
+  display: inline-flex;
+  background: var(--night);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.seg {
+  font: 500 11px/1 var(--sans);
+  padding: 5px 10px;
+  border-radius: 5px;
+  color: var(--fog);
+}
+
+.seg.on {
+  background: var(--teal);
+  color: var(--snow);
+  box-shadow: inset 0 -2px 0 var(--amber);
+}
+
+.seg-action {
+  margin-left: 8px;
+  align-self: center;
+  font: 500 11px/1 var(--sans);
+  padding: 5px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--line-2);
+  background: var(--night-3);
+  color: var(--fog);
+}
+
+/* Breadcrumbs / Nav bar */
+.navbar {
+  height: 25px;
+  background: var(--night-2);
+  border-bottom: 1px solid var(--line);
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 400 11px/1 var(--mono);
+  color: var(--muted);
+}
+
+.navbar span.hi { color: var(--fog); }
+.navbar span.cur { color: var(--amber); }
+
+/* Workspace area */
+.body-split {
+  display: grid;
+  grid-template-columns: 220px 1px 1fr 1px 490px;
+  height: 415px;
+}
+
+.body-design {
+  display: grid;
+  grid-template-columns: 245px 1px 1fr 1px 305px;
+  height: 486px;
+}
+
+.divider {
+  background: var(--line);
+}
+
+/* Explorer / Left sidebar */
+.sidebar {
+  background: var(--night);
+  padding: 8px 0;
+  overflow: hidden;
+  font-size: 12px;
+}
+
+.pane-head {
+  height: 28px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+  background: var(--night-2);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fog);
+  letter-spacing: 0.01em;
+}
+
+.pane-head .meta {
+  font: 400 10.5px/1 var(--mono);
+  color: var(--muted);
+}
+
+.tree-row {
+  padding: 3.5px 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fog);
+  white-space: nowrap;
+}
+
+.tree-row.sel {
+  background: var(--teal);
+  color: var(--snow);
+  box-shadow: inset 2px 0 0 var(--amber);
+}
+
+.tree-row .dim { color: var(--muted); font: 400 10.5px/1 var(--mono); margin-left: auto; }
+.tree-row .id-chip { color: var(--amber); font: 500 10.5px/1 var(--mono); }
+.i1 { padding-left: 18px; }
+.i2 { padding-left: 30px; }
+.i3 { padding-left: 42px; }
+.i4 { padding-left: 54px; }
+
+/* Code Editor */
+.code-pane {
+  background: #0f1c1f;
+  padding: 10px 0;
+  font: 400 11.5px/1.62 var(--mono);
+  overflow: hidden;
+}
+
+.cline {
+  display: block;
+  padding: 0 12px 0 0;
+  white-space: pre;
+}
+
+.cline.active-line {
+  background: rgba(16, 61, 64, 0.58);
+  box-shadow: inset 2px 0 0 var(--amber);
+}
+
+.lnum {
+  display: inline-block;
+  width: 36px;
+  text-align: right;
+  padding-right: 12px;
+  color: var(--muted);
+  user-select: none;
+}
+
+.t { color: var(--tag); }
+.a { color: var(--attr); }
+.f { color: var(--fx); }
+.s { color: var(--str); }
+.p { color: var(--fog); }
+.c { color: #5b787c; font-style: italic; }
+
+/* Preview Pane */
+.preview-col {
+  display: flex;
+  flex-direction: column;
+  background: var(--night-2);
+  min-width: 0;
+}
+
+.preview-canvas {
+  flex: 1;
+  background:
+    radial-gradient(circle at 1px 1px, rgba(156, 179, 182, 0.12) 1px, transparent 0);
+  background-size: 16px 16px;
+  background-color: #0d1a1c;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  padding: 16px;
+}
+
+/* Simulated Real JavaFX Modena Window PNG */
+.jfx-win {
+  width: 380px;
+  background: #f4f5f7;
+  color: #1f2429;
+  border-radius: 8px;
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  font-family: var(--sans);
+  position: relative;
+}
+
+.jfx-title {
+  height: 26px;
+  background: #e6e9ee;
+  border-bottom: 1px solid #cfd5de;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 600;
+  color: #3a424d;
+}
+
+.jfx-dots {
+  display: flex;
+  gap: 5px;
+}
+
+.jfx-dots span {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #bfc7d3;
+}
+
+.jfx-body {
+  padding: 16px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.jfx-h {
+  font-size: 14px;
+  font-weight: 700;
+  color: #1c242b;
+  margin: 0;
+}
+
+.jfx-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.jfx-input {
+  flex: 1;
+  height: 30px;
+  background: #ffffff;
+  border: 1px solid #b8c2cf;
+  border-radius: 4px;
+  padding: 0 9px;
+  display: flex;
+  align-items: center;
+  font-size: 12px;
+  color: #202830;
+}
+
+.jfx-combo {
+  width: 158px;
+  height: 30px;
+  background: linear-gradient(#ffffff, #eef1f5);
+  border: 1px solid #b5bfcc;
+  border-radius: 4px;
+  padding: 0 9px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: #202830;
+}
+
+.jfx-btn-wrap {
+  position: relative;
+  display: flex;
+  margin-top: 10px;
+}
+
+.jfx-btn {
+  width: 100%;
+  height: 32px;
+  background: linear-gradient(#2d7fe0, #1f6bc4);
+  border: 1px solid #1a5ba8;
+  border-radius: 5px;
+  color: #ffffff;
+  font-weight: 600;
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Trail Amber selection overlay from PreviewBox */
+.sel-box {
+  position: absolute;
+  inset: -4px;
+  border: 2px solid var(--amber);
+  border-radius: 7px;
+  pointer-events: none;
+  box-shadow: 0 0 0 2px rgba(16, 61, 64, 0.75);
+}
+
+.sel-tag {
+  position: absolute;
+  top: -19px;
+  left: -2px;
+  background: var(--amber);
+  color: var(--amber-ink);
+  font: 700 10px/1 var(--mono);
+  padding: 3px 6px;
+  border-radius: 4px 4px 0 0;
+  white-space: nowrap;
+}
+
+.drop-guide {
+  height: 22px;
+  border: 1.5px dashed var(--amber);
+  background: rgba(255, 190, 80, 0.14);
+  border-radius: 5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font: 600 10.5px/1 var(--mono);
+  color: #8b5a00;
+}
+
+.jfx-result {
+  background: #eaf1f8;
+  border: 1px solid #c5d6ea;
+  border-radius: 5px;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: #1c3a5e;
+  font-weight: 600;
+}
+
+.canvas-badge {
+  position: absolute;
+  bottom: 10px;
+  right: 12px;
+  font: 500 10.5px/1 var(--mono);
+  color: var(--fog);
+  background: rgba(12, 23, 25, 0.85);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 4px 8px;
+}
+
+/* Bottom read-only properties bar (Passenger XamlPreviewPane style) */
+.props-strip {
+  height: 112px;
+  border-top: 1px solid var(--line);
+  background: var(--night-2);
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.props-title {
+  font: 600 11.5px/1 var(--mono);
+  color: var(--snow);
+  margin-bottom: 2px;
+  display: flex;
+  justify-content: space-between;
+}
+
+.prop-mini {
+  display: grid;
+  grid-template-columns: 95px 1fr auto;
+  font-size: 11.5px;
+  gap: 8px;
+  align-items: center;
+}
+
+.prop-mini .k { color: var(--fog); }
+.prop-mini .v { font-family: var(--mono); color: var(--str); font-size: 11px; }
+.prop-mini .src { font-family: var(--mono); color: var(--muted); font-size: 10.5px; }
+
+/* Design Mode: Left Palette + Component Tree */
+.left-designer {
+  display: flex;
+  flex-direction: column;
+  background: var(--night);
+}
+
+.palette-box {
+  flex: none;
+  padding-bottom: 4px;
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--line);
+}
+
+.palette-grid {
+  padding: 8px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.pal-cat {
+  grid-column: 1 / -1;
+  font: 600 10px/1 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  margin-top: 4px;
+}
+
+.pal-item {
+  background: var(--night-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-size: 11.5px;
+  color: var(--snow);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pal-item.dragging {
+  border-color: var(--amber);
+  background: var(--teal);
+  color: var(--amber);
+}
+
+.pal-glyph {
+  font: 700 10px/1 var(--mono);
+  color: var(--java);
+  width: 14px;
+  text-align: center;
+}
+
+.comp-tree {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Design Mode: Right Inspector */
+.inspector {
+  background: var(--night);
+  display: flex;
+  flex-direction: column;
+}
+
+.insp-tabs {
+  display: flex;
+  border-bottom: 1px solid var(--line);
+  background: var(--night-2);
+  padding: 0 10px;
+  gap: 14px;
+}
+
+.insp-tab {
+  padding: 7px 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--fog);
+}
+
+.insp-tab.on {
+  color: var(--snow);
+  box-shadow: inset 0 -2px 0 var(--amber);
+}
+
+.insp-body {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.insp-group {
+  font: 600 10px/1 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  margin-top: 4px;
+}
+
+.insp-row {
+  display: grid;
+  grid-template-columns: 88px 1fr;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+}
+
+.insp-row label {
+  color: var(--fog);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.insp-input {
+  background: var(--night-2);
+  border: 1px solid var(--line-2);
+  border-radius: 5px;
+  padding: 4px 8px;
+  font: 400 11.5px/1.3 var(--mono);
+  color: var(--snow);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.insp-input.focus {
+  border-color: var(--amber);
+}
+
+.btn-amber {
+  background: var(--amber);
+  color: var(--amber-ink);
+  font: 700 11px/1 var(--sans);
+  padding: 7px 10px;
+  border-radius: 6px;
+  text-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.btn-ghost {
+  background: var(--night-3);
+  border: 1px solid var(--line-2);
+  color: var(--snow);
+  font: 500 11px/1 var(--sans);
+  padding: 6px 10px;
+  border-radius: 6px;
+  text-align: center;
+}
+
+.event-card {
+  background: var(--night-2);
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.event-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font: 500 11px/1 var(--mono);
+}
+
+.event-head .ev { color: var(--kotlin); }
+.event-head .hdl { color: var(--str); }
+
+.controller-hint {
+  font: 400 10.5px/1.4 var(--mono);
+  color: var(--fog);
+  background: #0f1c1f;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 6px 8px;
+}
+
+.controller-hint .kw { color: var(--kotlin); }
+.controller-hint .fn { color: var(--amber); }
+
+/* Status bar */
+.statusbar {
+  height: 24px;
+  background: var(--night);
+  border-top: 1px solid var(--line);
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font: 400 11px/1 var(--mono);
+  color: var(--muted);
+}
+
+.statusbar .ok { color: var(--str); }
+.statusbar .right { margin-left: auto; display: flex; gap: 14px; }
+</style>
+</head>
+<body>
+
+<div class="header-block">
+  <div>
+    <h1>Wayfarer Wanderer — <em>JavaFX + FXML</em> Visual Designer</h1>
+    <p class="lede">Real out-of-process JavaFX rendering via Passenger's vendored <code>PreviewWire</code> protocol, layered with a CS121-ready Palette, Component Tree, Inspector, and <code>@FXML</code> controller sync — illustrated with CS121 Lecture 12's Temperature Converter.</p>
+  </div>
+  <div class="badge-row">
+    <span class="pill amber">PreviewWire JSON-lines</span>
+    <span class="pill">Real FXMLLoader + CSS</span>
+    <span class="pill">Single TextDocument Undo</span>
+  </div>
+</div>
+
+<!-- ==================== MOCKUP 1: SPLIT MODE (PHASE 2) ==================== -->
+<div class="section-head">
+  <span class="tag-step">PHASE 2 · SPLIT MODE</span>
+  <h2>Code | Split | Design — Live FXML Preview beside CodeEditor</h2>
+  <span class="sub">Passenger-style real JavaFX PNG at native DPI · click any widget to jump to its tag · caret outlines exact PreviewBox</span>
+</div>
+
+<div class="ide">
+  <div class="toolbar">
+    <span class="brand-mark">W</span>
+    <span class="proj-name">temp-converter</span>
+    <span class="branch">main</span>
+    <div class="toolbar-right">
+      <span class="run-pill"><span class="run-play">▶</span> App (JavaFX) &nbsp;<span class="run-bug">● Debug</span></span>
+      <span class="pill" style="padding:4px 8px;font-size:10.5px;">temurin-21 · JavaFX 21</span>
+    </div>
+  </div>
+
+  <div class="tabbar">
+    <div class="tab"><span class="dot-icon java">J</span> App.java</div>
+    <div class="tab"><span class="dot-icon java">J</span> TempConverterController.java</div>
+    <div class="tab active"><span class="dot-icon fxml">FX</span> temp-converter.fxml</div>
+    <div class="segments">
+      <span class="seg">Code</span>
+      <span class="seg on">Split</span>
+      <span class="seg">Design</span>
+    </div>
+    <span class="seg-action">Controller ↗</span>
+  </div>
+
+  <div class="navbar">
+    <span>src</span> › <span>main</span> › <span>resources</span> › <span class="hi">temp-converter.fxml</span> › <span class="hi">VBox</span> › <span class="cur">Button#convertBtn</span>
+  </div>
+
+  <div class="body-split">
+    <!-- Project Explorer -->
+    <div class="sidebar">
+      <div class="pane-head"><span>Project</span><span class="meta">Maven</span></div>
+      <div class="tree-row">▾ temp-converter</div>
+      <div class="tree-row i1">▾ src/main</div>
+      <div class="tree-row i2">▾ java/edu/nup</div>
+      <div class="tree-row i3"><span class="dot-icon java">J</span> App.java</div>
+      <div class="tree-row i3"><span class="dot-icon java">J</span> TempConverterController.java</div>
+      <div class="tree-row i2">▾ resources/edu/nup</div>
+      <div class="tree-row i3 sel"><span class="dot-icon fxml">FX</span> temp-converter.fxml</div>
+      <div class="tree-row i3"><span>🎨</span> styles.css</div>
+      <div class="tree-row i1"><span>📄</span> pom.xml</div>
+    </div>
+
+    <div class="divider"></div>
+
+    <!-- Passenger CodeEditor -->
+    <div class="code-pane">
+      <div class="cline"><span class="lnum">1</span><span class="p">&lt;?</span><span class="t">xml</span> <span class="a">version</span>=<span class="s">"1.0"</span> <span class="a">encoding</span>=<span class="s">"UTF-8"</span><span class="p">?&gt;</span></div>
+      <div class="cline"><span class="lnum">2</span><span class="c">&lt;!-- CS121 Lecture 12: Temperature Converter --&gt;</span></div>
+      <div class="cline"><span class="lnum">3</span><span class="p">&lt;</span><span class="t">VBox</span> <span class="a">xmlns</span>=<span class="s">"http://javafx.com/javafx/21"</span></div>
+      <div class="cline"><span class="lnum">4</span>      <span class="a">xmlns:fx</span>=<span class="s">"http://javafx.com/fxml/1"</span></div>
+      <div class="cline"><span class="lnum">5</span>      <span class="f">fx:controller</span>=<span class="s">"edu.nup.TempConverterController"</span></div>
+      <div class="cline"><span class="lnum">6</span>      <span class="a">spacing</span>=<span class="s">"12"</span> <span class="a">prefWidth</span>=<span class="s">"380"</span><span class="p">&gt;</span></div>
+      <div class="cline"><span class="lnum">7</span>  <span class="p">&lt;</span><span class="t">padding</span><span class="p">&gt;&lt;</span><span class="t">Insets</span> <span class="a">top</span>=<span class="s">"16"</span> <span class="a">right</span>=<span class="s">"18"</span> <span class="a">bottom</span>=<span class="s">"18"</span> <span class="a">left</span>=<span class="s">"18"</span><span class="p">/&gt;&lt;/</span><span class="t">padding</span><span class="p">&gt;</span></div>
+      <div class="cline"><span class="lnum">8</span>  <span class="p">&lt;</span><span class="t">Label</span> <span class="a">text</span>=<span class="s">"Μετατροπέας Θερμοκρασίας"</span> <span class="a">styleClass</span>=<span class="s">"heading"</span><span class="p">/&gt;</span></div>
+      <div class="cline"><span class="lnum">9</span>  <span class="p">&lt;</span><span class="t">HBox</span> <span class="a">spacing</span>=<span class="s">"8"</span><span class="p">&gt;</span></div>
+      <div class="cline"><span class="lnum">10</span>    <span class="p">&lt;</span><span class="t">TextField</span> <span class="f">fx:id</span>=<span class="s">"inputField"</span> <span class="a">promptText</span>=<span class="s">"Τιμή (π.χ. 25)"</span><span class="p">/&gt;</span></div>
+      <div class="cline"><span class="lnum">11</span>    <span class="p">&lt;</span><span class="t">ComboBox</span> <span class="f">fx:id</span>=<span class="s">"directionBox"</span> <span class="a">prefWidth</span>=<span class="s">"160"</span><span class="p">/&gt;</span></div>
+      <div class="cline"><span class="lnum">12</span>  <span class="p">&lt;/</span><span class="t">HBox</span><span class="p">&gt;</span></div>
+      <div class="cline active-line"><span class="lnum">13</span>  <span class="p">&lt;</span><span class="t">Button</span> <span class="f">fx:id</span>=<span class="s">"convertBtn"</span> <span class="a">text</span>=<span class="s">"Μετατροπή"</span> <span class="a">onAction</span>=<span class="s">"#onConvert"</span></div>
+      <div class="cline active-line"><span class="lnum">14</span>          <span class="a">maxWidth</span>=<span class="s">"Infinity"</span> <span class="a">defaultButton</span>=<span class="s">"true"</span><span class="p">/&gt;</span></div>
+      <div class="cline"><span class="lnum">15</span>  <span class="p">&lt;</span><span class="t">Label</span> <span class="f">fx:id</span>=<span class="s">"resultLabel"</span> <span class="a">text</span>=<span class="s">"Αποτέλεσμα: 25.00 °C = 77.00 °F"</span><span class="p">/&gt;</span></div>
+      <div class="cline"><span class="lnum">16</span><span class="p">&lt;/</span><span class="t">VBox</span><span class="p">&gt;</span></div>
+    </div>
+
+    <div class="divider"></div>
+
+    <!-- Live JavaFX Preview Pane (Passenger XamlPreviewPane pattern) -->
+    <div class="preview-col">
+      <div class="pane-head">
+        <span>Preview · <span style="color:var(--str);font-weight:500;">Live (34 ms)</span></span>
+        <span class="meta">Design size ▾ &nbsp;·&nbsp; 100%</span>
+      </div>
+      <div class="preview-canvas">
+        <div class="jfx-win">
+          <div class="jfx-title">
+            <span>Μετατροπέας Θερμοκρασίας</span>
+            <div class="jfx-dots"><span></span><span></span><span></span></div>
+          </div>
+          <div class="jfx-body">
+            <div class="jfx-h">Μετατροπέας Θερμοκρασίας</div>
+            <div class="jfx-row">
+              <div class="jfx-input">25</div>
+              <div class="jfx-combo"><span>Celsius → Fahrenheit</span><span>▾</span></div>
+            </div>
+            <div class="jfx-btn-wrap">
+              <div class="jfx-btn">Μετατροπή</div>
+              <div class="sel-box"><span class="sel-tag">Button #convertBtn · L13</span></div>
+            </div>
+            <div class="jfx-result">Αποτέλεσμα: 25.00 °C = 77.00 °F</div>
+          </div>
+        </div>
+        <div class="canvas-badge">JavaFX 21 · Modena + styles.css</div>
+      </div>
+      <div class="props-strip">
+        <div class="props-title">
+          <span>Button <span style="color:var(--amber);">#convertBtn</span></span>
+          <span style="color:var(--muted);font-weight:400;">Line 13 · 344 × 32</span>
+        </div>
+        <div class="prop-mini"><span class="k">text</span><span class="v">"Μετατροπή"</span><span class="src">temp-converter.fxml:13</span></div>
+        <div class="prop-mini"><span class="k">onAction</span><span class="v">#onConvert</span><span class="src">TempConverterController.java:24</span></div>
+        <div class="prop-mini"><span class="k">defaultButton</span><span class="v">true</span><span class="src">temp-converter.fxml:14</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="statusbar">
+    <span class="ok">✓ 0 problems</span>
+    <span>FXML Preview: ready</span>
+    <div class="right">
+      <span>Ln 13, Col 11</span>
+      <span>XML (FXML)</span>
+      <span>UTF-8</span>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== MOCKUP 2: DESIGN MODE (PHASE 3) ==================== -->
+<div class="section-head">
+  <span class="tag-step">PHASE 3 · DESIGN MODE</span>
+  <h2>Full Visual Builder — Palette + Component Tree + Real JavaFX Canvas + Editable Inspector</h2>
+  <span class="sub">Matches CS121 Lecture 11's 4-pane mental model · every drag or property edit writes clean FXML into TextDocument (1 Undo step)</span>
+</div>
+
+<div class="ide">
+  <div class="tabbar">
+    <div class="tab"><span class="dot-icon java">J</span> App.java</div>
+    <div class="tab"><span class="dot-icon java">J</span> TempConverterController.java</div>
+    <div class="tab active"><span class="dot-icon fxml">FX</span> temp-converter.fxml <span style="color:var(--amber);">●</span></div>
+    <div class="segments">
+      <span class="seg">Code</span>
+      <span class="seg">Split</span>
+      <span class="seg on">Design</span>
+    </div>
+    <span class="seg-action">Controller ↗</span>
+  </div>
+
+  <div class="body-design">
+    <!-- Left Column: Palette (top) + Component Tree (bottom) -->
+    <div class="left-designer">
+      <div class="palette-box">
+        <div class="pane-head"><span>Palette</span><span class="meta">Drag to canvas</span></div>
+        <div class="palette-grid">
+          <div class="pal-cat">Containers</div>
+          <div class="pal-item"><span class="pal-glyph">☰</span> VBox</div>
+          <div class="pal-item"><span class="pal-glyph">⫴</span> HBox</div>
+          <div class="pal-item"><span class="pal-glyph">⊞</span> GridPane</div>
+          <div class="pal-item"><span class="pal-glyph">▣</span> BorderPane</div>
+
+          <div class="pal-cat">Controls</div>
+          <div class="pal-item"><span class="pal-glyph">A</span> Label</div>
+          <div class="pal-item"><span class="pal-glyph">▭</span> TextField</div>
+          <div class="pal-item"><span class="pal-glyph">⬡</span> Button</div>
+          <div class="pal-item"><span class="pal-glyph">▾</span> ComboBox</div>
+          <div class="pal-item dragging"><span class="pal-glyph">☑</span> CheckBox</div>
+          <div class="pal-item"><span class="pal-glyph">≡</span> ListView</div>
+        </div>
+      </div>
+
+      <div class="comp-tree">
+        <div class="pane-head"><span>Component Tree</span><span class="meta">6 nodes</span></div>
+        <div style="padding:6px 0;font-size:11.5px;">
+          <div class="tree-row">▾ VBox <span class="dim">spacing=12</span></div>
+          <div class="tree-row i1"><span>A</span> Label <span class="dim">"Μετατροπέας…"</span></div>
+          <div class="tree-row i1">▾ HBox <span class="dim">spacing=8</span></div>
+          <div class="tree-row i2"><span>▭</span> TextField <span class="id-chip">#inputField</span></div>
+          <div class="tree-row i2"><span>▾</span> ComboBox <span class="id-chip">#directionBox</span></div>
+          <div class="tree-row i1 sel"><span>⬡</span> Button <span class="id-chip">#convertBtn</span></div>
+          <div class="tree-row i1"><span>A</span> Label <span class="id-chip">#resultLabel</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="divider"></div>
+
+    <!-- Center: Interactive Real JavaFX Preview Canvas with Drag-and-Drop Overlay -->
+    <div class="preview-col">
+      <div class="pane-head">
+        <span>Canvas · <span style="color:var(--snow);">VBox (380 × 216)</span></span>
+        <span class="meta">Drop target: VBox[3] · Esc cancels drag</span>
+      </div>
+      <div class="preview-canvas">
+        <div class="jfx-win" style="width:410px;">
+          <div class="jfx-title">
+            <span>Μετατροπέας Θερμοκρασίας</span>
+            <div class="jfx-dots"><span></span><span></span><span></span></div>
+          </div>
+          <div class="jfx-body">
+            <div class="jfx-h">Μετατροπέας Θερμοκρασίας</div>
+            <div class="jfx-row">
+              <div class="jfx-input">25</div>
+              <div class="jfx-combo"><span>Celsius → Fahrenheit</span><span>▾</span></div>
+            </div>
+            <div class="jfx-btn-wrap">
+              <div class="jfx-btn">Μετατροπή</div>
+              <div class="sel-box"><span class="sel-tag">Button #convertBtn</span></div>
+            </div>
+            <div class="drop-guide">＋ Drop &lt;CheckBox&gt; here (VBox child #3)</div>
+            <div class="jfx-result">Αποτέλεσμα: 25.00 °C = 77.00 °F</div>
+          </div>
+        </div>
+        <div class="canvas-badge">DragGesture + DropOverlay over real PreviewBox[]</div>
+      </div>
+    </div>
+
+    <div class="divider"></div>
+
+    <!-- Right Column: Editable Property & Event Inspector -->
+    <div class="inspector">
+      <div class="pane-head"><span>Inspector</span><span class="meta">Button</span></div>
+      <div class="insp-tabs">
+        <span class="insp-tab on">Properties</span>
+        <span class="insp-tab">Layout</span>
+        <span class="insp-tab">Events <span style="color:var(--amber);">1</span></span>
+      </div>
+
+      <div class="insp-body">
+        <div class="insp-group">Identity</div>
+        <div class="insp-row">
+          <label>fx:id</label>
+          <div class="insp-input"><span>convertBtn</span><span style="color:var(--str);font-size:10px;">@FXML ✓</span></div>
+        </div>
+        <div class="insp-row">
+          <label>text</label>
+          <div class="insp-input focus"><span>Μετατροπή|</span></div>
+        </div>
+        <div class="insp-row">
+          <label>styleClass</label>
+          <div class="insp-input"><span>primary-btn</span></div>
+        </div>
+        <div class="insp-row">
+          <label>defaultBtn</label>
+          <div class="insp-input"><span>true</span><span style="color:var(--muted);">▾</span></div>
+        </div>
+
+        <div class="insp-group" style="margin-top:8px;">Events · TempConverterController</div>
+        <div class="event-card">
+          <div class="event-head">
+            <span class="ev">onAction</span>
+            <span class="hdl">#onConvert</span>
+          </div>
+          <div class="controller-hint">
+            <span class="kw">@FXML private void</span> <span class="fn">onConvert</span>(ActionEvent e)
+          </div>
+          <div class="btn-amber">Jump to Handler in Controller →</div>
+        </div>
+
+        <div class="insp-row" style="margin-top:2px;">
+          <label>onMouseClick</label>
+          <div class="btn-ghost">+ Create Handler…</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="statusbar">
+    <span class="ok">✓ Synced with TempConverterController.java</span>
+    <span>Undo stack: 1 edit ("Drop CheckBox")</span>
+    <div class="right">
+      <span>FXML Previewer: running</span>
+      <span>UTF-8</span>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>
