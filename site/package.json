@@ -14,5 +14,9 @@
   },
   "dependencies": {
     "alpinejs": "3.17.5"
+  },
+  "allowScripts": {
+    "@parcel/watcher@2.6.0": true,
+    "workerd@1.20261127.1": true
   }
 }
