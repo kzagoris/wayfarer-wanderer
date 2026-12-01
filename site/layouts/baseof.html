@@ -1,14 +1,25 @@
 <!doctype html>
 <html lang="en" {{ with .Params.htmlClass }}class="{{ . }}"{{ end }}>
 <head>
+  {{- $title := .Params.pageTitle | default (printf "%s — An open IDE for Java and Kotlin" hugo.Data.product.name) -}}
+  {{- $desc := .Params.description | default "Wayfarer Wanderer brings IntelliJ IDEA's daily workflow — keymaps, navigation, diagnostics, tests, and debugging — to an open Java and Kotlin language backend. Free and MIT-licensed." -}}
+  {{- $ogImage := "img/og-card.webp" | absURL -}}
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{ .Params.pageTitle | default (printf "%s — the open Java and Kotlin IDE" hugo.Data.product.name) }}</title>
-  <meta name="description" content="{{ .Params.description | default "Wayfarer Wanderer is a free, open-source desktop IDE for Java and Kotlin with IntelliJ IDEA's workflow and an open language backend." }}">
-  {{ with .Params.themeColor }}<meta name="theme-color" content="{{ . }}">{{ end }}
+  <title>{{ $title }}</title>
+  <meta name="description" content="{{ $desc }}">
+  <meta name="theme-color" content="{{ .Params.themeColor | default "#103D40" }}">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="{{ $title }}">
+  <meta property="og:description" content="{{ $desc }}">
+  <meta property="og:image" content="{{ $ogImage }}">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="{{ $title }}">
+  <meta name="twitter:description" content="{{ $desc }}">
+  <meta name="twitter:image" content="{{ $ogImage }}">
   <script>if (/[?&]still\b/.test(location.search)) document.documentElement.classList.add("still");</script>
   <link rel="icon" type="image/png" href="{{ "favicon.png" | relURL }}">
-  {{ $name := .Params.css | default "chooser" }}
+  {{ $name := .Params.css | default "standard" }}
   {{ with (templates.Defer (dict "key" $name "data" $name)) }}
     {{ $name := . }}
     {{ with resources.Get (printf "css/%s.css" $name) }}

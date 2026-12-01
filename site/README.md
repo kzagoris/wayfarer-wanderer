@@ -13,7 +13,7 @@ hugo --minify          # static output in site/public, hostable anywhere (GitHub
 - Styles and motion: `assets/css/standard.css`; behaviour: `assets/js/standard.js`.
 - Brand: Ridgeline (`docs/brand/ridgeline.svg`), Deep Teal `#103D40` and Trail Amber `#FFBE50`. The favicon and
   `static/img/icon.{png,svg}` are exported from that master.
-- App pictures come from `src/WayfarerWanderer.App/Shell/Assets/FirstStart/` (copied into `static/img/`); copy them
-  again after `tools/first-start-pictures.py`.
+- Theme renders come from `src/WayfarerWanderer.App/Shell/Assets/FirstStart/` and feature screenshots come from
+  `docs/readme/` (copied into `static/img/`); refresh them after regenerating pictures.
 - Scroll motion uses CSS scroll-driven animations, with an IntersectionObserver fallback; reduced motion turns it off.
   Add `?still` to the URL to freeze it for screenshots.

@@ -2,43 +2,200 @@
 {{ $p := hugo.Data.product }}
 {{ $mark := `<svg aria-hidden="true" viewBox="0 0 100 100" class="h-8 w-8 shrink-0"><rect width="100" height="100" rx="22" fill="#103D40"/><path fill="#FFBE50" d="M12 29h14l7 32 12-24h9l7 20 13-39 15-7-23 68H54l-6-23-12 23H24z"/></svg>` }}
 {{ $down := `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12"/><path d="m6 10 6 6 6-6"/><path d="M5 20h14"/></svg>` }}
-<div x-data="standard({{ $p.downloads | jsonify }})">
+{{ $gh := `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.69 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>` }}
+<div x-data="standard({{ $p.downloads | jsonify }}, {{ $p.views | jsonify }}, {{ $p.themes | jsonify }}, '{{ "img/" | relURL }}')">
 <a href="#top" class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-md focus:bg-amber focus:px-3 focus:py-2 focus:text-sm focus:font-semibold focus:text-amber-ink">Skip to content</a>
 
-<header class="wrap relative z-10 flex items-center justify-between gap-6 py-5">
-  <a href="#top" class="flex items-center gap-3 text-[1.05rem] font-semibold tracking-tight">{{ $mark | safeHTML }}<span>{{ $p.name }}</span></a>
-  <nav aria-label="Main" class="hidden items-center gap-7 text-sm text-fog md:flex">
-    <a class="hover:text-snow" href="#features">Features</a>
-    <a class="hover:text-snow" href="#how">How it works</a>
-    <a class="hover:text-snow" href="#start">Get started</a>
-    <a class="hover:text-snow" href="#faq">FAQ</a>
-    <a class="hover:text-snow" href="{{ $p.repo }}">GitHub</a>
-  </nav>
-  <a class="btn btn-amber !px-4 !py-2 text-sm" :href="download.url" href="{{ (index $p.downloads 0).url }}">Download</a>
+<header class="site-header sticky top-0 z-30 border-b border-line/60 bg-night/85 backdrop-blur-md">
+  <div class="wrap flex items-center justify-between gap-6 py-4">
+    <a href="#top" class="flex items-center gap-3 text-[1.05rem] font-semibold tracking-tight">{{ $mark | safeHTML }}<span>{{ $p.name }}</span></a>
+    <nav aria-label="Main" class="hidden items-center gap-7 text-sm text-fog md:flex">
+      <a class="hover:text-snow" href="#features">Features</a>
+      <a class="hover:text-snow" href="#themes">Themes</a>
+      <a class="hover:text-snow" href="#how">How it works</a>
+      <a class="hover:text-snow" href="#start">Get started</a>
+      <a class="hover:text-snow" href="#faq">FAQ</a>
+      <a class="hover:text-snow" href="{{ $p.repo }}">GitHub</a>
+    </nav>
+    <a class="btn btn-amber !px-4 !py-2 text-sm" :href="download.url" href="{{ (index $p.downloads 0).url }}">Download</a>
+  </div>
 </header>
 
 <main id="top">
   <!-- Hero -->
-  <section class="relative overflow-hidden pt-8 pb-14 text-center sm:pt-12 sm:pb-20">
-    <svg class="ridge-mask hero-drift pointer-events-none absolute inset-x-0 top-0 mx-auto h-48 w-full max-w-[96rem] sm:h-64 md:h-[20rem]" viewBox="0 0 1200 300" preserveAspectRatio="none" aria-hidden="true">
+  <section class="relative overflow-hidden pt-10 pb-16 text-center sm:pt-14 sm:pb-24">
+    <svg class="ridge-mask hero-drift pointer-events-none absolute inset-x-0 top-0 mx-auto h-52 w-full max-w-[96rem] sm:h-68 md:h-[22rem]" viewBox="0 0 1200 300" preserveAspectRatio="none" aria-hidden="true">
       <path class="ridge-fill" d="M-20 155 L250 280 L420 140 L590 228 L880 56 L1220 14 L1220 300 L-20 300 Z"/>
       <path class="ridge ridge-hero draw-on-load" vector-effect="non-scaling-stroke" pathLength="1" d="M-20 155 L250 280 L420 140 L590 228 L880 56 L1220 14"/>
     </svg>
     <div class="wrap relative">
-      <h1 class="display hero-title mx-auto max-w-[17ch]">An <em>open</em> IDE for Java and Kotlin.</h1>
-      <p class="lede mx-auto mt-5 max-w-[58ch]">Wayfarer Wanderer brings IntelliJ IDEA's workflow (keymap, navigation, run configurations, tests, and debugging) to an open language backend. Free and open source.</p>
-      <div class="mt-7 flex flex-wrap items-center justify-center gap-3">
-        <a class="btn btn-amber" :href="download.url" href="{{ (index $p.downloads 0).url }}">{{ $down | safeHTML }}<span>Download for <span x-text="download.os">Linux</span></span></a>
-        <a class="btn btn-ghost" href="{{ $p.repo }}">
-          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.69 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
-          <span>View on GitHub</span>
+      <div class="mb-6 flex justify-center">
+        <a href="{{ $p.releaseTagUrl }}" class="pill group">
+          <span class="pill-ver">v{{ $p.version }}</span>
+          <span class="text-fog">MIT Open Source</span>
+          <span aria-hidden="true" class="text-amber transition-transform group-hover:translate-x-0.5">→</span>
         </a>
       </div>
-      <p class="mt-3.5 text-sm text-fog">Windows, macOS, and Linux · {{ $p.releaseNote }}</p>
+      <h1 class="display hero-title mx-auto max-w-[16ch]">An <em>open</em> IDE for Java and Kotlin.</h1>
+      <p class="lede mx-auto mt-5 max-w-[58ch]">IntelliJ IDEA's daily workflow — keymaps, navigation, diagnostics, tests, and debugging — on an open language backend. Free, MIT-licensed, and built on <a class="text-snow underline" href="{{ $p.passenger }}">Passenger</a> for real Maven and Gradle projects.</p>
+      <div class="mt-8 flex flex-wrap items-center justify-center gap-3">
+        <a class="btn btn-amber" :href="download.url" href="{{ (index $p.downloads 0).url }}">{{ $down | safeHTML }}<span>Download for <span x-text="download.os">Linux</span></span></a>
+        <a class="btn btn-ghost" href="{{ $p.repo }}">{{ $gh | safeHTML }}<span>View on GitHub</span></a>
+      </div>
+      <p class="mt-3.5 text-sm text-fog">Windows, macOS, and Linux · <span class="whitespace-nowrap">Installers &amp; portable ZIPs</span> · <a class="text-snow/90 underline hover:text-snow whitespace-nowrap" href="#start">All downloads</a></p>
 
-      <!-- Switchable real renders -->
-      <div class="mt-10">
+      <!-- Real 0.2.0 window renders -->
+      <div class="mt-11">
         <div class="mb-4 flex flex-wrap items-center justify-center gap-3">
+          <div class="seg" role="group" aria-label="IDE view">
+            {{ range $i, $v := $p.views }}<button type="button" :aria-pressed="(view === '{{ $v.id }}').toString()" aria-pressed="{{ if eq $i 0 }}true{{ else }}false{{ end }}" @click="view = '{{ $v.id }}'">{{ $v.label }}</button>{{ end }}
+          </div>
+        </div>
+        <figure class="tilt">
+          <div class="window">
+            <img :src="imgBase + activeView.img" :alt="activeView.alt" src="{{ printf "img/%s" (index $p.views 0).img | relURL }}" alt="{{ (index $p.views 0).alt }}" width="1600" height="975">
+          </div>
+          <figcaption class="mt-3.5 text-sm text-fog" x-text="activeView.caption">{{ (index $p.views 0).caption }}</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <!-- Features -->
+  <section id="features" class="wrap space-y-28 py-16 sm:space-y-32 sm:py-24">
+    <!-- Split 1: Mixed Java and Kotlin -->
+    <div class="grid items-center gap-10 lg:grid-cols-2">
+      <div>
+        <p class="eyebrow">Polyglot JVM</p>
+        <h2 class="display sec-title mt-2">Java and Kotlin, working as one</h2>
+        <p class="lede mt-5"><span class="text-java">Java</span> runs on Eclipse JDT LS and <span class="text-kotlin">Kotlin</span> runs on JetBrains' standalone <span class="font-mono text-[0.9em]">kotlin-lsp</span>. In Maven reactors, Wayfarer compiles Kotlin sources through your project's wrapper so Java resolves Kotlin declarations natively.</p>
+        <p class="mt-4 text-fog leading-relaxed">Jump across languages with <kbd class="kc">Ctrl</kbd>+<kbd class="kc">B</kbd>, inspect signatures with <kbd class="kc">Ctrl</kbd>+<kbd class="kc">Q</kbd>, or step straight into Maven <span class="font-mono text-[0.88em] text-snow/85">-sources.jar</span> and JDK sources.</p>
+      </div>
+      <div class="panel overflow-hidden" x-data="jumpDemo()" x-init="loop()">
+        <div class="flex items-center justify-between border-b border-line pr-4">
+          <div class="flex" role="tablist" aria-label="Files">
+            <button type="button" class="ftab" role="tab" :aria-selected="(file === 'java').toString()" aria-selected="true" @click="pick('java')">Main.java</button>
+            <button type="button" class="ftab" role="tab" :aria-selected="(file === 'kt').toString()" aria-selected="false" @click="pick('kt')">Greeting.kt</button>
+          </div>
+          <span class="hidden font-mono text-[0.72rem] text-fog/80 sm:inline" x-text="file === 'java' ? 'Ctrl+B → Greeting.kt' : 'Kotlin declaration'">Ctrl+B → Greeting.kt</span>
+        </div>
+        <pre class="code min-h-[15rem] overflow-x-auto p-4 sm:p-5" role="tabpanel" aria-label="Main.java" x-show="file === 'java'"><span class="k">package</span> example;
+
+<span class="k">import</span> java.util.List;
+
+<span class="k">public class</span> Main {
+  <span class="k">public static void</span> <span class="f">main</span>(String[] args) {
+    <span class="k">var</span> names = List.of(<span class="s">"Wayfarer"</span>, <span class="s">"Wanderer"</span>);
+    <span class="k">for</span> (String name : names) {
+      String line = GreetingKt.<span class="jump" :class="{ 'is-on': hot }">message</span>(name);
+      System.out.println(line);
+    }
+  }
+}</pre>
+        <pre class="code min-h-[15rem] overflow-x-auto p-4 sm:p-5" role="tabpanel" aria-label="Greeting.kt" x-show="file === 'kt'" x-cloak><span class="k">package</span> example
+
+<span class="k">fun</span> <span class="jump is-on f">message</span>(name: String) =
+  Prefix.value() + name</pre>
+        <p class="border-t border-line px-4 py-3 text-xs text-fog sm:px-5">From <span class="font-mono">tests/fixtures/jvm/maven</span> — the mixed Java + Kotlin fixture tested on every build.</p>
+      </div>
+    </div>
+
+    <!-- Split 2: Safe opening with Workspace Trust -->
+    <div class="grid items-center gap-10 lg:grid-cols-2">
+      <div class="lg:order-2">
+        <p class="eyebrow">Safe by default</p>
+        <h2 class="display sec-title mt-2">Browse unfamiliar code without running it</h2>
+        <p class="lede mt-5">Open any cloned repository and start reading or editing immediately. Wayfarer holds back Maven and Gradle wrappers, build daemons, and language-server imports until you click <b class="font-semibold text-snow">Trust Workspace</b>.</p>
+        <p class="mt-4 text-fog leading-relaxed">Unsaved edits stay intact through imports, failed builds, and restarted language servers — nothing quietly discards your work.</p>
+      </div>
+      <div class="panel overflow-hidden lg:order-1">
+        <div class="border-b border-line bg-night">
+          <img src="{{ "img/restricted-mode.webp" | relURL }}" alt="Wayfarer in Restricted mode: a banner states build scripts and code in this folder won't run until trusted, with a Trail Amber Trust Workspace button." width="1600" height="430" class="block w-full h-auto" loading="lazy">
+        </div>
+        <ol class="space-y-1.5 p-3.5 text-[0.95rem]" aria-label="What happens when you open a repository">
+          <li class="step"><span class="step-key">Open</span><span>Files open right away with syntax highlighting and editing</span></li>
+          <li class="step is-key"><span class="step-key">Trust</span><span><b class="font-semibold">Nothing in the repository runs</b> until you click Trust Workspace</span></li>
+          <li class="step"><span class="step-key">Import</span><span>Your Maven or Gradle wrapper imports modules, packages, and source roots</span></li>
+          <li class="step"><span class="step-key">Work</span><span>Build, test, run, and debug as usual</span></li>
+        </ol>
+      </div>
+    </div>
+
+    <!-- Bento Grid -->
+    <div>
+      <div class="mb-8 max-w-[44rem]">
+        <p class="eyebrow">Daily workflow</p>
+        <h2 class="display sec-title mt-2">Built for the edit, build, and debug loop</h2>
+      </div>
+      <div class="grid gap-4 md:grid-cols-6">
+        <!-- Row 1: Visual dialog cards -->
+        <article class="rise panel flex flex-col justify-between overflow-hidden md:col-span-3" style="--i:0">
+          <div class="p-6">
+            <h3 class="display text-2xl">New Project with Spring Boot &amp; Git</h3>
+            <p class="mt-2.5 text-fog leading-relaxed">Scaffold Java (IntelliJ, Maven, or Gradle), Kotlin (Maven or Gradle), or Spring Boot web apps. Pick a detected JDK, add one from disk, or choose <b class="font-semibold text-snow">Download JDK…</b> in place. Optionally initialize Git with <span class="font-mono text-[0.88em] text-snow/85">.gitattributes</span> and <span class="font-mono text-[0.88em] text-snow/85">.editorconfig</span> — staged atomically so failed runs never leave half-written folders.</p>
+          </div>
+          <div class="shot-inset">
+            <img src="{{ "img/new-project.webp" | relURL }}" alt="New Project dialog configuring a Spring Boot Java Gradle project on JDK temurin-21 with Create Git repository enabled." width="980" height="600" loading="lazy">
+          </div>
+        </article>
+
+        <article class="rise panel flex flex-col justify-between overflow-hidden md:col-span-3" style="--i:1">
+          <div class="p-6">
+            <h3 class="display text-2xl">IntelliJ-style Project Structure</h3>
+            <p class="mt-2.5 text-fog leading-relaxed">Press <kbd class="kc">F4</kbd> on any module in the project tree to inspect it beside its details and problem counts. Assign per-module JDKs, mark Sources, Resources, and Test roots, change dependency scopes inline, and add libraries from Maven Central or from disk.</p>
+          </div>
+          <div class="shot-inset">
+            <img src="{{ "img/project-structure.webp" | relURL }}" alt="Project Structure Modules page showing the app module on temurin-24 at language level 17 with Sources, Resources, and Tests folders." width="1100" height="680" loading="lazy">
+          </div>
+        </article>
+
+        <!-- Row 2: Keymaps + JUnit -->
+        <article class="rise panel p-6 md:col-span-4" style="--i:0">
+          <h3 class="display text-2xl">Muscle-memory keymaps</h3>
+          <p class="mt-2 max-w-[56ch] text-fog leading-relaxed">Pick <b class="font-semibold text-snow">IntelliJ IDEA</b> in Settings › Keymap for standard JetBrains shortcuts — Visual Studio and VS Code keymaps are included too. Double <kbd class="kc">Shift</kbd> opens Search Everywhere in every keymap.</p>
+          <ul class="mt-6 grid grid-cols-2 gap-x-5 gap-y-3.5 sm:grid-cols-3">
+            {{ range first 9 $p.keys }}<li class="flex flex-col gap-1.5"><span class="flex flex-wrap gap-1">{{ range .keys }}<kbd class="kc">{{ . }}</kbd>{{ end }}</span><span class="text-sm text-fog">{{ .action }}</span></li>{{ end }}
+          </ul>
+        </article>
+
+        <article class="rise panel flex flex-col justify-between p-6 md:col-span-2" style="--i:1">
+          <div>
+            <h3 class="display text-2xl">JUnit test runner</h3>
+            <p class="mt-2.5 text-fog leading-relaxed">Tests run through your repository's Maven or Gradle wrapper and summarise results in the Test tool window. Each run writes to a fresh report folder so stale passes can never mask a broken build.</p>
+          </div>
+          <div class="mt-6">
+            <p class="text-xs text-fog/80">Isolated report directories</p>
+            <div class="mt-2 space-y-2 font-mono text-xs">
+              <p class="rounded-md bg-night-3 px-3 py-2 text-fog line-through decoration-fog/60">run-41/ · 12 passed</p>
+              <p class="rounded-md bg-teal px-3 py-2 ring-1 ring-amber/60"><span class="text-amber">run-42/</span> · 11 passed · 1 failed</p>
+            </div>
+          </div>
+        </article>
+
+        <!-- Row 3: Calm Diagnostics + Git Intelligence -->
+        <article class="rise panel p-6 md:col-span-3" style="--i:0">
+          <h3 class="display text-2xl">Calm diagnostics &amp; quick fixes</h3>
+          <p class="mt-2.5 text-fog leading-relaxed">Errors and warnings appear inline at the end of their line, on the error stripe, in the status bar, and in the Problems window. New diagnostics wait until you pause typing, warnings stay visible while you fix an error in a method, and <kbd class="kc">Alt</kbd>+<kbd class="kc">Enter</kbd> fixes apply as a single undo step.</p>
+        </article>
+
+        <article class="rise panel p-6 md:col-span-3" style="--i:1">
+          <h3 class="display text-2xl">Git &amp; <span class="font-mono text-[0.88em]">.gitignore</span> awareness</h3>
+          <p class="mt-2.5 text-fog leading-relaxed">Built-in version control with branch diffs and unstash previews. Edit <span class="font-mono text-[0.88em] text-snow/85">.gitignore</span> and <span class="font-mono text-[0.88em] text-snow/85">.gitattributes</span> with path completion, hover cards explaining what each rule matches, warnings for dead patterns, and <b class="font-semibold text-snow">Go to Ignoring Line</b> from the project tree.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- Themes & Accessibility -->
+  <section id="themes" class="wrap pb-24">
+    <div class="panel overflow-hidden p-6 sm:p-8 lg:p-10">
+      <div class="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
+        <div class="max-w-[35rem]">
+          <p class="eyebrow">Themes &amp; accessibility</p>
+          <h2 class="display sec-title mt-2">Three themes, dark and light</h2>
+          <p class="mt-3 text-fog leading-relaxed">Switch between <b class="font-semibold text-snow">Wayfarer</b>, compact <b class="font-semibold text-snow">Cubicle</b>, and WCAG AAA <b class="font-semibold text-snow">High Contrast</b>. Optional sound cues announce what the caret lands on, and UI states never rely on colour alone.</p>
+        </div>
+        <div class="flex shrink-0 flex-wrap items-center gap-2.5">
           <div class="seg" role="group" aria-label="Theme">
             {{ range $p.themes }}<button type="button" :aria-pressed="(theme === '{{ .id }}').toString()" aria-pressed="{{ if eq .id "wayfarer" }}true{{ else }}false{{ end }}" @click="theme = '{{ .id }}'">{{ .name }}</button>{{ end }}
           </div>
@@ -47,92 +204,16 @@
             <button type="button" :aria-pressed="(mode === 'light').toString()" aria-pressed="false" @click="mode = 'light'">Light</button>
           </div>
         </div>
-        <figure class="tilt">
-          <div class="window">
-            <img :src="`{{ "img/" | relURL }}${theme}-${mode}.webp`" src="{{ "img/wayfarer-dark.webp" | relURL }}" alt="Wayfarer Wanderer with a multi-module Maven project open: Project view, Main.java calling Kotlin, Build window" width="1404" height="878">
-          </div>
-          <figcaption class="mt-3 text-sm text-fog">Real renders of the Wayfarer window across all three themes, generated by the test suite.</figcaption>
-        </figure>
       </div>
-    </div>
-  </section>
-
-  <!-- Features -->
-  <section id="features" class="wrap space-y-28 py-16 sm:space-y-32 sm:py-24">
-    <div class="grid items-center gap-10 lg:grid-cols-2">
-      <div>
-        <h2 class="display sec-title">Mixed Java and Kotlin projects</h2>
-        <p class="lede mt-5">Java and Kotlin files are handled by their own language servers: Eclipse JDT LS for <span class="text-java">Java</span> and <span class="font-mono text-[0.92em]">kotlin-lsp</span> for <span class="text-kotlin">Kotlin</span>. In Maven projects, Wayfarer compiles Kotlin sources using the project's wrapper so Java code can resolve Kotlin declarations, letting you jump between languages with <kbd class="kc">Ctrl</kbd>+<kbd class="kc">B</kbd>.</p>
-      </div>
-      <div class="panel overflow-hidden" x-data="jumpDemo()" x-init="loop()">
-        <div class="flex border-b border-line" role="tablist" aria-label="Files">
-          <button type="button" class="ftab" role="tab" :aria-selected="(file === 'java').toString()" aria-selected="true" @click="pick('java')">Main.java</button>
-          <button type="button" class="ftab" role="tab" :aria-selected="(file === 'kt').toString()" aria-selected="false" @click="pick('kt')">Greeting.kt</button>
+      <figure class="mt-7">
+        <div class="window">
+          <img :src="`${imgBase}${theme}-${mode}.webp`" src="{{ "img/wayfarer-dark.webp" | relURL }}" alt="Wayfarer Wanderer rendered in the selected theme and appearance" width="1404" height="878" loading="lazy">
         </div>
-        <pre class="code min-h-[13.5rem] overflow-x-auto p-4 sm:p-5" role="tabpanel" aria-label="Main.java" x-show="file === 'java'"><span class="k">package</span> example;
-
-<span class="k">public class</span> Main {
-  <span class="k">public static void</span> <span class="f">main</span>(String[] args) {
-    System.out.println(
-      GreetingKt.<span class="jump" :class="{ 'is-on': hot }">message</span>(<span class="s">"Wayfarer"</span>));
-  }
-}</pre>
-        <pre class="code min-h-[13.5rem] overflow-x-auto p-4 sm:p-5" role="tabpanel" aria-label="Greeting.kt" x-show="file === 'kt'" x-cloak><span class="k">package</span> example
-
-<span class="k">fun</span> <span class="jump is-on f">message</span>(name: String) =
-  Prefix.value() + name</pre>
-        <p class="border-t border-line px-4 py-3 text-xs text-fog sm:px-5">From <span class="font-mono">tests/fixtures/jvm/maven</span>, the Maven fixture used by Wayfarer's test suite.</p>
-      </div>
-    </div>
-
-    <div class="grid items-center gap-10 lg:grid-cols-2">
-      <div class="lg:order-2">
-        <h2 class="display sec-title">Safe opening with Workspace Trust</h2>
-        <p class="lede mt-5">When you open an unfamiliar repository, you can browse and edit files immediately without running anything from the project. Wayfarer holds off on running Maven or Gradle wrappers, build daemons, and language-server imports until you explicitly trust the folder. Any unsaved edits stay intact when the import runs, even if it fails.</p>
-      </div>
-      <ol class="panel space-y-2 p-4 text-[0.97rem] lg:order-1" aria-label="What happens when you open a repository">
-        <li class="step"><span class="step-key">Open</span><span>Files open right away with syntax highlighting and editing</span></li>
-        <li class="step is-key"><span class="step-key">Trust</span><span><b class="font-semibold">Nothing in the repository runs</b> until you click Trust Workspace</span></li>
-        <li class="step"><span class="step-key">Import</span><span>Your Maven or Gradle wrapper imports modules, packages, and source/test roots</span></li>
-        <li class="step"><span class="step-key">Work</span><span>Build, test, run, and debug as usual</span></li>
-      </ol>
-    </div>
-
-    <!-- Bento -->
-    <div class="grid gap-4 md:grid-cols-6">
-      <article class="rise panel p-6 md:col-span-4" style="--i:0">
-        <h3 class="display text-2xl">Familiar keymaps</h3>
-        <p class="mt-2 max-w-[52ch] text-fog">Select IntelliJ IDEA in Settings › Keymap for standard JetBrains shortcuts. Visual Studio and VS Code keymaps are included as well.</p>
-        <ul class="mt-6 grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3">
-          {{ range first 6 $p.keys }}<li class="flex flex-col gap-1.5"><span class="flex gap-1">{{ range .keys }}<kbd class="kc">{{ . }}</kbd>{{ end }}</span><span class="text-sm text-fog">{{ .action }}</span></li>{{ end }}
-        </ul>
-      </article>
-      <article class="rise panel p-6 md:col-span-2" style="--i:1">
-        <h3 class="display text-2xl">JUnit test runner</h3>
-        <p class="mt-2 text-fog">JUnit tests run through your project's Maven or Gradle build. Each run writes to a fresh report directory so stale results from an earlier pass can't mask a failed build.</p>
-        <p class="mt-5 text-xs text-fog/80">Example of two runs</p>
-        <div class="mt-2 space-y-2 font-mono text-xs">
-          <p class="rounded-md bg-night-3 px-3 py-2 text-fog line-through decoration-fog/60">run-41/ · 12 passed</p>
-          <p class="rounded-md bg-teal px-3 py-2 ring-1 ring-amber/60"><span class="text-amber">run-42/</span> · 11 passed · 1 failed</p>
-        </div>
-      </article>
-      <article class="rise panel p-6 md:col-span-3" style="--i:0">
-        <h3 class="display text-2xl">New project wizard</h3>
-        <p class="mt-2 text-fog">Create Java projects using IntelliJ, Maven, or Gradle, or Kotlin projects using Maven or Gradle. Pick a detected JDK, add one from disk, or choose <b class="font-semibold text-snow">Download JDK…</b>. New projects are staged first and moved into place only after every file is generated.</p>
-      </article>
-      <article class="rise panel p-6 md:col-span-3" style="--i:1">
-        <h3 class="display text-2xl">Debugging with inline values</h3>
-        <p class="mt-2 text-fog">Set a breakpoint with <kbd class="kc">Ctrl</kbd>+<kbd class="kc">F8</kbd>, start a debug session with <kbd class="kc">Shift</kbd>+<kbd class="kc">F9</kbd>, and step through code using <kbd class="kc">F8</kbd> and <kbd class="kc">F7</kbd>. The Debug tab lists the call stack and locals while the editor shows values inline.</p>
-      </article>
-      <article class="rise panel p-6 md:col-span-6 md:flex md:items-center md:justify-between md:gap-10" style="--i:0">
-        <div>
-          <h3 class="display text-2xl">Themes and accessibility</h3>
-          <p class="mt-2 max-w-[60ch] text-fog">Three themes in light and dark variants, including a WCAG AAA High Contrast theme. Optional sound cues announce what the caret lands on, and UI states never rely on colour alone.</p>
-        </div>
-        <div class="mt-5 flex shrink-0 gap-2 md:mt-0" aria-hidden="true">
-          <span class="h-10 w-10 rounded-full bg-[#103D40] ring-1 ring-line"></span><span class="h-10 w-10 rounded-full bg-[#FFBE50] ring-1 ring-line"></span><span class="h-10 w-10 rounded-full bg-black ring-2 ring-white"></span><span class="h-10 w-10 rounded-full bg-white ring-2 ring-black"></span>
-        </div>
-      </article>
+        <figcaption class="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm text-fog">
+          <span x-text="activeTheme.name + ' (' + mode + ') — ' + activeTheme.summary">{{ (index $p.themes 0).name }} (dark) — {{ (index $p.themes 0).summary }}</span>
+          <span class="text-xs text-fog/75">Real headless renders generated by the test suite.</span>
+        </figcaption>
+      </figure>
     </div>
   </section>
 
@@ -142,15 +223,16 @@
       <path class="ridge draw-scroll" vector-effect="non-scaling-stroke" pathLength="1" stroke-width="2" opacity="0.5" d="M-20 55 L250 108 L420 45 L590 85 L880 18 L1220 6"/>
     </svg>
     <div class="wrap relative">
-      <h2 class="display sec-title max-w-[22ch]">Built on standard tools</h2>
-      <p class="lede mt-4 max-w-[62ch]">Wayfarer focuses on the desktop IDE shell and delegates language intelligence and builds to standard tools.</p>
+      <p class="eyebrow">Architecture</p>
+      <h2 class="display sec-title mt-2 max-w-[22ch]">Built on standard tools</h2>
+      <p class="lede mt-4 max-w-[62ch]">Wayfarer focuses on the desktop IDE shell and delegates language intelligence and builds to the tools your projects already use.</p>
       <div class="mt-12 grid gap-3">
         <div class="stack layer layer-top grid items-center gap-2 md:grid-cols-[14rem_1fr]" style="--i:0">
           <p class="font-display text-lg font-bold text-amber">Wayfarer Wanderer</p>
           <p class="text-snow/85">Window chrome, actions, keymaps, run configurations, test runner, and debugger UI. Built with .NET and Avalonia on top of the editor, terminal, Git, and DAP libraries from <a class="text-snow underline" href="{{ $p.passenger }}">Passenger</a>.</p>
         </div>
         <div class="grid gap-3 md:grid-cols-2">
-          <div class="stack layer grid gap-2 md:grid-cols-[7rem_1fr]" style="--i:1"><p class="font-display text-lg font-bold text-java">Java</p><p class="text-fog"><a class="text-snow underline" href="{{ $p.jdtls }}">Eclipse JDT LS</a> for completion, navigation, hover docs, rename, and inlay hints.</p></div>
+          <div class="stack layer grid gap-2 md:grid-cols-[7rem_1fr]" style="--i:1"><p class="font-display text-lg font-bold text-java">Java</p><p class="text-fog"><a class="text-snow underline" href="{{ $p.jdtls }}">Eclipse JDT LS</a> for completion, diagnostics, quick fixes, navigation, hover docs, rename, and inlay hints.</p></div>
           <div class="stack layer grid gap-2 md:grid-cols-[7rem_1fr]" style="--i:2"><p class="font-display text-lg font-bold text-kotlin">Kotlin</p><p class="text-fog"><a class="text-snow underline" href="{{ $p.kotlinLsp }}">JetBrains kotlin-lsp</a> standalone language server.</p></div>
         </div>
         <div class="stack layer grid items-center gap-2 md:grid-cols-[14rem_1fr]" style="--i:3">
@@ -163,7 +245,16 @@
 
   <!-- Get started -->
   <section id="start" class="wrap py-24" x-data="{ tab: 'download', copied: false }">
-    <h2 class="display sec-title">Get started</h2>
+    <div class="flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <p class="eyebrow">Release v{{ $p.version }}</p>
+        <h2 class="display sec-title mt-2">Get started</h2>
+      </div>
+      <p class="text-sm text-fog">
+        <a class="text-snow underline" href="{{ $p.releaseNotesUrl }}">What's new in {{ $p.version }}</a>
+        · <a class="text-snow underline" href="{{ $p.releases }}">All releases &amp; SHA256SUMS</a>
+      </p>
+    </div>
     <div class="panel mt-8 overflow-hidden">
       <div class="flex flex-wrap gap-0.5 border-b border-line p-2 sm:gap-1" role="tablist" aria-label="Ways to install">
         <button type="button" role="tab" class="cursor-pointer rounded-md px-2.5 py-1.5 text-[0.8125rem] sm:px-3.5 sm:text-sm" :class="tab === 'download' ? 'bg-teal text-snow' : 'text-fog hover:text-snow'" :aria-selected="(tab === 'download').toString()" @click="tab = 'download'">Download</button>
@@ -171,10 +262,24 @@
         <button type="button" role="tab" class="cursor-pointer rounded-md px-2.5 py-1.5 text-[0.8125rem] sm:px-3.5 sm:text-sm" :class="tab === 'servers' ? 'bg-teal text-snow' : 'text-fog hover:text-snow'" :aria-selected="(tab === 'servers').toString()" @click="tab = 'servers'">Language servers</button>
       </div>
       <div class="p-6" role="tabpanel" aria-label="Download" x-show="tab === 'download'">
-        <ul class="grid gap-3 sm:grid-cols-3">
-          {{ range $p.downloads }}<li><a class="block rounded-lg bg-night-3 p-4 ring-1 ring-line transition hover:ring-amber/70" href="{{ .url }}"><span class="block font-semibold">{{ .os }}</span><span class="block text-sm text-fog">{{ .arch }}</span><span class="mt-2 block font-mono text-xs text-fog">{{ .file }}</span></a></li>{{ end }}
+        <ul class="grid gap-3.5 sm:grid-cols-3">
+          {{ range $p.downloads }}
+          <li class="flex flex-col justify-between rounded-lg bg-night-3 p-4 ring-1 ring-line transition hover:ring-amber/60" :class="os === '{{ .id }}' ? 'ring-amber/70' : ''">
+            <div>
+              <div class="flex items-baseline justify-between gap-2">
+                <span class="font-semibold text-snow">{{ .os }}</span>
+                <span class="text-xs text-fog">{{ .arch }}</span>
+              </div>
+              <a class="mt-3 block rounded-md bg-night-2 px-3 py-2 font-mono text-xs text-snow ring-1 ring-line transition hover:bg-teal hover:ring-amber/60" href="{{ .url }}">{{ .file }}</a>
+              {{ if .portableUrl }}
+              <a class="mt-2.5 block truncate text-xs text-fog underline hover:text-snow" href="{{ .portableUrl }}" title="{{ .portableFile }}">Portable ZIP — <span class="font-mono">{{ .portableFile }}</span></a>
+              {{ end }}
+            </div>
+            <p class="mt-3.5 text-xs text-fog/85 leading-relaxed">{{ .note }}</p>
+          </li>
+          {{ end }}
         </ul>
-        <p class="mt-4 text-sm text-fog">{{ $p.releaseNote }}</p>
+        <p class="mt-5 text-sm text-fog leading-relaxed">Installed copies update themselves. For a portable copy, unpack the ZIP and place a folder named <span class="font-mono text-[0.9em] text-snow/85">data</span> beside the app (beside <span class="font-mono text-[0.9em] text-snow/85">WayfarerWanderer.app</span> on macOS) — settings and state stay in that folder and self-updates are turned off.</p>
       </div>
       <div class="p-6" role="tabpanel" aria-label="Build from source" x-show="tab === 'source'" x-cloak>
         <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
@@ -185,9 +290,17 @@
 {{ end }}</pre>
       </div>
       <div class="p-6 text-fog" role="tabpanel" aria-label="Language servers" x-show="tab === 'servers'" x-cloak>
-        <p class="mb-3">Wayfarer does not bundle language servers, so you'll need them installed separately:</p>
-        <p><b class="font-semibold text-snow">Java:</b> {{ $p.servers.java }}.</p>
-        <p class="mt-2"><b class="font-semibold text-snow">Kotlin:</b> {{ $p.servers.kotlin }}. Download it from <a class="text-snow underline" href="{{ $p.kotlinLsp }}">kotlin-lsp releases</a>.</p>
+        <p class="mb-4">Wayfarer does not bundle language servers yet, so install the ones you need once:</p>
+        <div class="grid gap-3 md:grid-cols-2">
+          <div class="rounded-lg bg-night-3 p-4 ring-1 ring-line">
+            <p class="font-display text-base font-bold text-java">Java — Eclipse JDT LS</p>
+            <p class="mt-2 text-sm leading-relaxed">{{ $p.servers.java }}</p>
+          </div>
+          <div class="rounded-lg bg-night-3 p-4 ring-1 ring-line">
+            <p class="font-display text-base font-bold text-kotlin">Kotlin — JetBrains kotlin-lsp</p>
+            <p class="mt-2 text-sm leading-relaxed">Download from <a class="text-snow underline" href="{{ $p.kotlinLsp }}">kotlin-lsp releases</a> and unpack into <span class="font-mono text-xs text-snow/90">{{ $p.servers.kotlinUnix }}</span> (<span class="font-mono text-xs text-snow/90">{{ $p.servers.kotlinWin }}</span> on Windows), or point <span class="font-mono text-xs text-snow/90">WAYFARER_KOTLIN_LSP_HOME</span> to it.</p>
+          </div>
+        </div>
       </div>
     </div>
   </section>
@@ -200,14 +313,15 @@
         (dict "q" "Is it free?" "a" "Yes. Wayfarer Wanderer is free and open source under the MIT licence, with no subscription or licence server required.")
         (dict "q" "Is it a fork of IntelliJ IDEA?" "a" "No. It follows IntelliJ IDEA's workflow and includes its keymap, but it's a separate .NET and Avalonia application built on the open-source Passenger editor libraries. Java and Kotlin support comes from Eclipse JDT LS and JetBrains' kotlin-lsp.")
         (dict "q" "Which projects can it open?" "a" "Maven multi-module builds, Gradle builds (Groovy or Kotlin DSL), and folders whose only project file is an IntelliJ .iml. Mixed Java and Kotlin repositories are supported out of the box.")
-        (dict "q" "Does it create Spring Boot projects?" "a" "Yes. New Project offers a Spring Boot web application in Java or Kotlin, built with Maven or Gradle. Choosing Spring Boot dependencies from start.spring.io, as IntelliJ's generator does, is planned for a future release.")
+        (dict "q" "Does it create Spring Boot projects?" "a" "Yes. New Project creates a Spring Boot web application in Java or Kotlin, built with Maven or Gradle. Choosing dependencies interactively from start.spring.io is planned for a future release.")
+        (dict "q" "Can I run a portable copy?" "a" "Yes. Windows and macOS have portable ZIP downloads. Unpack the archive and create a folder named data beside the app (beside WayfarerWanderer.app on macOS) to keep all settings and state inside it. Portable copies do not auto-update.")
         (dict "q" "Can I use JetBrains' own language server?" "a" "Not yet. Support for an optional IntelliJ backend (using your own JetBrains licence) is planned for a future release, while the open-source language servers will remain the default.")
         (dict "q" "Which platforms are supported?" "a" "Windows (x64), Linux (x64), and macOS (Apple Silicon). You can also build from source on any of these platforms.")
       }}
       {{ range $i, $f := $faq }}
       <details class="faq py-1">
         <summary class="flex items-center justify-between gap-6 py-4 text-lg font-medium">{{ $f.q }}<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" class="shrink-0 text-fog"><path d="M12 5v14M5 12h14"/></svg></summary>
-        <p class="max-w-[68ch] pb-5 text-fog">{{ $f.a }}</p>
+        <p class="max-w-[68ch] pb-5 text-fog leading-relaxed">{{ $f.a }}</p>
       </details>
       {{ end }}
     </div>
@@ -219,19 +333,25 @@
       <path fill="oklch(0.33 0.052 201 / 0.12)" d="M-20 60 L250 120 L420 50 L590 95 L880 10 L1220 -10 L1220 120 L-20 120 Z"/>
     </svg>
     <div class="wrap relative text-center">
-      <h2 class="display sec-title mx-auto max-w-[18ch] !text-[clamp(2.2rem,4.6vw,3.6rem)]">Get started with Wayfarer.</h2>
+      <h2 class="display sec-title mx-auto max-w-[18ch] !text-[clamp(2.2rem,4.6vw,3.6rem)]">Ready for your next JVM project.</h2>
       <div class="mt-9 flex flex-wrap justify-center gap-3">
         <a class="btn bg-amber-ink text-snow hover:bg-night-3" :href="download.url" href="{{ (index $p.downloads 0).url }}">{{ $down | safeHTML }}<span>Download for <span x-text="download.os">Linux</span></span></a>
         <a class="btn text-amber-ink ring-1 ring-amber-ink/55 hover:bg-amber-ink/10" href="{{ $p.repo }}">View source</a>
       </div>
-      <p class="mt-4 text-sm text-amber-ink/90">{{ $p.releaseNote }}</p>
+      <p class="mt-4 text-sm text-amber-ink/90">v{{ $p.version }} · MIT Open Source · {{ $p.releaseNote }}</p>
     </div>
   </section>
 </main>
 
 <footer class="wrap flex flex-wrap items-center justify-between gap-4 py-10 text-sm text-fog">
   <p class="flex items-center gap-3">{{ $mark | safeHTML }}<span>{{ $p.name }} · built on <a class="underline hover:text-snow" href="{{ $p.passenger }}">Passenger</a></span></p>
-  <p><a class="underline hover:text-snow" href="{{ $p.repo }}">GitHub</a> · free and open source</p>
+  <p class="flex flex-wrap items-center gap-x-3 gap-y-1">
+    <a class="underline hover:text-snow" href="{{ $p.repo }}">GitHub</a>
+    <span aria-hidden="true">·</span>
+    <a class="underline hover:text-snow" href="{{ $p.releases }}">Releases</a>
+    <span aria-hidden="true">·</span>
+    <a class="underline hover:text-snow" href="{{ $p.licenseUrl }}">MIT licence</a>
+  </p>
 </footer>
 </div>
 {{ end }}

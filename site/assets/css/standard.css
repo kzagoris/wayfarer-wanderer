@@ -28,7 +28,7 @@
 }
 
 @layer base {
-  html { background: var(--color-night); color-scheme: dark; scroll-behavior: smooth; scrollbar-color: var(--color-teal) var(--color-night); }
+  html { background: var(--color-night); color-scheme: dark; scroll-behavior: smooth; scrollbar-color: var(--color-teal) var(--color-night); scroll-padding-top: 5rem; }
   body { font-family: var(--font-sans); color: var(--color-snow); background: var(--color-night); -webkit-font-smoothing: antialiased; }
   ::selection { background: var(--color-amber); color: var(--color-amber-ink); }
   :focus-visible { outline: 2px solid var(--color-amber); outline-offset: 3px; border-radius: 4px; }
@@ -39,6 +39,12 @@
 @layer components {
   .wrap { max-width: 76rem; margin-inline: auto; padding-inline: clamp(1rem, 4vw, 2rem); }
 
+  .pill { display: inline-flex; align-items: center; gap: 0.55rem; padding: 0.32rem 0.78rem 0.32rem 0.38rem; border-radius: 9999px; background: var(--color-night-2); box-shadow: inset 0 0 0 1px var(--color-line); font-size: 0.8125rem; transition: box-shadow 160ms ease-out, background 160ms ease-out; }
+  .pill:hover { background: var(--color-night-3); box-shadow: inset 0 0 0 1px oklch(0.85 0.14 75 / 0.55); }
+  .pill-ver { font-family: var(--font-mono); font-size: 0.75rem; font-weight: 600; padding: 0.14rem 0.52rem; border-radius: 9999px; background: var(--color-teal); color: var(--color-amber); }
+
+  .eyebrow { font-family: var(--font-mono); font-size: 0.78rem; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-amber); }
+
   .btn { display: inline-flex; align-items: center; gap: 0.55rem; font-weight: 600; font-size: 0.97rem; padding: 0.78rem 1.2rem; border-radius: 0.65rem; transition: background 160ms ease-out, transform 160ms var(--ease-out), box-shadow 160ms ease-out; }
   .btn-amber { background: var(--color-amber); color: var(--color-amber-ink); box-shadow: 0 10px 24px -10px oklch(0.04 0.015 205 / 0.75); }
   .btn-amber:hover { background: var(--color-amber-deep); transform: translateY(-1px); }
@@ -47,10 +53,10 @@
   .btn-ghost:hover { background: var(--color-night-3); }
 
   .display { font-family: var(--font-display); font-weight: 800; letter-spacing: -0.035em; text-wrap: balance; }
-  .hero-title { font-size: clamp(2.25rem, 4.9vw, 4.15rem); line-height: 1; }
+  .hero-title { font-size: clamp(2.35rem, 5.1vw, 4.3rem); line-height: 0.99; }
   .hero-title em { font-style: normal; color: var(--color-amber); }
   .lede { color: var(--color-fog); font-size: clamp(1.05rem, 1.5vw, 1.2rem); line-height: 1.6; text-wrap: pretty; }
-  .sec-title { font-size: clamp(2rem, 3.8vw, 3rem); line-height: 1.02; }
+  .sec-title { font-size: clamp(2rem, 3.8vw, 3rem); line-height: 1.03; }
 
   /* The ridgeline: the W's own zigzag, the page's only ornament. */
   .ridge { fill: none; stroke: var(--color-amber); stroke-linecap: round; stroke-linejoin: round; }
@@ -61,13 +67,16 @@
   /* The window frame round the real renders */
   .window { border-radius: 0.9rem; background: var(--color-night-2); box-shadow: 0 0 0 1px var(--color-line), 0 42px 84px -24px oklch(0.04 0.015 205 / 0.9); overflow: hidden; }
   .window img { display: block; width: 100%; height: auto; }
+  .shot-inset { border-top: 1px solid var(--color-line); background: var(--color-night); overflow: hidden; }
+  .shot-inset img { display: block; width: 100%; height: auto; }
+
   .seg { display: inline-flex; padding: 3px; border-radius: 0.65rem; background: var(--color-night-2); box-shadow: inset 0 0 0 1px var(--color-line); }
   .seg button { font-size: 0.86rem; font-weight: 520; color: var(--color-fog); padding: 0.45rem 0.85rem; border-radius: 0.5rem; cursor: pointer; transition: background 140ms ease-out, color 140ms ease-out; }
   .seg button:hover { color: var(--color-snow); }
   .seg button[aria-pressed="true"] { background: var(--color-teal); color: var(--color-snow); box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.08); }
 
   .panel { background: var(--color-night-2); border-radius: 1rem; box-shadow: inset 0 0 0 1px var(--color-line); }
-  .code { font-family: var(--font-mono); font-size: clamp(0.76rem, 2.2vw, 0.86rem); line-height: 1.75; }
+  .code { font-family: var(--font-mono); font-size: clamp(0.76rem, 2.2vw, 0.85rem); line-height: 1.72; }
   .code .k { color: var(--color-kotlin); } .code .s { color: oklch(0.82 0.11 145); } .code .f { color: var(--color-amber); } .code .c { color: oklch(0.58 0.025 200); }
   .jump { border-radius: 3px; transition: background 300ms ease-out, box-shadow 300ms ease-out; }
   .jump.is-on { background: oklch(0.85 0.14 75 / 0.2); box-shadow: 0 0 0 1px oklch(0.85 0.14 75 / 0.75); }
@@ -77,8 +86,8 @@
   .kc { display: inline-grid; place-items: center; min-width: 2.2rem; font-family: var(--font-mono); font-size: 0.8rem; font-weight: 500; padding: 0.4rem 0.55rem; border-radius: 0.45rem; background: var(--color-night-3); color: var(--color-snow); box-shadow: inset 0 -2px 0 oklch(0 0 0 / 0.35), inset 0 0 0 1px var(--color-line); }
   p .kc { min-width: 1.5rem; padding: 0.14rem 0.42rem; font-size: 0.78em; line-height: 1.3; vertical-align: 0.04em; }
 
-  .step { border-radius: 0.75rem; padding: 0.85rem 1rem; display: flex; gap: 1rem; }
-  .step-key { font-family: var(--font-mono); font-size: 0.85rem; width: 4.2rem; flex: none; color: var(--color-fog); }
+  .step { border-radius: 0.75rem; padding: 0.75rem 0.95rem; display: flex; gap: 1rem; }
+  .step-key { font-family: var(--font-mono); font-size: 0.83rem; width: 4.2rem; flex: none; color: var(--color-fog); }
   .step.is-key { background: var(--color-teal); box-shadow: inset 0 0 0 1px oklch(0.85 0.14 75 / 0.55); }
   .step.is-key .step-key { color: var(--color-amber); }
 
@@ -97,7 +106,7 @@
 }
 
 /* ---------- Motion ----------
-   Everything starts visible by default. Scroll-driven timelines animate the six signature moments
+   Everything starts visible by default. Scroll-driven timelines animate the signature moments
    (ridgelines, window tilt, trust steps, bento card stagger, layer stack, closing amber band);
    other browsers get the same reveals from an IntersectionObserver (html.io); reduced motion gets none. */
 @media (prefers-reduced-motion: no-preference) {
@@ -114,7 +123,7 @@
     .stack { animation: std-stack linear both; animation-timeline: view(); animation-range: entry calc(var(--i, 0) * 10%) entry calc(60% + var(--i, 0) * 10%); }
     .open-band { animation: std-open linear both; animation-timeline: view(); animation-range: entry 0% entry 80%; }
 
-    @keyframes std-tilt { from { transform: perspective(1600px) rotateX(18deg) scale(0.92); } to { transform: none; } }
+    @keyframes std-tilt { from { transform: perspective(1600px) rotateX(14deg) scale(0.94); } to { transform: none; } }
     @keyframes std-drift { to { transform: translateY(-60px); opacity: 0.25; } }
     @keyframes std-rise { from { opacity: 0; transform: translateY(32px); } }
     @keyframes std-step {

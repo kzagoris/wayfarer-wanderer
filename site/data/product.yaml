@@ -3,10 +3,13 @@ short: Wayfarer
 version: "0.2.0"
 repo: https://github.com/kzagoris/wayfarer-wanderer
 releases: https://github.com/kzagoris/wayfarer-wanderer/releases
-passenger: https://github.com/Zaneris/passenger
+releaseTagUrl: https://github.com/kzagoris/wayfarer-wanderer/releases/tag/v0.2.0
+releaseNotesUrl: https://github.com/kzagoris/wayfarer-wanderer/blob/main/docs/releases/0.2.0.md
+licenseUrl: https://github.com/kzagoris/wayfarer-wanderer/blob/main/LICENSE
+passenger: https://passenger-ide.net/
 jdtls: https://github.com/eclipse-jdtls/eclipse.jdt.ls
 kotlinLsp: https://github.com/Kotlin/kotlin-lsp/releases
-releaseNote: Download the latest release from GitHub Releases.
+releaseNote: Installers and portable archives on GitHub Releases, with SHA256SUMS.
 
 downloads:
   - id: linux
@@ -14,16 +17,23 @@ downloads:
     arch: x64
     file: WayfarerWanderer-linux-x64.tar.gz
     url: https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-linux-x64.tar.gz
+    note: Unpack the archive and run install.sh.
   - id: windows
     os: Windows
     arch: x64
     file: WayfarerWanderer-windows-x64.exe
     url: https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-windows-x64.exe
+    portableFile: WayfarerWanderer-windows-x64-portable.zip
+    portableUrl: https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-windows-x64-portable.zip
+    note: Unsigned installer; SmartScreen may ask you to confirm.
   - id: macos
     os: macOS
     arch: Apple Silicon
     file: WayfarerWanderer-macos-arm64.dmg
     url: https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-macos-arm64.dmg
+    portableFile: WayfarerWanderer-macos-arm64.zip
+    portableUrl: https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-macos-arm64.zip
+    note: Ad hoc signed; allow once in System Settings › Privacy & Security.
 
 source:
   needs: .NET SDK 11.0.100, Python 3, and JDK 21
@@ -35,8 +45,21 @@ source:
     - dotnet run --project src/WayfarerWanderer.App --no-restore
 
 servers:
-  java: Eclipse JDT LS, detected via WAYFARER_JDTLS_HOME or VS Code's redhat.java extension
-  kotlin: JetBrains' standalone kotlin-lsp, unpacked into ~/.local/share/wayfarer/kotlin-lsp/<version>/
+  java: Detected automatically via WAYFARER_JDTLS_HOME or VS Code's redhat.java extension.
+  kotlinUnix: ~/.local/share/wayfarer/kotlin-lsp/<version>/
+  kotlinWin: "%LOCALAPPDATA%\\wayfarer\\kotlin-lsp\\<version>\\"
+
+views:
+  - id: debugger
+    label: Debugger
+    img: debugger.webp
+    alt: "Wayfarer Wanderer paused at a breakpoint on line 10 of Main.java. Inline values show name and line next to each statement, while the Debug tool window lists the call stack and locals."
+    caption: "Paused at a breakpoint in Main.java — inline variable values beside each line, call stack and locals in the Debug window."
+  - id: problems
+    label: Problems & quick fixes
+    img: problems.webp
+    alt: "Main.java with an unresolved variable underlined in red. The problem card offers Change to 'line' and More actions (Alt+Enter), faded warnings appear at the end of their lines, and the Problems window lists 1 error and 2 warnings."
+    caption: "Inline error and warning messages, hover quick fixes applied as one undo step, and a project-wide Problems tool window."
 
 keys:
   - action: Search Everywhere
@@ -45,11 +68,13 @@ keys:
     keys: ["Ctrl", "B"]
   - action: Quick Documentation
     keys: ["Ctrl", "Q"]
+  - action: Intention Actions
+    keys: ["Alt", "Enter"]
   - action: Rename
     keys: ["Shift", "F6"]
-  - action: Show Intention Actions
-    keys: ["Alt", "Enter"]
-  - action: Build
+  - action: Project Structure
+    keys: ["F4"]
+  - action: Build Module
     keys: ["Ctrl", "F9"]
   - action: Run
     keys: ["Shift", "F10"]
@@ -67,7 +92,10 @@ keys:
 themes:
   - id: wayfarer
     name: Wayfarer
+    summary: Spacious layout anchored in Deep Teal and slate.
   - id: cubicle
     name: Cubicle
+    summary: Compact chrome and tighter spacing for dense workspaces.
   - id: high-contrast
     name: High Contrast
+    summary: WCAG AAA contrast for text, borders, and focus states.

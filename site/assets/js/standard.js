@@ -1,4 +1,4 @@
-// The Standard: OS-aware download, theme switcher over the real renders, and the Ctrl+B jump demo.
+// OS-aware download, hero view switcher, theme switcher over the real renders, and the Ctrl+B jump demo.
 function detectOs() {
   const p = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || "";
   if (/win/i.test(p)) return "windows";
@@ -23,15 +23,22 @@ const reduced = () => window.matchMedia("(prefers-reduced-motion: reduce)").matc
 })();
 
 document.addEventListener("alpine:init", () => {
-  window.Alpine.data("standard", (downloads) => ({
+  window.Alpine.data("standard", (downloads, views, themes, imgBase) => ({
     downloads,
+    views,
+    themes,
+    imgBase,
     os: detectOs(),
+    view: views[0].id,
     theme: "wayfarer",
     mode: "dark",
     get download() { return this.downloads.find((d) => d.id === this.os) || this.downloads[0]; },
+    get activeView() { return this.views.find((v) => v.id === this.view) || this.views[0]; },
+    get activeTheme() { return this.themes.find((t) => t.id === this.theme) || this.themes[0]; },
     init() {
-      // Warm the other renders so switching is instant.
-      ["wayfarer", "cubicle", "high-contrast"].forEach((t) => ["dark", "light"].forEach((m) => { const i = new Image(); i.src = this.$root.querySelector(".window img").src.replace(/[^/]+\.webp$/, `${t}-${m}.webp`); }));
+      // Warm alternate hero views and theme renders so switching is instant.
+      this.views.forEach((v) => { const i = new Image(); i.src = this.imgBase + v.img; });
+      this.themes.forEach((t) => ["dark", "light"].forEach((m) => { const i = new Image(); i.src = `${this.imgBase}${t.id}-${m}.webp`; }));
     },
     async copy(text) {
       try { await navigator.clipboard.writeText(text.replace(/^\$ /gm, "").trim()); } catch (_) { /* selectable fallback */ }
