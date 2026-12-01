@@ -149,6 +149,7 @@ public static class MainMenuPlaces
         [AppActions.CheckForUpdates] = [new("Help", 1, 0)],
         [AppActions.RestartToUpdate] = [new("Help", 1, 1)],
         [AppActions.FindAction] = [new("Help", 0, 0)],
+        [AppActions.About] = [new("Help", 2, 0)],
     };
 
     /// <summary>Where the main menu lists an action; nowhere for one the table does not name.</summary>

@@ -35,7 +35,7 @@ public sealed partial class EditorWindow
     public MenuItem MainMenuNamed(string title) =>
         (MenuItem)FlyoutEntry(MainMenuEntries.Single(m => m.Title == title), Actions.Registry.Context());
 
-    /// <summary>The menu's own actions: Close Project and Exit, Edit's, and Find Action.</summary>
+    /// <summary>The menu's own actions: Close Project and Exit, Edit's, Find Action, and Help's About and updates.</summary>
     private void AddMainMenuActions()
     {
         Actions.Registry.Add(new IdeAction(AppActions.CloseSolution, "Close Project", WayfarerGroup, _ => UnawaitedWork.Observe(CloseProjectAsync()))
@@ -45,6 +45,7 @@ public sealed partial class EditorWindow
         Actions.Registry.Add(new IdeAction(AppActions.Exit, OperatingSystem.IsMacOS() ? "Quit Wayfarer Wanderer" : "Exit", WayfarerGroup, _ => Exit()));
         Actions.Registry.Add(new IdeAction(AppActions.FindAction, "Find Action…", WayfarerGroup, _ => OpenFindAction()));
         Actions.Registry.Add(new IdeAction(AppActions.CheckForUpdates, "Check for Updates…", "Help", _ => IdeErrors.Observe(CheckUpdatesAsync(automatic: false))));
+        Actions.Registry.Add(new IdeAction(AppActions.About, "About", "Help", _ => IdeErrors.Observe(new AboutDialog().ShowDialog(this))));
         Actions.Registry.Add(new IdeAction(AppActions.RestartToUpdate, "Restart to Update", "Help", _ => IdeErrors.Observe(RestartToUpdateAsync()))
         {
             WhyNot = _ => installer?.Ready is null ? "No update is ready to install" : null,

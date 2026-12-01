@@ -6,6 +6,12 @@ namespace WayfarerWanderer.App.Shell;
 /// windows show. Passenger.Core's <c>Product.Version</c> is the vendored libraries' version, not Wayfarer's.</summary>
 public static class OwnVersion
 {
-    public static string Shown { get; } =
-        (typeof(OwnVersion).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0").Split('+')[0];
+    private static readonly string Informational =
+        typeof(OwnVersion).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0";
+
+    public static string Shown { get; } = Informational.Split('+')[0];
+
+    /// <summary>The full hash of the commit Wayfarer was built from (the SDK adds it to the informational version), or null
+    /// for a build from source outside Git.</summary>
+    public static string? Commit { get; } = Informational.Split('+') is [_, { Length: > 0 } commit, ..] ? commit : null;
 }

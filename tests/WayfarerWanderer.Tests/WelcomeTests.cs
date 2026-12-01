@@ -35,8 +35,9 @@ public class WelcomeTests
             Assert.False(window.Editor.IsVisible);
             Assert.Contains("Welcome to Wayfarer Wanderer", window.Welcome.Heading);
             Assert.DoesNotContain("Passenger", window.Welcome.Heading);
-            // Wayfarer's own version, not the vendored libraries'.
-            Assert.Equal("0.1.0", OwnVersion.Shown);
+            // Wayfarer's own version, as Directory.Build.props declares it, not the vendored libraries'.
+            var declared = System.Xml.Linq.XDocument.Load(Repo.At("Directory.Build.props")).Descendants("Version").Single().Value;
+            Assert.Equal(declared, OwnVersion.Shown);
             Assert.Contains($"Version {OwnVersion.Shown}.", window.Welcome.Heading);
             Assert.Equal("New Project", Words(window.Welcome.NewProjectButton).First());
             Assert.Equal("Open Folder", Words(window.Welcome.OpenFolderButton).First());
@@ -197,6 +198,44 @@ public class WelcomeTests
             Assert.Equal("File", window.Actions.Registry[AppActions.CloseSolution]!.Menus.Single().Path);
             // The toolbar's widgets say nothing is open.
             Assert.Equal("No project", Assert.IsType<DockPanel>(window.ProjectWidget.Content).Children.OfType<TextBlock>().Single().Text);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void HelpAboutShowsTheBuildAndLinksTheWebsiteAndTheRepository()
+    {
+        var window = EditorApplication.CreateWindow(null);
+        window.Show();
+        try
+        {
+            // Help: Find Action, the updates, then About on its own.
+            Assert.Equal([AppActions.FindAction, "-", AppActions.CheckForUpdates, AppActions.RestartToUpdate, "-", AppActions.About],
+                Ids(MenuNamed(window, "Help")));
+            window.Actions.Registry.Run(AppActions.About);
+            AboutDialog shown = Assert.Single(window.OwnedWindows.OfType<AboutDialog>());
+            Assert.Equal("About Wayfarer Wanderer", shown.Title);
+            shown.Close();
+
+            AboutDialog about = new();
+            List<Uri> opened = [];
+            about.Opening = opened.Add;
+            about.Show(window);
+            foreach (Button link in new[] { about.WebsiteLink, about.RepositoryLink, about.WhatsNewLink, about.LicenseLink })
+            {
+                link.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            }
+            Assert.Equal([new Uri("https://wayfarer-wanderer-ide.net/"), new Uri("https://github.com/kzagoris/wayfarer-wanderer"),
+                new Uri($"https://github.com/kzagoris/wayfarer-wanderer/blob/main/docs/releases/{OwnVersion.Shown}.md"),
+                new Uri("https://github.com/kzagoris/wayfarer-wanderer/blob/main/LICENSE")], opened);
+            Assert.True(Directory.Exists(AboutDialog.Notices));
+            Assert.Contains(Product.Runtime, about.Facts.Text);
+            Assert.StartsWith($"Wayfarer Wanderer {OwnVersion.Shown}\nCommit: ", AboutDialog.Details);
+            Assert.Equal(AboutDialog.Details, about.CopyDetails.Text);
+            about.Close();
         }
         finally
         {
