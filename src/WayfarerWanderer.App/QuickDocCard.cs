@@ -34,6 +34,11 @@ public sealed class QuickDocCard
     private const int WrapSignatureThreshold = 36;
     private const int InlinePillMaxLength = 42;
 
+    /// <summary>The documentation's words' size and their lines' height, fixed so a line with a code chip on it is no
+    /// taller than one without.</summary>
+    private const double DocFontSize = 13;
+    private const double DocLineHeight = 20;
+
     private static Cursor? handCursor;
 
     private readonly CodeEditor editor;
@@ -404,6 +409,8 @@ public sealed class QuickDocCard
             {
                 Spacing = Gaps.Normal,
                 Margin = new Thickness(Gaps.Wide, Gaps.Normal, Gaps.Wide, Gaps.Normal),
+                // The tag sections' labels share one column, so Params, Returns and Throws start their text together.
+                [Grid.IsSharedSizeScopeProperty] = true,
             };
             foreach (QuickDocBlock block in doc.Body)
             {
@@ -635,7 +642,8 @@ public sealed class QuickDocCard
                 MinWidth = 16,
                 TextAlignment = list.Ordered ? TextAlignment.Right : TextAlignment.Center,
                 Margin = new Thickness(0, 0, Gaps.Small, 0),
-                LineHeight = 20,
+                FontSize = DocFontSize,
+                LineHeight = DocLineHeight,
             };
             bullet.Bind(TextElement.ForegroundProperty, bullet.GetResourceObservable(TokenKeys.TextMuted));
 
@@ -654,28 +662,35 @@ public sealed class QuickDocCard
     {
         Grid grid = new()
         {
-            ColumnDefinitions = new ColumnDefinitions("Auto,*"),
+            ColumnDefinitions =
+            [
+                new ColumnDefinition(GridLength.Auto) { SharedSizeGroup = "TagLabel" },
+                new ColumnDefinition(GridLength.Star),
+            ],
             ColumnSpacing = Gaps.Normal,
         };
 
-        bool hasLeadPill = section.Items.Count > 0 && !string.IsNullOrWhiteSpace(section.Items[0].Name);
+        // The label's line as tall as the text's beside it, so their baselines meet.
         TextBlock label = new()
         {
             Text = section.Label,
             VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, hasLeadPill ? 3 : 0, 0, 0),
+            FontSize = DocFontSize,
+            LineHeight = DocLineHeight,
         };
         label.Bind(TextElement.ForegroundProperty, label.GetResourceObservable(TokenKeys.TextMuted));
         grid.Children.Add(label);
 
-        StackPanel items = new() { Spacing = Gaps.Tight };
+        // Thrown exceptions are types, which IntelliJ IDEA shows in the link colour.
+        bool namesTypes = section.Label == "Throws:";
+        StackPanel items = new() { Spacing = Gaps.Hair };
         Grid.SetColumn(items, 1);
         foreach (QuickDocTagItem item in section.Items)
         {
             List<QuickDocInline> composed = [];
             if (!string.IsNullOrWhiteSpace(item.Name))
             {
-                composed.Add(new QuickDocCodeSpan(item.Name));
+                composed.Add(namesTypes ? new QuickDocTypeName(item.Name) : new QuickDocCodeSpan(item.Name));
                 if (item.Description.Count > 0)
                 {
                     composed.Add(new QuickDocText(" – "));
@@ -690,10 +705,11 @@ public sealed class QuickDocCard
 
     private Control BuildRichText(IReadOnlyList<QuickDocInline> inlines, int headingLevel = 0)
     {
-        RichDocText block = new(editor.FontFamily, editor.FontSize, target => LinkClicked?.Invoke(target))
+        RichDocText block = new(editor.FontFamily, target => LinkClicked?.Invoke(target))
         {
             TextWrapping = TextWrapping.Wrap,
-            LineSpacing = 4,
+            FontSize = DocFontSize,
+            LineHeight = DocLineHeight,
         };
         block.Bind(TextElement.ForegroundProperty, block.GetResourceObservable(TokenKeys.Text));
         if (headingLevel > 0)
@@ -701,7 +717,8 @@ public sealed class QuickDocCard
             block.FontWeight = FontWeight.SemiBold;
             if (headingLevel <= 2)
             {
-                block.FontSize = 14;
+                block.FontSize = 14.5;
+                block.LineHeight = 22;
             }
         }
         block.Append(inlines);
@@ -847,19 +864,26 @@ public sealed class QuickDocCard
         }, RoutingStrategies.Tunnel);
     }
 
+    /// <summary>A type's name in a tag section (a thrown exception): a code chip in the link colour.</summary>
+    private sealed record QuickDocTypeName(string Value) : QuickDocInline
+    {
+        public override void AppendPlain(StringBuilder target) => target.Append(Value);
+    }
+
     /// <summary>Selectable rich-text paragraph supporting bold, italic, inline code pills and clickable links.</summary>
     private sealed class RichDocText : SelectableTextBlock
     {
+        /// <summary>Code's size beside the words: a touch smaller, as monospace runs large.</summary>
+        private const double CodeSize = DocFontSize - 1;
+
         private readonly FontFamily codeFont;
-        private readonly double codeSize;
         private readonly Action<Uri> openLink;
         private readonly List<(int Start, int End, Uri Target)> links = [];
         private readonly StringBuilder shown = new();
 
-        public RichDocText(FontFamily codeFont, double codeSize, Action<Uri> openLink)
+        public RichDocText(FontFamily codeFont, Action<Uri> openLink)
         {
             this.codeFont = codeFont;
-            this.codeSize = Math.Max(11.5, codeSize - 1);
             this.openLink = openLink;
             Inlines ??= [];
         }
@@ -874,7 +898,10 @@ public sealed class QuickDocCard
                         PutRun(text.Value, bold, italic, link, code: false);
                         break;
                     case QuickDocCodeSpan code:
-                        PutCode(code.Value, bold, italic, link);
+                        PutCode(code.Value, bold, italic, link, TokenKeys.Text);
+                        break;
+                    case QuickDocTypeName type:
+                        PutCode(type.Value, bold, italic, link, TokenKeys.Link);
                         break;
                     case QuickDocBold strong:
                         Append(strong.Parts, bold: true, italic, link);
@@ -899,7 +926,7 @@ public sealed class QuickDocCard
             }
         }
 
-        private void PutCode(string code, bool bold, bool italic, Uri? link)
+        private void PutCode(string code, bool bold, bool italic, Uri? link, string ink)
         {
             // Short inline code tokens render as IDEA-style rounded pills; longer spans stay wrapping runs.
             if (code.Length <= InlinePillMaxLength && !code.Contains('\n') && link is null)
@@ -908,21 +935,23 @@ public sealed class QuickDocCard
                 {
                     Text = code,
                     FontFamily = codeFont,
-                    FontSize = codeSize,
+                    FontSize = CodeSize,
+                    LineHeight = DocLineHeight - 3,
                     FontWeight = bold ? FontWeight.SemiBold : FontWeight.Normal,
                     FontStyle = italic ? FontStyle.Italic : FontStyle.Normal,
                     VerticalAlignment = VerticalAlignment.Center,
                 };
-                label.Bind(TextElement.ForegroundProperty, label.GetResourceObservable(TokenKeys.Text));
+                label.Bind(TextElement.ForegroundProperty, label.GetResourceObservable(ink));
+                // A faint wash of the text's colour, which shows on any popup's ground, light or dark.
                 Border pill = new()
                 {
-                    CornerRadius = new CornerRadius(4),
-                    Padding = new Thickness(5, 1, 5, 1),
-                    Margin = new Thickness(1, 0, 1, -2),
+                    CornerRadius = new CornerRadius(3),
+                    Padding = new Thickness(4, 0),
+                    Margin = new Thickness(1, 0),
                     Child = label,
                 };
-                pill.Bind(Border.BackgroundProperty, pill.GetResourceObservable(TokenKeys.Field));
-                Inlines!.Add(new InlineUIContainer(pill) { BaselineAlignment = BaselineAlignment.TextBottom });
+                pill.Bind(Border.BackgroundProperty, pill.GetResourceObservable(TokenKeys.Hover));
+                Inlines!.Add(new InlineUIContainer(pill) { BaselineAlignment = BaselineAlignment.Center });
                 shown.Append('\uFFFC');
                 return;
             }
@@ -943,8 +972,8 @@ public sealed class QuickDocCard
             if (code)
             {
                 run.FontFamily = codeFont;
-                run.FontSize = codeSize;
-                run.Bind(TextElement.BackgroundProperty, this.GetResourceObservable(TokenKeys.Field));
+                run.FontSize = CodeSize;
+                run.Bind(TextElement.BackgroundProperty, this.GetResourceObservable(TokenKeys.Hover));
             }
             if (link is not null)
             {
