@@ -17,7 +17,7 @@ Update this table at the end of every session before closing it.
 | **0** | Architecture, Passenger audit & visual mockup | `main` | **Done** | `bd6a198` + mockup | Visual PNG verified |
 | **1** | JavaFX project templates, New FXML View & Run/Debug | `javafx-step-1-templates` | **Done** | `d354ff0` + review fixes `62836dc` | Maven & Gradle starters import, build & test; Run opens the window; Debug stops in `MainController` from `Launcher` and `App` (see Step 1 notes) |
 | **2** | Out-of-process JavaFX previewer (`jvm/fxml-previewer`) | `javafx-step-2-previewer` | **Done** | `ddea237` | 21 Gradle tests (8 drive the real previewer process over stdio) + `FxmlPreviewWireTests` golden round trip (PNG + `PreviewBox[]`) (see Step 2 notes) |
-| **3** | Live `Code \| Split` FXML preview pane in `EditorWindow` | `javafx-step-3-split-preview` | **Done** | (this branch) | 11 `FxmlPreviewPaneTests` + `FxmlPreviewWireTests` (stub transport: Code ↔ Split keeps focus & edits, click → caret, caret → outline, typing redraws, restricted folder never spawns) + 22 previewer Gradle tests + live headless check with the real previewer on the Step 1 starter (see Step 3 notes) |
+| **3** | Live `Code \| Split` FXML preview pane in `EditorWindow` | `javafx-step-3-split-preview` | **Done** | `9e7005d` | 11 `FxmlPreviewPaneTests` + `FxmlPreviewWireTests` (stub transport: Code ↔ Split keeps focus & edits, click → caret, caret → outline, typing redraws, restricted folder never spawns) + 22 previewer Gradle tests + live headless check with the real previewer on the Step 1 starter (see Step 3 notes) |
 | **4** | Interactive `Design` mode (Palette, Component Tree, D&D, Inspector) | `javafx-step-4-visual-designer` | `[ ] Not started` | — | Headless Avalonia test: drag control from Palette + edit Inspector → atomic `TextDocument` Undo/Redo |
 | **5** | `@FXML` Controller Sync, Create Handler & FXML Navigation | `javafx-step-5-controller-sync` | `[ ] Not started` | — | Integration test: `fx:id` / Create Handler edits `.java` controller cleanly + `Ctrl+B` jumps to handler |
 
@@ -264,7 +264,7 @@ Every session should build on these existing files instead of duplicating them:
 - Live manual check (via `run-wayfarer` skill) opening the Step 1 JavaFX fixture and editing `main-view.fxml` live.
 - Update §1 Status Tracker.
 
-**Session notes (done 2026-12-01):**
+**Session notes (done 2026-12-01, `9e7005d`):**
 - *As built, where it differs from the plan above:*
   - The `Code | Split | Design` segments and `Controller ↗` are on the tab strip's end, as in the mockup: `EditorTabs.Tools` is a new slot docked past the hidden-tabs button (at the bottom of side tabs). `Design` is disabled, with a tooltip, until Step 4. Changing mode gives the keys back to the editor.
   - `EditorWindow.EditorArea()` (in `EditorWindow.Fxml.cs`) replaces `Grid center`. It holds the editor, a `HairlineDivider` and the pane in a three-column grid, with the inline diff spanning all three. The pane follows `FileShown()` and the editor's `IsVisible`, so an inline diff or the Welcome screen hides it.
