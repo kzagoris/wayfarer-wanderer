@@ -241,13 +241,14 @@ public static partial class LinuxDisplayScale
         }
         if (environment("XDG_RUNTIME_DIR") is { Length: > 0 } runtimeDir)
         {
-            string modern = Path.Combine(runtimeDir, "hypr", signature, ".socket.sock");
+            // Linux paths: joined with '/' rather than Path.Combine, so the result is the same on any host.
+            string modern = $"{runtimeDir.TrimEnd('/')}/hypr/{signature}/.socket.sock";
             if (exists(modern))
             {
                 return modern;
             }
         }
-        string legacy = Path.Combine("/tmp", "hypr", signature, ".socket.sock");
+        string legacy = $"/tmp/hypr/{signature}/.socket.sock";
         return exists(legacy) ? legacy : null;
     }
 
