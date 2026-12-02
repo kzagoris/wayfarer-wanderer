@@ -38,7 +38,7 @@
         </a>
       </div>
       <h1 class="display hero-title mx-auto max-w-[16ch]">An <em>open</em> IDE for Java and Kotlin.</h1>
-      <p class="lede mx-auto mt-5 max-w-[58ch]">IntelliJ IDEA's daily workflow — keymaps, navigation, diagnostics, tests, and debugging — on an open language backend. Free, MIT-licensed, and built on <a class="text-snow underline" href="{{ $p.passenger }}">Passenger</a> for real Maven and Gradle projects.</p>
+      <p class="lede mx-auto mt-5 max-w-[58ch]">Wayfarer pairs IntelliJ IDEA's keymaps, navigation, diagnostics, tests, and debugging with open language servers. It is free, MIT-licensed, and built on <a class="text-snow underline" href="{{ $p.passenger }}">Passenger</a> for Maven and Gradle projects.</p>
       <div class="mt-8 flex flex-wrap items-center justify-center gap-3">
         <a class="btn btn-amber" :href="download.url" href="{{ (index $p.downloads 0).url }}">{{ $down | safeHTML }}<span>Download for <span x-text="download.os">Linux</span><span x-show="download.status" x-text="' (' + download.status + ')'" x-cloak></span></span></a>
         <a class="btn btn-ghost" href="{{ $p.repo }}">{{ $gh | safeHTML }}<span>View on GitHub</span></a>
@@ -69,10 +69,10 @@
     <!-- Split 1: Mixed Java and Kotlin -->
     <div class="reveal reveal-a grid items-center gap-10 lg:grid-cols-2">
       <div>
-        <p class="eyebrow rv" style="--i:0">Polyglot JVM</p>
-        <h2 class="display sec-title mt-2 rv" style="--i:1">Java and Kotlin, working as one</h2>
-        <p class="lede mt-5 rv" style="--i:2"><span class="text-java">Java</span> runs on Eclipse JDT LS and <span class="text-kotlin">Kotlin</span> runs on JetBrains' standalone <span class="font-mono text-[0.9em]">kotlin-lsp</span>. In Maven reactors, Wayfarer compiles Kotlin sources through your project's wrapper so Java resolves Kotlin declarations natively.</p>
-        <p class="mt-4 text-fog leading-relaxed rv" style="--i:3">Jump across languages with <kbd class="kc">Ctrl</kbd>+<kbd class="kc">B</kbd>, inspect signatures with <kbd class="kc">Ctrl</kbd>+<kbd class="kc">Q</kbd>, or step straight into Maven <span class="font-mono text-[0.88em] text-snow/85">-sources.jar</span> and JDK sources.</p>
+        <p class="eyebrow rv" style="--i:0">Java &amp; Kotlin</p>
+        <h2 class="display sec-title mt-2 rv" style="--i:1">Java and Kotlin in the same project</h2>
+        <p class="lede mt-5 rv" style="--i:2"><span class="text-java">Java</span> uses Eclipse JDT LS and <span class="text-kotlin">Kotlin</span> uses JetBrains' standalone <span class="font-mono text-[0.9em]">kotlin-lsp</span>. In Maven reactors, Wayfarer compiles Kotlin sources through your project's wrapper so Java files can resolve Kotlin declarations.</p>
+        <p class="mt-4 text-fog leading-relaxed rv" style="--i:3">Jump from a Java call straight to its Kotlin declaration with <kbd class="kc">Ctrl</kbd>+<kbd class="kc">B</kbd>, or inspect its signature with <kbd class="kc">Ctrl</kbd>+<kbd class="kc">Q</kbd>.</p>
       </div>
       <div class="panel overflow-hidden rv" style="--i:3" x-data="jumpDemo()" x-init="loop()">
         <div class="flex items-center justify-between border-b border-line pr-4">
@@ -101,7 +101,7 @@
 <span class="k">fun</span> <span class="jump is-on f">message</span>(name: String) =
   Prefix.value() + name</pre>
         </div>
-        <p class="border-t border-line px-4 py-3 text-xs text-fog sm:px-5">From <span class="font-mono">tests/fixtures/jvm/maven</span> — the mixed Java + Kotlin fixture tested on every build.</p>
+        <p class="border-t border-line px-4 py-3 text-xs text-fog sm:px-5">From <span class="font-mono">tests/fixtures/jvm/maven</span>, the mixed Java and Kotlin fixture run on every build.</p>
       </div>
     </div>
 
@@ -110,8 +110,8 @@
       <div class="mx-auto max-w-[46rem] text-center">
         <p class="eyebrow rv" style="--i:0">JavaFX designer · next release</p>
         {{ replace $ridge "rv-ridge" "rv-ridge mx-auto" | safeHTML }}
-        <div class="rv-mask mt-2"><h2 class="display sec-title rv" style="--i:1">A visual FXML designer, drawn by real JavaFX</h2></div>
-        <p class="lede mx-auto mt-5 max-w-[40rem] rv" style="--i:2">Open a <span class="font-mono text-[0.9em] text-snow/85">.fxml</span> file and switch to <b class="font-semibold text-snow">Design</b>. The canvas is your view as JavaFX draws it — your JDK, <span class="font-mono text-[0.9em]">FXMLLoader</span>, and CSS — and every drop or property change is one plain edit to the FXML text.</p>
+        <div class="rv-mask mt-2"><h2 class="display sec-title rv" style="--i:1">An FXML designer rendered with JavaFX</h2></div>
+        <p class="lede mx-auto mt-5 max-w-[40rem] rv" style="--i:2">Open an <span class="font-mono text-[0.9em] text-snow/85">.fxml</span> file and switch to <b class="font-semibold text-snow">Design</b>. The preview renders with your project's JDK, <span class="font-mono text-[0.9em]">FXMLLoader</span>, and stylesheets, and every drag or property change edits the FXML directly.</p>
       </div>
       <figure class="relative mt-10 rv rv-tilt" style="--i:3">
         <div class="window">
@@ -123,10 +123,10 @@
         <span class="pin" style="left:86.9%;top:17.1%" aria-hidden="true">4</span>
       </figure>
       <ol class="mt-8 grid gap-6 sm:grid-cols-2 lg:grid-cols-4" aria-label="Parts of the designer">
-        <li class="rise fact" style="--i:0"><p class="fact-title"><span class="fact-n">1</span>Palette</p><p>Drag containers and controls onto the canvas or the tree; the import is added for you.</p></li>
-        <li class="rise fact" style="--i:1"><p class="fact-title"><span class="fact-n">2</span>Component Tree</p><p>Reorder with <kbd class="kc">Alt</kbd>+<kbd class="kc">↑</kbd>/<kbd class="kc">↓</kbd> or a drag. <kbd class="kc">Delete</kbd> takes the element’s lines with it.</p></li>
-        <li class="rise fact" style="--i:2"><p class="fact-title"><span class="fact-n">3</span>Real canvas</p><p>Click a control to reach its tag. Code, Split, and Design share one undo history.</p></li>
-        <li class="rise fact" style="--i:3"><p class="fact-title"><span class="fact-n">4</span>Inspector</p><p>Properties, Layout, and Events for the chosen element, each change one <kbd class="kc">Ctrl</kbd>+<kbd class="kc">Z</kbd> away.</p></li>
+        <li class="rise fact" style="--i:0"><p class="fact-title"><span class="fact-n">1</span>Palette</p><p>Drag containers and controls onto the canvas or tree, and Wayfarer adds the missing imports.</p></li>
+        <li class="rise fact" style="--i:1"><p class="fact-title"><span class="fact-n">2</span>Component Tree</p><p>Reorder elements by dragging or with <kbd class="kc">Alt</kbd>+<kbd class="kc">↑</kbd>/<kbd class="kc">↓</kbd>. <kbd class="kc">Delete</kbd> removes the element from the FXML.</p></li>
+        <li class="rise fact" style="--i:2"><p class="fact-title"><span class="fact-n">3</span>JavaFX canvas</p><p>Click any control to jump to its tag. Code, Split, and Design views share one undo history.</p></li>
+        <li class="rise fact" style="--i:3"><p class="fact-title"><span class="fact-n">4</span>Inspector</p><p>Edit Properties, Layout, and Events for the selected control; each change undoes cleanly with <kbd class="kc">Ctrl</kbd>+<kbd class="kc">Z</kbd>.</p></li>
       </ol>
       <p class="mt-8 text-center text-sm text-fog">Already on <span class="font-mono text-[0.92em] text-snow/85">main</span> and shipping in the next release. <a class="underline" href="#start">Build from source</a> to try it today.</p>
     </div>
@@ -134,10 +134,10 @@
     <!-- Split 2: FXML view and controller in step -->
     <div class="reveal reveal-b grid items-center gap-10 lg:grid-cols-[1.25fr_0.75fr]">
       <div class="lg:order-2 rv rv-r" style="--i:0">
-        <p class="eyebrow">Scene Builder, built in</p>
-        <h2 class="display sec-title mt-2">The view and its controller stay in step</h2>
-        <p class="lede mt-5"><b class="font-semibold text-snow">Bind @FXML</b> adds the typed field to the controller. <b class="font-semibold text-snow">Create Handler</b> writes <span class="font-mono text-[0.88em] text-snow/85">onAction="#onConvert"</span> and the matching method together. Rename an <span class="font-mono text-[0.88em] text-snow/85">fx:id</span> and the field follows.</p>
-        <p class="mt-4 text-fog leading-relaxed">An open controller is edited in place, unsaved changes kept. <kbd class="kc">Ctrl</kbd>+<kbd class="kc">B</kbd> on <span class="font-mono text-[0.88em] text-snow/85">fx:controller</span>, an <span class="font-mono text-[0.88em] text-snow/85">fx:id</span>, or a <span class="font-mono text-[0.88em] text-snow/85">#handler</span> jumps to the class, field, or method.</p>
+        <p class="eyebrow">FXML &amp; controllers</p>
+        <h2 class="display sec-title mt-2">Keep FXML views and controllers in sync</h2>
+        <p class="lede mt-5"><b class="font-semibold text-snow">Bind @FXML</b> adds the typed field to the controller, and <b class="font-semibold text-snow">Create Handler</b> inserts <span class="font-mono text-[0.88em] text-snow/85">onAction="#onConvert"</span> alongside the matching method. Renaming an <span class="font-mono text-[0.88em] text-snow/85">fx:id</span> renames the controller field too.</p>
+        <p class="mt-4 text-fog leading-relaxed">If the controller is already open, Wayfarer edits it in place without losing your unsaved changes. Press <kbd class="kc">Ctrl</kbd>+<kbd class="kc">B</kbd> on <span class="font-mono text-[0.88em] text-snow/85">fx:controller</span>, an <span class="font-mono text-[0.88em] text-snow/85">fx:id</span>, or a <span class="font-mono text-[0.88em] text-snow/85">#handler</span> to jump straight to the class, field, or method.</p>
       </div>
       <div class="panel overflow-hidden lg:order-1 rv rv-l" style="--i:1" x-data="syncDemo()" x-init="loop()">
         <div class="grid md:grid-cols-[0.92fr_1.08fr]">
@@ -170,7 +170,7 @@
           <button type="button" class="act" :aria-pressed="(step === 0).toString()" aria-pressed="false" @click="pick(0)">Bind @FXML</button>
           <button type="button" class="act" :aria-pressed="(step === 1).toString()" aria-pressed="true" @click="pick(1)">Create Handler</button>
           <button type="button" class="act" :aria-pressed="(step === 2).toString()" aria-pressed="false" @click="pick(2)">Rename fx:id</button>
-          <p class="min-h-[2lh] basis-full text-xs leading-snug text-fog sm:min-h-[1lh]" aria-live="polite" x-text="words">Writes the attribute and the method, one undo step each</p>
+          <p class="min-h-[2lh] basis-full text-xs leading-snug text-fog sm:min-h-[1lh]" aria-live="polite" x-text="words">Adds the attribute and handler method, each as one undo step</p>
         </div>
       </div>
     </div>
@@ -181,9 +181,9 @@
         <div>
           <p class="eyebrow rv" style="--i:0">Code insight</p>
           {{ $ridge | safeHTML }}
-          <div class="rv-mask mt-2"><h2 class="display sec-title rv" style="--i:1">Hints and docs where you read the code</h2></div>
-          <p class="lede mt-5 rv" style="--i:2">Parameter names and inferred types sit inline, from JDT LS and kotlin-lsp alike. <kbd class="kc">Ctrl</kbd>+<kbd class="kc">Q</kbd> opens Quick Documentation laid out like IntelliJ’s, and hovering a hint explains it.</p>
-          <p class="mt-4 text-fog leading-relaxed rv" style="--i:3"><kbd class="kc">Ctrl</kbd>+<kbd class="kc">B</kbd> steps into a Maven library’s <span class="font-mono text-[0.88em] text-snow/85">-sources.jar</span> or the JDK’s own sources. Both kinds of hint can be turned off in Settings › Editor.</p>
+          <div class="rv-mask mt-2"><h2 class="display sec-title rv" style="--i:1">Inline hints and quick documentation</h2></div>
+          <p class="lede mt-5 rv" style="--i:2">Parameter names and inferred types appear inline for both Java and Kotlin. Press <kbd class="kc">Ctrl</kbd>+<kbd class="kc">Q</kbd> for Quick Documentation in IntelliJ's layout, or hover over a hint to see what it refers to.</p>
+          <p class="mt-4 text-fog leading-relaxed rv" style="--i:3"><kbd class="kc">Ctrl</kbd>+<kbd class="kc">B</kbd> navigates into Maven <span class="font-mono text-[0.88em] text-snow/85">-sources.jar</span> archives and JDK sources. You can turn off either kind of hint in Settings › Editor.</p>
         </div>
         <div class="panel relative overflow-hidden rv rv-tilt" style="--i:3">
           <div class="flex border-b border-line"><span class="ftab" aria-selected="true">Main.java</span></div>
@@ -205,15 +205,15 @@
     <!-- Bento Grid -->
     <div>
       <div class="reveal reveal-a mb-8 max-w-[44rem]">
-        <p class="eyebrow rv" style="--i:0">Daily workflow</p>
-        <h2 class="display sec-title mt-2 rv" style="--i:1">Built for the edit, build, and debug loop</h2>
+        <p class="eyebrow rv" style="--i:0">In the IDE</p>
+        <h2 class="display sec-title mt-2 rv" style="--i:1">Everyday tools in one window</h2>
       </div>
       <div class="grid gap-4 md:grid-cols-6">
         <!-- Row 1: Visual dialog cards -->
         <article class="rise panel flex flex-col justify-between overflow-hidden md:col-span-3" style="--i:0">
           <div class="p-6">
             <h3 class="display text-2xl">New Project with Spring Boot &amp; Git</h3>
-            <p class="mt-2.5 text-fog leading-relaxed">Scaffold Java (IntelliJ, Maven, or Gradle), Kotlin (Maven or Gradle), or Spring Boot web apps. Pick a detected JDK, add one from disk, or choose <b class="font-semibold text-snow">Download JDK…</b> in place. Optionally initialize Git with <span class="font-mono text-[0.88em] text-snow/85">.gitattributes</span> and <span class="font-mono text-[0.88em] text-snow/85">.editorconfig</span> — staged atomically so failed runs never leave half-written folders.</p>
+            <p class="mt-2.5 text-fog leading-relaxed">Create Java (IntelliJ, Maven, or Gradle), Kotlin (Maven or Gradle), or Spring Boot web projects. Pick a detected JDK, add one from disk, or select <b class="font-semibold text-snow">Download JDK…</b> directly in the dialog. You can also initialise Git with <span class="font-mono text-[0.88em] text-snow/85">.gitattributes</span> and <span class="font-mono text-[0.88em] text-snow/85">.editorconfig</span>. Files are staged first and moved into place only after generation finishes, so failed runs never leave a half-built folder behind.</p>
           </div>
           <div class="shot-inset">
             <img src="{{ "img/new-project.webp" | relURL }}" alt="New Project dialog configuring a Spring Boot Java Gradle project on JDK temurin-21 with Create Git repository enabled." width="980" height="600" loading="lazy">
@@ -223,7 +223,7 @@
         <article class="rise panel flex flex-col justify-between overflow-hidden md:col-span-3" style="--i:1">
           <div class="p-6">
             <h3 class="display text-2xl">IntelliJ-style Project Structure</h3>
-            <p class="mt-2.5 text-fog leading-relaxed">Press <kbd class="kc">F4</kbd> on any module in the project tree to inspect it beside its details and problem counts. Assign per-module JDKs, mark Sources, Resources, and Test roots, change dependency scopes inline, and add libraries from Maven Central or from disk.</p>
+            <p class="mt-2.5 text-fog leading-relaxed">Press <kbd class="kc">F4</kbd> on a module in the project tree to open Project Structure, with each page showing its items, details, and problem count side by side. Set per-module JDKs, mark Sources, Resources, and Tests folders, change dependency scopes in place, and add libraries from Maven Central or from disk.</p>
           </div>
           <div class="shot-inset">
             <img src="{{ "img/project-structure.webp" | relURL }}" alt="Project Structure Modules page showing the app module on temurin-24 at language level 17 with Sources, Resources, and Tests folders." width="1100" height="680" loading="lazy">
@@ -232,8 +232,8 @@
 
         <!-- Row 2: Keymaps + JUnit -->
         <article class="rise panel p-6 md:col-span-4" style="--i:0">
-          <h3 class="display text-2xl">Muscle-memory keymaps</h3>
-          <p class="mt-2 max-w-[56ch] text-fog leading-relaxed">Pick <b class="font-semibold text-snow">IntelliJ IDEA</b> in Settings › Keymap for standard JetBrains shortcuts — Visual Studio and VS Code keymaps are included too. Double <kbd class="kc">Shift</kbd> opens Search Everywhere in every keymap.</p>
+          <h3 class="display text-2xl">Familiar keymaps</h3>
+          <p class="mt-2 max-w-[56ch] text-fog leading-relaxed">Choose <b class="font-semibold text-snow">IntelliJ IDEA</b> in Settings › Keymap for standard JetBrains shortcuts, or switch to the included Visual Studio or VS Code keymaps. Pressing <kbd class="kc">Shift</kbd> twice opens Search Everywhere in all of them.</p>
           <ul class="mt-6 grid grid-cols-2 gap-x-5 gap-y-3.5 sm:grid-cols-3">
             {{ range first 9 $p.keys }}<li class="flex flex-col gap-1.5"><span class="flex flex-wrap gap-1">{{ range .keys }}<kbd class="kc">{{ . }}</kbd>{{ end }}</span><span class="text-sm text-fog">{{ .action }}</span></li>{{ end }}
           </ul>
@@ -242,7 +242,7 @@
         <article class="rise panel flex flex-col justify-between p-6 md:col-span-2" style="--i:1">
           <div>
             <h3 class="display text-2xl">JUnit test runner</h3>
-            <p class="mt-2.5 text-fog leading-relaxed">Tests run through your repository's Maven or Gradle wrapper and summarise results in the Test tool window. Each run writes to a fresh report folder so stale passes can never mask a broken build.</p>
+            <p class="mt-2.5 text-fog leading-relaxed">Tests run through your project's Maven or Gradle wrapper, with results shown in the Test tool window. Each run writes to a fresh report folder so stale passes can never mask a broken build.</p>
           </div>
           <div class="mt-6">
             <p class="text-xs text-fog/80">Isolated report directories</p>
@@ -253,15 +253,15 @@
           </div>
         </article>
 
-        <!-- Row 3: Calm Diagnostics + Git Intelligence -->
+        <!-- Row 3: Diagnostics + Git -->
         <article class="rise panel p-6 md:col-span-3" style="--i:0">
-          <h3 class="display text-2xl">Calm diagnostics &amp; quick fixes</h3>
-          <p class="mt-2.5 text-fog leading-relaxed">Errors and warnings appear inline at the end of their line, on the error stripe, in the status bar, and in the Problems window. New diagnostics wait until you pause typing, warnings stay visible while you fix an error in a method, and <kbd class="kc">Alt</kbd>+<kbd class="kc">Enter</kbd> fixes apply as a single undo step.</p>
+          <h3 class="display text-2xl">Diagnostics &amp; quick fixes</h3>
+          <p class="mt-2.5 text-fog leading-relaxed">Errors and warnings show up at the end of the line, on the error stripe, in the status bar, and in the Problems window. New errors wait until you pause typing so the line does not flash mid-word, warnings stay visible while you fix an error in the same method, and <kbd class="kc">Alt</kbd>+<kbd class="kc">Enter</kbd> fixes undo in one step.</p>
         </article>
 
         <article class="rise panel p-6 md:col-span-3" style="--i:1">
-          <h3 class="display text-2xl">Git &amp; <span class="font-mono text-[0.88em]">.gitignore</span> awareness</h3>
-          <p class="mt-2.5 text-fog leading-relaxed">Built-in version control with branch diffs and unstash previews. Edit <span class="font-mono text-[0.88em] text-snow/85">.gitignore</span> and <span class="font-mono text-[0.88em] text-snow/85">.gitattributes</span> with path completion, hover cards explaining what each rule matches, warnings for dead patterns, and <b class="font-semibold text-snow">Go to Ignoring Line</b> from the project tree.</p>
+          <h3 class="display text-2xl">Git &amp; <span class="font-mono text-[0.88em]">.gitignore</span> tools</h3>
+          <p class="mt-2.5 text-fog leading-relaxed">Inspect branch diffs and unstash previews without leaving the IDE. In <span class="font-mono text-[0.88em] text-snow/85">.gitignore</span> and <span class="font-mono text-[0.88em] text-snow/85">.gitattributes</span> files, you get path completion, hover cards explaining what each rule matches, warnings for patterns that match nothing, and <b class="font-semibold text-snow">Go to Ignoring Line</b> from the project tree.</p>
         </article>
       </div>
     </div>
@@ -275,7 +275,7 @@
     <div class="wrap relative reveal reveal-b">
       <p class="eyebrow rv rv-l" style="--i:0">Architecture</p>
       <h2 class="display sec-title mt-2 max-w-[22ch] rv rv-l" style="--i:1">Built on standard tools</h2>
-      <p class="lede mt-4 max-w-[62ch] rv rv-l" style="--i:2">Wayfarer focuses on the desktop IDE shell and delegates language intelligence and builds to the tools your projects already use.</p>
+      <p class="lede mt-4 max-w-[62ch] rv rv-l" style="--i:2">Wayfarer provides the desktop IDE and leaves language analysis and builds to the tools your projects already use.</p>
       <div class="mt-12 grid gap-3">
         <div class="stack layer layer-top grid items-center gap-2 md:grid-cols-[14rem_1fr]" style="--i:0">
           <p class="font-display text-lg font-bold text-amber">Wayfarer Wanderer</p>
@@ -283,7 +283,7 @@
         </div>
         <div class="grid gap-3 md:grid-cols-2">
           <div class="stack layer grid gap-2 md:grid-cols-[7rem_1fr]" style="--i:1"><p class="font-display text-lg font-bold text-java">Java</p><p class="text-fog"><a class="text-snow underline" href="{{ $p.jdtls }}">Eclipse JDT LS</a> for completion, diagnostics, quick fixes, navigation, hover docs, rename, and inlay hints.</p></div>
-          <div class="stack layer grid gap-2 md:grid-cols-[7rem_1fr]" style="--i:2"><p class="font-display text-lg font-bold text-kotlin">Kotlin</p><p class="text-fog"><a class="text-snow underline" href="{{ $p.kotlinLsp }}">JetBrains kotlin-lsp</a> standalone language server.</p></div>
+          <div class="stack layer grid gap-2 md:grid-cols-[7rem_1fr]" style="--i:2"><p class="font-display text-lg font-bold text-kotlin">Kotlin</p><p class="text-fog">JetBrains' standalone <a class="text-snow underline" href="{{ $p.kotlinLsp }}">kotlin-lsp</a> language server.</p></div>
         </div>
         <div class="stack layer grid items-center gap-2 md:grid-cols-[14rem_1fr]" style="--i:3">
           <p class="font-display text-lg font-bold">Build system</p>
@@ -323,14 +323,14 @@
               </div>
               <a class="mt-3 block rounded-md bg-night-2 px-3 py-2 font-mono text-xs text-snow ring-1 ring-line transition hover:bg-teal hover:ring-amber/60" href="{{ .url }}">{{ .file }}</a>
               {{ if .portableUrl }}
-              <a class="mt-2.5 block truncate text-xs text-fog underline hover:text-snow" href="{{ .portableUrl }}" title="{{ .portableFile }}">Portable ZIP — <span class="font-mono">{{ .portableFile }}</span></a>
+              <a class="mt-2.5 block truncate text-xs text-fog underline hover:text-snow" href="{{ .portableUrl }}" title="{{ .portableFile }}">Portable ZIP: <span class="font-mono">{{ .portableFile }}</span></a>
               {{ end }}
             </div>
             <p class="mt-3.5 text-xs text-fog/85 leading-relaxed">{{ .note }}</p>
           </li>
           {{ end }}
         </ul>
-        <p class="mt-5 text-sm text-fog leading-relaxed">Installed copies update themselves. For a portable copy, unpack the ZIP and place a folder named <span class="font-mono text-[0.9em] text-snow/85">data</span> beside the app (beside <span class="font-mono text-[0.9em] text-snow/85">WayfarerWanderer.app</span> on macOS) — settings and state stay in that folder and self-updates are turned off.</p>
+        <p class="mt-5 text-sm text-fog leading-relaxed">Installed copies update themselves. For a portable setup, unpack the ZIP and create a folder named <span class="font-mono text-[0.9em] text-snow/85">data</span> beside the app (beside <span class="font-mono text-[0.9em] text-snow/85">WayfarerWanderer.app</span> on macOS). Wayfarer keeps all settings and state in that folder and turns off auto-updates.</p>
       </div>
       <div class="p-6" role="tabpanel" aria-label="Build from source" x-show="tab === 'source'" x-cloak>
         <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
@@ -344,11 +344,11 @@
         <p class="mb-4">Wayfarer does not bundle language servers yet, so install the ones you need once:</p>
         <div class="grid gap-3 md:grid-cols-2">
           <div class="rounded-lg bg-night-3 p-4 ring-1 ring-line">
-            <p class="font-display text-base font-bold text-java">Java — Eclipse JDT LS</p>
+            <p class="font-display text-base font-bold text-java">Java: Eclipse JDT LS</p>
             <p class="mt-2 text-sm leading-relaxed">{{ $p.servers.java }}</p>
           </div>
           <div class="rounded-lg bg-night-3 p-4 ring-1 ring-line">
-            <p class="font-display text-base font-bold text-kotlin">Kotlin — JetBrains kotlin-lsp</p>
+            <p class="font-display text-base font-bold text-kotlin">Kotlin: JetBrains kotlin-lsp</p>
             <p class="mt-2 text-sm leading-relaxed">Download from <a class="text-snow underline" href="{{ $p.kotlinLsp }}">kotlin-lsp releases</a> and unpack into <span class="font-mono text-xs text-snow/90">{{ $p.servers.kotlinUnix }}</span> (<span class="font-mono text-xs text-snow/90">{{ $p.servers.kotlinWin }}</span> on Windows), or point <span class="font-mono text-xs text-snow/90">WAYFARER_KOTLIN_LSP_HOME</span> to it.</p>
           </div>
         </div>
@@ -363,7 +363,7 @@
       {{ $faq := slice
         (dict "q" "Is it free?" "a" "Yes. Wayfarer Wanderer is free and open source under the MIT licence, with no subscription or licence server required.")
         (dict "q" "Is it a fork of IntelliJ IDEA?" "a" "No. It follows IntelliJ IDEA's workflow and includes its keymap, but it's a separate .NET and Avalonia application built on the open-source Passenger editor libraries. Java and Kotlin support comes from Eclipse JDT LS and JetBrains' kotlin-lsp.")
-        (dict "q" "Which projects can it open?" "a" "Maven multi-module builds, Gradle builds (Groovy or Kotlin DSL), and folders whose only project file is an IntelliJ .iml. Mixed Java and Kotlin repositories are supported out of the box.")
+        (dict "q" "Which projects can it open?" "a" "Maven multi-module builds, Gradle builds (Groovy or Kotlin DSL), and folders whose only project file is an IntelliJ .iml. It also supports mixed Java and Kotlin repositories.")
         (dict "q" "Does it create Spring Boot projects?" "a" "Yes. New Project creates a Spring Boot web application in Java or Kotlin, built with Maven or Gradle. Choosing dependencies interactively from start.spring.io is planned for a future release.")
         (dict "q" "Can I run a portable copy?" "a" "Yes. Windows and macOS have portable ZIP downloads. Unpack the archive and create a folder named data beside the app (beside WayfarerWanderer.app on macOS) to keep all settings and state inside it. Portable copies do not auto-update.")
         (dict "q" "Can I use JetBrains' own language server?" "a" "Not yet. Support for an optional IntelliJ backend (using your own JetBrains licence) is planned for a future release, while the open-source language servers will remain the default.")
@@ -384,7 +384,7 @@
       <path fill="oklch(0.33 0.052 201 / 0.12)" d="M-20 60 L250 120 L420 50 L590 95 L880 10 L1220 -10 L1220 120 L-20 120 Z"/>
     </svg>
     <div class="wrap relative text-center">
-      <h2 class="display sec-title mx-auto max-w-[18ch] !text-[clamp(2.2rem,4.6vw,3.6rem)]">Ready for your next JVM project.</h2>
+      <h2 class="display sec-title mx-auto max-w-[18ch] !text-[clamp(2.2rem,4.6vw,3.6rem)]">Try Wayfarer Wanderer</h2>
       <div class="mt-9 flex flex-wrap justify-center gap-3">
         <a class="btn bg-amber-ink text-snow hover:bg-night-3" :href="download.url" href="{{ (index $p.downloads 0).url }}">{{ $down | safeHTML }}<span>Download for <span x-text="download.os">Linux</span><span x-show="download.status" x-text="' (' + download.status + ')'" x-cloak></span></span></a>
         <a class="btn text-amber-ink ring-1 ring-amber-ink/55 hover:bg-amber-ink/10" href="{{ $p.repo }}">View source</a>

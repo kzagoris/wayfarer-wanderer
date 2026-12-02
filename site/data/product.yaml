@@ -34,7 +34,7 @@ downloads:
     url: https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-macos-arm64.dmg
     portableFile: WayfarerWanderer-macos-arm64.zip
     portableUrl: https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-macos-arm64.zip
-    note: Alpha build; ad hoc signed — allow once in System Settings › Privacy & Security.
+    note: Alpha build, ad hoc signed. Allow it once in System Settings › Privacy & Security.
 
 source:
   needs: .NET SDK 11.0.100, Python 3, and JDK 21
@@ -46,7 +46,7 @@ source:
     - dotnet run --project src/WayfarerWanderer.App --no-restore
 
 servers:
-  java: Detected automatically via WAYFARER_JDTLS_HOME or VS Code's redhat.java extension.
+  java: Detected automatically from WAYFARER_JDTLS_HOME or VS Code's redhat.java extension.
   kotlinUnix: ~/.local/share/wayfarer/kotlin-lsp/<version>/
   kotlinWin: "%LOCALAPPDATA%\\wayfarer\\kotlin-lsp\\<version>\\"
 
@@ -55,12 +55,12 @@ views:
     label: Debugger
     img: debugger.webp
     alt: "Wayfarer Wanderer paused at a breakpoint on line 10 of Main.java. Inline values show name and line next to each statement, while the Debug tool window lists the call stack and locals."
-    caption: "Paused at a breakpoint in Main.java — inline variable values beside each line, call stack and locals in the Debug window."
+    caption: "Paused at a breakpoint in Main.java. Variable values appear beside each line, with the call stack and locals in the Debug window."
   - id: problems
     label: Problems & quick fixes
     img: problems.webp
     alt: "Main.java with an unresolved variable underlined in red. The problem card offers Change to 'line' and More actions (Alt+Enter), faded warnings appear at the end of their lines, and the Problems window lists 1 error and 2 warnings."
-    caption: "Inline error and warning messages, hover quick fixes applied as one undo step, and a project-wide Problems tool window."
+    caption: "Inline errors and warnings at the end of each line, hover quick fixes that undo in one step, and a project-wide Problems window."
 
 keys:
   - action: Search Everywhere
@@ -93,7 +93,7 @@ keys:
 themes:
   - id: wayfarer
     name: Wayfarer
-    summary: Spacious layout anchored in Deep Teal and slate.
+    summary: Spacious layout in Deep Teal and slate.
   - id: cubicle
     name: Cubicle
     summary: Compact chrome and tighter spacing for dense workspaces.

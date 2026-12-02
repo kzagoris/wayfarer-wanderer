@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en" {{ with .Params.htmlClass }}class="{{ . }}"{{ end }}>
 <head>
-  {{- $title := .Params.pageTitle | default (printf "%s — An open IDE for Java and Kotlin" hugo.Data.product.name) -}}
-  {{- $desc := .Params.description | default "Wayfarer Wanderer brings IntelliJ IDEA's daily workflow — keymaps, navigation, diagnostics, tests, and debugging — to an open Java and Kotlin language backend. Free and MIT-licensed." -}}
+  {{- $title := .Params.pageTitle | default (printf "%s | An open IDE for Java and Kotlin" hugo.Data.product.name) -}}
+  {{- $desc := .Params.description | default "A free, MIT-licensed desktop IDE for Java and Kotlin with IntelliJ IDEA keymaps, Maven and Gradle support, debugging, and open language servers." -}}
   {{- $ogImage := "img/og-card.webp" | absURL -}}
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">

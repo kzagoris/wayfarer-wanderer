@@ -125,9 +125,9 @@ document.addEventListener("alpine:init", () => {
     get label() { return this.step === 2 ? "resultLabel" : "result"; },
     get words() {
       return [
-        "Adds the typed field and its import",
-        "Writes the attribute and the method, one undo step each",
-        "Renames the fx:id and the controller’s field together",
+        "Adds the typed @FXML field and its import",
+        "Adds the attribute and handler method, each as one undo step",
+        "Renames the fx:id and its controller field together",
       ][this.step] || "";
     },
     pick(next) {
