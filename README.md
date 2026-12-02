@@ -8,6 +8,7 @@
 
 <p align="center">
   <a href="#get-started"><b>Get started</b></a> ·
+  <a href="#why-wayfarer">Why Wayfarer</a> ·
   <a href="#features">Features</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#faq">FAQ</a> ·
@@ -16,6 +17,18 @@
 
 <p align="center"><sub>Latest release: <a href="https://github.com/kzagoris/wayfarer-wanderer/releases/tag/v0.2.1"><b>0.2.1</b></a>
 (<a href="docs/releases/0.2.1.md">what's new</a>) · Windows, macOS (alpha), and Linux · <a href="#download">Download</a></sub></p>
+
+## Why Wayfarer
+
+IntelliJ IDEA and [OpenIDEA](https://openidea.sh/en) aim to cover dozens of languages and every tool in one window. Wayfarer stays small and native, built only for Java and Kotlin on the JVM.
+
+| | Wayfarer Wanderer | IntelliJ IDEA | OpenIDEA |
+|---|---|---|---|
+| **Languages** | Java and Kotlin only | Polyglot (Java, Kotlin, JS/TS, Python, SQL, …) | 60+ languages via generic LSP |
+| **UI stack** | Native .NET, Avalonia, and Skia | JVM / Swing | OS WebView (React + CodeMirror 6) on Tauri |
+| **JVM tooling** | Mixed Java+Kotlin Maven, `F4` Project Structure, JDK downloads, Spring Boot starters, upcoming FXML designer | Full JVM & enterprise ecosystem | General LSP/DAP integration |
+| **Scope** | Edit, build, JUnit, debug, Git, terminal | Full suite + AI assistants + plugin ecosystem | Editor + DB client + HTTP client + WASM plugins |
+| **Licence** | MIT (no paid tier) | Free baseline + paid Ultimate tier | Apache-2.0 |
 
 ## Features
 

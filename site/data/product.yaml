@@ -7,6 +7,7 @@ releaseTagUrl: https://github.com/kzagoris/wayfarer-wanderer/releases/tag/v0.2.1
 releaseNotesUrl: https://github.com/kzagoris/wayfarer-wanderer/blob/main/docs/releases/0.2.1.md
 licenseUrl: https://github.com/kzagoris/wayfarer-wanderer/blob/main/LICENSE
 passenger: https://passenger-ide.net/
+openidea: https://openidea.sh/en
 jdtls: https://github.com/eclipse-jdtls/eclipse.jdt.ls
 kotlinLsp: https://github.com/Kotlin/kotlin-lsp/releases
 releaseNote: Installers and portable archives on GitHub Releases, with SHA256SUMS.

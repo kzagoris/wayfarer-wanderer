@@ -9,8 +9,9 @@
 
 <header class="site-header sticky top-0 z-30 border-b border-line/60 bg-night/85 backdrop-blur-md">
   <div class="wrap flex items-center justify-between gap-6 py-4">
-    <a href="#top" class="flex items-center gap-3 text-[1.05rem] font-semibold tracking-tight">{{ $mark | safeHTML }}<span>{{ $p.name }}</span></a>
-    <nav aria-label="Main" class="hidden items-center gap-7 text-sm text-fog md:flex">
+    <a href="#top" class="flex shrink-0 items-center gap-3 whitespace-nowrap text-[1.05rem] font-semibold tracking-tight">{{ $mark | safeHTML }}<span>{{ $p.name }}</span></a>
+    <nav aria-label="Main" class="hidden items-center gap-5 whitespace-nowrap text-sm text-fog lg:flex xl:gap-7">
+      <a class="nav-link hover:text-snow" href="#why">Why Wayfarer</a>
       <a class="nav-link hover:text-snow" href="#features">Features</a>
       <a class="nav-link hover:text-snow" href="#insight">Code insight</a>
       <a class="nav-link hover:text-snow" href="#how">How it works</a>
@@ -61,6 +62,144 @@
           </figcaption>
         </figure>
       </div>
+    </div>
+  </section>
+
+  <!-- Why Wayfarer -->
+  <section id="why" class="wrap pt-16 pb-8 sm:pt-24 sm:pb-12">
+    <div class="reveal reveal-a max-w-[44rem]">
+      <p class="eyebrow rv" style="--i:0">Why Wayfarer</p>
+      <h2 class="display sec-title mt-2 max-w-[22ch] rv" style="--i:1">Simple by design, focused on Java and Kotlin</h2>
+      <p class="lede mt-4 max-w-[58ch] rv" style="--i:2">IntelliJ IDEA and <a class="text-snow underline" href="{{ $p.openidea }}">OpenIDEA</a> aim to cover dozens of languages and every tool in one window. Wayfarer stays small and native, built only for the JVM.</p>
+    </div>
+
+    <div class="mt-10 grid gap-6 lg:grid-cols-2">
+      <!-- Card 1: vs. IntelliJ IDEA -->
+      <article class="rise panel flex flex-col overflow-hidden" style="--i:0">
+        <!-- Visual schematic: crowded polyglot + Ultimate lock vs. focused Java/Kotlin MIT -->
+        <div class="grid border-b border-line bg-night/70 p-4 sm:min-h-[15.75rem] sm:p-5" aria-hidden="true">
+          <div class="grid gap-3 sm:grid-cols-2">
+            <!-- IntelliJ IDEA surface -->
+            <div class="flex flex-col justify-between rounded-xl bg-night-2/90 p-3.5 ring-1 ring-line">
+              <div>
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-mono text-[0.72rem] text-fog">IntelliJ IDEA</span>
+                  <span class="inline-flex items-center gap-1 rounded bg-night-3 px-1.5 py-0.5 font-mono text-[0.66rem] text-fog ring-1 ring-line">
+                    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+                    Ultimate
+                  </span>
+                </div>
+                <div class="mt-3 flex flex-wrap gap-1.5 font-mono text-[0.68rem] text-fog/70">
+                  <span class="rounded bg-night-3 px-1.5 py-0.5">Java</span>
+                  <span class="rounded bg-night-3 px-1.5 py-0.5">Kotlin</span>
+                  <span class="rounded bg-night-3 px-1.5 py-0.5">JS / TS</span>
+                  <span class="rounded bg-night-3 px-1.5 py-0.5">Python</span>
+                  <span class="rounded bg-night-3 px-1.5 py-0.5">SQL</span>
+                  <span class="rounded bg-night-3 px-1.5 py-0.5">Docker</span>
+                  <span class="rounded bg-night-3 px-1.5 py-0.5">K8s</span>
+                  <span class="rounded bg-night-3 px-1.5 py-0.5">HTTP</span>
+                  <span class="rounded bg-night-3 px-1.5 py-0.5">AI</span>
+                  <span class="rounded bg-night-3 px-1.5 py-0.5">+plugins</span>
+                </div>
+              </div>
+              <p class="mt-3 border-t border-line/70 pt-2 font-mono text-[0.68rem] text-fog/75">Unified installer · paid tier</p>
+            </div>
+
+            <!-- Wayfarer surface -->
+            <div class="flex flex-col justify-between rounded-xl bg-teal/90 p-3.5 ring-1 ring-amber/55">
+              <div>
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-mono text-[0.72rem] font-semibold text-amber">Wayfarer</span>
+                  <span class="rounded bg-amber/15 px-1.5 py-0.5 font-mono text-[0.66rem] font-semibold text-amber ring-1 ring-amber/40">MIT</span>
+                </div>
+                <div class="mt-3 grid grid-cols-2 gap-1.5">
+                  <span class="rounded-md bg-night-2/85 px-2.5 py-2 text-center font-mono text-xs font-semibold text-java ring-1 ring-line">Java</span>
+                  <span class="rounded-md bg-night-2/85 px-2.5 py-2 text-center font-mono text-xs font-semibold text-kotlin ring-1 ring-line">Kotlin</span>
+                </div>
+                <div class="mt-2.5 flex flex-wrap gap-1.5 font-mono text-[0.68rem] text-snow/85">
+                  <span class="rounded bg-night-2/65 px-1.5 py-0.5">Maven</span>
+                  <span class="rounded bg-night-2/65 px-1.5 py-0.5">Gradle</span>
+                  <span class="rounded bg-night-2/65 px-1.5 py-0.5">JUnit</span>
+                  <span class="rounded bg-night-2/65 px-1.5 py-0.5">Debug</span>
+                </div>
+              </div>
+              <p class="mt-3 border-t border-amber/25 pt-2 font-mono text-[0.68rem] text-snow/90">No subscription · portable <span class="text-amber">data/</span></p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Concise summary -->
+        <div class="p-6">
+          <h3 class="display text-2xl">Compared to IntelliJ IDEA</h3>
+          <ul class="mt-4 space-y-2.5 text-sm text-fog leading-relaxed">
+            <li class="flex gap-2.5"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber" aria-hidden="true"></span><p><b class="font-semibold text-snow">Smaller surface:</b> keeps the IntelliJ keymap, Project Structure, tests, and debugger without polyglot or AI clutter.</p></li>
+            <li class="flex gap-2.5"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber" aria-hidden="true"></span><p><b class="font-semibold text-snow">MIT open source:</b> no account login, trial prompts, or paid Ultimate tier inside the UI.</p></li>
+            <li class="flex gap-2.5"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber" aria-hidden="true"></span><p><b class="font-semibold text-snow">Standard tooling:</b> runs your Maven or Gradle wrapper and uses open language servers.</p></li>
+          </ul>
+        </div>
+      </article>
+
+      <!-- Card 2: vs. OpenIDEA -->
+      <article class="rise panel flex flex-col overflow-hidden" style="--i:1">
+        <!-- Visual schematic: WebView + 60+ generic languages vs. Native Skia + JVM depth -->
+        <div class="grid border-b border-line bg-night/70 p-4 sm:min-h-[15.75rem] sm:p-5" aria-hidden="true">
+          <div class="grid gap-3 sm:grid-cols-2">
+            <!-- OpenIDEA stack -->
+            <div class="flex flex-col justify-between rounded-xl bg-night-2/90 p-3.5 ring-1 ring-line">
+              <div>
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-mono text-[0.72rem] text-fog">OpenIDEA</span>
+                  <span class="flex gap-1"><span class="h-1.5 w-1.5 rounded-full bg-fog/45"></span><span class="h-1.5 w-1.5 rounded-full bg-fog/45"></span><span class="h-1.5 w-1.5 rounded-full bg-fog/45"></span></span>
+                </div>
+                <div class="mt-3 space-y-1.5 font-mono text-[0.68rem]">
+                  <div class="rounded-md bg-night-3 px-2.5 py-1.5 text-fog ring-1 ring-line">
+                    <span class="block text-snow/85">OS WebView</span>
+                    <span class="text-[0.64rem] text-fog/75">React · CodeMirror 6 · xterm</span>
+                  </div>
+                  <div class="rounded-md bg-night-3 px-2.5 py-1.5 text-fog/85 ring-1 ring-line">Tauri IPC · Rust core</div>
+                  <div class="rounded-md bg-night-3 px-2.5 py-1.5 text-fog/75 ring-1 ring-line">60+ langs · DB · HTTP · WASM</div>
+                </div>
+              </div>
+              <p class="mt-3 border-t border-line/70 pt-2 font-mono text-[0.68rem] text-fog/75">Broad polyglot scope</p>
+            </div>
+
+            <!-- Wayfarer stack -->
+            <div class="flex flex-col justify-between rounded-xl bg-teal/90 p-3.5 ring-1 ring-amber/55">
+              <div>
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-mono text-[0.72rem] font-semibold text-amber">Wayfarer</span>
+                  <span class="rounded bg-amber/15 px-1.5 py-0.5 font-mono text-[0.66rem] font-semibold text-amber ring-1 ring-amber/40">Native</span>
+                </div>
+                <div class="mt-3 space-y-1.5 font-mono text-[0.68rem]">
+                  <div class="rounded-md bg-night-2/85 px-2.5 py-1.5 ring-1 ring-amber/45">
+                    <span class="block font-semibold text-snow">Avalonia + Skia UI</span>
+                    <span class="text-[0.64rem] text-fog">.NET · Passenger editor</span>
+                  </div>
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <span class="rounded-md bg-night-2/85 px-2 py-1.5 text-center font-semibold text-java ring-1 ring-line">JDT LS</span>
+                    <span class="rounded-md bg-night-2/85 px-2 py-1.5 text-center font-semibold text-kotlin ring-1 ring-line">kotlin-lsp</span>
+                  </div>
+                  <div class="rounded-md bg-night-2/65 px-2.5 py-1.5 text-snow/90 ring-1 ring-line">F4 Structure · JDK · FXML</div>
+                </div>
+              </div>
+              <p class="mt-3 border-t border-amber/25 pt-2 font-mono text-[0.68rem] text-snow/90">Strict Workspace Trust</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Concise summary -->
+        <div class="p-6">
+          <div class="flex flex-wrap items-baseline justify-between gap-2">
+            <h3 class="display text-2xl">Compared to OpenIDEA</h3>
+            <a class="font-mono text-xs text-fog underline hover:text-snow" href="{{ $p.openidea }}">openidea.sh</a>
+          </div>
+          <ul class="mt-4 space-y-2.5 text-sm text-fog leading-relaxed">
+            <li class="flex gap-2.5"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber" aria-hidden="true"></span><p><b class="font-semibold text-snow">Native desktop UI:</b> .NET, Avalonia, and Skia rendering with WCAG AAA contrast instead of React and CodeMirror in a WebView.</p></li>
+            <li class="flex gap-2.5"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber" aria-hidden="true"></span><p><b class="font-semibold text-snow">Built for JVM depth:</b> mixed Java and Kotlin reactors, <kbd class="kc">F4</kbd> Project Structure, JDK downloads, and an upcoming FXML designer.</p></li>
+            <li class="flex gap-2.5"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber" aria-hidden="true"></span><p><b class="font-semibold text-snow">Focused scope:</b> no bundled database browser, HTTP client, or WASM plugin layer, plus strict Workspace Trust.</p></li>
+          </ul>
+        </div>
+      </article>
     </div>
   </section>
 
