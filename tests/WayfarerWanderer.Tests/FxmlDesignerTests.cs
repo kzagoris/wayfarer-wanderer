@@ -541,6 +541,28 @@ public sealed class FxmlDesignerTests : IDisposable
             palette.Headings[FxmlCatalog.Containers].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             window.UpdateLayout();
             Assert.True(palette.Buttons["VBox"].IsEffectivelyVisible);
+
+            // The filter keeps the names holding what is typed, in order, a folded group open while it does; Enter adds
+            // the first, Escape empties it and the fold comes back.
+            palette.Headings[FxmlCatalog.Containers].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            FxmlPaletteEntry? chosen = null;
+            palette.Chosen += (_, entry) => chosen = entry;
+            palette.Filter.Text = "pane";
+            window.UpdateLayout();
+            Assert.Equal(["GridPane", "BorderPane", "StackPane", "AnchorPane"], palette.Shown.Select(e => e.Name));
+            Assert.True(palette.Buttons["GridPane"].IsEffectivelyVisible);
+            Assert.False(palette.Headings[FxmlCatalog.Controls].IsVisible);
+            palette.Filter.Text = "PASS";
+            Assert.True(palette.Filter.Focus());
+            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            Assert.Equal("PasswordField", chosen?.Name);
+            window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            window.UpdateLayout();
+            Assert.Equal(string.Empty, palette.Filter.Text);
+            Assert.False(palette.Buttons["VBox"].IsEffectivelyVisible);
+            Assert.True(palette.Buttons["Label"].IsEffectivelyVisible);
+            palette.Filter.Text = "zzz";
+            Assert.Empty(palette.Shown);
         }
         finally
         {

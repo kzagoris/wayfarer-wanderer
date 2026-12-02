@@ -3,45 +3,82 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Shapes;
-using Path = Avalonia.Controls.Shapes.Path;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using WayfarerWanderer.App.Shell;
+using Path = Avalonia.Controls.Shapes.Path;
 
 namespace WayfarerWanderer.App.Fxml;
 
 /// <summary>The designer's palette: the containers and controls a form is built from (<see cref="FxmlCatalog.Palette"/>),
 /// one to a row under their group's heading, which folds the group away. One column keeps every entry in its place
 /// and its name whole however wide the side is. Each is dragged onto the canvas or the component tree, or clicked (or
-/// pressed with the keys) to go in after the element chosen.</summary>
+/// pressed with the keys) to go in after the element chosen. The filter over them keeps the entries whose names hold
+/// what is typed, in their order, every group open while it does; Enter adds the first, Escape empties it.</summary>
 public sealed class FxmlPalette : DockPanel
 {
     private const double RowHeight = 24;
 
     private readonly Dictionary<string, Button> buttons = [];
     private readonly Dictionary<string, Button> headings = [];
+    private readonly List<Group> groups = [];
+    private readonly TextBlock nothing = new()
+    {
+        Text = "Nothing matches.",
+        Classes = { StyleClasses.Muted },
+        Margin = new Thickness(Gaps.Small, Gaps.Small),
+        IsVisible = false,
+    };
 
     public FxmlPalette()
     {
         Children.Add(FxmlDesignerView.Header("Palette", "Drag to canvas"));
-        StackPanel groups = new() { Margin = new Thickness(Gaps.Small, Gaps.Tight, Gaps.Small, Gaps.Normal) };
-        foreach (IGrouping<string, FxmlPaletteEntry> group in FxmlCatalog.Palette.GroupBy(e => e.Group))
+        Filter.Margin = new Thickness(Gaps.Small, Gaps.Small, Gaps.Small, 0);
+        Filter[DockProperty] = Dock.Top;
+        ToolTip.SetTip(Filter, "Type part of a name: Enter adds the first match after the chosen element, Escape empties the filter");
+        // On the property, not TextChanged (which comes after a dispatch), so what is shown is never a key behind.
+        Filter.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == TextBox.TextProperty)
+            {
+                Show();
+            }
+        };
+        Filter.KeyDown += OnFilterKeyDown;
+        Children.Add(Filter);
+
+        StackPanel list = new() { Margin = new Thickness(Gaps.Small, Gaps.Tight, Gaps.Small, Gaps.Normal) };
+        foreach (IGrouping<string, FxmlPaletteEntry> entries in FxmlCatalog.Palette.GroupBy(e => e.Group))
         {
             StackPanel rows = new();
-            foreach (FxmlPaletteEntry entry in group)
+            List<(FxmlPaletteEntry Entry, Button Button)> made = [];
+            foreach (FxmlPaletteEntry entry in entries)
             {
                 Button button = Row(entry);
                 button.Click += (_, _) => Chosen?.Invoke(this, entry);
                 buttons[entry.Name] = button;
                 rows.Children.Add(button);
+                made.Add((entry, button));
             }
-            Button heading = Heading(group.Key, group.Count(), rows);
-            headings[group.Key] = heading;
-            groups.Children.Add(heading);
-            groups.Children.Add(rows);
+            Group group = new(entries.Key, made, rows);
+            group.Heading.Click += (_, _) =>
+            {
+                group.Folded = !group.Folded;
+                Show();
+            };
+            groups.Add(group);
+            headings[entries.Key] = group.Heading;
+            list.Children.Add(group.Heading);
+            list.Children.Add(rows);
         }
-        Children.Add(new ScrollViewer { Content = groups, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
+        list.Children.Add(nothing);
+        Children.Add(new ScrollViewer { Content = list, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
+        Show();
     }
+
+    /// <summary>The filter over the entries.</summary>
+    public TextBox Filter { get; } = SearchBox.Of("Filter the palette", "Filter");
 
     /// <summary>The entries' buttons, by name.</summary>
     public IReadOnlyDictionary<string, Button> Buttons => buttons;
@@ -51,6 +88,53 @@ public sealed class FxmlPalette : DockPanel
 
     /// <summary>An entry clicked, not dragged: it goes in after the element chosen.</summary>
     public event EventHandler<FxmlPaletteEntry>? Chosen;
+
+    /// <summary>The entries the filter keeps, in the palette's order (all of them while it is empty).</summary>
+    public IEnumerable<FxmlPaletteEntry> Shown => groups.SelectMany(g => g.Entries).Where(e => Matches(e.Entry)).Select(e => e.Entry);
+
+    private bool Matches(FxmlPaletteEntry entry) =>
+        Filter.Text?.Trim() is not { Length: > 0 } typed || entry.Name.Contains(typed, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Shows the entries the filter keeps: a group none of whose entries it keeps goes, heading and all; while it
+    /// filters, every group is open whatever was folded, and folds back as it was once the filter is empty.</summary>
+    private void Show()
+    {
+        bool filtering = Filter.Text?.Trim() is { Length: > 0 };
+        int kept = 0;
+        foreach (Group group in groups)
+        {
+            int count = 0;
+            foreach ((FxmlPaletteEntry entry, Button button) in group.Entries)
+            {
+                button.IsVisible = Matches(entry);
+                count += button.IsVisible ? 1 : 0;
+            }
+            kept += count;
+            group.Heading.IsVisible = count > 0;
+            group.Rows.IsVisible = count > 0 && (filtering || !group.Folded);
+            group.ShowHeading(count, group.Rows.IsVisible, filtering);
+        }
+        nothing.IsVisible = kept == 0;
+    }
+
+    private void OnFilterKeyDown(object? sender, KeyEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case Key.Enter when Shown.FirstOrDefault() is { } first:
+                Chosen?.Invoke(this, first);
+                e.Handled = true;
+                break;
+            case Key.Escape when Filter.Text is { Length: > 0 }:
+                Filter.Text = string.Empty;
+                e.Handled = true;
+                break;
+            case Key.Down when Shown.FirstOrDefault() is { } top:
+                buttons[top.Name].Focus(NavigationMethod.Directional);
+                e.Handled = true;
+                break;
+        }
+    }
 
     /// <summary>An entry's row: its icon and its whole name, flat until the pointer is over it.</summary>
     private static Button Row(FxmlPaletteEntry entry)
@@ -88,37 +172,56 @@ public sealed class FxmlPalette : DockPanel
         return button;
     }
 
-    /// <summary>A group's heading (its name and how many it holds), which folds its rows away and opens them again.</summary>
-    private static Button Heading(string group, int count, Control rows)
+    /// <summary>A group: its heading (its name and how many it shows), which folds its rows away and opens them again.</summary>
+    private sealed class Group
     {
-        PathIcon chevron = new() { Classes = { StyleClasses.Small }, VerticalAlignment = VerticalAlignment.Center };
-        TextBlock name = new() { Text = group.ToUpperInvariant(), Classes = { StyleClasses.Caption, StyleClasses.Muted }, VerticalAlignment = VerticalAlignment.Center };
-        TextBlock many = new() { Text = count.ToString(System.Globalization.CultureInfo.InvariantCulture), Classes = { StyleClasses.Caption, StyleClasses.Muted }, VerticalAlignment = VerticalAlignment.Center };
-        DockPanel.SetDock(chevron, Dock.Left);
-        DockPanel.SetDock(many, Dock.Right);
-        Button heading = new()
+        private readonly string name;
+        private readonly PathIcon chevron = new() { Classes = { StyleClasses.Small }, VerticalAlignment = VerticalAlignment.Center };
+        private readonly TextBlock many = new() { Classes = { StyleClasses.Caption, StyleClasses.Muted }, VerticalAlignment = VerticalAlignment.Center };
+
+        public Group(string name, List<(FxmlPaletteEntry Entry, Button Button)> entries, Panel rows)
         {
-            Classes = { StyleClasses.Crumb },
-            Height = RowHeight,
-            Margin = new Thickness(0, Gaps.Tight, 0, 0),
-            Padding = new Thickness(Gaps.Tight, 0, Gaps.Small, 0),
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Content = new DockPanel { Children = { chevron, many, name } },
-        };
-        name.Margin = new Thickness(Gaps.Tight, 0, 0, 0);
-        void Show()
-        {
-            chevron.Bind(PathIcon.DataProperty, chevron.GetResourceObservable(rows.IsVisible ? IconKeys.ChevronDown : IconKeys.ChevronRight));
-            AutomationProperties.SetName(heading, $"{group}, {(rows.IsVisible ? "shown" : "folded")}");
-            ToolTip.SetTip(heading, rows.IsVisible ? $"Fold {group} away" : $"Show {group}");
+            this.name = name;
+            Entries = entries;
+            Rows = rows;
+            TextBlock title = new()
+            {
+                Text = name.ToUpperInvariant(),
+                Classes = { StyleClasses.Caption, StyleClasses.Muted },
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(Gaps.Tight, 0, 0, 0),
+            };
+            DockPanel.SetDock(chevron, Dock.Left);
+            DockPanel.SetDock(many, Dock.Right);
+            Heading = new Button
+            {
+                Classes = { StyleClasses.Crumb },
+                Height = RowHeight,
+                Margin = new Thickness(0, Gaps.Tight, 0, 0),
+                Padding = new Thickness(Gaps.Tight, 0, Gaps.Small, 0),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Content = new DockPanel { Children = { chevron, many, title } },
+            };
         }
-        heading.Click += (_, _) =>
+
+        public List<(FxmlPaletteEntry Entry, Button Button)> Entries { get; }
+
+        public Panel Rows { get; }
+
+        public Button Heading { get; }
+
+        /// <summary>Folded away by its heading; a filter shows it open all the same.</summary>
+        public bool Folded { get; set; }
+
+        public void ShowHeading(int count, bool open, bool filtering)
         {
-            rows.IsVisible = !rows.IsVisible;
-            Show();
-        };
-        Show();
-        return heading;
+            many.Text = count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            chevron.Bind(PathIcon.DataProperty, chevron.GetResourceObservable(open ? IconKeys.ChevronDown : IconKeys.ChevronRight));
+            // While a filter shows every group open, the heading folds nothing: it says so rather than seeming to.
+            Heading.IsEnabled = !filtering;
+            AutomationProperties.SetName(Heading, $"{name}, {(open ? "shown" : "folded")}");
+            ToolTip.SetTip(Heading, filtering ? null : open ? $"Fold {name} away" : $"Show {name}");
+        }
     }
 }
