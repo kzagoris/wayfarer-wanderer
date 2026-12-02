@@ -65,7 +65,8 @@ public sealed partial class EditorWindow
                 }
             })
             {
-                WhyNot = context => (redo is { } again ? WhyNotUndoInExplorer(context, again) : null) ?? WhyNotEditText(context),
+                WhyNot = context => (redo is { } again ? WhyNotUndoInExplorer(context, again) : null) ?? WhyNotEditText(context)
+                    ?? (redo is null && FxmlDesignShown && context.Focused is not TextBox ? "Design has no text to select here" : null),
                 InEditor = true,
             });
     }
@@ -101,6 +102,15 @@ public sealed partial class EditorWindow
         if (context.Focused is TextBox box)
         {
             inBox(box);
+            return;
+        }
+        if (FxmlDesignShown)
+        {
+            // The designer edits the hidden editor's text: undo and redo reach it there, the keys staying with the designer.
+            if (id is EditorKeys.Undo or EditorKeys.Redo)
+            {
+                Editor.TryExecute(id);
+            }
             return;
         }
         Editor.Focus();

@@ -37,14 +37,15 @@ public sealed class FxmlPreviewPane : DockPanel
     private readonly TextBlock propertiesTitle = new() { Classes = { StyleClasses.Code, StyleClasses.Strong }, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock propertiesWhere = new() { Classes = { StyleClasses.Code, StyleClasses.Muted }, VerticalAlignment = VerticalAlignment.Center };
     private readonly Grid propertyRows = new() { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = Gaps.Wide, RowSpacing = Gaps.Hair };
+    private readonly TextBlock title = new() { Text = "Preview", Classes = { StyleClasses.Strong, StyleClasses.Caption }, VerticalAlignment = VerticalAlignment.Center };
     private FxmlPreviewElement? outlined;
+    private bool designing;
 
     public FxmlPreviewPane(FxmlPreviewModel model)
     {
         Model = model;
         frame = new FrameView(this);
 
-        TextBlock title = new() { Text = "Preview", Classes = { StyleClasses.Strong, StyleClasses.Caption }, VerticalAlignment = VerticalAlignment.Center };
         status.Bind(TextBlock.ForegroundProperty, status.GetResourceObservable(TokenKeys.TextMuted));
         DesignSizes = new FormDropDown
         {
@@ -179,6 +180,38 @@ public sealed class FxmlPreviewPane : DockPanel
     /// <summary>How much the frame is shrunk to fit the pane: at most 1.</summary>
     public double Zoom => frame.Zoom;
 
+    /// <summary>Whether it is the designer's canvas (Design) rather than the preview beside the code (Split): titled
+    /// Canvas, without the attributes strip the Inspector stands in for.</summary>
+    public bool Designing
+    {
+        get => designing;
+        set
+        {
+            designing = value;
+            title.Text = value ? "Canvas" : "Preview";
+            ShowProperties();
+        }
+    }
+
+    /// <summary>A point of the pane as a point of the design, or null off the frame.</summary>
+    public Point? DesignPointAt(Point inPane)
+    {
+        if (Model.Frame is null || frame.Zoom <= 0 || this.TranslatePoint(inPane, frame) is not { } at || !frame.DrawnAt.Contains(at))
+        {
+            return null;
+        }
+        return new Point((at.X - frame.DrawnAt.X) / frame.Zoom, (at.Y - frame.DrawnAt.Y) / frame.Zoom);
+    }
+
+    /// <summary>A rectangle of the design as the pane draws it, in the pane's coordinates.</summary>
+    public Rect ViewRectOf(Rect design)
+    {
+        Rect drawn = frame.DrawnAt;
+        Point topLeft = new(drawn.X + (design.X * frame.Zoom), drawn.Y + (design.Y * frame.Zoom));
+        Point at = frame.TranslatePoint(topLeft, this) ?? topLeft;
+        return new Rect(at, new Size(design.Width * frame.Zoom, design.Height * frame.Zoom));
+    }
+
     private void Show()
     {
         bool drawn = Model.Frame is not null;
@@ -205,7 +238,7 @@ public sealed class FxmlPreviewPane : DockPanel
 
     private void ShowProperties()
     {
-        properties.IsVisible = outlined is not null || Model.Notes.Count > 0;
+        properties.IsVisible = !designing && (outlined is not null || Model.Notes.Count > 0);
         propertyRows.Children.Clear();
         propertyRows.RowDefinitions.Clear();
         if (outlined is not { } element)
@@ -264,6 +297,9 @@ public sealed class FxmlPreviewPane : DockPanel
 
         public double Zoom { get; private set; } = 1;
 
+        /// <summary>Where the frame is drawn, in its own coordinates.</summary>
+        public Rect DrawnAt => drawnAt;
+
         protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
         {
             base.OnAttachedToVisualTree(e);
@@ -288,6 +324,11 @@ public sealed class FxmlPreviewPane : DockPanel
         /// <summary>The scale the frame should be drawn at for the pixels it covers: the window's, by the zoom that fits it.</summary>
         public void AskScale()
         {
+            if (!IsEffectivelyVisible || Bounds.Width <= 0)
+            {
+                // A pane not shown asks no scale, so it never undoes the one the shown pane asked.
+                return;
+            }
             double window = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
             pane.Model.Scale = window * FitZoom(Bounds.Size);
         }

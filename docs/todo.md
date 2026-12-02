@@ -79,3 +79,20 @@ Remaining nice-to-have:
 
 - Have the JVM host automatically fetch a listed `-sources.jar` on another machine when missing from `~/.m2/repository`,
   as it already fetches missing `CLASSES` jars.
+
+## FXML designer: `$reference` regions and padding
+
+**Status:** not started. Left from the Codex review of JavaFX designer Step 4 (2026-12-02); see the Step 4 notes in
+`docs/javafx-fxml-designer-handoff.md`.
+
+The designer reads a BorderPane region and an element's padding only as property elements (`<center>…</center>`,
+`<padding><Insets/></padding>`). Set by an attribute that refers to a defined value (`center="$header"`,
+`padding="$insets"`), it sees none:
+
+- A palette drop on such a BorderPane writes `<center>` for a region the attribute already fills. `FXMLLoader` applies
+  the attribute afterwards, so the dropped control never shows. The drop guide names that region too.
+- The Inspector shows no padding and writes a new `<padding>` element, which the attribute then overrides.
+
+Needs: count an attribute of the region's name as filling it (in `FxmlTextEdits.SpotIn` and the guide's
+`FxmlDesignerView.Target`). For padding, show the field read-only with "set by `$insets`", or edit the attribute. CS121
+views rarely use `$` references, so this waits.

@@ -3,8 +3,9 @@ using Passenger.Text;
 namespace WayfarerWanderer.App.Fxml;
 
 /// <summary>An attribute of an FXML start tag: its name as written (<c>fx:id</c>), its value without the quotes and
-/// where its name starts.</summary>
-public sealed record FxmlAttribute(string Name, string Value, int Start);
+/// where its name starts; where its value starts inside the quotes (-1 for an attribute given none) and where the
+/// attribute ends, past its closing quote.</summary>
+public sealed record FxmlAttribute(string Name, string Value, int Start, int ValueStart = -1, int End = -1);
 
 /// <summary>An element of an FXML text: its name as written, where its start tag begins (<c>&lt;</c>), where its name
 /// begins (where the previewer's boxes point), where its start tag ends and where the element ends (past its end tag, or
@@ -12,6 +13,13 @@ public sealed record FxmlAttribute(string Name, string Value, int Start);
 /// start tag's attributes.</summary>
 public sealed record FxmlElement(string Name, int Start, int NameStart, int StartTagEnd, int End, int Depth, int Parent, IReadOnlyList<FxmlAttribute> Attributes)
 {
+    /// <summary>Whether its start tag closes it (<c>&lt;VBox/&gt;</c>).</summary>
+    public bool SelfClosing { get; init; }
+
+    /// <summary>Where its end tag begins (<c>&lt;/</c>): its <see cref="End"/> for one self-closing, closed by an outer
+    /// end tag or not closed yet.</summary>
+    public int EndTagStart { get; init; } = -1;
+
     /// <summary>Its <c>fx:id</c>, or null.</summary>
     public string? Id => Attribute("fx:id");
 
@@ -87,7 +95,7 @@ public static class FxmlElements
                 {
                     for (int i = open.Count - 1; i >= which; i--)
                     {
-                        elements[open[i]] = elements[open[i]] with { End = i == which ? end : at };
+                        elements[open[i]] = elements[open[i]] with { End = i == which ? end : at, EndTagStart = at };
                     }
                     open.RemoveRange(which, open.Count - which);
                 }
@@ -105,7 +113,7 @@ public static class FxmlElements
                 (int tagEnd, bool empty, List<FxmlAttribute> attributes) = StartTag(text, nameEnd);
                 int index = elements.Count;
                 elements.Add(new FxmlElement(text[nameStart..nameEnd], at, nameStart, tagEnd, empty ? tagEnd : text.Length, open.Count,
-                    open.Count > 0 ? open[^1] : -1, attributes));
+                    open.Count > 0 ? open[^1] : -1, attributes) { SelfClosing = empty, EndTagStart = empty ? tagEnd : text.Length });
                 if (!empty)
                 {
                     open.Add(index);
@@ -212,12 +220,14 @@ public static class FxmlElements
                 }
                 string name = text[at..nameEnd];
                 int start = at;
+                int attributeEnd = nameEnd;
                 at = nameEnd;
                 while (at < text.Length && char.IsWhiteSpace(text[at]))
                 {
                     at++;
                 }
                 string value = string.Empty;
+                int valueStart = -1;
                 if (at < text.Length && text[at] == '=')
                 {
                     at++;
@@ -231,10 +241,12 @@ public static class FxmlElements
                         int close = text.IndexOf(quote, at + 1);
                         int valueEnd = close < 0 ? text.Length : close;
                         value = text[(at + 1)..valueEnd];
+                        valueStart = at + 1;
                         at = close < 0 ? text.Length : close + 1;
                     }
+                    attributeEnd = at;
                 }
-                attributes.Add(new FxmlAttribute(name, value, start));
+                attributes.Add(new FxmlAttribute(name, value, start, valueStart, attributeEnd));
             }
         }
         return (text.Length, false, attributes);

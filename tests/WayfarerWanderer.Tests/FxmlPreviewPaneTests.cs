@@ -70,7 +70,7 @@ public sealed class FxmlPreviewPaneTests : IDisposable
         {
             Assert.True(window.FxmlModes.IsVisible);
             Assert.True(window.FxmlControllerButton.IsVisible);
-            Assert.False(window.FxmlModes[FxmlViewMode.Design].IsEnabled);
+            Assert.True(window.FxmlModes[FxmlViewMode.Design].IsEnabled);
             Assert.Equal(FxmlViewMode.Code, window.FxmlModes.Choice);
             Assert.False(window.FxmlPreview.IsVisible);
             Assert.Equal(0, connects);
@@ -486,7 +486,7 @@ public sealed class FxmlPreviewPaneTests : IDisposable
     /// and the Label's inside it, each pointing at its tag's name in the text sent; an error at line 3, column 6 while
     /// <see cref="Broken"/>, nothing to draw while <see cref="Nothing"/>, and its answers held for <see cref="Answer"/>
     /// while <see cref="Holding"/>.</summary>
-    private sealed class StubTransport : IFxmlPreviewTransport
+    internal sealed class StubTransport : IFxmlPreviewTransport
     {
         private readonly Dictionary<int, PreviewReply> held = [];
 
