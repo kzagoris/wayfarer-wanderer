@@ -4,8 +4,8 @@
   "type": "module",
   "scripts": {
     "dev": "hugo server",
-    "build": "hugo --minify",
-    "deploy": "hugo --minify && cf deploy ./public"
+    "build": "hugo --minify --cleanDestinationDir",
+    "deploy": "hugo --minify --cleanDestinationDir && cf deploy ./public"
   },
   "devDependencies": {
     "@tailwindcss/cli": "4.3.5",
