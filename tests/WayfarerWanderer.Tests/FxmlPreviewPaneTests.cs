@@ -136,10 +136,13 @@ public sealed class FxmlPreviewPaneTests : IDisposable
         try
         {
             FxmlPreviewPane pane = window.FxmlPreview;
+            Rect frameBefore = pane.ViewRectOf(new Rect(0, 0, 100, 100));
             (int line, int column) = Where(View, "<Button");
             // Inside the Button's box, which lies inside the VBox's: the deepest wins.
             Assert.True(pane.ClickAt(new Point(20, 20)));
             Settle(window);
+            // Picking never moves the frame, however many attributes the strip under it lists.
+            Assert.Equal(frameBefore, pane.ViewRectOf(new Rect(0, 0, 100, 100)));
             Assert.Equal(new TextPosition(line - 1, column - 1), window.Editor.CaretPosition);
             Assert.True(window.Editor.IsFocused);
             Assert.Equal("Button", pane.Outlined?.Name);
@@ -148,7 +151,9 @@ public sealed class FxmlPreviewPaneTests : IDisposable
 
             (int vboxLine, int vboxColumn) = Where(View, "<VBox");
             Assert.True(pane.ClickAt(new Point(190, 110)));
+            Settle(window);
             Assert.Equal(new TextPosition(vboxLine - 1, vboxColumn - 1), window.Editor.CaretPosition);
+            Assert.Equal(frameBefore, pane.ViewRectOf(new Rect(0, 0, 100, 100)));
             Assert.False(pane.ClickAt(new Point(500, 500)));
         }
         finally

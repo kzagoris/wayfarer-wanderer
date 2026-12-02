@@ -18,6 +18,9 @@ public sealed class FxmlPreviewPane : DockPanel
     /// <summary>Room left round the frame.</summary>
     private const double Room = Gaps.Group;
 
+    /// <summary>The attributes strip's height, fixed so a pick never moves the frame.</summary>
+    private const double PropertiesHeight = 140;
+
     private readonly TextBlock status = new() { Classes = { StyleClasses.Caption }, VerticalAlignment = VerticalAlignment.Center };
     private readonly FrameView frame;
     private readonly Border errorBanner;
@@ -33,7 +36,14 @@ public sealed class FxmlPreviewPane : DockPanel
         Margin = new Thickness(Gaps.Group),
     };
     private readonly TextBlock notesText = new() { Classes = { StyleClasses.Muted, StyleClasses.Caption }, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock nothingPicked = new()
+    {
+        Text = "Click an element in the frame, or put the caret in one, to see its attributes.",
+        Classes = { StyleClasses.Muted, StyleClasses.Caption },
+        TextWrapping = TextWrapping.Wrap,
+    };
     private readonly Border properties;
+    private readonly Grid propertiesHead;
     private readonly TextBlock propertiesTitle = new() { Classes = { StyleClasses.Code, StyleClasses.Strong }, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock propertiesWhere = new() { Classes = { StyleClasses.Code, StyleClasses.Muted }, VerticalAlignment = VerticalAlignment.Center };
     private readonly Grid propertyRows = new() { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = Gaps.Wide, RowSpacing = Gaps.Hair };
@@ -92,7 +102,7 @@ public sealed class FxmlPreviewPane : DockPanel
         errorBanner.Bind(Border.BorderBrushProperty, errorBanner.GetResourceObservable(TokenKeys.Error));
         errorText.Bind(TextBlock.ForegroundProperty, errorText.GetResourceObservable(TokenKeys.Error));
 
-        Grid propertiesHead = new()
+        propertiesHead = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions("*,Auto"),
             Children = { propertiesTitle, propertiesWhere },
@@ -103,12 +113,14 @@ public sealed class FxmlPreviewPane : DockPanel
             IsVisible = false,
             Padding = new Thickness(Gaps.Wide, Gaps.Small),
             BorderThickness = new Thickness(0, 1, 0, 0),
-            MaxHeight = 160,
+            // One height whatever is picked: a strip that grew and shrank with the attribute count moved the frame above
+            // it up and down (and rescaled it) on every pick.
+            Height = PropertiesHeight,
             [DockPanel.DockProperty] = Dock.Bottom,
             Child = new ScrollViewer
             {
                 HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-                Content = new StackPanel { Spacing = Gaps.Tight, Children = { propertiesHead, propertyRows, notesText } },
+                Content = new StackPanel { Spacing = Gaps.Tight, Children = { propertiesHead, nothingPicked, propertyRows, notesText } },
             },
         };
         properties.Bind(Border.BorderBrushProperty, properties.GetResourceObservable(TokenKeys.Divider));
@@ -238,7 +250,10 @@ public sealed class FxmlPreviewPane : DockPanel
 
     private void ShowProperties()
     {
-        properties.IsVisible = !designing && (outlined is not null || Model.Notes.Count > 0);
+        // Shown whenever the frame is (Split), picked or not, so picking the first element does not move the frame either.
+        properties.IsVisible = !designing;
+        nothingPicked.IsVisible = outlined is null;
+        propertiesHead.IsVisible = outlined is not null;
         propertyRows.Children.Clear();
         propertyRows.RowDefinitions.Clear();
         if (outlined is not { } element)
