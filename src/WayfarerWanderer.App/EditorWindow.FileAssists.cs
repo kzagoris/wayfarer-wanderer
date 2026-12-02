@@ -23,7 +23,8 @@ public sealed partial class EditorWindow
     /// <summary>The pending check of each open file's marks, while typing has not paused.</summary>
     private readonly Dictionary<OpenDocument, DispatcherTimer> marksDue = [];
 
-    private IReadOnlyList<IFileAssist> FileAssists => fileAssists ??= [new GitIgnoreAssist(() => Vcs.Repository), new GitAttributesAssist(() => Vcs.Repository)];
+    private IReadOnlyList<IFileAssist> FileAssists => fileAssists ??=
+        [new GitIgnoreAssist(() => Vcs.Repository), new GitAttributesAssist(() => Vcs.Repository), new Fxml.FxmlAssist(FxmlJavaControllerFor)];
 
     /// <summary>The help of the file at <paramref name="path"/>, if Wayfarer gives it any.</summary>
     private IFileAssist? AssistFor(string? path) => path is null ? null : FileAssists.FirstOrDefault(a => a.Owns(path));

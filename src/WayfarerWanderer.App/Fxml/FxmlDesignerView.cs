@@ -172,6 +172,10 @@ public sealed class FxmlDesignerView
     /// <summary>The element chosen: the one the caret is in.</summary>
     public FxmlNode? Selected => selected;
 
+    /// <summary>The view's controller as it stands, which the Inspector shows bound (<see cref="FxmlInspector.Controller"/>):
+    /// asked of the window as the view is read and its caret moves; null where it names none.</summary>
+    public Func<FxmlDocumentModel, FxmlControllerState?>? Controllers { get; set; }
+
     /// <summary>Whether a drag is under way: for tests.</summary>
     public bool IsDragging { get; private set; }
 
@@ -348,6 +352,9 @@ public sealed class FxmlDesignerView
         });
     }
 
+    /// <summary>The tree and the Inspector shown again, the controller read again: after a change of the controller.</summary>
+    public void Refresh() => Read();
+
     /// <summary>The text read again, and the tree and Inspector shown from it.</summary>
     private void Read()
     {
@@ -368,6 +375,7 @@ public sealed class FxmlDesignerView
         selected = Model.NodeHolding(editor.Selections.Primary.Caret) ?? Model.Root;
         Tree.Show(Model, selected);
         string? controller = Model.Root?.Attribute("fx:controller")?.Trim();
+        Inspector.Controller = controller is { Length: > 0 } ? Controllers?.Invoke(Model) : null;
         Inspector.Show(Model, selected, controller is { Length: > 0 } named ? named[(named.LastIndexOf('.') + 1)..] : null);
     }
 

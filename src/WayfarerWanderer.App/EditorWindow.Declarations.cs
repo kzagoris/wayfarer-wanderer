@@ -61,6 +61,19 @@ public sealed partial class EditorWindow
         }
         TextDocument text = Editor.Document;
         int offset = Editor.Selections.Primary.Caret;
+        if (IsFxml(path) && FxmlReferenceAt(path, text.Snapshot.ToString(), offset) is { } reference)
+        {
+            // A view's fx:controller, fx:id or #handler: the controller's class, field or method.
+            if (reference.Target is { } target)
+            {
+                NavigateTo(target.Path, target.At);
+            }
+            else
+            {
+                StatusText = reference.Why;
+            }
+            return;
+        }
         (string Path, TextPosition At)? found = await DeclarationAsync(path, Editor.CaretPosition, startServer: true, semanticLifetime.Token);
         if (SourcePath != path || !ReferenceEquals(Editor.Document, text) || Editor.Selections.Primary.Caret != offset)
         {
@@ -90,6 +103,10 @@ public sealed partial class EditorWindow
         if (Editor.LinkOn(offset) is { } link)
         {
             return link.Range;
+        }
+        if (SourcePath is { } view && IsFxml(view))
+        {
+            return FxmlReferenceAt(view, Editor.Document.Snapshot.ToString(), offset) is { Target: not null } reference ? reference.Range : null;
         }
         if (SourcePath is not { } path || Editor.TokenAt(offset) is not { } token)
         {

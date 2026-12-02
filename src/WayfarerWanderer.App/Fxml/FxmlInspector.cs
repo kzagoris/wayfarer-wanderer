@@ -25,6 +25,9 @@ public sealed class FxmlInspector : DockPanel
         Margin = new Thickness(Gaps.Wide),
     };
     private readonly Dictionary<string, Control> fields = [];
+    private readonly Dictionary<string, Button> handlerButtons = [];
+    private TextBlock? boundBadge;
+    private Button? bindButton;
     private FxmlDocumentModel? model;
     private FxmlNode? node;
     private string? controller;
@@ -67,6 +70,27 @@ public sealed class FxmlInspector : DockPanel
     /// empty to remove it.</summary>
     public event EventHandler<(FxmlNode Node, string Name, string Value)>? Edited;
 
+    /// <summary>What the view's controller declares, which the <c>fx:id</c>'s badge and the events' handler buttons show;
+    /// null where the view names no <c>fx:controller</c>. Set before <see cref="Show"/>.</summary>
+    public FxmlControllerState? Controller { get; set; }
+
+    /// <summary>Bind @FXML clicked: the element whose <c>fx:id</c> to bind as a field of the controller.</summary>
+    public event EventHandler<FxmlNode>? BindAsked;
+
+    /// <summary>Create Handler (or Go to Handler) clicked: the element and the event (<c>onAction</c>) whose handler to
+    /// make in the controller, or go to.</summary>
+    public event EventHandler<(FxmlNode Node, string Event)>? HandlerAsked;
+
+    /// <summary>The <c>@FXML ✓</c> badge beside the <c>fx:id</c>, shown while the controller binds it; null off the
+    /// Properties tab.</summary>
+    public TextBlock? BoundBadge => boundBadge;
+
+    /// <summary>Bind @FXML beside the <c>fx:id</c>, shown while the controller does not bind it; null off the Properties tab.</summary>
+    public Button? BindButton => bindButton;
+
+    /// <summary>An event's Create Handler (Go to Handler where its handler is there) button, or null.</summary>
+    public Button? HandlerButton(string name) => handlerButtons.GetValueOrDefault(name);
+
     /// <summary>The names of the properties the shown tab offers, in order.</summary>
     public IReadOnlyList<string> FieldNames => [.. fields.Keys];
 
@@ -96,6 +120,9 @@ public sealed class FxmlInspector : DockPanel
         {
             sheet.Children.Clear();
             fields.Clear();
+            handlerButtons.Clear();
+            boundBadge = null;
+            bindButton = null;
             shownKey = string.Empty;
             return;
         }
@@ -127,10 +154,61 @@ public sealed class FxmlInspector : DockPanel
                         break;
                 }
             }
+            ShowBindings(shown);
         }
         finally
         {
             setting = false;
+        }
+    }
+
+    /// <summary>The <c>fx:id</c>'s badge or Bind @FXML, and each event's Create Handler or Go to Handler, as the
+    /// controller stands: none where the view names no controller, disabled (saying why) where it is not found.</summary>
+    private void ShowBindings(FxmlNode shown)
+    {
+        FxmlControllerState? controller = Controller;
+        FxmlJavaController? source = controller?.Source;
+        if (boundBadge is not null && bindButton is not null)
+        {
+            string? id = shown.Id?.Trim();
+            bool named = controller is not null && FxmlControllerBridge.IsIdentifier(id);
+            JavaMember? field = named && source is not null ? source.Field(id!) : null;
+            bool bound = field is { Injectable: true };
+            boundBadge.IsVisible = bound;
+            ToolTip.SetTip(boundBadge, bound ? $"@FXML {field!.Type} {id} in {controller!.Name}" : null);
+            bindButton.IsVisible = named && !bound;
+            string? type = model is not null ? FxmlControllerBridge.QualifiedType(model, shown) : null;
+            string? whyNot = source is not { BodyOpen: >= 0 } ? controller?.Why ?? $"{controller?.Name} declares no class to add a field to"
+                : field is not null && (field.Modifiers.Contains("static") || field.Modifiers.Contains("final")) ? $"{id} is static or final in {controller!.Name}, so FXMLLoader cannot set it"
+                : field is null && type is null ? $"Which class {shown.ClassName} makes is not known: import it by name in the view"
+                : null;
+            bindButton.IsEnabled = whyNot is null;
+            ToolTip.SetTip(bindButton, whyNot
+                ?? (field is not null ? $"Mark {id} in {controller!.Name} with @FXML" : $"Add @FXML private {FxmlControllerBridge.Simple(type!)} {id}; to {controller!.Name}"));
+        }
+        foreach ((string name, Button button) in handlerButtons)
+        {
+            button.IsVisible = controller is not null;
+            if (controller is null)
+            {
+                continue;
+            }
+            string handler = model is not null ? FxmlControllerBridge.HandlerNameFor(model, shown, name, source) : FxmlControllerBridge.HandlerNameFor(shown, name);
+            bool there = source?.Handler(handler) is not null && shown.Attribute(name)?.Trim() is { Length: > 1 } written && written[0] == '#';
+            button.Content = there ? "Go to Handler" : "Create Handler";
+            button.IsEnabled = source is { BodyOpen: >= 0, BodyClose: >= 0 };
+            ToolTip.SetTip(button, !button.IsEnabled ? controller.Why ?? $"{controller.Name} declares no class to add a handler to"
+                : there ? $"Go to {handler} in {controller.Name}"
+                : $"Add @FXML private void {handler}({FxmlControllerBridge.Simple(FxmlControllerBridge.EventTypeOf(name))} event) to {controller.Name}");
+        }
+    }
+
+    /// <summary>A field still being typed in taken first, so a button acts on what it shows.</summary>
+    private void TakeTyping()
+    {
+        if (fields.FirstOrDefault(f => f.Value is TextBox { IsKeyboardFocusWithin: true }) is { Value: TextBox typing } pending)
+        {
+            Take(pending.Key, typing.Text ?? string.Empty);
         }
     }
 
@@ -150,6 +228,9 @@ public sealed class FxmlInspector : DockPanel
     {
         sheet.Children.Clear();
         fields.Clear();
+        handlerButtons.Clear();
+        boundBadge = null;
+        bindButton = null;
         string? section = null;
         foreach (FxmlProperty property in properties)
         {
@@ -167,8 +248,75 @@ public sealed class FxmlInspector : DockPanel
             Control field = property.Choices is { } choices ? Choice(property, choices) : Typed(property);
             AutomationProperties.SetName(field, property.Name);
             fields[property.Name] = field;
-            sheet.Children.Add(FormRows.Of(property.Name, field));
+            Control row = field;
+            if (property.Name == "fx:id")
+            {
+                row = Beside(field, IdBinding());
+            }
+            else if (property.IsEvent)
+            {
+                // Under the field: beside it, the narrow Inspector would cut the event's name short.
+                Button handler = HandlerButtonFor(property.Name);
+                handler.HorizontalAlignment = HorizontalAlignment.Right;
+                row = new StackPanel { Spacing = Gaps.Tight, Children = { field, handler } };
+            }
+            sheet.Children.Add(FormRows.Of(property.Name, row, top: property.IsEvent));
         }
+    }
+
+    /// <summary>A field with a control right of it.</summary>
+    private static Grid Beside(Control field, Control right)
+    {
+        Grid both = new() { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = Gaps.Small };
+        Grid.SetColumn(right, 1);
+        both.Children.Add(field);
+        both.Children.Add(right);
+        return both;
+    }
+
+    /// <summary>The <c>fx:id</c>'s binding: the green <c>@FXML ✓</c> badge, or Bind @FXML.</summary>
+    private Panel IdBinding()
+    {
+        boundBadge = new TextBlock
+        {
+            Text = "@FXML ✓",
+            Classes = { StyleClasses.Caption, StyleClasses.Code },
+            VerticalAlignment = VerticalAlignment.Center,
+            IsVisible = false,
+        };
+        boundBadge.Bind(TextBlock.ForegroundProperty, boundBadge.GetResourceObservable(TokenKeys.Vcs_File_Added));
+        AutomationProperties.SetName(boundBadge, "Bound with @FXML");
+        bindButton = new Button { Content = "Bind @FXML", Classes = { StyleClasses.Caption }, VerticalAlignment = VerticalAlignment.Center, IsVisible = false };
+        ToolTip.SetShowOnDisabled(bindButton, true);
+        AutomationProperties.SetName(bindButton, "Bind @FXML");
+        bindButton.Click += (_, e) =>
+        {
+            e.Handled = true;
+            TakeTyping();
+            if (node is { } asked)
+            {
+                BindAsked?.Invoke(this, asked);
+            }
+        };
+        return new Panel { Children = { boundBadge, bindButton } };
+    }
+
+    private Button HandlerButtonFor(string name)
+    {
+        Button button = new() { Content = "Create Handler", Classes = { StyleClasses.Caption }, VerticalAlignment = VerticalAlignment.Center, IsVisible = false };
+        ToolTip.SetShowOnDisabled(button, true);
+        AutomationProperties.SetName(button, $"Create Handler for {name}");
+        button.Click += (_, e) =>
+        {
+            e.Handled = true;
+            TakeTyping();
+            if (node is { } asked)
+            {
+                HandlerAsked?.Invoke(this, (asked, name));
+            }
+        };
+        handlerButtons[name] = button;
+        return button;
     }
 
     private TextBox Typed(FxmlProperty property)

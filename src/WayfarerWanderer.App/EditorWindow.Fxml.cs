@@ -89,6 +89,9 @@ public sealed partial class EditorWindow
         FxmlDesigner = new FxmlDesignerView(Editor, FxmlPreview, designArea);
         FxmlDesigner.Left.IsVisible = FxmlDesigner.Right.IsVisible = false;
         FxmlDesigner.Edited += (_, words) => StatusText = words;
+        FxmlDesigner.Controllers = model => FxmlControllerOf(SourcePath, model.Text);
+        FxmlDesigner.Inspector.BindAsked += (_, node) => BindFxmlField(node);
+        FxmlDesigner.Inspector.HandlerAsked += (_, asked) => CreateFxmlHandler(asked.Node, asked.Event);
         designLeftDivider = new HairlineDivider(GridResizeDirection.Columns) { IsVisible = false };
         designRightDivider = new HairlineDivider(GridResizeDirection.Columns) { IsVisible = false };
         Grid.SetColumn(designLeftDivider, 1);
@@ -182,7 +185,17 @@ public sealed partial class EditorWindow
         }
         string? path = Editor.IsVisible && !inlineDiffHost.IsVisible ? SourcePath : null;
         bool fxml = IsFxml(path);
-        FxmlModes.IsVisible = FxmlControllerButton.IsVisible = fxml;
+        // A controller's .java (it has @FXML) jumps the other way, to the view naming it.
+        bool controllerShown = !fxml && path is not null && Path.GetExtension(path).Equals(".java", StringComparison.OrdinalIgnoreCase)
+            && Editor.Document.Snapshot.ToString().Contains("@FXML", StringComparison.Ordinal);
+        FxmlModes.IsVisible = fxml;
+        FxmlControllerButton.IsVisible = fxml || controllerShown;
+        FxmlControllerButton.Content = fxml ? "Controller ↗" : "FXML ↗";
+        if (controllerShown)
+        {
+            FxmlControllerButton.IsEnabled = true;
+            ToolTip.SetTip(FxmlControllerButton, "Open the view whose fx:controller is this class");
+        }
         FxmlModes.Choice = fxmlMode;
         bool split = fxml && fxmlMode == FxmlViewMode.Split;
         bool design = fxml && fxmlMode == FxmlViewMode.Design;
@@ -324,20 +337,32 @@ public sealed partial class EditorWindow
         FxmlPreview.Outlined = at >= 0 ? FxmlPreviewModel.Elements[at] : null;
     }
 
-    /// <summary>The source of the shown file's <c>fx:controller</c>, under its module's source roots (else the folder's
-    /// <c>src/main/java</c> and <c>src/main/kotlin</c>); null, with why, where it names none or none is found.</summary>
-    private string? FxmlControllerPath(out string why)
+    /// <summary>The source of the shown file's <c>fx:controller</c>; null, with why, where it names none or none is found.</summary>
+    private string? FxmlControllerPath(out string why) =>
+        FxmlControllerPath(SourcePath, Editor.Document.Snapshot.ToString(), out _, out why);
+
+    /// <summary>The source of a view's <c>fx:controller</c> (the class it names given in <paramref name="controller"/>,
+    /// null where it names none), under its module's source roots (else the folder's <c>src/main/java</c> and
+    /// <c>src/main/kotlin</c>); null, with why, where it names none or none is found.</summary>
+    private string? FxmlControllerPath(string? viewPath, string viewText, out string? controller, out string why)
     {
-        IReadOnlyList<FxmlElement> elements = FxmlElements.Scan(Editor.Document.Snapshot.ToString());
-        string? controller = elements.FirstOrDefault(e => e.Depth == 0)?.Attribute("fx:controller")?.Trim();
+        IReadOnlyList<FxmlElement> elements = FxmlElements.Scan(viewText);
+        controller = elements.FirstOrDefault(e => e.Depth == 0)?.Attribute("fx:controller")?.Trim();
         if (controller is not { Length: > 0 })
         {
+            controller = null;
             why = "This view names no fx:controller";
+            return null;
+        }
+        if (!FxmlControllerBridge.IsClassName(controller))
+        {
+            // Not a class name (a path, a half-typed value): never looked up, so never a file outside the folder.
+            why = $"fx:controller=\"{controller}\" is not a class name";
             return null;
         }
         string relative = controller.Replace('.', Path.DirectorySeparatorChar);
         List<string> roots = [];
-        if (Session?.Snapshot is { } snapshot && SourcePath is { } path)
+        if (Session?.Snapshot is { } snapshot && viewPath is { } path)
         {
             roots.AddRange(snapshot.Modules
                 .Where(m => PathNames.IsUnder(path, m.Root))
@@ -357,8 +382,8 @@ public sealed partial class EditorWindow
         {
             foreach (string extension in new[] { ".java", ".kt" })
             {
-                string candidate = Path.Combine(folder, relative + extension);
-                if (File.Exists(candidate))
+                string candidate = Path.GetFullPath(Path.Combine(folder, relative + extension));
+                if (Session?.Root is { } inside && PathNames.IsUnder(candidate, inside) && File.Exists(candidate))
                 {
                     why = string.Empty;
                     return candidate;
@@ -369,9 +394,14 @@ public sealed partial class EditorWindow
         return null;
     }
 
-    /// <summary>Controller ↗: the view's controller opened.</summary>
+    /// <summary>Controller ↗: the view's controller opened; on a controller, FXML ↗: the view naming it.</summary>
     private void OpenFxmlController()
     {
+        if (!IsFxml(SourcePath))
+        {
+            IdeErrors.Observe(OpenFxmlViewAsync());
+            return;
+        }
         if (FxmlControllerPath(out string why) is { } controller)
         {
             OpenSource(controller);
