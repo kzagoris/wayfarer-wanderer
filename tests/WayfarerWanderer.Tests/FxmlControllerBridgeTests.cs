@@ -71,7 +71,7 @@ public sealed class FxmlControllerBridgeTests
     {
         FxmlControllerEdit edit = FxmlControllerBridge.EnsureFxmlField(Converter, "TempConverterController", "javafx.scene.control.Button", "convertBtn", "\n")!;
         Assert.Equal(Converter
-            .Replace("import javafx.scene.control.Label;\n", "import javafx.scene.control.Label;\nimport javafx.scene.control.Button;\n", StringComparison.Ordinal)
+            .Replace("import javafx.scene.control.Label;\n", "import javafx.scene.control.Button;\nimport javafx.scene.control.Label;\n", StringComparison.Ordinal)
             .Replace("private Label resultLabel;\n", "private Label resultLabel;\n    @FXML\n    private Button convertBtn;\n", StringComparison.Ordinal),
             Applied(Converter, edit));
     }
@@ -115,7 +115,7 @@ public sealed class FxmlControllerBridgeTests
         string after = Applied(Converter, edit);
         string body = "    private void onClear(ActionEvent event) {\n        ";
         Assert.Equal(Converter
-            .Replace("import javafx.scene.control.Label;\n", "import javafx.scene.control.Label;\nimport javafx.event.ActionEvent;\n", StringComparison.Ordinal)
+            .Replace("import javafx.fxml.FXML;\n", "import javafx.event.ActionEvent;\nimport javafx.fxml.FXML;\n", StringComparison.Ordinal)
             .Replace("\n    }\n}\n", "\n    }\n\n    @FXML\n" + body + "\n    }\n}\n", StringComparison.Ordinal), after);
         Assert.Equal(after.IndexOf(body, StringComparison.Ordinal) + body.Length, edit.Caret);
         Assert.Equal("Created onClear(ActionEvent) in TempConverterController", edit.Words);
@@ -367,6 +367,169 @@ public sealed class FxmlControllerBridgeTests
         Assert.True(FxmlControllerBridge.IsClassName("app.MainController"));
         Assert.False(FxmlControllerBridge.IsClassName(@"C:\outside\Evil"));
         Assert.False(FxmlControllerBridge.IsClassName("../../outside/Evil"));
+    }
+
+    // Step 5's gaps, closed.
+
+    [Fact]
+    public void NewImportsAreSortedInAmongTheImportsThere()
+    {
+        // Into one group: each before the first import that sorts after it.
+        const string text = "package app;\n\nimport javafx.fxml.FXML;\nimport javafx.scene.control.Label;\n\nclass C {\n}\n";
+        string handled = Applied(text, FxmlControllerBridge.EnsureEventHandler(text, "C", "onGo", "javafx.scene.input.MouseEvent", "\n")!);
+        Assert.StartsWith("package app;\n\nimport javafx.fxml.FXML;\nimport javafx.scene.control.Label;\nimport javafx.scene.input.MouseEvent;\n\nclass C {", handled, StringComparison.Ordinal);
+        string bound = Applied(text, FxmlControllerBridge.EnsureFxmlField(text, "C", "javafx.scene.control.Button", "go", "\n")!);
+        Assert.StartsWith("package app;\n\nimport javafx.fxml.FXML;\nimport javafx.scene.control.Button;\nimport javafx.scene.control.Label;\n\nclass C {", bound, StringComparison.Ordinal);
+
+        // Groups a blank line apart: each joins the group whose names it shares more of.
+        const string grouped = "import java.util.List;\n\nimport javafx.scene.control.Label;\n\nclass C {\n}\n";
+        string both = Applied(grouped, FxmlControllerBridge.EnsureFxmlField(grouped, "C", "java.util.Map", "map", "\n")!);
+        Assert.StartsWith("import java.util.List;\nimport java.util.Map;\n\nimport javafx.fxml.FXML;\nimport javafx.scene.control.Label;\n\nclass C {", both, StringComparison.Ordinal);
+
+        // Static imports stay last; CRLF kept.
+        const string statics = "import javafx.scene.control.Label;\r\nimport static java.lang.Math.max;\r\n\r\nclass C {\r\n}\r\n";
+        string crlf = Applied(statics, FxmlControllerBridge.EnsureEventHandler(statics, "C", "onGo", "javafx.event.ActionEvent", "\r\n")!);
+        Assert.StartsWith("import javafx.event.ActionEvent;\r\nimport javafx.fxml.FXML;\r\nimport javafx.scene.control.Label;\r\nimport static java.lang.Math.max;\r\n", crlf, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RenamingAFieldRenamesItsUsesInTheClassOnly()
+    {
+        const string text = """
+            class C {
+                @FXML
+                private Label resultLabel;
+                private Other other;
+
+                public void initialize() {
+                    resultLabel.setText("resultLabel");
+                    this.resultLabel.setVisible(true);
+                    other.resultLabel.setText("x");
+                    show(resultLabel);
+                }
+            }
+            """;
+        FxmlControllerEdit edit = FxmlControllerBridge.RenameMember(text, "C", FxmlReferenceKind.Field, "resultLabel", "outputLabel")!;
+        Assert.True(edit.Added);
+        string after = Applied(text, edit);
+        Assert.Equal(text
+            .Replace("private Label resultLabel;", "private Label outputLabel;", StringComparison.Ordinal)
+            .Replace("        resultLabel.setText", "        outputLabel.setText", StringComparison.Ordinal)
+            .Replace("this.resultLabel", "this.outputLabel", StringComparison.Ordinal)
+            .Replace("show(resultLabel)", "show(outputLabel)", StringComparison.Ordinal), after);
+        Assert.Equal("Renamed C.resultLabel to outputLabel (4 places)", edit.Words);
+        Assert.Equal(after.IndexOf("outputLabel;", StringComparison.Ordinal), edit.Caret);
+
+        // Nothing bound to rename, or the new name declared already: nothing to do.
+        Assert.Null(FxmlControllerBridge.RenameMember(text, "C", FxmlReferenceKind.Field, "missing", "x"));
+        Assert.Null(FxmlControllerBridge.RenameMember(text, "C", FxmlReferenceKind.Field, "resultLabel", "other"));
+    }
+
+    [Fact]
+    public void RenamingAHandlerRenamesItsCallsAndMethodReferences()
+    {
+        const string text = """
+            class C {
+                @FXML
+                private void onConvert(ActionEvent event) {
+                }
+
+                void go() {
+                    onConvert(null);
+                    Runnable r = () -> this.onConvert(null);
+                    button.setOnAction(this::onConvert);
+                    int onConvertCount = 0;
+                }
+            }
+            """;
+        FxmlControllerEdit edit = FxmlControllerBridge.RenameMember(text, "C", FxmlReferenceKind.Handler, "onConvert", "onCompute")!;
+        Assert.Equal(text.Replace("onConvert(", "onCompute(", StringComparison.Ordinal).Replace("::onConvert", "::onCompute", StringComparison.Ordinal),
+            Applied(text, edit));
+    }
+
+    [Fact]
+    public void ARenameIsRefusedWhereAUseCannotBeToldApart()
+    {
+        const string local = "class C {\n    @FXML private Label label;\n    void go() {\n        Label label = new Label();\n        label.setText(\"\");\n    }\n}\n";
+        FxmlControllerEdit shadowed = FxmlControllerBridge.RenameMember(local, "C", FxmlReferenceKind.Field, "label", "title")!;
+        Assert.False(shadowed.Added);
+        Assert.Empty(shadowed.Edits);
+        Assert.Equal("The field label was kept: label is declared again inside C, so its uses cannot be told apart. Rename it with Rename Symbol", shadowed.Words);
+
+        const string lambda = "class C {\n    @FXML private Label label;\n    void go() {\n        list.forEach(label -> label.hide());\n    }\n}\n";
+        Assert.False(FxmlControllerBridge.RenameMember(lambda, "C", FxmlReferenceKind.Field, "label", "title")!.Added);
+        const string lambdas = "class C {\n    @FXML private Label label;\n    void go() {\n        map.forEach((key, label) -> label.hide());\n    }\n}\n";
+        Assert.False(FxmlControllerBridge.RenameMember(lambdas, "C", FxmlReferenceKind.Field, "label", "title")!.Added);
+
+        // The new name written in the class already (a local would take the renamed uses).
+        const string taken = "class C {\n    @FXML private Label label;\n    void go() {\n        String title = label.getText();\n    }\n}\n";
+        Assert.Equal("The field label was kept: C already uses the name title. Rename it with Rename Symbol",
+            FxmlControllerBridge.RenameMember(taken, "C", FxmlReferenceKind.Field, "label", "title")!.Words);
+
+        // A lambda's body using the field is no declaration of it.
+        const string body = "class C {\n    @FXML private Label label;\n    void go() {\n        Supplier<Label> s = () -> label;\n    }\n}\n";
+        Assert.True(FxmlControllerBridge.RenameMember(body, "C", FxmlReferenceKind.Field, "label", "title")!.Added);
+    }
+
+    [Fact]
+    public void ARenameInTheViewTakesTheIdItsReferencesAndEveryEventNamingTheHandler()
+    {
+        const string text = """
+            <VBox xmlns:fx="http://javafx.com/fxml/1" fx:controller="app.C">
+                <TextField fx:id="name"/>
+                <Label labelFor="$name" text="${name.text}"/>
+                <fx:reference source="name"/>
+                <Button onAction="#onGo"/>
+                <Button text="name" onAction="#onGo"/>
+            </VBox>
+            """;
+        string ids = Applied(text, FxmlControllerBridge.ViewRenameEdits(text, FxmlReferenceKind.Field, "name", "title"));
+        Assert.Equal(text.Replace("\"name\"/>", "\"title\"/>", StringComparison.Ordinal).Replace("$name", "$title", StringComparison.Ordinal)
+            .Replace("${name.", "${title.", StringComparison.Ordinal), ids);
+        Assert.Equal(text.Replace("#onGo", "#onRun", StringComparison.Ordinal),
+            Applied(text, FxmlControllerBridge.ViewRenameEdits(text, FxmlReferenceKind.Handler, "onGo", "onRun")));
+    }
+
+    [Fact]
+    public void ControlTypesUnderSeveralStarImportsAreFoundInJavaFxOrTheProject()
+    {
+        FxmlDocumentModel model = FxmlDocumentModel.Parse("<?import com.acme.*?>\n<?import javafx.scene.control.*?>\n<?import javafx.scene.layout.*?>\n<VBox><Slider/><Gauge/><TilePane/></VBox>\n");
+        Assert.Equal("javafx.scene.control.Slider", FxmlControllerBridge.QualifiedType(model, model.Nodes.Single(n => n.Name == "Slider")));
+        Assert.Equal("javafx.scene.layout.TilePane", FxmlControllerBridge.QualifiedType(model, model.Nodes.Single(n => n.Name == "TilePane")));
+        FxmlNode gauge = model.Nodes.Single(n => n.Name == "Gauge");
+        Assert.Null(FxmlControllerBridge.QualifiedType(model, gauge));
+        Assert.Equal("com.acme.Gauge", FxmlControllerBridge.QualifiedType(model, gauge, qualified => qualified == "com.acme.Gauge"));
+        // A project class that shadows JavaFX's under its own * import is the project's.
+        FxmlDocumentModel own = FxmlDocumentModel.Parse("<?import com.acme.*?>\n<VBox><Slider/></VBox>\n");
+        Assert.Equal("com.acme.Slider", FxmlControllerBridge.QualifiedType(own, own.Nodes.Single(n => n.Name == "Slider"), qualified => qualified == "com.acme.Slider"));
+    }
+
+    [Fact]
+    public async Task FxControllerCompletesTheProjectsClassesControllersFirst()
+    {
+        FxmlAssist assist = new((_, _) => null, (_, _) => Task.FromResult<IReadOnlyList<string>>(["app.App", "app.Launcher", "app.TempConverterController", "app.MainController"]));
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string text = View.Replace("app.TempConverterController", "app.Te", StringComparison.Ordinal);
+        int caret = text.IndexOf("app.Te", StringComparison.Ordinal) + 6;
+        Assert.Equal((caret - 6, caret), assist.Spot(text, caret));
+        Assert.Equal(["app.MainController", "app.TempConverterController", "app.App", "app.Launcher"],
+            (await assist.ItemsAsync("v.fxml", text, caret, cancel)).Select(i => i.Label));
+
+        // An empty value is a spot too.
+        string empty = View.Replace("app.TempConverterController", string.Empty, StringComparison.Ordinal);
+        int inEmpty = empty.IndexOf("fx:controller=\"", StringComparison.Ordinal) + 15;
+        Assert.Equal((inEmpty, inEmpty), assist.Spot(empty, inEmpty));
+        Assert.True(assist.Opens(empty, inEmpty, '"'));
+    }
+
+    private static string Applied(string text, IReadOnlyList<TextEdit> edits)
+    {
+        string changed = text;
+        foreach (TextEdit change in edits.OrderByDescending(e => e.Start))
+        {
+            changed = changed.Remove(change.Start, change.Length).Insert(change.Start, change.Text);
+        }
+        return changed;
     }
 
     private static TextRange Range(string of) => new(View.IndexOf(of, StringComparison.Ordinal), of.Length);

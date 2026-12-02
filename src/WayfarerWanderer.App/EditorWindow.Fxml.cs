@@ -90,6 +90,8 @@ public sealed partial class EditorWindow
         FxmlDesigner.Left.IsVisible = FxmlDesigner.Right.IsVisible = false;
         FxmlDesigner.Edited += (_, words) => StatusText = words;
         FxmlDesigner.Controllers = model => FxmlControllerOf(SourcePath, model.Text);
+        FxmlDesigner.Inspector.ClassExists = qualified => ClassSource(SourcePath, qualified) is not null;
+        FxmlDesigner.PropertySet += (_, set) => FollowFxmlRename(set.Name, set.Was, set.Value);
         FxmlDesigner.Inspector.BindAsked += (_, node) => BindFxmlField(node);
         FxmlDesigner.Inspector.HandlerAsked += (_, asked) => CreateFxmlHandler(asked.Node, asked.Event);
         designLeftDivider = new HairlineDivider(GridResizeDirection.Columns) { IsVisible = false };
@@ -360,7 +362,19 @@ public sealed partial class EditorWindow
             why = $"fx:controller=\"{controller}\" is not a class name";
             return null;
         }
-        string relative = controller.Replace('.', Path.DirectorySeparatorChar);
+        if (ClassSource(viewPath, controller) is { } found)
+        {
+            why = string.Empty;
+            return found;
+        }
+        why = $"{controller[(controller.LastIndexOf('.') + 1)..]} is not found under the source folders";
+        return null;
+    }
+
+    /// <summary>The source folders a view's classes are looked up in: its module's main Java and Kotlin roots, then the
+    /// folder's <c>src/main/java</c>, <c>src/main/kotlin</c> and <c>src</c>.</summary>
+    private List<string> ClassRoots(string? viewPath)
+    {
         List<string> roots = [];
         if (Session?.Snapshot is { } snapshot && viewPath is { } path)
         {
@@ -378,19 +392,29 @@ public sealed partial class EditorWindow
             roots.Add(Path.Combine(root, "src", "main", "kotlin"));
             roots.Add(Path.Combine(root, "src"));
         }
-        foreach (string folder in roots)
+        return roots;
+    }
+
+    /// <summary>The .java or .kt file of a class (<c>app.MainController</c>) under a view's source folders and inside the
+    /// open folder, or null.</summary>
+    private string? ClassSource(string? viewPath, string qualified)
+    {
+        if (!FxmlControllerBridge.IsClassName(qualified) || Session?.Root is not { } inside)
+        {
+            return null;
+        }
+        string relative = qualified.Replace('.', Path.DirectorySeparatorChar);
+        foreach (string folder in ClassRoots(viewPath))
         {
             foreach (string extension in new[] { ".java", ".kt" })
             {
                 string candidate = Path.GetFullPath(Path.Combine(folder, relative + extension));
-                if (Session?.Root is { } inside && PathNames.IsUnder(candidate, inside) && File.Exists(candidate))
+                if (PathNames.IsUnder(candidate, inside) && File.Exists(candidate))
                 {
-                    why = string.Empty;
                     return candidate;
                 }
             }
         }
-        why = $"{controller[(controller.LastIndexOf('.') + 1)..]} is not found under the source folders";
         return null;
     }
 

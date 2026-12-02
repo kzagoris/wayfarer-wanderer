@@ -77,6 +77,10 @@ public sealed class FxmlInspector : DockPanel
     /// <summary>Bind @FXML clicked: the element whose <c>fx:id</c> to bind as a field of the controller.</summary>
     public event EventHandler<FxmlNode>? BindAsked;
 
+    /// <summary>Whether a class (<c>com.acme.Gauge</c>) is in the project's sources: which of the view's <c>*</c>
+    /// imports holds a control the palette does not know, for its field's type.</summary>
+    public Func<string, bool>? ClassExists { get; set; }
+
     /// <summary>Create Handler (or Go to Handler) clicked: the element and the event (<c>onAction</c>) whose handler to
     /// make in the controller, or go to.</summary>
     public event EventHandler<(FxmlNode Node, string Event)>? HandlerAsked;
@@ -177,7 +181,7 @@ public sealed class FxmlInspector : DockPanel
             boundBadge.IsVisible = bound;
             ToolTip.SetTip(boundBadge, bound ? $"@FXML {field!.Type} {id} in {controller!.Name}" : null);
             bindButton.IsVisible = named && !bound;
-            string? type = model is not null ? FxmlControllerBridge.QualifiedType(model, shown) : null;
+            string? type = model is not null ? FxmlControllerBridge.QualifiedType(model, shown, ClassExists) : null;
             string? whyNot = source is not { BodyOpen: >= 0 } ? controller?.Why ?? $"{controller?.Name} declares no class to add a field to"
                 : field is not null && (field.Modifiers.Contains("static") || field.Modifiers.Contains("final")) ? $"{id} is static or final in {controller!.Name}, so FXMLLoader cannot set it"
                 : field is null && type is null ? $"Which class {shown.ClassName} makes is not known: import it by name in the view"

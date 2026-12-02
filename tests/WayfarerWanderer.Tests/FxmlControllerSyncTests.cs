@@ -55,8 +55,8 @@ public sealed class FxmlControllerSyncTests : IDisposable
         package app;
 
         import javafx.fxml.FXML;
-        import javafx.scene.control.Label;
         import javafx.scene.control.Button;
+        import javafx.scene.control.Label;
 
         public class TempConverterController {
             @FXML
@@ -202,7 +202,7 @@ public sealed class FxmlControllerSyncTests : IDisposable
             TextDocument java = window.Editor.Document;
             string body = "    private void onConvert(ActionEvent event) {\n        ";
             string created = Controller
-                .Replace("import javafx.scene.control.Label;\n", "import javafx.scene.control.Label;\nimport javafx.event.ActionEvent;\n", StringComparison.Ordinal)
+                .Replace("import javafx.fxml.FXML;\n", "import javafx.event.ActionEvent;\nimport javafx.fxml.FXML;\n", StringComparison.Ordinal)
                 .Replace("        resultLabel.setText(\"Ready\");\n    }\n", "        resultLabel.setText(\"Ready\");\n    }\n\n    @FXML\n" + body + "\n    }\n", StringComparison.Ordinal);
             Assert.Equal(created, java.Snapshot.ToString());
             // The caret in the new method's body, the keys in the editor, one undo step.
@@ -328,6 +328,144 @@ public sealed class FxmlControllerSyncTests : IDisposable
             Assert.False(bind.IsEnabled);
             Assert.Equal("fx:controller=\"../../../../outside/Evil\" is not a class name", ToolTip.GetTip(bind));
             Assert.False(window.FxmlControllerButton.IsEnabled);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task RenamingAnIdInTheInspectorRenamesTheFieldAndItsUses()
+    {
+        EditorWindow window = await OpenDesignAsync();
+        try
+        {
+            FxmlInspector inspector = window.FxmlDesigner.Inspector;
+            Choose(window, "Label");
+            Assert.IsType<TextBox>(inspector.Field("fx:id")).Text = "outputLabel";
+            inspector.Commit("fx:id");
+            Settle(window);
+            Assert.Contains("<Label fx:id=\"outputLabel\"", window.Editor.Document.Snapshot.ToString(), StringComparison.Ordinal);
+            Assert.Equal(Controller.Replace("resultLabel", "outputLabel", StringComparison.Ordinal), File.ReadAllText(controller));
+            Assert.Equal("Renamed TempConverterController.resultLabel to outputLabel (2 places) (TempConverterController.java saved)", window.StatusText);
+            Assert.True(inspector.BoundBadge!.IsVisible);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task RenamingAHandlerInTheInspectorRenamesTheMethodUnlessAnotherElementStillNamesIt()
+    {
+        File.WriteAllText(view, View.Replace("<Button text=\"Convert\"/>", "<Button text=\"Convert\" onAction=\"#onConvert\"/>\n    <Button text=\"Again\" onAction=\"#onConvert\"/>", StringComparison.Ordinal));
+        string java = Controller.Replace("    public void initialize", "    @FXML\n    private void onConvert(ActionEvent event) {\n    }\n\n    public void initialize", StringComparison.Ordinal);
+        File.WriteAllText(controller, java);
+        EditorWindow window = await OpenDesignAsync();
+        try
+        {
+            FxmlInspector inspector = window.FxmlDesigner.Inspector;
+            Choose(window, "Button");
+            ShowEvents(window);
+            Assert.IsType<TextBox>(inspector.Field("onAction")).Text = "#onCompute";
+            inspector.Commit("onAction");
+            Settle(window);
+            // The other Button still names #onConvert: the method stays.
+            Assert.Equal(java, File.ReadAllText(controller));
+
+            window.FxmlDesigner.Choose(window.FxmlDesigner.Model!.Nodes.Last(n => n.Name == "Button"));
+            Settle(window);
+            ShowEvents(window);
+            Assert.IsType<TextBox>(inspector.Field("onAction")).Text = "#onCompute";
+            inspector.Commit("onAction");
+            Settle(window);
+            // Now none does: it is renamed to the name both use.
+            Assert.Equal(java.Replace("onConvert", "onCompute", StringComparison.Ordinal), File.ReadAllText(controller));
+            Assert.Equal("Renamed TempConverterController.onConvert to onCompute (TempConverterController.java saved)", window.StatusText);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task RenameInTheViewsCodeRenamesTheIdItsReferencesAndTheFieldAsOneUndoStepEach()
+    {
+        File.WriteAllText(view, View.Replace("<Button text=\"Convert\"/>", "<Button text=\"Convert\" disable=\"${resultLabel.visible}\"/>", StringComparison.Ordinal));
+        File.WriteAllText(controller, Controller);
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            TextDocument fxml = window.Editor.Document;
+            string before = fxml.Snapshot.ToString();
+            window.Editor.GoTo(fxml.Snapshot.GetPosition(before.IndexOf("fx:id=\"resultLabel", StringComparison.Ordinal) + 10));
+            Assert.True(window.Actions["app.jvm.rename"].Available());
+
+            // A name the controller cannot take safely leaves both as they are.
+            File.WriteAllText(controller, Controller.Replace("resultLabel.setText(\"Ready\");", "String title = \"Ready\";\n        resultLabel.setText(title);", StringComparison.Ordinal));
+            Assert.Equal("The field resultLabel was kept: TempConverterController already uses the name title. Rename it with Rename Symbol", window.RenameFxmlReference("title"));
+            Assert.Equal(before, fxml.Snapshot.ToString());
+            File.WriteAllText(controller, Controller);
+
+            Assert.Null(window.RenameFxmlReference("outputLabel"));
+            Settle(window);
+            Assert.Equal(before.Replace("resultLabel", "outputLabel", StringComparison.Ordinal), fxml.Snapshot.ToString());
+            Assert.Equal(Controller.Replace("resultLabel", "outputLabel", StringComparison.Ordinal), File.ReadAllText(controller));
+            fxml.Undo();
+            Assert.Equal(before, fxml.Snapshot.ToString());
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task TheMissingHandlerMarkClearsAsTheControllerIsEditedInItsTab()
+    {
+        File.WriteAllText(view, View.Replace("<Button text=\"Convert\"/>", "<Button text=\"Convert\" onAction=\"#onConvert\"/>", StringComparison.Ordinal));
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            await Until(window, () => window.Editor.Decorations.Markers.Count == 1);
+            window.OpenSource(controller);
+            Settle(window);
+            TextDocument java = window.Editor.Document;
+            string text = java.Snapshot.ToString();
+            int at = text.IndexOf("    public void initialize", StringComparison.Ordinal);
+            window.Editor.ApplyEdits([new TextEdit(at, 0, "    @FXML\n    private void onConvert() {\n    }\n\n")]);
+            window.OpenSource(view);
+            // Unsaved, in the other tab: the view's mark goes once typing pauses.
+            await Until(window, () => window.Editor.Decorations.Markers.Count == 0);
+            Assert.True(java.IsModified);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task ACustomControlUnderSeveralStarImportsIsBoundByTheProjectsClass()
+    {
+        Write(Path.Combine("src", "main", "java", "com", "acme", "Gauge.java"), "package com.acme;\n\npublic class Gauge extends javafx.scene.layout.Pane {\n}\n");
+        File.WriteAllText(view, View
+            .Replace("<?import javafx.scene.layout.VBox?>", "<?import javafx.scene.layout.*?>\n<?import com.acme.*?>", StringComparison.Ordinal)
+            .Replace("<Button text=\"Convert\"/>", "<Button text=\"Convert\"/>\n    <Gauge fx:id=\"gauge\"/>", StringComparison.Ordinal));
+        EditorWindow window = await OpenDesignAsync();
+        try
+        {
+            FxmlInspector inspector = window.FxmlDesigner.Inspector;
+            Choose(window, "Gauge");
+            Assert.True(inspector.BindButton!.IsEnabled);
+            Click(inspector.BindButton);
+            Settle(window);
+            string java = File.ReadAllText(controller);
+            Assert.Contains("import com.acme.Gauge;\nimport javafx.fxml.FXML;\n", java, StringComparison.Ordinal);
+            Assert.Contains("    @FXML\n    private Gauge gauge;\n", java, StringComparison.Ordinal);
         }
         finally
         {

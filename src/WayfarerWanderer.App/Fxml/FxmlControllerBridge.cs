@@ -21,6 +21,10 @@ public sealed record JavaMember(string Name, string? Type, int Start, int NameSt
     public bool Handles => IsMethod && Reachable && Parameters <= 1;
 }
 
+/// <summary>An import statement of a Java text: the name it imports, where its <c>import</c> starts, where it ends
+/// (past its <c>;</c>), and whether it is static.</summary>
+public sealed record JavaImport(string Name, int Start, int End, bool IsStatic);
+
 /// <summary>A Java controller's text read as far as the designer needs it: its package, its imports, the class's body
 /// (where its braces are) and the fields and methods declared straight in it. Comments, strings, text blocks and nested
 /// classes are passed over; a text half typed reads as far as it goes.</summary>
@@ -28,6 +32,11 @@ public sealed class FxmlJavaController
 {
     private static readonly HashSet<string> Modifiers =
         ["public", "private", "protected", "static", "final", "transient", "volatile", "abstract", "synchronized", "native", "default", "strictfp", "sealed", "non"];
+
+    /// <summary>Words a name follows without being a type (<c>return name;</c>), so it is no declaration.</summary>
+    private static readonly HashSet<string> NotTypes = ["return", "new", "throw", "case", "else", "yield", "assert", "do", "instanceof", "this", "super"];
+
+    private List<Token> tokens = [];
 
     private FxmlJavaController(string text) => Text = text;
 
@@ -45,6 +54,10 @@ public sealed class FxmlJavaController
 
     /// <summary>Where the last import ends (past its <c>;</c>), or -1.</summary>
     public int ImportsEnd { get; private set; } = -1;
+
+    /// <summary>Each import statement in order, static ones too: its name, where its <c>import</c> starts and where it
+    /// ends (past its <c>;</c>).</summary>
+    public IReadOnlyList<JavaImport> ImportStatements { get; private set; } = [];
 
     /// <summary>The class's name, or null where no class is declared.</summary>
     public string? ClassName { get; private set; }
@@ -100,13 +113,135 @@ public sealed class FxmlJavaController
         return package == "java.lang" || package == (Package ?? string.Empty) || Imports.Any(i => i == qualified || i == package + ".*");
     }
 
+    /// <summary>Where a field or method of the class is named in its body, for a rename: its declaration, and each use
+    /// that can only be it (a field's bare name or <c>this.name</c>; a method's call <c>name(…)</c>, <c>this.name(…)</c>
+    /// or <c>this::name</c>). Null, with why, where a bare use could mean something else: the name declared again
+    /// inside the class (a local, a parameter, a lambda's, a nested class's member, an overload) or
+    /// <paramref name="newName"/> already written there, which the renamed uses would then mean.</summary>
+    public IReadOnlyList<int>? Uses(JavaMember member, string newName, out string? why)
+    {
+        why = null;
+        if (BodyOpen < 0)
+        {
+            why = "the class has no body";
+            return null;
+        }
+        int from = tokens.FindIndex(t => t.Start == BodyOpen);
+        int to = BodyClose >= 0 ? tokens.FindIndex(t => t.Start == BodyClose) : tokens.Count;
+        List<int> spots = [];
+        for (int i = from + 1; i < to; i++)
+        {
+            Token token = tokens[i];
+            if (token.Kind != TokenKind.Word)
+            {
+                continue;
+            }
+            if (token.Text == newName)
+            {
+                why = $"{ClassName} already uses the name {newName}";
+                return null;
+            }
+            if (token.Text != member.Name)
+            {
+                continue;
+            }
+            if (token.Start == member.NameStart)
+            {
+                spots.Add(token.Start);
+                continue;
+            }
+            Token? before = i > 0 ? tokens[i - 1] : null;
+            bool call = i + 1 < to && tokens[i + 1].Is("(");
+            if (before is { } dot && dot.Is("."))
+            {
+                // this.name (or Outer.this.name, the class's own): the member; other.name is another object's.
+                if (i >= 2 && tokens[i - 2].Text == "this" && call == member.IsMethod
+                    && (i < 4 || !tokens[i - 3].Is(".") || tokens[i - 4].Text == ClassName))
+                {
+                    spots.Add(token.Start);
+                }
+                continue;
+            }
+            if (before is { } colon && colon.Is(":") && i >= 2 && tokens[i - 2].Is(":"))
+            {
+                if (member.IsMethod && i >= 3 && tokens[i - 3].Text == "this")
+                {
+                    spots.Add(token.Start);
+                }
+                continue;
+            }
+            if (before is { } at && at.Is("@"))
+            {
+                // An annotation of that name.
+                continue;
+            }
+            if (Declares(i, to))
+            {
+                why = $"{member.Name} is declared again inside {ClassName}, so its uses cannot be told apart";
+                return null;
+            }
+            if (call == member.IsMethod)
+            {
+                spots.Add(token.Start);
+            }
+        }
+        return spots;
+    }
+
+    /// <summary>Whether the name at a token is declared there: after a type (<c>Label name =</c>, <c>void name(</c>) or
+    /// as a lambda's parameter (<c>name -></c>, <c>(name, b) -></c>).</summary>
+    private bool Declares(int i, int to)
+    {
+        Token? before = i > 0 ? tokens[i - 1] : null;
+        Token? after = i + 1 < to ? tokens[i + 1] : null;
+        if (after is { } arrow && arrow.Is("-") && i + 2 < to && tokens[i + 2].Is(">"))
+        {
+            return true;
+        }
+        if (before is { } open && (open.Is("(") || open.Is(",")))
+        {
+            int depth = 0;
+            for (int j = i + 1; j + 2 < to; j++)
+            {
+                if (tokens[j].Is("("))
+                {
+                    depth++;
+                }
+                else if (tokens[j].Is(")") && depth-- == 0)
+                {
+                    if (tokens[j + 1].Is("-") && tokens[j + 2].Is(">"))
+                    {
+                        // A lambda's parameters are names alone (or typed, caught below).
+                        bool names = true;
+                        for (int k = j - 1; k > i - 1 && names; k--)
+                        {
+                            names = tokens[k].Kind == TokenKind.Word || tokens[k].Is(",");
+                        }
+                        int start = i;
+                        while (start > 0 && (tokens[start - 1].Kind == TokenKind.Word || tokens[start - 1].Is(",")))
+                        {
+                            start--;
+                        }
+                        return names && start > 0 && tokens[start - 1].Is("(");
+                    }
+                    break;
+                }
+            }
+        }
+        bool typed = before is { } type && ((type.Kind == TokenKind.Word && !NotTypes.Contains(type.Text) && !Modifiers.Contains(type.Text))
+            || (type.Is(">") && (i < 2 || !tokens[i - 2].Is("-"))) || type.Is("]"));
+        return typed && after is { } next && (next.Is("=") || next.Is(";") || next.Is(",") || next.Is(")") || next.Is(":") || next.Is("("));
+    }
+
     /// <summary>Reads a controller's text: the class named <paramref name="className"/> (its simple name) where it is
     /// declared, else the first class at the top.</summary>
     public static FxmlJavaController Parse(string text, string? className = null)
     {
         FxmlJavaController read = new(text);
         List<Token> tokens = Tokens(text);
+        read.tokens = tokens;
         List<string> imports = [];
+        List<JavaImport> statements = [];
         int depth = 0;
         (int Token, int Name)? chosen = null;
         for (int i = 0; i < tokens.Count; i++)
@@ -139,6 +274,10 @@ public sealed class FxmlJavaController
                 {
                     imports.Add(name);
                 }
+                if (name.Length > 0)
+                {
+                    statements.Add(new JavaImport(name, token.Start, end, isStatic));
+                }
                 read.ImportsEnd = end;
             }
             else if (token.Text is "class" && i + 1 < tokens.Count && tokens[i + 1].Kind == TokenKind.Word && (i == 0 || !tokens[i - 1].Is(".")))
@@ -150,6 +289,7 @@ public sealed class FxmlJavaController
             }
         }
         read.Imports = imports;
+        read.ImportStatements = statements;
         if (chosen is not { } found)
         {
             return read;
@@ -553,22 +693,35 @@ public static class FxmlControllerBridge
     public const string FxmlAnnotation = "javafx.fxml.FXML";
 
     /// <summary>Where JavaFX keeps the classes the palette does not list, for an <c>fx:id</c>'s field type.</summary>
-    private static readonly Dictionary<string, string> Packages = new(StringComparer.Ordinal)
+    private static readonly Dictionary<string, string> Packages = Table(
+        ("javafx.scene.control",
+            "Accordion ButtonBar ChoiceBox ColorPicker ContextMenu DatePicker Hyperlink Label ListView Menu MenuBar MenuButton "
+            + "MenuItem CheckMenuItem RadioMenuItem SeparatorMenuItem CustomMenuItem Pagination ProgressBar ProgressIndicator "
+            + "ScrollBar ScrollPane Slider Spinner SplitMenuButton SplitPane Tab TabPane TableColumn TableView TextFormatter "
+            + "TitledPane ToggleButton ToggleGroup ToolBar Tooltip TreeTableColumn TreeTableView TreeView DialogPane"),
+        ("javafx.scene.layout", "Pane FlowPane TilePane Region"),
+        ("javafx.scene", "Group SubScene"),
+        ("javafx.scene.text", "Text TextFlow Font"),
+        ("javafx.scene.image", "ImageView Image"),
+        ("javafx.scene.shape", "Rectangle Circle Ellipse Line Polygon Polyline Path Arc CubicCurve QuadCurve SVGPath"),
+        ("javafx.scene.canvas", "Canvas"),
+        ("javafx.scene.media", "MediaView"),
+        ("javafx.scene.web", "WebView HTMLEditor"),
+        ("javafx.scene.chart", "LineChart BarChart PieChart AreaChart ScatterChart BubbleChart StackedBarChart StackedAreaChart NumberAxis CategoryAxis"),
+        ("javafx.geometry", "Insets"));
+
+    private static Dictionary<string, string> Table(params (string Package, string Names)[] packages)
     {
-        ["Pane"] = "javafx.scene.layout",
-        ["FlowPane"] = "javafx.scene.layout",
-        ["TilePane"] = "javafx.scene.layout",
-        ["Region"] = "javafx.scene.layout",
-        ["Group"] = "javafx.scene",
-        ["Text"] = "javafx.scene.text",
-        ["TextFlow"] = "javafx.scene.text",
-        ["ImageView"] = "javafx.scene.image",
-        ["Rectangle"] = "javafx.scene.shape",
-        ["Circle"] = "javafx.scene.shape",
-        ["Line"] = "javafx.scene.shape",
-        ["Canvas"] = "javafx.scene.canvas",
-        ["WebView"] = "javafx.scene.web",
-    };
+        Dictionary<string, string> table = new(StringComparer.Ordinal);
+        foreach ((string package, string names) in packages)
+        {
+            foreach (string name in names.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            {
+                table[name] = package;
+            }
+        }
+        return table;
+    }
 
     /// <summary>The event class a handler of an attribute takes: <c>onAction</c> an <c>ActionEvent</c>, <c>onMouse…</c>
     /// a <c>MouseEvent</c>, <c>onKey…</c> a <c>KeyEvent</c>, and so on; any other a plain <c>Event</c>.</summary>
@@ -659,10 +812,12 @@ public static class FxmlControllerBridge
     }
 
     /// <summary>The class an element makes, with its package, for an <c>@FXML</c> field's type: as written where its tag
-    /// names it fully, else as the view imports it, else as the palette or JavaFX's packages hold it, else from the view's
-    /// one <c>*</c> import; null where none says (several <c>*</c> imports could hold it), or the tag is a directive
-    /// (<c>fx:include</c>, <c>fx:reference</c>, <c>fx:copy</c>) whose class the view does not say.</summary>
-    public static string? QualifiedType(FxmlDocumentModel model, FxmlNode node)
+    /// names it fully, else as the view imports it by name, else from the view's <c>*</c> imports, the one package of
+    /// them holding it (JavaFX's by a table of its classes, the project's as <paramref name="exists"/> says), else
+    /// JavaFX's class of that name, else the only <c>*</c> import's. Null where none says (several <c>*</c> imports could
+    /// hold it and none is known to), or the tag is a directive (<c>fx:include</c>, <c>fx:reference</c>,
+    /// <c>fx:copy</c>) whose class the view does not say.</summary>
+    public static string? QualifiedType(FxmlDocumentModel model, FxmlNode node, Func<string, bool>? exists = null)
     {
         string name = node.ClassName.Trim();
         if (name.Contains(':', StringComparison.Ordinal) || name.Length == 0 || name.EndsWith('.'))
@@ -678,16 +833,14 @@ public static class FxmlControllerBridge
         {
             return imported;
         }
-        if (FxmlCatalog.Entry(name) is { } entry)
+        List<string> wild = [.. imports.Where(i => i.Name.EndsWith(".*", StringComparison.Ordinal)).Select(i => i.Name[..^2])];
+        string? known = FxmlCatalog.Entry(name)?.Import ?? (Packages.TryGetValue(name, out string? package) ? $"{package}.{name}" : null);
+        // The one * import's package that holds the class: JavaFX's by the table, the project's by its sources.
+        if (wild.Where(w => $"{w}.{name}" == known || exists?.Invoke($"{w}.{name}") == true).ToList() is [{ } holder])
         {
-            return entry.Import;
+            return $"{holder}.{name}";
         }
-        if (Packages.TryGetValue(name, out string? package))
-        {
-            return $"{package}.{name}";
-        }
-        List<string> wild = [.. imports.Select(i => i.Name).Where(i => i.EndsWith(".*", StringComparison.Ordinal))];
-        return wild.Count == 1 ? wild[0][..^1] + name : null;
+        return known ?? (wild.Count == 1 ? $"{wild[0]}.{name}" : null);
     }
 
     /// <summary>Binds an <c>fx:id</c> as an <c>@FXML</c> field of the controller: <c>@FXML private Button convertBtn;</c>
@@ -849,6 +1002,102 @@ public static class FxmlControllerBridge
         return new FxmlControllerEdit(edits, caret, true, $"Created {handler}({Simple(eventType)}) in {read.ClassName}");
     }
 
+    /// <summary>Renames the <c>@FXML</c> field an <c>fx:id</c> binds, or the handler an event names, as the view's name
+    /// changes from <paramref name="oldName"/> to <paramref name="newName"/>: its declaration and each use in the class
+    /// (<see cref="FxmlJavaController.Uses"/>). Refused, saying why and changing nothing, where a use cannot be told
+    /// apart or the new name is not a Java name; null where the class named is not there or declares no such member (so
+    /// nothing is bound to rename) or already declares one of the new name (the view then names that one).</summary>
+    public static FxmlControllerEdit? RenameMember(string text, string? className, FxmlReferenceKind kind, string oldName, string newName)
+    {
+        FxmlJavaController read = FxmlJavaController.Parse(text, className);
+        if (read.BodyOpen < 0 || (className is not null && read.ClassName != className) || kind == FxmlReferenceKind.Controller || oldName == newName)
+        {
+            return null;
+        }
+        bool method = kind == FxmlReferenceKind.Handler;
+        List<JavaMember> named = [.. (method ? read.Methods : read.Fields).Where(m => m.Name == oldName)];
+        JavaMember? member = method ? named.FirstOrDefault(m => m.Handles) ?? named.FirstOrDefault(m => m.Parameters <= 1) : named.FirstOrDefault();
+        if (member is null || (method ? read.Method(newName) : read.Field(newName)) is not null)
+        {
+            return null;
+        }
+        string what = method ? "method" : "field";
+        if (!IsIdentifier(newName))
+        {
+            return new FxmlControllerEdit([], member.NameStart, false, $"{newName} is not a Java name, so the {what} {oldName} was kept");
+        }
+        if (method && named.Count > 1)
+        {
+            return new FxmlControllerEdit([], member.NameStart, false, $"{read.ClassName} has several methods {oldName}, so they were kept: rename them with Rename Symbol");
+        }
+        if (read.Uses(member, newName, out string? why) is not { } uses)
+        {
+            return new FxmlControllerEdit([], member.NameStart, false, $"The {what} {oldName} was kept: {why}. Rename it with Rename Symbol");
+        }
+        List<TextEdit> edits = [.. uses.Select(at => new TextEdit(at, oldName.Length, newName))];
+        string outside = member.Modifiers.Contains("private") ? string.Empty : $"; uses outside {read.ClassName} are not renamed";
+        string places = uses.Count == 1 ? string.Empty : $" ({uses.Count} places)";
+        return new FxmlControllerEdit(edits, Shifted(edits, member.NameStart), true, $"Renamed {read.ClassName}.{oldName} to {newName}{places}{outside}");
+    }
+
+    /// <summary>The edits of a view renaming what its attributes name: for a field, its <c>fx:id</c> and each
+    /// <c>$name</c> or <c>${name…}</c> referring to it (and <c>source="name"</c> of an <c>fx:reference</c> or
+    /// <c>fx:copy</c>); for a handler, each event naming <c>#name</c>.</summary>
+    public static IReadOnlyList<TextEdit> ViewRenameEdits(string viewText, FxmlReferenceKind kind, string oldName, string newName)
+    {
+        List<TextEdit> edits = [];
+        foreach (FxmlElement element in FxmlElements.Scan(viewText))
+        {
+            foreach (FxmlAttribute attribute in element.Attributes)
+            {
+                if (attribute.ValueStart < 0)
+                {
+                    continue;
+                }
+                if (ReferenceOf(attribute) is { } reference && reference.Kind == kind && reference.Name == oldName)
+                {
+                    edits.Add(new TextEdit(reference.Range.Start, reference.Range.Length, newName));
+                    continue;
+                }
+                if (kind != FxmlReferenceKind.Field)
+                {
+                    continue;
+                }
+                string value = attribute.Value;
+                if (attribute.Name == "source" && element.Name is "fx:reference" or "fx:copy" && value.Trim() == oldName)
+                {
+                    edits.Add(new TextEdit(attribute.ValueStart + value.IndexOf(oldName, StringComparison.Ordinal), oldName.Length, newName));
+                    continue;
+                }
+                // $name, or ${name.text}: the name right after the $ (and its brace).
+                int dollar = value.TrimStart().StartsWith('$') ? value.IndexOf('$', StringComparison.Ordinal) : -1;
+                if (dollar < 0)
+                {
+                    continue;
+                }
+                int at = dollar + 1;
+                if (at < value.Length && value[at] == '{')
+                {
+                    at++;
+                    while (at < value.Length && char.IsWhiteSpace(value[at]))
+                    {
+                        at++;
+                    }
+                }
+                int end = at;
+                while (end < value.Length && (char.IsLetterOrDigit(value[end]) || value[end] is '_' or '$'))
+                {
+                    end++;
+                }
+                if (value.AsSpan(at, end - at).SequenceEqual(oldName))
+                {
+                    edits.Add(new TextEdit(attribute.ValueStart + at, oldName.Length, newName));
+                }
+            }
+        }
+        return edits;
+    }
+
     /// <summary>What the attribute of a .fxml text at an offset names in its controller (its name or its value holding
     /// the offset): <c>fx:controller</c> the class, <c>fx:id</c> a field, an event's <c>#handler</c> a method; null for
     /// any other place.</summary>
@@ -931,9 +1180,109 @@ public static class FxmlControllerBridge
         }
     }
 
-    /// <summary>The import lines to add: after the last import, else after the package statement (a blank line between),
-    /// else at the top.</summary>
+    /// <summary>The import lines to add, each sorted in among the imports there (before the first that sorts after it,
+    /// in the group whose names it shares more of where a blank line parts two groups); with none there, after the
+    /// package statement (a blank line between), else at the top.</summary>
     private static IEnumerable<TextEdit> ImportEdits(FxmlJavaController read, List<string> imports, string newLine)
+    {
+        if (imports.Count == 0)
+        {
+            return [];
+        }
+        string text = read.Text;
+        List<JavaImport> there = [.. read.ImportStatements.Where(i => !i.IsStatic)];
+        int statementEnd = read.ImportsEnd >= 0 ? read.ImportsEnd : read.PackageEnd;
+        if (there.Count == 0 || !text.AsSpan(statementEnd, LineEnd(text, statementEnd) - statementEnd).IsWhiteSpace())
+        {
+            return AppendedImports(read, imports, newLine);
+        }
+        // Each new import's place: before an import there (Start), or after the last (End); several at one place in order.
+        SortedDictionary<int, List<string>> places = [];
+        foreach (string import in imports.Order(StringComparer.Ordinal))
+        {
+            int next = there.FindIndex(i => string.CompareOrdinal(i.Name, import) > 0);
+            int at;
+            if (next < 0)
+            {
+                at = ~there[^1].End;
+            }
+            else if (next > 0 && BlankBetween(text, there[next - 1].End, there[next].Start)
+                && Shared(there[next - 1].Name, import) >= Shared(there[next].Name, import))
+            {
+                // A blank line parts the import before from the one after: it joins the group before, whose names it shares.
+                at = ~there[next - 1].End;
+            }
+            else
+            {
+                at = there[next].Start;
+            }
+            if (!places.TryGetValue(at, out List<string>? list))
+            {
+                places[at] = list = [];
+            }
+            list.Add(import);
+        }
+        List<TextEdit> edits = [];
+        foreach ((int place, List<string> names) in places)
+        {
+            string lines = string.Concat(names.Select(i => $"import {i};{newLine}"));
+            if (place >= 0)
+            {
+                // Before an import: at its line's start where it starts its line, else just before it on its line.
+                int lineStart = LineStart(text, place);
+                bool ownLine = text.AsSpan(lineStart, place - lineStart).IsWhiteSpace();
+                string indent = text[lineStart..Indented(text, lineStart)];
+                edits.Add(ownLine
+                    ? new TextEdit(lineStart, 0, string.Concat(names.Select(i => $"{indent}import {i};{newLine}")))
+                    : new TextEdit(place, 0, string.Concat(names.Select(i => $"import {i}; "))));
+            }
+            else
+            {
+                int end = ~place;
+                if (text.AsSpan(end, LineEnd(text, end) - end).IsWhiteSpace())
+                {
+                    int at = LineEndAfter(text, end);
+                    edits.Add(new TextEdit(at, 0, StartsLine(text, at) ? lines : newLine + lines));
+                }
+                else
+                {
+                    edits.Add(new TextEdit(end, 0, " " + string.Join(" ", names.Select(i => $"import {i};"))));
+                }
+            }
+        }
+        return edits;
+    }
+
+    /// <summary>How many leading characters two names share.</summary>
+    private static int Shared(string a, string b)
+    {
+        int n = 0;
+        while (n < a.Length && n < b.Length && a[n] == b[n])
+        {
+            n++;
+        }
+        return n;
+    }
+
+    /// <summary>Whether a blank line lies between two offsets.</summary>
+    private static bool BlankBetween(string text, int from, int to)
+    {
+        int at = LineEndAfter(text, from);
+        while (at < to)
+        {
+            if (text.AsSpan(at, LineEnd(text, at) - at).IsWhiteSpace())
+            {
+                return true;
+            }
+            at = LineEndAfter(text, at);
+        }
+        return false;
+    }
+
+    /// <summary>The import lines added where the text has no import to sort them in among (or code follows the last
+    /// statement on its line): after the last import, else after the package statement (a blank line between), else at
+    /// the top.</summary>
+    private static IEnumerable<TextEdit> AppendedImports(FxmlJavaController read, List<string> imports, string newLine)
     {
         if (imports.Count == 0)
         {

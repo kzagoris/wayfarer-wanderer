@@ -6,9 +6,11 @@ namespace WayfarerWanderer.App.Fxml;
 
 /// <summary>A .fxml file's own help (no language server reads FXML): completion of JavaFX's common tags after <c>&lt;</c>,
 /// of an element's attributes as the Inspector offers them for its class and its parent's (<see
-/// cref="FxmlCatalog.PropertiesOf"/>) with <c>fx:id</c>, and of an event's <c>#handler</c> from the methods of the view's
-/// controller; and a warning on a <c>#handler</c> the controller does not declare as one FXMLLoader can call.</summary>
-public sealed class FxmlAssist(Func<string, string, FxmlJavaController?> controller) : IFileAssist
+/// cref="FxmlCatalog.PropertiesOf"/>) with <c>fx:id</c>, of an event's <c>#handler</c> from the methods of the view's
+/// controller, and of <c>fx:controller</c>'s class from the project's (<paramref name="classes"/>, controllers first); and a
+/// warning on a <c>#handler</c> the controller does not declare as one FXMLLoader can call.</summary>
+public sealed class FxmlAssist(Func<string, string, FxmlJavaController?> controller,
+    Func<string, CancellationToken, Task<IReadOnlyList<string>>>? classes = null) : IFileAssist
 {
     /// <summary>The tags offered beyond the palette's: other common controls and panes, and the property elements a
     /// form is written with.</summary>
@@ -30,17 +32,37 @@ public sealed class FxmlAssist(Func<string, string, FxmlJavaController?> control
     {
         Kind.Tag => typed == '<' || (spot.Start == caret - 1 && char.IsLetter(typed)),
         Kind.Handler => typed == '#' || spot.Start == caret - 1,
+        Kind.Controller => typed is '"' or '\'' or '.' || (spot.Start == caret - 1 && char.IsLetter(typed)),
         _ => spot.Start == caret - 1 && char.IsLetter(typed),
     };
 
     public (int Start, int End)? Spot(string text, int caret) => Where(text, caret) is { } spot ? (spot.Start, spot.End) : null;
 
-    public Task<IReadOnlyList<AssistItem>> ItemsAsync(string path, string text, int caret, CancellationToken cancel)
+    public async Task<IReadOnlyList<AssistItem>> ItemsAsync(string path, string text, int caret, CancellationToken cancel)
     {
         if (Where(text, caret) is not { } spot)
         {
-            return Task.FromResult<IReadOnlyList<AssistItem>>([]);
+            return [];
         }
+        if (spot.Kind == Kind.Controller)
+        {
+            if (classes is null)
+            {
+                return [];
+            }
+            IReadOnlyList<string> named = await classes(path, cancel);
+            // Controllers first (the classes named so), then the rest, each by name.
+            return [.. named
+                .OrderBy(n => n.EndsWith("Controller", StringComparison.Ordinal) ? 0 : 1)
+                .ThenBy(n => n, StringComparer.Ordinal)
+                .Select(n => new AssistItem(n, 7, n.Contains('.', StringComparison.Ordinal) ? n[..n.LastIndexOf('.')] : null,
+                    $"{FxmlControllerBridge.Simple(n)}, a class of the project, as this view's controller"))];
+        }
+        return Items(path, text, spot);
+    }
+
+    private List<AssistItem> Items(string path, string text, Place spot)
+    {
         List<AssistItem> items = [];
         switch (spot.Kind)
         {
@@ -72,7 +94,7 @@ public sealed class FxmlAssist(Func<string, string, FxmlJavaController?> control
                 }
                 break;
         }
-        return Task.FromResult<IReadOnlyList<AssistItem>>(items);
+        return items;
     }
 
     public Task<string?> HoverAsync(string path, TextSnapshot text, bool modified, int offset, CancellationToken cancel) => Task.FromResult<string?>(null);
@@ -105,6 +127,7 @@ public sealed class FxmlAssist(Func<string, string, FxmlJavaController?> control
         Tag,
         Attribute,
         Handler,
+        Controller,
     }
 
     private sealed record Place(Kind Kind, int Start, int End, FxmlElement? Element, FxmlElement? Parent);
@@ -141,7 +164,15 @@ public sealed class FxmlAssist(Func<string, string, FxmlJavaController?> control
             {
                 continue;
             }
-            // In a value: an event's handler after its '#', nothing else.
+            // In a value: fx:controller's class name (all of it, from its first letter), an event's handler after its
+            // '#', nothing else.
+            if (attribute.Name == "fx:controller")
+            {
+                string value = attribute.Value;
+                int from = attribute.ValueStart + (value.Length - value.TrimStart().Length);
+                int to = Math.Max(caret, attribute.ValueStart + value.TrimEnd().Length);
+                return caret >= from ? new Place(Kind.Controller, from, Math.Max(from, to), element, null) : null;
+            }
             if (attribute.Name.StartsWith("on", StringComparison.Ordinal) && attribute.Value.Length > 0 && attribute.Value.TrimStart().StartsWith('#'))
             {
                 int hash = text.IndexOf('#', attribute.ValueStart);

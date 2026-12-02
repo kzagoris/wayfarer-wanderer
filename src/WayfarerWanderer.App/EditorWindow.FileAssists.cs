@@ -24,7 +24,7 @@ public sealed partial class EditorWindow
     private readonly Dictionary<OpenDocument, DispatcherTimer> marksDue = [];
 
     private IReadOnlyList<IFileAssist> FileAssists => fileAssists ??=
-        [new GitIgnoreAssist(() => Vcs.Repository), new GitAttributesAssist(() => Vcs.Repository), new Fxml.FxmlAssist(FxmlJavaControllerFor)];
+        [new GitIgnoreAssist(() => Vcs.Repository), new GitAttributesAssist(() => Vcs.Repository), new Fxml.FxmlAssist(FxmlJavaControllerFor, FxmlClassNamesAsync)];
 
     /// <summary>The help of the file at <paramref name="path"/>, if Wayfarer gives it any.</summary>
     private IFileAssist? AssistFor(string? path) => path is null ? null : FileAssists.FirstOrDefault(a => a.Owns(path));
@@ -139,12 +139,13 @@ public sealed partial class EditorWindow
 
     // Marks.
 
-    /// <summary>An open file's marks followed: checked now, once typing pauses, and as it is saved.</summary>
+    /// <summary>An open file's marks followed: checked now, once typing pauses, and as it is saved. A Java or Kotlin
+    /// file's edits check the open .fxml files' marks again in the same way, as a view's marks read its controller.</summary>
     private void FollowFileMarks(OpenDocument open)
     {
         open.Document.Changed += (_, _) =>
         {
-            if (!documents.ContainsValue(open) || AssistFor(open.Path) is null)
+            if (!documents.ContainsValue(open) || (AssistFor(open.Path) is null && !MarksReadFrom(open.Path)))
             {
                 return;
             }
@@ -155,15 +156,33 @@ public sealed partial class EditorWindow
                 {
                     due.Stop();
                     marksDue.Remove(open);
-                    IdeErrors.Observe(CheckMarksAsync(open));
+                    CheckMarksAfter(open);
                 };
                 marksDue[open] = due;
             }
             due.Stop();
             due.Start();
         };
-        open.Saved += (_, _) => IdeErrors.Observe(CheckMarksAsync(open));
+        open.Saved += (_, _) => CheckMarksAfter(open);
         IdeErrors.Observe(CheckMarksAsync(open));
+    }
+
+    /// <summary>Whether other files' marks are read from a file's text: a Java or Kotlin file, which may be an open
+    /// view's controller.</summary>
+    private bool MarksReadFrom(string path) =>
+        Language(path) is not null && documents.Values.Any(d => IsFxml(d.Path));
+
+    /// <summary>The marks a file's change bears on checked again: its own, or the open views' where it is source.</summary>
+    private void CheckMarksAfter(OpenDocument open)
+    {
+        if (AssistFor(open.Path) is not null)
+        {
+            IdeErrors.Observe(CheckMarksAsync(open));
+        }
+        else if (MarksReadFrom(open.Path))
+        {
+            CheckFxmlMarks();
+        }
     }
 
     /// <summary>A closed file's marks followed no more.</summary>

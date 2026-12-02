@@ -182,6 +182,10 @@ public sealed class FxmlDesignerView
     /// <summary>An edit made, in the words that name it (<c>Drop CheckBox</c>), for the status bar.</summary>
     public event EventHandler<string>? Edited;
 
+    /// <summary>A property set from the Inspector: its name, the value it had (null where it was not set) and the one
+    /// it has now (empty where it was removed), raised once the edit is made.</summary>
+    public event EventHandler<(string Name, string? Was, string Value)>? PropertySet;
+
     /// <summary>A header over a side: its title in strong caption type and, right of it, a muted hint.</summary>
     public static Border Header(string title, string? hint)
     {
@@ -287,6 +291,7 @@ public sealed class FxmlDesignerView
         {
             return false;
         }
+        string? was = now.Attribute(name);
         FxmlEdit? edit = name == FxmlTextEdits.Padding ? FxmlTextEdits.SetPadding(model, now, value, Style())
             : value.Length == 0 ? FxmlTextEdits.RemoveAttribute(model, now, name)
             : FxmlTextEdits.SetAttribute(model, now, name, value, Style());
@@ -295,7 +300,15 @@ public sealed class FxmlDesignerView
             // Taken for an element left behind (typed, then another chosen): the one chosen since stays chosen.
             edit = edit with { Select = Shifted(edit.Edits, chosen.NameStart) };
         }
-        return Apply(edit);
+        if (!Apply(edit))
+        {
+            return false;
+        }
+        if (name != FxmlTextEdits.Padding)
+        {
+            PropertySet?.Invoke(this, (name, was, value));
+        }
+        return true;
     }
 
     /// <summary>Where an offset of the text is once edits are made.</summary>

@@ -1,8 +1,11 @@
 using System.Text.RegularExpressions;
+using Avalonia.Controls;
+using Avalonia.Layout;
 using Passenger.Core;
 using Passenger.Editor;
 using Passenger.Text;
 using WayfarerWanderer.App.Fxml;
+using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Workspace;
 
 namespace WayfarerWanderer.App;
@@ -100,7 +103,7 @@ public sealed partial class EditorWindow
             StatusText = FxmlControllerOf(view, model.Text)?.Why ?? "This view names no fx:controller";
             return;
         }
-        string? type = FxmlControllerBridge.QualifiedType(model, node);
+        string? type = FxmlControllerBridge.QualifiedType(model, node, qualified => ClassSource(view, qualified) is not null);
         if (type is null && controller.Source.Field(id!) is null)
         {
             StatusText = $"Which class {node.ClassName} makes is not known: import it by name in the view";
@@ -176,6 +179,202 @@ public sealed partial class EditorWindow
         Editor.ApplyEdits(edit.Edits, SelectionSet.Single(edit.Caret));
         Editor.Focus();
         StatusText = edit.Words;
+    }
+
+    /// <summary>An <c>fx:id</c> or an event's <c>#handler</c> changed in the Inspector from one Java name to another: the
+    /// controller's field or method of the old name renamed with its uses, where nothing else in the view still names
+    /// it and the controller has none of the new name already (the view then names that one).</summary>
+    private void FollowFxmlRename(string name, string? was, string value)
+    {
+        FxmlReferenceKind kind;
+        string? old, now;
+        if (name == "fx:id")
+        {
+            (kind, old, now) = (FxmlReferenceKind.Field, was?.Trim(), value.Trim());
+        }
+        else if (name.StartsWith("on", StringComparison.Ordinal) && was?.Trim() is ['#', ..] before && value.Trim() is ['#', ..] after)
+        {
+            (kind, old, now) = (FxmlReferenceKind.Handler, before[1..].Trim(), after[1..].Trim());
+        }
+        else
+        {
+            return;
+        }
+        if (!FxmlControllerBridge.IsIdentifier(old) || !FxmlControllerBridge.IsIdentifier(now) || old == now || SourcePath is not { } view)
+        {
+            return;
+        }
+        string text = Editor.Document.Snapshot.ToString();
+        if (FxmlElements.Scan(text).SelectMany(e => e.Attributes).Select(FxmlControllerBridge.ReferenceOf).Any(r => r is not null && r.Kind == kind && r.Name == old))
+        {
+            // Another element still names it (a shared handler): it stays.
+            return;
+        }
+        if (RenameInController(view, text, kind, old!, now!) is { } said)
+        {
+            StatusText = said;
+        }
+        FxmlDesigner.Refresh();
+    }
+
+    /// <summary>The view's controller's field or method renamed (<see cref="FxmlControllerBridge.RenameMember"/>), the
+    /// open .fxml files' marks checked again; what the status line says of it, or null where there was nothing to rename
+    /// (no Java controller read, no such member, or one of the new name there already).</summary>
+    private string? RenameInController(string view, string viewText, FxmlReferenceKind kind, string old, string now)
+    {
+        if (FxmlControllerOf(view, viewText) is not { Path: { } path, Source: not null } controller)
+        {
+            return null;
+        }
+        string? said = EditController(path, (text, _) => FxmlControllerBridge.RenameMember(text, controller.Name, kind, old, now));
+        CheckFxmlMarks();
+        return said;
+    }
+
+    /// <summary>Whether Rename at the caret of a .fxml file in the editor reaches an <c>fx:id</c> or a <c>#handler</c>.</summary>
+    private bool FxmlRenameAvailable() =>
+        IsFxml(SourcePath) && Editor.IsVisible && !FxmlDesignShown
+        && FxmlControllerBridge.ReferenceAt(Editor.Document.Snapshot.ToString(), Editor.Selections.Primary.Caret) is { Kind: not FxmlReferenceKind.Controller };
+
+    /// <summary>Rename on a .fxml file's <c>fx:id</c> or <c>#handler</c>: the new name asked for, then
+    /// <see cref="RenameFxmlReference"/>.</summary>
+    private async Task RenameFxmlAsync()
+    {
+        string text = Editor.Document.Snapshot.ToString();
+        if (FxmlControllerBridge.ReferenceAt(text, Editor.Selections.Primary.Caret) is not { Kind: not FxmlReferenceKind.Controller } reference)
+        {
+            return;
+        }
+        TextBox name = new() { Text = reference.Name, VerticalAlignment = VerticalAlignment.Top, [Avalonia.Automation.AutomationProperties.NameProperty] = "New name" };
+        Window prompt = ChoiceDialog(reference.Kind == FxmlReferenceKind.Field ? $"Rename fx:id {reference.Name}" : $"Rename Handler {reference.Name}", name, "Rename", out Button rename);
+        prompt.Height = 150;
+        name.TextChanged += (_, _) => rename.IsEnabled = FxmlControllerBridge.IsIdentifier(name.Text?.Trim());
+        name.AttachedToVisualTree += (_, _) => { name.Focus(); name.SelectAll(); };
+        if (!await prompt.ShowDialog<bool>(this) || name.Text?.Trim() is not { Length: > 0 } typed)
+        {
+            return;
+        }
+        if (RenameFxmlReference(typed) is { } why)
+        {
+            StatusText = why;
+        }
+        Editor.Focus();
+    }
+
+    /// <summary>Renames the <c>fx:id</c> or <c>#handler</c> at the caret of the .fxml file shown: in the view (the
+    /// <c>fx:id</c> with each <c>$name</c> referring to it, or every event naming the handler) as one undo step, and the
+    /// controller's field or method with its uses. Where the controller's member cannot be renamed safely, nothing is
+    /// changed. Null where it was renamed, else why not.</summary>
+    public string? RenameFxmlReference(string newName)
+    {
+        if (!IsFxml(SourcePath) || SourcePath is not { } view)
+        {
+            return "Rename an fx:id or a #handler in a .fxml file";
+        }
+        TextDocument document = Editor.Document;
+        string text = document.Snapshot.ToString();
+        if (FxmlControllerBridge.ReferenceAt(text, Editor.Selections.Primary.Caret) is not { Kind: not FxmlReferenceKind.Controller } reference)
+        {
+            return "The caret is on no fx:id or #handler";
+        }
+        newName = newName.Trim();
+        if (!FxmlControllerBridge.IsIdentifier(newName))
+        {
+            return $"{newName} is not a Java name";
+        }
+        if (newName == reference.Name)
+        {
+            return null;
+        }
+        if (document.IsReadOnly)
+        {
+            return $"{Path.GetFileName(view)} is read-only";
+        }
+        // The controller is checked first: where its member cannot be renamed, the view is left as it is too.
+        FxmlControllerState? controller = FxmlControllerOf(view, text);
+        if (controller is { Path: { } path, Source: not null }
+            && FxmlControllerBridge.RenameMember(ControllerText(path) ?? string.Empty, controller.Name, reference.Kind, reference.Name, newName) is { } planned)
+        {
+            if (!planned.Added)
+            {
+                return planned.Words;
+            }
+            if (ControllerReadOnly(path))
+            {
+                return $"{Path.GetFileName(path)} is read-only, so {reference.Name} was not renamed";
+            }
+        }
+        Editor.ApplyEdits(FxmlControllerBridge.ViewRenameEdits(text, reference.Kind, reference.Name, newName));
+        string renamed = $"Renamed {reference.Name} to {newName} in {Path.GetFileName(view)}";
+        StatusText = RenameInController(view, document.Snapshot.ToString(), reference.Kind, reference.Name, newName)
+            ?? (controller is { Source: null, Why: { } why } ? $"{renamed}; {controller.Name} was left as it is: {why}" : renamed);
+        return null;
+    }
+
+    /// <summary>Every open .fxml file's marks checked again: its controller may have changed under them.</summary>
+    private void CheckFxmlMarks()
+    {
+        foreach (OpenDocument open in documents.Values.Where(d => IsFxml(d.Path)).ToList())
+        {
+            IdeErrors.Observe(CheckMarksAsync(open));
+        }
+    }
+
+    /// <summary>The classes under a view's source folders (<c>app.MainController</c>), for <c>fx:controller</c>
+    /// completion: the module's main roots where it has them, else the folder's <c>src/main/java</c> and
+    /// <c>src/main/kotlin</c>, else its <c>src</c>.</summary>
+    private async Task<IReadOnlyList<string>> FxmlClassNamesAsync(string viewPath, CancellationToken cancel)
+    {
+        List<string> roots = [.. ClassRoots(viewPath).Where(Directory.Exists).Distinct(PathNames.Comparer)];
+        string? src = Session?.Root is { } root ? Path.Combine(root, "src") : null;
+        if (roots.Count > 1 && src is not null)
+        {
+            // The folder's src only where nothing more exact is there: its main/java would read as main.java.app.
+            roots.RemoveAll(r => PathNames.Comparer.Equals(Path.GetFullPath(r), Path.GetFullPath(src)));
+        }
+        return await BackgroundWork.Run(() => ClassNamesUnder(roots), cancel);
+    }
+
+    /// <summary>The classes whose .java or .kt files are under folders, by their path from the folder (links and tool
+    /// folders passed over), the first 5000.</summary>
+    private static IReadOnlyList<string> ClassNamesUnder(IEnumerable<string> roots)
+    {
+        SortedSet<string> names = new(StringComparer.Ordinal);
+        foreach (string root in roots)
+        {
+            Stack<string> folders = new([root]);
+            while (folders.Count > 0 && names.Count < 5000)
+            {
+                string folder = folders.Pop();
+                try
+                {
+                    foreach (string file in Directory.EnumerateFiles(folder))
+                    {
+                        if (Path.GetExtension(file) is ".java" or ".kt" && Path.GetFileNameWithoutExtension(file) is not ("module-info" or "package-info"))
+                        {
+                            string relative = Path.GetRelativePath(root, file);
+                            string name = relative[..^Path.GetExtension(file).Length].Replace(Path.DirectorySeparatorChar, '.').Replace('/', '.');
+                            if (FxmlControllerBridge.IsClassName(name))
+                            {
+                                names.Add(name);
+                            }
+                        }
+                    }
+                    foreach (string inner in Directory.EnumerateDirectories(folder))
+                    {
+                        if (!NotViewFolders.Contains(Path.GetFileName(inner)) && !new DirectoryInfo(inner).Attributes.HasFlag(FileAttributes.ReparsePoint))
+                        {
+                            folders.Push(inner);
+                        }
+                    }
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    // A folder that cannot be read is passed over.
+                }
+            }
+        }
+        return [.. names];
     }
 
     /// <summary>Whether a controller cannot be changed: its open tab read-only, else its file.</summary>

@@ -52,8 +52,9 @@ public sealed partial class EditorWindow
                 : AskCompletionAsync(trigger: null, explicitly: true, delay: TimeSpan.Zero))));
         // A workspace rename edits files from the model; while it is older than the build files (an import failed or is
         // running) the rename waits. Completion only suggests, so it stays.
-        Actions.Add(new(RenameAction, "Rename Symbol…", () => SemanticAvailable() && Session?.IsStale == false,
-            () => UnawaitedWork.Observe(RunSemanticAsync(RenameAsync))));
+        // In a .fxml file, Rename on an fx:id or a #handler renames it in the view and in its controller.
+        Actions.Add(new(RenameAction, "Rename Symbol…", () => (SemanticAvailable() && Session?.IsStale == false) || FxmlRenameAvailable(),
+            () => UnawaitedWork.Observe(FxmlRenameAvailable() ? RenameFxmlAsync() : RunSemanticAsync(RenameAsync))));
         Actions.Add(new(UndoRenameAction, "Undo Workspace Rename", () => !semanticBusy && lastRename != null && Session?.IsTrusted == true,
             () => UnawaitedWork.Observe(RunSemanticAsync(UndoRenameAsync))));
         AddHandler(KeyDownEvent, (_, args) =>
