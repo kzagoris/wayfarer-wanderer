@@ -163,6 +163,12 @@ public sealed class FxmlDesignerTests : IDisposable
             Assert.Same(field, inspector.Field("text"));
             Assert.Equal(renamed, stub.Requests[^1].Xaml);
 
+            // An on/off property not written says what JavaFX gives it.
+            FormDropDown disable = Assert.IsType<FormDropDown>(inspector.Field("disable"));
+            Assert.Equal(string.Empty, disable.SelectedItem);
+            Assert.Equal("false (default)", Assert.IsType<TextBlock>(disable.ItemTemplate!.Build(string.Empty)).Text);
+            Assert.Equal("true", Assert.IsType<TextBlock>(disable.ItemTemplate!.Build("true")).Text);
+
             // A choice is taken at once; the Events tab names the controller and adds the handler's #.
             Assert.IsType<FormDropDown>(inspector.Field("defaultButton")).SelectedItem = "true";
             Settle(window);
@@ -508,6 +514,38 @@ public sealed class FxmlDesignerTests : IDisposable
         int at = text.Snapshot.ToString().IndexOf(what, StringComparison.Ordinal);
         Assert.True(at >= 0);
         return new TextEdit(at, what.Length, with);
+    }
+
+    [AvaloniaFact]
+    public void ThePaletteListsOneEntryARowAndFoldsAGroupAway()
+    {
+        FxmlPalette palette = new();
+        Window window = new() { Content = palette, Width = 180, Height = 700 };
+        window.Show();
+        try
+        {
+            window.UpdateLayout();
+            // One column at the side's narrowest: every entry at one left edge, its name whole.
+            Button first = palette.Buttons["VBox"];
+            foreach (Button button in palette.Buttons.Values)
+            {
+                Assert.Equal(first.Bounds.X, button.Bounds.X);
+                TextBlock name = button.GetLogicalDescendants().OfType<TextBlock>().Single();
+                Assert.True(name.DesiredSize.Width <= name.Bounds.Width + 0.5, $"{name.Text} is cut short");
+            }
+
+            palette.Headings[FxmlCatalog.Containers].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.UpdateLayout();
+            Assert.False(palette.Buttons["VBox"].IsEffectivelyVisible);
+            Assert.True(palette.Buttons["Label"].IsEffectivelyVisible);
+            palette.Headings[FxmlCatalog.Containers].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.UpdateLayout();
+            Assert.True(palette.Buttons["VBox"].IsEffectivelyVisible);
+        }
+        finally
+        {
+            window.Close();
+        }
     }
 
     private async Task<EditorWindow> OpenDesignAsync()

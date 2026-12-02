@@ -1,8 +1,8 @@
 namespace WayfarerWanderer.App.Fxml;
 
 /// <summary>A control the designer's palette offers: its name, the group it is listed in, the class it imports, the
-/// element a drop writes (one line, self-closing) and the glyph its button shows.</summary>
-public sealed record FxmlPaletteEntry(string Name, string Group, string Import, string Snippet, string Glyph)
+/// element a drop writes (one line, self-closing) and its icon: path data in a 16 × 16 box, drawn as a stroke.</summary>
+public sealed record FxmlPaletteEntry(string Name, string Group, string Import, string Snippet, string Icon)
 {
     public override string ToString() => Name;
 }
@@ -15,9 +15,10 @@ public enum FxmlInspectorTab
     Events,
 }
 
-/// <summary>A property the Inspector edits: the attribute's name, its tab, the section heading it sits under, and the
-/// values it is chosen from (null for one typed).</summary>
-public sealed record FxmlProperty(string Name, FxmlInspectorTab Tab, string Section, IReadOnlyList<string>? Choices = null)
+/// <summary>A property the Inspector edits: the attribute's name, its tab, the section heading it sits under, the
+/// values it is chosen from (null for one typed), and the value JavaFX gives it where it is not written (null where the
+/// catalog does not say), which a choice's empty entry shows.</summary>
+public sealed record FxmlProperty(string Name, FxmlInspectorTab Tab, string Section, IReadOnlyList<string>? Choices = null, string? Default = null)
 {
     /// <summary>Whether it names a controller method (<c>onAction="#onConvert"</c>).</summary>
     public bool IsEvent => Tab == FxmlInspectorTab.Events;
@@ -33,22 +34,22 @@ public static class FxmlCatalog
     /// <summary>The palette, its containers first.</summary>
     public static readonly IReadOnlyList<FxmlPaletteEntry> Palette =
     [
-        Layout("VBox", "<VBox spacing=\"8\"/>", "≡"),
-        Layout("HBox", "<HBox spacing=\"8\"/>", "‖"),
-        Layout("GridPane", "<GridPane hgap=\"8\" vgap=\"8\"/>", "⊞"),
-        Layout("BorderPane", "<BorderPane/>", "▣"),
-        Layout("StackPane", "<StackPane/>", "▤"),
-        Layout("AnchorPane", "<AnchorPane/>", "+"),
-        Control("Label", "<Label text=\"Label\"/>", "A"),
-        Control("TextField", "<TextField promptText=\"Text\"/>", "▭"),
-        Control("PasswordField", "<PasswordField/>", "•"),
-        Control("Button", "<Button text=\"Button\"/>", "○"),
-        Control("ComboBox", "<ComboBox prefWidth=\"150\"/>", "▾"),
-        Control("CheckBox", "<CheckBox text=\"CheckBox\"/>", "☑"),
-        Control("RadioButton", "<RadioButton text=\"RadioButton\"/>", "◉"),
-        Control("TextArea", "<TextArea prefRowCount=\"3\"/>", "¶"),
-        Control("ListView", "<ListView prefHeight=\"120\"/>", "☰"),
-        Control("Separator", "<Separator/>", "—"),
+        Layout("VBox", "<VBox spacing=\"8\"/>", Box(2.5, 2.5, 11, 11, 1.5) + "M2.5 6.2H13.5M2.5 9.8H13.5"),
+        Layout("HBox", "<HBox spacing=\"8\"/>", Box(2.5, 2.5, 11, 11, 1.5) + "M6.2 2.5V13.5M9.8 2.5V13.5"),
+        Layout("GridPane", "<GridPane hgap=\"8\" vgap=\"8\"/>", Box(2.5, 2.5, 11, 11, 1.5) + "M8 2.5V13.5M2.5 8H13.5"),
+        Layout("BorderPane", "<BorderPane/>", Box(2.5, 2.5, 11, 11, 1.5) + "M2.5 5.5H13.5M2.5 10.5H13.5M5.5 5.5V10.5M10.5 5.5V10.5"),
+        Layout("StackPane", "<StackPane/>", Box(4.5, 4.5, 9, 9, 1.5) + "M2.5 11V4A1.5 1.5 0 0 1 4 2.5H11"),
+        Layout("AnchorPane", "<AnchorPane/>", Box(2.5, 2.5, 11, 11, 1.5) + "M8 5V11M5 8H11"),
+        Control("Label", "<Label text=\"Label\"/>", "M4 13L8 3L12 13M5.6 9.2H10.4"),
+        Control("TextField", "<TextField promptText=\"Text\"/>", Box(1.5, 4.5, 13, 7, 1.5) + "M4.5 6.5V9.5"),
+        Control("PasswordField", "<PasswordField/>", Box(1.5, 4.5, 13, 7, 1.5) + Ring(5, 8, 0.5) + Ring(8, 8, 0.5) + Ring(11, 8, 0.5)),
+        Control("Button", "<Button text=\"Button\"/>", Box(1.5, 4.5, 13, 7, 3.5)),
+        Control("ComboBox", "<ComboBox prefWidth=\"150\"/>", Box(1.5, 4.5, 13, 7, 1.5) + "M9.5 4.5V11.5M11 7.3L12 8.3L13 7.3"),
+        Control("CheckBox", "<CheckBox text=\"CheckBox\"/>", Box(2.5, 2.5, 11, 11, 2) + "M5.2 8.2L7.2 10.2L11 6"),
+        Control("RadioButton", "<RadioButton text=\"RadioButton\"/>", Ring(8, 8, 5.5) + Ring(8, 8, 2)),
+        Control("TextArea", "<TextArea prefRowCount=\"3\"/>", Box(1.5, 2.5, 13, 11, 1.5) + "M4.5 6H11.5M4.5 8.5H11.5M4.5 11H8.5"),
+        Control("ListView", "<ListView prefHeight=\"120\"/>", Box(1.5, 2.5, 13, 11, 1.5) + "M1.5 6.2H14.5M1.5 9.8H14.5"),
+        Control("Separator", "<Separator/>", "M2 8H14"),
     ];
 
     /// <summary>A BorderPane's regions, in the order a drop fills them.</summary>
@@ -95,23 +96,24 @@ public static class FxmlCatalog
         all.Add(new("style", FxmlInspectorTab.Properties, "Style"));
         if (simple == "Button")
         {
-            all.Add(new("defaultButton", FxmlInspectorTab.Properties, "Behaviour", Booleans));
-            all.Add(new("cancelButton", FxmlInspectorTab.Properties, "Behaviour", Booleans));
+            all.Add(new("defaultButton", FxmlInspectorTab.Properties, "Behaviour", Booleans, "false"));
+            all.Add(new("cancelButton", FxmlInspectorTab.Properties, "Behaviour", Booleans, "false"));
         }
         if (simple is "CheckBox" or "RadioButton" or "ToggleButton")
         {
-            all.Add(new("selected", FxmlInspectorTab.Properties, "Behaviour", Booleans));
+            all.Add(new("selected", FxmlInspectorTab.Properties, "Behaviour", Booleans, "false"));
         }
         if (TextInputs.Contains(simple) || simple == "ComboBox")
         {
-            all.Add(new("editable", FxmlInspectorTab.Properties, "Behaviour", Booleans));
+            // A text input is editable unless told not to be; a ComboBox is not unless told to be.
+            all.Add(new("editable", FxmlInspectorTab.Properties, "Behaviour", Booleans, simple == "ComboBox" ? "false" : "true"));
         }
         if (simple is "Label" or "TextArea")
         {
-            all.Add(new("wrapText", FxmlInspectorTab.Properties, "Behaviour", Booleans));
+            all.Add(new("wrapText", FxmlInspectorTab.Properties, "Behaviour", Booleans, "false"));
         }
-        all.Add(new("disable", FxmlInspectorTab.Properties, "Behaviour", Booleans));
-        all.Add(new("visible", FxmlInspectorTab.Properties, "Behaviour", Booleans));
+        all.Add(new("disable", FxmlInspectorTab.Properties, "Behaviour", Booleans, "false"));
+        all.Add(new("visible", FxmlInspectorTab.Properties, "Behaviour", Booleans, "true"));
 
         if (simple is "VBox" or "HBox")
         {
@@ -173,7 +175,15 @@ public static class FxmlCatalog
         return all;
     }
 
-    private static FxmlPaletteEntry Layout(string name, string snippet, string glyph) => new(name, Containers, "javafx.scene.layout." + name, snippet, glyph);
+    private static FxmlPaletteEntry Layout(string name, string snippet, string icon) => new(name, Containers, "javafx.scene.layout." + name, snippet, icon);
 
-    private static FxmlPaletteEntry Control(string name, string snippet, string glyph) => new(name, Controls, "javafx.scene.control." + name, snippet, glyph);
+    private static FxmlPaletteEntry Control(string name, string snippet, string icon) => new(name, Controls, "javafx.scene.control." + name, snippet, icon);
+
+    /// <summary>An icon's rounded rectangle, as path data.</summary>
+    private static string Box(double x, double y, double w, double h, double r) => FormattableString.Invariant(
+        $"M{x + r} {y}H{x + w - r}A{r} {r} 0 0 1 {x + w} {y + r}V{y + h - r}A{r} {r} 0 0 1 {x + w - r} {y + h}H{x + r}A{r} {r} 0 0 1 {x} {y + h - r}V{y + r}A{r} {r} 0 0 1 {x + r} {y}Z");
+
+    /// <summary>An icon's circle, as path data.</summary>
+    private static string Ring(double cx, double cy, double r) => FormattableString.Invariant(
+        $"M{cx - r} {cy}A{r} {r} 0 1 0 {cx + r} {cy}A{r} {r} 0 1 0 {cx - r} {cy}Z");
 }

@@ -290,6 +290,20 @@ public sealed class FxmlTextEditsTests
         Assert.Contains(FxmlTextEdits.Padding, FxmlCatalog.PropertiesOf("VBox", null).Select(p => p.Name));
     }
 
+    [Fact]
+    public void AnOnOffPropertyKnowsWhatJavaFxGivesItUnwritten()
+    {
+        static string? DefaultOf(string type, string name) => FxmlCatalog.PropertiesOf(type, "VBox").Single(p => p.Name == name).Default;
+        Assert.Equal("true", DefaultOf("Button", "visible"));
+        Assert.Equal("false", DefaultOf("Button", "disable"));
+        Assert.Equal("false", DefaultOf("Button", "defaultButton"));
+        Assert.Equal("true", DefaultOf("TextField", "editable"));
+        Assert.Equal("false", DefaultOf("ComboBox", "editable"));
+        Assert.Equal("false", DefaultOf("CheckBox", "selected"));
+        Assert.Equal("false", DefaultOf("Label", "wrapText"));
+        Assert.Null(DefaultOf("Button", "text"));
+    }
+
     private static FxmlNode Node(FxmlDocumentModel model, string name) => model.Nodes.First(n => n.Name == name);
 
     private static string Apply(string text, FxmlEdit? edit)

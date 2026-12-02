@@ -269,6 +269,15 @@ public sealed class FxmlPreviewPane : DockPanel
     {
         private readonly FxmlPreviewPane pane;
         private readonly Image image = new() { Stretch = Stretch.Fill };
+        // The frame's edge round the image: a hairline and a soft shadow, so a form's grey (JavaFX's #F4F4F4) does not
+        // melt into the light canvas round it. The image is its child, so the two are rounded to pixels as one.
+        private readonly Border sheet = new()
+        {
+            BorderThickness = new Thickness(1),
+            BoxShadow = BoxShadows.Parse("0 12 28 -12 #5E142337"),
+            IsHitTestVisible = false,
+            IsVisible = false,
+        };
         private readonly Border outline = new() { BorderThickness = new Thickness(2), IsHitTestVisible = false, IsVisible = false };
         private readonly Border badge;
         private readonly TextBlock badgeText = new() { Classes = { StyleClasses.Code }, FontSize = 11 };
@@ -280,10 +289,12 @@ public sealed class FxmlPreviewPane : DockPanel
             Background = Brushes.Transparent;
             Cursor = new Cursor(StandardCursorType.Hand);
             outline.Bind(Border.BorderBrushProperty, outline.GetResourceObservable(TokenKeys.Accent));
+            sheet.Bind(Border.BorderBrushProperty, sheet.GetResourceObservable(TokenKeys.WindowEdge));
+            sheet.Child = image;
             badge = new Border { Classes = { StyleClasses.Tag }, IsHitTestVisible = false, IsVisible = false, Child = badgeText };
             badge.Bind(Border.BackgroundProperty, badge.GetResourceObservable(TokenKeys.Accent));
             badgeText.Bind(TextBlock.ForegroundProperty, badgeText.GetResourceObservable(TokenKeys.AccentText));
-            Children.Add(image);
+            Children.Add(sheet);
             Children.Add(outline);
             Children.Add(badge);
             SizeChanged += (_, _) => AskScale();
@@ -359,7 +370,8 @@ public sealed class FxmlPreviewPane : DockPanel
             Size shown = new(design.Width * Zoom, design.Height * Zoom);
             drawnAt = new Rect(new Point(Math.Max(Room, (finalSize.Width - shown.Width) / 2), Math.Max(Room, (finalSize.Height - shown.Height) / 2)), shown);
             image.IsVisible = image.Source is not null;
-            image.Arrange(drawnAt);
+            sheet.IsVisible = image.IsVisible;
+            sheet.Arrange(drawnAt.Inflate(1));
             if (pane.outlined is { } element && image.IsVisible)
             {
                 Rect box = new(drawnAt.X + (element.Box.X * Zoom), drawnAt.Y + (element.Box.Y * Zoom), element.Box.Width * Zoom, element.Box.Height * Zoom);

@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
@@ -11,8 +12,8 @@ namespace WayfarerWanderer.App.Fxml;
 
 /// <summary>The designer's Inspector: the chosen element's properties on three tabs (Properties, Layout, Events) as the
 /// catalog offers them for its class and its parent's (<see cref="FxmlCatalog.PropertiesOf"/>), each a field showing the
-/// attribute as written. A typed field is taken on Enter or as it loses the keys (Escape puts it back); a chosen one at
-/// once. An empty value removes the attribute. Every change goes to the text as one undo step (<see cref="Edited"/>).</summary>
+/// attribute as written (an empty choice saying JavaFX's value where the catalog knows it). A typed field is taken on
+/// Enter or as it loses the keys (Escape puts it back); a chosen one at once. An empty value removes the attribute. Every change goes to the text as one undo step (<see cref="Edited"/>).</summary>
 public sealed class FxmlInspector : DockPanel
 {
     private readonly TextBlock subject = new() { Classes = { StyleClasses.Caption, StyleClasses.Muted }, VerticalAlignment = VerticalAlignment.Center };
@@ -354,6 +355,14 @@ public sealed class FxmlInspector : DockPanel
     private FormDropDown Choice(FxmlProperty property, IReadOnlyList<string> choices)
     {
         FormDropDown choice = new() { ItemsSource = (string[])[string.Empty, .. choices], SelectedItem = string.Empty, MinWidth = 120 };
+        if (property.Default is { } given)
+        {
+            // The empty entry (nothing written) says what JavaFX does then, greyed: a blank visible is true, a blank
+            // disable false, which a blank drop-down left to be remembered.
+            choice.ItemTemplate = new FuncDataTemplate<string>((value, _) => value is { Length: > 0 }
+                ? new TextBlock { Text = value }
+                : new TextBlock { Text = DefaultLabel(given), Classes = { StyleClasses.Muted } });
+        }
         choice.SelectionChanged += (_, _) =>
         {
             if (!setting && choice.SelectedItem is string value)
@@ -363,6 +372,9 @@ public sealed class FxmlInspector : DockPanel
         };
         return choice;
     }
+
+    /// <summary>What a choice's empty entry reads where JavaFX's value is known: <c>false (default)</c>.</summary>
+    public static string DefaultLabel(string given) => $"{given} (default)";
 
     /// <summary>A field's value taken: sent where it differs from the text's (an event's handler named with its <c>#</c>).</summary>
     private void Take(string name, string typed)
