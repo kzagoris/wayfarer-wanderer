@@ -54,11 +54,13 @@ views:
   - id: debugger
     label: Debugger
     img: debugger.webp
+    img2x: debugger@2x.webp
     alt: "Wayfarer Wanderer paused at a breakpoint on line 10 of Main.java. Inline values show name and line next to each statement, while the Debug tool window lists the call stack and locals."
     caption: "Paused at a breakpoint in Main.java. Variable values appear beside each line, with the call stack and locals in the Debug window."
   - id: problems
     label: Problems & quick fixes
     img: problems.webp
+    img2x: problems@2x.webp
     alt: "Main.java with an unresolved variable underlined in red. The problem card offers Change to 'line' and More actions (Alt+Enter), faded warnings appear at the end of their lines, and the Problems window lists 1 error and 2 warnings."
     caption: "Inline errors and warnings at the end of each line, hover quick fixes that undo in one step, and a project-wide Problems window."
 

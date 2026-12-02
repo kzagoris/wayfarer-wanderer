@@ -239,7 +239,8 @@ public sealed partial class ProjectStructureDialog
         {
             return "none on this machine";
         }
-        string name = JdkRegistry.Current.All().FirstOrDefault(j => PathNames.Same(j.Home, jdk.Home))?.Name ?? jdk.Home;
+        string resolved = JdkRegistry.Resolved(jdk.Home);
+        string name = JdkRegistry.Current.All().FirstOrDefault(j => PathNames.Same(j.Home, jdk.Home) || PathNames.Same(j.Home, resolved))?.Name ?? jdk.Home;
         return jdk.LanguageVersion is int level ? $"{name} (Java {level})" : name;
     }
 

@@ -83,8 +83,9 @@ document.addEventListener("alpine:init", () => {
     get download() { return this.downloads.find((d) => d.id === this.os) || this.downloads[0]; },
     get activeView() { return this.views.find((v) => v.id === this.view) || this.views[0]; },
     init() {
-      // Warm alternate hero views so switching is instant.
-      this.views.forEach((v) => { const i = new Image(); i.src = this.imgBase + v.img; });
+      // Warm alternate hero views at the display's density so switching is instant.
+      const hi = window.devicePixelRatio > 1;
+      this.views.forEach((v) => { const i = new Image(); i.src = this.imgBase + (hi && v.img2x ? v.img2x : v.img); });
     },
     async copy(text) {
       try { await navigator.clipboard.writeText(text.replace(/^\$ /gm, "").trim()); } catch (_) { /* selectable fallback */ }

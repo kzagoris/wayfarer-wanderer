@@ -54,7 +54,7 @@
         </div>
         <figure class="tilt">
           <div class="window">
-            <img :src="imgBase + activeView.img" :alt="activeView.alt" src="{{ printf "img/%s" (index $p.views 0).img | relURL }}" alt="{{ (index $p.views 0).alt }}" width="1600" height="975">
+            <img :src="imgBase + activeView.img" :srcset="imgBase + activeView.img + ' 1x, ' + imgBase + activeView.img2x + ' 2x'" :alt="activeView.alt" src="{{ printf "img/%s" (index $p.views 0).img | relURL }}" srcset="{{ printf "img/%s" (index $p.views 0).img | relURL }} 1x, {{ printf "img/%s" (index $p.views 0).img2x | relURL }} 2x" alt="{{ (index $p.views 0).alt }}" width="1152" height="702">
           </div>
           <figcaption class="layers mt-3.5 text-sm text-fog">
             {{ range $i, $v := $p.views }}<span{{ if ne $i 0 }} class="is-off"{{ end }} :class="{ 'is-off': view !== '{{ $v.id }}' }">{{ $v.caption }}</span>{{ end }}
@@ -115,12 +115,12 @@
       </div>
       <figure class="relative mt-10 rv rv-tilt" style="--i:3">
         <div class="window">
-          <img src="{{ "img/fxml-designer.webp" | relURL }}" alt="The Temperature Converter view in Design mode: Palette and Component Tree on the left with Button #convertBtn chosen, the real JavaFX canvas outlining the Convert button at line 22, and the Inspector showing fx:id convertBtn bound with @FXML and defaultButton true." width="1400" height="720" loading="lazy">
+          <img src="{{ "img/fxml-designer.webp" | relURL }}" srcset="{{ "img/fxml-designer.webp" | relURL }} 1x, {{ "img/fxml-designer@2x.webp" | relURL }} 2x" alt="The Temperature Converter view in Design mode: Palette and Component Tree on the left with Button #convertBtn chosen, the real JavaFX canvas outlining the Convert button at line 22, and the Inspector showing fx:id convertBtn bound with @FXML and defaultButton true." width="1152" height="600" loading="lazy">
         </div>
-        <span class="pin" style="left:8.4%;top:17.1%" aria-hidden="true">1</span>
-        <span class="pin" style="left:12.6%;top:53.3%" aria-hidden="true">2</span>
-        <span class="pin" style="left:66.4%;top:44.7%" aria-hidden="true">3</span>
-        <span class="pin" style="left:86.9%;top:17.1%" aria-hidden="true">4</span>
+        <span class="pin" style="left:10.8%;top:20.6%" aria-hidden="true">1</span>
+        <span class="pin" style="left:16.2%;top:55.5%" aria-hidden="true">2</span>
+        <span class="pin" style="left:67.4%;top:44.0%" aria-hidden="true">3</span>
+        <span class="pin" style="left:83.6%;top:20.6%" aria-hidden="true">4</span>
       </figure>
       <ol class="mt-8 grid gap-6 sm:grid-cols-2 lg:grid-cols-4" aria-label="Parts of the designer">
         <li class="rise fact" style="--i:0"><p class="fact-title"><span class="fact-n">1</span>Palette</p><p>Drag containers and controls onto the canvas or tree, and Wayfarer adds the missing imports.</p></li>
@@ -216,7 +216,7 @@
             <p class="mt-2.5 text-fog leading-relaxed">Create Java (IntelliJ, Maven, or Gradle), Kotlin (Maven or Gradle), or Spring Boot web projects. Pick a detected JDK, add one from disk, or select <b class="font-semibold text-snow">Download JDK…</b> directly in the dialog. You can also initialise Git with <span class="font-mono text-[0.88em] text-snow/85">.gitattributes</span> and <span class="font-mono text-[0.88em] text-snow/85">.editorconfig</span>. Files are staged first and moved into place only after generation finishes, so failed runs never leave a half-built folder behind.</p>
           </div>
           <div class="shot-inset">
-            <img src="{{ "img/new-project.webp" | relURL }}" alt="New Project dialog configuring a Spring Boot Java Gradle project on JDK temurin-21 with Create Git repository enabled." width="980" height="600" loading="lazy">
+            <img src="{{ "img/new-project.webp" | relURL }}" srcset="{{ "img/new-project.webp" | relURL }} 1x, {{ "img/new-project@2x.webp" | relURL }} 2x" alt="New Project dialog configuring a Spring Boot Java Gradle project on JDK temurin-21 with Create Git repository enabled." width="568" height="348" loading="lazy">
           </div>
         </article>
 
@@ -226,7 +226,7 @@
             <p class="mt-2.5 text-fog leading-relaxed">Press <kbd class="kc">F4</kbd> on a module in the project tree to open Project Structure, with each page showing its items, details, and problem count side by side. Set per-module JDKs, mark Sources, Resources, and Tests folders, change dependency scopes in place, and add libraries from Maven Central or from disk.</p>
           </div>
           <div class="shot-inset">
-            <img src="{{ "img/project-structure.webp" | relURL }}" alt="Project Structure Modules page showing the app module on temurin-24 at language level 17 with Sources, Resources, and Tests folders." width="1100" height="680" loading="lazy">
+            <img src="{{ "img/project-structure.webp" | relURL }}" srcset="{{ "img/project-structure.webp" | relURL }} 1x, {{ "img/project-structure@2x.webp" | relURL }} 2x" alt="Project Structure Modules page showing the app module on temurin-24 at language level 17 with Sources, Resources, and Tests folders." width="568" height="348" loading="lazy">
           </div>
         </article>
 

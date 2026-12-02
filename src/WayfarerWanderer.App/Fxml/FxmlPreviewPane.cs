@@ -355,7 +355,7 @@ public sealed class FxmlPreviewPane : DockPanel
                 // A pane not shown asks no scale, so it never undoes the one the shown pane asked.
                 return;
             }
-            double window = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
+            double window = (TopLevel.GetTopLevel(this)?.RenderScaling ?? 1) * InterfaceScale.Factor;
             pane.Model.Scale = window * FitZoom(Bounds.Size);
         }
 
