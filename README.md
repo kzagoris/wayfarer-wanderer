@@ -29,6 +29,15 @@ IntelliJ IDEA and [OpenIDEA](https://openidea.sh/en) aim to cover dozens of lang
 | **JVM tooling** | Mixed Java+Kotlin Maven, `F4` Project Structure, JDK downloads, Spring Boot starters, upcoming FXML designer | Full JVM & enterprise ecosystem | General LSP/DAP integration |
 | **Scope** | Edit, build, JUnit, debug, Git, terminal | Full suite + AI assistants + plugin ecosystem | Editor + DB client + HTTP client + WASM plugins |
 | **Licence** | MIT (no paid tier) | Free baseline + paid Ultimate tier | Apache-2.0 |
+| **Linux download** | `57 MiB` (`.tar.gz`) | `1.55 GiB` (`.tar.gz`) | `94 MiB` (`.deb`) · `161 MiB` (AppImage) |
+| **Installed on disk** | `129 MiB` | `4.6 GiB` | `261 MiB` (`.deb`) · `504 MiB` (AppImage) |
+| **Idle memory (PSS)** | `220 MiB` (1 process) | `2.05 GiB` (`2,098 MiB`) | `522 MiB` (3 processes incl. WebKitGTK) |
+| **Project window (warm)** | `2.3 s` | `8.2 s` | `1.1 s` |
+| **Ready, CPU settled** | `28.1 s` (JDT LS + `kotlin-lsp`) | `35.1 s` | `16.4 s` (JDT LS + Kotlin bridge) |
+| **Project memory (PSS)** | `1,915 MiB` (IDE + JDT LS + `kotlin-lsp`) | `2,799 MiB` | `1,524 MiB` (app + WebKitGTK + JDT LS + bridge) |
+| **Quit** | `0.1 s` (`95 ms` all processes) | `0.7 s` (`727 ms` main process) | `0.1 s` (`55 ms` main; Java helpers stay alive) |
+
+<sub>Measured on Arch Linux x64 (Intel Core i5-6600, Hyprland, full process-tree PSS from `/proc/*/smaps_rollup`, median of 3 runs): Wayfarer v0.2.1, OpenIDEA v0.1.56 (`.deb` native binary + WebKitGTK), and IntelliJ IDEA 2026.3.0.1. Project timings open `tests/fixtures/jvm/maven` (3-module mixed Java and Kotlin Maven reactor) with warm caches. Wayfarer runs both Eclipse JDT LS (985 MiB) and JetBrains `kotlin-lsp` (688 MiB) on top of its 245 MiB IDE process; OpenIDEA runs JDT LS (660 MiB) and its Kotlin build-tools daemon (308 MiB) on top of 556 MiB for its app and WebKitGTK processes (without starting `kotlin-lsp` until a Kotlin file is opened).</sub>
 
 ## Features
 
