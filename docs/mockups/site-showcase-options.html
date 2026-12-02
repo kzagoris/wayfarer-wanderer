@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Site showcase options — replacing “Browse unfamiliar code”</title>
+<style>
+@font-face { font-family: "Archivo"; font-weight: 100 900; src: url("../../site/static/fonts/archivo-latin.woff2") format("woff2"); }
+@font-face { font-family: "Geist"; font-weight: 100 900; src: url("../../site/static/fonts/geist-latin.woff2") format("woff2"); }
+@font-face { font-family: "Geist Mono"; font-weight: 100 900; src: url("../../site/static/fonts/geist-mono-latin.woff2") format("woff2"); }
+:root {
+  --night: oklch(0.17 0.024 205); --night-2: oklch(0.205 0.03 204); --night-3: oklch(0.245 0.036 203);
+  --teal: oklch(0.335 0.052 201); --line: oklch(0.32 0.034 203); --fog: oklch(0.77 0.025 198);
+  --snow: oklch(0.965 0.008 190); --amber: oklch(0.85 0.14 75); --ink: oklch(0.33 0.052 201);
+  --java: oklch(0.82 0.085 190); --kotlin: oklch(0.76 0.13 300); --green: oklch(0.82 0.11 145); --dim: oklch(0.58 0.025 200);
+}
+* { box-sizing: border-box; margin: 0; }
+body { background: oklch(0.13 0.02 205); color: var(--snow); font-family: "Geist", sans-serif; padding: 36px; width: 1720px; -webkit-font-smoothing: antialiased; }
+h1 { font-family: "Archivo"; font-weight: 800; letter-spacing: -0.03em; font-size: 30px; }
+.sub { color: var(--fog); margin-top: 6px; font-size: 15px; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-top: 26px; }
+.opt { background: var(--night); border-radius: 18px; box-shadow: 0 0 0 1px var(--line); padding: 26px 30px 30px; }
+.tag { display: inline-flex; gap: 10px; align-items: center; font-family: "Geist Mono"; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--ink); background: var(--amber); padding: 4px 10px; border-radius: 6px; font-weight: 600; }
+.what { color: var(--fog); font-size: 13px; margin: 10px 0 22px; line-height: 1.5; }
+.what b { color: var(--snow); font-weight: 600; }
+.eyebrow { font-family: "Geist Mono"; font-size: 11.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--amber); }
+.title { font-family: "Archivo"; font-weight: 800; letter-spacing: -0.035em; font-size: 31px; line-height: 1.04; margin-top: 6px; }
+.lede { color: var(--fog); font-size: 14px; line-height: 1.6; margin-top: 12px; }
+.lede b { color: var(--snow); font-weight: 600; }
+.panel { background: var(--night-2); border-radius: 14px; box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
+.window { border-radius: 12px; background: var(--night-2); box-shadow: 0 0 0 1px var(--line), 0 30px 60px -24px oklch(0.04 0.015 205 / .9); overflow: hidden; }
+.seg { display: inline-flex; padding: 3px; border-radius: 9px; background: var(--night-2); box-shadow: inset 0 0 0 1px var(--line); }
+.seg span { font-size: 12px; color: var(--fog); padding: 5px 11px; border-radius: 7px; }
+.seg span.on { background: var(--teal); color: var(--snow); }
+.crop { container-type: inline-size; }
+.crop > div { aspect-ratio: 1374 / 544; background: url("javafx-fxml-designer.png") no-repeat; background-size: calc(100cqw * 1440 / 1374) auto; background-position: calc(-33cqw / 1374 * 100) calc(-783cqw / 1374 * 100); }
+.crop.split > div { aspect-ratio: 1374 / 534; background-position: calc(-33cqw / 1374 * 100) calc(-172cqw / 1374 * 100); }
+.mono { font-family: "Geist Mono"; }
+.code { font-family: "Geist Mono"; font-size: 11px; line-height: 1.75; padding: 12px 14px; white-space: pre; }
+.k { color: var(--kotlin); } .s { color: var(--green); } .f { color: var(--amber); } .c { color: var(--dim); } .t { color: var(--java); } .h { color: var(--dim); font-style: italic; }
+.hl { background: oklch(0.85 0.14 75 / .16); box-shadow: 0 0 0 1px oklch(0.85 0.14 75 / .7); border-radius: 3px; }
+.add { display: block; background: oklch(0.82 0.11 145 / .12); box-shadow: inset 2px 0 0 var(--green); margin: 0 -14px; padding: 0 14px; }
+.ftabs { display: flex; border-bottom: 1px solid var(--line); font-family: "Geist Mono"; font-size: 11px; }
+.ftabs span { padding: 8px 12px; color: var(--fog); }
+.ftabs span.on { color: var(--snow); box-shadow: inset 0 -2px 0 var(--amber); }
+.note { margin-top: 18px; padding-top: 14px; border-top: 1px dashed var(--line); font-size: 12.5px; color: var(--fog); line-height: 1.55; }
+.note b { color: var(--snow); font-weight: 600; }
+.pin { position: absolute; width: 22px; height: 22px; border-radius: 50%; background: var(--amber); color: var(--ink); font: 700 12px/22px "Geist Mono"; text-align: center; box-shadow: 0 0 0 3px oklch(0.17 0.024 205 / .8); }
+.facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 16px; }
+.fact { font-size: 12px; line-height: 1.45; color: var(--fog); }
+.fact b { display: flex; gap: 7px; align-items: center; color: var(--snow); font-size: 12.5px; margin-bottom: 3px; }
+.fact b i { font-style: normal; width: 18px; height: 18px; border-radius: 50%; background: var(--amber); color: var(--ink); font: 700 10.5px/18px "Geist Mono"; text-align: center; }
+.steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+.step { border-radius: 10px; padding: 9px 11px; font-size: 12px; color: var(--fog); background: var(--night-2); box-shadow: inset 0 0 0 1px var(--line); line-height: 1.45; }
+.step.on { background: var(--teal); box-shadow: inset 0 0 0 1px oklch(0.85 0.14 75 / .6); color: var(--snow); }
+.step .mono { display: block; color: var(--amber); font-size: 11px; margin-bottom: 2px; }
+.chip { display: inline-block; font-size: 11px; font-weight: 600; padding: 4px 9px; border-radius: 6px; background: var(--amber); color: var(--ink); }
+.qdoc { position: absolute; width: 300px; background: oklch(0.23 0.03 204); border-radius: 10px; box-shadow: 0 0 0 1px var(--line), 0 24px 40px -12px oklch(0.04 0.015 205 / .9); padding: 12px 14px; font-size: 12px; line-height: 1.5; color: var(--fog); }
+.qdoc .sig { font-family: "Geist Mono"; font-size: 10.5px; color: var(--snow); background: var(--night-3); border-radius: 6px; padding: 6px 8px; margin-bottom: 8px; }
+.qdoc .row { display: grid; grid-template-columns: 70px 1fr; gap: 6px; margin-top: 6px; font-size: 11.5px; }
+.qdoc .row span:first-child { color: var(--dim); }
+.ih { font-family: "Geist"; font-size: 10.5px; color: var(--fog); background: var(--night-3); border-radius: 4px; padding: 0 5px; margin-right: 3px; }
+</style>
+</head>
+<body>
+<h1>What replaces “Browse unfamiliar code without running it”</h1>
+<p class="sub">Four showcases, drawn in the site’s own styles. A and B frame the JavaFX designer differently; C and D are other features that can sit beside either. The screenshots here are crops of the designer mockup; the site would use real headless renders.</p>
+
+<div class="grid">
+
+<!-- A: Code | Split | Design switcher -->
+<section class="opt">
+  <span class="tag">A · Mode switcher split</span>
+  <p class="what"><b>JavaFX designer</b> as a split like “Java and Kotlin”: copy on one side, a window on the other with a <b>Code · Split · Design</b> control that swaps three real renders, like the hero’s Debugger / Problems switch.</p>
+  <div style="display:grid;grid-template-columns:0.82fr 1.3fr;gap:24px;align-items:center">
+    <div>
+      <p class="eyebrow">JavaFX designer</p>
+      <h2 class="title">Draw the view. Keep clean FXML.</h2>
+      <p class="lede">Open a <b>.fxml</b> file and switch to <b>Split</b> for a live preview drawn by real JavaFX with your CSS, or to <b>Design</b> to drag controls from the Palette.</p>
+      <p class="lede" style="font-size:13px">Every drop and Inspector change is one plain edit to the text, so <span class="mono" style="font-size:12px;color:var(--snow)">Ctrl+Z</span> and Git diffs stay readable.</p>
+    </div>
+    <div>
+      <div style="display:flex;justify-content:flex-end;margin-bottom:10px"><div class="seg"><span>Code</span><span>Split</span><span class="on">Design</span></div></div>
+      <div class="window crop"><div></div></div>
+      <p style="font-size:11.5px;color:var(--fog);margin-top:8px">Design mode: Palette and Component Tree, the real JavaFX canvas, the Inspector.</p>
+    </div>
+  </div>
+  <p class="note"><b>Strength:</b> familiar pattern on the page, three real pictures tell the story. <b>Cost:</b> three new headless renders (Code, Split, Design).</p>
+</section>
+
+<!-- B: Full-width spotlight -->
+<section class="opt">
+  <span class="tag">B · Full-width spotlight</span>
+  <p class="what"><b>JavaFX designer</b> as its own wide band between the splits and the bento grid: centred heading, one large Design render with numbered pins, four facts under it keyed to the pins.</p>
+  <div style="text-align:center">
+    <p class="eyebrow">New in 0.3 · JavaFX</p>
+    <h2 class="title" style="font-size:34px">A visual FXML designer, drawn by real JavaFX</h2>
+  </div>
+  <div style="position:relative;margin-top:18px">
+    <div class="window crop"><div></div></div>
+    <span class="pin" style="left:6%;top:12%">1</span>
+    <span class="pin" style="left:6%;top:52%">2</span>
+    <span class="pin" style="left:44%;top:40%">3</span>
+    <span class="pin" style="left:81%;top:13%">4</span>
+  </div>
+  <div class="facts">
+    <p class="fact"><b><i>1</i>Palette</b>Drag 16 containers and controls onto the canvas or the tree.</p>
+    <p class="fact"><b><i>2</i>Component Tree</b>Reorder with Alt+↑/↓ or a drag; Delete removes the element’s lines.</p>
+    <p class="fact"><b><i>3</i>Real canvas</b>Your JDK, FXMLLoader and CSS render it; click a control to reach its tag.</p>
+    <p class="fact"><b><i>4</i>Inspector</b>Properties, Layout and Events, each change one undo step.</p>
+  </div>
+  <p class="note"><b>Strength:</b> the biggest, most “advanced” moment on the page; one render to make. <b>Cost:</b> a wide band breaks the left/right rhythm, so it reads as a headline feature, not a peer.</p>
+</section>
+
+<!-- C: Controller sync demo -->
+<section class="opt">
+  <span class="tag">C · View ↔ controller demo</span>
+  <p class="what"><b>@FXML controller sync</b> as a live code demo, like the Ctrl+B jump: the FXML and its controller side by side; the loop plays <b>Bind @FXML</b>, <b>Create Handler</b>, then a rename, highlighting what each writes. No screenshots needed.</p>
+  <div style="display:grid;grid-template-columns:0.7fr 1.5fr;gap:22px;align-items:center">
+    <div>
+      <p class="eyebrow">Scene Builder, built in</p>
+      <h2 class="title" style="font-size:28px">The view and its controller stay in step</h2>
+      <p class="lede" style="font-size:13.5px"><b>Create Handler</b> writes <span class="mono" style="font-size:12px;color:var(--snow)">onAction="#onConvert"</span> and the <span class="mono" style="font-size:12px;color:var(--snow)">@FXML</span> method together. Rename an <span class="mono" style="font-size:12px;color:var(--snow)">fx:id</span> and the field follows. <span class="mono" style="font-size:12px;color:var(--snow)">Ctrl+B</span> jumps between them.</p>
+    </div>
+    <div class="panel">
+      <div style="display:grid;grid-template-columns:0.9fr 1.1fr">
+        <div style="border-right:1px solid var(--line)">
+          <div class="ftabs"><span class="on">temp-converter.fxml</span></div>
+<div class="code"><span class="c">&lt;HBox</span> <span class="t">spacing</span>=<span class="s">"8"</span><span class="c">&gt;</span>
+  <span class="c">&lt;TextField</span> <span class="t">fx:id</span>=<span class="s">"celsius"</span><span class="c">/&gt;</span>
+  <span class="c">&lt;Button</span> <span class="t">text</span>=<span class="s">"Convert"</span>
+    <span class="hl"><span class="t">onAction</span>=<span class="s">"#onConvert"</span></span><span class="c">/&gt;</span>
+<span class="c">&lt;/HBox&gt;</span>
+<span class="c">&lt;Label</span> <span class="t">fx:id</span>=<span class="s">"result"</span><span class="c">/&gt;</span></div>
+        </div>
+        <div>
+          <div class="ftabs"><span class="on">TempConverterController.java</span></div>
+<div class="code"><span class="f">@FXML</span> TextField celsius;
+<span class="f">@FXML</span> Label result;
+
+<span class="add"><span class="f">@FXML</span>
+<span class="k">private void</span> <span class="f">onConvert</span>(ActionEvent e) {
+  <span class="c">|</span>
+}</span></div>
+        </div>
+      </div>
+      <div style="border-top:1px solid var(--line);padding:9px 12px;display:flex;gap:10px;align-items:center;font-size:11.5px;color:var(--fog)"><span class="chip">Create Handler</span> wrote 2 files · one undo step each</div>
+    </div>
+  </div>
+  <div class="steps">
+    <div class="step"><span class="mono">Bind @FXML</span>Adds the typed field and its import</div>
+    <div class="step on"><span class="mono">Create Handler</span>View attribute + controller method</div>
+    <div class="step"><span class="mono">Rename</span>fx:id and #handler rename both sides</div>
+  </div>
+  <p class="note"><b>Strength:</b> shows depth (two files edited correctly), cheap to build, sharp on every screen size. <b>Pairs well</b> with A or B.</p>
+</section>
+
+<!-- D: Code insight -->
+<section class="opt">
+  <span class="tag">D · Code insight split</span>
+  <p class="what"><b>IntelliJ-style code insight</b> (not FXML): parameter and type hints, Quick Documentation laid out like IntelliJ’s, hover cards, and stepping into <b>-sources.jar</b> and JDK sources. Code pane with a floating doc card.</p>
+  <div style="display:grid;grid-template-columns:0.8fr 1.4fr;gap:22px;align-items:center">
+    <div>
+      <p class="eyebrow">Code insight</p>
+      <h2 class="title" style="font-size:28px">Hints and docs where you read the code</h2>
+      <p class="lede" style="font-size:13.5px">Parameter and type hints from both servers, <span class="mono" style="font-size:12px;color:var(--snow)">Ctrl+Q</span> Quick Documentation with IntelliJ’s layout, and library sources one <span class="mono" style="font-size:12px;color:var(--snow)">Ctrl+B</span> away.</p>
+    </div>
+    <div class="panel" style="position:relative;height:300px">
+      <div class="ftabs"><span class="on">Main.java</span></div>
+<div class="code"><span class="k">var</span><span class="ih">List&lt;String&gt;</span> names = List.<span class="f">of</span>(<span class="ih">e1:</span><span class="s">"Wayfarer"</span>, <span class="ih">e2:</span><span class="s">"Wanderer"</span>);
+<span class="k">var</span><span class="ih">String</span> joined = String.<span class="hl"><span class="f">join</span></span>(<span class="ih">delimiter:</span><span class="s">", "</span>, names);
+System.out.<span class="f">println</span>(joined);</div>
+      <div class="qdoc" style="left:120px;top:112px;width:330px">
+        <div class="sig">public static String join(CharSequence delimiter, Iterable&lt;? extends CharSequence&gt; elements)</div>
+        Returns a new String composed of copies of the elements joined together with a copy of the delimiter.
+        <div class="row"><span>Params</span><span><span class="mono" style="color:var(--snow)">delimiter</span> – a sequence of characters used to separate each element</span></div>
+        <div class="row"><span>Since</span><span>1.8</span></div>
+      </div>
+    </div>
+  </div>
+  <p class="note"><b>Strength:</b> speaks to everyday Java/Kotlin users, not only JavaFX. <b>Cost:</b> one headless render of a Quick Documentation card (or keep it as HTML like here).</p>
+</section>
+
+</div>
+</body>
+</html>

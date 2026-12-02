@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Scroll reveal options</title>
+<style>
+  :root {
+    --night: oklch(0.17 0.024 205); --night-2: oklch(0.205 0.03 204); --night-3: oklch(0.245 0.036 203);
+    --teal: oklch(0.335 0.052 201); --line: oklch(0.32 0.034 203); --fog: oklch(0.77 0.025 198);
+    --snow: oklch(0.965 0.008 190); --amber: oklch(0.85 0.14 75); --kotlin: oklch(0.76 0.13 300);
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: oklch(0.13 0.02 205); color: var(--snow); font: 14px/1.45 "Segoe UI", system-ui, sans-serif; padding: 28px 32px 34px; width: 1280px; }
+  h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
+  .sub { color: var(--fog); margin-top: 4px; }
+  .opt { margin-top: 26px; }
+  .opt-head { display: flex; align-items: baseline; gap: 12px; }
+  .opt-head b { font-size: 17px; }
+  .tag { font: 600 11px/1 Consolas, monospace; padding: 4px 7px; border-radius: 99px; background: var(--teal); color: var(--amber); }
+  .opt-head span.note { color: var(--fog); font-size: 13px; }
+  .strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-top: 10px; }
+  .cap { font: 11px Consolas, monospace; color: var(--fog); margin-top: 5px; text-align: center; }
+
+  /* One mini "split" section, drawn at progress --p (0 = just entering, 1 = settled). */
+  .frame { --dur: 0.55; height: 176px; border-radius: 10px; background: var(--night); box-shadow: inset 0 0 0 1px var(--line); padding: 18px 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: center; overflow: hidden; position: relative; }
+  .frame::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: linear-gradient(90deg, var(--amber) calc(var(--p) * 100%), transparent 0); opacity: 0.55; }
+  .el { --e: clamp(0, calc((var(--p) - var(--d, 0)) / var(--dur)), 1); }
+  .eyebrow { font: 600 8.5px/1 Consolas, monospace; letter-spacing: 0.08em; color: var(--amber); text-transform: uppercase; }
+  .h { font: 800 15px/1.05 "Segoe UI", sans-serif; letter-spacing: -0.03em; margin-top: 6px; }
+  .bar { height: 5px; border-radius: 3px; background: oklch(0.77 0.025 198 / 0.45); margin-top: 6px; }
+  .para { margin-top: 6px; }
+  .panel { height: 120px; border-radius: 8px; background: var(--night-2); box-shadow: inset 0 0 0 1px var(--line); padding: 10px; font: 8.5px/1.7 Consolas, monospace; color: var(--fog); }
+  .panel .k { color: var(--kotlin); } .panel .f { color: var(--amber); }
+  .panel .tabs { display: flex; gap: 8px; border-bottom: 1px solid var(--line); padding-bottom: 5px; margin-bottom: 6px; color: var(--snow); }
+  .panel .tabs span:first-child { border-bottom: 1.5px solid var(--amber); }
+
+  /* A: Rise — every part fades up 24px, in reading order. */
+  .a .el { opacity: var(--e); transform: translateY(calc((1 - var(--e)) * 24px)); }
+  .a .panel { transform: translateY(calc((1 - var(--e)) * 36px)) scale(calc(0.96 + var(--e) * 0.04)); }
+
+  /* B: Split — text comes from its own side, the visual from the other. */
+  .b .text.el { opacity: var(--e); transform: translateX(calc((1 - var(--e)) * -46px)); }
+  .b .panel.el { opacity: var(--e); transform: translateX(calc((1 - var(--e)) * 46px)) scale(calc(0.95 + var(--e) * 0.05)); }
+
+  /* C: Ridge-led — the amber ridge draws first, the heading lifts out of a mask, the panel tilts flat. */
+  .c .ridge { display: block; width: 74px; height: 12px; margin-top: 4px; }
+  .c .ridge path { fill: none; stroke: var(--amber); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: calc(1 - var(--e)); }
+  .c .eyebrow.el { opacity: var(--e); }
+  .c .mask { overflow: hidden; }
+  .c .h.el { transform: translateY(calc((1 - var(--e)) * 110%)); margin-top: 0; }
+  .c .hwrap { margin-top: 4px; }
+  .c .para.el { opacity: var(--e); }
+  .c .panel.el { opacity: calc(0.15 + var(--e) * 0.85); transform: perspective(500px) rotateX(calc((1 - var(--e)) * 16deg)) scale(calc(0.93 + var(--e) * 0.07)); transform-origin: 50% 0; }
+</style>
+</head>
+<body>
+  <h1>Scroll reveal: three styles for every section</h1>
+  <p class="sub">Each strip is one section (eyebrow, heading, copy, demo panel) as it scrolls into view, left to right. The amber line under a frame is how far through the reveal it is.</p>
+
+  <div class="opt">
+    <div class="opt-head"><span class="tag">A</span><b>Rise</b><span class="note">Fade up 24 px in reading order: eyebrow → heading → copy → panel. Quiet, matches the bento cards today.</span></div>
+    <div class="strip a" data-frames></div>
+  </div>
+  <div class="opt">
+    <div class="opt-head"><span class="tag">B</span><b>Split</b><span class="note">Text slides in from its own side, the demo from the other. Follows the alternating left/right splits.</span></div>
+    <div class="strip b" data-frames></div>
+  </div>
+  <div class="opt">
+    <div class="opt-head"><span class="tag">C</span><b>Ridge-led</b><span class="note">A short amber ridge draws under the eyebrow, the heading lifts out of a mask, the panel tilts flat like the hero window.</span></div>
+    <div class="strip c" data-frames></div>
+  </div>
+
+<script>
+  const ridge = '<svg class="ridge el" style="--d:0;--dur:0.4" viewBox="0 0 74 12"><path pathLength="1" d="M1 5 L16 11 L26 4 L36 9 L54 2 L73 1"/></svg>';
+  const section = (kind) => `
+    <div class="text${kind === "b" ? " el" : ""}" style="--d:0">
+      <p class="eyebrow el" style="--d:0">Polyglot JVM</p>
+      ${kind === "c" ? ridge : ""}
+      <div class="${kind === "c" ? "mask hwrap" : ""}"><p class="h el" style="--d:${kind === "c" ? 0.15 : 0.1}">Java and Kotlin, working as one</p></div>
+      <div class="para el" style="--d:${kind === "c" ? 0.3 : 0.2}"><div class="bar"></div><div class="bar"></div><div class="bar" style="width:70%"></div></div>
+    </div>
+    <div class="panel el" style="--d:${kind === "b" ? 0 : kind === "c" ? 0.35 : 0.3}">
+      <div class="tabs"><span>Main.java</span><span>Greeting.kt</span></div>
+      <div><span class="k">public class</span> Main {</div>
+      <div>&nbsp;&nbsp;<span class="k">var</span> names = List.of(…);</div>
+      <div>&nbsp;&nbsp;GreetingKt.<span class="f">message</span>(n);</div>
+      <div>}</div>
+    </div>`;
+  const frames = [[0.05, "enters view"], [0.32, "a third in"], [0.6, "two thirds in"], [1, "settled"]];
+  document.querySelectorAll("[data-frames]").forEach((strip) => {
+    const kind = [...strip.classList].find((c) => c.length === 1);
+    strip.innerHTML = frames.map(([p, cap]) =>
+      `<div><div class="frame" style="--p:${p}">${section(kind)}</div><p class="cap">${cap}</p></div>`).join("");
+  });
+</script>
+</body>
+</html>

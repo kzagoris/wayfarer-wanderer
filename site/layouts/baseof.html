@@ -17,7 +17,10 @@
   <meta name="twitter:title" content="{{ $title }}">
   <meta name="twitter:description" content="{{ $desc }}">
   <meta name="twitter:image" content="{{ $ogImage }}">
-  <script>if (/[?&]still\b/.test(location.search)) document.documentElement.classList.add("still");</script>
+  <script>
+    if (/[?&]still\b/.test(location.search)) document.documentElement.classList.add("still");
+    else if ("IntersectionObserver" in window && !matchMedia("(prefers-reduced-motion: reduce)").matches) document.documentElement.classList.add("rv-on");
+  </script>
   <link rel="icon" type="image/png" href="{{ "favicon.png" | relURL }}">
   {{ $name := .Params.css | default "standard" }}
   {{ with (templates.Defer (dict "key" $name "data" $name)) }}
