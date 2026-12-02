@@ -20,6 +20,7 @@ public sealed partial class EditorWindow
     private KotlinClassBridge? kotlinClasses;
     private Task kotlinRefresh = Task.CompletedTask;
     private bool kotlinRefreshQueued;
+    private bool kotlinRefreshForceCompile;
     private bool semanticBusy;
     private readonly Dictionary<string, Task<JvmLanguageClient>> startingClients = [];
     private readonly SemaphoreSlim sourceSync = new(1, 1);
@@ -109,6 +110,7 @@ public sealed partial class EditorWindow
         kotlinClasses?.Dispose();
         kotlinClasses = null;
         kotlinRefreshQueued = false;
+        kotlinRefreshForceCompile = false;
         lastRename = null;
     }
 
@@ -123,7 +125,7 @@ public sealed partial class EditorWindow
         CancellationToken token = semanticLifetime.Token;
         foreach (JvmLanguageClient client in languageClients.Values.Where(client => !client.HasExited))
             UnawaitedWork.Observe(client.ReloadModelAsync(snapshot, token));
-        RefreshKotlinClasses();
+        RefreshKotlinClasses(forceCompile: true);
         StartLanguageServers();
     }
 
@@ -131,9 +133,15 @@ public sealed partial class EditorWindow
     /// completion or rename. Tests turn it off so opening a fixture starts no server.</summary>
     public static bool StartsLanguageServersOnOpen { get; set; } = true;
 
-    /// <summary>Starts the server of each language the project's sources are written in, one after the other, so the
-    /// first completion finds it running. A server that cannot start says nothing here; the first ask tries again and
-    /// reports why.</summary>
+    private string? WorkspaceCacheRoot() =>
+        EditorApplication.State is { } state && Session is { } session
+            ? Shell.State.ProjectState.FolderOf(state.Root, session.Root)
+            : null;
+
+    /// <summary>Starts the server of each language needed right away: Java on any project with Java sources, and Kotlin
+    /// on Kotlin-only projects or when a Kotlin file is already open. In mixed projects, the Kotlin server starts as
+    /// soon as a Kotlin file opens so Java-only sessions avoid its startup CPU and memory. A server that cannot start
+    /// says nothing here; the first ask tries again and reports why.</summary>
     private void StartLanguageServers()
     {
         if (!StartsLanguageServersOnOpen || Session is not { IsTrusted: true, Snapshot: { } snapshot } session) return;
@@ -145,14 +153,36 @@ public sealed partial class EditorWindow
             try
             {
                 IReadOnlyList<string> languages = await Task.Run(() => SourceLanguages(snapshot, lifetime), lifetime);
+                bool hasJava = languages.Contains("java", StringComparer.Ordinal);
                 foreach (string language in languages)
                 {
                     if (lifetime.IsCancellationRequested || Session != session || !session.IsTrusted) return;
+                    if (language == "kotlin" && hasJava && !OpenSourcePaths.Any(p => Language(p) == "kotlin"))
+                    {
+                        continue;
+                    }
                     try { await StartedClientAsync(language); }
                     catch (Exception error) when (error is not OperationCanceledException) { /* reported on the first ask */ }
                 }
             }
             catch (OperationCanceledException) { }
+        }
+    }
+
+    /// <summary>Starts the language server for an opened source file in a trusted workspace when background server
+    /// startup is enabled, so deferred servers (such as Kotlin in a mixed project) warm up as soon as a file opens.</summary>
+    private void EnsureLanguageServerStarted(string path)
+    {
+        if (!StartsLanguageServersOnOpen || Session is not { IsTrusted: true, Snapshot: not null } session) return;
+        if (Language(path) is not { } language || !PathNames.IsUnder(PathNames.Canonical(path), PathNames.Canonical(session.Root))) return;
+        if (languageClients.TryGetValue(language, out var running) && !running.HasExited) return;
+        if (startingClients.TryGetValue(language, out var starting) && !starting.IsCompleted) return;
+        UnawaitedWork.Observe(StartSilentlyAsync());
+
+        async Task StartSilentlyAsync()
+        {
+            try { await StartedClientAsync(language); }
+            catch (Exception error) when (error is not OperationCanceledException) { /* reported on the first ask */ }
         }
     }
 
@@ -261,7 +291,7 @@ public sealed partial class EditorWindow
             StatusText = message;
             try
             {
-                JvmLanguageClient client = await JvmLanguageClient.StartAsync(Session!.Root, language, lifetime, Session.Snapshot);
+                JvmLanguageClient client = await JvmLanguageClient.StartAsync(Session!.Root, language, lifetime, Session.Snapshot, WorkspaceCacheRoot());
                 if (lifetime.IsCancellationRequested)
                 {
                     await client.DisposeAsync();
@@ -282,14 +312,16 @@ public sealed partial class EditorWindow
         }
     }
 
-    /// <summary>On Maven, recompiles Kotlin and hands its classes to the Java server, so Java sees Kotlin declarations.
-    /// Saves during a refresh coalesce into one more refresh.</summary>
-    private void RefreshKotlinClasses()
+    /// <summary>On Maven, ensures Kotlin classes are compiled and handed to the Java server, so Java sees Kotlin
+    /// declarations. Saves during a refresh coalesce into one more refresh.</summary>
+    private void RefreshKotlinClasses(bool forceCompile = false)
     {
         if (Session is not { IsTrusted: true, Snapshot: { } snapshot } || !KotlinClassBridge.Applies(snapshot) ||
-            !languageClients.TryGetValue("java", out var java) || kotlinRefreshQueued) return;
+            !languageClients.TryGetValue("java", out var java)) return;
+        if (forceCompile) kotlinRefreshForceCompile = true;
+        if (kotlinRefreshQueued) return;
         kotlinRefreshQueued = true;
-        kotlinClasses ??= new();
+        kotlinClasses ??= new(cacheRoot: WorkspaceCacheRoot());
         KotlinClassBridge bridge = kotlinClasses;
         CancellationToken token = semanticLifetime.Token;
         kotlinRefresh = RunAsync(kotlinRefresh);
@@ -300,7 +332,9 @@ public sealed partial class EditorWindow
             try { await previous; } catch (Exception) { /* reported by the earlier refresh */ }
             if (token.IsCancellationRequested) return;
             kotlinRefreshQueued = false;
-            try { await bridge.RefreshAsync(java, snapshot, cancel: token); }
+            bool compile = kotlinRefreshForceCompile;
+            kotlinRefreshForceCompile = false;
+            try { await bridge.RefreshAsync(java, snapshot, cancel: token, forceCompile: compile); }
             catch (OperationCanceledException) { }
             catch (Exception error) when (!token.IsCancellationRequested) { BuildTool.Append(error.Message); }
         }

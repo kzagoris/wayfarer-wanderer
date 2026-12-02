@@ -413,7 +413,8 @@ public static class Themes
         FluentTheme fluent = app.Styles.OfType<FluentTheme>().Single();
         foreach (ThemeVariant variant in (ThemeVariant[])[ThemeVariant.Dark, ThemeVariant.Light])
         {
-            if (app.TryGetResource(TokenKeys.Accent, variant, out object? found) && found is ISolidColorBrush accent)
+            if (app.TryGetResource(TokenKeys.Accent, variant, out object? found) && found is ISolidColorBrush accent
+                && (!fluent.Palettes.TryGetValue(variant, out ColorPaletteResources? existing) || existing.Accent != accent.Color))
             {
                 fluent.Palettes[variant] = new ColorPaletteResources { Accent = accent.Color };
             }

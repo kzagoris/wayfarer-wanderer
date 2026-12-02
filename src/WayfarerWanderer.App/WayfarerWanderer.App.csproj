@@ -10,7 +10,12 @@
     <!-- The name the executable's version details carry, which Task Manager and Open with show. -->
     <Product>Wayfarer Wanderer</Product>
     <AssemblyTitle>Wayfarer Wanderer</AssemblyTitle>
+    <!-- Precompile managed code into native images on self-contained publishes to cut cold startup JIT overhead. -->
+    <PublishReadyToRun Condition="'$(SelfContained)' == 'true'">true</PublishReadyToRun>
   </PropertyGroup>
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
+  </ItemGroup>
   <ItemGroup>
     <!-- The window's typeface (Shell/Theme/WindowFonts.cs), Inter's hinted faces, and the looks Wayfarer carries. -->
     <AvaloniaResource Include="Shell/Fonts/*.ttf" />

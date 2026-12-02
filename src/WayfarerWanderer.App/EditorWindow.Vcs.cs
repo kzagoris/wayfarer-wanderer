@@ -330,7 +330,7 @@ public sealed partial class EditorWindow
         }
         if (savedKotlin)
         {
-            RefreshKotlinClasses();
+            RefreshKotlinClasses(forceCompile: true);
         }
         return Task.FromResult<string?>(null);
     }

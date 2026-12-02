@@ -14,6 +14,8 @@ public sealed class JvmLanguageClient : IAsyncDisposable
     private readonly Stream input;
     private readonly Stream output;
     private readonly string state;
+    private readonly bool ownsState;
+    private readonly FileStream? stateLock;
     private readonly object[] folders;
     private readonly SemaphoreSlim writes = new(1);
     private readonly ConcurrentDictionary<int, TaskCompletionSource<JsonElement>> pending = new();
@@ -28,11 +30,13 @@ public sealed class JvmLanguageClient : IAsyncDisposable
     private readonly string language;
     private string[] bundles = [];
 
-    private JvmLanguageClient(Process process, string state, string root, string language, WorkspaceSnapshot? snapshot)
+    private JvmLanguageClient(Process process, string state, bool ownsState, FileStream? stateLock, string root, string language, WorkspaceSnapshot? snapshot)
     {
         this.process = process;
         this.language = language;
         this.state = state;
+        this.ownsState = ownsState;
+        this.stateLock = stateLock;
         this.snapshot = snapshot;
         folders = [new { uri = new Uri(root).AbsoluteUri, name = Path.GetFileName(root) }];
         input = process.StandardInput.BaseStream;
@@ -43,14 +47,18 @@ public sealed class JvmLanguageClient : IAsyncDisposable
         reader = ReadAsync();
     }
 
-    public static async Task<JvmLanguageClient> StartAsync(string root, string language, CancellationToken cancel, WorkspaceSnapshot? snapshot = null)
+    public static async Task<JvmLanguageClient> StartAsync(string root, string language, CancellationToken cancel, WorkspaceSnapshot? snapshot = null, string? cacheRoot = null)
     {
         WorkspaceTrust.Check(root);
         cancel.ThrowIfCancellationRequested();
-        string state = Directory.CreateTempSubdirectory("wayfarer-lsp-").FullName;
+        (string state, bool ownsState, FileStream? stateLock) = AcquireState(cacheRoot, language);
         JvmLanguageClient? client = null;
         try
         {
+            if (!ownsState && language == "java")
+            {
+                PrepareJdtCache(state);
+            }
             ProcessStartInfo start = JvmLanguageServers.Command(language, root, state);
             // JDT LS loads Wayfarer's extension for Kotlin class folders. Without it Java still works; Kotlin stays invisible on Maven.
             string[] bundles = [];
@@ -66,7 +74,7 @@ public sealed class JvmLanguageClient : IAsyncDisposable
             start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
             Process process = await ChildProcesses.StartAsync(start).ConfigureAwait(false);
             ChildProcesses.HoldFamily(process);
-            client = new(process, state, root, language, snapshot) { BundleProblem = bundleProblem, bundles = bundles };
+            client = new(process, state, ownsState, stateLock, root, language, snapshot) { BundleProblem = bundleProblem, bundles = bundles };
             object initializationOptions = InitializationOptions(bundles, snapshot);
             JsonElement initialized = await client.RequestAsync("initialize", new
             {
@@ -100,8 +108,59 @@ public sealed class JvmLanguageClient : IAsyncDisposable
         catch
         {
             if (client is not null) await client.DisposeAsync().ConfigureAwait(false);
-            else Directory.Delete(state, true);
+            else
+            {
+                stateLock?.Dispose();
+                if (ownsState)
+                {
+                    try { Directory.Delete(state, true); } catch (IOException) { }
+                }
+            }
             throw;
+        }
+    }
+
+    /// <summary>Uses a persistent per-workspace cache folder when one is given and no other window holds its lock;
+    /// otherwise falls back to a private temporary folder deleted on exit.</summary>
+    private static (string State, bool OwnsState, FileStream? Lock) AcquireState(string? cacheRoot, string language)
+    {
+        if (!string.IsNullOrWhiteSpace(cacheRoot))
+        {
+            try
+            {
+                string persistent = Path.Combine(cacheRoot, "lsp", language);
+                Directory.CreateDirectory(persistent);
+                FileStream held = new(Path.Combine(persistent, ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                return (persistent, false, held);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                // Another window owns this workspace's cache, or the cache folder is not writable: use a private temp folder.
+            }
+        }
+        return (Directory.CreateTempSubdirectory("wayfarer-lsp-").FullName, true, null);
+    }
+
+    private static void PrepareJdtCache(string state)
+    {
+        try
+        {
+            string stampFile = Path.Combine(state, "jdtls.stamp");
+            string current = JvmLanguageServers.JdtInstallationFingerprint();
+            if (File.Exists(stampFile) && File.ReadAllText(stampFile).Trim() == current)
+            {
+                return;
+            }
+            string config = Path.Combine(state, "configuration");
+            if (Directory.Exists(config))
+            {
+                Directory.Delete(config, true);
+            }
+            File.WriteAllText(stampFile, current);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            // A stamp that cannot be updated leaves JDT LS to refresh its own configuration.
         }
     }
 
@@ -356,7 +415,11 @@ public sealed class JvmLanguageClient : IAsyncDisposable
         await process.WaitForExitAsync().ConfigureAwait(false);
         await Task.WhenAll(errors, reader).ConfigureAwait(false);
         process.Dispose();
-        try { Directory.Delete(state, true); } catch (IOException) { }
+        stateLock?.Dispose();
+        if (ownsState)
+        {
+            try { Directory.Delete(state, true); } catch (IOException) { }
+        }
     }
 }
 

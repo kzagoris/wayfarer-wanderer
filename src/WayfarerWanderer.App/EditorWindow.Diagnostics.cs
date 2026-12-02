@@ -468,10 +468,22 @@ public sealed partial class EditorWindow
 
     private void RefreshProblemsViews()
     {
-        ProblemsTool.Update(workspaceDiagnostics.Values.SelectMany(d => d), Session?.Root);
+        int count;
+        if (problemsTool is { } tool)
+        {
+            tool.Update(workspaceDiagnostics.Values.SelectMany(d => d), Session?.Root);
+            count = tool.Items.Count;
+        }
+        else
+        {
+            count = 0;
+            foreach (IReadOnlyList<JvmDiagnostic> list in workspaceDiagnostics.Values)
+            {
+                count += list.Count;
+            }
+        }
         if (ToolDock.Windows.FirstOrDefault(w => w.Id == ToolWindowIds.Problems) is { } problemsWindow)
         {
-            int count = ProblemsTool.Items.Count;
             problemsWindow.Title = count > 0 ? $"Problems {count}" : "Problems";
         }
         ShowProblemsWidget();

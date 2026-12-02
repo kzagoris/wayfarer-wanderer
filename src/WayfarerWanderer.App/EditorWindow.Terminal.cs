@@ -125,8 +125,14 @@ public sealed partial class EditorWindow
     /// <summary>The terminal follows a change of the settings, once it is built.</summary>
     private void TerminalSettingsChanged(SettingsChange change)
     {
-        FollowTerminalView(RunTool.Console.View, change.After, change.Before);
-        FollowTerminalView(DebugTool.Console.View, change.After, change.Before);
+        if (runTool is { } run)
+        {
+            FollowTerminalView(run.Console.View, change.After, change.Before);
+        }
+        if (debugTool is { } debug)
+        {
+            FollowTerminalView(debug.Console.View, change.After, change.Before);
+        }
         if (terminal is { } panel)
         {
             FollowTerminal(panel, change.After, change.Before);

@@ -16,14 +16,25 @@ public sealed partial class ProjectSession : IAsyncDisposable
     private readonly JvmLaunch launch = new();
     private readonly LaunchConfigurationStore launches;
 
+    private readonly Func<BuildToolWindow> buildWindow;
+    private readonly Func<TestToolWindow> testWindow;
+    private readonly Func<DebugToolWindow> debugWindow;
+    private readonly Func<RunToolWindow>? runWindow;
+
     public ProjectSession(string root, BuildToolWindow buildWindow, TestToolWindow testWindow, DebugToolWindow debugWindow,
         RunToolWindow? runWindow = null)
+        : this(root, () => buildWindow, () => testWindow, () => debugWindow, runWindow is null ? null : () => runWindow)
+    {
+    }
+
+    internal ProjectSession(string root, Func<BuildToolWindow> buildWindow, Func<TestToolWindow> testWindow, Func<DebugToolWindow> debugWindow,
+        Func<RunToolWindow>? runWindow = null)
     {
         Root = Path.GetFullPath(root);
-        RunWindow = runWindow;
-        BuildWindow = buildWindow;
-        TestWindow = testWindow;
-        DebugWindow = debugWindow;
+        this.runWindow = runWindow;
+        this.buildWindow = buildWindow;
+        this.testWindow = testWindow;
+        this.debugWindow = debugWindow;
         launches = new LaunchConfigurationStore(Path.Combine(Root, ".wayfarer", "launches"));
         // The last good model is kept in the IDE's state for this folder, never in the repository.
         string? cacheFile = EditorApplication.State is { } state
@@ -85,14 +96,14 @@ public sealed partial class ProjectSession : IAsyncDisposable
 
     public WorkspaceSnapshot? Snapshot => importer.State.Current;
 
-    public BuildToolWindow BuildWindow { get; }
+    public BuildToolWindow BuildWindow => buildWindow();
 
-    public TestToolWindow TestWindow { get; }
+    public TestToolWindow TestWindow => testWindow();
 
-    public DebugToolWindow DebugWindow { get; }
+    public DebugToolWindow DebugWindow => debugWindow();
 
     /// <summary>Where Run starts the program, in a console that takes its input; without one its output goes to Build.</summary>
-    public RunToolWindow? RunWindow { get; }
+    public RunToolWindow? RunWindow => runWindow?.Invoke();
 
     public ILaunchConfigurationStore Launches => launches;
 

@@ -22,6 +22,14 @@ public static class JvmLanguageServers
     /// <summary>The JDT LS directory that holds <c>plugins/</c>.</summary>
     public static string JdtHome() => Installation("WAYFARER_JDTLS_HOME", "redhat.java");
 
+    /// <summary>Identifies the installed JDT LS version so a cached OSGi configuration is refreshed after an upgrade.</summary>
+    internal static string JdtInstallationFingerprint()
+    {
+        string jdt = JdtHome();
+        string jar = Directory.GetFiles(Path.Combine(jdt, "plugins"), "org.eclipse.equinox.launcher_*.jar").Single();
+        return $"{Path.GetFullPath(jdt)}|{Path.GetFileName(jar)}";
+    }
+
     public static ProcessStartInfo Command(string language, string root, string state)
     {
         if (language == "kotlin")
@@ -43,7 +51,13 @@ public static class JvmLanguageServers
         string config = Path.Combine(jdt, OperatingSystem.IsWindows() ? "config_win" : OperatingSystem.IsMacOS() ? "config_mac" : "config_linux");
         string jar = Directory.GetFiles(Path.Combine(jdt, "plugins"), "org.eclipse.equinox.launcher_*.jar").Single();
         return ChildProcesses.Command(runtime,
-            ["-Declipse.application=org.eclipse.jdt.ls.core.id1", "-Dosgi.bundles.defaultStartLevel=4",
+            ["-Xms64m", "-Xmx1G",
+             "-XX:+UseG1GC", "-XX:+UseStringDeduplication",
+             "-XX:GCTimeRatio=4", "-XX:AdaptiveSizePolicyWeight=90",
+             "-XX:MinHeapFreeRatio=10", "-XX:MaxHeapFreeRatio=25",
+             "-Dsun.zip.disableMemoryMapping=true",
+             "-Djdk.xml.maxGeneralEntitySizeLimit=0", "-Djdk.xml.totalEntitySizeLimit=0",
+             "-Declipse.application=org.eclipse.jdt.ls.core.id1", "-Dosgi.bundles.defaultStartLevel=4",
              "-Declipse.product=org.eclipse.jdt.ls.core.product", "-Dosgi.sharedConfiguration.area=" + config,
              "-Dosgi.sharedConfiguration.area.readOnly=true", "-Dosgi.configuration.cascaded=true",
              // Eclipse metadata (.project, .classpath, .settings) stays in the server's data folder, not the user's tree.

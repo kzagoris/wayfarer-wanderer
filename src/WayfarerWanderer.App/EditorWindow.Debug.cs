@@ -60,6 +60,7 @@ public sealed partial class EditorWindow
         SwitcherFollowsFile(source);
         Title = $"Wayfarer Wanderer - {path}";
         Visited(path, source.Document, opened);
+        EnsureLanguageServerStarted(path);
     }
 
     private void SaveSource()
@@ -85,7 +86,7 @@ public sealed partial class EditorWindow
         document.MarkSaved();
         source.OnSaved(saved.Written);
         NotifyDocumentSaved(source.Path, document.Snapshot.ToString());
-        if (Language(source.Path) == "kotlin") RefreshKotlinClasses();
+        if (Language(source.Path) == "kotlin") RefreshKotlinClasses(forceCompile: true);
     }
 
     private string? TrySaveDocument(OpenDocument source)

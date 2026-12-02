@@ -36,6 +36,8 @@ public static partial class SystemContrast
 
     /// <summary>A read of GNOME's settings under way, which another look waits out rather than begins again.</summary>
     private static Task? reading;
+    private static long lastLinuxLook;
+    private static readonly TimeSpan LinuxLookCooldown = TimeSpan.FromSeconds(2);
 
     /// <summary>What the variable names in the system's place; null where it names nothing.</summary>
     public static ContrastAsked? Named
@@ -91,6 +93,12 @@ public static partial class SystemContrast
         {
             return;
         }
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (lastLinuxLook != 0 && System.Diagnostics.Stopwatch.GetElapsedTime(lastLinuxLook, now) < LinuxLookCooldown)
+        {
+            return;
+        }
+        lastLinuxLook = now;
         reading = LookOnLinuxAsync();
         IdeErrors.Observe(reading);
     }

@@ -20,11 +20,17 @@ public sealed partial class EditorWindow : Window
     public CodeEditor Editor { get; } = new();
     public BreakpointColumn Breakpoints { get; }
     public EditorActions Actions { get; }
-    public BuildToolWindow BuildTool { get; } = new();
-    public TestToolWindow TestsTool { get; } = new();
-    public DebugToolWindow DebugTool { get; } = new();
-    public ProblemsToolWindow ProblemsTool { get; } = new();
-    public FindToolWindow FindTool { get; } = new();
+    private BuildToolWindow? buildTool;
+    private TestToolWindow? testsTool;
+    private DebugToolWindow? debugTool;
+    private ProblemsToolWindow? problemsTool;
+    private FindToolWindow? findTool;
+
+    public BuildToolWindow BuildTool => buildTool ?? (BuildToolWindow)ToolDock[ToolWindowIds.Build].Content;
+    public TestToolWindow TestsTool => testsTool ?? (TestToolWindow)ToolDock[ToolWindowIds.Tests].Content;
+    public DebugToolWindow DebugTool => debugTool ?? (DebugToolWindow)ToolDock[ToolWindowIds.Debug].Content;
+    public ProblemsToolWindow ProblemsTool => problemsTool ?? (ProblemsToolWindow)ToolDock[ToolWindowIds.Problems].Content;
+    public FindToolWindow FindTool => findTool ?? (FindToolWindow)ToolDock[ToolWindowIds.Find].Content;
     /// <summary>The open folder's files, its modules and source roots marked: the Project tool window, at the left.</summary>
     public ExplorerView Explorer { get; } = new();
     /// <summary>The tool windows' dock, around the editor: Build, Tests and Debug start at the bottom.</summary>
@@ -137,13 +143,15 @@ public sealed partial class EditorWindow : Window
         ForgetPlaces();
         ResetOpenDocuments();
         FxmlPreviews.Restart();
-        DebugTool.Reset();
-        FindTool.Reset();
+        debugTool?.Reset();
+        findTool?.Reset();
         CloseInlineDiff();
-        RunTool.Console.Reset();
-        DebugTool.Console.Reset();
+        runTool?.Console.Reset();
+        debugTool?.Console.Reset();
         lastLaunchDebugs = null;
-        Session = new ProjectSession(root, BuildTool, TestsTool, DebugTool, RunTool);
+        Session = new ProjectSession(root, () => BuildTool, () => TestsTool, () => DebugTool, () => RunTool);
+        Title = $"Wayfarer Wanderer - {Path.GetFileName(Path.TrimEndingDirectorySeparator(root))}";
+        UpdateToolbar();
         Remember(root);
         ShowWelcomeWhenEmpty();
         Explorer.Load(root, Session.Snapshot);
@@ -217,23 +225,14 @@ public sealed partial class EditorWindow : Window
             },
             OpenAtFirst = true,
         });
-        ToolDock.Add(new ToolWindow(ToolWindowIds.Build, "Build", IconKeys.Build, BuildTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowBuild, ActionTitle = "Build Tool Window" });
-        TestsTool.CaseChosen += (_, chosen) =>
-        {
-            if (chosen.SourcePath is { Length: > 0 } path && File.Exists(path))
-            {
-                NavigateTo(path, new TextPosition(Math.Max(0, (chosen.Line ?? 1) - 1), 0));
-            }
-        };
-        ToolDock.Add(new ToolWindow(ToolWindowIds.Tests, "Tests", IconKeys.Tests, TestsTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowTests, ActionTitle = "Tests Tool Window" });
-        ToolDock.Add(new ToolWindow(ToolWindowIds.Debug, "Debug", IconKeys.Debug, DebugTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowDebug, ActionTitle = "Debug Tool Window" });
+        ToolDock.Add(new ToolWindow(ToolWindowIds.Build, "Build", IconKeys.Build, MakeBuildTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowBuild, ActionTitle = "Build Tool Window" });
+        ToolDock.Add(new ToolWindow(ToolWindowIds.Tests, "Tests", IconKeys.Tests, MakeTestsTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowTests, ActionTitle = "Tests Tool Window" });
+        ToolDock.Add(new ToolWindow(ToolWindowIds.Debug, "Debug", IconKeys.Debug, MakeDebugTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowDebug, ActionTitle = "Debug Tool Window" });
         AddRunAndDebugTools();
         AddTerminal();
         AddVcsToolWindows();
-        FindTool.MatchChosen += (_, match) => OpenSearchMatch(match);
-        ToolDock.Add(new ToolWindow(ToolWindowIds.Find, "Find", IconKeys.Search, FindTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowFind, ActionTitle = "Find Tool Window" });
-        ProblemsTool.ProblemChosen += (_, diagnostic) => NavigateTo(diagnostic.Path, new TextPosition(diagnostic.StartLine, diagnostic.StartColumn));
-        ToolDock.Add(new ToolWindow(ToolWindowIds.Problems, "Problems", IconKeys.Problems, ProblemsTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowProblems, ActionTitle = "Problems Tool Window" });
+        ToolDock.Add(new ToolWindow(ToolWindowIds.Find, "Find", IconKeys.Search, MakeFindTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowFind, ActionTitle = "Find Tool Window" });
+        ToolDock.Add(new ToolWindow(ToolWindowIds.Problems, "Problems", IconKeys.Problems, MakeProblemsTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowProblems, ActionTitle = "Problems Tool Window" });
         if (EditorApplication.State is { } state)
         {
             if (state.Layout.IsKept)
@@ -252,6 +251,39 @@ public sealed partial class EditorWindow : Window
         followTheme(null, EventArgs.Empty);
         Themes.LayoutChanged += followTheme;
         Closed += (_, _) => Themes.LayoutChanged -= followTheme;
+    }
+
+    private BuildToolWindow MakeBuildTool() => buildTool = new BuildToolWindow();
+
+    private TestToolWindow MakeTestsTool()
+    {
+        TestToolWindow tool = testsTool = new TestToolWindow();
+        tool.CaseChosen += (_, chosen) =>
+        {
+            if (chosen.SourcePath is { Length: > 0 } path && File.Exists(path))
+            {
+                NavigateTo(path, new TextPosition(Math.Max(0, (chosen.Line ?? 1) - 1), 0));
+            }
+        };
+        return tool;
+    }
+
+    private FindToolWindow MakeFindTool()
+    {
+        FindToolWindow tool = findTool = new FindToolWindow();
+        tool.MatchChosen += (_, match) => OpenSearchMatch(match);
+        return tool;
+    }
+
+    private ProblemsToolWindow MakeProblemsTool()
+    {
+        ProblemsToolWindow tool = problemsTool = new ProblemsToolWindow();
+        tool.ProblemChosen += (_, diagnostic) => NavigateTo(diagnostic.Path, new TextPosition(diagnostic.StartLine, diagnostic.StartColumn));
+        if (workspaceDiagnostics.Count > 0)
+        {
+            tool.Update(workspaceDiagnostics.Values.SelectMany(d => d), Session?.Root);
+        }
+        return tool;
     }
 
     /// <summary>Applies Settings' tool-window appearance choices (stripe icons vs titled tabs; keep vs leave on close).</summary>

@@ -19,6 +19,8 @@ public static partial class ScreenReaders
 
     /// <summary>A read of the accessibility bus under way, which another look waits out rather than begins again.</summary>
     private static Task? reading;
+    private static long lastLinuxLook;
+    private static readonly TimeSpan LinuxLookCooldown = TimeSpan.FromSeconds(2);
 
     /// <summary>Has <paramref name="running"/> stand for the system's answer until the scope ends: for a test.</summary>
     public static IDisposable StandIn(bool running)
@@ -52,6 +54,12 @@ public static partial class ScreenReaders
         {
             return;
         }
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (lastLinuxLook != 0 && System.Diagnostics.Stopwatch.GetElapsedTime(lastLinuxLook, now) < LinuxLookCooldown)
+        {
+            return;
+        }
+        lastLinuxLook = now;
         reading = LookOnLinuxAsync();
         IdeErrors.Observe(reading);
     }

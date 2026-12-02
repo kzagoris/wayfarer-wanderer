@@ -154,9 +154,9 @@ public sealed partial class EditorWindow
         IdeErrors.Observe(Vcs.CloseAsync());
         Explorer.Unload();
         Breakpoints.Reset();
-        BuildTool.Reset();
-        TestsTool.Reset();
-        DebugTool.Reset();
+        buildTool?.Reset();
+        testsTool?.Reset();
+        debugTool?.Reset();
         TrustBanner.IsVisible = false;
         ShowMissingJdks();
         ShowToolingJvmMissing(false);

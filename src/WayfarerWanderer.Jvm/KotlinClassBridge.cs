@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using Passenger.Core;
 
@@ -6,9 +8,11 @@ namespace WayfarerWanderer.Jvm;
 /// <summary>
 /// Maven modules reach JDT LS through m2e, which compiles no Kotlin, so Java cannot see Kotlin declarations.
 /// Gradle needs nothing: Buildship already puts Kotlin's class output on the classpath.
-/// The bridge compiles the Kotlin modules with the project's wrapper, copies only the Kotlin classes into a
-/// folder it owns, and attaches that folder to each module through the JDT LS extension. Each refresh uses a
-/// new folder, so JDT LS reindexes it. The project tree gains nothing beyond the wrapper's normal output.
+/// The bridge compiles the Kotlin modules with the project's wrapper when sources or build files changed, copies
+/// only the Kotlin classes into a folder it owns, and attaches that folder to each module through the JDT LS
+/// extension. Each recompile uses a new folder, so JDT LS reindexes it; when nothing changed since the last build,
+/// the existing classes are reused without re-running Maven. The project tree gains nothing beyond the wrapper's
+/// normal output.
 /// </summary>
 public sealed class KotlinClassBridge : IDisposable
 {
@@ -16,11 +20,31 @@ public sealed class KotlinClassBridge : IDisposable
 
     private static readonly byte[] KotlinMetadata = Encoding.ASCII.GetBytes("Lkotlin/Metadata;");
     private readonly JvmBuild build;
-    private readonly string state = Directory.CreateTempSubdirectory("wayfarer-kotlin-classes-").FullName;
+    private readonly string state;
+    private readonly bool ownsState;
     private readonly SemaphoreSlim gate = new(1);
     private long generation;
 
-    public KotlinClassBridge(JvmBuild? build = null) => this.build = build ?? new JvmBuild();
+    public KotlinClassBridge(JvmBuild? build = null, string? cacheRoot = null)
+    {
+        this.build = build ?? new JvmBuild();
+        if (!string.IsNullOrWhiteSpace(cacheRoot))
+        {
+            try
+            {
+                state = Path.Combine(cacheRoot, "kotlin-classes");
+                Directory.CreateDirectory(state);
+                ownsState = false;
+                generation = NextGeneration(state);
+                return;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+        state = Directory.CreateTempSubdirectory("wayfarer-kotlin-classes-").FullName;
+        ownsState = true;
+    }
 
     public static bool Applies(WorkspaceSnapshot snapshot) =>
         snapshot.BuildSystem == JvmBuildSystem.Maven && KotlinModules(snapshot).Length > 0;
@@ -28,9 +52,9 @@ public sealed class KotlinClassBridge : IDisposable
     private static JvmModule[] KotlinModules(WorkspaceSnapshot snapshot) =>
         [.. snapshot.Modules.Where(module => module.SourceRoots.Any(root => root.Kind == JvmSourceKind.MainKotlin))];
 
-    /// <summary>Compiles the Kotlin modules and attaches their classes to JDT LS. Returns the attached module roots.</summary>
+    /// <summary>Compiles the Kotlin modules when needed and attaches their classes to JDT LS. Returns the attached module roots.</summary>
     public async Task<IReadOnlyList<string>> RefreshAsync(JvmLanguageClient java, WorkspaceSnapshot snapshot,
-        Action<ProcessOutput>? output = null, CancellationToken cancel = default)
+        Action<ProcessOutput>? output = null, CancellationToken cancel = default, bool forceCompile = false)
     {
         if (!Applies(snapshot)) return [];
         if (java.BundleProblem is { } problem) throw new InvalidOperationException(problem);
@@ -38,33 +62,55 @@ public sealed class KotlinClassBridge : IDisposable
         try
         {
             JvmModule[] modules = KotlinModules(snapshot);
-            ProcessResult result = await build.RunAsync(snapshot,
-                new(snapshot.Root, string.Join(',', modules.Select(module => module.Id)), "compile", []), output, cancel).ConfigureAwait(false);
-            if (result.ExitCode != 0)
-                throw new InvalidOperationException("Kotlin classes for Java were not refreshed; the wrapper build failed." + Environment.NewLine +
-                    string.Join(Environment.NewLine, result.Output.TakeLast(12).Select(line => line.Line)));
+            (string fingerprint, DateTime newestInputUtc) = ComputeInputFingerprint(snapshot, modules, cancel);
+            string stampPath = Path.Combine(state, "stamp.txt");
+            (string? cachedFingerprint, string? cachedFolder) = ReadStamp(stampPath);
 
-            long next = Interlocked.Increment(ref generation);
-            string folder = Path.Combine(state, next.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            string? folder = null;
             List<string> arguments = [];
-            for (int index = 0; index < modules.Length; index++)
+
+            if (!forceCompile && cachedFingerprint == fingerprint && cachedFolder is not null
+                && TryReuseCachedFolder(cachedFolder, modules, arguments))
             {
-                // Maven's default output directory; the copy keeps only classes the Kotlin compiler wrote.
-                string classes = Path.Combine(modules[index].Root, "target", "classes");
-                string copy = Path.Combine(folder, index.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                Directory.CreateDirectory(copy);
-                if (Directory.Exists(classes))
+                folder = cachedFolder;
+            }
+            else
+            {
+                // Skip running Maven when no previous stamp flagged an input change and target/classes already holds
+                // compiled Kotlin classes newer than every source and build file.
+                bool alreadyFresh = !forceCompile && cachedFingerprint is null
+                    && await AreTargetClassesFreshAsync(modules, newestInputUtc, cancel).ConfigureAwait(false);
+                if (!alreadyFresh)
                 {
-                    foreach (string file in Directory.EnumerateFiles(classes, "*.class", SearchOption.AllDirectories))
-                    {
-                        if (!IsKotlin(await File.ReadAllBytesAsync(file, cancel).ConfigureAwait(false))) continue;
-                        string target = Path.Combine(copy, Path.GetRelativePath(classes, file));
-                        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                        File.Copy(file, target);
-                    }
+                    ProcessResult result = await build.RunAsync(snapshot,
+                        new(snapshot.Root, string.Join(',', modules.Select(module => module.Id)), "compile", []), output, cancel).ConfigureAwait(false);
+                    if (result.ExitCode != 0)
+                        throw new InvalidOperationException("Kotlin classes for Java were not refreshed; the wrapper build failed." + Environment.NewLine +
+                            string.Join(Environment.NewLine, result.Output.TakeLast(12).Select(line => line.Line)));
                 }
-                arguments.Add(Path.GetFullPath(modules[index].Root));
-                arguments.Add(copy);
+
+                long next = Interlocked.Increment(ref generation);
+                folder = Path.Combine(state, next.ToString(CultureInfo.InvariantCulture));
+                for (int index = 0; index < modules.Length; index++)
+                {
+                    // Maven's default output directory; the copy keeps only classes the Kotlin compiler wrote.
+                    string classes = Path.Combine(modules[index].Root, "target", "classes");
+                    string copy = Path.Combine(folder, index.ToString(CultureInfo.InvariantCulture));
+                    Directory.CreateDirectory(copy);
+                    if (Directory.Exists(classes))
+                    {
+                        foreach (string file in Directory.EnumerateFiles(classes, "*.class", SearchOption.AllDirectories))
+                        {
+                            if (!IsKotlin(await File.ReadAllBytesAsync(file, cancel).ConfigureAwait(false))) continue;
+                            string target = Path.Combine(copy, Path.GetRelativePath(classes, file));
+                            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                            File.Copy(file, target);
+                        }
+                    }
+                    arguments.Add(Path.GetFullPath(modules[index].Root));
+                    arguments.Add(copy);
+                }
+                WriteStamp(stampPath, fingerprint, folder);
             }
 
             // JDT LS may still be importing; wait until every module project exists.
@@ -80,11 +126,149 @@ public sealed class KotlinClassBridge : IDisposable
             if (attached.Count != modules.Length)
                 throw new InvalidOperationException($"JDT LS imported {attached.Count} of {modules.Length} Kotlin modules; Java may not see Kotlin declarations.");
 
-            foreach (string old in Directory.EnumerateDirectories(state).Where(path => path != folder))
+            foreach (string old in Directory.EnumerateDirectories(state).Where(path => !PathNames.Same(path, folder)))
                 try { Directory.Delete(old, true); } catch (IOException) { }
             return attached;
         }
         finally { gate.Release(); }
+    }
+
+    private static long NextGeneration(string state)
+    {
+        long max = 0;
+        foreach (string dir in Directory.EnumerateDirectories(state))
+        {
+            if (long.TryParse(Path.GetFileName(dir), NumberStyles.None, CultureInfo.InvariantCulture, out long value) && value > max)
+            {
+                max = value;
+            }
+        }
+        return max;
+    }
+
+    private static (string Fingerprint, DateTime NewestInputUtc) ComputeInputFingerprint(
+        WorkspaceSnapshot snapshot, JvmModule[] modules, CancellationToken cancel)
+    {
+        List<(string Path, long Length, long ModifiedTicks)> entries = [];
+        DateTime newest = DateTime.MinValue;
+        HashSet<string> seen = new(PathNames.Comparer);
+        EnumerationOptions options = new() { RecurseSubdirectories = true, IgnoreInaccessible = true };
+
+        void Record(string path)
+        {
+            string full = Path.GetFullPath(path);
+            if (!seen.Add(full)) return;
+            FileInfo info = new(full);
+            if (!info.Exists)
+            {
+                entries.Add((full, -1, 0));
+                return;
+            }
+            DateTime write = info.LastWriteTimeUtc;
+            if (write > newest) newest = write;
+            entries.Add((full, info.Length, write.Ticks));
+        }
+
+        foreach (JvmBuildInput input in snapshot.BuildInputs)
+        {
+            cancel.ThrowIfCancellationRequested();
+            Record(input.Path);
+        }
+        foreach (JvmModule module in modules)
+        {
+            foreach (JvmSourceRoot root in module.SourceRoots)
+            {
+                if (root.Kind is not (JvmSourceKind.MainKotlin or JvmSourceKind.MainJava) || !Directory.Exists(root.Path))
+                {
+                    continue;
+                }
+                foreach (string file in Directory.EnumerateFiles(root.Path, "*", options))
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    Record(file);
+                }
+            }
+        }
+
+        entries.Sort((a, b) => StringComparer.Ordinal.Compare(a.Path, b.Path));
+        StringBuilder builder = new();
+        foreach (JvmModule module in modules)
+        {
+            builder.Append("M|").Append(Path.GetFullPath(module.Root)).Append('\n');
+        }
+        foreach ((string path, long length, long ticks) in entries)
+        {
+            builder.Append(path).Append('|').Append(length.ToString(CultureInfo.InvariantCulture))
+                .Append('|').Append(ticks.ToString(CultureInfo.InvariantCulture)).Append('\n');
+        }
+        string hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString())));
+        return (hash, newest);
+    }
+
+    private static async Task<bool> AreTargetClassesFreshAsync(JvmModule[] modules, DateTime newestInputUtc, CancellationToken cancel)
+    {
+        if (newestInputUtc == DateTime.MinValue) return false;
+        foreach (JvmModule module in modules)
+        {
+            string classes = Path.Combine(module.Root, "target", "classes");
+            if (!Directory.Exists(classes)) return false;
+            bool hasKotlin = false;
+            foreach (string file in Directory.EnumerateFiles(classes, "*.class", SearchOption.AllDirectories))
+            {
+                cancel.ThrowIfCancellationRequested();
+                if (!IsKotlin(await File.ReadAllBytesAsync(file, cancel).ConfigureAwait(false))) continue;
+                hasKotlin = true;
+                if (File.GetLastWriteTimeUtc(file) < newestInputUtc)
+                {
+                    return false;
+                }
+            }
+            if (!hasKotlin) return false;
+        }
+        return true;
+    }
+
+    private static bool TryReuseCachedFolder(string folder, JvmModule[] modules, List<string> arguments)
+    {
+        if (!Directory.Exists(folder)) return false;
+        List<string> candidate = [];
+        for (int index = 0; index < modules.Length; index++)
+        {
+            string copy = Path.Combine(folder, index.ToString(CultureInfo.InvariantCulture));
+            if (!Directory.Exists(copy) || !Directory.EnumerateFiles(copy, "*.class", SearchOption.AllDirectories).Any())
+            {
+                return false;
+            }
+            candidate.Add(Path.GetFullPath(modules[index].Root));
+            candidate.Add(copy);
+        }
+        arguments.AddRange(candidate);
+        return true;
+    }
+
+    private static (string? Fingerprint, string? Folder) ReadStamp(string stampPath)
+    {
+        try
+        {
+            if (!File.Exists(stampPath)) return (null, null);
+            string[] lines = File.ReadAllLines(stampPath);
+            return lines.Length >= 2 ? (lines[0].Trim(), lines[1].Trim()) : (null, null);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return (null, null);
+        }
+    }
+
+    private static void WriteStamp(string stampPath, string fingerprint, string folder)
+    {
+        try
+        {
+            File.WriteAllText(stampPath, fingerprint + "\n" + folder + "\n");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+        }
     }
 
     internal static bool IsKotlin(ReadOnlySpan<byte> classFile) => classFile.IndexOf(KotlinMetadata) >= 0;
@@ -92,6 +276,9 @@ public sealed class KotlinClassBridge : IDisposable
     // The gate is left to the collector: a refresh that is being cancelled may still release it.
     public void Dispose()
     {
-        try { Directory.Delete(state, true); } catch (IOException) { }
+        if (ownsState)
+        {
+            try { Directory.Delete(state, true); } catch (IOException) { }
+        }
     }
 }

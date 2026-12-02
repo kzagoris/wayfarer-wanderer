@@ -15,18 +15,39 @@ public sealed partial class EditorWindow
     /// <summary>How the last program was started, so Rerun starts it so again: null before any.</summary>
     private bool? lastLaunchDebugs;
 
+    private RunToolWindow? runTool;
+
     /// <summary>The Run tool window: Rerun and Stop, and the console the program runs in.</summary>
-    public RunToolWindow RunTool { get; } = new();
+    public RunToolWindow RunTool => runTool ?? (RunToolWindow)ToolDock[ToolWindowIds.Run].Content;
 
     private void AddRunAndDebugTools()
     {
-        ToolDock.Add(new ToolWindow(ToolWindowIds.Run, "Run", IconKeys.Run, RunTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowRun, ActionTitle = "Run Tool Window" });
-        RunTool.SetTools(
+        ToolDock.Add(new ToolWindow(ToolWindowIds.Run, "Run", IconKeys.Run, MakeRunTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowRun, ActionTitle = "Run Tool Window" });
+        FollowDebugValues();
+    }
+
+    private RunToolWindow MakeRunTool()
+    {
+        RunToolWindow tool = runTool = new RunToolWindow();
+        tool.SetTools(
         [
             ActionButton(EditorActions.Rerun, IconKeys.Rerun, "Rerun"),
             ActionButton(EditorActions.Stop, IconKeys.Stop, "Stop", StyleClasses.ToolbarStop),
         ]);
-        DebugTool.SetTools(
+        // A program's start shows its console, which takes the keys then, as IntelliJ's Run window does.
+        tool.Console.Started += (_, _) =>
+        {
+            ToolDock.Show(ToolWindowIds.Run);
+            tool.Console.View.Focus();
+        };
+        FollowTerminalView(tool.Console.View, SettingsKept.Effective, null);
+        return tool;
+    }
+
+    private DebugToolWindow MakeDebugTool()
+    {
+        DebugToolWindow tool = debugTool = new DebugToolWindow();
+        tool.SetTools(
         [
             ActionButton(EditorActions.Rerun, IconKeys.Rerun, "Rerun"),
             ActionButton(EditorActions.Stop, IconKeys.Stop, "Stop", StyleClasses.ToolbarStop),
@@ -38,20 +59,14 @@ public sealed partial class EditorWindow
             ActionButton(EditorActions.StepInto, IconKeys.StepInto, "Step Into"),
             ActionButton(EditorActions.StepOut, IconKeys.StepOut, "Step Out"),
         ]);
-        // A program's start shows its console, which takes the keys then, as IntelliJ's Run window does.
-        RunTool.Console.Started += (_, _) =>
-        {
-            ToolDock.Show(ToolWindowIds.Run);
-            RunTool.Console.View.Focus();
-        };
-        DebugTool.FrameChosen += frame =>
+        tool.FrameChosen += frame =>
         {
             OpenFrame(frame);
             MarkExecution(frame);
         };
-        FollowDebugValues();
-        FollowTerminalView(RunTool.Console.View, SettingsKept.Effective, null);
-        FollowTerminalView(DebugTool.Console.View, SettingsKept.Effective, null);
+        AttachDebugValues(tool);
+        FollowTerminalView(tool.Console.View, SettingsKept.Effective, null);
+        return tool;
     }
 
     private static Border Rule() => new() { Classes = { StyleClasses.ToolbarRule } };

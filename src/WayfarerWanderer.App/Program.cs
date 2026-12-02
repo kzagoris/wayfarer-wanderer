@@ -98,13 +98,29 @@ public partial class EditorApplication : Application
             bool firstStart = window.ShowFirstStartOnce();
             if (Launch.Folder is { } folder)
             {
-                window.OpenRecent(folder);
+                if (Directory.Exists(folder))
+                {
+                    window.Title = $"Wayfarer Wanderer - {Path.GetFileName(Path.TrimEndingDirectorySeparator(folder))}";
+                }
+                // Let the main window map and paint before loading the Explorer tree, Git status and workspace model.
+                Dispatcher.UIThread.Post(() =>
+                {
+                    window.OpenRecent(folder);
+                    window.FollowRecentShortcuts();
+                }, DispatcherPriority.Loaded);
             }
             else if (!firstStart && !Launch.NewWindow)
             {
-                window.ReopenLast();
+                Dispatcher.UIThread.Post(() =>
+                {
+                    window.ReopenLast();
+                    window.FollowRecentShortcuts();
+                }, DispatcherPriority.Loaded);
             }
-            window.FollowRecentShortcuts();
+            else
+            {
+                window.FollowRecentShortcuts();
+            }
         }
 
         base.OnFrameworkInitializationCompleted();

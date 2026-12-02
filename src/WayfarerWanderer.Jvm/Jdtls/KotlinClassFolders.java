@@ -40,19 +40,32 @@ public final class KotlinClassFolders implements IDelegateCommandHandler {
             if (!project.isOpen() || !project.hasNature(JavaCore.NATURE_ID) || project.getLocation() == null) continue;
             String root = canonical(project.getLocation().toOSString());
             IJavaProject java = JavaCore.create(project);
+            String folder = folders.get(root);
+            String canonicalFolder = folder != null ? canonical(folder) : null;
             List<IClasspathEntry> entries = new ArrayList<>();
             boolean removed = false;
+            boolean alreadyAttached = false;
             for (IClasspathEntry entry : java.getRawClasspath()) {
-                if (isOurs(entry)) removed = true;
-                else entries.add(entry);
+                if (isOurs(entry)) {
+                    if (canonicalFolder != null && !alreadyAttached
+                            && canonical(entry.getPath().toOSString()).equals(canonicalFolder)) {
+                        alreadyAttached = true;
+                        entries.add(entry);
+                    } else {
+                        removed = true;
+                    }
+                } else {
+                    entries.add(entry);
+                }
             }
-            String folder = folders.get(root);
             if (folder != null) {
-                IClasspathAttribute[] marker = { JavaCore.newClasspathAttribute(MARKER, "true") };
-                entries.add(JavaCore.newLibraryEntry(new Path(folder), null, null, null, marker, true));
+                if (!alreadyAttached) {
+                    IClasspathAttribute[] marker = { JavaCore.newClasspathAttribute(MARKER, "true") };
+                    entries.add(JavaCore.newLibraryEntry(new Path(folder), null, null, null, marker, true));
+                }
                 attached.add(root);
             }
-            if (folder != null || removed)
+            if ((folder != null && !alreadyAttached) || removed)
                 java.setRawClasspath(entries.toArray(IClasspathEntry[]::new), monitor);
         }
         return attached;

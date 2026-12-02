@@ -36,10 +36,14 @@ public sealed partial class EditorWindow
         return card;
     }
 
+    private void AttachDebugValues(DebugToolWindow tool)
+    {
+        tool.ValuesShown += ShowInlineValues;
+        tool.Cleared += ForgetDebugValues;
+    }
+
     private void FollowDebugValues()
     {
-        DebugTool.ValuesShown += ShowInlineValues;
-        DebugTool.Cleared += ForgetDebugValues;
         // A hint's own card says what is under the pointer on a hint (EditorWindow.HintCard).
         Editor.Hovered += (_, e) =>
         {
@@ -89,12 +93,12 @@ public sealed partial class EditorWindow
 
     /// <summary>Whether the editor shows the source of the frame expressions are evaluated in.</summary>
     private JvmDebugFrame? FrameShown() =>
-        DebugTool.SelectedFrame is { Path: { } path } frame && SourcePath is { } shown && PathNames.Same(path, shown) ? frame : null;
+        debugTool?.SelectedFrame is { Path: { } path } frame && SourcePath is { } shown && PathNames.Same(path, shown) ? frame : null;
 
     private async Task HoverValueAsync(int offset)
     {
         hovers++;
-        if (Session?.IsPaused != true || DebugTool.Session is not { } session || FrameShown() is not { } frame) return;
+        if (Session?.IsPaused != true || debugTool?.Session is not { } session || FrameShown() is not { } frame) return;
         if (valueCard is { IsOpen: true, IsSticky: true }) return;
         TextSnapshot text = Editor.Document.Snapshot;
         if (JavaDebugText.ExpressionAt(text, offset) is not { } expression) return;
