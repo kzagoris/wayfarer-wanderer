@@ -1,6 +1,10 @@
 // From Passenger 8a1df7e4 src/Passenger.App/IdeWindow.cs, MIT (notices/Passenger/LICENSE).
+using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Platform;
 using Passenger.Core;
 
@@ -22,6 +26,152 @@ public abstract class IdeWindow : Window
     /// <summary>The fit made with the frame guessed, made again once the window shows and again as the platform first
     /// reports its frame; null once made with the frame reported.</summary>
     private Fitting? following;
+
+    private bool softModal;
+    private object? softModalResult;
+
+    /// <summary>Shows the dialog modally over <paramref name="owner"/>. On Linux desktops, avoids Avalonia's X11
+    /// <c>SetEnabled(false)</c> focus-stealing loop that fights focus-follows-mouse compositors (such as Hyprland) and
+    /// warps the pointer back into the dialog, enforcing modality in-process instead.</summary>
+    public new Task ShowDialog(Window owner) =>
+        UseSoftModal() ? ShowSoftModalAsync<object?>(owner) : base.ShowDialog(owner);
+
+    /// <inheritdoc cref="ShowDialog(Window)"/>
+    public new Task<TResult> ShowDialog<TResult>(Window owner) =>
+        UseSoftModal() ? ShowSoftModalAsync<TResult>(owner) : base.ShowDialog<TResult>(owner);
+
+    /// <summary>Closes the dialog with <paramref name="dialogResult"/>.</summary>
+    public new void Close(object? dialogResult)
+    {
+        if (softModal)
+        {
+            softModalResult = dialogResult;
+            base.Close();
+            return;
+        }
+        base.Close(dialogResult);
+    }
+
+    private static bool UseSoftModal() =>
+        OperatingSystem.IsLinux() && Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime;
+
+    internal async Task<TResult> ShowSoftModalAsync<TResult>(Window owner)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        softModal = true;
+        softModalResult = null;
+        TaskCompletionSource<TResult> done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        SoftModalGuard guard = SoftModalGuard.Push(owner, this);
+        bool activeWhenClosing = false;
+        void OnClosing(object? sender, WindowClosingEventArgs e) => activeWhenClosing = IsActive;
+        void OnClosed(object? sender, EventArgs e)
+        {
+            Closing -= OnClosing;
+            Closed -= OnClosed;
+            softModal = false;
+            Window? next = guard.Pop(this);
+            if (activeWhenClosing)
+            {
+                if (next is { IsVisible: true })
+                {
+                    next.Activate();
+                }
+                else if (next is null && owner.IsVisible)
+                {
+                    owner.Activate();
+                }
+            }
+            done.TrySetResult(softModalResult is TResult typed ? typed : default!);
+        }
+
+        Closing += OnClosing;
+        Closed += OnClosed;
+        try
+        {
+            Show(owner);
+        }
+        catch
+        {
+            Closing -= OnClosing;
+            Closed -= OnClosed;
+            softModal = false;
+            guard.Pop(this);
+            throw;
+        }
+        return await done.Task;
+    }
+
+    private sealed class SoftModalGuard
+    {
+        private static readonly ConditionalWeakTable<Window, SoftModalGuard> Guards = new();
+        private readonly Window owner;
+        private readonly List<Window> stack = [];
+
+        private SoftModalGuard(Window owner) => this.owner = owner;
+
+        private Window? Top => stack.Count > 0 ? stack[^1] : null;
+
+        public static SoftModalGuard Push(Window owner, Window dialog)
+        {
+            SoftModalGuard guard = Guards.GetValue(owner, static window => new SoftModalGuard(window));
+            if (guard.stack.Count == 0)
+            {
+                guard.Attach();
+            }
+            guard.stack.Add(dialog);
+            return guard;
+        }
+
+        public Window? Pop(Window dialog)
+        {
+            stack.Remove(dialog);
+            if (stack.Count == 0)
+            {
+                Detach();
+                return null;
+            }
+            return Top;
+        }
+
+        private void Attach()
+        {
+            owner.AddHandler(InputElement.PointerPressedEvent, OnOwnerPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
+            owner.AddHandler(InputElement.PointerReleasedEvent, Swallow, RoutingStrategies.Tunnel, handledEventsToo: true);
+            owner.AddHandler(InputElement.PointerWheelChangedEvent, Swallow, RoutingStrategies.Tunnel, handledEventsToo: true);
+            owner.AddHandler(InputElement.KeyDownEvent, Swallow, RoutingStrategies.Tunnel, handledEventsToo: true);
+            owner.AddHandler(InputElement.KeyUpEvent, Swallow, RoutingStrategies.Tunnel, handledEventsToo: true);
+            owner.AddHandler(InputElement.TextInputEvent, Swallow, RoutingStrategies.Tunnel, handledEventsToo: true);
+            owner.Closing += OnOwnerClosing;
+        }
+
+        private void Detach()
+        {
+            owner.RemoveHandler(InputElement.PointerPressedEvent, OnOwnerPointerPressed);
+            owner.RemoveHandler(InputElement.PointerReleasedEvent, Swallow);
+            owner.RemoveHandler(InputElement.PointerWheelChangedEvent, Swallow);
+            owner.RemoveHandler(InputElement.KeyDownEvent, Swallow);
+            owner.RemoveHandler(InputElement.KeyUpEvent, Swallow);
+            owner.RemoveHandler(InputElement.TextInputEvent, Swallow);
+            owner.Closing -= OnOwnerClosing;
+        }
+
+        private void OnOwnerPointerPressed(object? sender, PointerPressedEventArgs e)
+        {
+            e.Handled = true;
+            Top?.Activate();
+        }
+
+        private static void Swallow(object? sender, RoutedEventArgs e) => e.Handled = true;
+
+        private void OnOwnerClosing(object? sender, WindowClosingEventArgs e)
+        {
+            if (!e.IsProgrammatic && Top is { } top)
+            {
+                e.Cancel = true;
+                top.Activate();
+            }
+        }
+    }
 
     /// <param name="asks">Whether it asks the person, taking their keys (a dialog, a diff): one an agent's action would open
     /// as it runs is refused, and one work it started opens later comes without the keys (<see cref="AgentAsks.Dialog"/>),

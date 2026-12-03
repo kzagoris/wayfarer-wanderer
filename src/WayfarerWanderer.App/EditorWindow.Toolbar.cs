@@ -205,7 +205,12 @@ public sealed partial class EditorWindow
                     flyout.Items.Add(FlyoutEntry(new MenuEntry(action), context));
                     break;
                 case ListedItem listed:
-                    MenuItem each = new() { Header = listed.Title };
+                    MenuItem each = new() { Header = listed.Title, IsEnabled = listed.IsEnabled };
+                    if (!listed.IsEnabled && listed.WhyNot is { } why)
+                    {
+                        ToolTip.SetTip(each, why);
+                        ToolTip.SetShowOnDisabled(each, true);
+                    }
                     each.Click += (_, _) => listed.Run();
                     flyout.Items.Add(each);
                     break;

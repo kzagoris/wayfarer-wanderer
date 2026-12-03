@@ -507,7 +507,7 @@ public sealed partial class EditorWindow
     // The menus' items.
 
     /// <summary>A menu item a listed submenu gives: its title and what choosing it does.</summary>
-    private sealed record ListedItem(string Title, Action Run);
+    private sealed record ListedItem(string Title, Action Run, bool IsEnabled = true, string? WhyNot = null);
 
     /// <summary>What a listed submenu holds as it opens: every tool window the dock has, or the recent projects but the one
     /// open.</summary>

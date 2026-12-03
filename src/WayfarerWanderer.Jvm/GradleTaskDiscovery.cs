@@ -12,7 +12,7 @@ public static partial class GradleTaskDiscovery
         for (int i = 0; i < lines.Count; i++)
         {
             string line = lines[i].Trim();
-            if (i + 1 < lines.Count && lines[i + 1] is { Length: > 2 } underline && underline.All(c => c == '-'))
+            if (i + 1 < lines.Count && lines[i + 1].Trim() is { Length: > 2 } underline && underline.All(c => c == '-'))
             {
                 inTasks = line.EndsWith(" tasks", StringComparison.OrdinalIgnoreCase);
                 i++;
