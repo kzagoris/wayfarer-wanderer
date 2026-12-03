@@ -39,6 +39,28 @@ public sealed class CompletionTests
     }
 
     [Fact]
+    public void ABlockSnippetKeepsTheCompletedLinesIndentation()
+    {
+        TextSnapshot text = TextSnapshot.From("void main() {\n        fori\n}");
+        int caret = text.ToString().IndexOf("fori", StringComparison.Ordinal) + 4;
+        JsonElement item = Json("""
+            {
+              "label": "fori",
+              "insertTextFormat": 2,
+              "insertText": "for (${1:int} ${2:i} = 0; $2 < ${3:numbers.length}; $2++) {\n\t$0\n}"
+            }
+            """);
+
+        var (_, _, snippet) = CompletionModel.SnippetEdits(
+            text, item, caret - 4, caret, new IndentOptions(4, false, 4));
+
+        Assert.Equal("for (int i = 0; i < numbers.length; i++) {\n            \n        }", snippet.Text);
+        Assert.Equal(new TextRange(55, 0), snippet.End);
+        Assert.Equal([new TextRange(5, 3), new TextRange(9, 1), new TextRange(16, 1),
+            new TextRange(36, 1), new TextRange(20, 14)], snippet.Fields.SelectMany(fields => fields));
+    }
+
+    [Fact]
     public void SplitsALabelIntoNameQualifierAndType()
     {
         var choices = CompletionModel.Parse(Json("""

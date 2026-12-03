@@ -100,9 +100,13 @@ public sealed record Snippet(string Text, IReadOnlyList<IReadOnlyList<TextRange>
     /// <c>${1:placeholder}</c> each a stop (a number's places one field, Tab visiting them by number), <c>${1|a,b|}</c> its
     /// first choice, <c>$0</c> where the caret ends, a variable its default or nothing, and a backslash escaping
     /// <c>$</c>, <c>}</c>, <c>\</c>, <c>,</c> and <c>|</c>. A stop's every place starts with its placeholder.</summary>
-    public static Snippet FromProtocol(string snippet)
+    public static Snippet FromProtocol(string snippet) => FromProtocol(snippet, "", "\t");
+
+    /// <summary>The protocol snippet indented for where it is inserted: every line after the first keeps the current
+    /// line's indentation, and tabs written by the server use the file's indentation unit.</summary>
+    public static Snippet FromProtocol(string snippet, string indent, string unit)
     {
-        (string text, SortedDictionary<int, List<TextRange>> stops) = Expand(snippet, new Dictionary<int, string>());
+        (string text, SortedDictionary<int, List<TextRange>> stops) = Expand(snippet, new Dictionary<int, string>(), indent, unit);
         Dictionary<int, string> placeholders = [];
         foreach ((int number, List<TextRange> places) in stops)
         {
@@ -117,7 +121,7 @@ public sealed record Snippet(string Text, IReadOnlyList<IReadOnlyList<TextRange>
         }
         if (placeholders.Count > 0)
         {
-            (text, stops) = Expand(snippet, placeholders);
+            (text, stops) = Expand(snippet, placeholders, indent, unit);
         }
         TextRange end = stops.Remove(0, out List<TextRange>? final) ? final[0] : new TextRange(text.Length, 0);
         return new Snippet(text, [.. stops.Values], end);
@@ -125,7 +129,8 @@ public sealed record Snippet(string Text, IReadOnlyList<IReadOnlyList<TextRange>
 
     /// <summary>The protocol's snippet as text and each stop's places, a stop written bare given its text in
     /// <paramref name="placeholders"/>.</summary>
-    private static (string Text, SortedDictionary<int, List<TextRange>> Stops) Expand(string snippet, IReadOnlyDictionary<int, string> placeholders)
+    private static (string Text, SortedDictionary<int, List<TextRange>> Stops) Expand(
+        string snippet, IReadOnlyDictionary<int, string> placeholders, string indent, string unit)
     {
         StringBuilder text = new();
         SortedDictionary<int, List<TextRange>> stops = [];
@@ -156,6 +161,16 @@ public sealed record Snippet(string Text, IReadOnlyList<IReadOnlyList<TextRange>
                     nesting++;
                     Placeholder();
                     nesting--;
+                }
+                else if (c == '\n')
+                {
+                    text.Append('\n').Append(indent);
+                    at++;
+                }
+                else if (c == '\t')
+                {
+                    text.Append(unit);
+                    at++;
                 }
                 else
                 {

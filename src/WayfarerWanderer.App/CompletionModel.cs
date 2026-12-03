@@ -261,13 +261,15 @@ public static class CompletionModel
     /// <summary>For an LSP snippet item, returns any non-overlapping extra edits (such as imports), the range the snippet
     /// replaces, and the parsed <see cref="Passenger.Editor.Snippet"/> ready for <see cref="Passenger.Editor.CodeEditor.InsertSnippet"/>.</summary>
     public static (IReadOnlyList<TextEdit> ExtraEdits, TextRange Replace, Passenger.Editor.Snippet Snippet) SnippetEdits(
-        TextSnapshot text, JsonElement item, int wordStart, int caret)
+        TextSnapshot text, JsonElement item, int wordStart, int caret, IndentOptions? indent = null)
     {
         (IReadOnlyList<TextEdit> edits, _) = Edits(text, item, wordStart, caret);
         TextEdit main = edits[0];
         List<TextEdit> extra = edits.Count > 1 ? [.. edits.Skip(1)] : [];
         int shift = extra.Where(e => e.Start < main.Start).Sum(e => e.Text.Length - e.Length);
-        return (extra, new TextRange(main.Start + shift, main.Length), Passenger.Editor.Snippet.FromProtocol(main.Text));
+        string baseIndent = TextNavigation.IndentOf(text, main.Start);
+        string unit = indent?.Unit ?? "\t";
+        return (extra, new TextRange(main.Start + shift, main.Length), Passenger.Editor.Snippet.FromProtocol(main.Text, baseIndent, unit));
     }
 
     /// <summary>A label without what JDT LS appends for the list: <c>System - java.lang</c>, <c>size() : int</c>.</summary>

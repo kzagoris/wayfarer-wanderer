@@ -537,7 +537,7 @@ public sealed partial class EditorWindow
         {
             if (CompletionModel.IsSnippet(item))
             {
-                var (extra, replace, snippet) = CompletionModel.SnippetEdits(snapshot, item, session.WordStart, caret);
+                var (extra, replace, snippet) = CompletionModel.SnippetEdits(snapshot, item, session.WordStart, caret, Editor.Indent);
                 if (extra.Count > 0)
                 {
                     SelectionSet before = SelectionSet.Single(caret);
