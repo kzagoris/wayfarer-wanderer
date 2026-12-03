@@ -355,7 +355,7 @@ public sealed partial class EditorWindow : Window
             if (SaveAllModified() is { } unsaved)
             {
                 BuildTool.Reset();
-                BuildTool.Append(unsaved);
+                BuildTool.AppendError(unsaved);
                 return;
             }
             UnawaitedWork.Observe(Session!.BuildAsync(module.Id, "classes"));
@@ -363,7 +363,7 @@ public sealed partial class EditorWindow : Window
         else
         {
             BuildTool.Reset();
-            BuildTool.Append("No module was found in this workspace.");
+            BuildTool.AppendError("No module was found in this workspace.");
         }
     }
 
@@ -381,7 +381,7 @@ public sealed partial class EditorWindow : Window
             {
                 ToolDock.ShowBehind(ToolWindowIds.Build);
                 BuildTool.Reset();
-                BuildTool.Append(unsaved);
+                BuildTool.AppendError(unsaved);
                 return;
             }
             UnawaitedWork.Observe(Session!.TestAsync(new TestSelector(

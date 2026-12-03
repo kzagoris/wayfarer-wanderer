@@ -68,7 +68,7 @@ public sealed partial class ProjectSession
         catch (Exception error)
         {
             status = error.Message;
-            BuildWindow.Append(error.Message);
+            BuildWindow.AppendError(error.Message);
         }
         finally
         {

@@ -226,7 +226,7 @@ public sealed partial class EditorWindow
         catch (Exception error)
         {
             ToolDock.ShowBehind(Shell.ToolWindowIds.Build);
-            BuildTool.Append(error.Message);
+            BuildTool.AppendError(error.Message);
         }
         finally { semanticBusy = false; }
     }
@@ -361,7 +361,7 @@ public sealed partial class EditorWindow
             kotlinRefreshForceCompile = false;
             try { await bridge.RefreshAsync(java, snapshot, cancel: token, forceCompile: compile); }
             catch (OperationCanceledException) { }
-            catch (Exception error) when (!token.IsCancellationRequested) { BuildTool.Append(error.Message); }
+            catch (Exception error) when (!token.IsCancellationRequested) { BuildTool.AppendError(error.Message); }
         }
     }
 
@@ -466,7 +466,7 @@ public sealed partial class EditorWindow
         catch (Exception error) when (explicitly)
         {
             ToolDock.ShowBehind(Shell.ToolWindowIds.Build);
-            BuildTool.Append(error.Message);
+            BuildTool.AppendError(error.Message);
         }
         catch (Exception) { /* a suggestion asked by typing that fails shows nothing; Ctrl+Space reports it */ }
         finally
@@ -555,7 +555,7 @@ public sealed partial class EditorWindow
         catch (InvalidDataException error)
         {
             ToolDock.ShowBehind(Shell.ToolWindowIds.Build);
-            BuildTool.Append(error.Message);
+            BuildTool.AppendError(error.Message);
         }
         Editor.Focus();
     }

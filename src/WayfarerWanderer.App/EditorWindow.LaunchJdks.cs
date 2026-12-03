@@ -46,7 +46,7 @@ public sealed partial class EditorWindow
             if (refused is not null)
             {
                 BuildTool.Reset();
-                BuildTool.Append(refused);
+                BuildTool.AppendError(refused);
             }
             return;
         }
@@ -54,7 +54,7 @@ public sealed partial class EditorWindow
         {
             ToolDock.ShowBehind(ToolWindowIds.Build);
             BuildTool.Reset();
-            BuildTool.Append(unsaved);
+            BuildTool.AppendError(unsaved);
             return;
         }
         ToolDock.ShowBehind(ToolWindowIds.Build);

@@ -117,7 +117,7 @@ public sealed partial class EditorWindow
                 if (SaveAllModified() is { } unsaved)
                 {
                     BuildTool.Reset();
-                    BuildTool.Append(unsaved);
+                    BuildTool.AppendError(unsaved);
                     return;
                 }
                 IdeErrors.Observe(Session!.BuildAsync(ModuleOf(row)!.Id, "classes"));

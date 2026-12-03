@@ -34,6 +34,9 @@ public sealed partial class TerminalView
     private int[] linkRows = new int[512];
     private int[] linkColumns = new int[512];
 
+    /// <summary>An optional theme token for a logical output line in the main screen.</summary>
+    public Func<ReadOnlySpan<char>, string?>? LineColour { get; init; }
+
     private CursorText? cursorText;
 
     public override void Render(DrawingContext context)
@@ -48,6 +51,8 @@ public sealed partial class TerminalView
         long first = TopLine;
         ((long Line, int Column) Start, (long Line, int Column) End)? range = Ordered();
         FindShownLinks(screen, first);
+        bool colourLines = LineColour is not null && !screen.IsAlternate;
+        IBrush? wrappedInk = null;
         for (int row = 0; row < screen.Rows; row++)
         {
             long line = first + row;
@@ -56,7 +61,14 @@ public sealed partial class TerminalView
                 break;
             }
             double y = Pad + (row * cellHeight);
-            DrawLine(context, screen.LineAt(line), line, y, plain, range, screen.Columns);
+            TerminalLine shown = screen.LineAt(line);
+            bool continued = colourLines && line > screen.FirstLine && screen.LineAt(line - 1).Wrapped;
+            bool wrapped = continued || shown.Wrapped;
+            if (colourLines && wrapped && (row == 0 || !continued))
+            {
+                wrappedInk = WrappedInk(screen, line);
+            }
+            DrawLine(context, shown, line, y, plain, range, screen.Columns, colourLines && !wrapped, wrapped ? wrappedInk : null);
             DrawHiddenLink(context, line, y, screen.Columns);
         }
         drawings.EndFrame();
@@ -74,6 +86,35 @@ public sealed partial class TerminalView
         }
     }
 
+    private IBrush? WrappedInk(TerminalScreen screen, long line)
+    {
+        while (line > screen.FirstLine && screen.LineAt(line - 1).Wrapped)
+        {
+            line--;
+        }
+        // Severity markers occur near the start. Bound the text collected for a very long output line.
+        const int PrefixLength = 8192;
+        System.Text.StringBuilder text = new();
+        Span<char> scratch = stackalloc char[2];
+        do
+        {
+            TerminalLine row = screen.LineAt(line++);
+            int length = row.Wrapped ? row.Cells.Length : row.Length;
+            for (int column = 0; column < length; column++)
+            {
+                if (row.Cells[column].Width != 0)
+                {
+                    text.Append(row.TextOf(column, scratch));
+                }
+            }
+            if (!row.Wrapped)
+            {
+                break;
+            }
+        } while (line < screen.ScreenTop + screen.Rows && text.Length < PrefixLength);
+        return LineColour!(text.ToString()) is { } key ? Find(key) : null;
+    }
+
     /// <summary>Lets go of every row's runs, for a new look or font.</summary>
     private void ForgetDrawings()
     {
@@ -84,14 +125,16 @@ public sealed partial class TerminalView
     }
 
     private void DrawLine(DrawingContext context, TerminalLine line, long index, double y, Typeface plain,
-        ((long Line, int Column) Start, (long Line, int Column) End)? range, int columns)
+        ((long Line, int Column) Start, (long Line, int Column) End)? range, int columns, bool classify, IBrush? wrappedInk)
     {
         (int chosenFrom, int chosenTo) = Chosen(range, index, line.Cells.Length);
         LinkedOn(index, columns);
         Drawn drawn = drawings.Of(line);
-        if (!drawn.Shows(line, chosenFrom, chosenTo, rowLinks))
+        if (drawn.Classify != classify || (!classify && drawn.Ink != wrappedInk) || !drawn.Shows(line, chosenFrom, chosenTo, rowLinks))
         {
             drawn.Reset(line, chosenFrom, chosenTo, rowLinks);
+            drawn.Classify = classify;
+            drawn.Ink = classify && LineColour!(line.Text()) is { } key ? Find(key) : wrappedInk;
             Shape(drawn, line, plain);
         }
         foreach (Part part in drawn.Parts)
@@ -239,7 +282,7 @@ public sealed partial class TerminalView
         Cell head = line.Cells[from];
         CellStyle style = head.Style;
         bool inverse = style.Flags.HasFlag(CellFlags.Inverse);
-        IBrush fore = Colour(style.Fore, foreground);
+        IBrush fore = drawn.Ink ?? Colour(style.Fore, foreground);
         IBrush back = Colour(style.Back, background);
         if (inverse)
         {
@@ -278,7 +321,7 @@ public sealed partial class TerminalView
     {
         CellStyle style = line.Cells[from].Style;
         bool inverse = style.Flags.HasFlag(CellFlags.Inverse);
-        IBrush fore = isLink && !inverse ? link : Colour(style.Fore, foreground);
+        IBrush fore = isLink && !inverse ? link : drawn.Ink ?? Colour(style.Fore, foreground);
         IBrush back = Colour(style.Back, background);
         if (inverse)
         {
@@ -649,6 +692,8 @@ public sealed partial class TerminalView
         private int chosenFrom;
         private int chosenTo = -1;
 
+        public bool Classify { get; set; }
+        public IBrush? Ink { get; set; }
         public List<Part> Parts { get; } = [];
 
         public bool IsChosen(int column) => chosenFrom <= column && column <= chosenTo;

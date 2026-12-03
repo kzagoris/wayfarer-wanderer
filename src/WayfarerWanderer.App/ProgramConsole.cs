@@ -13,7 +13,7 @@ namespace WayfarerWanderer.App;
 /// program's output stays until the next starts, ended with its exit code.</summary>
 public sealed class ProgramConsole : DockPanel, IJvmProgramHost
 {
-    private readonly TerminalView view = new();
+    private readonly TerminalView view = new() { LineColour = OutputDiagnostics.Colour };
     private TerminalSession? session;
 
     public ProgramConsole()

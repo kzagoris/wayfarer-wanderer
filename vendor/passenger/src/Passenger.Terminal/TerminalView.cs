@@ -106,7 +106,7 @@ public sealed partial class TerminalView : Control
         // A theme laid over the application's resources (Settings) changes the brushes, not the variant.
         ResourcesChanged += (_, _) =>
         {
-            if (Find(TokenKeys.Terminal_Background) != background || Find(TokenKeys.Terminal_Foreground) != foreground)
+            if (LineColour is not null || Find(TokenKeys.Terminal_Background) != background || Find(TokenKeys.Terminal_Foreground) != foreground)
             {
                 Refresh();
             }
