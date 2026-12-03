@@ -3,12 +3,15 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Passenger.Core;
 using Passenger.Text;
 using WayfarerWanderer.App;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Explorer;
+using WayfarerWanderer.App.Shell.Settings;
 using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.Tests;
@@ -186,6 +189,129 @@ public sealed class ExplorerTests : IDisposable
         finally
         {
             window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task OpeningAndSwitchingFilesTracksCurrentFileWhenEnabled()
+    {
+        var window = EditorApplication.CreateWindow(null);
+        window.Width = 1000;
+        window.Height = 700;
+        window.Show();
+        try
+        {
+            await window.OpenWorkspaceAsync(root, TestContext.Current.CancellationToken);
+            Assert.True(window.SettingsKept.Value.AlwaysSelectOpenedFile);
+
+            string main = Path.Combine(root, "app", "src", "main", "java", "demo", "Main.java");
+            string test = Path.Combine(root, "app", "src", "test", "java", "demo", "MainTest.java");
+            string readme = Path.Combine(root, "README.md");
+
+            // Opening a deeply nested file expands its parent folders and selects it without stealing focus.
+            window.OpenSource(main);
+            Assert.Equal(main, window.Explorer.Selected?.Path);
+
+            // A manual row selection in the tree stays put until the active editor file actually changes.
+            ExplorerNode readmeNode = window.Explorer.Tree.Rows.Single(r => r.Path == readme);
+            window.Explorer.RowList.SelectedItem = readmeNode;
+            window.OpenSource(main);
+            Assert.Equal(readme, window.Explorer.Selected?.Path);
+
+            // Switching to another file reveals and selects it in the Project tree.
+            window.OpenSource(test);
+            Assert.Equal(test, window.Explorer.Selected?.Path);
+
+            // Closing that tab switches back to Main.java, which the tree follows.
+            Assert.Null(window.Actions.Registry.Run(AppActions.CloseTab));
+            Assert.Equal(main, window.SourcePath);
+            Assert.Equal(main, window.Explorer.Selected?.Path);
+
+            // Toggling Always Select Opened File off from the Project options menu stops auto-tracking.
+            MenuItem toggle = Assert.IsType<MenuItem>(Assert.Single(window.ToolDock[ToolWindowIds.Explorer].Options!()));
+            Assert.Equal("Always Select Opened File", toggle.Header);
+            toggle.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(window.SettingsKept.Value.AlwaysSelectOpenedFile);
+
+            window.OpenSource(readme);
+            Assert.Equal(main, window.Explorer.Selected?.Path);
+
+            // Toggling it back on immediately reveals the currently active file.
+            MenuItem toggleBack = Assert.IsType<MenuItem>(Assert.Single(window.ToolDock[ToolWindowIds.Explorer].Options!()));
+            toggleBack.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(window.SettingsKept.Value.AlwaysSelectOpenedFile);
+            Assert.Equal(readme, window.Explorer.Selected?.Path);
+        }
+        finally
+        {
+            window.SettingsKept.Update(_ => new AppSettings());
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task SelectOpenedFileShowsHiddenProjectPaneHandlesFilterAndOutsideFiles()
+    {
+        string outside = Path.Combine(Path.GetTempPath(), $"wayfarer-outside-{Guid.NewGuid():N}.java");
+        File.WriteAllText(outside, "class Outside {}");
+        var window = EditorApplication.CreateWindow(null);
+        window.Width = 1000;
+        window.Height = 700;
+        window.Show();
+        try
+        {
+            await window.OpenWorkspaceAsync(root, TestContext.Current.CancellationToken);
+            string main = Path.Combine(root, "app", "src", "main", "java", "demo", "Main.java");
+            string readme = Path.Combine(root, "README.md");
+
+            window.SettingsKept.Update(s => s with { AlwaysSelectOpenedFile = false });
+            Dispatcher.UIThread.RunJobs();
+            window.OpenSource(main);
+            Assert.NotEqual(main, window.Explorer.Selected?.Path);
+
+            // Running Select Opened File opens the hidden Project window and selects the active file.
+            window.ToolDock.Hide(ToolWindowIds.Explorer);
+            Assert.False(window.ToolDock.IsShown(ToolWindowIds.Explorer));
+            Assert.Null(window.Actions.Registry.Run(AppActions.SelectOpenedFile));
+            Assert.True(window.ToolDock.IsShown(ToolWindowIds.Explorer));
+            Assert.Equal(main, window.Explorer.Selected?.Path);
+
+            // Collapse All closes nested folders; the header Locate button reveals the active file again.
+            Button collapseButton = Assert.Single(window.ToolDock.GetVisualDescendants().OfType<Button>(), b => b.Name == AppActions.CollapseAll && b.IsEffectivelyVisible);
+            collapseButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.DoesNotContain(window.Explorer.Tree.Rows, r => r.Path == main);
+
+            Button locateButton = Assert.Single(window.ToolDock.GetVisualDescendants().OfType<Button>(), b => b.Name == AppActions.SelectOpenedFile && b.IsEffectivelyVisible);
+            locateButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Equal(main, window.Explorer.Selected?.Path);
+
+            // Auto-tracking leaves an active filter untouched; explicit Select Opened File clears it to reveal the file.
+            window.Explorer.FilterText = "maintest";
+            await window.Explorer.FilterNowAsync();
+            Assert.True(window.Explorer.Tree.IsFiltered);
+
+            window.SettingsKept.Update(s => s with { AlwaysSelectOpenedFile = true });
+            Dispatcher.UIThread.RunJobs();
+            window.OpenSource(readme);
+            Assert.True(window.Explorer.Tree.IsFiltered);
+            Assert.DoesNotContain(window.Explorer.Tree.Rows, r => r.Path == readme);
+
+            Assert.Null(window.Actions.Registry.Run(AppActions.SelectOpenedFile));
+            Assert.False(window.Explorer.Tree.IsFiltered);
+            Assert.Equal(readme, window.Explorer.Selected?.Path);
+
+            // A file outside the opened folder reports cleanly in the status bar.
+            window.OpenSource(outside);
+            Assert.Null(window.Actions.Registry.Run(AppActions.SelectOpenedFile));
+            Assert.Contains("is not in the opened folder", window.StatusText);
+        }
+        finally
+        {
+            window.SettingsKept.Update(_ => new AppSettings());
+            window.Close();
+            File.Delete(outside);
         }
     }
 

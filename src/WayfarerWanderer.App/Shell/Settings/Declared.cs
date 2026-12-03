@@ -152,6 +152,11 @@ public static class Declared
             "Where Find in Files' matches stay once one is gone to: in its popup, which closes, or kept in the Find window as well, "
             + "a tab of their own to go back to."));
 
+    public static readonly ToggleSetting AlwaysSelectOpenedFile = new(s => s.AlwaysSelectOpenedFile, (s, v) => s with { AlwaysSelectOpenedFile = v },
+        new(D.Appearance, "Always select opened file", "project explorer tree follow track sync locate active file tab autoscroll from source",
+            "The Project tool window selects the active file as a tab is switched to or a file opened. Off, it keeps the chosen row until "
+            + "Select Opened File asks for the active file. The Project window's options menu turns this on and off too."));
+
     public static readonly NumberSetting EditorFontSize = new(s => s.CodeSize(), (s, v) => s with { EditorFontSize = v },
         AppSettings.MinFontSize, AppSettings.MaxFontSize, 1, new(D.EditorPage, "Font size", "font size text zoom",
             "The code's size in points. Until you set one, the theme's size, else 13; View | Active Editor | Reset Font Size goes back to it."),

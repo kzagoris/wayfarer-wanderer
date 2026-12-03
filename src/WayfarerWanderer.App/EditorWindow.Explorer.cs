@@ -28,6 +28,8 @@ public sealed partial class EditorWindow
     /// <summary>The group Find Action lists the Explorer's actions under.</summary>
     private const string ExplorerGroup = "Project";
 
+    private const string SelectOpenedFileTitle = "Select Opened File";
+
     private const string NoRow = "Choose a file or folder in the Project tool window";
 
     private const string NothingHeld = "Nothing to paste: no files or folders were cut or copied";
@@ -60,6 +62,10 @@ public sealed partial class EditorWindow
         PlacementGravity = PopupGravity.Bottom,
         VerticalOffset = 72,
     };
+
+    /// <summary>The file the Project tree last followed automatically, so a row clicked there manually stays chosen until
+    /// the active editor switches to another file.</summary>
+    private string? followed;
 
     /// <summary>The Explorer's tool window, whose chosen row the actions run on.</summary>
     private ToolWindow ExplorerWindow => ToolDock[ToolWindowIds.Explorer];
@@ -127,10 +133,65 @@ public sealed partial class EditorWindow
         Row(A.OpenModuleSettings, "Open Module Settings",
             row => UnawaitedWork.Observe(ShowProjectStructureAsync(ProjectStructureDialog.ModulesPage, ModuleOf(row)!.Id)),
             row => ModuleOf(row) is null ? $"{row.Name} is no module" : null);
+        Actions.Registry.Add(new IdeAction(A.SelectOpenedFile, SelectOpenedFileTitle, ExplorerGroup, SelectOpenedFile)
+        {
+            WhyNot = _ => SourcePath is null ? Refusals.NoFile : Explorer.Tree.Root is null ? Refusals.NoFolder : null,
+            Words = ["Locate in Project", "Track Current File", "Sync with Active Document", "Scroll from Source", "Autoscroll from Source"],
+        });
+        Actions.Registry.Add(new IdeAction(A.CollapseAll, "Collapse All Nodes", "Tool Windows", c => (c.ToolWindow ?? ToolDock.Active)!.CollapseAll!())
+        {
+            WhyNot = c => (c.ToolWindow ?? ToolDock.Active) is not { } tool ? "No tool window has focus"
+                : tool.CollapseAll is null ? $"{tool.Title} has no tree to close" : null,
+            Words = ["Collapse All", "Collapse Tree"],
+        });
 
         static string? Holds(ExplorerNode row) => row.Into is null ? $"Nothing new goes in {row.Name}" : null;
         static string? Movable(ExplorerNode row) => row.IsMovable ? null : $"{row.Name} is the folder opened";
     }
+
+    /// <summary>Chooses the active file in the Project tree as another is opened or switched to while Always Select Opened
+    /// File is on; a row chosen there meanwhile stays chosen until the active file changes.</summary>
+    private void FollowInExplorer(bool force = false)
+    {
+        string? shown = SourcePath;
+        if (Explorer.Tree.Root is null)
+        {
+            followed = null;
+            return;
+        }
+        if (shown is not null && (force || followed is null || !PathNames.Same(shown, followed)) && SettingsKept.Value.AlwaysSelectOpenedFile)
+        {
+            Explorer.Follow(shown);
+        }
+        followed = shown;
+    }
+
+    /// <summary>Select Opened File: shows the Project tool window with the active file selected, taking keyboard focus
+    /// unless invoked from its header while focus was elsewhere.</summary>
+    private void SelectOpenedFile(ActionContext context)
+    {
+        string path = SourcePath!;
+        bool takeFocus = context.ToolWindow?.Id != ToolWindowIds.Explorer || Explorer.IsKeyboardFocusWithin;
+        ToolDock.Show(ToolWindowIds.Explorer);
+        // A view just shown is laid out before its row is scrolled to.
+        ToolDock.UpdateLayout();
+        if (!Explorer.Locate(path))
+        {
+            string name = Path.GetFileName(path) is { Length: > 0 } file ? file : path;
+            StatusText = $"{name} is not in the opened folder";
+            return;
+        }
+        followed = path;
+        if (takeFocus)
+        {
+            Explorer.FocusRows();
+        }
+    }
+
+    /// <summary>The Project tool window's own items atop its header's options menu.</summary>
+    private IReadOnlyList<Control> ExplorerOptions() =>
+        [Shell.ToolWindows.ListMenus.Toggle("Always Select Opened File", SettingsKept.Value.AlwaysSelectOpenedFile,
+            on => SettingsKept.Update(s => s with { AlwaysSelectOpenedFile = on }))];
 
     /// <summary>One of the Explorer's own actions, on its row.</summary>
     private void Row(string id, string title, Action<ExplorerNode> run, Func<ExplorerNode, string?> whyNot) =>

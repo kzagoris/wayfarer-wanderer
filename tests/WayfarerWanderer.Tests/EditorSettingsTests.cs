@@ -104,6 +104,15 @@ public sealed class EditorSettingsTests
         SettingsDialog dialog = window.ShowSettings();
         try
         {
+            dialog.Page = SettingsDialog.Appearance;
+            Assert.Contains("Always select opened file", dialog.Shown);
+            dialog.Query = "autoscroll";
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal([SettingsDialog.Appearance], dialog.Pages);
+            Assert.Equal(["Always select opened file"], dialog.Shown);
+            dialog.Query = "";
+            Dispatcher.UIThread.RunJobs();
+
             dialog.Page = SettingsDialog.TerminalPage;
             Assert.Equal(["Font size", "Font family", "Cursor style", "Cursor blinking", "Copy on selection", "Shell path"], dialog.Shown);
             dialog.Page = SettingsDialog.EditorPage;

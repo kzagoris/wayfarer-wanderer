@@ -253,6 +253,10 @@ public sealed partial class EditorWindow
             FollowEditorTabs(SettingsKept.Value);
             FollowToolDock(SettingsKept.Value);
             FollowNavigationBar(SettingsKept.Value);
+            if (change.After.AlwaysSelectOpenedFile && !change.Before.AlwaysSelectOpenedFile)
+            {
+                FollowInExplorer(force: true);
+            }
         });
 
     /// <summary>The Trusted Folders page's change put in force and kept: a folder trusted anew is trusted, one whose trust

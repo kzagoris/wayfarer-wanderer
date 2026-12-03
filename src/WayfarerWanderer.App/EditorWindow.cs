@@ -155,7 +155,9 @@ public sealed partial class EditorWindow : Window
         UpdateToolbar();
         Remember(root);
         ShowWelcomeWhenEmpty();
+        followed = null;
         Explorer.Load(root, Session.Snapshot);
+        FollowInExplorer();
         // Git reads the folder while it is imported; the folder is open once both are done.
         Task git = OpenVcsAsync(root);
         FollowDebugSession(Session);
@@ -214,6 +216,15 @@ public sealed partial class EditorWindow : Window
     {
         ToolDock.Center = center;
         ToolDock.Actions = Actions.Registry;
+        ToolDock.Request = (id, context) =>
+        {
+            if (Actions.Registry.Run(id, context) is { } why)
+            {
+                StatusText = why;
+                return false;
+            }
+            return true;
+        };
         Explorer.FileOpened += (_, path) => OpenFromExplorer(path);
         ToolDock.Add(new ToolWindow(ToolWindowIds.Explorer, "Project", IconKeys.Explorer, Explorer, ToolAnchor.LeftTop)
         {
@@ -224,6 +235,10 @@ public sealed partial class EditorWindow : Window
                 ToolDock.Activate(ToolWindowIds.Explorer);
                 Explorer.FocusRows();
             },
+            Options = ExplorerOptions,
+            HeaderAction = (AppActions.SelectOpenedFile, IconKeys.Locate, SelectOpenedFileTitle),
+            // Opening every row would read every folder on disk, build output included: it closes them alone.
+            CollapseAll = Explorer.Tree.CollapseAll,
             OpenAtFirst = true,
         });
         ToolDock.Add(new ToolWindow(ToolWindowIds.Build, "Build", IconKeys.Build, MakeBuildTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowBuild, ActionTitle = "Build Tool Window" });

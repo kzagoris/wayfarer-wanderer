@@ -490,6 +490,57 @@ public partial class ExplorerView : UserControl
         return true;
     }
 
+    /// <summary>Follows the active editor file quietly: expands and selects it when unfiltered, or selects its matching row
+    /// when a filter already shows it without disturbing the filter.</summary>
+    public bool Follow(string path)
+    {
+        if (Tree.IsFiltered)
+        {
+            string full = PathNames.Canonical(path);
+            if (Tree.Rows.FirstOrDefault(r => r.Path is { } p && PathNames.Same(p, full)) is not { } shown)
+            {
+                return false;
+            }
+            Rows.SelectedItem = shown;
+            Rows.ScrollIntoView(shown);
+            return true;
+        }
+        return Reveal(path);
+    }
+
+    /// <summary>Chooses a file's or folder's row and scrolls to it, as Select Opened File asks: if a filter hides a file
+    /// that lives in the opened folder, clears the filter so it can be revealed; false where the folder does not hold it.</summary>
+    public bool Locate(string path)
+    {
+        string full = PathNames.Canonical(path);
+        if (Tree.IsFiltered)
+        {
+            if (Tree.Rows.FirstOrDefault(r => r.Path is { } p && PathNames.Same(p, full)) is { } shown)
+            {
+                Rows.SelectedItem = shown;
+                Rows.ScrollIntoView(shown);
+                return true;
+            }
+            if (folder is null || !PathNames.Within(full, folder) || !(File.Exists(full) || Directory.Exists(full)))
+            {
+                return false;
+            }
+            ClearFilter();
+        }
+        return Reveal(full);
+    }
+
+    /// <summary>Clears any active filter synchronously so a subsequent <see cref="Reveal"/> sees every row.</summary>
+    private void ClearFilter()
+    {
+        filtering.Stop();
+        answered = ++asked;
+        matched = null;
+        chooseFirst = false;
+        filter.Text = string.Empty;
+        Unnarrow();
+    }
+
     private void OnChevronPressed(object? sender, PointerPressedEventArgs e)
     {
         if (sender is Control { DataContext: ExplorerNode { HasChildren: true } node })

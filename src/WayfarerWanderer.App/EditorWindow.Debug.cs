@@ -55,6 +55,7 @@ public sealed partial class EditorWindow
         Editor.IsVisible = true;
         EditorTabs.Show(source);
         SourcePath = path;
+        FollowInExplorer();
         ShowBlameOf(source);
         Breakpoints.Select(path);
         SwitcherFollowsFile(source);

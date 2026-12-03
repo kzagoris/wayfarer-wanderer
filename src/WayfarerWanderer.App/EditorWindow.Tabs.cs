@@ -303,6 +303,7 @@ public sealed partial class EditorWindow
         Editor.Highlighter = null;
         Editor.IsVisible = false;
         SourcePath = null;
+        followed = null;
         ShowBlameOf(null);
         Title = Session is { } session
             ? $"Wayfarer Wanderer - {Path.GetFileName(Path.TrimEndingDirectorySeparator(session.Root))}"

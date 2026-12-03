@@ -218,6 +218,7 @@ public sealed partial class SettingsDialog : IdeWindow
         Add(Declared.ToolWindowLook);
         Add(Declared.ClosedToolWindows);
         Add(Declared.FindResults);
+        Add(Declared.AlwaysSelectOpenedFile);
 
         Add(Declared.EditorFontFamily);
         Add(Declared.EditorFontSize);
