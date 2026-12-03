@@ -45,7 +45,7 @@
         <a class="btn btn-amber" :href="download.url" href="{{ (index $p.downloads 0).url }}">{{ $down | safeHTML }}<span>Download for <span x-text="download.os">Linux</span><span x-show="download.status" x-text="' (' + download.status + ')'" x-cloak></span></span></a>
         <a class="btn btn-ghost" href="{{ $p.repo }}">{{ $gh | safeHTML }}<span>View on GitHub</span></a>
       </div>
-      <p class="mt-3.5 text-sm text-fog">Windows, macOS (alpha), and Linux · <span class="whitespace-nowrap">Installers &amp; portable ZIPs</span> · <a class="text-snow/90 underline hover:text-snow whitespace-nowrap" href="#start">All downloads</a></p>
+      <p class="mt-3.5 text-sm text-fog">Windows, macOS (alpha), and Linux · <span class="whitespace-nowrap">Installers, AppImage &amp; portable ZIPs</span> · <a class="text-snow/90 underline hover:text-snow whitespace-nowrap" href="#start">All downloads</a></p>
 
       <!-- Real 0.2.0 window renders -->
       <div class="mt-11">
@@ -528,7 +528,7 @@
           {{ $ridge | safeHTML }}
           <div class="rv-mask mt-2"><h2 class="display sec-title rv" style="--i:1">Inline hints and quick documentation</h2></div>
           <p class="lede mt-5 rv" style="--i:2">Parameter names and inferred types appear inline for both Java and Kotlin. Press <kbd class="kc">Ctrl</kbd>+<kbd class="kc">Q</kbd> for Quick Documentation in IntelliJ's layout, or hover over a hint to see what it refers to.</p>
-          <p class="mt-4 text-fog leading-relaxed rv" style="--i:3"><kbd class="kc">Ctrl</kbd>+<kbd class="kc">B</kbd> navigates into Maven <span class="font-mono text-[0.88em] text-snow/85">-sources.jar</span> archives and JDK sources. You can turn off either kind of hint in Settings › Editor.</p>
+          <p class="mt-4 text-fog leading-relaxed rv" style="--i:3"><kbd class="kc">Ctrl</kbd>+<kbd class="kc">B</kbd> navigates into Maven <span class="font-mono text-[0.88em] text-snow/85">-sources.jar</span> archives and JDK sources, and <kbd class="kc">Ctrl</kbd>+<kbd class="kc">Alt</kbd>+<kbd class="kc">L</kbd> reformats Java and Kotlin files through their language servers using <span class="font-mono text-[0.88em] text-snow/85">.editorconfig</span> and a bundled IntelliJ default profile for Java. You can turn off either kind of hint in Settings › Editor.</p>
         </div>
         <div class="panel relative overflow-hidden rv rv-tilt" style="--i:3">
           <div class="flex border-b border-line"><span class="ftab" aria-selected="true">Main.java</span></div>
@@ -627,7 +627,7 @@
           <p class="text-snow/85">Window chrome, actions, keymaps, run configurations, test runner, and debugger UI. Built with .NET and Avalonia on top of the editor, terminal, Git, and DAP libraries from <a class="text-snow underline" href="{{ $p.passenger }}">Passenger</a>.</p>
         </div>
         <div class="grid gap-3 md:grid-cols-2">
-          <div class="stack layer grid gap-2 md:grid-cols-[7rem_1fr]" style="--i:1"><p class="font-display text-lg font-bold text-java">Java</p><p class="text-fog"><a class="text-snow underline" href="{{ $p.jdtls }}">Eclipse JDT LS</a> for completion, diagnostics, quick fixes, navigation, hover docs, rename, and inlay hints.</p></div>
+          <div class="stack layer grid gap-2 md:grid-cols-[7rem_1fr]" style="--i:1"><p class="font-display text-lg font-bold text-java">Java</p><p class="text-fog"><a class="text-snow underline" href="{{ $p.jdtls }}">Eclipse JDT LS</a> for completion, diagnostics, quick fixes, navigation, hover docs, formatting, rename, and inlay hints.</p></div>
           <div class="stack layer grid gap-2 md:grid-cols-[7rem_1fr]" style="--i:2"><p class="font-display text-lg font-bold text-kotlin">Kotlin</p><p class="text-fog">JetBrains' standalone <a class="text-snow underline" href="{{ $p.kotlinLsp }}">kotlin-lsp</a> language server.</p></div>
         </div>
         <div class="stack layer grid items-center gap-2 md:grid-cols-[14rem_1fr]" style="--i:3">
@@ -668,14 +668,14 @@
               </div>
               <a class="mt-3 block rounded-md bg-night-2 px-3 py-2 font-mono text-xs text-snow ring-1 ring-line transition hover:bg-teal hover:ring-amber/60" href="{{ .url }}">{{ .file }}</a>
               {{ if .portableUrl }}
-              <a class="mt-2.5 block truncate text-xs text-fog underline hover:text-snow" href="{{ .portableUrl }}" title="{{ .portableFile }}">Portable ZIP: <span class="font-mono">{{ .portableFile }}</span></a>
+              <a class="mt-2.5 block truncate text-xs text-fog underline hover:text-snow" href="{{ .portableUrl }}" title="{{ .portableFile }}">{{ .secondaryLabel | default "Portable ZIP" }}: <span class="font-mono">{{ .portableFile }}</span></a>
               {{ end }}
             </div>
             <p class="mt-3.5 text-xs text-fog/85 leading-relaxed">{{ .note }}</p>
           </li>
           {{ end }}
         </ul>
-        <p class="mt-5 text-sm text-fog leading-relaxed">Installed copies update themselves. For a portable setup, unpack the ZIP and create a folder named <span class="font-mono text-[0.9em] text-snow/85">data</span> beside the app (beside <span class="font-mono text-[0.9em] text-snow/85">WayfarerWanderer.app</span> on macOS). Wayfarer keeps all settings and state in that folder and turns off auto-updates.</p>
+        <p class="mt-5 text-sm text-fog leading-relaxed">Installed copies and the Linux AppImage update themselves. For a portable setup, unpack the archive (or place the Linux AppImage) and create a folder named <span class="font-mono text-[0.9em] text-snow/85">data</span> beside the app (beside <span class="font-mono text-[0.9em] text-snow/85">WayfarerWanderer.app</span> on macOS, or beside the <span class="font-mono text-[0.9em] text-snow/85">.AppImage</span> file on Linux). Wayfarer keeps all settings and state in that folder and turns off auto-updates.</p>
       </div>
       <div class="p-6" role="tabpanel" aria-label="Build from source" x-show="tab === 'source'" x-cloak>
         <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
@@ -710,7 +710,7 @@
         (dict "q" "Is it a fork of IntelliJ IDEA?" "a" "No. It follows IntelliJ IDEA's workflow and includes its keymap, but it's a separate .NET and Avalonia application built on the open-source Passenger editor libraries. Java and Kotlin support comes from Eclipse JDT LS and JetBrains' kotlin-lsp.")
         (dict "q" "Which projects can it open?" "a" "Maven multi-module builds, Gradle builds (Groovy or Kotlin DSL), and folders whose only project file is an IntelliJ .iml. It also supports mixed Java and Kotlin repositories.")
         (dict "q" "Does it create Spring Boot projects?" "a" "Yes. New Project creates a Spring Boot web application in Java or Kotlin, built with Maven or Gradle. Choosing dependencies interactively from start.spring.io is planned for a future release.")
-        (dict "q" "Can I run a portable copy?" "a" "Yes. Windows and macOS have portable ZIP downloads. Unpack the archive and create a folder named data beside the app (beside WayfarerWanderer.app on macOS) to keep all settings and state inside it. Portable copies do not auto-update.")
+        (dict "q" "Can I run a portable copy?" "a" "Yes. Windows and macOS have portable ZIP downloads, and both the Linux AppImage and .tar.gz archive support portable mode. Unpack the archive (or place the AppImage) and create a folder named data beside the app (beside WayfarerWanderer.app on macOS, or beside the .AppImage file on Linux) to keep all settings and state inside it. Portable copies do not auto-update.")
         (dict "q" "Can I use JetBrains' own language server?" "a" "Not yet. Support for an optional IntelliJ backend (using your own JetBrains licence) is planned for a future release, while the open-source language servers will remain the default.")
         (dict "q" "Which platforms are supported?" "a" "Windows (x64), Linux (x64), and macOS (Apple Silicon, alpha). You can also build from source on any of these platforms.")
       }}

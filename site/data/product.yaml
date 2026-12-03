@@ -1,24 +1,27 @@
 name: Wayfarer Wanderer
 short: Wayfarer
-version: "0.3.0"
+version: "0.3.1"
 repo: https://github.com/kzagoris/wayfarer-wanderer
 releases: https://github.com/kzagoris/wayfarer-wanderer/releases
-releaseTagUrl: https://github.com/kzagoris/wayfarer-wanderer/releases/tag/v0.3.0
-releaseNotesUrl: https://github.com/kzagoris/wayfarer-wanderer/blob/main/docs/releases/0.3.0.md
+releaseTagUrl: https://github.com/kzagoris/wayfarer-wanderer/releases/tag/v0.3.1
+releaseNotesUrl: https://github.com/kzagoris/wayfarer-wanderer/blob/main/docs/releases/0.3.1.md
 licenseUrl: https://github.com/kzagoris/wayfarer-wanderer/blob/main/LICENSE
 passenger: https://passenger-ide.net/
 openidea: https://openidea.sh/en
 jdtls: https://github.com/eclipse-jdtls/eclipse.jdt.ls
 kotlinLsp: https://github.com/Kotlin/kotlin-lsp/releases
-releaseNote: Installers and portable archives on GitHub Releases, with SHA256SUMS.
+releaseNote: Installers, AppImage, and portable archives on GitHub Releases, with SHA256SUMS.
 
 downloads:
   - id: linux
     os: Linux
     arch: x64
-    file: WayfarerWanderer-linux-x64.tar.gz
-    url: https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-linux-x64.tar.gz
-    note: Unpack the archive and run install.sh.
+    file: WayfarerWanderer-linux-x64.AppImage
+    url: https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-linux-x64.AppImage
+    secondaryLabel: Archive
+    portableFile: WayfarerWanderer-linux-x64.tar.gz
+    portableUrl: https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-linux-x64.tar.gz
+    note: Self-updating AppImage, or unpack the .tar.gz archive and run install.sh.
   - id: windows
     os: Windows
     arch: x64
@@ -74,6 +77,8 @@ keys:
     keys: ["Ctrl", "Q"]
   - action: Intention Actions
     keys: ["Alt", "Enter"]
+  - action: Reformat Code
+    keys: ["Ctrl", "Alt", "L"]
   - action: Rename
     keys: ["Shift", "F6"]
   - action: Project Structure

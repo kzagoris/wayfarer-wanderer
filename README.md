@@ -15,8 +15,8 @@
   <a href="#development">Development</a>
 </p>
 
-<p align="center"><sub>Latest release: <a href="https://github.com/kzagoris/wayfarer-wanderer/releases/tag/v0.3.0"><b>0.3.0</b></a>
-(<a href="docs/releases/0.3.0.md">what's new</a>) · Windows, macOS (alpha), and Linux · <a href="#download">Download</a></sub></p>
+<p align="center"><sub>Latest release: <a href="https://github.com/kzagoris/wayfarer-wanderer/releases/tag/v0.3.1"><b>0.3.1</b></a>
+(<a href="docs/releases/0.3.1.md">what's new</a>) · Windows, macOS (alpha), and Linux · <a href="#download">Download</a></sub></p>
 
 ## Why Wayfarer
 
@@ -46,7 +46,9 @@ IntelliJ IDEA and [OpenIDEA](https://openidea.sh/en) aim to cover dozens of lang
 Java and Kotlin files are handled by their own language servers: Eclipse JDT LS for Java and
 `kotlin-lsp` for Kotlin. In Maven projects, Wayfarer compiles Kotlin sources using the project's wrapper
 so Java code can resolve Kotlin declarations, letting you jump between languages with
-<kbd>Ctrl</kbd>+<kbd>B</kbd>.
+<kbd>Ctrl</kbd>+<kbd>B</kbd>. Format Java and Kotlin selections or whole files through **Code › Reformat Code**
+(<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>L</kbd> in the IntelliJ keymap), respecting `.editorconfig` and a bundled IntelliJ
+default profile for Java.
 
 <p align="center">
   <img src="docs/readme/java-calls-kotlin.webp" width="760" alt="Main.java calls GreetingKt.message. Quick Documentation shows the Kotlin function as Java sees it: example.GreetingKt, String message(@NotNull String name).">
@@ -79,20 +81,21 @@ until you pause typing, so the line you're editing doesn't light up mid-word.
 
 ### Safe opening with Workspace Trust
 
-When you open an unfamiliar repository, you can browse and edit files immediately without running
-anything from the project. Wayfarer holds off on running Maven or Gradle wrappers, build daemons, and
-language-server imports until you explicitly trust the folder. Any unsaved edits stay intact when the
-import runs, even if the import fails.
+When you open an unfamiliar repository, Wayfarer asks whether to **Trust Project** (or trust all projects in its parent
+folder), **Preview in Safe Mode**, or **Cancel**. In Safe Mode you can browse and edit files right away while build
+scripts, Maven or Gradle wrappers, language-server imports, and launches stay paused. Clicking **Trust Project** (or
+confirming when you trigger Build, Run, Debug, or Tests) starts the import and keeps any unsaved edits intact, even if
+the import fails. You can also pre-trust project directories in **Settings › Trusted Folders**.
 
 | Step | What happens |
 |---|---|
-| **Open** | Files open right away with syntax highlighting and editing |
-| **Trust** | Nothing in the repository runs until you click **Trust Workspace** |
+| **Open** | Choose **Preview in Safe Mode** to browse and edit files right away |
+| **Trust** | Nothing in the repository runs until you click **Trust Project** |
 | **Import** | Your Maven or Gradle wrapper imports modules, packages, and source/test roots |
 | **Work** | Build, test, run, and debug as usual |
 
 <p align="center">
-  <img src="docs/readme/restricted-mode.webp" width="100%" alt="A freshly opened Maven project in Restricted mode. A banner says build scripts and code in this folder won't run until you trust it, with a Trust Workspace button.">
+  <img src="docs/readme/restricted-mode.webp" width="100%" alt="A freshly opened Maven project in Safe Mode. A banner says Safe Mode · Read & edit only and Build, Run, and code assistance are paused until you trust this project, with a Trust Project button.">
 </p>
 
 ### Familiar keymaps
@@ -107,6 +110,7 @@ Studio and VS Code keymaps are included as well.
 | Quick Documentation | <kbd>Ctrl</kbd>+<kbd>Q</kbd> | Debug | <kbd>Shift</kbd>+<kbd>F9</kbd> |
 | Rename | <kbd>Shift</kbd>+<kbd>F6</kbd> | Toggle Breakpoint | <kbd>Ctrl</kbd>+<kbd>F8</kbd> |
 | Show Intention Actions | <kbd>Alt</kbd>+<kbd>Enter</kbd> | Step Over | <kbd>F8</kbd> |
+| Reformat Code | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>L</kbd> | Project Structure | <kbd>F4</kbd> |
 | Terminal | <kbd>Alt</kbd>+<kbd>F12</kbd> | Step Into | <kbd>F7</kbd> |
 
 <p align="center">
@@ -198,7 +202,7 @@ Wayfarer focuses on the desktop IDE shell and delegates language intelligence an
 | Component | Role |
 |---|---|
 | **Wayfarer Wanderer** | Window chrome, actions, keymaps, run configurations, test runner, and debugger UI. Built with .NET and Avalonia on top of the editor, terminal, Git, and DAP libraries from [Passenger](https://github.com/Zaneris/passenger). |
-| **Java** | [Eclipse JDT LS](https://github.com/eclipse-jdtls/eclipse.jdt.ls) for completion, navigation, hover docs, rename, and inlay hints. |
+| **Java** | [Eclipse JDT LS](https://github.com/eclipse-jdtls/eclipse.jdt.ls) for completion, navigation, hover docs, formatting, rename, and inlay hints. |
 | **Kotlin** | [JetBrains kotlin-lsp](https://github.com/Kotlin/kotlin-lsp/releases) standalone language server. |
 | **Build system** | Maven and Gradle invoked through your repository's own wrapper, matching what your team and CI run. |
 
@@ -206,22 +210,24 @@ Wayfarer focuses on the desktop IDE shell and delegates language intelligence an
 
 ### Download
 
-The current release is **0.3.0** ([release notes](docs/releases/0.3.0.md)). These links always fetch the latest
+The current release is **0.3.1** ([release notes](docs/releases/0.3.1.md)). These links always fetch the latest
 release.
 
 | | Linux x64 | Windows x64 | macOS Apple Silicon *(alpha)* |
 |---|---|---|---|
-| **Installer** | [`WayfarerWanderer-linux-x64.tar.gz`](https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-linux-x64.tar.gz) | [`WayfarerWanderer-windows-x64.exe`](https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-windows-x64.exe) | [`WayfarerWanderer-macos-arm64.dmg`](https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-macos-arm64.dmg) |
-| **Portable** | | [`WayfarerWanderer-windows-x64-portable.zip`](https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-windows-x64-portable.zip) | [`WayfarerWanderer-macos-arm64.zip`](https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-macos-arm64.zip) |
+| **Installer / AppImage** | [`WayfarerWanderer-linux-x64.AppImage`](https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-linux-x64.AppImage) | [`WayfarerWanderer-windows-x64.exe`](https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-windows-x64.exe) | [`WayfarerWanderer-macos-arm64.dmg`](https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-macos-arm64.dmg) |
+| **Archive / Portable** | [`WayfarerWanderer-linux-x64.tar.gz`](https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-linux-x64.tar.gz) | [`WayfarerWanderer-windows-x64-portable.zip`](https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-windows-x64-portable.zip) | [`WayfarerWanderer-macos-arm64.zip`](https://github.com/kzagoris/wayfarer-wanderer/releases/latest/download/WayfarerWanderer-macos-arm64.zip) |
 
-Installed copies update themselves. To run a portable copy, unpack it and put a folder named `data` beside the
-app (beside `WayfarerWanderer.app` on macOS): Wayfarer then keeps all its settings and state there. Portable
-copies don't update themselves.
+Installed copies and the Linux AppImage update themselves. To run a portable copy, unpack the archive (or place the
+Linux AppImage) and put a folder named `data` beside the app (beside `WayfarerWanderer.app` on macOS, or beside the
+`.AppImage` file on Linux): Wayfarer then keeps all its settings and state there. Portable copies don't update
+themselves.
 
 The Windows installer isn't code-signed, so SmartScreen may ask you to confirm it. macOS support is currently
 in **alpha** and the app is ad hoc signed: the first time you open it, allow it in
-**System Settings → Privacy & Security**. On Linux, unpack the archive and run `install.sh`. Every release
-lists its checksums in `SHA256SUMS` on the [releases page](https://github.com/kzagoris/wayfarer-wanderer/releases).
+**System Settings → Privacy & Security**. On Linux, run the AppImage directly, or unpack the `.tar.gz` archive and run
+`install.sh`. Every release lists its checksums in `SHA256SUMS` on the
+[releases page](https://github.com/kzagoris/wayfarer-wanderer/releases).
 
 ### Build from source
 
