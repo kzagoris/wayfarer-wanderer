@@ -47,7 +47,7 @@ public sealed partial class EditorWindow
             settings.Changed -= SettingsChanged;
         };
         timer.Start();
-        Opened += (_, _) => IdeErrors.Observe(CheckUpdatesAsync(automatic: true));
+        Opened += (_, _) => IdeErrors.Observe(CheckUpdatesAsync(automatic: true, force: true));
     }
 
     private async Task CheckUpdatesAsync(bool automatic, bool force = false)

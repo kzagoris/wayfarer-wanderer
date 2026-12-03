@@ -46,7 +46,8 @@ public static class Declared
             + "system's own display scaling. 100% is Wayfarer's own size; 125% or 150% suits a dense screen."));
 
     public static readonly ToggleSetting CheckForUpdates = new(s => s.CheckForUpdates, (s, v) => s with { CheckForUpdates = v },
-        new(D.SystemPage, "Check for updates automatically", "release update download restart"));
+        new(D.SystemPage, "Check for updates automatically", "release update download restart startup launch",
+            "Checks for new releases at startup and periodically while Wayfarer is open."));
 
     public static readonly ToggleSetting MainMenuBar = new(s => s.MainMenuBar, (s, v) => s with { MainMenuBar = v },
         new(D.Appearance, "Show main menu as a menu bar", "main menu bar hamburger file edit view toolbar ribbon menus",
