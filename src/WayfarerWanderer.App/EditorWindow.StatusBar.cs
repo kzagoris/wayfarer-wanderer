@@ -26,7 +26,16 @@ public sealed partial class EditorWindow
         Width = 14, Height = 14, Margin = new Thickness(0, 0, 6, 0), IsVisible = false, VerticalAlignment = VerticalAlignment.Center,
     };
     private readonly Panel breadcrumbHost = new() { VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true };
-    private readonly Button updateButton = StatusWidget();
+    private readonly PathIcon updateIcon = new()
+    {
+        Classes = { StyleClasses.Status }, Width = 12, Height = 12, VerticalAlignment = VerticalAlignment.Center,
+    };
+    private readonly TextBlock updateText = new() { Classes = { StyleClasses.Status } };
+    private readonly TextBlock updateVersion = new() { Classes = { StyleClasses.Status }, Opacity = 0.75 };
+    private readonly Button updateButton = new()
+    {
+        Classes = { StyleClasses.StatusItem, StyleClasses.Reaching }, Focusable = false, IsVisible = false,
+    };
     private readonly Button problemsButton = StatusWidget();
     private readonly Button caretButton = StatusWidget();
     private readonly Button lineSeparatorButton = StatusWidget();
@@ -121,6 +130,10 @@ public sealed partial class EditorWindow
 
     private void AddStatusBar()
     {
+        updateButton.Content = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 5, Children = { updateIcon, updateText, updateVersion },
+        };
         Opened += (_, _) => RefreshUpdateButton();
         updateButton.Click += (_, _) => IdeErrors.Observe(OpenUpdateNoticeAsync());
         problemsButton.Click += (_, _) => ToolDock.Activate(ToolWindowIds.Problems);
