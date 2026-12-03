@@ -87,6 +87,9 @@ public sealed class JvmLanguageClient : IAsyncDisposable
                         publishDiagnostics = new { relatedInformation = true, versionSupport = true },
                         hover = new { dynamicRegistration = false, contentFormat = new[] { "markdown", "plaintext" } },
                         documentSymbol = new { hierarchicalDocumentSymbolSupport = true },
+                        // Reformat Code: the whole file, or the selected lines where the server formats a range.
+                        formatting = new { dynamicRegistration = false },
+                        rangeFormatting = new { dynamicRegistration = false },
                         // An action's edit is worked out when it is chosen (codeAction/resolve). Asked for up front, JDT LS
                         // works out every action's, and its "Ignore compiler problem(s)" does so by turning those problems
                         // off in every project's settings: the file's warnings go, unasked.
@@ -99,6 +102,8 @@ public sealed class JvmLanguageClient : IAsyncDisposable
             JsonElement hints = capabilities.ValueKind == JsonValueKind.Object && capabilities.TryGetProperty("inlayHintProvider", out JsonElement provider) ? provider : default;
             JsonElement hover = capabilities.ValueKind == JsonValueKind.Object && capabilities.TryGetProperty("hoverProvider", out JsonElement hoverProvider) ? hoverProvider : default;
             client.HasHover = hover.ValueKind is JsonValueKind.True or JsonValueKind.Object;
+            client.Formats = Offered(capabilities, "documentFormattingProvider");
+            client.FormatsRanges = Offered(capabilities, "documentRangeFormattingProvider");
             client.HasInlayHints = hints.ValueKind is JsonValueKind.True or JsonValueKind.Object;
             client.ResolvesInlayHints = hints.ValueKind == JsonValueKind.Object
                 && hints.TryGetProperty("resolveProvider", out JsonElement resolves) && resolves.ValueKind == JsonValueKind.True;
@@ -168,6 +173,36 @@ public sealed class JvmLanguageClient : IAsyncDisposable
 
     /// <summary>Whether the server said it gives hover documentation (<c>textDocument/hover</c>).</summary>
     public bool HasHover { get; private set; }
+
+    /// <summary>Whether the server formats a file (<c>textDocument/formatting</c>), as it said when it started or
+    /// registered since.</summary>
+    public bool Formats { get; private set; }
+
+    /// <summary>Whether the server formats part of a file (<c>textDocument/rangeFormatting</c>).</summary>
+    public bool FormatsRanges { get; private set; }
+
+    /// <summary>Whether a server's capabilities offer a provider: <c>true</c>, or its options.</summary>
+    private static bool Offered(JsonElement capabilities, string provider) =>
+        capabilities.ValueKind == JsonValueKind.Object && capabilities.TryGetProperty(provider, out JsonElement offered)
+        && offered.ValueKind is JsonValueKind.True or JsonValueKind.Object;
+
+    /// <summary>Formatting the server registers or withdraws once running (<c>client/registerCapability</c>): Wayfarer
+    /// asks for it up front, but a server may still register it later.</summary>
+    private void Registered(JsonElement message, bool on)
+    {
+        if (!message.TryGetProperty("params", out JsonElement said) || said.ValueKind != JsonValueKind.Object)
+            return;
+        string list = on ? "registrations" : "unregisterations";
+        if (!said.TryGetProperty(list, out JsonElement items) && !said.TryGetProperty("unregistrations", out items) || items.ValueKind != JsonValueKind.Array)
+            return;
+        foreach (JsonElement item in items.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("method", out JsonElement method))
+                continue;
+            if (method.ValueEquals("textDocument/formatting")) Formats = on;
+            else if (method.ValueEquals("textDocument/rangeFormatting")) FormatsRanges = on;
+        }
+    }
 
     /// <summary>Whether the server said it gives inlay hints (<c>textDocument/inlayHint</c>).</summary>
     public bool HasInlayHints { get; private set; }
@@ -381,7 +416,9 @@ public sealed class JvmLanguageClient : IAsyncDisposable
                 }).ToArray(); break;
             case "workspace/workspaceFolders": result = folders; break;
             case "workspace/applyEdit": result = new { applied = false, failureReason = "Edits require a reviewed preview." }; break;
-            case "client/registerCapability": case "client/unregisterCapability": case "window/workDoneProgress/create":
+            case "client/registerCapability": Registered(message, on: true); result = null; break;
+            case "client/unregisterCapability": Registered(message, on: false); result = null; break;
+            case "window/workDoneProgress/create":
             case "workspace/semanticTokens/refresh": case "workspace/diagnostic/refresh": result = null; break;
             case "workspace/inlayHint/refresh": result = null; HintsChanged?.Invoke(); break;
             default: return SendAsync(new { jsonrpc = "2.0", id, error = new { code = -32601, message = "Unsupported client method: " + method } }, default);

@@ -19,6 +19,7 @@ public static class BuildLanguageSettings
                 configuration = new { runtimes = Runtimes(snapshot, jdks) },
                 inlayHints = JdtInlayHints.Settings,
                 signatureHelp = JdtInlayHints.SignatureHelp,
+                format = JdtFormatter.Settings,
             },
         };
     }
@@ -28,7 +29,7 @@ public static class BuildLanguageSettings
         "java.import.gradle.java.home" => GradleJavaHome(snapshot),
         "java.import.gradle.arguments" => GradleArguments(snapshot, jdks ?? JdkRegistry.Current.All()),
         "java.configuration.runtimes" => Runtimes(snapshot, jdks ?? JdkRegistry.Current.All()),
-        _ => JdtInlayHints.Value(section),
+        _ => JdtInlayHints.Value(section) ?? JdtFormatter.Value(section),
     };
 
     /// <summary>Buildship's Gradle arguments: the table's JDKs as installation paths, quoted where a path has a space;

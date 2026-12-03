@@ -19,6 +19,7 @@ public static class IdeaLanguageSettings
             configuration = new { runtimes = Runtimes(snapshot) },
             inlayHints = JdtInlayHints.Settings,
             signatureHelp = JdtInlayHints.SignatureHelp,
+            format = JdtFormatter.Settings,
         },
     };
 
@@ -28,7 +29,7 @@ public static class IdeaLanguageSettings
         "java.project.outputPath" => OutputPath(snapshot),
         "java.project.referencedLibraries" => ReferencedLibraries(snapshot),
         "java.configuration.runtimes" => Runtimes(snapshot),
-        _ => JdtInlayHints.Value(section),
+        _ => JdtInlayHints.Value(section) ?? JdtFormatter.Value(section),
     };
 
     public static string[] SourcePaths(WorkspaceSnapshot snapshot) =>

@@ -96,3 +96,32 @@ The designer reads a BorderPane region and an element's padding only as property
 Needs: count an attribute of the region's name as filling it (in `FxmlTextEdits.SpotIn` and the guide's
 `FxmlDesignerView.Target`). For padding, show the field read-only with "set by `$insets`", or edit the attribute. CS121
 views rarely use `$` references, so this waits.
+
+## Reformat Code: what comes after it
+
+**Status:** Reformat Code works (2026-12-03, `EditorWindow.Reformat.cs`, `Reformatting.cs`). It is in Code › Reformat
+Code, with each keymap's keys (Ctrl+Alt+L in IntelliJ IDEA's). It lays out the selected lines, or the whole file, through
+the language server, as one undo step. JDT LS lays Java out in IntelliJ IDEA's default style by Wayfarer's Eclipse
+profile (`src/WayfarerWanderer.Jvm/Formatter/intellij-java.xml`, adapted from OpenIDEA, `JdtFormatter.cs`); kotlin-lsp
+uses IntelliJ's own formatter. The file's indentation goes with each request, and JDT LS follows it.
+
+Left to do, roughly in order of use:
+
+- **Reformat on save.** `AppSettings.ReformatOnSave` exists but nothing reads it, and Settings doesn't show it. Run
+  Reformat Code on each changed file before an explicit save (never autosave), waiting at most 3 seconds for the server,
+  as Passenger's `CodeActions.ReformatOnSaveAsync` does, and say why a file was left as it was.
+- **Optimize Imports** (Ctrl+Alt+O): JDT LS's `source.organizeImports` code action. IntelliJ's star thresholds (5
+  classes, 3 static names) would go in the settings document as `java.sources.organizeImports.starThreshold` and
+  `staticStarThreshold` (JDT LS's own default is 99).
+- **The project's own Java style.** Read `.idea/codeStyles/Project.xml` (indent, continuation indent, right margin,
+  tabs) into a copy of the profile, as OpenIDEA patches its profile. Offer a choice in Settings between IntelliJ's style,
+  Eclipse's built-in one, and a project's Eclipse formatter XML.
+- **Kotlin indentation.** kotlin-lsp 271.2085.0 lays Kotlin out with 4 spaces whatever the request's `tabSize` or an
+  `.editorconfig`'s `indent_size` says (`ReformatTests.EachServerLaysOutAFileInIntelliJsStyle`). A file with 2-space
+  indents is reindented to 4. One indented with tabs should keep them, since `Indentation.Fit` writes the server's spaces
+  in the file's own characters, but that is untested. Check later kotlin-lsp releases, or the
+  `ij_kotlin_*` `.editorconfig` keys.
+- **Reformat File dialog** (Ctrl+Alt+Shift+L): only the lines changed since the last commit, Optimize Imports with it, and
+  reformatting the files chosen in the Explorer.
+- **`@formatter:off` / `@formatter:on`** work in Java (the profile turns on `use_on_off_tags`); kotlin-lsp's support for
+  them is untested.

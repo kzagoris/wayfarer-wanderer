@@ -41,6 +41,8 @@
                       LogicalName="Grammars/%(Filename)%(Extension)" Link="Shell/Languages/Grammars/%(Filename)%(Extension)" />
     <None Include="Shell/Languages/NOTICES.md;../../vendor/passenger/tools/Passenger.Notices/Licenses/MIT.txt;../../vendor/passenger/tools/Passenger.Notices/Licenses/Apache-2.0.txt;../../vendor/passenger/tools/Passenger.Notices/Licenses/EPL-2.0.txt"
           Link="notices/SyntaxColours/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="../WayfarerWanderer.Jvm/Formatter/NOTICES.md;../../vendor/passenger/tools/Passenger.Notices/Licenses/Apache-2.0.txt"
+          Link="notices/JavaFormatter/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="Tint" />
     <PackageReference Include="Avalonia.Themes.Fluent" />
     <PackageReference Include="Avalonia.Headless" />
