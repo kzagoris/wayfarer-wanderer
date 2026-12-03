@@ -117,10 +117,22 @@ public sealed partial class EditorWindow
         WorkspaceTrust.Trust(kept);
     }
 
-    /// <summary>Opens a folder chosen by the person: asks before opening if the folder is untrusted and has not been
+    /// <summary>The build files whose folder Open… opens as the project when one is named in a folder's place, as IntelliJ
+    /// IDEA's Open does.</summary>
+    private static readonly string[] BuildFileNames = ["pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"];
+
+    /// <summary>The project folder a path names: the folder holding it for a build file (pom.xml, build.gradle), else the
+    /// path itself.</summary>
+    public static string ProjectFolderOf(string path) =>
+        File.Exists(path) && BuildFileNames.Contains(Path.GetFileName(path), StringComparer.OrdinalIgnoreCase)
+            ? Path.GetDirectoryName(Path.GetFullPath(path))!
+            : path;
+
+    /// <summary>Opens a folder chosen by the person (or the folder of a build file named in its place): asks before opening if the folder is untrusted and has not been
     /// answered for yet. If First Start is showing, waits for it to finish before prompting.</summary>
     public async Task<bool> OpenWorkspaceInteractiveAsync(string root, CancellationToken cancellationToken = default)
     {
+        root = ProjectFolderOf(root);
         string canonical = PathNames.Canonical(root);
         if (FirstStart is { } firstStart)
         {

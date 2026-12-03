@@ -92,7 +92,7 @@ public sealed partial class EditorWindow
             Children =
             {
                 RunConfigWidget,
-                ActionButton(EditorActions.Build, IconKeys.Build, "Build current module"),
+                ActionButton(EditorActions.Build, IconKeys.Build, "Build project"),
                 ActionButton(EditorActions.Run, IconKeys.Run, "Run", StyleClasses.ToolbarRun),
                 ActionButton(EditorActions.Debug, IconKeys.Debug, "Debug"),
                 ActionButton(EditorActions.Stop, IconKeys.Stop, "Stop", StyleClasses.ToolbarStop),

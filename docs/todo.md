@@ -15,7 +15,7 @@ typeface only. From 12.2.0 it also disposes its HarfBuzz font and face. HarfBuzz
 
 - An `EditorWindow` with a folder open: `CloseSession` cancels the close until the session has stopped. A test's
   `window.Close()` left it open, and its late close laid it out during a later test
-  (`EditorWindowTests.BuildCurrentModuleCompilesAnIntelliJModuleAndShowsOutput`, caught by `WelcomeTests`).
+  (`EditorWindowTests.BuildProjectAndBuildModuleCompileAnIntelliJProjectAndShowOutput`, caught by `WelcomeTests`).
 - An editor frame asked for in a test's last moments. The session's teardown (`EnsureIsolatedApplication`) disposes
   the font manager before `Dispatcher.ResetForUnitTests` runs what is still queued.
 

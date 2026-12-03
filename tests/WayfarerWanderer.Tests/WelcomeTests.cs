@@ -40,7 +40,7 @@ public class WelcomeTests
             Assert.Equal(declared, OwnVersion.Shown);
             Assert.Contains($"Version {OwnVersion.Shown}.", window.Welcome.Heading);
             Assert.Equal("New Project", Words(window.Welcome.NewProjectButton).First());
-            Assert.Equal("Open Folder", Words(window.Welcome.OpenFolderButton).First());
+            Assert.Equal("Open", Words(window.Welcome.OpenFolderButton).First());
 
             window.OpenSource(Fixture("maven/app/src/main/java/example/Main.java"));
             Assert.False(window.Welcome.IsVisible);
@@ -180,12 +180,26 @@ public class WelcomeTests
             // The menus the actions name a place in, in IntelliJ IDEA's order; none empty.
             Assert.Equal(["File", "Edit", "View", "Navigate", "Code", "Refactor", "Build", "Run", "Tests", "Tools", "Git", "Help"],
                 window.MainMenuEntries.Select(m => m.Title));
-            // File: projects (Recent Projects among them, then Close Project), the file and how it is stored, settings, Exit;
-            // split by separators.
+            // File: projects (Recent Projects among them, then Close Project), saving and the file's properties, settings,
+            // Exit; split by separators.
             Assert.Equal([EditorActions.NewProject, EditorActions.OpenWorkspace, EditorActions.OpenSource, AppActions.CloneRepository,
-                MainMenu.RecentProjects, AppActions.CloseSolution, "-", EditorActions.SaveSource, AppActions.SaveAll, AppActions.FileEncoding, "Line Separators",
-                AppActions.FileIndentation, "-", AppActions.ShowSettings,
-                EditorActions.ProjectStructure, "-", AppActions.Exit], Ids(MenuNamed(window, "File")));
+                MainMenu.RecentProjects, AppActions.CloseSolution, "-", EditorActions.SaveSource, AppActions.SaveAll, "File Properties", "-",
+                AppActions.ShowSettings, EditorActions.ProjectStructure, "-", AppActions.Exit], Ids(MenuNamed(window, "File")));
+            MenuItem file = MenuNamed(window, "File");
+            Assert.Equal(["Open…", "Save"], file.Items.OfType<MenuItem>()
+                .Where(i => (string?)i.Tag is EditorActions.OpenWorkspace or EditorActions.SaveSource).Select(i => (string?)i.Header));
+            // File Properties holds the status bar widgets' menus, as IntelliJ IDEA's does.
+            MenuItem properties = file.Items.OfType<MenuItem>().Single(i => (string?)i.Header == "File Properties");
+            Assert.Equal([AppActions.FileEncoding, "Line Separators", AppActions.FileIndentation], Ids(properties));
+            // Build: the project and the open file's module, packaging, then the build tool's own; with nothing open, each is
+            // greyed, and the build tool's are named for none.
+            MenuItem build = MenuNamed(window, "Build");
+            Assert.Equal([EditorActions.Build, EditorActions.BuildModule, EditorActions.Rebuild, EditorActions.Clean, "-", EditorActions.Package, "-",
+                EditorActions.ReloadProject, EditorActions.ExecuteBuildTask], Ids(build));
+            Assert.Equal(["Build Project", "Build Module", "Rebuild Project", "Clean Project", "Package Project", "Reload Project", "Execute Build Task…"],
+                build.Items.OfType<MenuItem>().Select(i => (string?)i.Header));
+            Assert.All(build.Items.OfType<MenuItem>(), item => Assert.False(item.IsEnabled));
+            Assert.Equal(Refusals.NoFolder, ToolTip.GetTip(build.Items.OfType<MenuItem>().First()));
             // Nothing is open: Close Project is greyed and says why.
             MenuItem close = MenuNamed(window, "File").Items.OfType<MenuItem>().Single(i => (string?)i.Tag == AppActions.CloseSolution);
             Assert.Equal("Close Project", close.Header);

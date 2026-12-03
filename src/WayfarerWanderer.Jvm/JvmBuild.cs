@@ -274,6 +274,8 @@ public sealed class JvmBuild
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         WorkspaceTrust.Check(request.WorkspaceRoot);
+        // "." asks for the whole project; a module whose root is the project's is asked for as "." too, below.
+        bool wholeProject = request.Module == ".";
         if (snapshot.Module(request.Module) is { } requestedModule &&
             Passenger.Core.PathNames.Same(requestedModule.Root, request.WorkspaceRoot))
         {
@@ -281,6 +283,10 @@ public sealed class JvmBuild
         }
         IJvmBuildAdapter adapter = adapters.FirstOrDefault(candidate => candidate.BuildSystem == snapshot.BuildSystem && candidate.CanBuild(request.WorkspaceRoot))
             ?? throw new FileNotFoundException($"No {snapshot.BuildSystem} wrapper was found in '{request.WorkspaceRoot}'.");
+        if (adapter is IdeaJvmBuildAdapter && wholeProject && request.Task is "classes" or "compile")
+        {
+            return await CompileEveryModuleAsync(snapshot, adapter, request, output, cancellationToken).ConfigureAwait(false);
+        }
         if (adapter is IdeaJvmBuildAdapter && snapshot.Module(request.Module) is { } target)
         {
             // An IntelliJ module's dependency modules compile first, each with javac, as IntelliJ's build does.
@@ -299,4 +305,55 @@ public sealed class JvmBuild
         ProjectJdk.Apply(start, module?.ImportToolchain.Home);
         return await runner.RunAsync(start, output, cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>An IntelliJ project built whole, as its Build Project does: each module with Java sources compiled with
+    /// javac, the modules it needs first, stopping at the first that fails.</summary>
+    private async Task<ProcessResult> CompileEveryModuleAsync(WorkspaceSnapshot snapshot, IJvmBuildAdapter adapter, JvmBuildRequest request,
+        Action<ProcessOutput>? output, CancellationToken cancellationToken)
+    {
+        List<JvmModule> order = [.. snapshot.Modules
+            .SelectMany(module => IdeaJvmBuildAdapter.CompileOrder(snapshot, module))
+            .DistinctBy(module => module.Id, StringComparer.Ordinal)
+            .Where(IdeaJvmBuildAdapter.HasSources)];
+        if (order.Count == 0)
+        {
+            throw new InvalidDataException("The project has no Java sources to compile.");
+        }
+        ProcessResult compiled = null!;
+        foreach (JvmModule module in order)
+        {
+            compiled = await runner.RunAsync(adapter.Command(snapshot, request with { Module = module.Id }), output, cancellationToken).ConfigureAwait(false);
+            if (compiled.ExitCode != 0)
+            {
+                return compiled;
+            }
+        }
+        return compiled;
+    }
+}
+
+/// <summary>What the Build menu runs on the whole project.</summary>
+public enum ProjectBuildKind
+{
+    Build,
+    Rebuild,
+    Clean,
+    Package,
+}
+
+/// <summary>The task, and the arguments after it, each build tool runs at the project's root for the Build menu's items.</summary>
+public static class ProjectBuildTasks
+{
+    /// <summary>What <paramref name="system"/> runs for <paramref name="kind"/>; null where it has nothing to run, as an
+    /// IntelliJ project, which compiles with javac alone, has nothing to clean or package.</summary>
+    public static (string Task, IReadOnlyList<string> Arguments)? Of(ProjectBuildKind kind, JvmBuildSystem system) => (kind, system) switch
+    {
+        (ProjectBuildKind.Build, _) => ("classes", []),
+        (_, JvmBuildSystem.Idea) => null,
+        (ProjectBuildKind.Rebuild, JvmBuildSystem.Maven) => ("clean", ["compile"]),
+        (ProjectBuildKind.Rebuild, _) => ("clean", ["classes"]),
+        (ProjectBuildKind.Clean, _) => ("clean", []),
+        (ProjectBuildKind.Package, JvmBuildSystem.Maven) => ("package", []),
+        _ => ("assemble", []),
+    };
 }

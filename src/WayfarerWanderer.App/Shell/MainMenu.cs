@@ -36,7 +36,8 @@ public static class MainMenu
         new("Code/Folding/Expand to Level", 0, 3),
         new("Code/Folding/Expand All to Level", 0, 4),
         new("File/" + RecentProjects, 0, 4),
-        new("File/Line Separators", 1, 2),
+        new("File/File Properties", 1, 2),
+        new("File/File Properties/Line Separators", 0, 1),
     ];
 
     private static readonly MenuEntry Separator = new(null);

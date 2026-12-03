@@ -19,12 +19,13 @@ public static class MainMenuPlaces
         [AppActions.CloseSolution] = [new("File", 0, 5)],
         [EditorActions.SaveSource] = [new("File", 1, 0)],
         [AppActions.SaveAll] = [new("File", 1, 1)],
-        // The file's properties, as the status bar's widgets: File Encoding, Line Separators (1, 3) and File Indentation.
-        [AppActions.FileEncoding] = [new("File", 1, 2)],
-        [AppActions.FileIndentation] = [new("File", 1, 4)],
-        [AppActions.LineSeparatorsCrlf] = [new("File/Line Separators", 0, 0)],
-        [AppActions.LineSeparatorsLf] = [new("File/Line Separators", 0, 1)],
-        [AppActions.LineSeparatorsCr] = [new("File/Line Separators", 0, 2)],
+        // File Properties (1, 2), as IntelliJ IDEA's: the status bar's widgets File Encoding, Line Separators (0, 1) and
+        // File Indentation.
+        [AppActions.FileEncoding] = [new("File/File Properties", 0, 0)],
+        [AppActions.FileIndentation] = [new("File/File Properties", 0, 2)],
+        [AppActions.LineSeparatorsCrlf] = [new("File/File Properties/Line Separators", 0, 0)],
+        [AppActions.LineSeparatorsLf] = [new("File/File Properties/Line Separators", 0, 1)],
+        [AppActions.LineSeparatorsCr] = [new("File/File Properties/Line Separators", 0, 2)],
         [AppActions.ShowSettings] = [new("File", 2, 0)],
         [EditorActions.ProjectStructure] = [new("File", 2, 1)],
         [AppActions.Exit] = [new("File", 3, 0)],
@@ -104,7 +105,14 @@ public static class MainMenuPlaces
         [EditorWindow.RenameAction] = [new("Refactor", 0, 0)],
         [EditorWindow.UndoRenameAction] = [new("Refactor", 0, 1)],
 
+        // Build: the project and the open file's module, then packaging, then the build tool's own.
         [EditorActions.Build] = [new("Build", 0, 0)],
+        [EditorActions.BuildModule] = [new("Build", 0, 1)],
+        [EditorActions.Rebuild] = [new("Build", 0, 2)],
+        [EditorActions.Clean] = [new("Build", 0, 3)],
+        [EditorActions.Package] = [new("Build", 1, 0)],
+        [EditorActions.ReloadProject] = [new("Build", 2, 0)],
+        [EditorActions.ExecuteBuildTask] = [new("Build", 2, 1)],
 
         // Run: starting and stopping, stepping, breakpoints, the run's JDK.
         [EditorActions.Run] = [new("Run", 0, 0)],

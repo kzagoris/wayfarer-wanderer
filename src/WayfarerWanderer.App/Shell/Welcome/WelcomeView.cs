@@ -1,5 +1,5 @@
 // From Passenger 8a1df7e4 src/Passenger.App/Welcome/WelcomeView.cs, MIT (notices/Passenger/LICENSE): its solutions and
-// projects cut to folders, with Wayfarer's mark, New Project, Open Folder and Clone Repository.
+// projects cut to folders, with Wayfarer's mark, New Project, Open and Clone Repository.
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -15,7 +15,7 @@ using WayfarerWanderer.App.Shell.ToolWindows;
 namespace WayfarerWanderer.App.Shell.Welcome;
 
 /// <summary>The Welcome screen, a start page in the window while nothing is open: Wayfarer's mark and version, New Project,
-/// Open Folder, Open File and Clone Repository, and the folders opened lately (each with the build it holds), newest first
+/// Open, Open File and Clone Repository, and the folders opened lately (each with the build it holds), newest first
 /// and narrowed as a search is typed. Up and Down choose one from the search box or the list, Enter opens it, and Delete
 /// (Backspace on the Mac) or its menu removes it. One gone from disk is marked, and the window says so when it is opened
 /// (<see cref="Say"/>).</summary>
@@ -49,7 +49,7 @@ public sealed class WelcomeView : UserControl
 
         NewProjectButton = Action(IconKeys.Add, "New Project", "From a template");
         NewProjectButton.Click += (_, _) => NewProjectRequested?.Invoke(this, EventArgs.Empty);
-        OpenFolderButton = Action(IconKeys.FolderOpen, "Open Folder", "A folder of code");
+        OpenFolderButton = Action(IconKeys.FolderOpen, "Open", "A folder of code");
         OpenFolderButton.Click += (_, _) => OpenFolderRequested?.Invoke(this, EventArgs.Empty);
         OpenFileButton = Action(IconKeys.DocumentText, "Open File", "Any file, on its own");
         OpenFileButton.Click += (_, _) => OpenFileRequested?.Invoke(this, EventArgs.Empty);
@@ -179,7 +179,7 @@ public sealed class WelcomeView : UserControl
     /// <summary>A click on New Project.</summary>
     public event EventHandler? NewProjectRequested;
 
-    /// <summary>A click on Open Folder.</summary>
+    /// <summary>A click on Open.</summary>
     public event EventHandler? OpenFolderRequested;
 
     /// <summary>A click on Open File, for a file to open in the editor.</summary>
@@ -200,7 +200,7 @@ public sealed class WelcomeView : UserControl
     /// <summary>The New Project button, for a click on it.</summary>
     public Button NewProjectButton { get; }
 
-    /// <summary>The Open Folder button, for a click on it.</summary>
+    /// <summary>The Open button, for a click on it.</summary>
     public Button OpenFolderButton { get; }
 
     /// <summary>The Open File button, for a click on it.</summary>

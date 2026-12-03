@@ -321,7 +321,7 @@ public class EditorWindowTests
     }
 
     [AvaloniaFact]
-    public async Task BuildCurrentModuleCompilesAnIntelliJModuleAndShowsOutput()
+    public async Task BuildProjectAndBuildModuleCompileAnIntelliJProjectAndShowOutput()
     {
         CancellationToken cancel = TestContext.Current.CancellationToken;
         await using JvmConsoleDebugTests.Module module = await JvmConsoleDebugTests.Module.CreateAsync(cancel);
@@ -354,8 +354,21 @@ public class EditorWindowTests
             Assert.Contains(window.BuildTool.Output, line => line.Contains("error:", StringComparison.Ordinal));
             Assert.Contains(window.BuildTool.Output, line => line.StartsWith("Build failed (exit code ", StringComparison.Ordinal));
 
-            // Explorer's Build Module opens the Build tool window and compiles classes rather than running tests.
+            // Build Module is named for the open file's module and compiles it; an IntelliJ project has no build tool to clean,
+            // package or run a task with, so those are greyed and say why.
             await File.WriteAllTextAsync(module.Source, original, cancel);
+            MenuItem buildMenu = window.MainMenuNamed("Build");
+            MenuItem buildModule = buildMenu.Items.OfType<MenuItem>().Single(i => (string?)i.Tag == WayfarerWanderer.App.EditorActions.BuildModule);
+            Assert.Equal($"Build Module '{window.Session!.Snapshot!.Modules[0].Name}'", buildModule.Header);
+            Assert.True(buildModule.IsEnabled);
+            Assert.All(new[] { WayfarerWanderer.App.EditorActions.Rebuild, WayfarerWanderer.App.EditorActions.Clean, WayfarerWanderer.App.EditorActions.Package,
+                WayfarerWanderer.App.EditorActions.ExecuteBuildTask }, id => Assert.False(window.Actions[id].Available(), id));
+            ended = BuildEndedAsync(session);
+            Assert.True(window.Actions.TryExecute(WayfarerWanderer.App.EditorActions.BuildModule));
+            Assert.True(await ended);
+            Assert.Contains(window.BuildTool.Output, line => line.StartsWith("Build succeeded in ", StringComparison.Ordinal));
+
+            // Explorer's Build Module opens the Build tool window and compiles classes rather than running tests.
             window.ToolDock.Hide(WayfarerWanderer.App.Shell.ToolWindowIds.Build);
             window.Explorer.RowList.SelectedItem = window.Explorer.Tree.Rows[0];
             ended = BuildEndedAsync(session);

@@ -10,6 +10,17 @@ public sealed record EditorAction(string Id, string Title, Func<bool> Available,
     /// <summary>Whether Find Action lists it in its menu's order among the others so marked (<see cref="IdeAction.KeepsMenuOrder"/>).</summary>
     public bool KeepsMenuOrder { get; init; }
 
+    /// <summary>Why it cannot run now, in words for the menus and the status bar, null when it can; without it, a plain
+    /// "… is not available here" while <see cref="Available"/> says no.</summary>
+    public Func<string?>? WhyNot { get; init; }
+
+    /// <summary>Its title in a menu as it opens, when that says more than <see cref="Title"/> (Build Module 'core');
+    /// Find Action lists it by its title.</summary>
+    public Func<string>? TitleNow { get; init; }
+
+    /// <summary>Other names Find Action finds it by (Make Project for Build Project).</summary>
+    public IReadOnlyList<string> Words { get; init; } = [];
+
     public bool TryExecute()
     {
         if (!Available())
@@ -25,7 +36,14 @@ public sealed record EditorAction(string Id, string Title, Func<bool> Available,
 public sealed class EditorActions
 {
     public const string ToggleBreakpoint = AppActions.ToggleBreakpoint;
+    /// <summary>Build Project: the keymaps' Build (Ctrl+F9 in IntelliJ IDEA's, Ctrl+Shift+B in Visual Studio Code's).</summary>
     public const string Build = AppActions.Build;
+    public const string BuildModule = "wayfarer.build.module";
+    public const string Rebuild = AppActions.RebuildSolution;
+    public const string Clean = AppActions.CleanSolution;
+    public const string Package = "wayfarer.build.package";
+    public const string ReloadProject = "wayfarer.build.reloadProject";
+    public const string ExecuteBuildTask = "wayfarer.build.executeTask";
     public const string RunTests = AppActions.RunTests;
     public const string Run = AppActions.RunProgram;
     public const string Debug = AppActions.Debug;
@@ -66,8 +84,10 @@ public sealed class EditorActions
         }
         Registry.Add(new IdeAction(action.Id, action.Title, Group, _ => action.Execute())
         {
-            WhyNot = _ => action.Available() ? null : $"{action.Title} is not available here",
+            WhyNot = _ => action.WhyNot?.Invoke() ?? (action.Available() ? null : $"{action.Title} is not available here"),
             KeepsMenuOrder = action.KeepsMenuOrder,
+            TitleIn = action.TitleNow is { } title ? _ => title() : null,
+            Words = action.Words,
         });
         views[action.Id] = action;
     }

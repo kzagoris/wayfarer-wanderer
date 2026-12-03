@@ -105,7 +105,7 @@ public sealed partial class EditorWindow
 
     private async Task PickWorkspaceAsync()
     {
-        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Open Folder" });
+        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Open" });
         if (folders.FirstOrDefault()?.TryGetLocalPath() is { } root)
             await OpenWorkspaceInteractiveAsync(root);
     }
@@ -133,11 +133,12 @@ public sealed partial class EditorWindow
         AddStep(EditorActions.StepOver, "Step Over", debug => debug.StepOverAsync());
         AddStep(EditorActions.StepOut, "Step Out", debug => debug.StepOutAsync());
         AddDebugValueActions();
-        Actions.Add(new EditorAction(EditorActions.OpenWorkspace, "Open Folder…", () => true,
-            () => UnawaitedWork.Observe(PickWorkspaceAsync())) { KeepsMenuOrder = true });
+        // Open…, as IntelliJ IDEA's: a project's folder, or its build file (pom.xml, build.gradle) by its path.
+        Actions.Add(new EditorAction(EditorActions.OpenWorkspace, "Open…", () => true,
+            () => UnawaitedWork.Observe(PickWorkspaceAsync())) { KeepsMenuOrder = true, Words = ["Open Folder", "Open Project"] });
         Actions.Add(new EditorAction(EditorActions.OpenSource, "Open File…", () => true,
             () => UnawaitedWork.Observe(PickSourceAsync())) { KeepsMenuOrder = true });
-        Actions.Add(new EditorAction(EditorActions.SaveSource, "Save Source", () => SourcePath != null, SaveSource));
+        Actions.Add(new EditorAction(EditorActions.SaveSource, "Save", () => SourcePath != null, SaveSource));
         Actions.Registry.Add(new Shell.IdeAction(Shell.AppActions.SaveAll, "Save All", "File", _ =>
             UnawaitedWork.Observe(SaveAllAsync()))
         {

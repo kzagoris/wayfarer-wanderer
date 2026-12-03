@@ -11,7 +11,7 @@ using WayfarerWanderer.App.Shell.Welcome;
 namespace WayfarerWanderer.App;
 
 /// <summary>The window's start: the Welcome screen in the editor's place while no folder and no file is open, with New
-/// Project, Open Folder and the folders opened lately; the first start's question of the theme and of dark or light over
+/// Project, Open and the folders opened lately; the first start's question of the theme and of dark or light over
 /// the person's window the first time its state folder is used; the folder open as Wayfarer last quit opened again; and
 /// Settings, whose changes the window's keys and trust follow.</summary>
 public sealed partial class EditorWindow
@@ -77,6 +77,7 @@ public sealed partial class EditorWindow
     /// not (it is gone), which the Welcome screen says.</summary>
     public string? OpenRecent(string path)
     {
+        path = ProjectFolderOf(path);
         if (!Directory.Exists(path))
         {
             string gone = $"{RecentRow.Home(path)} no longer exists: it was moved or deleted, or its drive is not connected";

@@ -148,16 +148,22 @@ public sealed partial class ProjectSession : IAsyncDisposable
         return snapshot;
     }
 
+    /// <summary>The project's name, as the window's title shows it.</summary>
+    public string Name => Path.GetFileName(Path.TrimEndingDirectorySeparator(Root));
+
+    /// <summary>Runs a build task on a module, or on the whole project for <c>"."</c>, its output in the Build tool window
+    /// under <paramref name="heading"/> (Building core…, by default).</summary>
     public async Task<ProcessResult> BuildAsync(
         string module,
         string task = "classes",
         IReadOnlyList<string>? arguments = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? heading = null)
     {
         WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(cancellationToken);
         CancellationTokenSource running = BeginOperation(cancellationToken);
-        string target = snapshot.Module(module)?.Name ?? module;
-        string heading = task is "classes" or "compile"
+        string target = module == "." ? Name : snapshot.Module(module)?.Name ?? module;
+        heading ??= task is "classes" or "compile"
             ? $"Building {target}…"
             : $"Building {target} ({task})…";
         System.Diagnostics.Stopwatch elapsed = System.Diagnostics.Stopwatch.StartNew();

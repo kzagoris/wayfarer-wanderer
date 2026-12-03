@@ -16,8 +16,8 @@ namespace WayfarerWanderer.App;
 /// caret is in (<see cref="ShowBreadcrumbs"/>), then what was said last beside a turning ring while work is under way; at
 /// the right the branch, then the shown file's widgets: the caret's line and column (a click goes to a line), the line
 /// separator, the encoding and the indentation (each a click offers the others), the language with its server's state,
-/// and a lock while the file is read-only (a click offers to make it writable). File › File Encoding, Line Separators and
-/// File Indentation are the widgets' menus.</summary>
+/// and a lock while the file is read-only (a click offers to make it writable). File › File Properties' File Encoding, Line
+/// Separators and File Indentation are the widgets' menus.</summary>
 public sealed partial class EditorWindow
 {
     private readonly Button statusMessage = new() { Classes = { StyleClasses.StatusMessage } };

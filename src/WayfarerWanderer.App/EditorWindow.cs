@@ -342,7 +342,7 @@ public sealed partial class EditorWindow : Window
 
     private void AddProjectActions()
     {
-        Actions.Add(new EditorAction(EditorActions.Build, "Build Current Module", () => Session is { IsRunning: false }, BuildCurrent));
+        AddBuildActions();
         Actions.Add(new EditorAction(EditorActions.RunTests, "Run Module Tests", () => Session is { IsRunning: false }, TestCurrent));
         Actions.Add(new EditorAction(EditorActions.Run, "Run", () => Session is { IsRunning: false }, RunCurrent));
         Actions.Add(new EditorAction(EditorActions.Debug, "Debug", () => Session is { IsRunning: false }, DebugCurrent));
@@ -357,44 +357,17 @@ public sealed partial class EditorWindow : Window
         AddLaunchJdkActions();
     }
 
-    private JvmModule? CurrentModule()
-    {
-        if (Session?.Snapshot is not { } snapshot) return null;
-        if (SourcePath is { } path)
-        {
-            JvmModule? containing = snapshot.Modules
+    /// <summary>The module the open file is in, else the project's first.</summary>
+    private JvmModule? CurrentModule() => OpenFileModule() ?? Session?.Snapshot?.Modules.FirstOrDefault();
+
+    /// <summary>The module the open file is in, the innermost where modules nest; null with no file open or outside them.</summary>
+    private JvmModule? OpenFileModule() =>
+        Session?.Snapshot is { } snapshot && SourcePath is { } path
+            ? snapshot.Modules
                 .Where(module => PathNames.IsUnder(path, module.Root))
                 .OrderByDescending(module => module.Root.Length)
-                .FirstOrDefault();
-            if (containing is not null) return containing;
-        }
-        return snapshot.Modules.FirstOrDefault();
-    }
-
-    private void BuildCurrent()
-    {
-        if (Session is { IsTrusted: false })
-        {
-            UnawaitedWork.Observe(EnsureTrustedAndRunAsync("build", "Build", BuildCurrent));
-            return;
-        }
-        ToolDock.ShowBehind(ToolWindowIds.Build);
-        if (CurrentModule() is { } module)
-        {
-            if (SaveAllModified() is { } unsaved)
-            {
-                BuildTool.Reset();
-                BuildTool.AppendError(unsaved);
-                return;
-            }
-            UnawaitedWork.Observe(Session!.BuildAsync(module.Id, "classes"));
-        }
-        else
-        {
-            BuildTool.Reset();
-            BuildTool.AppendError("No module was found in this workspace.");
-        }
-    }
+                .FirstOrDefault()
+            : null;
 
     private void TestCurrent()
     {
