@@ -21,6 +21,8 @@ class ProtocolExamplesTest {
     void repliesRoundTripThroughTheRecords() throws IOException {
         roundTrip("ready.json", "result", Protocol.Ready.class);
         roundTrip("partial-target.json", "partial", Protocol.TargetEvaluated.class);
+        roundTrip("partial-step.json", "partial", Protocol.StepTaken.class);
+        roundTrip("partial-output.json", "partial", Protocol.OutputLine.class);
         roundTrip("result-import.json", "result", Protocol.WorkspaceResult.class);
     }
 

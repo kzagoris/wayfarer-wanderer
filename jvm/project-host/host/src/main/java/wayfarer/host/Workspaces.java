@@ -23,6 +23,7 @@ public final class Workspaces {
             throw new Problems.Problem(folder + " is not a folder");
         }
         if (Files.isRegularFile(folder.resolve("pom.xml"))) {
+            context.partial(new Protocol.StepTaken(new Protocol.ImportStep("Reading the Maven build", null, null)));
             return ImportJvms.settle(maven.evaluate(folder, params, context), params);
         }
         for (String name : new String[] {"settings.gradle.kts", "settings.gradle", "build.gradle.kts", "build.gradle"}) {
@@ -31,6 +32,7 @@ public final class Workspaces {
             }
         }
         if (IdeaEvaluator.owns(folder)) {
+            context.partial(new Protocol.StepTaken(new Protocol.ImportStep("Reading the IntelliJ module", null, null)));
             return ImportJvms.settle(idea.evaluate(folder, params), params);
         }
         List<String> modules = IdeaEvaluator.moduleFolders(folder);

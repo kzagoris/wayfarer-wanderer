@@ -152,6 +152,8 @@ public sealed partial class EditorWindow : Window
         debugTool?.Console.Reset();
         lastLaunchDebugs = null;
         Session = new ProjectSession(root, () => BuildTool, () => TestsTool, () => DebugTool, () => RunTool);
+        FollowImports(Session);
+        // The folder is open at once: its name in the title and its files in the tree, while its model is imported.
         Title = $"Wayfarer Wanderer - {Path.GetFileName(Path.TrimEndingDirectorySeparator(root))}";
         UpdateToolbar();
         Remember(root);
@@ -197,6 +199,10 @@ public sealed partial class EditorWindow : Window
                 // No JVM to read the project with: the banner offers one, and the folder stays open without a model.
                 ShowToolingJvmMissing(true);
             }
+            catch (ProjectHostFailed)
+            {
+                // The import banner says why, with Try Again; the folder stays open without a model.
+            }
         }
         await git;
         if (request != workspaceRequest || closing) return;
@@ -209,7 +215,6 @@ public sealed partial class EditorWindow : Window
         {
             ToolDock.ShowBehind(ToolWindowIds.Build);
         }
-        Title = $"Wayfarer Wanderer - {Path.GetFileName(Path.TrimEndingDirectorySeparator(root))}";
         UpdateToolbar();
     }
 
@@ -341,7 +346,7 @@ public sealed partial class EditorWindow : Window
         Actions.Add(new EditorAction(EditorActions.RunTests, "Run Module Tests", () => Session is { IsRunning: false }, TestCurrent));
         Actions.Add(new EditorAction(EditorActions.Run, "Run", () => Session is { IsRunning: false }, RunCurrent));
         Actions.Add(new EditorAction(EditorActions.Debug, "Debug", () => Session is { IsRunning: false }, DebugCurrent));
-        Actions.Add(new EditorAction(EditorActions.Stop, "Stop", () => Session?.IsRunning == true, () =>
+        Actions.Add(new EditorAction(EditorActions.Stop, "Stop", () => Session is { IsRunning: true } or { IsImporting: true }, () =>
             UnawaitedWork.Observe(Session!.CancelAsync())));
         AddDebugAndFileActions();
         AddRunAndDebugActions();

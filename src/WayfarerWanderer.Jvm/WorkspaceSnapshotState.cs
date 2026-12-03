@@ -93,7 +93,7 @@ public sealed class WorkspaceImportSession : IDisposable
     private readonly string? cacheFile;
     private readonly TimeSpan? debounce;
     private readonly object gate = new();
-    private CancellationTokenSource? currentCancellation;
+    private Run? current;
     private BuildInputWatcher? watcher;
     private bool disposed;
 
@@ -106,7 +106,24 @@ public sealed class WorkspaceImportSession : IDisposable
         this.importer = importer ?? new ProjectHostImporter { CacheFile = cacheFile };
         this.cacheFile = cacheFile;
         this.debounce = debounce;
+        if (this.importer is IImportReporter reporter)
+        {
+            reporter.Stepped += step => Stepped?.Invoke(step);
+            reporter.Printed += line => Printed?.Invoke(line);
+        }
     }
+
+    /// <summary>An import began, with its generation; raised on the thread that asked for it.</summary>
+    public event Action<long>? Started;
+
+    /// <summary>The step an import is on (an importer that reports, as the project host's does), raised on its thread.</summary>
+    public event Action<ImportStep>? Stepped;
+
+    /// <summary>A line an import's build tool printed, raised on the importer's thread.</summary>
+    public event Action<ImportOutput>? Printed;
+
+    /// <summary>An import ended: raised exactly once for each <see cref="Started"/>, whatever ended it.</summary>
+    public event Action<ImportEnding>? Ended;
 
     public WorkspaceSnapshotState State { get; } = new();
 
@@ -197,59 +214,103 @@ public sealed class WorkspaceImportSession : IDisposable
         CancellationToken cancellationToken)
     {
         long generation = State.BeginImport();
-        CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        CancellationTokenSource? previous;
+        Run run = new(CancellationTokenSource.CreateLinkedTokenSource(cancellationToken));
+        Run? previous;
         lock (gate)
         {
-            previous = currentCancellation;
-            currentCancellation = linked;
+            previous = current;
+            current = run;
         }
         if (previous is not null)
         {
-            await previous.CancelAsync().ConfigureAwait(false);
+            // A newer import takes its place: no reason, so it ends as superseded.
+            await previous.Cancellation.CancelAsync().ConfigureAwait(false);
         }
+        System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+        Started?.Invoke(generation);
+        void End(ImportOutcome outcome, string? reason = null, Exception? failure = null) =>
+            Ended?.Invoke(new ImportEnding(workspaceRoot, generation, outcome, clock.Elapsed, reason, failure));
         try
         {
-            WorkspaceSnapshot snapshot = await importer.ImportAsync(workspaceRoot, generation, linked.Token).ConfigureAwait(false);
+            WorkspaceSnapshot snapshot = await importer.ImportAsync(workspaceRoot, generation, run.Cancellation.Token).ConfigureAwait(false);
             if (!State.Accept(snapshot))
             {
+                End(ImportOutcome.Superseded);
                 return null;
             }
             Watch(snapshot);
+            End(ImportOutcome.Succeeded);
             return snapshot;
         }
-        catch (OperationCanceledException) when (linked.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (run.Cancellation.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
+            End(run.Reason is null ? ImportOutcome.Superseded : ImportOutcome.Cancelled, run.Reason);
             return null;
         }
-        catch
+        catch (Exception failure)
         {
             State.Reject(generation);
+            if (failure is OperationCanceledException)
+            {
+                End(ImportOutcome.Cancelled, run.Reason ?? "cancelled");
+            }
+            else
+            {
+                End(ImportOutcome.Failed, failure is ProjectHostFailed failed ? failed.Reason : failure.Message, failure);
+            }
             throw;
         }
         finally
         {
             lock (gate)
             {
-                if (ReferenceEquals(currentCancellation, linked))
+                if (ReferenceEquals(current, run))
                 {
-                    currentCancellation = null;
+                    current = null;
                 }
             }
-            linked.Dispose();
+            run.Cancellation.Dispose();
         }
     }
 
-    public async Task CancelAsync()
+    /// <summary>Cancels the import running, if one is, saying why ("Stop was pressed", "the folder was closed"): its
+    /// ending carries the reason to the log and the window.</summary>
+    public async Task CancelAsync(string reason = "cancelled")
     {
-        CancellationTokenSource? cancellation;
+        Run? cancelling;
         lock (gate)
         {
-            cancellation = currentCancellation;
+            cancelling = current;
+            if (cancelling is not null)
+            {
+                cancelling.Reason = reason;
+            }
         }
-        if (cancellation is not null)
+        if (cancelling is not null)
         {
-            await cancellation.CancelAsync().ConfigureAwait(false);
+            try
+            {
+                await cancelling.Cancellation.CancelAsync().ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+                // It ended as this asked.
+            }
+        }
+    }
+
+    /// <summary>One import under way: what cancels it, and why it was cancelled (null for a newer import taking its place).</summary>
+    private sealed class Run(CancellationTokenSource cancellation)
+    {
+        public CancellationTokenSource Cancellation { get; } = cancellation;
+
+        private string? reason;
+
+        public string? Reason
+        {
+            get => Volatile.Read(ref reason);
+            set => Volatile.Write(ref reason, value);
         }
     }
 }
+

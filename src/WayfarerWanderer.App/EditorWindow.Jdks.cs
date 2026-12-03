@@ -84,7 +84,7 @@ public sealed partial class EditorWindow
                 },
             },
         };
-        StackPanel banners = new() { Children = { ToolingJvmBanner, JdkBanner } };
+        StackPanel banners = new() { Children = { ToolingJvmBanner, ImportProblemBanner(), JdkBanner } };
         DockPanel.SetDock(banners, Dock.Top);
         return banners;
     }
@@ -164,6 +164,11 @@ public sealed partial class EditorWindow
         catch (Exception failure) when (ToolingJvmMissing(failure))
         {
             ShowToolingJvmMissing(true);
+            return;
+        }
+        catch (ProjectHostFailed)
+        {
+            // The import banner says why, with Try Again; the model shown stays the last good one.
             return;
         }
         if (Session != session)

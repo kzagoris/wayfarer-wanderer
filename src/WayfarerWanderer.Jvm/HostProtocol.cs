@@ -59,6 +59,12 @@ public sealed record HostCancelParams(int Request);
 
 public sealed record HostTargetEvaluated(HostBuildTarget Target);
 
+/// <summary>A partial answer to an import, one of three: a build target evaluated, the step the evaluation is on (with a
+/// download's bytes), or a line the build tool printed.</summary>
+public sealed record HostImportPartial(HostBuildTarget? Target, HostImportStep? Step, string? Output);
+
+public sealed record HostImportStep(string Text, long? Done, long? Total);
+
 public sealed record HostWorkspaceResult(
     long Generation,
     string Root,

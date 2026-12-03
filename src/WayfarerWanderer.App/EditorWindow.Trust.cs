@@ -287,6 +287,10 @@ public sealed partial class EditorWindow
         {
             ShowToolingJvmMissing(true);
         }
+        catch (WayfarerWanderer.Jvm.ProjectHostFailed)
+        {
+            // The import banner says why, with Try Again.
+        }
         if (Session == session && !closing)
         {
             Explorer.Update(session.Snapshot);

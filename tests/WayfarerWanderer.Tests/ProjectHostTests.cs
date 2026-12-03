@@ -141,6 +141,15 @@ public sealed class ProjectHostTests
         Assert.Contains(app.SourceRoots, root => root.Kind == JvmSourceKind.MainResources);
         Assert.True(Assert.Single(app.MainClasses).Configured);
 
+        HostImportPartial step = Value("partial-step.json", "partial").Deserialize<HostImportPartial>(HostProtocol.Json)!;
+        Assert.Null(step.Target);
+        Assert.Equal("Downloading OpenJDK26U-jdk_x64_windows_hotspot_26.0.2_1.zip from api.foojay.io: 80 / 138 MB",
+            new ImportStep(1, step.Step!.Text, step.Step.Done, step.Step.Total).Shown);
+        HostImportPartial output = Value("partial-output.json", "partial").Deserialize<HostImportPartial>(HostProtocol.Json)!;
+        Assert.Equal("> Task :build-logic:compileKotlin", output.Output);
+        Assert.Null(output.Step);
+        Assert.Equal("app", Value("partial-target.json", "partial").Deserialize<HostImportPartial>(HostProtocol.Json)!.Target!.Id);
+
         HostWorkspaceResult result = Value("result-import.json", "result").Deserialize<HostWorkspaceResult>(HostProtocol.Json)!;
         WorkspaceSnapshot snapshot = HostModel.ToSnapshot(result, ready.Java);
         Assert.Equal(12, snapshot.Generation);

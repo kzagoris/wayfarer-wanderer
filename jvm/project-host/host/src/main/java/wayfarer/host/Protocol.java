@@ -66,6 +66,21 @@ public final class Protocol {
     public record TargetEvaluated(BuildTarget target) {
     }
 
+    /**
+     * A partial answer to an import: what the evaluation is doing now, in the build tool's words ("Configure project
+     * :core") or the host's ("Starting Gradle"). While a file downloads, {@code done} and {@code total} are its bytes so
+     * far and in all ({@code total} null when the server did not say).
+     */
+    public record ImportStep(String text, Long done, Long total) {
+    }
+
+    public record StepTaken(ImportStep step) {
+    }
+
+    /** A partial answer to an import: one line the build tool printed, as the person would read it in a terminal. */
+    public record OutputLine(String output) {
+    }
+
     /** The answer to an import: the whole model of one generation. */
     public record WorkspaceResult(
             long generation,

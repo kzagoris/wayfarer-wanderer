@@ -609,10 +609,16 @@ public static class ProjectHosts
 
 /// <summary>The <see cref="IWorkspaceImporter"/> that asks the JVM project host: trust first, then the host for the
 /// folder's tooling JVM, then one <c>import</c> whose partial answers report progress.</summary>
-public sealed class ProjectHostImporter : IWorkspaceImporter
+public sealed class ProjectHostImporter : IWorkspaceImporter, IImportReporter
 {
     /// <summary>Modules evaluated so far, raised on the host's reader thread.</summary>
     public event Action<ImportProgress>? Progress;
+
+    /// <summary>The step the import is on, raised on the host's reader thread.</summary>
+    public event Action<ImportStep>? Stepped;
+
+    /// <summary>A line the build tool printed, raised on the host's reader thread.</summary>
+    public event Action<ImportOutput>? Printed;
 
     /// <summary>Where each good model is kept for a warm reopen (<see cref="WorkspaceModelCache"/>); null keeps none.</summary>
     public string? CacheFile { get; init; }
@@ -631,8 +637,19 @@ public sealed class ProjectHostImporter : IWorkspaceImporter
             IdeaPlatform.Current.PathVariables(), [.. IdeaPlatform.Current.GlobalLibraries().Select(HostLibrary.From)]);
         JsonElement answer = await host.RequestAsync(HostProtocol.Import, parameters, partial =>
         {
-            string? module = partial.Deserialize<HostTargetEvaluated>(HostProtocol.Json)?.Target.Id;
-            Progress?.Invoke(new ImportProgress(generation, Interlocked.Increment(ref evaluated), module));
+            HostImportPartial? told = partial.Deserialize<HostImportPartial>(HostProtocol.Json);
+            if (told?.Target is { } target)
+            {
+                Progress?.Invoke(new ImportProgress(generation, Interlocked.Increment(ref evaluated), target.Id));
+            }
+            else if (told?.Step is { } step)
+            {
+                Stepped?.Invoke(new ImportStep(generation, step.Text, step.Done, step.Total));
+            }
+            else if (told?.Output is { } line)
+            {
+                Printed?.Invoke(new ImportOutput(generation, line));
+            }
         }, cancellationToken).ConfigureAwait(false);
         HostWorkspaceResult result = answer.Deserialize<HostWorkspaceResult>(HostProtocol.Json)
             ?? throw new ProjectHostFailed("The JVM project host answered the import with nothing.");

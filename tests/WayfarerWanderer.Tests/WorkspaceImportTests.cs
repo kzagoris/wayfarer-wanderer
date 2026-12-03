@@ -349,6 +349,72 @@ public sealed class WorkspaceImportTests
     }
 
     [Fact]
+    public async Task EveryImportIsToldOnceAsItStartsAndOnceAsItEndsWhateverEndedIt()
+    {
+        ControlledImporter importer = new();
+        WorkspaceImportSession session = new(importer);
+        List<long> started = [];
+        List<ImportEnding> ended = [];
+        session.Started += started.Add;
+        session.Ended += ended.Add;
+
+        // Superseded by a newer import, then that one succeeds.
+        Task<WorkspaceSnapshot?> first = session.RefreshAsync("root", TestContext.Current.CancellationToken);
+        await importer.FirstStarted.Task;
+        Assert.NotNull(await session.RefreshAsync("root", TestContext.Current.CancellationToken));
+        Assert.Null(await first);
+        Assert.Equal([1L, 2L], started);
+        Assert.Equal([(1L, ImportOutcome.Superseded), (2L, ImportOutcome.Succeeded)], ended.Select(e => (e.Generation, e.Outcome)).Order());
+        Assert.Contains("finished in", ended.Single(e => e.Outcome == ImportOutcome.Succeeded).Said, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AStoppedImportEndsCancelledWithWhatStoppedIt()
+    {
+        GatedImporter importer = new();
+        WorkspaceImportSession session = new(importer);
+        List<ImportEnding> ended = [];
+        session.Ended += ended.Add;
+        Task<WorkspaceSnapshot?> import = session.RefreshAsync("root", TestContext.Current.CancellationToken);
+        await importer.Started.Task;
+        Assert.True(session.IsImporting);
+        await session.CancelAsync("the folder was closed");
+        Assert.Null(await import);
+        ImportEnding ending = Assert.Single(ended);
+        Assert.Equal(ImportOutcome.Cancelled, ending.Outcome);
+        Assert.Equal("the folder was closed", ending.Reason);
+        Assert.StartsWith("Import of root cancelled after ", ending.Said, StringComparison.Ordinal);
+        Assert.EndsWith(": the folder was closed.", ending.Said, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AFailedImportEndsFailedWithTheHostsReason()
+    {
+        WorkspaceImportSession session = new(new FailingImporter());
+        List<ImportEnding> ended = [];
+        session.Ended += ended.Add;
+        await Assert.ThrowsAsync<ProjectHostFailed>(() => session.RefreshAsync("root", TestContext.Current.CancellationToken));
+        ImportEnding ending = Assert.Single(ended);
+        Assert.Equal(ImportOutcome.Failed, ending.Outcome);
+        Assert.Equal("Gradle could not evaluate root: broken on purpose", ending.Reason);
+        Assert.IsType<ProjectHostFailed>(ending.Failure);
+    }
+
+    [Fact]
+    public async Task AReportingImportersStepsAndLinesReachTheSession()
+    {
+        ReportingImporter importer = new();
+        WorkspaceImportSession session = new(importer);
+        List<ImportStep> steps = [];
+        List<ImportOutput> lines = [];
+        session.Stepped += steps.Add;
+        session.Printed += lines.Add;
+        await session.RefreshAsync("root", TestContext.Current.CancellationToken);
+        Assert.Equal("Downloading gradle-9.7.1-bin.zip from services.gradle.org: 80 / 144 MB", Assert.Single(steps).Shown);
+        Assert.Equal("> Task :build-logic:compileKotlin", Assert.Single(lines).Line);
+    }
+
+    [Fact]
     public async Task ASwitchWithAReplyInFlightDropsTheOldWorkspacesModel()
     {
         string old = Copy("maven-layouts");
@@ -645,6 +711,26 @@ public sealed class WorkspaceImportTests
                 // A daemon or a host may still hold a file a moment after it was let go.
                 Thread.Sleep(250);
             }
+        }
+    }
+
+    private sealed class FailingImporter : IWorkspaceImporter
+    {
+        public Task<WorkspaceSnapshot> ImportAsync(string workspaceRoot, long generation, CancellationToken cancellationToken) =>
+            Task.FromException<WorkspaceSnapshot>(new ProjectHostFailed($"Gradle could not evaluate {workspaceRoot}: broken on purpose"));
+    }
+
+    private sealed class ReportingImporter : IWorkspaceImporter, IImportReporter
+    {
+        public event Action<ImportStep>? Stepped;
+
+        public event Action<ImportOutput>? Printed;
+
+        public Task<WorkspaceSnapshot> ImportAsync(string workspaceRoot, long generation, CancellationToken cancellationToken)
+        {
+            Stepped?.Invoke(new ImportStep(generation, "Downloading gradle-9.7.1-bin.zip from services.gradle.org", 80L * 1024 * 1024, 144L * 1024 * 1024));
+            Printed?.Invoke(new ImportOutput(generation, "> Task :build-logic:compileKotlin"));
+            return Task.FromResult(Snapshot(workspaceRoot) with { Generation = generation });
         }
     }
 

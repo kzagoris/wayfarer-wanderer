@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -19,6 +20,7 @@ import org.gradle.tooling.BuildActionExecuter;
 import org.gradle.tooling.CancellationTokenSource;
 import org.gradle.tooling.GradleConnectionException;
 import org.gradle.tooling.GradleConnector;
+import org.gradle.tooling.ModelBuilder;
 import org.gradle.tooling.ProjectConnection;
 import org.gradle.tooling.model.build.BuildEnvironment;
 import org.gradle.util.GradleVersion;
@@ -41,13 +43,18 @@ final class GradleEvaluator {
         ProjectConnection connection = connections.computeIfAbsent(root, folder -> connect(folder, params));
         CancellationTokenSource cancel = GradleConnector.newCancellationTokenSource();
         context.cancellation().onCancel(cancel::cancel);
+        ImportReports reports = new ImportReports(context);
+        OutputStream output = reports.output();
         try {
-            BuildEnvironment environment = connection.model(BuildEnvironment.class)
+            // The wrapper fetches its Gradle here when it has none yet: the download is told as any other.
+            reports.step("Starting Gradle");
+            ModelBuilder<BuildEnvironment> asked = connection.model(BuildEnvironment.class)
                     .setJavaHome(daemonJvm == null ? null : Path.of(daemonJvm.home()).toFile())
                     .withCancellationToken(cancel.token())
-                    .setStandardOutput(System.err)
-                    .setStandardError(System.err)
-                    .get();
+                    .setStandardOutput(output)
+                    .setStandardError(output);
+            reports.listenTo(asked);
+            BuildEnvironment environment = asked.get();
             GradleVersion version = GradleVersion.version(environment.getGradle().getGradleVersion());
             if (version.getBaseVersion().compareTo(MINIMUM) < 0) {
                 throw new Problems.Problem("Gradle " + version.getVersion() + " is older than " + MINIMUM.getVersion()
@@ -63,11 +70,13 @@ final class GradleEvaluator {
             BuildActionExecuter<List<String>> action = connection.action(new WorkspaceAction())
                     .withArguments(arguments)
                     .withCancellationToken(cancel.token())
-                    .setStandardOutput(System.err)
-                    .setStandardError(System.err);
+                    .setStandardOutput(output)
+                    .setStandardError(output);
             if (daemonJvm != null) {
                 action.setJavaHome(Path.of(daemonJvm.home()).toFile());
             }
+            reports.listenTo(action);
+            reports.step("Evaluating the build with Gradle " + version.getVersion());
             List<String> models = action.run();
             List<Protocol.BuildTarget> targets = new ArrayList<>();
             Set<String> inputs = new LinkedHashSet<>(rootInputs(root));
@@ -97,6 +106,8 @@ final class GradleEvaluator {
             connections.remove(root);
             closeQuietly(connection);
             throw new Problems.Problem(say(root, failure), failure);
+        } finally {
+            closeQuietly(output);
         }
     }
 
@@ -221,6 +232,14 @@ final class GradleEvaluator {
         }
         String detail = messages.isEmpty() ? failure.getClass().getSimpleName() : String.join(" > ", messages.subList(Math.max(0, messages.size() - 3), messages.size()));
         return "Gradle could not evaluate " + root + ": " + detail;
+    }
+
+    private static void closeQuietly(OutputStream output) {
+        try {
+            output.close();
+        } catch (IOException ignored) {
+            // Standard error gone: nothing is left to tell.
+        }
     }
 
     private static void closeQuietly(ProjectConnection connection) {

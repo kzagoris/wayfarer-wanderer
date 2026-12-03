@@ -42,7 +42,35 @@ public sealed partial class ProjectSession : IAsyncDisposable
             : null;
         importer = new WorkspaceImportSession(cacheFile: cacheFile);
         importer.InputsChanged += () => IdeErrors.Observe(ReimportAsync());
+        // Every import leaves a line in the log as it starts and as it ends, whatever ended it, and the window hears both.
+        importer.Started += generation =>
+        {
+            IdeLog.Write(IdeLog.Ide, $"Importing {Root} (generation {generation})");
+            OnUi(() => ImportStarted?.Invoke(generation));
+        };
+        importer.Stepped += step => OnUi(() => ImportStepped?.Invoke(step));
+        importer.Printed += line => OnUi(() => ImportPrinted?.Invoke(line));
+        importer.Ended += ending =>
+        {
+            IdeLog.Write(IdeLog.Ide, ending.Said);
+            OnUi(() => ImportEnded?.Invoke(ending));
+        };
     }
+
+    /// <summary>An import of the folder began, on the UI thread.</summary>
+    public event Action<long>? ImportStarted;
+
+    /// <summary>The step the running import is on, on the UI thread.</summary>
+    public event Action<ImportStep>? ImportStepped;
+
+    /// <summary>A line the running import's build tool printed, on the UI thread.</summary>
+    public event Action<ImportOutput>? ImportPrinted;
+
+    /// <summary>An import ended, once for each started, on the UI thread.</summary>
+    public event Action<ImportEnding>? ImportEnded;
+
+    /// <summary>Whether an import of the folder is running now.</summary>
+    public bool IsImporting => importer.IsImporting;
 
     /// <summary>Raised on the UI thread when an import the window did not ask for (a build file changed) ends with a
     /// model, current or kept stale.</summary>
@@ -292,9 +320,14 @@ public sealed partial class ProjectSession : IAsyncDisposable
         }
     }
 
-    public async Task CancelAsync()
+    /// <summary>Why an import ended as its window let its folder go.</summary>
+    public const string FolderClosed = "the folder was closed";
+
+    public async Task CancelAsync() => await CancelAsync("Stop was pressed");
+
+    private async Task CancelAsync(string why)
     {
-        await importer.CancelAsync();
+        await importer.CancelAsync(why);
         CancellationTokenSource? current = operation;
         if (current is not null)
         {
@@ -309,8 +342,10 @@ public sealed partial class ProjectSession : IAsyncDisposable
 
     private async Task DisposeSessionAsync()
     {
+        // The reason first, so the import's ending says what ended it.
+        await importer.CancelAsync(FolderClosed);
         await lifetime.CancelAsync();
-        await CancelAsync();
+        await CancelAsync(FolderClosed);
         // The window lets its folder go: a project host that serves no other window's folder ends with it.
         importer.Dispose();
         await ProjectHosts.ReleaseAsync(Root);
