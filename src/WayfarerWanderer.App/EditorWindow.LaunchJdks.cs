@@ -27,9 +27,9 @@ public sealed partial class EditorWindow
         AskVmOptions = configuration => new AskDialog("Edit VM Options",
             $"VM options for {configuration.MainClass[(configuration.MainClass.LastIndexOf('.') + 1)..]} (as --enable-native-access=ALL-UNNAMED -Xmx512m):",
             VmOptionsLine.Join(configuration.VmOptions)).ShowDialog<string?>(this);
-        Actions.Add(new EditorAction(EditorActions.EditVmOptions, "Edit VM Options…", () => Session is { IsTrusted: true } && CurrentLaunch() is not null,
+        Actions.Add(new EditorAction(EditorActions.EditVmOptions, "Edit VM Options…", () => Session is { IsTrusted: true } && SelectedGradleRun() is null && CurrentLaunch() is not null,
             () => UnawaitedWork.Observe(EditVmOptionsAsync())));
-        Actions.Add(new EditorAction(EditorActions.ChooseRunJdk, "Choose JDK for Run…", () => Session is { IsTrusted: true } && CurrentLaunch() is not null,
+        Actions.Add(new EditorAction(EditorActions.ChooseRunJdk, "Choose JDK for Run…", () => Session is { IsTrusted: true } && SelectedGradleRun() is null && CurrentLaunch() is not null,
             () => UnawaitedWork.Observe(ChooseRunJdkAsync())));
     }
 

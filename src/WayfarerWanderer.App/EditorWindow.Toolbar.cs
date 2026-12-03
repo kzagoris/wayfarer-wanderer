@@ -83,7 +83,7 @@ public sealed partial class EditorWindow
         RunConfigWidget.Content = new DockPanel { Children = { Docked(Chevron(), Dock.Right), runConfigName } };
         ToolTip.SetTip(RunConfigWidget, "Run configuration");
         ShrinkingRow.SetGoesWhole(RunConfigWidget, true);
-        RunConfigWidget.Click += (_, _) => ShowWidgetMenu(RunConfigWidget, [EditorActions.Run, EditorActions.Debug, null, EditorActions.ChooseRunJdk, EditorActions.EditVmOptions]);
+        RunConfigWidget.Click += (_, _) => ShowWidgetMenu(RunConfigWidget, RunConfigurationMenu());
 
         ShrinkingRow start = new() { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Children = { menuPlace, ProjectWidget, VcsWidget } };
         ShrinkingRow end = new()
@@ -234,14 +234,15 @@ public sealed partial class EditorWindow
             ToolTip.SetTip(VcsWidget, Vcs.Repository is null ? NoVcs : $"Git branch: {vcs}");
         }
         JvmLaunchConfiguration? launch = CurrentLaunch();
-        string configuration = launch is not null && Session?.Snapshot is { } snapshot
+        GradleRunConfiguration? gradleRun = SelectedGradleRun();
+        string configuration = gradleRun?.Name ?? (launch is not null && Session?.Snapshot is { } snapshot
             ? FormatLaunchLabel(snapshot, launch)
-            : NoConfiguration;
+            : NoConfiguration);
         if (runConfigName.Text != configuration)
         {
             runConfigName.Text = configuration;
         }
-        ToolTip.SetTip(RunConfigWidget, launch is not null ? launch.MainClass : "Run configuration");
+        ToolTip.SetTip(RunConfigWidget, gradleRun?.Task ?? launch?.MainClass ?? "Run configuration");
         ActionContext context = Actions.Registry.Context();
         foreach ((Button button, string action) in toolbarActions)
         {

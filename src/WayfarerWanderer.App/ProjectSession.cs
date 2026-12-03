@@ -40,6 +40,8 @@ public sealed partial class ProjectSession : IAsyncDisposable
         string? cacheFile = EditorApplication.State is { } state
             ? Path.Combine(ProjectState.FolderOf(state.Root, Root), WorkspaceModelCache.FileName)
             : null;
+        GradleRuns = new GradleRunConfigurations(cacheFile is null
+            ? null : Path.Combine(Path.GetDirectoryName(cacheFile)!, "gradle-runs.json"));
         importer = new WorkspaceImportSession(cacheFile: cacheFile);
         importer.InputsChanged += () => IdeErrors.Observe(ReimportAsync());
         // Every import leaves a line in the log as it starts and as it ends, whatever ended it, and the window hears both.
@@ -159,6 +161,24 @@ public sealed partial class ProjectSession : IAsyncDisposable
         string target = snapshot.Module(module)?.Name ?? module;
         return await BuildAsync(JvmBuild.ModuleOnly(snapshot, module), task, cancellationToken: cancellationToken,
             heading: task is "classes" or "compile" ? $"Building {target}…" : null);
+    }
+
+    internal GradleRunConfigurations GradleRuns { get; }
+
+    internal async Task<IReadOnlyList<string>> DiscoverGradleTasksAsync(CancellationToken cancellationToken)
+    {
+        using CancellationTokenSource combined = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellationToken);
+        WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(combined.Token);
+        ProcessResult result = await build.RunAsync(snapshot,
+            new JvmBuildRequest(Root, ".", ":tasks", ["--all", "--quiet"]), cancellationToken: combined.Token);
+        if (result.ExitCode != 0)
+        {
+            string error = string.Join(Environment.NewLine,
+                result.Output.Where(line => line.Stream == ProcessOutputStream.StandardError).Select(line => line.Line));
+            throw new InvalidOperationException(error.Length > 0 ? error : $"Gradle exited with code {result.ExitCode}.");
+        }
+        return GradleTaskDiscovery.Parse([.. result.Output.Where(line => line.Stream == ProcessOutputStream.StandardOutput)
+            .Select(line => line.Line)]);
     }
 
     /// <summary>Runs a build task on a module, or on the whole project for <c>"."</c>, its output in the Build tool window

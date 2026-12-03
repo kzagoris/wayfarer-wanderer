@@ -1,0 +1,13 @@
+// Gradle can abbreviate even qualified paths. A saved task must still exist by its exact name.
+def taskPath = System.getProperty('wayfarer.savedTask')
+if (taskPath && gradle.parent == null) {
+    gradle.projectsEvaluated { build ->
+        int separator = taskPath.lastIndexOf(':')
+        String projectPath = separator == 0 ? ':' : taskPath.substring(0, separator)
+        String taskName = taskPath.substring(separator + 1)
+        def project = build.rootProject.findProject(projectPath)
+        if (project == null || !project.tasks.names.contains(taskName)) {
+            throw new GradleException("The saved Gradle task '${taskPath}' no longer exists. Edit its run configuration and choose a task.")
+        }
+    }
+}

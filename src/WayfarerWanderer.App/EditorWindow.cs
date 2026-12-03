@@ -344,8 +344,12 @@ public sealed partial class EditorWindow : Window
     {
         AddBuildActions();
         Actions.Add(new EditorAction(EditorActions.RunTests, "Run Module Tests", () => Session is { IsRunning: false }, TestCurrent));
-        Actions.Add(new EditorAction(EditorActions.Run, "Run", () => Session is { IsRunning: false }, RunCurrent));
-        Actions.Add(new EditorAction(EditorActions.Debug, "Debug", () => Session is { IsRunning: false }, DebugCurrent));
+        Actions.Add(new EditorAction(EditorActions.Run, "Run",
+            () => Session is { IsRunning: false } session && (!session.IsImporting || SelectedGradleRun() is null), RunCurrent));
+        Actions.Add(new EditorAction(EditorActions.Debug, "Debug", () => Session is { IsRunning: false } && SelectedGradleRun() is null, DebugCurrent)
+        {
+            WhyNot = () => SelectedGradleRun() is null ? null : "Gradle task configurations support Run",
+        });
         Actions.Add(new EditorAction(EditorActions.Stop, "Stop", () => Session is { IsRunning: true } or { IsImporting: true }, () =>
             UnawaitedWork.Observe(Session!.CancelAsync())));
         AddDebugAndFileActions();
@@ -401,6 +405,11 @@ public sealed partial class EditorWindow : Window
         if (Session is { IsTrusted: false })
         {
             UnawaitedWork.Observe(EnsureTrustedAndRunAsync("run", "Run", RunCurrent));
+            return;
+        }
+        if (SelectedGradleRun() is { } configuration)
+        {
+            RunBuild(session => RunGradleConfigurationAsync(session, configuration));
             return;
         }
         // The build's output goes to Build; the program's to the Run window's console, shown as it starts.
