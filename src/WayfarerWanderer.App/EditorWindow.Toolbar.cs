@@ -11,6 +11,7 @@ using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App;
 
@@ -232,17 +233,40 @@ public sealed partial class EditorWindow
             vcsName.Text = vcs;
             ToolTip.SetTip(VcsWidget, Vcs.Repository is null ? NoVcs : $"Git branch: {vcs}");
         }
-        string configuration = CurrentLaunch() is { } launch ? launch.MainClass[(launch.MainClass.LastIndexOf('.') + 1)..] : NoConfiguration;
+        JvmLaunchConfiguration? launch = CurrentLaunch();
+        string configuration = launch is not null && Session?.Snapshot is { } snapshot
+            ? FormatLaunchLabel(snapshot, launch)
+            : NoConfiguration;
         if (runConfigName.Text != configuration)
         {
             runConfigName.Text = configuration;
         }
+        ToolTip.SetTip(RunConfigWidget, launch is not null ? launch.MainClass : "Run configuration");
         ActionContext context = Actions.Registry.Context();
         foreach ((Button button, string action) in toolbarActions)
         {
             button.IsEnabled = Actions.Registry.WhyNot(action, context) is null || ActionButtons.IsWorking(button);
         }
     }
+
+    /// <summary>The toolbar's label for <paramref name="launch"/>: the simple class name when unique across the
+    /// workspace, or <c>module · SimpleName</c> when another runnable main shares that simple name.</summary>
+    public static string FormatLaunchLabel(WorkspaceSnapshot snapshot, JvmLaunchConfiguration launch)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(launch);
+        string simple = SimpleClassName(launch.MainClass);
+        bool collides = snapshot.MainClasses.Count(main =>
+            string.Equals(SimpleClassName(main.ClassName), simple, StringComparison.Ordinal)) > 1;
+        if (!collides)
+        {
+            return simple;
+        }
+        string moduleName = snapshot.Module(launch.Module)?.Name ?? launch.Module;
+        return string.IsNullOrEmpty(moduleName) || moduleName == "." ? simple : $"{moduleName} · {simple}";
+    }
+
+    private static string SimpleClassName(string className) => className[(className.LastIndexOf('.') + 1)..];
 
     /// <summary>A project's badge: the first letters of its name's first two words, or its first two letters.</summary>
     public static string Badge(string name)

@@ -200,13 +200,60 @@ public sealed record JavaFxModules(IReadOnlyList<(string Name, string Jar)> Modu
 public sealed class WrapperJvmLaunchAdapter : IJvmLaunchAdapter
 {
     /// <summary>
-    /// Maven 3 runs a CLI goal on every project in the reactor, so with <c>-pl module -am</c> it also runs
+    /// Whether an implicit run configuration is compiled with <c>classes</c> and started directly on <c>java</c>
+    /// instead of through the build tool's run task:
+    /// <list type="bullet">
+    /// <item>Maven 3 runs a CLI goal on every project in the reactor, so with <c>-pl module -am</c> it also runs
     /// <c>exec:java</c> or <c>spring-boot:run</c> on the aggregator and libraries. Without <c>-am</c>, sibling
-    /// modules do not resolve. A reactor module without an explicit build task is therefore launched directly.
+    /// modules do not resolve. A reactor module without an explicit build task is therefore launched directly.</item>
+    /// <item>A Gradle module without an explicit build task is launched directly unless it exposes an exact
+    /// <c>bootRun</c> or <c>run</c> task for the selected main class. Otherwise Gradle's task-name abbreviation can
+    /// match an unrelated task (such as Compose Hot Reload's <c>runHot</c>), or a configured <c>run</c> task can
+    /// start a different main class.</item>
+    /// </list>
     /// </summary>
-    public static bool LaunchesDirectly(WorkspaceSnapshot snapshot, JvmLaunchConfiguration configuration) =>
-        snapshot.BuildSystem == JvmBuildSystem.Maven && configuration.BuildTask.Length == 0 &&
-        snapshot.Module(configuration.Module) is { } module && !Passenger.Core.PathNames.Same(module.Root, snapshot.Root);
+    public static bool LaunchesDirectly(WorkspaceSnapshot snapshot, JvmLaunchConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(configuration);
+        if (configuration.BuildTask.Length > 0 || snapshot.Module(configuration.Module) is not { } module)
+        {
+            return false;
+        }
+        return snapshot.BuildSystem switch
+        {
+            JvmBuildSystem.Maven => !Passenger.Core.PathNames.Same(module.Root, snapshot.Root),
+            JvmBuildSystem.Gradle => ImplicitGradleTask(module, configuration) is null,
+            _ => false,
+        };
+    }
+
+    /// <summary>The exact Gradle run task (<c>bootRun</c> or <c>run</c>) that <paramref name="module"/> exposes for
+    /// <paramref name="configuration"/>; null when the module has no matching task and must be launched directly.</summary>
+    public static string? ImplicitGradleTask(JvmModule module, JvmLaunchConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(configuration);
+        JvmMainClass? main = module.MainClasses.FirstOrDefault(candidate =>
+            string.Equals(candidate.ClassName, configuration.MainClass, StringComparison.Ordinal));
+        if (module.Tasks.Contains("bootRun", StringComparer.Ordinal))
+        {
+            // Spring Boot's bootRun runs springBoot.mainClass when set, else discovers the module's
+            // @SpringBootApplication class itself; a secondary non-Boot main or another configured main runs directly.
+            bool configured = main?.Configured == true;
+            bool autoDiscoveredBoot = !module.MainClasses.Any(candidate => candidate.Configured)
+                && (module.MainClasses.Count == 1 || HasSpringBootApplication(main, module));
+            if (configured || autoDiscoveredBoot)
+            {
+                return "bootRun";
+            }
+        }
+        if (module.Tasks.Contains("run", StringComparer.Ordinal) && main?.Configured == true)
+        {
+            return "run";
+        }
+        return null;
+    }
 
     public ProcessStartInfo Command(WorkspaceSnapshot snapshot, JvmLaunchConfiguration configuration)
     {
@@ -217,16 +264,16 @@ public sealed class WrapperJvmLaunchAdapter : IJvmLaunchAdapter
         string task = configuration.BuildTask;
         if (task.Length == 0)
         {
-            bool boot = module.SourceRoots
-                .Where(root => root.Kind is JvmSourceKind.MainJava or JvmSourceKind.MainKotlin)
-                .Where(root => Directory.Exists(root.Path))
-                .SelectMany(root => Directory.EnumerateFiles(root.Path, "*.*", SearchOption.AllDirectories))
-                .Any(path => (path.EndsWith(".java", StringComparison.OrdinalIgnoreCase) ||
-                              path.EndsWith(".kt", StringComparison.OrdinalIgnoreCase)) &&
-                             File.ReadAllText(path).Contains("SpringBootApplication", StringComparison.Ordinal));
-            task = snapshot.BuildSystem == JvmBuildSystem.Maven
-                ? boot ? "spring-boot:run" : "exec:java"
-                : boot ? "bootRun" : "run";
+            if (snapshot.BuildSystem == JvmBuildSystem.Maven)
+            {
+                task = HasSpringBootApplication(null, module) ? "spring-boot:run" : "exec:java";
+            }
+            else
+            {
+                task = ImplicitGradleTask(module, configuration)
+                    ?? throw new InvalidOperationException(
+                        $"Module '{module.Name}' has no Gradle run task for '{configuration.MainClass}'; prepare it with JvmLaunch to compile and run directly.");
+            }
         }
         List<string> arguments = [.. configuration.Arguments];
         if (snapshot.BuildSystem == JvmBuildSystem.Maven)
@@ -278,6 +325,11 @@ public sealed class WrapperJvmLaunchAdapter : IJvmLaunchAdapter
             arguments.InsertRange(0, configuration.BuildArguments);
         }
         string selectedModule = Passenger.Core.PathNames.Same(module.Root, snapshot.Root) ? "." : module.Id;
+        // Qualify a root Gradle module's task as :run / :bootRun so multi-project builds never also run subproject tasks.
+        if (snapshot.BuildSystem == JvmBuildSystem.Gradle && selectedModule == "." && !task.StartsWith(':'))
+        {
+            task = ":" + task;
+        }
         JvmBuildRequest request = new(snapshot.Root, selectedModule, task, arguments);
         ProcessStartInfo start = snapshot.BuildSystem == JvmBuildSystem.Maven
             ? new MavenJvmBuildAdapter().Command(request)
@@ -288,6 +340,22 @@ public sealed class WrapperJvmLaunchAdapter : IJvmLaunchAdapter
         }
         ProjectJdk.Apply(start, configuration.JavaHome.Length > 0 ? configuration.JavaHome : module.RuntimeToolchain.Home);
         return start;
+    }
+
+    private static bool HasSpringBootApplication(JvmMainClass? main, JvmModule module)
+    {
+        if (main is { SourcePath.Length: > 0 })
+        {
+            return File.Exists(main.SourcePath)
+                && File.ReadAllText(main.SourcePath).Contains("SpringBootApplication", StringComparison.Ordinal);
+        }
+        return module.SourceRoots
+            .Where(root => root.Kind is JvmSourceKind.MainJava or JvmSourceKind.MainKotlin)
+            .Where(root => Directory.Exists(root.Path))
+            .SelectMany(root => Directory.EnumerateFiles(root.Path, "*.*", SearchOption.AllDirectories))
+            .Any(path => (path.EndsWith(".java", StringComparison.OrdinalIgnoreCase) ||
+                          path.EndsWith(".kt", StringComparison.OrdinalIgnoreCase)) &&
+                         File.ReadAllText(path).Contains("SpringBootApplication", StringComparison.Ordinal));
     }
 
     private static string QuoteArgument(string value) =>
@@ -323,8 +391,9 @@ public sealed class JvmLaunch
     }
 
     /// <summary>What Run starts, once what it needs is compiled: the program's command, or the failed build's result.
-    /// An IntelliJ module, a configuration that names its JDK and a Maven reactor module are compiled with the build
-    /// here and launched directly; any other runs through the build tool's own run task.</summary>
+    /// An IntelliJ module, a configuration that names its JDK or VM options, a Maven reactor module, and a Gradle
+    /// module without an exact matching run task are compiled with the build here and launched directly; any other
+    /// runs through the build tool's own run task.</summary>
     public async Task<JvmPreparedLaunch> PrepareAsync(
         WorkspaceSnapshot snapshot,
         JvmLaunchConfiguration configuration,

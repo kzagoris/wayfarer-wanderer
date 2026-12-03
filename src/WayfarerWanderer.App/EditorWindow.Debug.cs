@@ -168,21 +168,54 @@ public sealed partial class EditorWindow
         Editor.GoTo(new TextPosition(frame.Line - 1, 0));
     }
 
-    private JvmLaunchConfiguration? CurrentLaunch()
+    private JvmLaunchConfiguration? CurrentLaunch() =>
+        Session?.Snapshot is { } snapshot ? SelectLaunch(snapshot, SourcePath) : null;
+
+    /// <summary>The launch target Run, Debug and the toolbar pick for <paramref name="sourcePath"/>: an exact active-file
+    /// match across all runnable modules, else the deepest runnable module containing the file (preferring a configured
+    /// main), else the first module with a configured main before any discovered-only module.</summary>
+    public static JvmLaunchConfiguration? SelectLaunch(WorkspaceSnapshot snapshot, string? sourcePath)
     {
-        if (Session?.Snapshot is not { } snapshot) return null;
-        var modules = snapshot.Modules.Where(module => module.MainClasses.Count > 0).ToArray();
-        var selected = modules.FirstOrDefault(module => SourcePath != null && PathNames.IsUnder(SourcePath, module.Root))
-            ?? modules.FirstOrDefault();
-        if (selected is null) return null;
-        var main = selected.MainClasses.FirstOrDefault(main => SourcePath != null && PathNames.Same(SourcePath, main.SourcePath))
-            ?? selected.MainClasses[0];
-        return new JvmLaunchConfiguration
+        ArgumentNullException.ThrowIfNull(snapshot);
+        JvmModule[] modules = [.. snapshot.Modules.Where(module => module.MainClasses.Count > 0)];
+        if (modules.Length == 0) return null;
+
+        if (!string.IsNullOrEmpty(sourcePath))
         {
-            Name = "Current", Module = selected.Id, MainClass = main.ClassName,
-            WorkingDirectory = selected.Root
-        };
+            foreach (JvmModule module in modules)
+            {
+                JvmMainClass? exact = module.MainClasses.FirstOrDefault(main =>
+                    main.SourcePath.Length > 0 && PathNames.Same(sourcePath, main.SourcePath));
+                if (exact is not null)
+                {
+                    return LaunchFor(module, exact);
+                }
+            }
+            JvmModule? containing = modules
+                .Where(module => PathNames.IsUnder(sourcePath, module.Root))
+                .OrderByDescending(module => Path.GetFullPath(module.Root).Length)
+                .FirstOrDefault();
+            if (containing is not null)
+            {
+                return LaunchFor(containing, PreferredMain(containing));
+            }
+        }
+
+        JvmModule selected = modules.FirstOrDefault(module => module.MainClasses.Any(main => main.Configured))
+            ?? modules[0];
+        return LaunchFor(selected, PreferredMain(selected));
     }
+
+    private static JvmMainClass PreferredMain(JvmModule module) =>
+        module.MainClasses.FirstOrDefault(main => main.Configured) ?? module.MainClasses[0];
+
+    private static JvmLaunchConfiguration LaunchFor(JvmModule module, JvmMainClass main) => new()
+    {
+        Name = "Current",
+        Module = module.Id,
+        MainClass = main.ClassName,
+        WorkingDirectory = module.Root,
+    };
 
     /// <summary>The configuration Run and Debug use for the current main class: the one saved for it (its JDK and
     /// arguments), else the module's defaults.</summary>
