@@ -623,7 +623,9 @@ public static class JdkScanner
             {
                 continue;
             }
-            string resolved = new FileInfo(candidate).ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? candidate;
+            // The folders on the way are links too, not only the file: Arch's /usr/bin/java leads to
+            // /usr/lib/jvm/default-runtime/bin/java, whose default-runtime is itself a link to the JDK's own folder.
+            string resolved = PathNames.Canonical(candidate);
             return Path.GetDirectoryName(Path.GetDirectoryName(resolved));
         }
         return null;

@@ -581,17 +581,22 @@ public sealed class FxmlDesignerTests : IDisposable
 
     private async Task<EditorWindow> OpenAsync(bool trust)
     {
+        // Trusted before it opens, the folder's import (a real one, of a pom.xml that does not evaluate) ends inside
+        // OpenWorkspaceAsync, its banner up before any point is measured. An import left running puts the banner in
+        // whenever it ends, and the palette and the canvas move down under a point already measured.
+        if (trust)
+        {
+            trusted = WorkspaceTrust.FolderToTrust(root) ?? root;
+            WorkspaceTrust.Trust(root);
+        }
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Width = 1400;
         window.Height = 800;
         window.FxmlPreviews.Connect = _ => (stub, null);
         window.Show();
         await window.OpenWorkspaceAsync(root, TestContext.Current.CancellationToken);
-        if (trust)
-        {
-            trusted = WorkspaceTrust.FolderToTrust(root) ?? root;
-            WorkspaceTrust.Trust(root);
-        }
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(window.Session!.IsImporting);
         window.ChooseFxmlMode(FxmlViewMode.Code);
         window.OpenSource(view);
         Settle(window);

@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Passenger.Core;
 
 namespace WayfarerWanderer.Jvm;
 
@@ -54,7 +55,9 @@ public static partial class ToolingJvms
         }
         foreach (string home in JdkScanner.Preferred())
         {
-            if (At(home) is { } jvm)
+            // A home reached through a link (JAVA_HOME at /usr/lib/jvm/default) is named as the JDK it links to, as the
+            // registry lists it and the running JVM's java.home names it, so one JDK is one host in the pool.
+            if (At(PathNames.Canonical(home)) is { } jvm)
             {
                 seen.Add($"{jvm.Home} (Java {jvm.Feature})");
                 if (jvm.Feature >= minimum)
