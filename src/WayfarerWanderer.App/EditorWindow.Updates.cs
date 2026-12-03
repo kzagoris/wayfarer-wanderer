@@ -1,3 +1,5 @@
+using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Threading;
 using Passenger.Core;
 using WayfarerWanderer.App.Shell;
@@ -17,6 +19,9 @@ public sealed partial class EditorWindow
 
     private static bool confirmingRestart;
     private static LatestRelease? available;
+    /// <summary>The version being downloaded, with how far it got; null while none is.</summary>
+    private static string? downloading;
+    private static int downloadPercent;
     private static bool maintenanceDue = true;
     private static Action? stopWatching;
 
@@ -124,25 +129,37 @@ public sealed partial class EditorWindow
                     message += $" {elsewhere.Why}";
                 else
                 {
+                    // The download's progress in the update widget, where the restart it ends in appears.
                     bool reporting = true;
                     var progress = new Progress<int>(percent =>
                     {
                         if (reporting && !cancel.IsCancellationRequested)
-                            StatusText = $"Downloading {newer.Release.Tag} ({percent}%)";
+                        {
+                            downloadPercent = percent;
+                            RefreshUpdateButtons();
+                        }
                     });
+                    downloading = newer.Release.Version;
+                    downloadPercent = 0;
+                    RefreshUpdateButtons();
                     try
                     {
                         UpdateOutcome outcome = await installer.DownloadAsync(newer.Release, ((IProgress<int>)progress).Report, cancel);
                         answered = outcome is not UpdateOutcome.Failed;
                         message = outcome is UpdateOutcome.Ready ? ReadyMessage(newer.Release) : outcome.Said;
                     }
-                    finally { reporting = false; }
+                    finally
+                    {
+                        reporting = false;
+                        downloading = null;
+                    }
                 }
             }
             cancel.ThrowIfCancellationRequested();
             await schedule.RecordAsync(answered, cancel);
             IdeErrors.Write(message);
-            if (!automatic || answer is ReleaseAnswer.Newer)
+            // A release ready to install is the update widget's to show: the status line says so only when asked.
+            if (!automatic || answer is ReleaseAnswer.Newer && installer?.Ready is null)
                 StatusText = message;
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
@@ -176,13 +193,36 @@ public sealed partial class EditorWindow
         foreach (var window in Windows) window.RefreshUpdateButton();
     }
 
+    /// <summary>The update widget, first of the status bar's right-hand group: the download's progress in muted words, then
+    /// the restart as the accent's pill (the whole sentence on hover), or the release's page where this copy cannot install it.</summary>
     private void RefreshUpdateButton()
     {
-        updateButton.IsVisible = available is not null;
+        updateButton.IsVisible = available is not null || downloading is not null;
+        bool security = available?.SecurityUpdate == true;
         bool ready = installer?.Ready is not null;
-        updateButton.Content = ready
-            ? available?.SecurityUpdate == true ? "Restart for security update" : "Restart to update"
-            : $"View {(available?.SecurityUpdate == true ? "security release" : "release")} {available?.Version}";
+        updateButton.Classes.Set(ShellClasses.UpdateReady, ready);
+        if (ready)
+        {
+            string version = installer!.Ready!;
+            updateIcon.Bind(PathIcon.DataProperty, updateIcon.GetResourceObservable(IconKeys.Rerun));
+            updateText.Text = security ? "Restart for security update" : "Restart to update";
+            updateVersion.Text = version;
+            ToolTip.SetTip(updateButton, $"{(security ? "Security update" : "Version")} {version} is ready. Click to restart now, or close Wayfarer to install.");
+        }
+        else if (downloading is { } version)
+        {
+            updateIcon.Bind(PathIcon.DataProperty, updateIcon.GetResourceObservable(IconKeys.Update));
+            updateText.Text = $"Downloading {version}";
+            updateVersion.Text = $"{downloadPercent}%";
+            ToolTip.SetTip(updateButton, $"Downloading {(security ? "security update" : "version")} {version}. Click to view the release.");
+        }
+        else
+        {
+            updateIcon.Bind(PathIcon.DataProperty, updateIcon.GetResourceObservable(IconKeys.Update));
+            updateText.Text = $"View {(security ? "security release" : "release")}";
+            updateVersion.Text = available?.Version;
+            ToolTip.SetTip(updateButton, $"{(security ? "Security update" : "Version")} {available?.Version} is out. Click to open its release page.");
+        }
     }
 
     private async Task OpenUpdateNoticeAsync()

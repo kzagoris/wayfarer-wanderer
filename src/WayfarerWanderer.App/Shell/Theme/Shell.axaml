@@ -917,6 +917,30 @@
         <Setter Property="Foreground" Value="{DynamicResource Passenger.TextMuted}" />
         <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
+    <Style Selector="PathIcon.status">
+        <Setter Property="Foreground" Value="{DynamicResource Passenger.TextMuted}" />
+    </Style>
+    <!-- A release ready to install: the accent's pill, the one action the bar offers, framed whether or not the pointer is
+         over it (its frame in the bar's gap, where the other widgets' frames reach under the pointer). -->
+    <Style Selector="Button.statusItem.updateReady">
+        <Setter Property="Height" Value="20" />
+        <Setter Property="Padding" Value="8,0" />
+        <Setter Property="Margin" Value="0" />
+        <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.statusItem.updateReady /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource Passenger.Accent}" />
+        <Setter Property="CornerRadius" Value="{DynamicResource Passenger.BadgeRadius}" />
+    </Style>
+    <Style Selector="Button.statusItem.updateReady:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource Passenger.AccentHover}" />
+    </Style>
+    <Style Selector="Button.statusItem.updateReady TextBlock.status">
+        <Setter Property="Foreground" Value="{DynamicResource Passenger.AccentText}" />
+    </Style>
+    <Style Selector="Button.statusItem.updateReady PathIcon.status">
+        <Setter Property="Foreground" Value="{DynamicResource Passenger.AccentText}" />
+    </Style>
     <!-- An agent's question waiting on the person: the accent's pill, which the eye finds in the bar (after the bar's
          muted words, which it is laid over). -->
     <Style Selector="Button.statusItem.asking /template/ ContentPresenter#PART_ContentPresenter">
