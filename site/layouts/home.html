@@ -686,7 +686,7 @@
 {{ end }}</pre>
       </div>
       <div class="p-6 text-fog" role="tabpanel" aria-label="Language servers" x-show="tab === 'servers'" x-cloak>
-        <p class="mb-4">Wayfarer does not bundle language servers yet, so install the ones you need once:</p>
+        <p class="mb-4">Wayfarer does not bundle language servers, and prompts to download the ones you need on demand:</p>
         <div class="grid gap-3 md:grid-cols-2">
           <div class="rounded-lg bg-night-3 p-4 ring-1 ring-line">
             <p class="font-display text-base font-bold text-java">Java: Eclipse JDT LS</p>
@@ -694,7 +694,7 @@
           </div>
           <div class="rounded-lg bg-night-3 p-4 ring-1 ring-line">
             <p class="font-display text-base font-bold text-kotlin">Kotlin: JetBrains kotlin-lsp</p>
-            <p class="mt-2 text-sm leading-relaxed">Download from <a class="text-snow underline" href="{{ $p.kotlinLsp }}">kotlin-lsp releases</a> and unpack into <span class="font-mono text-xs text-snow/90">{{ $p.servers.kotlinUnix }}</span> (<span class="font-mono text-xs text-snow/90">{{ $p.servers.kotlinWin }}</span> on Windows), or point <span class="font-mono text-xs text-snow/90">WAYFARER_KOTLIN_LSP_HOME</span> to it.</p>
+            <p class="mt-2 text-sm leading-relaxed">Wayfarer prompts to download it on demand, or unpack it from <a class="text-snow underline" href="{{ $p.kotlinLsp }}">kotlin-lsp releases</a> into <span class="font-mono text-xs text-snow/90">{{ $p.servers.kotlinUnix }}</span> (<span class="font-mono text-xs text-snow/90">{{ $p.servers.kotlinWin }}</span> on Windows), or point <span class="font-mono text-xs text-snow/90">WAYFARER_KOTLIN_LSP_HOME</span> to it.</p>
           </div>
         </div>
       </div>

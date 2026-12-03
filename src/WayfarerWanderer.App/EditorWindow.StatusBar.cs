@@ -263,6 +263,10 @@ public sealed partial class EditorWindow
         }
         if (!languageClients.TryGetValue(language, out Jvm.JvmLanguageClient? client))
         {
+            if (missingLanguageServers.Contains(language))
+            {
+                return ("Not installed", $"{name}: {Jvm.LanguageServerCatalogue.DisplayName(language)} is not installed");
+            }
             return (null, Session is { IsTrusted: false } ? $"{name}: the language server starts once the folder is trusted" : $"{name}: the language server is not running");
         }
         if (client.HasExited)

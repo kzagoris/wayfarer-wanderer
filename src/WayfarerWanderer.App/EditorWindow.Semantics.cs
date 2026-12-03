@@ -92,6 +92,7 @@ public sealed partial class EditorWindow
         CloseCompletion();
         CloseQuickDoc();
         ClearDiagnostics();
+        ClearMissingLanguageServers();
         Task[] starting = [.. startingClients.Values.Where(task => !task.IsCompleted)];
         startingClients.Clear();
         semanticLifetime.Cancel();
@@ -177,6 +178,18 @@ public sealed partial class EditorWindow
         if (Language(path) is not { } language || !PathNames.IsUnder(PathNames.Canonical(path), PathNames.Canonical(session.Root))) return;
         if (languageClients.TryGetValue(language, out var running) && !running.HasExited) return;
         if (startingClients.TryGetValue(language, out var starting) && !starting.IsCompleted) return;
+        UnawaitedWork.Observe(StartSilentlyAsync());
+
+        async Task StartSilentlyAsync()
+        {
+            try { await StartedClientAsync(language); }
+            catch (Exception error) when (error is not OperationCanceledException) { /* reported on the first ask */ }
+        }
+    }
+
+    private void StartLanguageServerAfterInstall(string language)
+    {
+        if (Session is not { IsTrusted: true, Snapshot: not null }) return;
         UnawaitedWork.Observe(StartSilentlyAsync());
 
         async Task StartSilentlyAsync()
@@ -298,11 +311,23 @@ public sealed partial class EditorWindow
                     lifetime.ThrowIfCancellationRequested();
                 }
                 languageClients[language] = client;
+                ClearMissingLanguageServer(language);
                 client.StatusChanged += () => Shell.UiThread.Post(LanguageServerChanged);
                 FollowHints(client);
                 FollowDiagnostics(client);
                 if (language == "java") RefreshKotlinClasses();
                 return client;
+            }
+            catch (LanguageServerMissingException missing)
+            {
+                Shell.UiThread.Post(() =>
+                {
+                    if (!lifetime.IsCancellationRequested)
+                    {
+                        NoteMissingLanguageServer(missing.Language);
+                    }
+                });
+                throw;
             }
             finally
             {

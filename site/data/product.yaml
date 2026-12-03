@@ -47,7 +47,7 @@ source:
     - dotnet run --project src/WayfarerWanderer.App --no-restore
 
 servers:
-  java: Detected automatically from WAYFARER_JDTLS_HOME or VS Code's redhat.java extension.
+  java: Wayfarer prompts to download Eclipse JDT LS on demand when missing, or detects it from ~/.local/share/wayfarer/jdtls/<version>/, WAYFARER_JDTLS_HOME, or VS Code's redhat.java extension.
   kotlinUnix: ~/.local/share/wayfarer/kotlin-lsp/<version>/
   kotlinWin: "%LOCALAPPDATA%\\wayfarer\\kotlin-lsp\\<version>\\"
 

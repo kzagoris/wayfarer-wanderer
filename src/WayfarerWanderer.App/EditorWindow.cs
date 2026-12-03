@@ -79,7 +79,7 @@ public sealed partial class EditorWindow : Window
         DockPanel.SetDock(asking, Dock.Top);
         Control bar = Toolbar();
         DockPanel.SetDock(bar, Dock.Top);
-        frame = new DockPanel { Children = { bar, TrustBanner, MissingJdkBanner(), asking, StatusLine(), ToolDock } };
+        frame = new DockPanel { Children = { bar, TrustBanner, MissingJdkBanner(), MissingLanguageServerBanner(), asking, StatusLine(), ToolDock } };
         Content = new Panel { Children = { frame, searchLayer } };
         // An editing action's keys (the clipboard's, Undo) are the editor's or a text box's where one has them; elsewhere
         // they run nothing, as a menu item for them would run them in the editor.

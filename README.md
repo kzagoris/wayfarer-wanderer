@@ -237,11 +237,11 @@ dotnet run --project src/WayfarerWanderer.App --no-restore
 
 ### Language servers
 
-Wayfarer does not bundle language servers, so you'll need them installed separately:
+Wayfarer does not bundle language servers. When a needed language server is not detected, Wayfarer prompts you with a one-click download into its managed folder, or you can install them yourself:
 
-- **Java:** Eclipse JDT LS, detected via `WAYFARER_JDTLS_HOME` or VS Code's `redhat.java` extension.
-- **Kotlin:** JetBrains' standalone `kotlin-lsp`. Download it from
-  [kotlin-lsp releases](https://github.com/Kotlin/kotlin-lsp/releases) and unpack it into
+- **Java:** Eclipse JDT LS. Downloaded on demand into `~/.local/share/wayfarer/jdtls/<version>/` (`%LOCALAPPDATA%\wayfarer\jdtls\<version>\` on Windows), or detected via `WAYFARER_JDTLS_HOME` or VS Code's `redhat.java` extension.
+- **Kotlin:** JetBrains' standalone `kotlin-lsp`. Downloaded on demand, or unpacked from
+  [kotlin-lsp releases](https://github.com/Kotlin/kotlin-lsp/releases) into
   `~/.local/share/wayfarer/kotlin-lsp/<version>/` (`%LOCALAPPDATA%\wayfarer\kotlin-lsp\<version>\` on
   Windows). Wayfarer picks the newest version in that directory containing `bin/intellij-server`. You can
   override the path with `WAYFARER_KOTLIN_LSP_HOME`, or fall back to an installed VS Code Kotlin
