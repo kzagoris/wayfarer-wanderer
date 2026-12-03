@@ -6,12 +6,12 @@ using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App;
 
-/// <summary>The missing-language-server banner: when Eclipse JDT LS (Java) or JetBrains kotlin-lsp (Kotlin) is not
-/// installed, prompts the user with a one-click download and starts the server as soon as it finishes.</summary>
+/// <summary>Offers to install missing language servers and to replace an expired JetBrains kotlin-lsp build.</summary>
 public sealed partial class EditorWindow
 {
     private readonly List<string> missingLanguageServers = [];
     private readonly HashSet<string> dismissedLanguageServers = new(StringComparer.Ordinal);
+    private KotlinLanguageServerExpiredException? expiredKotlinServer;
 
     public Border LanguageServerBanner { get; private set; } = null!;
 
@@ -24,13 +24,15 @@ public sealed partial class EditorWindow
     /// <summary>Languages whose server was needed in this session and not found, in prompt order.</summary>
     public IReadOnlyList<string> MissingLanguageServerList => missingLanguageServers;
 
-    /// <summary>Downloads a missing language server and returns its installed directory, or null when cancelled;
-    /// opens <see cref="LanguageServerDownloadDialog"/> unless a test sets another.</summary>
-    public Func<string, Task<string?>> DownloadLanguageServer { get; set; } = null!;
+    /// <summary>Downloads a language server, given the home of the expired build if any, and returns its installed
+    /// directory or null when cancelled.
+    /// Opens <see cref="LanguageServerDownloadDialog"/> unless a test sets another.</summary>
+    public Func<string, string?, Task<string?>> DownloadLanguageServer { get; set; } = null!;
 
     private Control MissingLanguageServerBanner()
     {
-        DownloadLanguageServer = language => new LanguageServerDownloadDialog(language).ShowDialog<string?>(this);
+        DownloadLanguageServer = (language, expiredHome) =>
+            new LanguageServerDownloadDialog(language, expiredHome).ShowDialog<string?>(this);
         DownloadLanguageServerButton.Click += (_, _) => UnawaitedWork.Observe(DownloadMissingLanguageServerAsync());
         DismissLanguageServerButton.Click += (_, _) => DismissMissingLanguageServer();
         Grid row = new()
@@ -80,12 +82,22 @@ public sealed partial class EditorWindow
         }
     }
 
+    public void NoteExpiredKotlinLanguageServer(KotlinLanguageServerExpiredException expired)
+    {
+        expiredKotlinServer = expired;
+        NoteMissingLanguageServer("kotlin");
+    }
+
     private void ClearMissingLanguageServers()
     {
         missingLanguageServers.Clear();
         dismissedLanguageServers.Clear();
+        expiredKotlinServer = null;
         RefreshLanguageServerBanner();
     }
+
+    private static bool KotlinUpdateNeedsManualInstall(string home) =>
+        KotlinServerInstalls.OverrideHome() is { } configured && PathNames.Same(configured, home);
 
     private void RefreshLanguageServerBanner()
     {
@@ -103,12 +115,23 @@ public sealed partial class EditorWindow
         string server = LanguageServerCatalogue.DisplayName(first);
         string langLabel = first == "kotlin" ? "Kotlin" : "Java";
         string more = missingLanguageServers.Count > 1 ? $" (+{missingLanguageServers.Count - 1} more)" : string.Empty;
-        LanguageServerBannerText.Text = $"{langLabel} code intelligence needs {server}, which was not found.{more}";
-        DownloadLanguageServerButton.Content = $"Download {server}";
+        string? expiredHome = first == "kotlin" ? expiredKotlinServer?.Home : null;
+        bool manual = expiredHome is not null && KotlinUpdateNeedsManualInstall(expiredHome);
+        if (expiredHome is not null)
+        {
+            string instruction = manual ? $" Update the installation at {expiredHome} or unset {KotlinServerInstalls.Variable}, then reopen Wayfarer." : "";
+            LanguageServerBannerText.Text = $"The installed {server} build has expired.{instruction}{more}";
+        }
+        else
+        {
+            LanguageServerBannerText.Text = $"{langLabel} code intelligence needs {server}, which was not found.{more}";
+        }
+        DownloadLanguageServerButton.Content = expiredHome is null ? $"Download {server}" : $"Update {server}";
+        DownloadLanguageServerButton.IsVisible = !manual;
         LanguageServerBanner.IsVisible = true;
     }
 
-    /// <summary>One-click download for the first missing language server, then starts it in this session.</summary>
+    /// <summary>Downloads the first missing or expired server, then starts it in this session.</summary>
     public async Task DownloadMissingLanguageServerAsync()
     {
         if (missingLanguageServers.Count == 0)
@@ -117,7 +140,12 @@ public sealed partial class EditorWindow
         }
         string language = missingLanguageServers[0];
         ProjectSession? session = Session;
-        if (await DownloadLanguageServer(language) is null)
+        string? expiredHome = language == "kotlin" ? expiredKotlinServer?.Home : null;
+        if (expiredHome is not null && KotlinUpdateNeedsManualInstall(expiredHome))
+        {
+            return;
+        }
+        if (await DownloadLanguageServer(language, expiredHome) is null || Session != session)
         {
             return;
         }

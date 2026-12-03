@@ -276,6 +276,10 @@ public sealed partial class EditorWindow
         }
         if (!languageClients.TryGetValue(language, out Jvm.JvmLanguageClient? client))
         {
+            if (language == "kotlin" && expiredKotlinServer is { } expired)
+            {
+                return ("Expired", expired.Message);
+            }
             if (missingLanguageServers.Contains(language))
             {
                 return ("Not installed", $"{name}: {Jvm.LanguageServerCatalogue.DisplayName(language)} is not installed");

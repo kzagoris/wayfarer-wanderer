@@ -1,5 +1,7 @@
 using System.Net;
 using System.Security.Cryptography;
+using System.Text.Json;
+using Passenger.Core;
 
 namespace WayfarerWanderer.Jvm;
 
@@ -24,7 +26,7 @@ public sealed record LanguageServerDownloadProgress(long Received, long Total, s
 /// <summary>A language-server download did not produce a usable install: the reason, phrased for the user.</summary>
 public sealed class LanguageServerDownloadFailed(string message, Exception? inner = null) : Exception(message, inner);
 
-/// <summary>Pinned, verified download specs for Eclipse JDT LS (Java) and JetBrains kotlin-lsp (Kotlin).
+/// <summary>Verified download specs for Eclipse JDT LS (Java) and JetBrains kotlin-lsp (Kotlin).
 /// <c>WAYFARER_JDTLS_MIRROR</c> and <c>WAYFARER_KOTLIN_LSP_MIRROR</c> override the base URLs for internal mirrors.</summary>
 public static class LanguageServerCatalogue
 {
@@ -34,7 +36,9 @@ public static class LanguageServerCatalogue
     public static Uri DefaultJdtlsBaseUri { get; } = new($"https://download.eclipse.org/jdtls/milestones/{JdtlsVersion}/");
 
     public const string KotlinVersion = "271.3588.0";
-    public static Uri DefaultKotlinBaseUri { get; } = new($"https://download.jetbrains.com/language-server/kotlin-server/{KotlinVersion}/");
+    private const string KotlinDownloadRoot = "https://download.jetbrains.com/language-server/kotlin-server/";
+    public static Uri DefaultKotlinBaseUri { get; } = new($"{KotlinDownloadRoot}{KotlinVersion}/");
+    private static readonly Uri KotlinLatestRelease = new("https://api.github.com/repos/Kotlin/kotlin-lsp/releases/latest");
 
     /// <summary>The human-readable name of the server for <paramref name="language"/>.</summary>
     public static string DisplayName(string language) => language switch
@@ -49,7 +53,7 @@ public static class LanguageServerCatalogue
     public static LanguageServerSpec For(string language, JdkPlatform? platform = null, string? installFolder = null) => language switch
     {
         "java" => ForJava(installFolder),
-        "kotlin" => ForKotlin(platform ?? JdkPlatform.Current(), installFolder),
+        "kotlin" => ForKotlin(KotlinVersion, platform ?? JdkPlatform.Current(), installFolder),
         _ => throw new LanguageServerDownloadFailed($"Wayfarer has no automatic download for '{language}'."),
     };
 
@@ -72,27 +76,88 @@ public static class LanguageServerCatalogue
             MirrorRoot: mirror);
     }
 
-    private static LanguageServerSpec ForKotlin(JdkPlatform platform, string? installFolder)
+    /// <summary>Resolves the latest published Kotlin version. Archive and checksum URLs are derived from the version.</summary>
+    public static async Task<LanguageServerSpec> LatestKotlinAsync(HttpClient http, string? expiredHome = null,
+        JdkPlatform? platform = null, string? installFolder = null, CancellationToken cancel = default)
+    {
+        const string prefix = "kotlin-lsp/v";
+        using CancellationTokenSource lookup = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        lookup.CancelAfter(TimeSpan.FromSeconds(20));
+        string? tag;
+        try
+        {
+            using HttpResponseMessage response = await http.GetAsync(KotlinLatestRelease, lookup.Token).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            await using Stream content = await response.Content.ReadAsStreamAsync(lookup.Token).ConfigureAwait(false);
+            using JsonDocument release = await JsonDocument.ParseAsync(content, cancellationToken: lookup.Token).ConfigureAwait(false);
+            tag = release.RootElement.ValueKind == JsonValueKind.Object
+                && release.RootElement.TryGetProperty("tag_name", out JsonElement value) && value.ValueKind == JsonValueKind.String
+                ? value.GetString() : null;
+        }
+        catch (Exception error) when (!cancel.IsCancellationRequested
+            && error is HttpRequestException or JsonException or IOException or OperationCanceledException)
+        {
+            throw new LanguageServerDownloadFailed($"Could not check the latest JetBrains Kotlin language server release. {error.Message}", error);
+        }
+        if (tag is null || !tag.StartsWith(prefix, StringComparison.Ordinal)
+            || !Version.TryParse(tag.AsSpan(prefix.Length), out Version? version) || version.Build < 0
+            || version.Revision >= 0 || !tag.AsSpan(prefix.Length).SequenceEqual(version.ToString()))
+        {
+            throw new LanguageServerDownloadFailed("JetBrains' Kotlin language server release tag has an unexpected format.");
+        }
+
+        installFolder ??= KotlinServerInstalls.Folder;
+        if (expiredHome is not null && InstalledKotlinVersion(expiredHome, installFolder) is { } expiredVersion
+            && version <= expiredVersion)
+        {
+            throw new LanguageServerDownloadFailed($"JetBrains has not published a Kotlin language server newer than {expiredVersion} yet.");
+        }
+
+        return ForKotlin(version.ToString(), platform ?? JdkPlatform.Current(), installFolder);
+    }
+
+    private static Version? InstalledKotlinVersion(string home, string installFolder)
+    {
+        if (Path.GetDirectoryName(home) is { } parent && PathNames.Same(parent, installFolder)
+            && Version.TryParse(Path.GetFileName(home), out Version? version))
+        {
+            return version;
+        }
+
+        // A server from another editor can have a non-versioned directory name.
+        try
+        {
+            string? build = File.ReadLines(Path.Combine(home, "build.txt")).FirstOrDefault()?.Trim();
+            return build is not null && build.StartsWith("ILS-", StringComparison.Ordinal)
+                && Version.TryParse(build.AsSpan(4), out Version? bundled) ? bundled : null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static LanguageServerSpec ForKotlin(string version, JdkPlatform platform, string? installFolder)
     {
         (string fileName, string archiveType) = (platform.OperatingSystem, platform.Architecture) switch
         {
-            ("linux", "x64") => ($"kotlin-server-{KotlinVersion}.tar.gz", "tar.gz"),
-            ("linux", "aarch64") => ($"kotlin-server-{KotlinVersion}-aarch64.tar.gz", "tar.gz"),
-            ("macos", "x64") => ($"kotlin-server-{KotlinVersion}.sit", "zip"),
-            ("macos", "aarch64") => ($"kotlin-server-{KotlinVersion}-aarch64.sit", "zip"),
-            ("windows", "x64") => ($"kotlin-server-{KotlinVersion}.win.zip", "zip"),
-            ("windows", "aarch64") => ($"kotlin-server-{KotlinVersion}-aarch64.win.zip", "zip"),
+            ("linux", "x64") => ($"kotlin-server-{version}.tar.gz", "tar.gz"),
+            ("linux", "aarch64") => ($"kotlin-server-{version}-aarch64.tar.gz", "tar.gz"),
+            ("macos", "x64") => ($"kotlin-server-{version}.sit", "zip"),
+            ("macos", "aarch64") => ($"kotlin-server-{version}-aarch64.sit", "zip"),
+            ("windows", "x64") => ($"kotlin-server-{version}.win.zip", "zip"),
+            ("windows", "aarch64") => ($"kotlin-server-{version}-aarch64.win.zip", "zip"),
             _ => throw new LanguageServerDownloadFailed(
                 $"JetBrains kotlin-lsp has no standalone archive for {platform.OperatingSystem} {platform.Architecture}."),
         };
         Uri? mirror = Mirror("WAYFARER_KOTLIN_LSP_MIRROR");
-        Uri root = mirror ?? DefaultKotlinBaseUri;
+        Uri root = mirror ?? new Uri($"{KotlinDownloadRoot}{version}/");
         Uri archive = new(root, fileName);
         Uri checksum = new(root, fileName + ".sha256");
         return new LanguageServerSpec(
             Language: "kotlin",
             Name: DisplayName("kotlin"),
-            Version: KotlinVersion,
+            Version: version,
             FileName: fileName,
             ArchiveUri: archive,
             ChecksumUri: checksum,

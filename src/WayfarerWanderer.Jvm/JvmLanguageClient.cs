@@ -25,6 +25,7 @@ public sealed class JvmLanguageClient : IAsyncDisposable
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private WorkspaceSnapshot? snapshot;
     private string lastError = "";
+    private bool expiredBuild;
     private int nextId;
 
     private readonly string language;
@@ -53,6 +54,7 @@ public sealed class JvmLanguageClient : IAsyncDisposable
         cancel.ThrowIfCancellationRequested();
         (string state, bool ownsState, FileStream? stateLock) = AcquireState(cacheRoot, language);
         JvmLanguageClient? client = null;
+        string? kotlinHome = null;
         try
         {
             if (!ownsState && language == "java")
@@ -60,6 +62,7 @@ public sealed class JvmLanguageClient : IAsyncDisposable
                 PrepareJdtCache(state);
             }
             ProcessStartInfo start = JvmLanguageServers.Command(language, root, state);
+            if (language == "kotlin") kotlinHome = Directory.GetParent(start.FileName)!.Parent!.FullName;
             // JDT LS loads Wayfarer's extension for Kotlin class folders. Without it Java still works; Kotlin stays invisible on Maven.
             string[] bundles = [];
             string? bundleProblem = null;
@@ -110,7 +113,7 @@ public sealed class JvmLanguageClient : IAsyncDisposable
             await client.NotifyAsync("initialized", new { }, cancel).ConfigureAwait(false);
             return client;
         }
-        catch
+        catch (Exception error)
         {
             if (client is not null) await client.DisposeAsync().ConfigureAwait(false);
             else
@@ -121,6 +124,9 @@ public sealed class JvmLanguageClient : IAsyncDisposable
                     try { Directory.Delete(state, true); } catch (IOException) { }
                 }
             }
+            // Disposal drains stderr. The expiry notice can arrive after the LSP pipe closes.
+            if (kotlinHome is not null && client?.expiredBuild == true && !cancel.IsCancellationRequested)
+                throw new KotlinLanguageServerExpiredException(kotlinHome, error);
             throw;
         }
     }
@@ -324,7 +330,12 @@ public sealed class JvmLanguageClient : IAsyncDisposable
     private async Task ReadErrorsAsync()
     {
         while (await process.StandardError.ReadLineAsync().ConfigureAwait(false) is { } line)
+        {
             if (!string.IsNullOrWhiteSpace(line)) lastError = line;
+            if (language == "kotlin" && line.Contains("This build of ", StringComparison.OrdinalIgnoreCase)
+                && line.Contains(" has expired", StringComparison.OrdinalIgnoreCase))
+                expiredBuild = true;
+        }
     }
 
     private async Task ReadAsync()

@@ -71,6 +71,63 @@ public sealed class LanguageServerDownloadsTests
     }
 
     [Fact]
+    public async Task KotlinCatalogueUsesThePublishedVersionAndVendorChecksum()
+    {
+        Uri release = new("https://api.github.com/repos/Kotlin/kotlin-lsp/releases/latest");
+        using HttpClient http = new(new FakeHandler(new Dictionary<Uri, byte[]>
+        {
+            [release] = """{"tag_name":"kotlin-lsp/v271.4000.0","assets":[{"browser_download_url":"https://example.com/archive"}]}"""u8.ToArray(),
+        }));
+
+        LanguageServerSpec spec = await LanguageServerCatalogue.LatestKotlinAsync(http,
+            platform: new JdkPlatform("linux", "aarch64", null), cancel: TestContext.Current.CancellationToken);
+
+        Assert.Equal("271.4000.0", spec.Version);
+        Assert.Equal("kotlin-server-271.4000.0-aarch64.tar.gz", spec.FileName);
+        Assert.Equal(new Uri("https://download.jetbrains.com/language-server/kotlin-server/271.4000.0/" + spec.FileName), spec.ArchiveUri);
+        Assert.Equal(new Uri(spec.ArchiveUri + ".sha256"), spec.ChecksumUri);
+    }
+
+    [Theory]
+    [InlineData("kotlin-lsp/v271.2085.0", "newer")]
+    [InlineData("kotlin-lsp/v271.1000.0", "newer")]
+    [InlineData("kotlin-lsp/v../271.4000.0", "release tag")]
+    public async Task KotlinUpdateRejectsExpiredOlderAndMalformedReleases(string tag, string message)
+    {
+        Uri release = new("https://api.github.com/repos/Kotlin/kotlin-lsp/releases/latest");
+        using HttpClient http = new(new FakeHandler(new Dictionary<Uri, byte[]>
+        {
+            [release] = Encoding.UTF8.GetBytes(System.Text.Json.JsonSerializer.Serialize(new { tag_name = tag })),
+        }));
+        string installFolder = Path.Combine(Path.GetTempPath(), "kotlin-lsp");
+
+        var error = await Assert.ThrowsAsync<LanguageServerDownloadFailed>(() =>
+            LanguageServerCatalogue.LatestKotlinAsync(http, expiredHome: Path.Combine(installFolder, "271.2085.0"),
+                platform: new JdkPlatform("linux", "x64", null), installFolder: installFolder, cancel: TestContext.Current.CancellationToken));
+        Assert.Contains(message, error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task KotlinUpdateAlsoChecksTheBuildNumberOfAnExternalInstall()
+    {
+        string home = Directory.CreateTempSubdirectory("wayfarer external kotlin ").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(home, "build.txt"), "ILS-271.3588.0\n");
+            Uri release = new("https://api.github.com/repos/Kotlin/kotlin-lsp/releases/latest");
+            using HttpClient http = new(new FakeHandler(new Dictionary<Uri, byte[]>
+            {
+                [release] = """{"tag_name":"kotlin-lsp/v271.3588.0"}"""u8.ToArray(),
+            }));
+
+            var error = await Assert.ThrowsAsync<LanguageServerDownloadFailed>(() =>
+                LanguageServerCatalogue.LatestKotlinAsync(http, expiredHome: home, cancel: TestContext.Current.CancellationToken));
+            Assert.Contains("newer than 271.3588.0", error.Message, StringComparison.Ordinal);
+        }
+        finally { Directory.Delete(home, recursive: true); }
+    }
+
+    [Fact]
     public async Task DownloadAsyncVerifiesAndUnpacksJdtlsTarGz()
     {
         string temp = Directory.CreateTempSubdirectory("wayfarer lsp dl ").FullName;

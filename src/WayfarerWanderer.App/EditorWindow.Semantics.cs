@@ -285,6 +285,13 @@ public sealed partial class EditorWindow
             return Task.FromResult(running);
         if (startingClients.TryGetValue(language, out var starting) && !starting.IsCompleted)
             return starting;
+        if (language == "kotlin" && expiredKotlinServer is { } knownExpired)
+        {
+            if (JvmLanguageServers.TryFindHome(language) is { } home && PathNames.Same(knownExpired.Home, home))
+                return Task.FromException<JvmLanguageClient>(knownExpired);
+            expiredKotlinServer = null;
+            ClearMissingLanguageServer(language);
+        }
         starting = StartAsync();
         startingClients[language] = starting;
         ShowLanguage();
@@ -317,6 +324,12 @@ public sealed partial class EditorWindow
                 FollowDiagnostics(client);
                 if (language == "java") RefreshKotlinClasses();
                 return client;
+            }
+            catch (KotlinLanguageServerExpiredException expired)
+            {
+                if (!lifetime.IsCancellationRequested)
+                    NoteExpiredKotlinLanguageServer(expired);
+                throw;
             }
             catch (LanguageServerMissingException missing)
             {

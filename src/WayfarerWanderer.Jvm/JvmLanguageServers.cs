@@ -9,6 +9,13 @@ public sealed class LanguageServerMissingException(string language, string messa
     public string Language { get; } = language;
 }
 
+/// <summary>JetBrains' preview launcher refused to start because its build expired.</summary>
+public sealed class KotlinLanguageServerExpiredException(string home, Exception inner)
+    : IOException("The JetBrains Kotlin language server build has expired. Update it to start Kotlin code intelligence.", inner)
+{
+    public string Home { get; } = home;
+}
+
 /// <summary>Uses user-installed or user-downloaded servers. No language-server binary or license is redistributed.</summary>
 public static class JvmLanguageServers
 {
@@ -31,13 +38,8 @@ public static class JvmLanguageServers
     {
         if (language == "kotlin")
         {
-            string? configured = Environment.GetEnvironmentVariable(KotlinServerInstalls.Variable);
-            if (!string.IsNullOrEmpty(configured))
-            {
-                string full = Path.GetFullPath(configured);
-                if (KotlinServerInstalls.IsInstall(full)) return full;
-            }
-            return KotlinServerInstalls.Newest(KotlinServerInstalls.Folder)
+            return KotlinServerInstalls.OverrideHome()
+                ?? KotlinServerInstalls.Newest(KotlinServerInstalls.Folder)
                 ?? VsCodeExtension("jetbrains.kotlin-server", KotlinServerInstalls.IsInstall);
         }
         if (language == "java")
@@ -167,6 +169,14 @@ public static class KotlinServerInstalls
         Path.Combine(home, "bin", OperatingSystem.IsWindows() ? "intellij-server.exe" : "intellij-server");
 
     public static bool IsInstall(string home) => File.Exists(Launcher(home));
+
+    /// <summary>The explicitly configured installation, if it has a launcher.</summary>
+    public static string? OverrideHome()
+    {
+        if (Environment.GetEnvironmentVariable(Variable) is not { Length: > 0 } configured) return null;
+        string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(configured));
+        return IsInstall(full) ? full : null;
+    }
 
     /// <summary>The highest version under <paramref name="folder"/> that has a launcher, or null.</summary>
     public static string? Newest(string folder) =>

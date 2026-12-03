@@ -18,12 +18,13 @@ public static class LanguageServerDownloads
 }
 
 /// <summary>
-/// One-click download progress dialog for a missing language server (Eclipse JDT LS or JetBrains kotlin-lsp).
+/// One-click download progress dialog for a missing or expired language server.
 /// Starts downloading immediately when opened; closes with the installed server directory, or null if cancelled.
 /// </summary>
 public sealed class LanguageServerDownloadDialog : IdeWindow
 {
     private readonly string language;
+    private readonly string? expiredHome;
     private readonly TextBlock summary = new() { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
     private readonly TextBlock details = new() { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
     private readonly TextBlock problem = new() { TextWrapping = Avalonia.Media.TextWrapping.Wrap, IsVisible = false };
@@ -32,11 +33,12 @@ public sealed class LanguageServerDownloadDialog : IdeWindow
     private CancellationTokenSource? running;
     private bool closing;
 
-    public LanguageServerDownloadDialog(string language)
+    public LanguageServerDownloadDialog(string language, string? expiredHome = null)
     {
         this.language = language;
+        this.expiredHome = expiredHome;
         string name = LanguageServerCatalogue.DisplayName(language);
-        Title = $"Download {name}";
+        Title = expiredHome is null ? $"Download {name}" : $"Update {name}";
         Width = 560;
         retry.IsVisible = false;
         retry.Click += (_, _) => UnawaitedWork.Observe(DownloadAsync());
@@ -56,7 +58,7 @@ public sealed class LanguageServerDownloadDialog : IdeWindow
             Spacing = 8,
             Children = { summary, details, bar, problem },
         };
-        DialogFooter.Question(this, $"Download {name}", [body], DialogFooter.Of(retry, cancel));
+        DialogFooter.Question(this, Title, [body], DialogFooter.Of(retry, cancel));
         Closing += (_, _) =>
         {
             closing = true;
@@ -86,37 +88,39 @@ public sealed class LanguageServerDownloadDialog : IdeWindow
         bar.IsVisible = true;
         bar.IsIndeterminate = true;
         bar.Value = 0;
-
-        LanguageServerSpec spec;
-        try
-        {
-            spec = LanguageServerCatalogue.For(language);
-        }
-        catch (LanguageServerDownloadFailed failed)
-        {
-            bar.IsVisible = false;
-            ShowProblem(failed.Message);
-            return;
-        }
-
-        summary.Text = $"Downloading {spec.Name} {spec.Version} from {spec.ArchiveUri.Host} into {LanguageServerDownloader.TargetOf(spec)}.";
-        details.Text = $"Starting download of {spec.FileName}…";
         using CancellationTokenSource cts = new();
         running = cts;
-        Progress<LanguageServerDownloadProgress> progress = new(p =>
-        {
-            if (closing)
-            {
-                return;
-            }
-            bar.IsIndeterminate = p.Total <= 0 || p.Stage != "Downloading";
-            bar.Value = p.Total > 0 ? p.Received * 100.0 / p.Total : 0;
-            details.Text = p.Stage == "Downloading" && p.Total > 0
-                ? string.Create(CultureInfo.CurrentCulture, $"Downloading {spec.FileName}: {p.Received / (1024 * 1024)} of {p.Total / (1024 * 1024)} MB")
-                : $"{p.Stage} {spec.FileName}…";
-        });
         try
         {
+            LanguageServerSpec spec = LanguageServerCatalogue.For(language);
+            if (language == "kotlin" && (expiredHome is not null || spec.MirrorRoot is null))
+            {
+                summary.Text = spec.Name;
+                details.Text = "Checking for the latest release…";
+                try
+                {
+                    spec = await LanguageServerCatalogue.LatestKotlinAsync(LanguageServerDownloads.Http, expiredHome, cancel: cts.Token);
+                }
+                catch (LanguageServerDownloadFailed) when (expiredHome is null)
+                {
+                    // First installs can still use the pinned download when GitHub is unreachable.
+                }
+            }
+            cts.Token.ThrowIfCancellationRequested();
+            summary.Text = $"Downloading {spec.Name} {spec.Version} from {spec.ArchiveUri.Host} into {LanguageServerDownloader.TargetOf(spec)}.";
+            details.Text = $"Starting download of {spec.FileName}…";
+            Progress<LanguageServerDownloadProgress> progress = new(p =>
+            {
+                if (closing)
+                {
+                    return;
+                }
+                bar.IsIndeterminate = p.Total <= 0 || p.Stage != "Downloading";
+                bar.Value = p.Total > 0 ? p.Received * 100.0 / p.Total : 0;
+                details.Text = p.Stage == "Downloading" && p.Total > 0
+                    ? string.Create(CultureInfo.CurrentCulture, $"Downloading {spec.FileName}: {p.Received / (1024 * 1024)} of {p.Total / (1024 * 1024)} MB")
+                    : $"{p.Stage} {spec.FileName}…";
+            });
             string home = await LanguageServerDownloads.Downloader().DownloadAsync(spec, progress, cts.Token);
             CloseOnce(home);
         }
