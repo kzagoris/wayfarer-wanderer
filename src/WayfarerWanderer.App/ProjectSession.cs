@@ -151,6 +151,16 @@ public sealed partial class ProjectSession : IAsyncDisposable
     /// <summary>The project's name, as the window's title shows it.</summary>
     public string Name => Path.GetFileName(Path.TrimEndingDirectorySeparator(Root));
 
+    /// <summary>Runs a build task on one module alone (a Gradle root project without its subprojects), with the modules
+    /// it needs, its output in the Build tool window.</summary>
+    public async Task<ProcessResult> BuildModuleAsync(string module, string task = "classes", CancellationToken cancellationToken = default)
+    {
+        WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(cancellationToken);
+        string target = snapshot.Module(module)?.Name ?? module;
+        return await BuildAsync(JvmBuild.ModuleOnly(snapshot, module), task, cancellationToken: cancellationToken,
+            heading: task is "classes" or "compile" ? $"Building {target}…" : null);
+    }
+
     /// <summary>Runs a build task on a module, or on the whole project for <c>"."</c>, its output in the Build tool window
     /// under <paramref name="heading"/> (Building core…, by default).</summary>
     public async Task<ProcessResult> BuildAsync(
@@ -233,6 +243,10 @@ public sealed partial class ProjectSession : IAsyncDisposable
     {
         WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(cancellationToken);
         TestInvocation invocation = new(Path.Combine(Root, ".wayfarer", "test-results"), Root, selector);
+        JvmBuildRequest request = invocation.BuildRequest();
+        // A module's tests alone: a Gradle root project's `test --tests X` would otherwise run in every subproject, and
+        // fail in each where the filter matches nothing.
+        request = request with { Module = request.Module.Length == 0 ? request.Module : JvmBuild.ModuleOnly(snapshot, request.Module) };
         CancellationTokenSource running = BeginOperation(cancellationToken);
         TestWindow.Reset();
         ProcessResult process;
@@ -241,7 +255,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
         {
             process = await build.RunAsync(
                 snapshot,
-                invocation.BuildRequest(),
+                request,
                 output => OnUi(() => BuildWindow.Append(output.Line)),
                 running.Token);
         }

@@ -67,6 +67,10 @@ public sealed record JvmMainClass(string ClassName, string SourcePath)
     /// <summary>True where the build names it (<c>application.mainClass</c>, a Boot or exec plugin's configuration),
     /// false where a scan of the sources found it.</summary>
     public bool Configured { get; init; }
+
+    /// <summary>The source set whose sources declare it (Gradle's <c>main</c>, or another such as <c>jmh</c>): its runtime
+    /// classpath launches it, and its classes are compiled first.</summary>
+    public string SourceSet { get; init; } = "main";
 }
 
 /// <summary>One classpath entry, in order: its file or folder, and either the library's coordinates
@@ -138,5 +142,5 @@ public sealed record WorkspaceSnapshot(
 
     public JvmModule? Module(string id) =>
         Modules.FirstOrDefault(module => string.Equals(module.Id, id, StringComparison.Ordinal)) ??
-        (id == "." ? Modules.FirstOrDefault(module => Passenger.Core.PathNames.Same(module.Root, Root)) : null);
+        (id is "." or ":" ? Modules.FirstOrDefault(module => Passenger.Core.PathNames.Same(module.Root, Root)) : null);
 }

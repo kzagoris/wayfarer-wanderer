@@ -16,9 +16,11 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
- * Finds runnable entry points in a target's main source roots, after the ones the build configures: a Java type with a
- * launchable {@code main}, and a Kotlin file with a top-level {@code main} (its class {@code FileKt}, or the name
- * {@code @file:JvmName} gives it).
+ * Finds runnable entry points in a target's non-test source sets, after the ones the build configures, each with the
+ * source set that declares it (whose runtime classpath launches it): a Java type with a launchable {@code main}; a
+ * Kotlin file with a top-level {@code main} (its class {@code FileKt}, or the name {@code @file:JvmName} gives it); and a
+ * Kotlin {@code object}, or a class's {@code companion object}, with a {@code @JvmStatic main} (the object's class, or
+ * the companion's outer class).
  *
  * <p>A Java {@code main} is launchable as the launcher of Java 25 and later (JEP 512) has it: static or instance, with a
  * {@code String[]} parameter or none, and anything but private. An instance {@code main} needs a class to construct, so
@@ -33,7 +35,8 @@ public final class MainScan {
             "(?:final)?(?:java\\.lang\\.)?String(?:\\[]|\\.\\.\\.)[A-Za-z_$][\\w$]*|(?:final)?(?:java\\.lang\\.)?String[A-Za-z_$][\\w$]*\\[]");
     /** A brace that opens no type's body. A type declared in one is local, and the launcher cannot name it. */
     private static final String[] BLOCK = {};
-    private static final Pattern KOTLIN_MAIN = Pattern.compile("(?m)^\\s*fun\\s+main\\s*\\(");
+    private static final Pattern KOTLIN_PARAMETER = Pattern.compile(
+            "(?:vararg)?[A-Za-z_][\\w]*:(?:kotlin\\.)?(?:Array<(?:out)?(?:kotlin\\.)?String>|String)");
     private static final Pattern KOTLIN_JVM_NAME = Pattern.compile("@file\\s*:\\s*JvmName\\s*\\(\\s*\"([^\"]+)\"");
 
     private MainScan() {
@@ -51,7 +54,7 @@ public final class MainScan {
             }
             for (Protocol.SourceItem source : nullToEmpty(set.sources())) {
                 if (!"resources".equals(source.kind())) {
-                    scan(Path.of(source.uri()), mains);
+                    scan(Path.of(source.uri()), set.name(), mains);
                 }
             }
         }
@@ -62,7 +65,7 @@ public final class MainScan {
                 target.activeProfiles(), target.absentLibraries(), target.problem());
     }
 
-    private static void scan(Path root, Map<String, Protocol.MainClass> mains) {
+    private static void scan(Path root, String sourceSet, Map<String, Protocol.MainClass> mains) {
         if (!Files.isDirectory(root)) {
             return;
         }
@@ -77,9 +80,9 @@ public final class MainScan {
                         }
                         Protocol.MainClass known = mains.get(className);
                         if (known == null) {
-                            mains.put(className, new Protocol.MainClass(className, file.toString(), "discovered"));
+                            mains.put(className, new Protocol.MainClass(className, file.toString(), "discovered", sourceSet));
                         } else if (known.sourcePath() == null || known.sourcePath().isEmpty()) {
-                            mains.put(className, new Protocol.MainClass(className, file.toString(), known.origin()));
+                            mains.put(className, new Protocol.MainClass(className, file.toString(), known.origin(), sourceSet));
                         }
                     });
         } catch (IOException | RuntimeException unreadable) {
@@ -102,12 +105,142 @@ public final class MainScan {
         if (name.endsWith(".java")) {
             return javaMainOf(text, prefix, name.substring(0, name.length() - 5));
         }
-        if (name.endsWith(".kt") && KOTLIN_MAIN.matcher(text).find()) {
+        if (name.endsWith(".kt")) {
             Matcher jvmName = KOTLIN_JVM_NAME.matcher(text);
             String stem = name.substring(0, name.length() - 3);
-            return prefix + (jvmName.find() ? jvmName.group(1) : Character.toUpperCase(stem.charAt(0)) + stem.substring(1) + "Kt");
+            String fileClass = prefix + (jvmName.find() ? jvmName.group(1) : Character.toUpperCase(stem.charAt(0)) + stem.substring(1) + "Kt");
+            return kotlinMainOf(text, prefix, fileClass);
         }
         return null;
+    }
+
+    /**
+     * The class of the first launchable {@code main} in Kotlin source: {@code fileClass} for a top-level one; for a
+     * {@code @JvmStatic} one, its {@code object}'s binary name, or the outer class of its {@code companion object}. A
+     * class's own {@code main} member, an object's without {@code @JvmStatic}, a local function and a private one are not.
+     */
+    static String kotlinMainOf(String text, String prefix, String fileClass) {
+        List<String> tokens = javaTokens(text);
+        // Each open brace: {binary name, the class a @JvmStatic main in it launches (null: none)}, or BLOCK.
+        Deque<String[]> scopes = new ArrayDeque<>();
+        String pendingName = null;
+        String pendingKind = null;
+        int parens = 0;
+        for (int i = 0; i < tokens.size(); i++) {
+            String token = tokens.get(i);
+            String previous = i > 0 ? tokens.get(i - 1) : "";
+            String next = i + 1 < tokens.size() ? tokens.get(i + 1) : "";
+            switch (token) {
+                case "(" -> parens++;
+                case ")" -> parens = Math.max(0, parens - 1);
+                case "class", "interface", "object" -> {
+                    // Foo::class names a class, and `object :` is an anonymous object, whose body is a block.
+                    if (previous.equals(":") || previous.equals(".")) {
+                        break;
+                    }
+                    if (token.equals("object") && previous.equals("companion")) {
+                        pendingName = isIdentifier(next) ? next : "Companion";
+                        pendingKind = "companion";
+                    } else if (isIdentifier(next)) {
+                        pendingName = next;
+                        pendingKind = token;
+                    }
+                }
+                case "fun", "val", "var" -> {
+                    // A declaration before any brace: the pending class had no body.
+                    if (parens == 0) {
+                        pendingName = null;
+                    }
+                }
+                case "{" -> {
+                    String[] outer = scopes.peek();
+                    if (pendingName != null && parens == 0 && outer != BLOCK) {
+                        String binary = outer == null ? prefix + pendingName : outer[0] + "$" + pendingName;
+                        String launches = switch (pendingKind) {
+                            case "object" -> binary;
+                            case "companion" -> outer == null ? null : outer[0];
+                            default -> null;
+                        };
+                        scopes.push(new String[] {binary, launches});
+                        pendingName = null;
+                    } else {
+                        if (parens == 0) {
+                            pendingName = null;
+                        }
+                        scopes.push(BLOCK);
+                    }
+                }
+                case "}" -> {
+                    if (!scopes.isEmpty()) {
+                        scopes.pop();
+                    }
+                }
+                case "main" -> {
+                    if (!previous.equals("fun") || !next.equals("(") || !kotlinParameters(tokens, i + 1)) {
+                        break;
+                    }
+                    List<String> modifiers = kotlinModifiers(tokens, i - 2);
+                    if (modifiers.contains("private")) {
+                        break;
+                    }
+                    if (scopes.isEmpty()) {
+                        return fileClass;
+                    }
+                    String[] scope = scopes.peek();
+                    if (scope != BLOCK && scope[1] != null && modifiers.contains("@JvmStatic")) {
+                        return scope[1];
+                    }
+                }
+                default -> {
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Whether the parameters opening at {@code open} are none, an {@code Array<String>} or a {@code vararg String}. */
+    private static boolean kotlinParameters(List<String> tokens, int open) {
+        StringBuilder parameters = new StringBuilder();
+        int depth = 0;
+        for (int j = open; j < tokens.size(); j++) {
+            String token = tokens.get(j);
+            if (token.equals("(")) {
+                depth++;
+            } else if (token.equals(")") && --depth == 0) {
+                break;
+            }
+            if (j > open) {
+                parameters.append(token);
+            }
+        }
+        String parameter = parameters.toString();
+        return parameter.isEmpty() || KOTLIN_PARAMETER.matcher(parameter).matches();
+    }
+
+    /** The modifiers and annotations before the declaration ending at {@code from}, back to the previous member. */
+    private static List<String> kotlinModifiers(List<String> tokens, int from) {
+        List<String> modifiers = new ArrayList<>();
+        for (int j = from; j >= 0; j--) {
+            String token = tokens.get(j);
+            if (token.equals(")")) {
+                // An annotation's arguments.
+                int depth = 0;
+                for (; j >= 0; j--) {
+                    if (tokens.get(j).equals(")")) {
+                        depth++;
+                    } else if (tokens.get(j).equals("(") && --depth == 0) {
+                        break;
+                    }
+                }
+                continue;
+            }
+            if (token.equals("{") || token.equals("}") || token.equals(";") || token.equals("=")
+                    || token.equals("fun") || token.equals("val") || token.equals("var")) {
+                break;
+            }
+            modifiers.add(j > 0 && tokens.get(j - 1).equals("@") ? "@" + token : token);
+        }
+        return modifiers;
     }
 
     /**

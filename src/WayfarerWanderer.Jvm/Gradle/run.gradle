@@ -1,0 +1,34 @@
+// Wayfarer Wanderer: runs one main class on its source set's runtime classpath, as the task wayfarerRun of one
+// project, as IntelliJ IDEA's "Build and run using: Gradle" does. The project's own run or bootRun is never used for
+// it: Gradle's task-name abbreviation could pick another task (runHot), and a configured run starts its own main.
+// Everything comes in one system property, wayfarer.run: URL-safe Base64 of a JSON object with project (its path in
+// the build tree), main, sourceSet, args, jvmArgs, env and workingDir, so no value needs quoting through the wrapper.
+// The JavaExec takes the project's Java toolchain, as the java plugin gives every JavaExec.
+import groovy.json.JsonSlurper
+
+def encoded = System.getProperty('wayfarer.run')
+if (encoded) {
+    def run = new JsonSlurper().parseText(new String(Base64.urlDecoder.decode(encoded), 'UTF-8'))
+    // ':lib:core' for a project of an included build: Gradle 8.3's buildTreePath, an internal identity path before it.
+    def treePath = { Project p ->
+        try { return p.buildTreePath } catch (ignored) { }
+        try { return p.identityPath.toString() } catch (ignored) { }
+        p.path
+    }
+    allprojects { Project p ->
+        if (treePath(p) != run.project) return
+        p.plugins.withId('java') {
+            p.tasks.register('wayfarerRun', JavaExec) { JavaExec t ->
+                t.description = 'Runs a main class for Wayfarer Wanderer.'
+                t.classpath = p.extensions.getByType(SourceSetContainer).getByName(run.sourceSet ?: 'main').runtimeClasspath
+                t.mainClass.set(run.main)
+                t.args(run.args ?: [])
+                t.jvmArgs(run.jvmArgs ?: [])
+                // A daemon kept from an earlier build has that build's environment: the run's own is set on the JVM.
+                if (run.env) t.environment(run.env)
+                if (run.workingDir) t.workingDir = run.workingDir
+                t.standardInput = System.in
+            }
+        }
+    }
+}

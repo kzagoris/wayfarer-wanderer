@@ -116,7 +116,7 @@ public sealed record HostSourceItem(string Uri, string Kind, bool Generated);
 
 public sealed record HostDependencyModule(string Path, string? Coordinates, string? ModuleRef);
 
-public sealed record HostMainClass(string ClassName, string? SourcePath, string? Origin);
+public sealed record HostMainClass(string ClassName, string? SourcePath, string? Origin, string? SourceSet = null);
 
 /// <summary>The host's model mapped onto the app's snapshot records.</summary>
 public static class HostModel
@@ -167,7 +167,11 @@ public static class HostModel
             Toolchain(target.JvmBuildTarget),
             Toolchain(target.RunEnvironment ?? target.JvmBuildTarget),
             target.Tasks ?? [],
-            [.. (target.MainClasses ?? []).Select(main => new JvmMainClass(main.ClassName, main.SourcePath ?? string.Empty) { Configured = main.Origin == "configured" })])
+            [.. (target.MainClasses ?? []).Select(main => new JvmMainClass(main.ClassName, main.SourcePath ?? string.Empty)
+            {
+                Configured = main.Origin == "configured",
+                SourceSet = string.IsNullOrEmpty(main.SourceSet) ? "main" : main.SourceSet,
+            })])
         {
             SourceSets = sets,
             Problem = target.Problem,

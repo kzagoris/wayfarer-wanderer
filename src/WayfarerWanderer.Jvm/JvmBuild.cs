@@ -4,6 +4,9 @@ using Passenger.Core;
 
 namespace WayfarerWanderer.Jvm;
 
+/// <summary>A build tool run. <see cref="Module"/> is a module's id, or <c>"."</c> for the whole project; a Gradle build's
+/// root project alone is <c>":"</c> (<see cref="JvmBuild.ModuleOnly"/>), since Gradle runs an unqualified task in every
+/// project of the build.</summary>
 public sealed record JvmBuildRequest(string WorkspaceRoot, string Module, string Task, IReadOnlyList<string> AdditionalArguments);
 
 public interface IJvmBuildAdapter
@@ -87,7 +90,7 @@ public sealed class MavenJvmBuildAdapter : JvmBuildAdapter
     protected override IReadOnlyList<string> Arguments(JvmBuildRequest request)
     {
         List<string> arguments = [];
-        if (request.Module.Length > 0 && request.Module != ".")
+        if (request.Module.Length > 0 && request.Module is not ("." or ":"))
         {
             arguments.AddRange(["-pl", request.Module, "-am"]);
         }
@@ -115,9 +118,12 @@ public sealed class GradleJvmBuildAdapter : JvmBuildAdapter
 
     protected override IReadOnlyList<string> Arguments(JvmBuildRequest request)
     {
-        string task = request.Module.Length > 0 && request.Module != "."
-            ? $":{request.Module.Trim(':').Replace('\\', ':').Replace('/', ':')}:{request.Task.TrimStart(':')}"
-            : request.Task;
+        string task = request.Module switch
+        {
+            "" or "." => request.Task,
+            ":" => ":" + request.Task.TrimStart(':'),
+            _ => $":{request.Module.Trim(':').Replace('\\', ':').Replace('/', ':')}:{request.Task.TrimStart(':')}",
+        };
         return [task, "--console=plain", .. request.AdditionalArguments];
     }
 }
@@ -274,9 +280,10 @@ public sealed class JvmBuild
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         WorkspaceTrust.Check(request.WorkspaceRoot);
-        // "." asks for the whole project; a module whose root is the project's is asked for as "." too, below.
+        // "." asks for the whole project; a module whose root is the project's is asked for as "." too, below, except a
+        // Gradle root project asked for alone (":").
         bool wholeProject = request.Module == ".";
-        if (snapshot.Module(request.Module) is { } requestedModule &&
+        if (request.Module != ":" && snapshot.Module(request.Module) is { } requestedModule &&
             Passenger.Core.PathNames.Same(requestedModule.Root, request.WorkspaceRoot))
         {
             request = request with { Module = "." };
@@ -305,6 +312,24 @@ public sealed class JvmBuild
         ProjectJdk.Apply(start, module?.ImportToolchain.Home);
         return await runner.RunAsync(start, output, cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>The module a request names to build <paramref name="moduleId"/> alone: its id, but <c>":"</c> for a
+    /// Gradle build's root project, whose id <c>"."</c> would ask for the whole build (Gradle runs an unqualified
+    /// <c>classes</c> or <c>test</c> in every subproject, and a test filter that matches nothing in one fails it).</summary>
+    public static string ModuleOnly(WorkspaceSnapshot snapshot, string moduleId)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        return snapshot.BuildSystem == JvmBuildSystem.Gradle && moduleId is not ":" &&
+            snapshot.Module(moduleId) is { } module && Passenger.Core.PathNames.Same(module.Root, snapshot.Root)
+            ? ":"
+            : moduleId;
+    }
+
+    /// <summary>The task that compiles <paramref name="sourceSet"/>'s classes (and processes its resources): Gradle's
+    /// <c>classes</c> for main and <c>&lt;name&gt;Classes</c> for any other; <c>classes</c> elsewhere, where only main
+    /// declares mains.</summary>
+    public static string ClassesTask(JvmBuildSystem system, string sourceSet) =>
+        system == JvmBuildSystem.Gradle && sourceSet.Length > 0 && sourceSet != "main" ? sourceSet + "Classes" : "classes";
 
     /// <summary>An IntelliJ project built whole, as its Build Project does: each module with Java sources compiled with
     /// javac, the modules it needs first, stopping at the first that fails.</summary>

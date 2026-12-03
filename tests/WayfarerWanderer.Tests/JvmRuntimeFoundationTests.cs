@@ -186,7 +186,7 @@ public sealed class JvmRuntimeFoundationTests
             Assert.Contains(built.Output, line => line.Line == "JAVA_HOME=" + jdk);
             ProcessStartInfo run = new WrapperJvmLaunchAdapter().Command(
                 snapshot,
-                new JvmLaunchConfiguration { Name = "Run", Module = ".", MainClass = "example.Main" });
+                new JvmLaunchConfiguration { Name = "Run", Module = ".", MainClass = "example.Main", BuildTask = "exec:java" });
             Assert.Equal(jdk, run.Environment["JAVA_HOME"]);
             int compileIndex = run.ArgumentList.IndexOf("compile");
             int execIndex = run.ArgumentList.IndexOf("exec:java");

@@ -1,13 +1,15 @@
 using System.Diagnostics;
+using System.Text.Json;
 using Passenger.Core;
 using WayfarerWanderer.App;
 using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.Tests;
 
-/// <summary>Implicit Gradle run-task resolution, editor main-class selection, and toolbar disambiguation:
-/// a module without an exact matching <c>run</c>/<c>bootRun</c> task (such as Compose's <c>runHot</c>) compiles
-/// <c>classes</c> and launches directly instead of letting Gradle prefix-match an unrelated task.</summary>
+/// <summary>How Run starts a main class, editor main-class selection, and toolbar disambiguation: a Gradle module runs
+/// the chosen class as Wayfarer's own <c>wayfarerRun</c> (never <c>run</c>, <c>bootRun</c> or a task Gradle's
+/// abbreviation matches, such as Compose's <c>runHot</c>); a Maven module compiles and launches directly; a Gradle root
+/// project's own tasks are qualified; and a main of another source set launches on that set's classpath.</summary>
 [Collection(JvmTrustCollection.Name)]
 public sealed class GradleLaunchSelectionTests : IDisposable
 {
@@ -23,53 +25,35 @@ public sealed class GradleLaunchSelectionTests : IDisposable
     }
 
     [Fact]
-    public async Task GradleModuleWithRunHotOnlyCompilesClassesAndLaunchesDirectly()
+    public void GradleModuleWithRunHotRunsWayfarerRunAndNeverAnAbbreviatedTask()
     {
-        string javaHome = Path.Combine(root, "temurin-26");
-        string guiClasses = Directory.CreateDirectory(Path.Combine(root, "gui", "build", "classes", "kotlin", "main")).FullName;
         CreateGradleWrapper();
-        WorkspaceTrust.Trust(root);
-
-        JvmToolchain toolchain = new(javaHome, 26, "temurin");
-        JvmModule gui = new(
-            "gui", "gui", Path.Combine(root, "gui"), [],
-            new JvmClasspath([guiClasses], [], [guiClasses]),
-            toolchain, toolchain, toolchain,
-            ["classes", "hotRun", "runHot"],
+        JvmToolchain toolchain = new(Path.Combine(root, "temurin-26"), 26, "temurin");
+        JvmModule gui = new("gui", "gui", Path.Combine(root, "gui"), [], new JvmClasspath([], [], []),
+            toolchain, toolchain, toolchain, ["classes", "hotRun", "runHot"],
             [new JvmMainClass("io.github.kzagoris.proxenos.gui.MainKt", Path.Combine(root, "gui", "Main.kt"))]);
         WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, Path.Combine(root, "settings.gradle.kts"), toolchain, [gui]);
         JvmLaunchConfiguration config = new() { Name = "Current", Module = "gui", MainClass = "io.github.kzagoris.proxenos.gui.MainKt" };
 
-        Assert.True(WrapperJvmLaunchAdapter.LaunchesDirectly(snapshot, config));
-        Assert.Null(WrapperJvmLaunchAdapter.ImplicitGradleTask(gui, config));
-        Assert.Throws<InvalidOperationException>(() => new WrapperJvmLaunchAdapter().Command(snapshot, config));
+        Assert.False(WrapperJvmLaunchAdapter.LaunchesDirectly(snapshot, config));
+        ProcessStartInfo start = new WrapperJvmLaunchAdapter().Command(snapshot, config);
 
-        RecordingRunner runner = new();
-        JvmPreparedLaunch prepared = await new JvmLaunch(runner).PrepareAsync(snapshot, config, cancellationToken: TestContext.Current.CancellationToken);
-
-        ProcessStartInfo build = Assert.Single(runner.Starts);
-        Assert.Contains(":gui:classes", build.ArgumentList);
-        Assert.DoesNotContain(":gui:run", build.ArgumentList);
-        Assert.DoesNotContain(":gui:runHot", build.ArgumentList);
-        Assert.NotNull(prepared.Start);
-        Assert.Equal(Path.Combine(javaHome, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java"), prepared.Start.FileName);
-        Assert.Contains("io.github.kzagoris.proxenos.gui.MainKt", prepared.Start.ArgumentList);
+        Assert.Contains(":gui:wayfarerRun", start.ArgumentList);
+        Assert.DoesNotContain(start.ArgumentList, argument => argument is ":gui:run" or ":gui:runHot" or "run" or "runHot");
+        Assert.Contains("--no-configuration-cache", start.ArgumentList);
+        int script = start.ArgumentList.IndexOf("-I");
+        Assert.True(script >= 0);
+        Assert.Equal(Path.Combine(AppContext.BaseDirectory, "Gradle", "run.gradle"), start.ArgumentList[script + 1]);
+        Assert.True(File.Exists(start.ArgumentList[script + 1]));
+        JsonElement run = RunRequest(start);
+        Assert.Equal(":gui", run.GetProperty("project").GetString());
+        Assert.Equal("io.github.kzagoris.proxenos.gui.MainKt", run.GetProperty("main").GetString());
+        Assert.Equal("main", run.GetProperty("sourceSet").GetString());
+        Assert.Equal(Path.Combine(root, "gui"), run.GetProperty("workingDir").GetString());
     }
 
     [Fact]
-    public void GradleModuleWithEmptyTasksLaunchesDirectly()
-    {
-        JvmToolchain toolchain = new(Path.Combine(root, "jdk"), 26, null);
-        JvmModule module = new("lib", "lib", Path.Combine(root, "lib"), [], new JvmClasspath([], [], []),
-            toolchain, toolchain, toolchain, [], [new JvmMainClass("example.Main", string.Empty)]);
-        WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, "settings.gradle.kts", toolchain, [module]);
-        JvmLaunchConfiguration config = new() { Name = "Current", Module = "lib", MainClass = "example.Main" };
-
-        Assert.True(WrapperJvmLaunchAdapter.LaunchesDirectly(snapshot, config));
-    }
-
-    [Fact]
-    public void GradleApplicationRunTaskMatchesOnlyTheConfiguredMainClass()
+    public void GradleConfiguredRunTaskNeverStartsAnotherMainClass()
     {
         CreateGradleWrapper();
         JvmToolchain toolchain = new(Path.Combine(root, "jdk"), 26, null);
@@ -81,65 +65,191 @@ public sealed class GradleLaunchSelectionTests : IDisposable
             ]);
         WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, "settings.gradle.kts", toolchain, [runtime]);
 
-        JvmLaunchConfiguration configured = new() { Name = "Main", Module = "runtime", MainClass = "example.runtime.MainKt" };
-        Assert.False(WrapperJvmLaunchAdapter.LaunchesDirectly(snapshot, configured));
-        Assert.Equal("run", WrapperJvmLaunchAdapter.ImplicitGradleTask(runtime, configured));
-        ProcessStartInfo wrapper = new WrapperJvmLaunchAdapter().Command(snapshot, configured);
-        Assert.Contains(":runtime:run", wrapper.ArgumentList);
-
-        JvmLaunchConfiguration secondary = new() { Name = "Helper", Module = "runtime", MainClass = "example.runtime.HelperKt" };
-        Assert.True(WrapperJvmLaunchAdapter.LaunchesDirectly(snapshot, secondary));
-        Assert.Null(WrapperJvmLaunchAdapter.ImplicitGradleTask(runtime, secondary));
+        foreach (string main in new[] { "example.runtime.MainKt", "example.runtime.HelperKt" })
+        {
+            JvmLaunchConfiguration config = new() { Name = main, Module = "runtime", MainClass = main };
+            Assert.False(WrapperJvmLaunchAdapter.LaunchesDirectly(snapshot, config));
+            ProcessStartInfo start = new WrapperJvmLaunchAdapter().Command(snapshot, config);
+            Assert.Contains(":runtime:wayfarerRun", start.ArgumentList);
+            Assert.DoesNotContain(":runtime:run", start.ArgumentList);
+            Assert.Equal(main, RunRequest(start).GetProperty("main").GetString());
+        }
     }
 
     [Fact]
-    public void GradleApplicationWithSpringBootAnnotationUsesRunWhenBootRunIsAbsent()
+    public void GradleSpringBootRootModuleRunsTheChosenMainWithItsSettingsNotBootRun()
     {
         CreateGradleWrapper();
-        string serviceRoot = Directory.CreateDirectory(Path.Combine(root, "service")).FullName;
-        string sourceDir = Directory.CreateDirectory(Path.Combine(serviceRoot, "src", "main", "java")).FullName;
-        string source = Path.Combine(sourceDir, "Service.java");
-        File.WriteAllText(source, "@SpringBootApplication class Service { public static void main(String[] args) {} }");
-
-        JvmToolchain toolchain = new(Path.Combine(root, "jdk"), 21, null);
-        JvmModule service = new("service", "service", serviceRoot, [new JvmSourceRoot(sourceDir, JvmSourceKind.MainJava)],
-            new JvmClasspath([], [], []), toolchain, toolchain, toolchain, ["classes", "run"],
-            [new JvmMainClass("example.Service", source) { Configured = true }]);
-        WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, "settings.gradle.kts", toolchain, [service]);
-        JvmLaunchConfiguration config = new() { Name = "Service", Module = "service", MainClass = "example.Service" };
-
-        Assert.Equal("run", WrapperJvmLaunchAdapter.ImplicitGradleTask(service, config));
-        Assert.Contains(":service:run", new WrapperJvmLaunchAdapter().Command(snapshot, config).ArgumentList);
-    }
-
-    [Fact]
-    public void GradleSpringBootModuleUsesBootRunForBootMainAndDirectForNonBootMain()
-    {
-        CreateGradleWrapper();
-        string appRoot = Directory.CreateDirectory(Path.Combine(root, "app")).FullName;
-        string bootSource = Path.Combine(appRoot, "Application.java");
-        string toolSource = Path.Combine(appRoot, "Tool.java");
-        File.WriteAllText(bootSource, "@SpringBootApplication class Application { public static void main(String[] args) {} }");
-        File.WriteAllText(toolSource, "class Tool { public static void main(String[] args) {} }");
-
         JvmToolchain toolchain = new(Path.Combine(root, "jdk"), 21, null);
         JvmModule app = new(".", "app", root, [], new JvmClasspath([], [], []), toolchain, toolchain, toolchain,
             ["classes", "bootRun"],
             [
-                new JvmMainClass("example.Application", bootSource),
-                new JvmMainClass("example.Tool", toolSource),
+                new JvmMainClass("example.Application", Path.Combine(root, "Application.java")),
+                new JvmMainClass("example.Tool", Path.Combine(root, "Tool.java")),
             ]);
         WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, "build.gradle.kts", toolchain, [app]);
+        JvmLaunchConfiguration tool = new()
+        {
+            Name = "Tool", Module = ".", MainClass = "example.Tool", Arguments = ["one", "two words"],
+            VmOptions = ["-Xmx256m", "-Dkey=a \"quoted\" value"], Profile = "dev",
+            Environment = new Dictionary<string, string> { ["GREETING"] = "hello" },
+            WorkingDirectory = Path.Combine(root, "work"),
+        };
 
-        JvmLaunchConfiguration bootConfig = new() { Name = "Application", Module = ".", MainClass = "example.Application" };
-        Assert.False(WrapperJvmLaunchAdapter.LaunchesDirectly(snapshot, bootConfig));
-        Assert.Equal("bootRun", WrapperJvmLaunchAdapter.ImplicitGradleTask(app, bootConfig));
-        // Root module tasks are qualified with a leading colon so subprojects are not also invoked.
-        Assert.Contains(":bootRun", new WrapperJvmLaunchAdapter().Command(snapshot, bootConfig).ArgumentList);
+        Assert.False(WrapperJvmLaunchAdapter.LaunchesDirectly(snapshot, tool));
+        ProcessStartInfo start = new WrapperJvmLaunchAdapter().Command(snapshot, tool);
 
-        JvmLaunchConfiguration toolConfig = new() { Name = "Tool", Module = ".", MainClass = "example.Tool" };
-        Assert.True(WrapperJvmLaunchAdapter.LaunchesDirectly(snapshot, toolConfig));
-        Assert.Null(WrapperJvmLaunchAdapter.ImplicitGradleTask(app, toolConfig));
+        // The root project's task is qualified, so a multi-project build never runs its subprojects' tasks too.
+        Assert.Contains(":wayfarerRun", start.ArgumentList);
+        Assert.DoesNotContain(start.ArgumentList, argument => argument.EndsWith("bootRun", StringComparison.Ordinal));
+        Assert.Equal("hello", start.Environment["GREETING"]);
+        JsonElement run = RunRequest(start);
+        Assert.Equal(":", run.GetProperty("project").GetString());
+        Assert.Equal("example.Tool", run.GetProperty("main").GetString());
+        Assert.Equal(["one", "two words"], run.GetProperty("args").EnumerateArray().Select(item => item.GetString()));
+        Assert.Equal(["-Xmx256m", "-Dkey=a \"quoted\" value", "-Dspring.profiles.active=dev"],
+            run.GetProperty("jvmArgs").EnumerateArray().Select(item => item.GetString()));
+        Assert.Equal("hello", run.GetProperty("env").GetProperty("GREETING").GetString());
+        Assert.Equal(Path.Combine(root, "work"), run.GetProperty("workingDir").GetString());
+    }
+
+    [Fact]
+    public void GradleExplicitBuildTaskStillRunsAndIsQualifiedAtTheRoot()
+    {
+        CreateGradleWrapper();
+        JvmToolchain toolchain = new(Path.Combine(root, "jdk"), 21, null);
+        JvmModule app = new(".", "app", root, [], new JvmClasspath([], [], []), toolchain, toolchain, toolchain,
+            ["classes", "bootRun"], [new JvmMainClass("example.Application", string.Empty)]);
+        WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, "build.gradle.kts", toolchain, [app]);
+        JvmLaunchConfiguration boot = new() { Name = "Boot", Module = ".", MainClass = "example.Application", BuildTask = "bootRun" };
+
+        Assert.False(WrapperJvmLaunchAdapter.LaunchesDirectly(snapshot, boot));
+        ProcessStartInfo start = new WrapperJvmLaunchAdapter().Command(snapshot, boot);
+        Assert.Contains(":bootRun", start.ArgumentList);
+        Assert.DoesNotContain(start.ArgumentList, argument => argument.Contains("wayfarer.run", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task GradleRootProjectAloneIsQualifiedWhileTheWholeBuildIsNot()
+    {
+        CreateGradleWrapper();
+        WorkspaceTrust.Trust(root);
+        JvmToolchain toolchain = new(Path.Combine(root, "jdk"), 21, null);
+        JvmModule rootModule = new(".", "app", root, [], new JvmClasspath([], [], []), toolchain, toolchain, toolchain, ["classes", "test"], []);
+        JvmModule core = new("core", "core", Path.Combine(root, "core"), [], new JvmClasspath([], [], []), toolchain, toolchain, toolchain, ["classes"], []);
+        WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, "settings.gradle.kts", toolchain, [rootModule, core]);
+
+        Assert.Equal(":", JvmBuild.ModuleOnly(snapshot, "."));
+        Assert.Equal("core", JvmBuild.ModuleOnly(snapshot, "core"));
+        Assert.Same(rootModule, snapshot.Module(":"));
+
+        RecordingRunner runner = new();
+        JvmBuild build = new(runner);
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        await build.RunAsync(snapshot, new JvmBuildRequest(root, ":", "test", ["--tests", "example.AppTest"]), cancellationToken: cancel);
+        await build.RunAsync(snapshot, new JvmBuildRequest(root, ".", "test", []), cancellationToken: cancel);
+        await build.RunAsync(snapshot, new JvmBuildRequest(root, "core", "classes", []), cancellationToken: cancel);
+
+        Assert.Contains(":test", runner.Starts[0].ArgumentList);
+        Assert.DoesNotContain("test", runner.Starts[0].ArgumentList);
+        Assert.Contains("test", runner.Starts[1].ArgumentList);
+        Assert.Contains(":core:classes", runner.Starts[2].ArgumentList);
+
+        WorkspaceSnapshot maven = snapshot with { BuildSystem = JvmBuildSystem.Maven };
+        Assert.Equal(".", JvmBuild.ModuleOnly(maven, "."));
+    }
+
+    [Fact]
+    public void MainOfAnotherSourceSetLaunchesOnThatSetsClasspathAndClasses()
+    {
+        CreateGradleWrapper();
+        string appRoot = Path.Combine(root, "app");
+        string mainOut = Path.Combine(appRoot, "build", "classes", "java", "main");
+        string jmhOut = Directory.CreateDirectory(Path.Combine(appRoot, "build", "classes", "java", "jmh")).FullName;
+        string jmhLibrary = Path.Combine(root, "jmh-core.jar");
+        JvmSourceSet main = new("app:main", "main", false, [], [mainOut], [], [new JvmClasspathEntry(mainOut, null, "app:main")]);
+        JvmSourceSet jmh = new("app:jmh", "jmh", false, [], [jmhOut], [],
+            [new JvmClasspathEntry(mainOut, null, "app:main"), new JvmClasspathEntry(jmhLibrary, "org.openjdk.jmh:jmh-core:1.37", null)]);
+        JvmToolchain toolchain = new(Path.Combine(root, "jdk"), 21, null);
+        JvmModule app = new("app", "app", appRoot, [], new JvmClasspath([mainOut], [], [mainOut]), toolchain, toolchain, toolchain, ["classes"],
+            [
+                new JvmMainClass("demo.App", string.Empty),
+                new JvmMainClass("demo.Bench", string.Empty) { SourceSet = "jmh" },
+                new JvmMainClass("demo.Gone", string.Empty) { SourceSet = "missing" },
+            ])
+        { SourceSets = [main, jmh] };
+        WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, "settings.gradle.kts", toolchain, [app]);
+
+        Assert.Equal("jmh", DirectJvmLaunchAdapter.LaunchSourceSet(app, "demo.Bench"));
+        Assert.Equal("main", DirectJvmLaunchAdapter.LaunchSourceSet(app, "demo.Gone"));
+        Assert.Equal([mainOut, jmhLibrary, jmhOut], DirectJvmLaunchAdapter.LaunchClasspath(app, "demo.Bench"));
+        Assert.Equal([mainOut], DirectJvmLaunchAdapter.LaunchClasspath(app, "demo.App"));
+        Assert.Equal("jmhClasses", JvmBuild.ClassesTask(JvmBuildSystem.Gradle, "jmh"));
+        Assert.Equal("classes", JvmBuild.ClassesTask(JvmBuildSystem.Gradle, "main"));
+        Assert.Equal("classes", JvmBuild.ClassesTask(JvmBuildSystem.Maven, "jmh"));
+
+        ProcessStartInfo start = new WrapperJvmLaunchAdapter().Command(snapshot,
+            new JvmLaunchConfiguration { Name = "Bench", Module = "app", MainClass = "demo.Bench" });
+        Assert.Equal("jmh", RunRequest(start).GetProperty("sourceSet").GetString());
+    }
+
+    [Fact]
+    public void GradleModuleWithJavaFxOnItsClasspathLaunchesDirectly()
+    {
+        string javaFx = Path.Combine(root, "javafx-controls-21.0.2-linux.jar");
+        using (System.IO.Compression.ZipArchive jar = System.IO.Compression.ZipFile.Open(javaFx, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            jar.CreateEntry("module-info.class");
+        }
+        JvmToolchain toolchain = new(Path.Combine(root, "jdk"), 21, null);
+        JvmModule ui = new("ui", "ui", Path.Combine(root, "ui"), [], new JvmClasspath([javaFx], [], [javaFx]), toolchain, toolchain, toolchain,
+            ["classes", "run"], [new JvmMainClass("demo.Launcher", string.Empty) { Configured = true }]);
+        WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, "settings.gradle.kts", toolchain, [ui]);
+
+        Assert.True(WrapperJvmLaunchAdapter.LaunchesDirectly(snapshot, new JvmLaunchConfiguration { Module = "ui", MainClass = "demo.Launcher" }));
+    }
+
+    [Fact]
+    public async Task MavenRootModuleCompilesAndLaunchesTheChosenMainDirectly()
+    {
+        File.WriteAllText(Path.Combine(root, OperatingSystem.IsWindows() ? "mvnw.cmd" : "mvnw"), string.Empty);
+        WorkspaceTrust.Trust(root);
+        string sources = Directory.CreateDirectory(Path.Combine(root, "src", "main", "java")).FullName;
+        string classes = Directory.CreateDirectory(Path.Combine(root, "target", "classes")).FullName;
+        File.WriteAllText(Path.Combine(sources, "Application.java"), "@SpringBootApplication class Application { public static void main(String[] a) {} }");
+        File.WriteAllText(Path.Combine(sources, "Tool.java"), "class Tool { public static void main(String[] a) {} }");
+        string javaHome = Path.Combine(root, "jdk");
+        JvmToolchain toolchain = new(javaHome, 21, null);
+        JvmModule app = new(".", "app", root, [new JvmSourceRoot(sources, JvmSourceKind.MainJava)],
+            new JvmClasspath([classes], [], [classes]), toolchain, toolchain, toolchain,
+            ["compile", "package", "test", "verify", "spring-boot:run"],
+            [
+                new JvmMainClass("example.Application", Path.Combine(sources, "Application.java")) { Configured = true },
+                new JvmMainClass("example.Tool", Path.Combine(sources, "Tool.java")),
+            ]);
+        WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Maven, Path.Combine(root, "pom.xml"), toolchain, [app]);
+        JvmLaunchConfiguration tool = new() { Name = "Tool", Module = ".", MainClass = "example.Tool" };
+
+        Assert.True(WrapperJvmLaunchAdapter.LaunchesDirectly(snapshot, tool));
+        Assert.Throws<InvalidOperationException>(() => new WrapperJvmLaunchAdapter().Command(snapshot, tool));
+
+        RecordingRunner runner = new();
+        JvmPreparedLaunch prepared = await new JvmLaunch(runner).PrepareAsync(snapshot, tool, cancellationToken: TestContext.Current.CancellationToken);
+
+        ProcessStartInfo build = Assert.Single(runner.Starts);
+        Assert.Contains("compile", build.ArgumentList);
+        Assert.DoesNotContain(build.ArgumentList, argument => argument is "spring-boot:run" or "exec:java" or "-pl");
+        Assert.NotNull(prepared.Start);
+        Assert.Equal(Path.Combine(javaHome, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java"), prepared.Start.FileName);
+        Assert.Contains("example.Tool", prepared.Start.ArgumentList);
+    }
+
+    /// <summary>The <c>wayfarer.run</c> object a Gradle run hands to <c>run.gradle</c>.</summary>
+    private static JsonElement RunRequest(ProcessStartInfo start)
+    {
+        string property = Assert.Single(start.ArgumentList, argument => argument.StartsWith("-Dwayfarer.run=", StringComparison.Ordinal));
+        byte[] json = System.Buffers.Text.Base64Url.DecodeFromChars(property.AsSpan("-Dwayfarer.run=".Length));
+        return JsonDocument.Parse(json).RootElement.Clone();
     }
 
     [Fact]

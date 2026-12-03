@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
 using Passenger.Core;
 
 namespace WayfarerWanderer.Jvm;
@@ -67,7 +69,8 @@ public sealed class DirectJvmLaunchAdapter : IJvmLaunchAdapter
             throw new InvalidDataException("The launch configuration has no project JDK.");
         }
         string java = Path.Combine(javaHome, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java");
-        if (module.Classpath.Runtime.Count == 0 && module.Classpath.Compile.Count == 0)
+        IReadOnlyList<string> classpath = LaunchClasspath(module, configuration.MainClass);
+        if (classpath.Count == 0)
         {
             throw new InvalidDataException($"Module '{module.Name}' has no resolved runtime or compile classpath.");
         }
@@ -76,9 +79,6 @@ public sealed class DirectJvmLaunchAdapter : IJvmLaunchAdapter
         {
             arguments.Add("-Dspring.profiles.active=" + configuration.Profile);
         }
-        IReadOnlyList<string> classpath = WithMainOutputs(module, module.Classpath.Runtime.Count > 0
-            ? module.Classpath.Runtime
-            : module.Classpath.Compile);
         // JavaFX's jars go on the module path, so an Application subclass launched as the main class finds its runtime:
         // the java launcher refuses one otherwise ("JavaFX runtime components are missing"). VM options that set a
         // module path are the person's own, and left as they are; modules they add are added beside JavaFX's.
@@ -99,8 +99,8 @@ public sealed class DirectJvmLaunchAdapter : IJvmLaunchAdapter
         return ChildProcesses.Command(java, arguments, workingDirectory, configuration.Environment);
     }
 
-    /// <summary>Compiles the module with the project's build (its classes and those it depends on), then launches the main
-    /// class directly on the runtime classpath and JDK the snapshot holds.</summary>
+    /// <summary>Compiles the main class's source set with the project's build (its classes and those it depends on), then
+    /// launches the main class directly on the runtime classpath and JDK the snapshot holds.</summary>
     public static async Task<ProcessStartInfo> ResolvedCommandAsync(
         WorkspaceSnapshot snapshot,
         JvmLaunchConfiguration configuration,
@@ -114,16 +114,54 @@ public sealed class DirectJvmLaunchAdapter : IJvmLaunchAdapter
         JvmModule module = snapshot.Module(configuration.Module)
             ?? throw new InvalidDataException($"Unknown module '{configuration.Module}'.");
         ProcessResult compiled = await (build ?? new JvmBuild()).RunAsync(
-            snapshot, new JvmBuildRequest(snapshot.Root, module.Id, "classes", []), output, cancellationToken).ConfigureAwait(false);
+            snapshot, CompileRequest(snapshot, module, configuration.MainClass), output, cancellationToken).ConfigureAwait(false);
         if (compiled.ExitCode != 0)
         {
             throw new InvalidOperationException(string.Join(Environment.NewLine, compiled.Output.TakeLast(16).Select(line => line.Line)));
         }
-        if (module.Classpath.Runtime.Count == 0 || module.Classpath.Runtime.Any(path => !Path.IsPathFullyQualified(path)))
+        CheckRuntimeClasspath(snapshot, module, configuration.MainClass);
+        return new DirectJvmLaunchAdapter().Command(snapshot, configuration);
+    }
+
+    /// <summary>The source set that declares <paramref name="mainClass"/> in <paramref name="module"/>: its own when the
+    /// snapshot holds that set, else <c>main</c>.</summary>
+    public static string LaunchSourceSet(JvmModule module, string mainClass)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        string? name = module.MainClasses.FirstOrDefault(main => string.Equals(main.ClassName, mainClass, StringComparison.Ordinal))?.SourceSet;
+        return name is { Length: > 0 } && name != "main" && module.SourceSet(name) is not null ? name : "main";
+    }
+
+    /// <summary>The classpath <paramref name="mainClass"/> launches on: its source set's runtime classpath (main's is the
+    /// module's runtime classpath, else its compile one), with that set's outputs on disk it lacks at its end; empty
+    /// when the build resolved none.</summary>
+    public static IReadOnlyList<string> LaunchClasspath(JvmModule module, string mainClass)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        if (module.SourceSet(LaunchSourceSet(module, mainClass)) is { Name: not "main" } set)
+        {
+            return set.RuntimeClasspath.Count == 0 ? [] : WithOutputs(set.Outputs, [.. set.RuntimeClasspath.Select(entry => entry.Path)]);
+        }
+        IReadOnlyList<string> resolved = module.Classpath.Runtime.Count > 0 ? module.Classpath.Runtime : module.Classpath.Compile;
+        return resolved.Count == 0 ? [] : WithMainOutputs(module, resolved);
+    }
+
+    /// <summary>The build request that compiles what <paramref name="mainClass"/> needs before a direct launch: its source
+    /// set's classes task, of its module alone.</summary>
+    internal static JvmBuildRequest CompileRequest(WorkspaceSnapshot snapshot, JvmModule module, string mainClass) =>
+        new(snapshot.Root, JvmBuild.ModuleOnly(snapshot, module.Id),
+            JvmBuild.ClassesTask(snapshot.BuildSystem, LaunchSourceSet(module, mainClass)), []);
+
+    /// <summary>Throws when the snapshot holds no runtime classpath of files for <paramref name="mainClass"/>'s source set.</summary>
+    internal static void CheckRuntimeClasspath(WorkspaceSnapshot snapshot, JvmModule module, string mainClass)
+    {
+        IReadOnlyList<string> runtime = module.SourceSet(LaunchSourceSet(module, mainClass)) is { Name: not "main" } set
+            ? [.. set.RuntimeClasspath.Select(entry => entry.Path)]
+            : module.Classpath.Runtime;
+        if (runtime.Count == 0 || runtime.Any(path => !Path.IsPathFullyQualified(path)))
         {
             throw new InvalidDataException($"Module '{module.Name}' has no runtime classpath in snapshot {snapshot.Generation}.");
         }
-        return new DirectJvmLaunchAdapter().Command(snapshot, configuration);
     }
 
     private static string FirstNotEmpty(params string?[] values) =>
@@ -131,9 +169,12 @@ public sealed class DirectJvmLaunchAdapter : IJvmLaunchAdapter
 
     /// <summary>A classpath with the main source set's outputs on disk that it lacks (its classes and its resources, an
     /// FXML view among them) added at its end.</summary>
-    internal static IReadOnlyList<string> WithMainOutputs(JvmModule module, IReadOnlyList<string> classpath)
+    internal static IReadOnlyList<string> WithMainOutputs(JvmModule module, IReadOnlyList<string> classpath) =>
+        WithOutputs(module.SourceSet("main")?.Outputs ?? [], classpath);
+
+    private static IReadOnlyList<string> WithOutputs(IReadOnlyList<string> outputs, IReadOnlyList<string> classpath)
     {
-        string[] missing = [.. (module.SourceSet("main")?.Outputs ?? [])
+        string[] missing = [.. outputs
             .Where(output => Path.IsPathFullyQualified(output) && Directory.Exists(output))
             .Where(output => !classpath.Any(entry => PathNames.Same(entry, output)))];
         return missing.Length == 0 ? classpath : [.. classpath, .. missing];
@@ -199,60 +240,59 @@ public sealed record JavaFxModules(IReadOnlyList<(string Name, string Jar)> Modu
 
 public sealed class WrapperJvmLaunchAdapter : IJvmLaunchAdapter
 {
+    /// <summary>The task an implicit Gradle run starts: <c>wayfarerRun</c>, which <c>Gradle/run.gradle</c> adds to the one
+    /// project, a <c>JavaExec</c> of the chosen main class on its source set's runtime classpath (IntelliJ IDEA's "Build
+    /// and run using: Gradle"). The project's own <c>run</c> or <c>bootRun</c> is never guessed at: Gradle's task-name
+    /// abbreviation can pick another task (Compose Hot Reload's <c>runHot</c>), a configured <c>run</c> starts its own
+    /// main class, and <c>bootRun</c> starts the Boot application whichever main was chosen.</summary>
+    public const string GradleRunTask = "wayfarerRun";
+
+    private static readonly JsonSerializerOptions RunJson = new(JsonSerializerDefaults.Web);
+
     /// <summary>
-    /// Whether an implicit run configuration is compiled with <c>classes</c> and started directly on <c>java</c>
-    /// instead of through the build tool's run task:
+    /// Whether a run configuration is compiled with its source set's classes task and started directly on <c>java</c>
+    /// instead of through the build tool:
     /// <list type="bullet">
-    /// <item>Maven 3 runs a CLI goal on every project in the reactor, so with <c>-pl module -am</c> it also runs
-    /// <c>exec:java</c> or <c>spring-boot:run</c> on the aggregator and libraries. Without <c>-am</c>, sibling
-    /// modules do not resolve. A reactor module without an explicit build task is therefore launched directly.</item>
-    /// <item>A Gradle module without an explicit build task is launched directly unless it exposes an exact
-    /// <c>bootRun</c> or <c>run</c> task for the selected main class. Otherwise Gradle's task-name abbreviation can
-    /// match an unrelated task (such as Compose Hot Reload's <c>runHot</c>), or a configured <c>run</c> task can
-    /// start a different main class.</item>
+    /// <item>One that names its JDK, which the build tool's own run would replace with the build's toolchain.</item>
+    /// <item>One with an explicit build task and VM options, which that task would drop.</item>
+    /// <item>A Maven module without an explicit goal. Maven has no goal that runs a chosen class on the module's own
+    /// JDK: <c>exec:java</c> runs in Maven's JVM, <c>spring-boot:run</c> needs the plugin and starts the Boot class
+    /// whichever main was chosen, and with <c>-pl module -am</c> a CLI goal also runs on the reactor's other projects.</item>
+    /// <item>A Gradle module without an explicit task whose launch classpath carries JavaFX's modules, which the direct
+    /// launch puts on the module path. Any other runs through <see cref="GradleRunTask"/>.</item>
     /// </list>
     /// </summary>
     public static bool LaunchesDirectly(WorkspaceSnapshot snapshot, JvmLaunchConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(configuration);
-        if (configuration.BuildTask.Length > 0 || snapshot.Module(configuration.Module) is not { } module)
+        if (snapshot.Module(configuration.Module) is not { } module)
         {
             return false;
         }
+        if (configuration.Jdk.Length > 0)
+        {
+            return true;
+        }
+        if (configuration.BuildTask.Length > 0)
+        {
+            return configuration.VmOptions.Count > 0;
+        }
         return snapshot.BuildSystem switch
         {
-            JvmBuildSystem.Maven => !Passenger.Core.PathNames.Same(module.Root, snapshot.Root),
-            JvmBuildSystem.Gradle => ImplicitGradleTask(module, configuration) is null,
+            JvmBuildSystem.Maven => true,
+            JvmBuildSystem.Gradle => JavaFxModules.Split(DirectJvmLaunchAdapter.LaunchClasspath(module, configuration.MainClass)).Modules.Count > 0,
             _ => false,
         };
     }
 
-    /// <summary>The exact Gradle run task (<c>bootRun</c> or <c>run</c>) that <paramref name="module"/> exposes for
-    /// <paramref name="configuration"/>; null when the module has no matching task and must be launched directly.</summary>
-    public static string? ImplicitGradleTask(JvmModule module, JvmLaunchConfiguration configuration)
+    /// <summary>The project path of <paramref name="module"/> in the Gradle build tree, as <c>run.gradle</c> matches it:
+    /// <c>:</c> for the root project, <c>:app</c>, and <c>:lib:core</c> for a project of an included build.</summary>
+    public static string GradleProjectPath(WorkspaceSnapshot snapshot, JvmModule module)
     {
+        ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(module);
-        ArgumentNullException.ThrowIfNull(configuration);
-        JvmMainClass? main = module.MainClasses.FirstOrDefault(candidate =>
-            string.Equals(candidate.ClassName, configuration.MainClass, StringComparison.Ordinal));
-        if (module.Tasks.Contains("bootRun", StringComparer.Ordinal))
-        {
-            // Spring Boot's bootRun runs springBoot.mainClass when set, else discovers the module's
-            // @SpringBootApplication class itself; a secondary non-Boot main or another configured main runs directly.
-            bool configured = main?.Configured == true;
-            bool autoDiscoveredBoot = !module.MainClasses.Any(candidate => candidate.Configured)
-                && (module.MainClasses.Count == 1 || HasSpringBootApplication(main, module));
-            if (configured || autoDiscoveredBoot)
-            {
-                return "bootRun";
-            }
-        }
-        if (module.Tasks.Contains("run", StringComparer.Ordinal) && main?.Configured == true)
-        {
-            return "run";
-        }
-        return null;
+        return JvmBuild.ModuleOnly(snapshot, module.Id) == ":" ? ":" : ":" + module.Id.Trim(':');
     }
 
     public ProcessStartInfo Command(WorkspaceSnapshot snapshot, JvmLaunchConfiguration configuration)
@@ -261,20 +301,14 @@ public sealed class WrapperJvmLaunchAdapter : IJvmLaunchAdapter
         ArgumentNullException.ThrowIfNull(configuration);
         JvmModule module = snapshot.Module(configuration.Module)
             ?? throw new InvalidDataException($"The launch module '{configuration.Module}' is not in snapshot {snapshot.Generation}.");
-        string task = configuration.BuildTask;
-        if (task.Length == 0)
+        if (configuration.BuildTask.Length == 0)
         {
-            if (snapshot.BuildSystem == JvmBuildSystem.Maven)
-            {
-                task = HasSpringBootApplication(null, module) ? "spring-boot:run" : "exec:java";
-            }
-            else
-            {
-                task = ImplicitGradleTask(module, configuration)
-                    ?? throw new InvalidOperationException(
-                        $"Module '{module.Name}' has no Gradle run task for '{configuration.MainClass}'; prepare it with JvmLaunch to compile and run directly.");
-            }
+            return snapshot.BuildSystem == JvmBuildSystem.Gradle
+                ? GradleRun(snapshot, module, configuration)
+                : throw new InvalidOperationException(
+                    $"Module '{module.Name}' has no {snapshot.BuildSystem} goal that runs '{configuration.MainClass}'; prepare it with JvmLaunch to compile and run it directly.");
         }
+        string task = configuration.BuildTask;
         List<string> arguments = [.. configuration.Arguments];
         if (snapshot.BuildSystem == JvmBuildSystem.Maven)
         {
@@ -324,12 +358,10 @@ public sealed class WrapperJvmLaunchAdapter : IJvmLaunchAdapter
             }
             arguments.InsertRange(0, configuration.BuildArguments);
         }
-        string selectedModule = Passenger.Core.PathNames.Same(module.Root, snapshot.Root) ? "." : module.Id;
-        // Qualify a root Gradle module's task as :run / :bootRun so multi-project builds never also run subproject tasks.
-        if (snapshot.BuildSystem == JvmBuildSystem.Gradle && selectedModule == "." && !task.StartsWith(':'))
-        {
-            task = ":" + task;
-        }
+        // A Gradle root project's task is qualified (:bootRun), so a multi-project build never runs its subprojects' too.
+        string selectedModule = snapshot.BuildSystem == JvmBuildSystem.Gradle
+            ? JvmBuild.ModuleOnly(snapshot, module.Id)
+            : Passenger.Core.PathNames.Same(module.Root, snapshot.Root) ? "." : module.Id;
         JvmBuildRequest request = new(snapshot.Root, selectedModule, task, arguments);
         ProcessStartInfo start = snapshot.BuildSystem == JvmBuildSystem.Maven
             ? new MavenJvmBuildAdapter().Command(request)
@@ -342,24 +374,53 @@ public sealed class WrapperJvmLaunchAdapter : IJvmLaunchAdapter
         return start;
     }
 
-    private static bool HasSpringBootApplication(JvmMainClass? main, JvmModule module)
+    /// <summary>The Gradle run of an implicit configuration: <see cref="GradleRunTask"/> of the module's own project, its
+    /// main class, source set, arguments, VM options (the Spring profile among them), environment and working folder
+    /// handed to <c>run.gradle</c> as one Base64 property. The configuration cache is off for it: the task reads that
+    /// property, and its standard input is the console's.</summary>
+    private static ProcessStartInfo GradleRun(WorkspaceSnapshot snapshot, JvmModule module, JvmLaunchConfiguration configuration)
     {
-        if (main is { SourcePath.Length: > 0 })
+        List<string> jvmArgs = [.. configuration.VmOptions];
+        if (configuration.Profile.Length > 0)
         {
-            return File.Exists(main.SourcePath)
-                && File.ReadAllText(main.SourcePath).Contains("SpringBootApplication", StringComparison.Ordinal);
+            jvmArgs.Add("-Dspring.profiles.active=" + configuration.Profile);
         }
-        return module.SourceRoots
-            .Where(root => root.Kind is JvmSourceKind.MainJava or JvmSourceKind.MainKotlin)
-            .Where(root => Directory.Exists(root.Path))
-            .SelectMany(root => Directory.EnumerateFiles(root.Path, "*.*", SearchOption.AllDirectories))
-            .Any(path => (path.EndsWith(".java", StringComparison.OrdinalIgnoreCase) ||
-                          path.EndsWith(".kt", StringComparison.OrdinalIgnoreCase)) &&
-                         File.ReadAllText(path).Contains("SpringBootApplication", StringComparison.Ordinal));
+        string workingDirectory = configuration.WorkingDirectory.Length > 0
+            ? Path.GetFullPath(configuration.WorkingDirectory)
+            : module.Root;
+        GradleRunRequest run = new(
+            GradleProjectPath(snapshot, module),
+            configuration.MainClass,
+            DirectJvmLaunchAdapter.LaunchSourceSet(module, configuration.MainClass),
+            configuration.Arguments,
+            jvmArgs,
+            configuration.Environment,
+            workingDirectory);
+        string encoded = System.Buffers.Text.Base64Url.EncodeToString(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(run, RunJson)));
+        string script = Path.Combine(AppContext.BaseDirectory, "Gradle", "run.gradle");
+        List<string> arguments = [.. configuration.BuildArguments, "-I", script, "-Dwayfarer.run=" + encoded, "--no-configuration-cache"];
+        ProcessStartInfo start = new GradleJvmBuildAdapter().Command(
+            new JvmBuildRequest(snapshot.Root, JvmBuild.ModuleOnly(snapshot, module.Id), GradleRunTask, arguments));
+        foreach (KeyValuePair<string, string> variable in configuration.Environment)
+        {
+            start.Environment[variable.Key] = variable.Value;
+        }
+        ProjectJdk.Apply(start, configuration.JavaHome.Length > 0 ? configuration.JavaHome : module.RuntimeToolchain.Home);
+        return start;
     }
 
     private static string QuoteArgument(string value) =>
         value.IndexOfAny([' ', '"']) >= 0 ? "\"" + value.Replace("\"", "\\\"", StringComparison.Ordinal) + "\"" : value;
+
+    /// <summary>What <c>run.gradle</c> reads from <c>wayfarer.run</c>.</summary>
+    private sealed record GradleRunRequest(
+        string Project,
+        string Main,
+        string SourceSet,
+        IReadOnlyList<string> Args,
+        IReadOnlyList<string> JvmArgs,
+        IReadOnlyDictionary<string, string> Env,
+        string WorkingDir);
 }
 
 public sealed class JvmLaunch
@@ -391,9 +452,10 @@ public sealed class JvmLaunch
     }
 
     /// <summary>What Run starts, once what it needs is compiled: the program's command, or the failed build's result.
-    /// An IntelliJ module, a configuration that names its JDK or VM options, a Maven reactor module, and a Gradle
-    /// module without an exact matching run task are compiled with the build here and launched directly; any other
-    /// runs through the build tool's own run task.</summary>
+    /// An IntelliJ module, and whatever <see cref="WrapperJvmLaunchAdapter.LaunchesDirectly"/> names (a configuration
+    /// that names its JDK, any Maven module, a Gradle module whose classpath carries JavaFX), are compiled with the
+    /// build here and launched directly; a Gradle module otherwise runs as <c>wayfarerRun</c>, and a configuration
+    /// with an explicit build task through that task.</summary>
     public async Task<JvmPreparedLaunch> PrepareAsync(
         WorkspaceSnapshot snapshot,
         JvmLaunchConfiguration configuration,
@@ -407,7 +469,7 @@ public sealed class JvmLaunch
                 ?? throw new InvalidDataException($"The launch module '{configuration.Module}' is not in snapshot {snapshot.Generation}.");
             ProcessResult compiled = await new JvmBuild(runner).RunAsync(
                 snapshot,
-                new JvmBuildRequest(snapshot.Root, module.Id, "classes", []),
+                DirectJvmLaunchAdapter.CompileRequest(snapshot, module, configuration.MainClass),
                 output,
                 cancellationToken).ConfigureAwait(false);
             if (compiled.ExitCode != 0)
@@ -417,25 +479,22 @@ public sealed class JvmLaunch
             return new JvmPreparedLaunch(new DirectJvmLaunchAdapter().Command(snapshot, configuration), null);
         }
         // A configuration that names its JDK is launched directly on it once the build compiled it: a build tool's own
-        // run task would take the build's toolchain instead. One with VM options too, which the run task would drop.
+        // run would take the build's toolchain instead. A JDK it names that no JDK meets fails here, before any build.
         if (configuration.Jdk.Length > 0 && snapshot.Module(configuration.Module) is { } named)
         {
             LaunchJdks.Home(named, configuration, JdkRegistry.Current);
         }
-        if (adapter is WrapperJvmLaunchAdapter && (configuration.Jdk.Length > 0 || configuration.VmOptions.Count > 0 || WrapperJvmLaunchAdapter.LaunchesDirectly(snapshot, configuration)))
+        if (adapter is WrapperJvmLaunchAdapter && WrapperJvmLaunchAdapter.LaunchesDirectly(snapshot, configuration))
         {
             JvmModule module = snapshot.Module(configuration.Module)
                 ?? throw new InvalidDataException($"Unknown module '{configuration.Module}'.");
             ProcessResult compiled = await new JvmBuild(runner).RunAsync(
-                snapshot, new JvmBuildRequest(snapshot.Root, module.Id, "classes", []), output, cancellationToken).ConfigureAwait(false);
+                snapshot, DirectJvmLaunchAdapter.CompileRequest(snapshot, module, configuration.MainClass), output, cancellationToken).ConfigureAwait(false);
             if (compiled.ExitCode != 0)
             {
                 return new JvmPreparedLaunch(null, compiled);
             }
-            if (module.Classpath.Runtime.Count == 0 || module.Classpath.Runtime.Any(path => !Path.IsPathFullyQualified(path)))
-            {
-                throw new InvalidDataException($"Module '{module.Name}' has no runtime classpath in snapshot {snapshot.Generation}.");
-            }
+            DirectJvmLaunchAdapter.CheckRuntimeClasspath(snapshot, module, configuration.MainClass);
             return new JvmPreparedLaunch(new DirectJvmLaunchAdapter().Command(snapshot, configuration), null);
         }
         return new JvmPreparedLaunch(adapter.Command(snapshot, configuration), null);

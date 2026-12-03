@@ -129,7 +129,7 @@ public sealed partial class EditorWindow
             BuildTool.AppendError(WhyNotBuildModule() ?? "No module was found for the open file.");
             return Task.CompletedTask;
         }
-        return session.BuildAsync(module.Id, "classes");
+        return session.BuildModuleAsync(module.Id, "classes");
     });
 
     /// <summary>Execute Task…: a line of tasks or goals and their options, run at the project's root.</summary>

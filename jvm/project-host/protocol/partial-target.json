@@ -32,7 +32,7 @@
         }
       ],
       "tasks": ["build", "classes", "run", "test"],
-      "mainClasses": [{ "className": "example.app.App", "sourcePath": "/work/layouts/app/src/main/java/example/app/App.java", "origin": "configured" }],
+      "mainClasses": [{ "className": "example.app.App", "sourcePath": "/work/layouts/app/src/main/java/example/app/App.java", "origin": "configured", "sourceSet": "main" }],
       "activeProfiles": [],
       "absentLibraries": [],
       "problem": null

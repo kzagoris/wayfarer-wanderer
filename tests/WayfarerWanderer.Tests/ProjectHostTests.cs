@@ -140,6 +140,7 @@ public sealed class ProjectHostTests
         Assert.Equal("org.apache.commons:commons-lang3:3.17.0", app.SourceSet("main")!.CompileClasspath[1].Coordinates);
         Assert.Contains(app.SourceRoots, root => root.Kind == JvmSourceKind.MainResources);
         Assert.True(Assert.Single(app.MainClasses).Configured);
+        Assert.Equal("main", app.MainClasses[0].SourceSet);
 
         HostImportPartial step = Value("partial-step.json", "partial").Deserialize<HostImportPartial>(HostProtocol.Json)!;
         Assert.Null(step.Target);

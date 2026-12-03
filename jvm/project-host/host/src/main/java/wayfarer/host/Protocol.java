@@ -150,7 +150,13 @@ public final class Protocol {
     public record DependencyModule(String path, String coordinates, String moduleRef) {
     }
 
-    /** {@code origin} is configured (the build names it) or discovered (a source scan found it). */
-    public record MainClass(String className, String sourcePath, String origin) {
+    /**
+     * {@code origin} is configured (the build names it) or discovered (a source scan found it); {@code sourceSet} is the
+     * source set whose sources declare it, whose runtime classpath launches it (null: main).
+     */
+    public record MainClass(String className, String sourcePath, String origin, String sourceSet) {
+        public MainClass(String className, String sourcePath, String origin) {
+            this(className, sourcePath, origin, null);
+        }
     }
 }

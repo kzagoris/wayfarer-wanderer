@@ -14,7 +14,7 @@ public sealed record CachedWorkspaceModel(WorkspaceSnapshot Snapshot, bool Curre
 /// </summary>
 public static class WorkspaceModelCache
 {
-    public const int Version = 1;
+    public const int Version = 2;
 
     public const string FileName = "workspace-model.json";
 

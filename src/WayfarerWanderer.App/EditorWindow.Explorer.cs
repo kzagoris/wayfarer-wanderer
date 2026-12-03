@@ -126,7 +126,7 @@ public sealed partial class EditorWindow
                     BuildTool.AppendError(unsaved);
                     return;
                 }
-                IdeErrors.Observe(Session!.BuildAsync(ModuleOf(row)!.Id, "classes"));
+                IdeErrors.Observe(Session!.BuildModuleAsync(ModuleOf(row)!.Id, "classes"));
             },
             row => ModuleOf(row) is null ? $"{row.Name} is no module" : Session is not { IsTrusted: true } ? "The folder is not trusted"
                 : Session.IsRunning ? "A build or run is under way" : null);

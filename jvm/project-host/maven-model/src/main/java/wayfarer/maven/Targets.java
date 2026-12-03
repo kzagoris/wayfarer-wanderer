@@ -226,22 +226,27 @@ final class Targets {
         return roots;
     }
 
+    /**
+     * The mains the exec and Boot plugins name, and the {@code start-class} property. A value still holding an expression
+     * names none: spring-boot-starter-parent configures the Boot plugin's {@code mainClass} as {@code ${start-class}},
+     * which stays as written when the project sets no {@code start-class}, and the plugin then finds the class itself.
+     */
     private static List<MainClass> configuredMains(MavenProject project) {
         Map<String, MainClass> mains = new LinkedHashMap<>();
         for (String key : List.of(EXEC, BOOT)) {
             Plugin plugin = plugin(project, key);
             if (plugin != null && plugin.getConfiguration() instanceof Xpp3Dom configuration) {
-                String main = text(configuration.getChild("mainClass"));
-                if (main != null && !main.isBlank()) {
-                    mains.putIfAbsent(main.strip(), new MainClass(main.strip(), null, "configured"));
-                }
+                addMain(mains, text(configuration.getChild("mainClass")));
             }
         }
-        String startClass = project.getProperties().getProperty("start-class");
-        if (startClass != null && !startClass.isBlank()) {
-            mains.putIfAbsent(startClass.strip(), new MainClass(startClass.strip(), null, "configured"));
-        }
+        addMain(mains, project.getProperties().getProperty("start-class"));
         return new ArrayList<>(mains.values());
+    }
+
+    private static void addMain(Map<String, MainClass> mains, String className) {
+        if (className != null && !className.isBlank() && !className.contains("${")) {
+            mains.putIfAbsent(className.strip(), new MainClass(className.strip(), null, "configured", "main"));
+        }
     }
 
     /** The release the compiler plugin compiles for: its release, else its target, else its source. */
@@ -384,6 +389,6 @@ final class Targets {
     record DependencyModule(String path, String coordinates, String moduleRef) {
     }
 
-    record MainClass(String className, String sourcePath, String origin) {
+    record MainClass(String className, String sourcePath, String origin, String sourceSet) {
     }
 }
