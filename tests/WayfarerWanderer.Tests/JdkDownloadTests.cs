@@ -207,7 +207,10 @@ public sealed class JdkDownloadTests : IDisposable
         {
             foreach ((string name, string text) in Files($"jdk-{version}/", version))
             {
-                using StreamWriter writer = new(zip.CreateEntry(name).Open());
+                ZipArchiveEntry entry = zip.CreateEntry(name);
+                // ZipArchive sets Unix permissions by default. These entries model an archive without them.
+                entry.ExternalAttributes = 0;
+                using StreamWriter writer = new(entry.Open());
                 writer.Write(text);
             }
             if (extra is not null)

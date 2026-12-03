@@ -352,7 +352,7 @@ public sealed class WorkspaceImportTests
     public async Task ASwitchWithAReplyInFlightDropsTheOldWorkspacesModel()
     {
         string old = Copy("maven-layouts");
-        string next = Copy("gradle-layouts");
+        string next = Copy("gradle");
         WorkspaceTrust.Trust(old);
         WorkspaceTrust.Trust(next);
         try
@@ -364,6 +364,7 @@ public sealed class WorkspaceImportTests
             WorkspaceSnapshot? current = await switched;
             Assert.Null(dropped);
             Assert.NotNull(current);
+            Assert.Equal(JvmBuildSystem.Gradle, current.BuildSystem);
             Assert.True(PathNames.Same(Path.GetFullPath(next), current.Root));
             Assert.Same(current, session.State.Current);
         }
