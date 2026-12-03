@@ -45,9 +45,9 @@ internal static class InterfaceScale
             layers.Child = null;
             LayoutTransformControl scale = new() { Child = content };
             double previous = 1;
-            scale.PropertyChanged += (_, change) =>
+            void Apply(bool again)
             {
-                if (change.Property == LayoutTransformControl.LayoutTransformProperty && scale.LayoutTransform is ScaleTransform next)
+                if (scale.LayoutTransform is ScaleTransform next)
                 {
                     // A dialog needs room for the same controls at their new size; the main window keeps its person's size.
                     if (window is IdeWindow { PlatformImpl: not null } fitted && next.ScaleX != previous)
@@ -56,10 +56,25 @@ internal static class InterfaceScale
                     }
                     previous = next.ScaleX;
                 }
+                // The measure that first applies the transform keeps the unscaled desired size and then clips it, so a
+                // form that no longer fits has no horizontal bar until something else resizes the window. Measuring the
+                // transform again puts that form in the slot the window actually shows.
+                if (again && scale.LayoutTransform is ScaleTransform { ScaleX: not 1 })
+                {
+                    scale.InvalidateMeasure();
+                }
+            }
+            scale.PropertyChanged += (_, change) =>
+            {
+                if (change.Property == LayoutTransformControl.LayoutTransformProperty)
+                {
+                    Apply(window.IsVisible);
+                }
             };
             layers.Child = scale;
             scale.Bind(LayoutTransformControl.LayoutTransformProperty,
                 scale.GetResourceObservable(Key, found => found as ITransform ?? new ScaleTransform(1, 1)));
+            window.Opened += (_, _) => Apply(again: true);
         });
     }
 }

@@ -1,6 +1,8 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless.XUnit;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.VisualTree;
 using WayfarerWanderer.App;
@@ -24,6 +26,38 @@ public sealed class NewProjectDialogTests : IDisposable
         catch (IOException)
         {
             // A handle still letting go: the temporary folder is the system's to clear.
+        }
+    }
+
+    /// <summary>Opened while the window is already zoomed, the form is wider than the slot it is given, and its horizontal
+    /// bar is there before anyone resizes.</summary>
+    [AvaloniaFact]
+    public void AlreadyZoomedDialogShowsHorizontalBarBeforeResize()
+    {
+        Application.Current!.Resources["Passenger.InterfaceScale"] = new ScaleTransform(2, 2);
+        try
+        {
+            NewProjectDialog dialog = new(folder, jdkHome: folder) { AdvancedShown = true };
+            dialog.Show();
+            try
+            {
+                dialog.UpdateLayout();
+                ScrollViewer form = dialog.GetVisualDescendants().OfType<ScrollViewer>()
+                    .Single(scroll => scroll.Parent is Grid && scroll.Content is Border);
+                ScrollBar sideways = form.GetVisualDescendants().OfType<ScrollBar>()
+                    .Single(bar => bar.TemplatedParent == form && bar.Orientation == Orientation.Horizontal);
+                Assert.True(form.ScrollBarMaximum.X > 0, $"extent={form.Extent} viewport={form.Viewport} client={dialog.ClientSize}");
+                Assert.True(sideways.IsVisible);
+                Assert.True(sideways.Bounds.Height > 0, $"bar={sideways.Bounds}");
+            }
+            finally
+            {
+                dialog.Close();
+            }
+        }
+        finally
+        {
+            Application.Current!.Resources["Passenger.InterfaceScale"] = new ScaleTransform(1, 1);
         }
     }
 
