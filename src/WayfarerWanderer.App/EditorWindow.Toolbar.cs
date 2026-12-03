@@ -92,6 +92,8 @@ public sealed partial class EditorWindow
             VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
+                // Compose Hot Reload's last reload, while a program runs with it (EditorWindow.HotReload.cs).
+                HotReloadChip,
                 RunConfigWidget,
                 ActionButton(EditorActions.Build, IconKeys.Build, "Build project"),
                 ActionButton(EditorActions.Run, IconKeys.Run, "Run", StyleClasses.ToolbarRun),

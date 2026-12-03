@@ -28,3 +28,11 @@ tasks.register<Sync>("stagePreviewer") {
     into(target)
     from(project(":fxml-previewer").tasks.named("jar")) { rename { "fxml-previewer.jar" } }
 }
+
+// Stages the Compose previewer's jar on its own, as stagePreviewer does the FXML previewer's:
+// ./gradlew stageComposePreviewer -PcomposePreviewerStageDir=<folder>
+tasks.register<Sync>("stageComposePreviewer") {
+    val target = providers.gradleProperty("composePreviewerStageDir").orElse(layout.buildDirectory.dir("stage-compose-previewer").map { it.asFile.path })
+    into(target)
+    from(project(":compose-previewer").tasks.named("jar")) { rename { "compose-previewer.jar" } }
+}

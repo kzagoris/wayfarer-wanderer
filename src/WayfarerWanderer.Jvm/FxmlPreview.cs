@@ -30,13 +30,36 @@ public static class FxmlPreviewer
 {
     public const string MainClass = "wayfarer.preview.FxmlPreviewMain";
 
-    /// <summary>The previewer's command for a module: <c>java</c> of its runtime JDK (else its compile or import JDK) with
-    /// the jar, then the module's runtime classpath (else its compile classpath) and its main outputs on disk, in the
-    /// module's folder. JavaFX stays on the plain classpath, as the previewer is tested with (it says on standard error that
-    /// this is unsupported, and draws). Null, with why, for a module without a JDK or a classpath.</summary>
-    public static (ProcessStartInfo? Start, string? WhyNot) Command(JvmModule module, string jar)
+    /// <summary>The previewer's command for a module (<see cref="JvmPreviewers.Command"/>). JavaFX stays on the plain
+    /// classpath, as the previewer is tested with (it says on standard error that this is unsupported, and draws). Null,
+    /// with why, for a module without a JDK or a classpath.</summary>
+    public static (ProcessStartInfo? Start, string? WhyNot) Command(JvmModule module, string jar) =>
+        JvmPreviewers.Command(module, jar, MainClass, []);
+
+    /// <summary>The folders a module's resources are found in besides the classpath: its main outputs, then its main
+    /// resource roots, where the previewer reads what a file names (<c>@styles.css</c>) when it is not beside it.</summary>
+    public static IReadOnlyList<string> ResourceRoots(JvmModule module) =>
+    [
+        .. (module.SourceSet("main")?.Outputs ?? []).Where(Path.IsPathFullyQualified),
+        .. module.SourceRoots.Where(root => root.Kind == JvmSourceKind.MainResources).Select(root => root.Path),
+    ];
+
+    /// <summary>The previewer's jar beside the app (<c>fxml-previewer/fxml-previewer.jar</c>), else under the repository's
+    /// <c>artifacts/fxml-previewer</c> above the app; null when none is found.</summary>
+    public static string? Locate() => JvmPreviewers.Locate("fxml-previewer");
+}
+
+/// <summary>What the previewers under <c>jvm/</c> (FXML's, Compose's) share: their command on a module's JDK and
+/// classpath, and where their staged jar is found.</summary>
+public static class JvmPreviewers
+{
+    /// <summary>A previewer's command for a module: <c>java</c> of its runtime JDK (else its compile or import JDK) with
+    /// <paramref name="options"/>, then the jar, the module's runtime classpath (else its compile classpath) and its main
+    /// outputs on disk, in the module's folder. Null, with why, for a module without a JDK or a classpath.</summary>
+    public static (ProcessStartInfo? Start, string? WhyNot) Command(JvmModule module, string jar, string mainClass, IReadOnlyList<string> options)
     {
         ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(options);
         string? home = new[] { module.RuntimeToolchain.Home, module.CompileToolchain.Home, module.ImportToolchain.Home }
             .FirstOrDefault(found => !string.IsNullOrWhiteSpace(found));
         if (home is null)
@@ -50,22 +73,14 @@ public static class FxmlPreviewer
         }
         string java = Path.Combine(home, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java");
         string path = string.Join(Path.PathSeparator, [jar, .. DirectJvmLaunchAdapter.WithMainOutputs(module, classpath)]);
-        return (ChildProcesses.Command(java, ["-cp", path, MainClass], module.Root), null);
+        return (ChildProcesses.Command(java, [.. options, "-cp", path, mainClass], module.Root), null);
     }
 
-    /// <summary>The folders a module's resources are found in besides the classpath: its main outputs, then its main
-    /// resource roots, where the previewer reads what a file names (<c>@styles.css</c>) when it is not beside it.</summary>
-    public static IReadOnlyList<string> ResourceRoots(JvmModule module) =>
-    [
-        .. (module.SourceSet("main")?.Outputs ?? []).Where(Path.IsPathFullyQualified),
-        .. module.SourceRoots.Where(root => root.Kind == JvmSourceKind.MainResources).Select(root => root.Path),
-    ];
-
-    /// <summary>The previewer's jar beside the app (<c>fxml-previewer/fxml-previewer.jar</c>), else under the repository's
-    /// <c>artifacts/fxml-previewer</c> above the app; null when none is found.</summary>
-    public static string? Locate()
+    /// <summary>A previewer's jar beside the app (<c>name/name.jar</c>), else under the repository's
+    /// <c>artifacts/name</c> above the app; null when none is found.</summary>
+    public static string? Locate(string name)
     {
-        string beside = Path.Combine(AppContext.BaseDirectory, "fxml-previewer", "fxml-previewer.jar");
+        string beside = Path.Combine(AppContext.BaseDirectory, name, name + ".jar");
         if (File.Exists(beside))
         {
             return beside;
@@ -75,7 +90,7 @@ public static class FxmlPreviewer
         {
             if (File.Exists(Path.Combine(folder.FullName, "WayfarerWanderer.slnx")))
             {
-                string staged = Path.Combine(folder.FullName, "artifacts", "fxml-previewer", "fxml-previewer.jar");
+                string staged = Path.Combine(folder.FullName, "artifacts", name, name + ".jar");
                 return File.Exists(staged) ? staged : null;
             }
         }

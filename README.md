@@ -67,6 +67,20 @@ controller in sync, and renaming an `fx:id` or `#handler` updates both files tog
   <img src="docs/readme/fxml-designer.webp" width="100%" alt="The Temperature Converter view in Design mode: Palette and Component Tree on the left with Button #convertBtn chosen, the real JavaFX canvas outlining the Convert button at line 22, and the Inspector showing fx:id convertBtn bound with @FXML and defaultButton true.">
 </p>
 
+### Compose previews and Hot Reload
+
+A Kotlin file with top-level `@Preview` functions opens in **Split**: the code on the left, and a card for each preview
+on the right, drawn by the module's own Compose for Desktop from its built classes at the preview's `widthDp`,
+`heightDp`, and background. Saving a file of the module builds it and draws the previews again; **Build & Refresh** does
+the same on demand. Click a card to go to its `@Preview`, and the card under the caret is outlined. Previews that take
+parameters are listed but not drawn.
+
+For a Gradle module that uses Compose, **Run > Run with Compose Hot Reload** starts the current main class through the
+[Compose Hot Reload](https://github.com/JetBrains/compose-hot-reload) plugin's `hotRun` task. While it runs, each save
+calls the module's `reload` task, which swaps the changed code into the running window and keeps its state. The ⚡ chip
+in the toolbar shows how the last reload went, and clicking it opens the Build output. The module must apply the
+`org.jetbrains.compose.hot-reload` plugin.
+
 ### Problems and quick fixes
 
 Errors and warnings from JDT LS and `kotlin-lsp` are underlined in the editor, marked on the error stripe, and
@@ -463,6 +477,11 @@ the project's own JDK, JavaFX and classpath, and never makes its controller.
 `python3 tools/build-jvm-host.py --test` runs the host's and the previewer's
 tests. On Linux JavaFX needs a display even offscreen: without one the drawing
 tests are skipped, so run them under `xvfb-run`.
+
+It builds the Compose previewer too (`jvm/compose-previewer`, staged to
+`artifacts/compose-previewer`). It draws a Kotlin file's `@Preview` functions
+headless with `ImageComposeScene`, on the module's own JDK and runtime
+classpath, so the project's Compose version draws them. It needs no display.
 
 See [JVM backend validation](docs/validation/jvm-backends.md) for the
 mixed-language fixture results.

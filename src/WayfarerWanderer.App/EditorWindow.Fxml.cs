@@ -141,6 +141,7 @@ public sealed partial class EditorWindow
             FxmlPreviews.Dispose();
             FxmlPreviewModel.Dispose();
         };
+        AddComposePreview();
         return designArea;
     }
 
@@ -175,7 +176,7 @@ public sealed partial class EditorWindow
     /// <summary>The file shown changed, or the editor was hidden or shown: a .fxml file's tools and preview follow it.</summary>
     private void FxmlFollowsFile()
     {
-        if (FxmlPreview is null)
+        if (FxmlPreview is null || ComposePreview is null)
         {
             return;
         }
@@ -187,6 +188,9 @@ public sealed partial class EditorWindow
         }
         string? path = Editor.IsVisible && !inlineDiffHost.IsVisible ? SourcePath : null;
         bool fxml = IsFxml(path);
+        // A Kotlin file with @Preview functions shows them in the same column, in Split (EditorWindow.Compose.cs).
+        bool composed = !fxml && HasComposePreviews(path);
+        bool composeShown = composed && composeMode == ComposeViewMode.Split;
         // A controller's .java (it has @FXML) jumps the other way, to the view naming it.
         bool controllerShown = !fxml && path is not null && Path.GetExtension(path).Equals(".java", StringComparison.OrdinalIgnoreCase)
             && Editor.Document.Snapshot.ToString().Contains("@FXML", StringComparison.Ordinal);
@@ -205,9 +209,9 @@ public sealed partial class EditorWindow
         // Design keeps the editor (its text, caret and undo are the designer's) but gives it no width.
         editorArea.ColumnDefinitions[0].Width = design ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
         Editor.MinWidth = design ? 0 : 160;
-        editorArea.ColumnDefinitions[1].Width = split ? new GridLength(1) : new GridLength(0);
-        editorArea.ColumnDefinitions[2].Width = previewed ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        fxmlDivider.IsVisible = split;
+        editorArea.ColumnDefinitions[1].Width = split || composeShown ? new GridLength(1) : new GridLength(0);
+        editorArea.ColumnDefinitions[2].Width = previewed || composeShown ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        fxmlDivider.IsVisible = split || composeShown;
         FxmlPreview.IsVisible = previewed;
         FxmlPreview.Designing = design;
         if (design != FxmlDesigner.Left.IsVisible)
@@ -244,6 +248,7 @@ public sealed partial class EditorWindow
             FxmlPreview.Outlined = null;
         }
         FxmlPreviewerFollowsOpenFiles();
+        ComposeFollowsFile(path, composed, composeShown);
     }
 
     /// <summary>No .fxml file left open (the last one closed, shown or not): the previewer kept hidden goes with it.</summary>
@@ -271,22 +276,28 @@ public sealed partial class EditorWindow
         {
             FxmlPreviewModel.DrawNow();
         }
+        RedrawComposePreview();
     }
 
     /// <summary>A build ended or the project was read again: the previewer starts again on the new classes and classpath.</summary>
     private void FollowFxmlBuilds(ProjectSession session)
     {
-        void Restart()
+        // The Compose previews follow too (EditorWindow.Compose.cs): drawn again, or kept as they were after a failed build.
+        void Built(bool succeeded)
         {
             if (Session != session)
             {
                 return;
             }
             FxmlPreviews.Restart();
-            RedrawFxmlPreview();
+            if (FxmlPreview is { IsVisible: true } && FxmlPreviewModel.Path is not null)
+            {
+                FxmlPreviewModel.DrawNow();
+            }
+            FollowComposeBuild(succeeded);
         }
-        session.BuildEnded += _ => UiThread.Post(Restart);
-        session.SnapshotChanged += Restart;
+        session.BuildEnded += succeeded => UiThread.Post(() => Built(succeeded));
+        session.SnapshotChanged += () => Built(true);
     }
 
     /// <summary>Sends a drawing to the previewer of the file's module; why not where the folder is not trusted (no

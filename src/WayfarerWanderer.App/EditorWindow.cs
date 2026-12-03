@@ -145,6 +145,7 @@ public sealed partial class EditorWindow : Window
         ForgetPlaces();
         ResetOpenDocuments();
         FxmlPreviews.Restart();
+        ComposePreviewer.Restart();
         debugTool?.Reset();
         findTool?.Reset();
         CloseInlineDiff();
@@ -359,6 +360,7 @@ public sealed partial class EditorWindow : Window
         Actions.Add(new EditorAction(EditorActions.ProjectStructure, "Project Structure…", () => Session is not null, () =>
             UnawaitedWork.Observe(ShowProjectStructureAsync())));
         AddLaunchJdkActions();
+        AddHotReloadActions();
     }
 
     /// <summary>The module the open file is in, else the project's first.</summary>

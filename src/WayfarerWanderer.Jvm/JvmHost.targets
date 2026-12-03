@@ -1,8 +1,9 @@
 <Project>
-  <!-- Builds the JVM project host (jvm/project-host) and the FXML previewer (jvm/fxml-previewer, a subproject of the
-       host's build) with the host's own Gradle wrapper and stages them under artifacts/jvm-host and
-       artifacts/fxml-previewer, then carries the staged files to the output as jvm-host/ and fxml-previewer/, beside
-       the app and in every project that references this one. Incremental on their sources and pinned build files;
+  <!-- Builds the JVM project host (jvm/project-host) and the FXML and Compose previewers (jvm/fxml-previewer and
+       jvm/compose-previewer, subprojects of the host's build) with the host's own Gradle wrapper and stages them under
+       artifacts/jvm-host, artifacts/fxml-previewer and artifacts/compose-previewer, then carries the staged files to the
+       output as jvm-host/, fxml-previewer/ and compose-previewer/, beside the app and in every project that references
+       this one. Incremental on their sources and pinned build files;
        never part of restore. -p:WayfarerSkipJvmHost=true skips the Gradle build (whatever is staged already is still
        carried). -->
   <PropertyGroup>
@@ -11,6 +12,8 @@
     <WayfarerJvmHostStage>$(WayfarerRepositoryRoot)artifacts/jvm-host/</WayfarerJvmHostStage>
     <WayfarerFxmlPreviewerSource>$(WayfarerRepositoryRoot)jvm/fxml-previewer/</WayfarerFxmlPreviewerSource>
     <WayfarerFxmlPreviewerStage>$(WayfarerRepositoryRoot)artifacts/fxml-previewer/</WayfarerFxmlPreviewerStage>
+    <WayfarerComposePreviewerSource>$(WayfarerRepositoryRoot)jvm/compose-previewer/</WayfarerComposePreviewerSource>
+    <WayfarerComposePreviewerStage>$(WayfarerRepositoryRoot)artifacts/compose-previewer/</WayfarerComposePreviewerStage>
     <WayfarerPython Condition="'$(WayfarerPython)' == '' and '$(OS)' == 'Windows_NT'">python</WayfarerPython>
     <WayfarerPython Condition="'$(WayfarerPython)' == ''">python3</WayfarerPython>
   </PropertyGroup>
@@ -20,6 +23,7 @@
     <WayfarerJvmHostInput Include="$(WayfarerJvmHostSource)**/*.gradle.kts;$(WayfarerJvmHostSource)**/gradle.lockfile" />
     <WayfarerJvmHostInput Include="$(WayfarerJvmHostSource)gradle/**/*" />
     <WayfarerJvmHostInput Include="$(WayfarerFxmlPreviewerSource)src/main/**/*;$(WayfarerFxmlPreviewerSource)*.gradle.kts;$(WayfarerFxmlPreviewerSource)gradle.lockfile" />
+    <WayfarerJvmHostInput Include="$(WayfarerComposePreviewerSource)src/main/**/*;$(WayfarerComposePreviewerSource)*.gradle.kts;$(WayfarerComposePreviewerSource)gradle.lockfile" />
     <WayfarerJvmHostInput Include="$(WayfarerRepositoryRoot)tools/build-jvm-host.py" />
     <WayfarerJvmHostInput Remove="$(WayfarerJvmHostSource)**/build/**;$(WayfarerJvmHostSource)**/.gradle/**" />
   </ItemGroup>
@@ -27,12 +31,12 @@
   <Target Name="WayfarerBuildJvmHost"
           Condition="'$(WayfarerSkipJvmHost)' != 'true'"
           Inputs="@(WayfarerJvmHostInput)"
-          Outputs="$(WayfarerJvmHostStage)host.jar;$(WayfarerFxmlPreviewerStage)fxml-previewer.jar">
-    <Exec Command="&quot;$(WayfarerPython)&quot; &quot;$(WayfarerRepositoryRoot)tools/build-jvm-host.py&quot; --stage &quot;$(WayfarerJvmHostStage.TrimEnd('/'))&quot; --previewer-stage &quot;$(WayfarerFxmlPreviewerStage.TrimEnd('/'))&quot;"
+          Outputs="$(WayfarerJvmHostStage)host.jar;$(WayfarerFxmlPreviewerStage)fxml-previewer.jar;$(WayfarerComposePreviewerStage)compose-previewer.jar">
+    <Exec Command="&quot;$(WayfarerPython)&quot; &quot;$(WayfarerRepositoryRoot)tools/build-jvm-host.py&quot; --stage &quot;$(WayfarerJvmHostStage.TrimEnd('/'))&quot; --previewer-stage &quot;$(WayfarerFxmlPreviewerStage.TrimEnd('/'))&quot; --compose-previewer-stage &quot;$(WayfarerComposePreviewerStage.TrimEnd('/'))&quot;"
           WorkingDirectory="$(WayfarerRepositoryRoot)"
           IgnoreStandardErrorWarningFormat="true" />
     <!-- The stage keeps its old timestamps when nothing changed, so mark it current for the next incremental check. -->
-    <Touch Files="$(WayfarerJvmHostStage)host.jar;$(WayfarerFxmlPreviewerStage)fxml-previewer.jar" />
+    <Touch Files="$(WayfarerJvmHostStage)host.jar;$(WayfarerFxmlPreviewerStage)fxml-previewer.jar;$(WayfarerComposePreviewerStage)compose-previewer.jar" />
   </Target>
 
   <Target Name="WayfarerCarryJvmHost" BeforeTargets="AssignTargetPaths" DependsOnTargets="WayfarerBuildJvmHost">
@@ -45,6 +49,11 @@
       <WayfarerFxmlPreviewerStaged Include="$(WayfarerFxmlPreviewerStage)**/*" />
       <None Include="@(WayfarerFxmlPreviewerStaged)"
             Link="fxml-previewer/%(RecursiveDir)%(Filename)%(Extension)"
+            CopyToOutputDirectory="PreserveNewest"
+            CopyToPublishDirectory="PreserveNewest" />
+      <WayfarerComposePreviewerStaged Include="$(WayfarerComposePreviewerStage)**/*" />
+      <None Include="@(WayfarerComposePreviewerStaged)"
+            Link="compose-previewer/%(RecursiveDir)%(Filename)%(Extension)"
             CopyToOutputDirectory="PreserveNewest"
             CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>

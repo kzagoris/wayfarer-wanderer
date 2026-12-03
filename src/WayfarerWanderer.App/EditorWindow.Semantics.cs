@@ -390,6 +390,7 @@ public sealed partial class EditorWindow
 
     private void NotifyDocumentSaved(string path, string text)
     {
+        FollowSave(path);
         if (Language(path) is not { } language || !sentSources.ContainsKey(path) || !languageClients.TryGetValue(language, out var client) || client.HasExited)
         {
             return;

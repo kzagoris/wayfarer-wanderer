@@ -119,6 +119,7 @@ public static class MainMenuPlaces
         [EditorActions.Debug] = [new("Run", 0, 1)],
         [EditorActions.Stop] = [new("Run", 0, 2)],
         [EditorActions.Rerun] = [new("Run", 0, 3)],
+        [EditorActions.RunWithHotReload] = [new("Run", 0, 4)],
         [EditorActions.Continue] = [new("Run", 1, 0)],
         [EditorActions.Pause] = [new("Run", 1, 1)],
         [EditorActions.StepOver] = [new("Run", 1, 2)],
