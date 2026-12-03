@@ -205,205 +205,90 @@
   </section>
 
   <!-- Benchmark -->
-  <section id="benchmark" class="wrap py-16 sm:py-24">
+  <section id="benchmark" class="wrap py-16 sm:py-24" x-data="{ vs: 'ij' }">
     <div class="reveal reveal-a max-w-[46rem]">
       <p class="eyebrow rv" style="--i:0">Benchmark</p>
       <h2 class="display sec-title mt-2 max-w-[22ch] rv" style="--i:1">Measured on Linux, from the outside</h2>
       <p class="lede mt-4 max-w-[60ch] rv" style="--i:2">Package size, idle memory, and warm-cache timings opening the 3-module mixed Java and Kotlin Maven fixture across Wayfarer, OpenIDEA v0.1.56, and IntelliJ IDEA 2026.3.0.1.</p>
     </div>
 
-    <!-- Footprint: download, disk, idle RAM -->
-    <div class="rise panel mt-10 overflow-hidden" style="--i:0">
-      <div class="border-b border-line bg-night/35 px-6 py-3 flex flex-wrap items-center justify-between gap-2">
-        <p class="font-mono text-[0.72rem] uppercase tracking-[0.06em] text-amber">IDE footprint</p>
-        <p class="font-mono text-[0.7rem] text-fog">Linux x64 releases · idle full process-tree PSS</p>
+    <div class="mt-8 rise" style="--i:0">
+      <div class="seg flex-wrap" role="group" aria-label="Compare with">
+        <button type="button" :aria-pressed="(vs === 'ij').toString()" aria-pressed="true" @click="vs = 'ij'">IntelliJ IDEA 2026.3.0.1</button>
+        <button type="button" :aria-pressed="(vs === 'oi').toString()" aria-pressed="false" @click="vs = 'oi'">OpenIDEA v0.1.56</button>
       </div>
-      <div class="grid divide-y divide-line lg:grid-cols-3 lg:divide-x lg:divide-y-0">
-        <!-- Linux download -->
-        <div class="p-6">
-          <div class="flex items-baseline justify-between gap-2">
-            <p class="font-mono text-[0.72rem] uppercase tracking-[0.06em] text-fog">Linux download</p>
-            <span class="rounded bg-amber/15 px-1.5 py-0.5 font-mono text-[0.68rem] font-semibold text-amber ring-1 ring-amber/35">22× smaller</span>
-          </div>
-          <p class="display mt-2 text-4xl leading-none text-snow tabular-nums">71<span class="ml-1 font-sans text-lg font-medium text-fog">MiB</span></p>
-          <p class="mt-1.5 text-xs text-fog">Compressed <span class="font-mono text-snow/85">.tar.gz</span> · 1.3× smaller than OpenIDEA</p>
-          <dl class="mt-5 space-y-2.5 font-mono text-[0.72rem] tabular-nums">
-            <div class="grid grid-cols-[5.75rem_1fr_4.25rem] items-center gap-2.5">
-              <dt class="font-semibold text-amber">Wayfarer</dt>
-              <dd class="h-2 overflow-hidden rounded-full bg-night" aria-hidden="true"><span class="block h-full min-w-[6px] rounded-full bg-amber" style="width: 4.5%"></span></dd>
-              <dd class="text-right font-semibold text-snow">71 MiB</dd>
-            </div>
-            <div class="grid grid-cols-[5.75rem_1fr_4.25rem] items-center gap-2.5">
-              <dt class="text-fog">OpenIDEA</dt>
-              <dd class="h-2 overflow-hidden rounded-full bg-night" aria-hidden="true"><span class="block h-full min-w-[9px] rounded-full bg-fog/55" style="width: 6.0%"></span></dd>
-              <dd class="text-right text-fog">94 MiB</dd>
-            </div>
-            <div class="grid grid-cols-[5.75rem_1fr_4.25rem] items-center gap-2.5">
-              <dt class="text-fog">IntelliJ IDEA</dt>
-              <dd class="h-2 overflow-hidden rounded-full bg-night" aria-hidden="true"><span class="block h-full rounded-full bg-line" style="width: 100%"></span></dd>
-              <dd class="text-right text-fog">1.55 GiB</dd>
-            </div>
-          </dl>
-        </div>
+    </div>
 
-        <!-- Installed on disk -->
-        <div class="p-6">
-          <div class="flex items-baseline justify-between gap-2">
-            <p class="font-mono text-[0.72rem] uppercase tracking-[0.06em] text-fog">Installed on disk</p>
-            <span class="rounded bg-amber/15 px-1.5 py-0.5 font-mono text-[0.68rem] font-semibold text-amber ring-1 ring-amber/35">30× smaller</span>
+    <!-- Footprint: download, disk, idle RAM -->
+    <div class="bp-block rise" style="--i:1">
+      <div class="bp-head">
+        <h3 class="display">IDE footprint</h3>
+        <p>Linux x64 releases · idle full process-tree PSS</p>
+      </div>
+      <div class="bp">
+        <div class="bp-cell bp-lead">
+          <p class="bp-x"><span x-show="vs === 'ij'">30</span><span x-show="vs === 'oi'" x-cloak>1.7</span><sup>×</sup></p>
+          <div>
+            <p class="bp-label">Installed on disk</p>
+            <p class="bp-raw"><span>158 MiB</span> vs <span x-show="vs === 'ij'">4.6 GiB</span><span x-show="vs === 'oi'" x-cloak>261 MiB</span></p>
           </div>
-          <p class="display mt-2 text-4xl leading-none text-snow tabular-nums">158<span class="ml-1 font-sans text-lg font-medium text-fog">MiB</span></p>
-          <p class="mt-1.5 text-xs text-fog">Unpacked IDE folder · 1.7× smaller than OpenIDEA</p>
-          <dl class="mt-5 space-y-2.5 font-mono text-[0.72rem] tabular-nums">
-            <div class="grid grid-cols-[5.75rem_1fr_4.25rem] items-center gap-2.5">
-              <dt class="font-semibold text-amber">Wayfarer</dt>
-              <dd class="h-2 overflow-hidden rounded-full bg-night" aria-hidden="true"><span class="block h-full min-w-[6px] rounded-full bg-amber" style="width: 3.4%"></span></dd>
-              <dd class="text-right font-semibold text-snow">158 MiB</dd>
-            </div>
-            <div class="grid grid-cols-[5.75rem_1fr_4.25rem] items-center gap-2.5">
-              <dt class="text-fog">OpenIDEA</dt>
-              <dd class="h-2 overflow-hidden rounded-full bg-night" aria-hidden="true"><span class="block h-full min-w-[10px] rounded-full bg-fog/55" style="width: 5.7%"></span></dd>
-              <dd class="text-right text-fog">261 MiB</dd>
-            </div>
-            <div class="grid grid-cols-[5.75rem_1fr_4.25rem] items-center gap-2.5">
-              <dt class="text-fog">IntelliJ IDEA</dt>
-              <dd class="h-2 overflow-hidden rounded-full bg-night" aria-hidden="true"><span class="block h-full rounded-full bg-line" style="width: 100%"></span></dd>
-              <dd class="text-right text-fog">4.6 GiB</dd>
-            </div>
-          </dl>
         </div>
-
-        <!-- Idle memory (PSS) -->
-        <div class="p-6">
-          <div class="flex items-baseline justify-between gap-2">
-            <p class="font-mono text-[0.72rem] uppercase tracking-[0.06em] text-fog">Idle memory (PSS)</p>
-            <span class="rounded bg-amber/15 px-1.5 py-0.5 font-mono text-[0.68rem] font-semibold text-amber ring-1 ring-amber/35">11.5× less RAM</span>
+        <div class="bp-cell bp-side">
+          <p class="bp-x"><span x-show="vs === 'ij'">22</span><span x-show="vs === 'oi'" x-cloak>1.3</span><sup>×</sup></p>
+          <div>
+            <p class="bp-label">Linux download</p>
+            <p class="bp-raw"><span>71 MiB</span> vs <span x-show="vs === 'ij'">1.55 GiB</span><span x-show="vs === 'oi'" x-cloak>94 MiB</span></p>
           </div>
-          <p class="display mt-2 text-4xl leading-none text-snow tabular-nums">183<span class="ml-1 font-sans text-lg font-medium text-fog">MiB</span></p>
-          <p class="mt-1.5 text-xs text-fog">1 native process · 2.9× less than OpenIDEA</p>
-          <dl class="mt-5 space-y-2.5 font-mono text-[0.72rem] tabular-nums">
-            <div class="grid grid-cols-[5.75rem_1fr_4.25rem] items-center gap-2.5">
-              <dt class="font-semibold text-amber">Wayfarer</dt>
-              <dd class="h-2 overflow-hidden rounded-full bg-night" aria-hidden="true"><span class="block h-full rounded-full bg-amber" style="width: 8.7%"></span></dd>
-              <dd class="text-right font-semibold text-snow">183 MiB</dd>
-            </div>
-            <div class="grid grid-cols-[5.75rem_1fr_4.25rem] items-center gap-2.5">
-              <dt class="text-fog">OpenIDEA</dt>
-              <dd class="h-2 overflow-hidden rounded-full bg-night" aria-hidden="true"><span class="block h-full rounded-full bg-fog/55" style="width: 24.9%"></span></dd>
-              <dd class="text-right text-fog">522 MiB</dd>
-            </div>
-            <div class="grid grid-cols-[5.75rem_1fr_4.25rem] items-center gap-2.5">
-              <dt class="text-fog">IntelliJ IDEA</dt>
-              <dd class="h-2 overflow-hidden rounded-full bg-night" aria-hidden="true"><span class="block h-full rounded-full bg-line" style="width: 100%"></span></dd>
-              <dd class="text-right text-fog">2.05 GiB</dd>
-            </div>
-          </dl>
+        </div>
+        <div class="bp-cell bp-side">
+          <p class="bp-x"><span x-show="vs === 'ij'">11.5</span><span x-show="vs === 'oi'" x-cloak>2.9</span><sup>×</sup></p>
+          <div>
+            <p class="bp-label">Idle memory (PSS)</p>
+            <p class="bp-raw"><span>183 MiB</span> vs <span x-show="vs === 'ij'">2.05 GiB</span><span x-show="vs === 'oi'" x-cloak>522 MiB</span></p>
+          </div>
         </div>
       </div>
     </div>
 
     <!-- Project-open warm-cache timings (all 3 IDEs) -->
-    <div class="rise panel mt-6 overflow-hidden" style="--i:1">
-      <div class="border-b border-line bg-night/35 px-6 py-3 flex flex-wrap items-center justify-between gap-2">
-        <p class="font-mono text-[0.72rem] uppercase tracking-[0.06em] text-amber">Opening a mixed Java &amp; Kotlin Maven project</p>
-        <p class="font-mono text-[0.7rem] text-fog">Warm caches · median of 3 runs · language servers active</p>
+    <div class="bp-block rise" style="--i:2">
+      <div class="bp-head">
+        <h3 class="display">Opening a mixed Java &amp; Kotlin Maven project</h3>
+        <p>Warm caches · median of 3 runs · language servers active</p>
       </div>
-      <div class="grid divide-y divide-line sm:grid-cols-2 lg:grid-cols-4 lg:divide-x lg:divide-y-0">
-        <!-- Window with the project -->
-        <div class="p-6">
-          <p class="display text-4xl leading-none text-snow tabular-nums">0.9<span class="ml-1 font-sans text-lg font-medium text-fog">s</span></p>
-          <p class="mt-2 text-sm text-snow/90">Window with the project</p>
-          <dl class="mt-5 space-y-2 font-mono text-[0.72rem] tabular-nums">
-            <div class="grid grid-cols-[5.25rem_1fr_3.5rem] items-center gap-2">
-              <dt class="font-semibold text-amber">Wayfarer</dt>
-              <dd class="h-1.5 overflow-hidden rounded-full bg-night" aria-hidden="true"><span class="block h-full rounded-full bg-amber" style="width: 11.2%"></span></dd>
-              <dd class="text-right font-semibold text-snow">0.9 s</dd>
-            </div>
-            <div class="grid grid-cols-[5.25rem_1fr_3.5rem] items-center gap-2">
-              <dt class="text-fog">OpenIDEA</dt>
-              <dd class="h-1.5 overflow-hidden rounded-full bg-night" aria-hidden="true"><span class="block h-full rounded-full bg-fog/55" style="width: 13.5%"></span></dd>
-              <dd class="text-right text-fog">1.1 s</dd>
-            </div>
-            <div class="grid grid-cols-[5.25rem_1fr_3.5rem] items-center gap-2">
-              <dt class="text-fog">IntelliJ</dt>
-              <dd class="h-1.5 overflow-hidden rounded-full bg-night" aria-hidden="true"><span class="block h-full rounded-full bg-line" style="width: 100%"></span></dd>
-              <dd class="text-right text-fog">8.2 s</dd>
-            </div>
-          </dl>
+      <div class="bp">
+        <div class="bp-cell">
+          <p class="bp-x"><span x-show="vs === 'ij'">9.1</span><span x-show="vs === 'oi'" x-cloak>1.2</span><sup>×</sup></p>
+          <div>
+            <p class="bp-label">Window with the project</p>
+            <p class="bp-raw"><span>0.9 s</span> vs <span x-show="vs === 'ij'">8.2 s</span><span x-show="vs === 'oi'" x-cloak>1.1 s</span></p>
+          </div>
         </div>
-
-        <!-- Ready, CPU settled -->
-        <div class="p-6">
-          <p class="display text-4xl leading-none text-snow tabular-nums">6.5<span class="ml-1 font-sans text-lg font-medium text-fog">s</span></p>
-          <p class="mt-2 text-sm text-snow/90">Ready, CPU settled</p>
-          <dl class="mt-5 space-y-2 font-mono text-[0.72rem] tabular-nums">
-            <div class="grid grid-cols-[5.25rem_1fr_3.5rem] items-center gap-2">
-              <dt class="font-semibold text-amber">Wayfarer</dt>
-              <dd class="h-1.5 overflow-hidden rounded-full bg-night" aria-hidden="true"><span class="block h-full rounded-full bg-amber" style="width: 18.5%"></span></dd>
-              <dd class="text-right font-semibold text-snow">6.5 s</dd>
-            </div>
-            <div class="grid grid-cols-[5.25rem_1fr_3.5rem] items-center gap-2">
-              <dt class="text-fog">OpenIDEA</dt>
-              <dd class="h-1.5 overflow-hidden rounded-full bg-night" aria-hidden="true"><span class="block h-full rounded-full bg-fog/55" style="width: 46.9%"></span></dd>
-              <dd class="text-right text-fog">16.4 s</dd>
-            </div>
-            <div class="grid grid-cols-[5.25rem_1fr_3.5rem] items-center gap-2">
-              <dt class="text-fog">IntelliJ</dt>
-              <dd class="h-1.5 overflow-hidden rounded-full bg-night" aria-hidden="true"><span class="block h-full rounded-full bg-line" style="width: 100%"></span></dd>
-              <dd class="text-right text-fog">35.1 s</dd>
-            </div>
-          </dl>
+        <div class="bp-cell">
+          <p class="bp-x"><span x-show="vs === 'ij'">5.4</span><span x-show="vs === 'oi'" x-cloak>2.5</span><sup>×</sup></p>
+          <div>
+            <p class="bp-label">Ready, CPU settled</p>
+            <p class="bp-raw"><span>6.5 s</span> vs <span x-show="vs === 'ij'">35.1 s</span><span x-show="vs === 'oi'" x-cloak>16.4 s</span></p>
+          </div>
         </div>
-
-        <!-- Memory, all processes -->
-        <div class="p-6">
-          <p class="display text-4xl leading-none text-snow tabular-nums">483<span class="ml-1 font-sans text-lg font-medium text-fog">MiB</span></p>
-          <p class="mt-2 text-sm text-snow/90">Memory, all processes</p>
-          <dl class="mt-5 space-y-2 font-mono text-[0.72rem] tabular-nums">
-            <div class="grid grid-cols-[5.25rem_1fr_4.25rem] items-center gap-2">
-              <dt class="font-semibold text-amber">Wayfarer</dt>
-              <dd class="h-1.5 overflow-hidden rounded-full bg-night" aria-hidden="true"><span class="block h-full rounded-full bg-amber" style="width: 17.2%"></span></dd>
-              <dd class="text-right font-semibold text-snow">483 MiB</dd>
-            </div>
-            <div class="grid grid-cols-[5.25rem_1fr_4.25rem] items-center gap-2">
-              <dt class="text-fog">OpenIDEA</dt>
-              <dd class="h-1.5 overflow-hidden rounded-full bg-night" aria-hidden="true"><span class="block h-full rounded-full bg-fog/55" style="width: 54.5%"></span></dd>
-              <dd class="text-right text-fog">1,524 MiB</dd>
-            </div>
-            <div class="grid grid-cols-[5.25rem_1fr_4.25rem] items-center gap-2">
-              <dt class="text-fog">IntelliJ</dt>
-              <dd class="h-1.5 overflow-hidden rounded-full bg-night" aria-hidden="true"><span class="block h-full rounded-full bg-line" style="width: 100%"></span></dd>
-              <dd class="text-right text-fog">2,799 MiB</dd>
-            </div>
-          </dl>
+        <div class="bp-cell">
+          <p class="bp-x"><span x-show="vs === 'ij'">5.8</span><span x-show="vs === 'oi'" x-cloak>3.2</span><sup>×</sup></p>
+          <div>
+            <p class="bp-label">Memory, all processes</p>
+            <p class="bp-raw"><span>483 MiB</span> vs <span x-show="vs === 'ij'">2,799 MiB</span><span x-show="vs === 'oi'" x-cloak>1,524 MiB</span></p>
+          </div>
         </div>
-
-        <!-- Quit -->
-        <div class="p-6">
-          <p class="display text-4xl leading-none text-snow tabular-nums">0.1<span class="ml-1 font-sans text-lg font-medium text-fog">s</span></p>
-          <p class="mt-2 text-sm text-snow/90">Quit</p>
-          <dl class="mt-5 space-y-2 font-mono text-[0.72rem] tabular-nums">
-            <div class="grid grid-cols-[5.25rem_1fr_3.5rem] items-center gap-2">
-              <dt class="font-semibold text-amber">Wayfarer</dt>
-              <dd class="h-1.5 overflow-hidden rounded-full bg-night" aria-hidden="true"><span class="block h-full rounded-full bg-amber" style="width: 8.9%"></span></dd>
-              <dd class="text-right font-semibold text-snow">0.1 s</dd>
-            </div>
-            <div class="grid grid-cols-[5.25rem_1fr_3.5rem] items-center gap-2">
-              <dt class="text-fog">OpenIDEA</dt>
-              <dd class="h-1.5 overflow-hidden rounded-full bg-night" aria-hidden="true"><span class="block h-full rounded-full bg-fog/55" style="width: 7.6%"></span></dd>
-              <dd class="text-right text-fog">0.1 s*</dd>
-            </div>
-            <div class="grid grid-cols-[5.25rem_1fr_3.5rem] items-center gap-2">
-              <dt class="text-fog">IntelliJ</dt>
-              <dd class="h-1.5 overflow-hidden rounded-full bg-night" aria-hidden="true"><span class="block h-full rounded-full bg-line" style="width: 100%"></span></dd>
-              <dd class="text-right text-fog">0.7 s</dd>
-            </div>
-          </dl>
+        <div class="bp-cell">
+          <p class="bp-x"><span x-show="vs === 'ij'">7</span><span x-show="vs === 'oi'" x-cloak>1</span><sup>×</sup></p>
+          <div>
+            <p class="bp-label">Quit</p>
+            <p class="bp-raw"><span>0.1 s</span> vs <span x-show="vs === 'ij'">0.7 s</span><span x-show="vs === 'oi'" x-cloak>0.1 s*</span></p>
+          </div>
         </div>
       </div>
     </div>
 
-    <p class="mt-4 text-xs leading-relaxed text-fog/85">
+    <p class="mt-6 text-xs leading-relaxed text-fog/85">
       <b class="font-semibold text-snow">Measured on Arch Linux x64</b> (Intel Core i5-6600, Hyprland, full process-tree PSS from <span class="font-mono text-snow/80">/proc/*/smaps_rollup</span>, median of 3 runs):
       Wayfarer (<span class="font-mono text-snow/80">.tar.gz</span>, ReadyToRun), OpenIDEA v0.1.56 (<span class="font-mono text-snow/80">.deb</span> native binary + WebKitGTK; AppImage is 161 MiB download / 504 MiB unpacked), and IntelliJ IDEA 2026.3.0.1.
       Project timings open <span class="font-mono text-snow/80">tests/fixtures/jvm/maven</span> (3-module mixed Java and Kotlin Maven reactor) with warm caches. Wayfarer runs Eclipse JDT LS (282 MiB) with persistent workspace caches and precompiled Kotlin classes on top of its 201 MiB native process (starting <span class="font-mono text-snow/80">kotlin-lsp</span> on demand when a Kotlin file opens) and exits all processes in 65 ms. OpenIDEA runs JDT LS (660 MiB) and its Kotlin build-tools daemon (308 MiB) on top of 556 MiB for its app and WebKitGTK processes (without starting <span class="font-mono text-snow/80">kotlin-lsp</span> until a Kotlin file is opened); <span class="font-mono text-snow/80">*</span>its main process exits in 55 ms while its Java helper processes remain running until killed.

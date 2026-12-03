@@ -83,6 +83,31 @@
   .seg button:hover { color: var(--color-snow); }
   .seg button[aria-pressed="true"] { background: var(--color-teal); color: var(--color-snow); box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.08); }
 
+  /* Benchmark poster: the multiplier leads, the measured pair sits under it; the toggle swaps the comparison. */
+  .bp-block { margin-top: 2.75rem; }
+  .bp-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.4rem 1.25rem; padding-bottom: 0.75rem; }
+  .bp-head h3 { font-size: clamp(1.3rem, 2.4vw, 1.7rem); line-height: 1.1; }
+  .bp-head p { font-family: var(--font-mono); font-size: 0.8rem; color: var(--color-fog); }
+  .bp { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--color-line); }
+  .bp-cell { min-width: 0; display: flex; flex-direction: column; gap: 0.9rem; padding: 1.6rem 1.35rem; border-bottom: 1px solid var(--color-line); border-left: 1px solid var(--color-line); }
+  .bp-cell:first-child { border-left: 0; padding-left: 0; }
+  .bp-lead { grid-column: span 2; grid-row: span 2; justify-content: space-between; gap: 1.5rem; }
+  .bp-side { grid-column: span 2; }
+  .bp-x { font-family: var(--font-display); font-weight: 900; letter-spacing: -0.05em; line-height: 0.88; font-size: clamp(3rem, 6.4vw, 5.2rem); color: var(--color-snow); font-variant-numeric: tabular-nums; }
+  .bp-x sup { font-size: 0.42em; vertical-align: 0.95em; margin-left: 0.05em; letter-spacing: 0; font-weight: 800; }
+  .bp-lead .bp-x { font-size: clamp(5.4rem, 15vw, 12.5rem); color: var(--color-amber); }
+  .bp-label { font-weight: 600; }
+  .bp-lead .bp-label { font-family: var(--font-display); font-weight: 700; letter-spacing: -0.02em; font-size: clamp(1.3rem, 2.4vw, 1.8rem); }
+  .bp-raw { margin-top: 0.25rem; font-family: var(--font-mono); font-size: 0.84rem; color: var(--color-fog); font-variant-numeric: tabular-nums; }
+  .bp-raw span { white-space: nowrap; }
+  .bp-lead .bp-raw { font-size: 0.94rem; }
+  @media (max-width: 56rem) {
+    .bp { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .bp-lead, .bp-side { grid-column: span 2; grid-row: auto; }
+    .bp-cell { border-left: 0; padding-left: 0; }
+    .bp-cell:nth-child(even):not(.bp-side) { border-left: 1px solid var(--color-line); padding-left: 1.1rem; }
+  }
+
   .panel { background: var(--color-night-2); border-radius: 1rem; box-shadow: inset 0 0 0 1px var(--color-line); }
   .code { font-family: var(--font-mono); font-size: clamp(0.76rem, 2.2vw, 0.85rem); line-height: 1.72; }
   .code .k { color: var(--color-kotlin); } .code .s { color: oklch(0.82 0.11 145); } .code .f { color: var(--color-amber); } .code .c { color: oklch(0.58 0.025 200); }
