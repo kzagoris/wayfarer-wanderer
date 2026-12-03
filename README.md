@@ -15,8 +15,8 @@
   <a href="#development">Development</a>
 </p>
 
-<p align="center"><sub>Latest release: <a href="https://github.com/kzagoris/wayfarer-wanderer/releases/tag/v0.2.1"><b>0.2.1</b></a>
-(<a href="docs/releases/0.2.1.md">what's new</a>) · Windows, macOS (alpha), and Linux · <a href="#download">Download</a></sub></p>
+<p align="center"><sub>Latest release: <a href="https://github.com/kzagoris/wayfarer-wanderer/releases/tag/v0.3.0"><b>0.3.0</b></a>
+(<a href="docs/releases/0.3.0.md">what's new</a>) · Windows, macOS (alpha), and Linux · <a href="#download">Download</a></sub></p>
 
 ## Why Wayfarer
 
@@ -26,7 +26,7 @@ IntelliJ IDEA and [OpenIDEA](https://openidea.sh/en) aim to cover dozens of lang
 |---|---|---|---|
 | **Languages** | Java and Kotlin only | Polyglot (Java, Kotlin, JS/TS, Python, SQL, …) | 60+ languages via generic LSP |
 | **UI stack** | Native .NET, Avalonia, and Skia | JVM / Swing | OS WebView (React + CodeMirror 6) on Tauri |
-| **JVM tooling** | Mixed Java+Kotlin Maven, `F4` Project Structure, JDK downloads, Spring Boot starters, upcoming FXML designer | Full JVM & enterprise ecosystem | General LSP/DAP integration |
+| **JVM tooling** | Mixed Java+Kotlin Maven, `F4` Project Structure, JDK downloads, Spring Boot & JavaFX starters, built-in FXML designer | Full JVM & enterprise ecosystem | General LSP/DAP integration |
 | **Scope** | Edit, build, JUnit, debug, Git, terminal | Full suite + AI assistants + plugin ecosystem | Editor + DB client + HTTP client + WASM plugins |
 | **Licence** | MIT (no paid tier) | Free baseline + paid Ultimate tier | Apache-2.0 |
 | **Linux download** | `71 MiB` (`.tar.gz`) | `1.55 GiB` (`.tar.gz`) | `94 MiB` (`.deb`) · `161 MiB` (AppImage) |
@@ -53,6 +53,17 @@ so Java code can resolve Kotlin declarations, letting you jump between languages
 </p>
 <p align="center"><sub>Quick Documentation (<kbd>Ctrl</kbd>+<kbd>Q</kbd>) on a Kotlin function called from Java (using the
 <code>tests/fixtures/jvm/maven</code> fixture).</sub></p>
+
+### JavaFX FXML designer
+
+Open an `.fxml` file to switch between **Code**, **Split**, and **Design** modes, all sharing one text buffer and one
+undo history. The preview renders with your project's own JDK, JavaFX, and stylesheets, while the filterable Palette,
+Component Tree, and Inspector edit the FXML directly. **Bind @FXML** and **Create Handler** keep the view and its
+controller in sync, and renaming an `fx:id` or `#handler` updates both files together.
+
+<p align="center">
+  <img src="docs/readme/fxml-designer.webp" width="100%" alt="The Temperature Converter view in Design mode: Palette and Component Tree on the left with Button #convertBtn chosen, the real JavaFX canvas outlining the Convert button at line 22, and the Inspector showing fx:id convertBtn bound with @FXML and defaultButton true.">
+</p>
 
 ### Problems and quick fixes
 
@@ -115,9 +126,10 @@ variable values inline next to each line.
 
 ### New project wizard
 
-Create Java projects using IntelliJ, Maven, or Gradle, Kotlin projects using Maven or Gradle, or a Spring Boot
-web application in Java or Kotlin. You can pick a detected JDK, add one from disk, or download one directly
-from the dialog. New Project can also create a Git repository with a `.gitattributes` and an `.editorconfig`.
+Create Java projects using IntelliJ, Maven, or Gradle, Kotlin projects using Maven or Gradle, JavaFX applications
+with Maven or Gradle, or a Spring Boot web application in Java or Kotlin. You can pick a detected JDK, add one from
+disk, or download one directly from the dialog. New Project can also create a Git repository with a `.gitattributes`
+and an `.editorconfig`.
 New projects are staged first and moved into place only after every file is generated, so you won't be left
 with a partial directory if creation fails.
 
@@ -194,7 +206,7 @@ Wayfarer focuses on the desktop IDE shell and delegates language intelligence an
 
 ### Download
 
-The current release is **0.2.1** ([release notes](docs/releases/0.2.1.md)). These links always fetch the latest
+The current release is **0.3.0** ([release notes](docs/releases/0.3.0.md)). These links always fetch the latest
 release.
 
 | | Linux x64 | Windows x64 | macOS Apple Silicon *(alpha)* |
@@ -423,7 +435,7 @@ python3 tools/acceptance.py --results artifacts/test-results/acceptance
 ```
 
 New Project generates application starters for Java (IntelliJ, Maven or Gradle),
-Kotlin (Maven or Gradle) and Spring Boot (Java or Kotlin, Maven or Gradle). Its JDK
+Kotlin (Maven or Gradle), JavaFX (Java, Maven or Gradle) and Spring Boot (Java or Kotlin, Maven or Gradle). Its JDK
 drop-down lists the JDKs Wayfarer keeps and detects, with Download JDK… and Add JDK
 from Disk…; the module name or coordinates and the package sit under Advanced
 Settings. Projects are staged beside the destination and published only

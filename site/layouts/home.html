@@ -196,7 +196,7 @@
           </div>
           <ul class="mt-4 space-y-2.5 text-sm text-fog leading-relaxed">
             <li class="flex gap-2.5"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber" aria-hidden="true"></span><p><b class="font-semibold text-snow">Native desktop UI:</b> .NET, Avalonia, and Skia rendering with WCAG AAA contrast instead of React and CodeMirror in a WebView.</p></li>
-            <li class="flex gap-2.5"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber" aria-hidden="true"></span><p><b class="font-semibold text-snow">Built for JVM depth:</b> mixed Java and Kotlin reactors, <kbd class="kc">F4</kbd> Project Structure, JDK downloads, and an upcoming FXML designer.</p></li>
+            <li class="flex gap-2.5"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber" aria-hidden="true"></span><p><b class="font-semibold text-snow">Built for JVM depth:</b> mixed Java and Kotlin reactors, <kbd class="kc">F4</kbd> Project Structure, JDK downloads, and a built-in FXML designer.</p></li>
             <li class="flex gap-2.5"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber" aria-hidden="true"></span><p><b class="font-semibold text-snow">Focused scope:</b> no bundled database browser, HTTP client, or WASM plugin layer, plus strict Workspace Trust.</p></li>
           </ul>
         </div>
@@ -454,7 +454,7 @@
     <!-- Spotlight: the JavaFX designer -->
     <div class="reveal reveal-c">
       <div class="mx-auto max-w-[46rem] text-center">
-        <p class="eyebrow rv" style="--i:0">JavaFX designer · next release</p>
+        <p class="eyebrow rv" style="--i:0">JavaFX designer</p>
         {{ replace $ridge "rv-ridge" "rv-ridge mx-auto" | safeHTML }}
         <div class="rv-mask mt-2"><h2 class="display sec-title rv" style="--i:1">An FXML designer rendered with JavaFX</h2></div>
         <p class="lede mx-auto mt-5 max-w-[40rem] rv" style="--i:2">Open an <span class="font-mono text-[0.9em] text-snow/85">.fxml</span> file and switch to <b class="font-semibold text-snow">Design</b>. The preview renders with your project's JDK, <span class="font-mono text-[0.9em]">FXMLLoader</span>, and stylesheets, and every drag or property change edits the FXML directly.</p>
@@ -474,7 +474,6 @@
         <li class="rise fact" style="--i:2"><p class="fact-title"><span class="fact-n">3</span>JavaFX canvas</p><p>Click any control to jump to its tag. Code, Split, and Design views share one undo history.</p></li>
         <li class="rise fact" style="--i:3"><p class="fact-title"><span class="fact-n">4</span>Inspector</p><p>Edit Properties, Layout, and Events for the selected control; each change undoes cleanly with <kbd class="kc">Ctrl</kbd>+<kbd class="kc">Z</kbd>.</p></li>
       </ol>
-      <p class="mt-8 text-center text-sm text-fog">Already on <span class="font-mono text-[0.92em] text-snow/85">main</span> and shipping in the next release. <a class="underline" href="#start">Build from source</a> to try it today.</p>
     </div>
 
     <!-- Split 2: FXML view and controller in step -->
@@ -559,7 +558,7 @@
         <article class="rise panel flex flex-col justify-between overflow-hidden md:col-span-3" style="--i:0">
           <div class="p-6">
             <h3 class="display text-2xl">New Project with Spring Boot &amp; Git</h3>
-            <p class="mt-2.5 text-fog leading-relaxed">Create Java (IntelliJ, Maven, or Gradle), Kotlin (Maven or Gradle), or Spring Boot web projects. Pick a detected JDK, add one from disk, or select <b class="font-semibold text-snow">Download JDK…</b> directly in the dialog. You can also initialise Git with <span class="font-mono text-[0.88em] text-snow/85">.gitattributes</span> and <span class="font-mono text-[0.88em] text-snow/85">.editorconfig</span>. Files are staged first and moved into place only after generation finishes, so failed runs never leave a half-built folder behind.</p>
+            <p class="mt-2.5 text-fog leading-relaxed">Create Java (IntelliJ, Maven, or Gradle), Kotlin (Maven or Gradle), JavaFX, or Spring Boot web projects. Pick a detected JDK, add one from disk, or select <b class="font-semibold text-snow">Download JDK…</b> directly in the dialog. You can also initialise Git with <span class="font-mono text-[0.88em] text-snow/85">.gitattributes</span> and <span class="font-mono text-[0.88em] text-snow/85">.editorconfig</span>. Files are staged first and moved into place only after generation finishes, so failed runs never leave a half-built folder behind.</p>
           </div>
           <div class="shot-inset">
             <img src="{{ "img/new-project.webp" | relURL }}" srcset="{{ "img/new-project.webp" | relURL }} 1x, {{ "img/new-project@2x.webp" | relURL }} 2x" alt="New Project dialog configuring a Spring Boot Java Gradle project on JDK temurin-21 with Create Git repository enabled." width="568" height="348" loading="lazy">
