@@ -41,6 +41,36 @@ public sealed class PortableCopyTests
     }
 
     [Fact]
+    public void TheLinuxAppImageKeepsItsDataBesideTheImageAndIgnoresInheritedVars()
+    {
+        string folder = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            string imageFolder = Directory.CreateDirectory(Path.Combine(folder, "apps")).FullName;
+            string image = Path.Combine(imageFolder, "WayfarerWanderer-linux-x64.AppImage");
+            File.WriteAllText(image, "");
+            string mount = Directory.CreateDirectory(Path.Combine(folder, "mount")).FullName;
+            string programs = Directory.CreateDirectory(Path.Combine(mount, "usr", "bin")).FullName;
+
+            ThisCopy.Found mounted = ThisCopy.Of(programs, [], appImage: image, appDir: mount);
+            Assert.Equal(PathNames.Canonical(image), mounted.AppImage);
+            Assert.Equal(PathNames.Canonical(imageFolder), mounted.Folder);
+            Assert.Null(mounted.Data);
+
+            Directory.CreateDirectory(Path.Combine(imageFolder, ThisCopy.DataName));
+            ThisCopy.Found portable = ThisCopy.Of(programs, [], appImage: image, appDir: mount);
+            Assert.Equal(PathNames.Canonical(Path.Combine(imageFolder, ThisCopy.DataName)), portable.Data);
+
+            string outside = Directory.CreateDirectory(Path.Combine(folder, "other")).FullName;
+            ThisCopy.Found inherited = ThisCopy.Of(outside, [], appImage: image, appDir: mount);
+            Assert.Null(inherited.AppImage);
+            Assert.Equal(outside, inherited.Folder);
+            Assert.Null(inherited.Data);
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    [Fact]
     public void APortableCopyNamesItsPortableBuildAndNeverDownloads()
     {
         string? asset = Releases.ThisSystemsAsset(portable: true);
@@ -55,6 +85,8 @@ public sealed class PortableCopyTests
         else if (OperatingSystem.IsLinux())
         {
             Assert.Equal(Releases.ThisSystemsAsset(portable: false), asset);
+            Assert.Matches("^WayfarerWanderer-linux-(x64|arm64)\\.AppImage$", Releases.ThisSystemsAsset(portable: false, appImage: true));
+            Assert.Matches("^WayfarerWanderer-linux-(x64|arm64)\\.tar\\.gz$", Releases.ThisSystemsAsset(portable: false, appImage: false));
         }
 
         UpdatedElsewhere said = Updater.Portable("/somewhere/data", "WayfarerWanderer-windows-x64-portable.zip");

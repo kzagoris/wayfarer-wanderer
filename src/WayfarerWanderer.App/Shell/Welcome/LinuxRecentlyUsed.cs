@@ -132,7 +132,7 @@ public static class LinuxRecentlyUsed
     private static Place? Installed()
     {
         if (!OperatingSystem.IsLinux() || RecentlyUsed.FileIn(Environment.GetEnvironmentVariable) is not { } file
-            || Environment.ProcessPath is not { } process)
+            || (ThisCopy.AppImage ?? Environment.ProcessPath) is not { } process)
         {
             return null;
         }

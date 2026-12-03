@@ -67,6 +67,8 @@ jobs:
             cp artifacts/package/releases.win-x64.json artifacts/package/*-full.nupkg artifacts/package/WayfarerWanderer-windows-x64-portable.zip downloads/
           elif [[ "$RID" == osx-arm64 ]]; then
             cp artifacts/package/WayfarerWanderer-macos-arm64.zip downloads/
+          elif [[ "$RID" == linux-x64 ]]; then
+            cp artifacts/package/WayfarerWanderer-linux-x64.AppImage downloads/
           fi
       - name: Check the portable build reads its place
         shell: pwsh
@@ -84,6 +86,17 @@ jobs:
           $run = Start-Process $exe -Wait -PassThru -RedirectStandardError "$portable/stderr.txt"
           Get-Content "$portable/stderr.txt"
           if ($run.ExitCode -ne 2 -or !(Select-String -Quiet -Path "$portable/stderr.txt" -Pattern 'is no folder')) { throw "The portable build exited with $($run.ExitCode), not refusing its data file" }
+          if ($env:RID -eq 'linux-x64') {
+            $appimageFolder = Join-Path $portable appimage
+            New-Item -ItemType Directory -Force $appimageFolder | Out-Null
+            $appimage = Join-Path $appimageFolder 'WayfarerWanderer-linux-x64.AppImage'
+            Copy-Item downloads/WayfarerWanderer-linux-x64.AppImage $appimage
+            Set-Content "$appimageFolder/data" 'not a folder'
+            $env:APPIMAGE_EXTRACT_AND_RUN = '1'
+            $appRun = Start-Process $appimage -Wait -PassThru -RedirectStandardError "$portable/appimage-stderr.txt"
+            Get-Content "$portable/appimage-stderr.txt"
+            if ($appRun.ExitCode -ne 2 -or !(Select-String -Quiet -Path "$portable/appimage-stderr.txt" -Pattern 'is no folder')) { throw "The Linux AppImage exited with $($appRun.ExitCode), not refusing its data file" }
+          }
       - name: Check the packaged version and project host
         shell: pwsh
         run: |
@@ -119,7 +132,7 @@ jobs:
           version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' ../Directory.Build.props)
           file="WayfarerWanderer-$version-win-x64-full.nupkg"
           jq -e --arg v "$version" --arg f "$file" --arg hash "$(sha256sum "$file" | cut -d' ' -f1)" '.Assets | length == 1 and .[0].Version == $v and .[0].FileName == $f and (.[0].SHA256 | ascii_downcase) == $hash' releases.win-x64.json
-          diff <(printf '%s\n' "$file" releases.win-x64.json WayfarerWanderer-{windows-x64.exe,windows-x64-portable.zip,macos-arm64.dmg,macos-arm64.zip,linux-x64.tar.gz} | sort) <(ls -1 | sort)
+          diff <(printf '%s\n' "$file" releases.win-x64.json WayfarerWanderer-{windows-x64.exe,windows-x64-portable.zip,macos-arm64.dmg,macos-arm64.zip,linux-x64.tar.gz,linux-x64.AppImage} | sort) <(ls -1 | sort)
           sha256sum * > ../SHA256SUMS
           mv ../SHA256SUMS .
           sha256sum -c SHA256SUMS

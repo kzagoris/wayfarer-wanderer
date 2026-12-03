@@ -78,17 +78,20 @@ public abstract class Updater
 
     /// <summary>This system's package of a release and the release's SHA256SUMS, or null where it carries either not, which
     /// <see cref="Announced"/> says.</summary>
-    protected static ReleasePackage? PackageOf(LatestRelease release) =>
-        Releases.ThisSystemsAsset() is { } asset && release.File(asset) is { } download && release.File(ReleaseSums.Name) is { } sums
+    protected static ReleasePackage? PackageOf(LatestRelease release) => PackageOf(release, Releases.ThisSystemsAsset());
+
+    /// <inheritdoc cref="PackageOf(LatestRelease)"/>
+    protected static ReleasePackage? PackageOf(LatestRelease release, string? asset) =>
+        asset is not null && release.File(asset) is { } download && release.File(ReleaseSums.Name) is { } sums
             ? new ReleasePackage(download, sums)
             : null;
 
     /// <summary>A release only announced, saying what it does not carry: this system's package, <paramref name="kind"/> where
     /// this processor has no asset's name, else its SHA256SUMS.</summary>
-    protected static UpdateOutcome.Unavailable Announced(LatestRelease release, string kind)
+    protected static UpdateOutcome.Unavailable Announced(LatestRelease release, string kind, string? asset = null)
     {
-        string? asset = Releases.ThisSystemsAsset();
-        string missing = asset is null || release.File(asset) is null ? asset ?? kind : ReleaseSums.Name;
+        string? expected = asset ?? Releases.ThisSystemsAsset();
+        string missing = expected is null || release.File(expected) is null ? expected ?? kind : ReleaseSums.Name;
         return new UpdateOutcome.Unavailable($"Wayfarer Wanderer {release.Version} is only announced: its release carries no {missing}");
     }
 
@@ -219,7 +222,9 @@ public abstract class Updater
         }
         if (OperatingSystem.IsLinux())
         {
-            return LinuxUpdater.OfThisInstall(Path.Combine(stateFolder, "updates"), out why);
+            return ThisCopy.AppImage is not null
+                ? AppImageUpdater.OfThisImage(Path.Combine(stateFolder, "updates"), out why)
+                : LinuxUpdater.OfThisInstall(Path.Combine(stateFolder, "updates"), out why);
         }
         why = "Wayfarer installs updates itself on macOS, Windows and Linux";
         return null;

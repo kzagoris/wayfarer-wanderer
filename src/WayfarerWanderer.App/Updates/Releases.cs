@@ -89,10 +89,14 @@ public static partial class Releases
     /// emulation is offered the native build.</summary>
     public static string? ThisSystemsAsset() => ThisSystemsAsset(portable: ThisCopy.Data is not null);
 
-    /// <summary>This system's download, the installed build's (an installer, a disk image, the archive install.sh installs)
-    /// or the <paramref name="portable"/> one, which runs where it is unpacked: Windows' zip of the app's folder, macOS's
-    /// zip of the app, and Linux's archive, which is both.</summary>
-    public static string? ThisSystemsAsset(bool portable)
+    /// <summary>This system's download, the installed build's (an installer, a disk image, the archive install.sh installs,
+    /// or the Linux AppImage) or the <paramref name="portable"/> one, which runs where it is unpacked: Windows' zip of the
+    /// app's folder, macOS's zip of the app, and Linux's archive or AppImage, which are both.</summary>
+    public static string? ThisSystemsAsset(bool portable) =>
+        ThisSystemsAsset(portable, appImage: OperatingSystem.IsLinux() && ThisCopy.AppImage is not null);
+
+    /// <inheritdoc cref="ThisSystemsAsset(bool)"/>
+    public static string? ThisSystemsAsset(bool portable, bool appImage)
     {
         string? processor = RuntimeInformation.OSArchitecture switch
         {
@@ -103,7 +107,7 @@ public static partial class Releases
         return processor is null ? null
             : OperatingSystem.IsMacOS() ? $"WayfarerWanderer-macos-{processor}.{(portable ? "zip" : "dmg")}"
             : OperatingSystem.IsWindows() ? (portable ? $"WayfarerWanderer-windows-{processor}-portable.zip" : $"WayfarerWanderer-windows-{processor}.exe")
-            : OperatingSystem.IsLinux() ? $"WayfarerWanderer-linux-{processor}.tar.gz"
+            : OperatingSystem.IsLinux() ? $"WayfarerWanderer-linux-{processor}.{(appImage ? "AppImage" : "tar.gz")}"
             : null;
     }
 

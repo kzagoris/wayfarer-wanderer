@@ -70,7 +70,7 @@ public sealed partial class LinuxUpdater : InPlaceUpdater
 
     /// <summary>The package a package manager installed the app from, as the person would name it, or null: the answer of
     /// each package database on the PATH for the app's path.</summary>
-    private static async Task<string?> PackageOfAsync(string executable, CancellationToken cancel)
+    internal static async Task<string?> PackageOfAsync(string executable, CancellationToken cancel)
     {
         (string Tool, string Manager, string[] Arguments)[] databases =
         [
@@ -97,10 +97,10 @@ public sealed partial class LinuxUpdater : InPlaceUpdater
 
     protected override async Task<UpdateOutcome> PrepareAsync(LatestRelease release, Action<int> progress, CancellationToken cancel)
     {
-
-        if (PackageOf(release) is not { } package)
+        string? asset = Releases.ThisSystemsAsset(portable: false, appImage: false);
+        if (PackageOf(release, asset) is not { } package)
         {
-            return Announced(release, "archive for this processor");
+            return Announced(release, "archive for this processor", asset);
         }
         // Not held: removing old copies is the disk's work, which nothing drawn waits for.
         await BackgroundWork.Unheld(() => Clean(keep: release.Version), cancel).ConfigureAwait(false);

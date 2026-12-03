@@ -30,16 +30,47 @@ public static partial class ThisCopy
     /// <summary>The package manager that put this copy in place, or null.</summary>
     public static PackageManagerMark? PackageManager => found?.PackageManager;
 
+    /// <summary>The Linux AppImage file this copy runs from, by its canonical path, or null.</summary>
+    public static string? AppImage => found?.AppImage;
+
     /// <summary>What the running copy's place says, as Passenger starts, before anything reads its state; a
     /// <see cref="FormatException"/> saying why where a marker cannot be what it says.</summary>
-    public static void Read() => found = Of(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? WinGetPackages() : []);
+    public static void Read() => found = Of(
+        AppContext.BaseDirectory,
+        OperatingSystem.IsWindows() ? WinGetPackages() : [],
+        OperatingSystem.IsLinux() ? Environment.GetEnvironmentVariable("APPIMAGE") : null,
+        OperatingSystem.IsLinux() ? Environment.GetEnvironmentVariable("APPDIR") : null);
 
     /// <summary>What the place of a copy whose executable is in <paramref name="programs"/> says, the folders WinGet installs
     /// portable packages under given; a <see cref="FormatException"/> where a marker cannot be what it says.</summary>
-    public static Found Of(string programs, IReadOnlyList<string> winGetPackages)
+    public static Found Of(string programs, IReadOnlyList<string> winGetPackages, string? appImage = null, string? appDir = null)
     {
-        string folder = FolderOf(programs);
-        return new Found(folder, DataIn(folder), MarkIn(programs) ?? WinGetOf(programs, winGetPackages));
+        string? image = AppImageOf(programs, appImage, appDir);
+        string folder = image is not null ? Path.GetDirectoryName(image)! : FolderOf(programs);
+        return new Found(folder, DataIn(folder), MarkIn(programs) ?? WinGetOf(programs, winGetPackages), image);
+    }
+
+    /// <summary>The canonical AppImage file when <paramref name="programs"/> lies inside its mounted <paramref name="appDir"/>;
+    /// null outside an AppImage or when an unrelated process inherited <c>APPIMAGE</c>/<c>APPDIR</c>.</summary>
+    private static string? AppImageOf(string programs, string? appImage, string? appDir)
+    {
+        if (string.IsNullOrEmpty(appImage) || string.IsNullOrEmpty(appDir)
+            || !Path.IsPathFullyQualified(appImage) || !Path.IsPathFullyQualified(appDir))
+        {
+            return null;
+        }
+        string mounted = PathNames.Canonical(Path.TrimEndingDirectorySeparator(appDir));
+        if (Path.GetDirectoryName(mounted) is null)
+        {
+            return null;
+        }
+        string here = PathNames.Canonical(Path.TrimEndingDirectorySeparator(programs));
+        if (!PathNames.Within(here, mounted))
+        {
+            return null;
+        }
+        string resolved = PathNames.Canonical(appImage);
+        return Path.GetDirectoryName(resolved) is null ? null : resolved;
     }
 
     /// <summary>The folder a person keeps a copy in, from its executable's folder.</summary>
@@ -225,8 +256,8 @@ public static partial class ThisCopy
     [LibraryImport("/System/Library/Frameworks/Security.framework/Security")]
     private static partial nint SecTranslocateCreateOriginalPathForURL(nint translocated, nint error);
 
-    /// <summary>What a copy's place says: the folder a person keeps it in, its portable state folder, its package manager.</summary>
-    public sealed record Found(string Folder, string? Data, PackageManagerMark? PackageManager);
+    /// <summary>What a copy's place says: the folder a person keeps it in, its portable state folder, its package manager, and its Linux AppImage file when run from one.</summary>
+    public sealed record Found(string Folder, string? Data, PackageManagerMark? PackageManager, string? AppImage = null);
 }
 
 /// <summary>A package manager that put a copy of Passenger in place: its name, and the command that updates the copy,

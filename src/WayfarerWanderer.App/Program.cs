@@ -164,6 +164,15 @@ internal static class Program
             Console.Error.WriteLine($"wayfarer: {error.Message}");
             return 2;
         }
+        // Clear AppImage mount variables once ThisCopy has captured the image path, so child tools and terminals
+        // never inherit them or mistake themselves for running inside this AppImage.
+        if (OperatingSystem.IsLinux() && ThisCopy.AppImage is not null)
+        {
+            Environment.SetEnvironmentVariable("APPIMAGE", null);
+            Environment.SetEnvironmentVariable("APPDIR", null);
+            Environment.SetEnvironmentVariable("ARGV0", null);
+            Environment.SetEnvironmentVariable("OWD", null);
+        }
         // Before anything reads the state folder, so the programs Wayfarer starts take the same one.
         StateStore.NameWhole();
         if (OperatingSystem.IsWindows() && File.Exists(Path.Combine(AppContext.BaseDirectory, "sq.version")))

@@ -82,6 +82,68 @@ public sealed class PackagedUpdateTests
         }
     }
 
+    [Fact]
+    public async Task LinuxAppImageUpdaterAcceptsThePackagedAppImage()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            Assert.Skip("Linux AppImage packaged update test");
+            return;
+        }
+        string? downloads = Environment.GetEnvironmentVariable("WAYFARER_TEST_PACKAGE_DIR");
+        Assert.SkipWhen(downloads is null, "Requires the release workflow's packaged artifacts");
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string asset = Assert.IsType<string>(Releases.ThisSystemsAsset(portable: false, appImage: true));
+        string? packaged = Directory.GetFiles(downloads!).FirstOrDefault(path => Path.GetFileName(path) == asset);
+        Assert.SkipWhen(packaged is null, $"No {asset} in {downloads}");
+        string root = Directory.CreateTempSubdirectory().FullName;
+        using var server = new HttpListener();
+        Uri address = new($"http://127.0.0.1:{WebAddress.FreeLoopbackPort()}/");
+        server.Prefixes.Add(address.ToString());
+        try
+        {
+            string installed = Path.Combine(root, asset);
+            await File.WriteAllTextAsync(installed, "old", cancel);
+            File.SetUnixFileMode(installed, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            await using var package = File.OpenRead(packaged);
+            string hash = Convert.ToHexStringLower(await SHA256.HashDataAsync(package, cancel));
+            string sumsPath = Path.Combine(root, "SHA256SUMS");
+            await File.WriteAllTextAsync(sumsPath, $"{hash}  {asset}\n", cancel);
+            var files = new Dictionary<string, string>
+            {
+                [asset] = packaged,
+                ["SHA256SUMS"] = sumsPath,
+            };
+            LatestRelease release = new(OwnVersion.Shown, $"v{OwnVersion.Shown}", address, asset)
+            {
+                Files = [.. files.Select(f => new ReleaseFile(f.Key, new Uri(address, f.Key), new FileInfo(f.Value).Length))],
+            };
+            var updater = new AppImageUpdater(installed, Path.Combine(root, "updates"));
+            server.Start();
+            using var serving = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            Task requests = ServeAsync(server, files, serving.Token);
+            try
+            {
+                var result = await updater.DownloadAsync(release, _ => { }, cancel);
+                Assert.True(result is UpdateOutcome.Ready, result.Said);
+                Assert.Equal(OwnVersion.Shown, updater.Ready);
+                updater.Install(restart: false);
+                Assert.Null(updater.NotInstalled);
+                Assert.Equal(new FileInfo(packaged).Length, new FileInfo(installed).Length);
+                Assert.True(File.GetUnixFileMode(installed).HasFlag(UnixFileMode.UserExecute));
+            }
+            finally
+            {
+                serving.Cancel();
+                await requests;
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static async Task ServeAsync(HttpListener server, Dictionary<string, string> files, CancellationToken cancel)
     {
         try
