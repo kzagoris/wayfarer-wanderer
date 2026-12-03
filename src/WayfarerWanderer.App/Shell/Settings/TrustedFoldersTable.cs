@@ -17,7 +17,7 @@ public sealed class TrustedFoldersTable : EditableTable
     public sealed record Row(string Folder, CheckBox Trusted, Button Forget, Border View);
 
     /// <summary>What it says with no folder answered for.</summary>
-    public const string NoneAnswered = "None yet: a folder is asked of as it first opens, and your answer is kept here";
+    public const string NoneAnswered = "None yet. Projects you trust or open in Safe Mode appear here, or use Add Folder… to trust a projects directory.";
 
     private readonly List<Row> rows = [];
 
@@ -45,6 +45,15 @@ public sealed class TrustedFoldersTable : EditableTable
         SayInstead(rows.Count == 0 ? NoneAnswered : null);
     });
 
+    /// <summary>Adds <paramref name="folder"/> as trusted (or promotes an existing Safe Mode row), keeps rows sorted, and raises <see cref="EditableTable.Changed"/>.</summary>
+    public void AddTrusted(string folder)
+    {
+        string canonical = PathNames.Canonical(folder);
+        TrustState next = Answers().With(canonical);
+        Set(next);
+        Tell();
+    }
+
     /// <summary>The answers as the rows have them: each folder trusted or opened without trusting, those forgotten gone.</summary>
     public TrustState Answers() => new()
     {
@@ -60,8 +69,8 @@ public sealed class TrustedFoldersTable : EditableTable
         box.IsChecked = trusted;
         Avalonia.Automation.AutomationProperties.SetLabeledBy(box, name);
         box.HorizontalAlignment = HorizontalAlignment.Center;
-        ToolTip.SetTip(box, "Checked, Wayfarer runs the folder's code; cleared, it runs none of it, and the folder opens without asking");
-        Button forget = ToolButtons.Glyph(IconKeys.Close, "Forget: the folder is asked of again the next time it opens");
+        ToolTip.SetTip(box, "Checked: Wayfarer builds and runs code in this folder. Unchecked: opens in Safe Mode without asking again.");
+        Button forget = ToolButtons.Glyph(IconKeys.Close, "Forget: Wayfarer will ask again the next time you open this folder.");
         forget.VerticalAlignment = VerticalAlignment.Center;
         Border view = Ruled(name, box, forget);
         Row row = new(folder, box, forget, view);

@@ -157,7 +157,9 @@ public sealed partial class EditorWindow
         buildTool?.Reset();
         testsTool?.Reset();
         debugTool?.Reset();
-        TrustBanner.IsVisible = false;
+        sessionWasTrusted = false;
+        trustTransition = null;
+        UpdateTrustBanner();
         ShowMissingJdks();
         ShowToolingJvmMissing(false);
         ForgetOpen();

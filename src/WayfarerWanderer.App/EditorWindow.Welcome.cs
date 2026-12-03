@@ -85,7 +85,7 @@ public sealed partial class EditorWindow
             return gone;
         }
         Welcome.Say(null);
-        UnawaitedWork.Observe(OpenWorkspaceAsync(path));
+        UnawaitedWork.Observe(OpenWorkspaceInteractiveAsync(path));
         return null;
     }
 
@@ -164,7 +164,7 @@ public sealed partial class EditorWindow
                 Welcome.Say($"{row.Name} was not reopened: {row.Shown} no longer exists");
                 continue;
             }
-            UnawaitedWork.Observe(OpenWorkspaceAsync(path));
+            UnawaitedWork.Observe(OpenWorkspaceInteractiveAsync(path));
             return true;
         }
         return false;
@@ -267,11 +267,7 @@ public sealed partial class EditorWindow
     {
         StateStore state = EditorApplication.State!;
         state.Trust.Set(PutInForce(state.Trust.Value, from, now));
-        if (Session is { IsTrusted: false })
-        {
-            ResetSemanticSession();
-        }
-        TrustBanner.IsVisible = Session is { IsTrusted: false };
+        UnawaitedWork.Observe(FollowTrustChangedAsync());
         return state.Trust.Value;
     }
 
@@ -318,10 +314,9 @@ public sealed partial class EditorWindow
                 string canonical = PathNames.Canonical(cloned);
                 if (WorkspaceTrust.TrustsAlone(canonical))
                 {
-                    WorkspaceTrust.Trust(canonical);
-                    KeepTrust(canonical);
+                    TrustAndKeep(canonical);
                 }
-                UnawaitedWork.Observe(OpenWorkspaceAsync(cloned));
+                UnawaitedWork.Observe(OpenWorkspaceInteractiveAsync(cloned));
             }
         };
         UnawaitedWork.Observe(dialog.ShowDialog(this));

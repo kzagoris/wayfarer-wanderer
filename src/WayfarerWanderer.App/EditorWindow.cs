@@ -58,6 +58,7 @@ public sealed partial class EditorWindow : Window
         AddSemanticActions();
         AddVcs();
         AddWelcome();
+        AddTrust();
         AddMainMenuActions();
         TrustBanner = TrustWorkspaceBanner();
         AddNavigation();
@@ -173,7 +174,9 @@ public sealed partial class EditorWindow : Window
             // The running language servers learn the new model; a failed import leaves them on the last good one.
             if (!opened.IsStale && opened.Snapshot is { } snapshot) ReloadLanguageModels(snapshot);
         };
-        TrustBanner.IsVisible = !Session.IsTrusted;
+        sessionWasTrusted = Session.IsTrusted;
+        trustTransition = null;
+        UpdateTrustBanner();
         ShowMissingJdks();
         if (Session.IsTrusted)
         {
@@ -334,10 +337,10 @@ public sealed partial class EditorWindow : Window
 
     private void AddProjectActions()
     {
-        Actions.Add(new EditorAction(EditorActions.Build, "Build Current Module", () => Session is { IsTrusted: true, IsRunning: false }, BuildCurrent));
-        Actions.Add(new EditorAction(EditorActions.RunTests, "Run Module Tests", () => Session is { IsTrusted: true, IsRunning: false }, TestCurrent));
-        Actions.Add(new EditorAction(EditorActions.Run, "Run", () => Session is { IsTrusted: true, IsRunning: false }, RunCurrent));
-        Actions.Add(new EditorAction(EditorActions.Debug, "Debug", () => Session is { IsTrusted: true, IsRunning: false }, DebugCurrent));
+        Actions.Add(new EditorAction(EditorActions.Build, "Build Current Module", () => Session is { IsRunning: false }, BuildCurrent));
+        Actions.Add(new EditorAction(EditorActions.RunTests, "Run Module Tests", () => Session is { IsRunning: false }, TestCurrent));
+        Actions.Add(new EditorAction(EditorActions.Run, "Run", () => Session is { IsRunning: false }, RunCurrent));
+        Actions.Add(new EditorAction(EditorActions.Debug, "Debug", () => Session is { IsRunning: false }, DebugCurrent));
         Actions.Add(new EditorAction(EditorActions.Stop, "Stop", () => Session?.IsRunning == true, () =>
             UnawaitedWork.Observe(Session!.CancelAsync())));
         AddDebugAndFileActions();
@@ -365,6 +368,11 @@ public sealed partial class EditorWindow : Window
 
     private void BuildCurrent()
     {
+        if (Session is { IsTrusted: false })
+        {
+            UnawaitedWork.Observe(EnsureTrustedAndRunAsync("build", "Build", BuildCurrent));
+            return;
+        }
         ToolDock.ShowBehind(ToolWindowIds.Build);
         if (CurrentModule() is { } module)
         {
@@ -385,6 +393,11 @@ public sealed partial class EditorWindow : Window
 
     private void TestCurrent()
     {
+        if (Session is { IsTrusted: false })
+        {
+            UnawaitedWork.Observe(EnsureTrustedAndRunAsync("run tests", "Run Tests", TestCurrent));
+            return;
+        }
         ToolDock.ShowBehind(ToolWindowIds.Tests);
         JvmModule? current = CurrentModule();
         JvmModule? module = current is not null && current.SourceRoots.Any(root => root.Kind is JvmSourceKind.TestJava or JvmSourceKind.TestKotlin)
@@ -407,6 +420,11 @@ public sealed partial class EditorWindow : Window
 
     private void RunCurrent()
     {
+        if (Session is { IsTrusted: false })
+        {
+            UnawaitedWork.Observe(EnsureTrustedAndRunAsync("run", "Run", RunCurrent));
+            return;
+        }
         // The build's output goes to Build; the program's to the Run window's console, shown as it starts.
         ToolDock.ShowBehind(ToolWindowIds.Build);
         if (CurrentLaunch() is not null)
@@ -414,30 +432,5 @@ public sealed partial class EditorWindow : Window
             lastLaunchDebugs = false;
             UnawaitedWork.Observe(RunCurrentAsync());
         }
-    }
-
-    private async Task TrustWorkspaceAsync()
-    {
-        if (Session is null)
-        {
-            return;
-        }
-        Session.Trust();
-        KeepTrust(Session.Root);
-        TrustBanner.IsVisible = false;
-        try
-        {
-            RedrawFxmlPreview();
-            await Session.OpenAsync();
-            ShowToolingJvmMissing(false);
-            StartLanguageServers();
-            RedrawFxmlPreview();
-        }
-        catch (Exception failure) when (ToolingJvmMissing(failure))
-        {
-            ShowToolingJvmMissing(true);
-        }
-        Explorer.Update(Session.Snapshot);
-        ShowMissingJdks();
     }
 }

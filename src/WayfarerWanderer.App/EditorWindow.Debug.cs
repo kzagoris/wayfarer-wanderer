@@ -107,7 +107,7 @@ public sealed partial class EditorWindow
     {
         var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Open Folder" });
         if (folders.FirstOrDefault()?.TryGetLocalPath() is { } root)
-            await OpenWorkspaceAsync(root);
+            await OpenWorkspaceInteractiveAsync(root);
     }
 
     private async Task PickSourceAsync()
@@ -197,6 +197,11 @@ public sealed partial class EditorWindow
 
     private void DebugCurrent()
     {
+        if (Session is { IsTrusted: false })
+        {
+            UnawaitedWork.Observe(EnsureTrustedAndRunAsync("debug", "Debug", DebugCurrent));
+            return;
+        }
         ToolDock.ShowBehind(Shell.ToolWindowIds.Debug);
         if (Session is not { } session) return;
         if (CurrentLaunch() is not { } configuration)

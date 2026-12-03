@@ -1,3 +1,4 @@
+using Passenger.Core;
 using WayfarerWanderer.App.Shell.State;
 using WayfarerWanderer.Jvm;
 
@@ -22,7 +23,13 @@ public sealed class NewProjectAction
             kept.Set(kept.Value.Made(made, DateTimeOffset.Now));
         }
         git?.Set(dialog.RepositoryChosen);
-        await owner.OpenWorkspaceAsync(result.Destination, cancellationToken);
+        // Projects Wayfarer created for the person are trusted one by one, unless created inside an enclosing untrusted Git repo.
+        string canonical = PathNames.Canonical(result.Destination);
+        if (WorkspaceTrust.TrustsAlone(canonical))
+        {
+            owner.TrustAndKeep(canonical);
+        }
+        await owner.OpenWorkspaceInteractiveAsync(result.Destination, cancellationToken);
         if (dialog.RepositoryProblem is { } problem)
         {
             owner.StatusText = problem;

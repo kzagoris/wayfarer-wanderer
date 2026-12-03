@@ -75,7 +75,7 @@ public sealed partial class EditorWindow
     {
         Actions.Add(new EditorAction(EditorActions.Pause, "Pause Program", () => Session is { IsDebugging: true, IsPaused: false },
             () => UnawaitedWork.Observe(Session!.PauseAsync())));
-        Actions.Add(new EditorAction(EditorActions.Rerun, "Rerun", () => Session is { IsTrusted: true } && lastLaunchDebugs is not null,
+        Actions.Add(new EditorAction(EditorActions.Rerun, "Rerun", () => Session is not null && lastLaunchDebugs is not null,
             () => UnawaitedWork.Observe(RerunAsync())));
     }
 
@@ -83,6 +83,15 @@ public sealed partial class EditorWindow
     private async Task RerunAsync()
     {
         if (Session is not { } session || lastLaunchDebugs is not { } debugs) return;
+        if (!session.IsTrusted)
+        {
+            await EnsureTrustedAndRunAsync(debugs ? "debug" : "run", debugs ? "Debug" : "Run", () =>
+            {
+                if (debugs) DebugCurrent();
+                else RunCurrent();
+            });
+            return;
+        }
         if (session.IsRunning) await session.CancelAsync();
         if (Session != session) return;
         if (debugs) DebugCurrent();
