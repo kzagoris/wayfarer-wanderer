@@ -1,27 +1,60 @@
 <!doctype html>
 <html lang="en" {{ with .Params.htmlClass }}class="{{ . }}"{{ end }}>
 <head>
-  {{- $title := .Params.pageTitle | default (printf "%s | An open IDE for Java and Kotlin" hugo.Data.product.name) -}}
+  {{- $p := hugo.Data.product -}}
+  {{- $title := .Params.pageTitle | default (printf "%s | Free, open-source IDE for Java and Kotlin" $p.name) -}}
   {{- $desc := .Params.description | default "A free, MIT-licensed desktop IDE for Java and Kotlin with IntelliJ IDEA keymaps, Maven and Gradle support, debugging, and open language servers." -}}
-  {{- $ogImage := "img/og-card.webp" | absURL -}}
+  {{- /* Link previews need absolute URLs, so baseURL in hugo.toml must stay the full https:// address. */ -}}
+  {{- $url := .Permalink -}}
+  {{- $ogImage := "img/og-card.png" | absURL -}}
+  {{- $ogAlt := printf "%s: an open IDE for Java and Kotlin, shown paused at a breakpoint in its debugger." $p.name -}}
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ $title }}</title>
   <meta name="description" content="{{ $desc }}">
+  <link rel="canonical" href="{{ $url }}">
+  <meta name="robots" content="index, follow, max-image-preview:large">
   <meta name="theme-color" content="{{ .Params.themeColor | default "#103D40" }}">
   <meta property="og:type" content="website">
+  <meta property="og:site_name" content="{{ $p.name }}">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:url" content="{{ $url }}">
   <meta property="og:title" content="{{ $title }}">
   <meta property="og:description" content="{{ $desc }}">
   <meta property="og:image" content="{{ $ogImage }}">
+  <meta property="og:image:secure_url" content="{{ $ogImage }}">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="{{ $ogAlt }}">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="{{ $title }}">
   <meta name="twitter:description" content="{{ $desc }}">
   <meta name="twitter:image" content="{{ $ogImage }}">
+  <meta name="twitter:image:alt" content="{{ $ogAlt }}">
+  {{- $os := slice }}{{ range $p.downloads }}{{ $os = $os | append .os }}{{ end }}
+  {{- $ld := slice
+    (dict "@context" "https://schema.org" "@type" "WebSite" "name" $p.name "alternateName" $p.short "url" ("/" | absURL))
+    (dict "@context" "https://schema.org" "@type" "SoftwareApplication"
+      "name" $p.name "url" ("/" | absURL) "description" $desc
+      "applicationCategory" "DeveloperApplication" "applicationSubCategory" "Integrated development environment"
+      "operatingSystem" (delimit $os ", ") "softwareVersion" $p.version
+      "license" $p.licenseUrl "downloadUrl" $p.releases "releaseNotes" $p.releaseNotesUrl
+      "isAccessibleForFree" true "image" $ogImage
+      "screenshot" (printf "img/%s" (index $p.views 0).img2x | absURL)
+      "offers" (dict "@type" "Offer" "price" "0" "priceCurrency" "USD")
+      "sameAs" (slice $p.repo))
+  }}
+  <script type="application/ld+json">{{ $ld | jsonify | safeJS }}</script>
   <script>
     if (/[?&]still\b/.test(location.search)) document.documentElement.classList.add("still");
     else if ("IntersectionObserver" in window && !matchMedia("(prefers-reduced-motion: reduce)").matches) document.documentElement.classList.add("rv-on");
   </script>
   <link rel="icon" type="image/png" href="{{ "favicon.png" | relURL }}">
+  <link rel="icon" type="image/svg+xml" href="{{ "img/icon.svg" | relURL }}">
+  <link rel="apple-touch-icon" href="{{ "img/icon.png" | relURL }}">
+  <link rel="preload" href="{{ "fonts/archivo-latin.woff2" | relURL }}" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="{{ "fonts/geist-latin.woff2" | relURL }}" as="font" type="font/woff2" crossorigin>
   {{ $name := .Params.css | default "standard" }}
   {{ with (templates.Defer (dict "key" $name "data" $name)) }}
     {{ $name := . }}

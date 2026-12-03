@@ -56,7 +56,7 @@
         </div>
         <figure class="tilt">
           <div class="window">
-            <img :src="imgBase + activeView.img" :srcset="imgBase + activeView.img + ' 1x, ' + imgBase + activeView.img2x + ' 2x'" :alt="activeView.alt" src="{{ printf "img/%s" (index $p.views 0).img | relURL }}" srcset="{{ printf "img/%s" (index $p.views 0).img | relURL }} 1x, {{ printf "img/%s" (index $p.views 0).img2x | relURL }} 2x" alt="{{ (index $p.views 0).alt }}" width="1152" height="702">
+            <img :src="imgBase + activeView.img" :srcset="imgBase + activeView.img + ' 1x, ' + imgBase + activeView.img2x + ' 2x'" :alt="activeView.alt" src="{{ printf "img/%s" (index $p.views 0).img | relURL }}" srcset="{{ printf "img/%s" (index $p.views 0).img | relURL }} 1x, {{ printf "img/%s" (index $p.views 0).img2x | relURL }} 2x" alt="{{ (index $p.views 0).alt }}" width="1152" height="702" fetchpriority="high">
           </div>
           <figcaption class="layers mt-3.5 text-sm text-fog">
             {{ range $i, $v := $p.views }}<span{{ if ne $i 0 }} class="is-off"{{ end }} :class="{ 'is-off': view !== '{{ $v.id }}' }">{{ $v.caption }}</span>{{ end }}

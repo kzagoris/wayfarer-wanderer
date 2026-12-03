@@ -20,6 +20,18 @@
         ],
         "createdAt": "2026-11-26T08:37:04.069Z",
         "reason": "Claude's decision: The Standard direction is the category canon played straight; Geist Mono is its code face"
+      },
+      {
+        "rule": "overused-font",
+        "value": "geist",
+        "createdAt": "2026-12-03T13:57:57.244Z",
+        "reason": "Brand typeface: Geist is the site's established body font in site/assets/css/standard.css (@theme --font-sans); the OG card mirrors it"
+      },
+      {
+        "rule": "overused-font",
+        "value": "geist mono",
+        "createdAt": "2026-12-03T13:57:57.252Z",
+        "reason": "Brand typeface: Geist Mono is the site's established mono font in site/assets/css/standard.css (@theme --font-mono); the OG card mirrors it"
       }
     ]
   }

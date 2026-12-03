@@ -1,8 +1,12 @@
-baseURL = "/"
+baseURL = "https://wayfarer-wanderer-ide.net/"
 locale = "en"
 title = "Wayfarer Wanderer"
 relativeURLs = true
-disableKinds = ["taxonomy", "term", "RSS", "sitemap"]
+disableKinds = ["taxonomy", "term", "RSS"]
+enableRobotsTXT = true
+
+[sitemap]
+  changeFreq = "weekly"
 
 [build]
   [build.buildStats]
