@@ -235,9 +235,10 @@ public sealed partial class ProjectSession : IAsyncDisposable
     {
         WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(cancellationToken);
         CancellationTokenSource running = BeginOperation(cancellationToken);
+        System.Diagnostics.Stopwatch elapsed = System.Diagnostics.Stopwatch.StartNew();
         try
         {
-            BuildWindow.Reset();
+            OnUi(() => BuildWindow.Reset());
             if (RunWindow is null)
             {
                 return await launch.RunAsync(
@@ -253,12 +254,37 @@ public sealed partial class ProjectSession : IAsyncDisposable
                 running.Token);
             if (prepared.Start is not { } start)
             {
-                return prepared.Failed!;
+                ProcessResult failed = prepared.Failed!;
+                elapsed.Stop();
+                OnUi(() =>
+                {
+                    BuildWindow.Append($"Build failed (exit code {failed.ExitCode}) in {FormatElapsed(elapsed.Elapsed)}.");
+                    BuildEnded?.Invoke(false);
+                });
+                return failed;
             }
             System.Diagnostics.Stopwatch time = System.Diagnostics.Stopwatch.StartNew();
             await using IJvmProgram program = await RunWindow.Console.StartAsync(start, running.Token);
             int exitCode = await program.Exited.WaitAsync(running.Token);
             return new ProcessResult(exitCode, [], time.Elapsed);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (UntrustedFolderException)
+        {
+            throw;
+        }
+        catch (Exception error)
+        {
+            elapsed.Stop();
+            OnUi(() =>
+            {
+                BuildWindow.Append($"Build failed: {error.Message}");
+                BuildEnded?.Invoke(false);
+            });
+            return new ProcessResult(1, [new ProcessOutput(ProcessOutputStream.StandardError, error.Message)], elapsed.Elapsed);
         }
         finally
         {

@@ -114,6 +114,12 @@ public sealed partial class EditorWindow
         Row(A.BuildSelected, "Build Module", row =>
             {
                 ToolDock.ShowBehind(ToolWindowIds.Build);
+                if (SaveAllModified() is { } unsaved)
+                {
+                    BuildTool.Reset();
+                    BuildTool.Append(unsaved);
+                    return;
+                }
                 IdeErrors.Observe(Session!.BuildAsync(ModuleOf(row)!.Id, "classes"));
             },
             row => ModuleOf(row) is null ? $"{row.Name} is no module" : Session is not { IsTrusted: true } ? "The folder is not trusted"

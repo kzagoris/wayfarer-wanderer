@@ -188,6 +188,9 @@ public sealed class JvmRuntimeFoundationTests
                 snapshot,
                 new JvmLaunchConfiguration { Name = "Run", Module = ".", MainClass = "example.Main" });
             Assert.Equal(jdk, run.Environment["JAVA_HOME"]);
+            int compileIndex = run.ArgumentList.IndexOf("compile");
+            int execIndex = run.ArgumentList.IndexOf("exec:java");
+            Assert.True(compileIndex >= 0 && execIndex > compileIndex, string.Join(" ", run.ArgumentList));
 
         }
         finally
@@ -464,14 +467,51 @@ public sealed class JvmRuntimeFoundationTests
         }
     }
 
-    private sealed class RecordingRunner : IChildProcessRunner
+    [Fact]
+    public async Task DirectLaunchPrepareReturnsFailedBuildWithoutLaunching()
+    {
+        string root = TestDirectory();
+        string moduleRoot = Path.Combine(root, "app");
+        Directory.CreateDirectory(moduleRoot);
+        string wrapper = Path.Combine(root, OperatingSystem.IsWindows() ? "mvnw.cmd" : "mvnw");
+        File.WriteAllText(wrapper, string.Empty);
+        WorkspaceTrust.Trust(root);
+        try
+        {
+            JvmToolchain toolchain = new(null, 21, null);
+            JvmModule module = new("app", "app", moduleRoot, [], new JvmClasspath([], [], [Path.Combine(moduleRoot, "target", "classes")]),
+                toolchain, toolchain, toolchain, ["compile"], [new JvmMainClass("example.Main", string.Empty)]);
+            WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Maven, Path.Combine(root, "pom.xml"), toolchain, [module]);
+            RecordingRunner runner = new(exitCode: 1, stderr: "App.java:6: error: incompatible types");
+            JvmLaunchConfiguration configuration = new() { Name = "Run", Module = "app", MainClass = "example.Main" };
+
+            JvmPreparedLaunch prepared = await new JvmLaunch(runner).PrepareAsync(snapshot, configuration, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.Null(prepared.Start);
+            Assert.NotNull(prepared.Failed);
+            Assert.Equal(1, prepared.Failed.ExitCode);
+            Assert.Single(runner.Starts);
+        }
+        finally
+        {
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root) ?? root);
+        }
+    }
+
+    private sealed class RecordingRunner(int exitCode = 0, string? stderr = null) : IChildProcessRunner
     {
         public List<ProcessStartInfo> Starts { get; } = [];
 
         public Task<ProcessResult> RunAsync(ProcessStartInfo start, Action<ProcessOutput>? output = null, CancellationToken cancellationToken = default)
         {
             Starts.Add(start);
-            return Task.FromResult(new ProcessResult(0, [], TimeSpan.Zero));
+            List<ProcessOutput> lines = [];
+            if (stderr is not null)
+            {
+                ProcessOutput line = new(ProcessOutputStream.StandardError, stderr);
+                lines.Add(line);
+                output?.Invoke(line);
+            }
+            return Task.FromResult(new ProcessResult(exitCode, lines, TimeSpan.Zero));
         }
     }
 

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Xml.Linq;
 using Avalonia;
 using Avalonia.Controls;
@@ -411,6 +412,86 @@ public class EditorWindowTests
         finally
         {
             window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task RunSavesUnsavedEditsAndShowsCompileErrorInsteadOfRunningPreviousVersion()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        const string initial = """
+            package com.example.console;
+
+            public class App {
+                public static void main(String[] args) {
+                    int[] grades = new int[3];
+                    grades[1] = 5;
+                    grades[2] = 6;
+                    System.out.println("FIRST:" + grades[2]);
+                }
+            }
+            """;
+        await using JvmConsoleDebugTests.Module module = await JvmConsoleDebugTests.Module.CreateAsync(cancel, initial);
+        var window = EditorApplication.CreateWindow(null);
+        window.Show();
+        try
+        {
+            await window.OpenWorkspaceAsync(module.Snapshot.Root, cancel);
+            ProjectSession session = window.Session!;
+            window.OpenSource(module.Source);
+
+            // First run compiles and runs cleanly, showing the Run tool window with the initial output.
+            Assert.True(window.Actions.TryExecute(WayfarerWanderer.App.EditorActions.Run));
+            await Until(() => window.RunTool.Console.Text.Contains("FIRST:6", StringComparison.Ordinal) && !session.IsRunning, "initial run");
+            Assert.True(window.ToolDock.IsShown(WayfarerWanderer.App.Shell.ToolWindowIds.Run));
+
+            // Introduce an unsaved type error (matching the user's double-to-int error) without pressing Save.
+            TextDocument document = window.Editor.Document;
+            string broken = initial.Replace("grades[1] = 5;", "grades[1] = 5.0;", StringComparison.Ordinal);
+            document.Edit([new TextEdit(0, document.Snapshot.Length, broken)], SelectionSet.Single(0), SelectionSet.Single(0));
+            Assert.True(document.IsModified);
+
+            // Running saves the edit, fails compilation, shows the compiler error in Build, and never runs the previous version.
+            Task<bool> failed = BuildEndedAsync(session);
+            Assert.True(window.Actions.TryExecute(WayfarerWanderer.App.EditorActions.Run));
+            Assert.False(await failed);
+            await Until(() => !session.IsRunning, "failed run to settle");
+            Assert.False(document.IsModified);
+            Assert.Equal(broken, await File.ReadAllTextAsync(module.Source, cancel));
+            Assert.True(window.ToolDock.IsShown(WayfarerWanderer.App.Shell.ToolWindowIds.Build));
+            Assert.Contains(window.BuildTool.Output, line => line.Contains("error:", StringComparison.Ordinal));
+            Assert.Contains(window.BuildTool.Output, line => line.StartsWith("Build failed (exit code ", StringComparison.Ordinal));
+            Assert.Equal(1, CountOccurrences(window.RunTool.Console.Text, "FIRST:6"));
+
+            // Fixing the code without saving manually and clicking Rerun saves, compiles, and runs the new version.
+            string fixedProgram = initial.Replace("FIRST:", "SECOND:", StringComparison.Ordinal);
+            document.Edit([new TextEdit(0, document.Snapshot.Length, fixedProgram)], SelectionSet.Single(0), SelectionSet.Single(0));
+            Assert.True(document.IsModified);
+            Assert.True(window.Actions.TryExecute(WayfarerWanderer.App.EditorActions.Rerun));
+            await Until(() => window.RunTool.Console.Text.Contains("SECOND:6", StringComparison.Ordinal) && !session.IsRunning, "rerun after fix");
+            Assert.False(document.IsModified);
+            Assert.True(window.ToolDock.IsShown(WayfarerWanderer.App.Shell.ToolWindowIds.Run));
+        }
+        finally
+        {
+            if (window.Session != null) await window.Session.CancelAsync();
+            window.Close();
+        }
+
+        async Task Until(Func<bool> condition, string what)
+        {
+            Stopwatch timeout = Stopwatch.StartNew();
+            while (!condition() && timeout.Elapsed < TimeSpan.FromMinutes(1))
+                await Task.Delay(30, cancel);
+            Assert.True(condition(), $"Waiting for {what}:\nBuild:\n{string.Join("\n", window.BuildTool.Output)}\nRun:\n{window.RunTool.Console.Text}");
+        }
+
+        static int CountOccurrences(string text, string value)
+        {
+            int count = 0;
+            for (int index = 0; (index = text.IndexOf(value, index, StringComparison.Ordinal)) >= 0; index += value.Length)
+                count++;
+            return count;
         }
     }
 

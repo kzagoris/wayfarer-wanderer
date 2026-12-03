@@ -352,6 +352,12 @@ public sealed partial class EditorWindow : Window
         ToolDock.ShowBehind(ToolWindowIds.Build);
         if (CurrentModule() is { } module)
         {
+            if (SaveAllModified() is { } unsaved)
+            {
+                BuildTool.Reset();
+                BuildTool.Append(unsaved);
+                return;
+            }
             UnawaitedWork.Observe(Session!.BuildAsync(module.Id, "classes"));
         }
         else
@@ -371,6 +377,13 @@ public sealed partial class EditorWindow : Window
                 candidate.SourceRoots.Any(root => root.Kind is JvmSourceKind.TestJava or JvmSourceKind.TestKotlin));
         if (module is not null)
         {
+            if (SaveAllModified() is { } unsaved)
+            {
+                ToolDock.ShowBehind(ToolWindowIds.Build);
+                BuildTool.Reset();
+                BuildTool.Append(unsaved);
+                return;
+            }
             UnawaitedWork.Observe(Session!.TestAsync(new TestSelector(
                 Session.Snapshot!.BuildSystem, module.Id, string.Empty)));
         }

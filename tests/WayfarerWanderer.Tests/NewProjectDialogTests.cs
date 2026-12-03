@@ -1,4 +1,8 @@
+using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
+using Avalonia.Media;
+using Avalonia.VisualTree;
 using WayfarerWanderer.App;
 using WayfarerWanderer.Jvm;
 
@@ -20,6 +24,43 @@ public sealed class NewProjectDialogTests : IDisposable
         catch (IOException)
         {
             // A handle still letting go: the temporary folder is the system's to clear.
+        }
+    }
+
+    [AvaloniaFact]
+    public void ZoomedFormStacksAndScrollsVerticallyThenReturnsToTwoPanes()
+    {
+        NewProjectDialog dialog = new(folder, jdkHome: folder) { MaxWidth = 900, AdvancedShown = true };
+        dialog.Resources["Passenger.InterfaceScale"] = new ScaleTransform(2, 2);
+        dialog.Show();
+        try
+        {
+            dialog.UpdateLayout();
+            Button create = dialog.GetVisualDescendants().OfType<Button>().Single(button => button.IsDefault);
+            Point? before = create.TranslatePoint(default, dialog);
+            ScrollViewer body = dialog.GetVisualDescendants().OfType<ScrollViewer>()
+                .Single(scroll => scroll.Content is DockPanel);
+            DockPanel panes = Assert.IsType<DockPanel>(body.Content);
+            Border picker = Assert.IsType<Border>(panes.Children[0]);
+            ScrollViewer form = Assert.IsType<ScrollViewer>(panes.Children[1]);
+            Assert.Equal(Dock.Top, DockPanel.GetDock(picker));
+            Assert.True(form.Bounds.Top >= picker.Bounds.Bottom);
+            Assert.True(body.Extent.Width <= body.Viewport.Width);
+            form.Offset = new Vector(0, form.Extent.Height);
+            dialog.UpdateLayout();
+            Assert.True(form.Offset.Y > 0);
+            Assert.NotNull(before);
+            Assert.Equal(before, create.TranslatePoint(default, dialog));
+
+            dialog.Resources["Passenger.InterfaceScale"] = new ScaleTransform(1, 1);
+            dialog.Width = 900;
+            dialog.UpdateLayout();
+            Assert.Equal(Dock.Left, DockPanel.GetDock(picker));
+            Assert.True(form.Bounds.Left >= picker.Bounds.Right);
+        }
+        finally
+        {
+            dialog.Close();
         }
     }
 

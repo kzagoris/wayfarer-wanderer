@@ -306,18 +306,20 @@ public sealed partial class EditorWindow
         return await dialog.ShowDialog<bool>(this) ? picker.SelectedItem as string : null;
     }
 
-    /// <summary>Every open file with changes written before Git acts on the disk (a commit, a stash): the reason it could not
-    /// be, else null.</summary>
-    private Task<string?> SaveAllFirstAsync(Working? work, CancellationToken cancel)
+    /// <summary>Every open file with changes written before Git, Build, Test, Run or Debug acts on the disk: the reason it
+    /// could not be, else null.</summary>
+    private string? SaveAllModified()
     {
         bool savedKotlin = false;
         foreach ((string path, OpenDocument open) in documents.Where(d => d.Value.IsModified).ToList())
         {
             try
             {
-                var saved = FileText.SaveOver(path, open.File, open.Text.Snapshot.ToString());
+                string text = open.Text.Snapshot.ToString();
+                var saved = FileText.SaveOver(path, open.File, text);
                 open.Text.MarkSaved();
                 open.OnSaved(saved.Written);
+                NotifyDocumentSaved(path, text);
                 if (Language(path) == "kotlin")
                 {
                     savedKotlin = true;
@@ -325,15 +327,19 @@ public sealed partial class EditorWindow
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
-                return Task.FromResult<string?>($"{Path.GetFileName(path)} could not be saved: {error.Message}");
+                Cue(Shell.SoundCue.SaveRefused);
+                return $"{Path.GetFileName(path)} could not be saved: {error.Message}";
             }
         }
         if (savedKotlin)
         {
             RefreshKotlinClasses(forceCompile: true);
         }
-        return Task.FromResult<string?>(null);
+        return null;
     }
+
+    private Task<string?> SaveAllFirstAsync(Working? work, CancellationToken cancel) =>
+        Task.FromResult(SaveAllModified());
 
     // The Git menu's actions.
 

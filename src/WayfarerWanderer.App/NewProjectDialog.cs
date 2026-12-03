@@ -3,6 +3,7 @@
 // problem, progress and buttons), dotnet new, packages, Godot and set-ups cut for Wayfarer's bundled JVM starters.
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
@@ -78,6 +79,9 @@ public sealed record JdkEntry(JdkEntryKind Kind, string Text, string? Home = nul
 /// closes with it (<see cref="Created"/>).</summary>
 public sealed class NewProjectDialog : IdeWindow
 {
+    private const double SidebarWidth = 220;
+    private const double TwoPaneWidth = 680;
+    private const double CompactFormWidth = 320;
     private const string DefaultName = "untitled";
     private const string DefaultGroup = "com.example";
 
@@ -169,7 +173,11 @@ public sealed class NewProjectDialog : IdeWindow
         repositoryWanted = chosen.Repository;
         repositoryFiles = [.. RepositoryChoices.Offered.Select(file => (file, new CheckBox
         {
-            Content = $"{RepositoryFiles.NameOf(file)}: {RepositoryFiles.DetailOf(file)}",
+            Content = new TextBlock
+            {
+                Text = $"{RepositoryFiles.NameOf(file)}: {RepositoryFiles.DetailOf(file)}",
+                TextWrapping = TextWrapping.Wrap,
+            },
             IsChecked = chosen.Gives(file),
         }))];
         foreach ((_, CheckBox box) in repositoryFiles)
@@ -190,7 +198,7 @@ public sealed class NewProjectDialog : IdeWindow
         Title = "New Project";
         Width = DialogWidths.Workspace;
         Height = 600;
-        MinWidth = 680;
+        MinWidth = CompactFormWidth;
         MinHeight = 460;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
@@ -216,7 +224,7 @@ public sealed class NewProjectDialog : IdeWindow
         DockPanel.SetDock(search, Dock.Top);
         leftPanel.Children.Add(search);
         leftPanel.Children.Add(new Panel { Children = { list, nothing } });
-        Border left = new() { Width = 220, BorderThickness = Hairlines.After, Child = leftPanel };
+        Border left = new() { Width = SidebarWidth, BorderThickness = Hairlines.After, Child = leftPanel };
         left.Bind(Border.BorderBrushProperty, left.GetResourceObservable(TokenKeys.Divider));
 
         directory.Text = folder;
@@ -296,8 +304,25 @@ public sealed class NewProjectDialog : IdeWindow
         create.Click += (_, _) => IdeErrors.Observe(CreateAsync());
         Closing += (_, _) => creating?.Cancel();
         DockPanel.SetDock(left, Dock.Left);
+        DockPanel panes = new() { MinWidth = CompactFormWidth, Children = { left, new ScrollViewer { Content = right } } };
+        ScrollViewer body = new()
+        {
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = panes,
+        };
+        // Bounds are in content units, so resizing and changing IDE zoom use the same breakpoint.
+        body.SizeChanged += (_, e) =>
+        {
+            bool stacked = e.NewSize.Width < TwoPaneWidth;
+            DockPanel.SetDock(left, stacked ? Dock.Top : Dock.Left);
+            left.Width = stacked ? double.NaN : SidebarWidth;
+            left.MaxHeight = stacked ? e.NewSize.Height / 3 : double.PositiveInfinity;
+            left.BorderThickness = stacked ? Hairlines.Below : Hairlines.After;
+            panes.Width = e.NewSize.Width;
+        };
         Content = DialogFooter.Page(
-            new DockPanel { Children = { left, new ScrollViewer { Content = right } } },
+            body,
             DialogFooter.OkCancel(create, Cancel, new Panel { Children = { problem, working } }));
 
         // A box's TextChanged comes a dispatcher pass after its text: what follows from the defaults is shown here.

@@ -33,7 +33,8 @@ public sealed partial class EditorWindow
             () => UnawaitedWork.Observe(ChooseRunJdkAsync())));
     }
 
-    /// <summary>Run: the current main class on its saved configuration's JDK, or the banner when that JDK is missing.</summary>
+    /// <summary>Run: saves modified files, then runs the current main class on its saved configuration's JDK, or shows the
+    /// banner when that JDK is missing.</summary>
     public async Task RunCurrentAsync()
     {
         if (Session is not { } session || await CurrentLaunchAsync() is not { } configuration)
@@ -49,6 +50,14 @@ public sealed partial class EditorWindow
             }
             return;
         }
+        if (SaveAllModified() is { } unsaved)
+        {
+            ToolDock.ShowBehind(ToolWindowIds.Build);
+            BuildTool.Reset();
+            BuildTool.Append(unsaved);
+            return;
+        }
+        ToolDock.ShowBehind(ToolWindowIds.Build);
         await session.RunAsync(configuration);
     }
 

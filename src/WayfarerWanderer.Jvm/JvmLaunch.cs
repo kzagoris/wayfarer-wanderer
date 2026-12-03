@@ -258,6 +258,12 @@ public sealed class WrapperJvmLaunchAdapter : IJvmLaunchAdapter
                 }
             }
             arguments.InsertRange(0, configuration.BuildArguments);
+            if (task == "exec:java")
+            {
+                // exec:java runs validate, not compile; without compile first, Maven would run stale classes in target/classes.
+                arguments.Insert(0, "exec:java");
+                task = "compile";
+            }
         }
         else
         {
@@ -347,10 +353,23 @@ public sealed class JvmLaunch
         {
             LaunchJdks.Home(named, configuration, JdkRegistry.Current);
         }
-        ProcessStartInfo start = adapter is WrapperJvmLaunchAdapter && (configuration.Jdk.Length > 0 || configuration.VmOptions.Count > 0 || WrapperJvmLaunchAdapter.LaunchesDirectly(snapshot, configuration))
-            ? await DirectJvmLaunchAdapter.ResolvedCommandAsync(snapshot, configuration, cancellationToken, output: output).ConfigureAwait(false)
-            : adapter.Command(snapshot, configuration);
-        return new JvmPreparedLaunch(start, null);
+        if (adapter is WrapperJvmLaunchAdapter && (configuration.Jdk.Length > 0 || configuration.VmOptions.Count > 0 || WrapperJvmLaunchAdapter.LaunchesDirectly(snapshot, configuration)))
+        {
+            JvmModule module = snapshot.Module(configuration.Module)
+                ?? throw new InvalidDataException($"Unknown module '{configuration.Module}'.");
+            ProcessResult compiled = await new JvmBuild(runner).RunAsync(
+                snapshot, new JvmBuildRequest(snapshot.Root, module.Id, "classes", []), output, cancellationToken).ConfigureAwait(false);
+            if (compiled.ExitCode != 0)
+            {
+                return new JvmPreparedLaunch(null, compiled);
+            }
+            if (module.Classpath.Runtime.Count == 0 || module.Classpath.Runtime.Any(path => !Path.IsPathFullyQualified(path)))
+            {
+                throw new InvalidDataException($"Module '{module.Name}' has no runtime classpath in snapshot {snapshot.Generation}.");
+            }
+            return new JvmPreparedLaunch(new DirectJvmLaunchAdapter().Command(snapshot, configuration), null);
+        }
+        return new JvmPreparedLaunch(adapter.Command(snapshot, configuration), null);
     }
 }
 

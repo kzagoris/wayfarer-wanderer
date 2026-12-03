@@ -203,9 +203,9 @@ public sealed partial class EditorWindow
             DebugTool.Status = "No main class was found in this workspace.";
             return;
         }
-        if (OpenSourcePaths.FirstOrDefault(path => documents[path].Document.IsModified) is { } modified)
+        if (SaveAllModified() is { } unsaved)
         {
-            DebugTool.Status = $"Save {Path.GetRelativePath(session.Root, modified)} before debugging.";
+            DebugTool.Status = unsaved;
             return;
         }
         lastLaunchDebugs = true;
