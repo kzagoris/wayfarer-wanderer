@@ -4,6 +4,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
@@ -80,8 +81,8 @@ public sealed record JdkEntry(JdkEntryKind Kind, string Text, string? Home = nul
 public sealed class NewProjectDialog : IdeWindow
 {
     private const double SidebarWidth = 220;
-    private const double TwoPaneWidth = 680;
-    private const double CompactFormWidth = 320;
+    private const double MinimumSidebarWidth = 124;
+    private const double MinimumFormWidth = 460;
     private const string DefaultName = "untitled";
     private const string DefaultGroup = "com.example";
 
@@ -198,7 +199,8 @@ public sealed class NewProjectDialog : IdeWindow
         Title = "New Project";
         Width = DialogWidths.Workspace;
         Height = 600;
-        MinWidth = CompactFormWidth;
+        CanResize = true;
+        MinWidth = 320;
         MinHeight = 460;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
@@ -224,7 +226,7 @@ public sealed class NewProjectDialog : IdeWindow
         DockPanel.SetDock(search, Dock.Top);
         leftPanel.Children.Add(search);
         leftPanel.Children.Add(new Panel { Children = { list, nothing } });
-        Border left = new() { Width = SidebarWidth, BorderThickness = Hairlines.After, Child = leftPanel };
+        Border left = new() { BorderThickness = Hairlines.After, Child = leftPanel };
         left.Bind(Border.BorderBrushProperty, left.GetResourceObservable(TokenKeys.Divider));
 
         directory.Text = folder;
@@ -303,27 +305,55 @@ public sealed class NewProjectDialog : IdeWindow
         working = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Gaps.Normal, IsVisible = false, Children = { bar, progress } };
         create.Click += (_, _) => IdeErrors.Observe(CreateAsync());
         Closing += (_, _) => creating?.Cancel();
-        DockPanel.SetDock(left, Dock.Left);
-        DockPanel panes = new() { MinWidth = CompactFormWidth, Children = { left, new ScrollViewer { Content = right } } };
-        ScrollViewer body = new()
+        Grid panes = new()
+        {
+            ColumnDefinitions =
+            {
+                new ColumnDefinition(new GridLength(1, GridUnitType.Star)) { MinWidth = MinimumSidebarWidth, MaxWidth = SidebarWidth },
+                new ColumnDefinition(new GridLength(3, GridUnitType.Star)),
+            },
+        };
+        // Give the form a finite measure so its notes wrap before horizontal scrolling is needed.
+        Border fields = new() { MinWidth = MinimumFormWidth, Child = right };
+        ScrollViewer form = new()
         {
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Content = panes,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = fields,
         };
-        // Bounds are in content units, so resizing and changing IDE zoom use the same breakpoint.
-        body.SizeChanged += (_, e) =>
+        fields.Bind(WidthProperty, form.GetObservable(ScrollViewer.ViewportProperty, viewport => viewport.Width));
+        Grid.SetColumn(form, 1);
+        panes.Children.Add(left);
+        panes.Children.Add(form);
+
+        PathIcon grip = new()
         {
-            bool stacked = e.NewSize.Width < TwoPaneWidth;
-            DockPanel.SetDock(left, stacked ? Dock.Top : Dock.Left);
-            left.Width = stacked ? double.NaN : SidebarWidth;
-            left.MaxHeight = stacked ? e.NewSize.Height / 3 : double.PositiveInfinity;
-            left.BorderThickness = stacked ? Hairlines.Below : Hairlines.After;
-            panes.Width = e.NewSize.Width;
+            Data = Geometry.Parse("M 0,12 L 12,0 L 12,2 L 2,12 Z M 6,12 L 12,6 L 12,8 L 8,12 Z"),
+            Width = 12, Height = 12,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
         };
-        Content = DialogFooter.Page(
-            body,
-            DialogFooter.OkCancel(create, Cancel, new Panel { Children = { problem, working } }));
+        Border corner = new()
+        {
+            Background = Brushes.Transparent, Child = grip,
+            Width = Gaps.Wide, Height = Gaps.Wide,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Cursor = new Cursor(StandardCursorType.BottomRightCorner),
+        };
+        ToolTip.SetTip(corner, "Resize window");
+        corner.PointerPressed += (_, e) =>
+        {
+            if (WindowState == WindowState.Normal && e.GetCurrentPoint(corner).Properties.IsLeftButtonPressed)
+            {
+                BeginResizeDrag(WindowEdge.SouthEast, e);
+                e.Handled = true;
+            }
+        };
+        Content = new Panel
+        {
+            Children = { DialogFooter.Page(panes, DialogFooter.OkCancel(create, Cancel, new Panel { Children = { problem, working } })), corner },
+        };
 
         // A box's TextChanged comes a dispatcher pass after its text: what follows from the defaults is shown here.
         Set(projectName, ref nameGiven, Unique(DefaultName, name => !Exists(Path.Combine(Folder, name))));

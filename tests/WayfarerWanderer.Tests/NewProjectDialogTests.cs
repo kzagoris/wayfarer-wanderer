@@ -28,7 +28,7 @@ public sealed class NewProjectDialogTests : IDisposable
     }
 
     [AvaloniaFact]
-    public void ZoomedFormStacksAndScrollsVerticallyThenReturnsToTwoPanes()
+    public void ZoomedFormScrollsIndependentlyAndFitsWhenWidened()
     {
         NewProjectDialog dialog = new(folder, jdkHome: folder) { MaxWidth = 900, AdvancedShown = true };
         dialog.Resources["Passenger.InterfaceScale"] = new ScaleTransform(2, 2);
@@ -38,25 +38,32 @@ public sealed class NewProjectDialogTests : IDisposable
             dialog.UpdateLayout();
             Button create = dialog.GetVisualDescendants().OfType<Button>().Single(button => button.IsDefault);
             Point? before = create.TranslatePoint(default, dialog);
-            ScrollViewer body = dialog.GetVisualDescendants().OfType<ScrollViewer>()
-                .Single(scroll => scroll.Content is DockPanel);
-            DockPanel panes = Assert.IsType<DockPanel>(body.Content);
-            Border picker = Assert.IsType<Border>(panes.Children[0]);
-            ScrollViewer form = Assert.IsType<ScrollViewer>(panes.Children[1]);
-            Assert.Equal(Dock.Top, DockPanel.GetDock(picker));
-            Assert.True(form.Bounds.Top >= picker.Bounds.Bottom);
-            Assert.True(body.Extent.Width <= body.Viewport.Width);
-            form.Offset = new Vector(0, form.Extent.Height);
-            dialog.UpdateLayout();
-            Assert.True(form.Offset.Y > 0);
+            ListBox templates = dialog.GetVisualDescendants().OfType<ListBox>().Single();
+            ScrollViewer form = dialog.GetVisualDescendants().OfType<ScrollViewer>()
+                .Single(scroll => scroll.Parent is Grid && scroll.Content is Border);
+            Point? pickerBefore = templates.TranslatePoint(default, dialog);
+            Assert.True(dialog.CanResize);
+            Assert.NotNull(pickerBefore);
             Assert.NotNull(before);
+            Assert.True(form.TranslatePoint(default, dialog)!.Value.X > pickerBefore.Value.X);
+            form.Offset = new Vector(form.Extent.Width, form.Extent.Height);
+            dialog.UpdateLayout();
+            Assert.True(form.Offset.X > 0);
+            Assert.True(form.Offset.Y > 0);
+            Assert.Equal(pickerBefore, templates.TranslatePoint(default, dialog));
             Assert.Equal(before, create.TranslatePoint(default, dialog));
 
             dialog.Resources["Passenger.InterfaceScale"] = new ScaleTransform(1, 1);
-            dialog.Width = 900;
+            dialog.Width = 600;
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
             dialog.UpdateLayout();
-            Assert.Equal(Dock.Left, DockPanel.GetDock(picker));
-            Assert.True(form.Bounds.Left >= picker.Bounds.Right);
+            double narrower = templates.Bounds.Width;
+            dialog.Width = 900;
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            dialog.UpdateLayout();
+            Assert.True(templates.Bounds.Width > narrower, $"Picker {narrower} -> {templates.Bounds.Width}, window {dialog.ClientSize}, viewport {form.Viewport}");
+            Assert.True(form.Extent.Width <= form.Viewport.Width + 1);
+            Assert.Equal(0, form.Offset.X);
         }
         finally
         {
