@@ -86,10 +86,10 @@ public sealed class JdkCatalogue(HttpClient http, Uri? baseUri = null)
     public static IReadOnlyList<JdkDistribution> Offered(IEnumerable<JdkDistribution> all, string? wanted = null) =>
         [.. all.Where(d => !IsSpecialised(d.Id) || string.Equals(d.Id, wanted, StringComparison.OrdinalIgnoreCase))];
 
-    /// <summary>The feature releases still maintained and generally available, newest first.</summary>
+    /// <summary>The generally available feature releases, including unsupported short-term releases, newest first.</summary>
     public async Task<IReadOnlyList<int>> FeaturesAsync(CancellationToken cancel = default)
     {
-        using JsonDocument json = await GetAsync("major_versions?ea=false&ga=true&maintained=true", cancel).ConfigureAwait(false);
+        using JsonDocument json = await GetAsync("major_versions?ea=false&ga=true", cancel).ConfigureAwait(false);
         return [.. Results(json).Select(v => v.TryGetProperty("major_version", out JsonElement major) && major.TryGetInt32(out int n) ? n : 0)
             .Where(n => n > 0).Distinct().OrderDescending()];
     }

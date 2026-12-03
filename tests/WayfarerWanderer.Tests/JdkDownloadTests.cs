@@ -54,7 +54,10 @@ public sealed class JdkDownloadTests : IDisposable
         Assert.Contains("architecture=aarch64", query, StringComparison.Ordinal);
         Assert.Contains("lib_c_type=musl", query, StringComparison.Ordinal);
         Assert.Contains("archive_type=tar.gz", query, StringComparison.Ordinal);
-        Assert.Equal([25, 21, 17], await catalogue.FeaturesAsync(TestContext.Current.CancellationToken));
+        IReadOnlyList<int> versions = await catalogue.FeaturesAsync(TestContext.Current.CancellationToken);
+        Uri features = fake.Requests.Single(uri => uri.AbsolutePath.EndsWith("/major_versions", StringComparison.Ordinal));
+        Assert.DoesNotContain("maintained=", features.Query, StringComparison.Ordinal);
+        Assert.Equal([26, 25, 21, 17], versions);
         Assert.Equal("temurin", (await catalogue.DistributionsAsync(TestContext.Current.CancellationToken))[0].Id);
     }
 
@@ -296,7 +299,7 @@ public sealed class JdkDownloadTests : IDisposable
                     _ when path.EndsWith("/packages", StringComparison.Ordinal) =>
                         $$"""{"result":[{"id":"{{Id}}","archive_type":"tar.gz","distribution":"temurin","major_version":21,"java_version":"{{Version}}","filename":"OpenJDK21U.tar.gz","size":{{Archive.Length}},"free_use_in_production":true,"directly_downloadable":true},{"id":"other","archive_type":"msi","distribution":"temurin","major_version":21,"java_version":"{{Version}}"}],"message":""}""",
                     _ when path.EndsWith("/major_versions", StringComparison.Ordinal) =>
-                        """{"result":[{"major_version":25},{"major_version":21},{"major_version":17}]}""",
+                        """{"result":[{"major_version":25},{"major_version":26},{"major_version":21},{"major_version":17}]}""",
                     _ when path.EndsWith("/distributions", StringComparison.Ordinal) =>
                         """{"result":[{"name":"Temurin","api_parameter":"temurin"},{"name":"Corretto","api_parameter":"corretto"}]}""",
                     _ when path.Contains("/ids/", StringComparison.Ordinal) =>
