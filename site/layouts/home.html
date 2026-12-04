@@ -180,7 +180,7 @@
                     <span class="rounded-md bg-night-2/85 px-2 py-1.5 text-center font-semibold text-java ring-1 ring-line">JDT LS</span>
                     <span class="rounded-md bg-night-2/85 px-2 py-1.5 text-center font-semibold text-kotlin ring-1 ring-line">kotlin-lsp</span>
                   </div>
-                  <div class="rounded-md bg-night-2/65 px-2.5 py-1.5 text-snow/90 ring-1 ring-line">F4 Structure · JDK · FXML</div>
+                  <div class="rounded-md bg-night-2/65 px-2.5 py-1.5 text-snow/90 ring-1 ring-line">F4 Structure · FXML · Compose</div>
                 </div>
               </div>
               <p class="mt-3 border-t border-amber/25 pt-2 font-mono text-[0.68rem] text-snow/90">Strict Workspace Trust</p>
@@ -196,7 +196,7 @@
           </div>
           <ul class="mt-4 space-y-2.5 text-sm text-fog leading-relaxed">
             <li class="flex gap-2.5"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber" aria-hidden="true"></span><p><b class="font-semibold text-snow">Native desktop UI:</b> .NET, Avalonia, and Skia rendering with WCAG AAA contrast instead of React and CodeMirror in a WebView.</p></li>
-            <li class="flex gap-2.5"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber" aria-hidden="true"></span><p><b class="font-semibold text-snow">Built for JVM depth:</b> mixed Java and Kotlin reactors, <kbd class="kc">F4</kbd> Project Structure, JDK downloads, and a built-in FXML designer.</p></li>
+            <li class="flex gap-2.5"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber" aria-hidden="true"></span><p><b class="font-semibold text-snow">Built for JVM depth:</b> mixed Java and Kotlin reactors, <kbd class="kc">F4</kbd> Project Structure, JDK downloads, a built-in FXML designer, and live Compose previews.</p></li>
             <li class="flex gap-2.5"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber" aria-hidden="true"></span><p><b class="font-semibold text-snow">Focused scope:</b> no bundled database browser, HTTP client, or WASM plugin layer, plus strict Workspace Trust.</p></li>
           </ul>
         </div>
@@ -403,6 +403,27 @@
           <p class="min-h-[2lh] basis-full text-xs leading-snug text-fog sm:min-h-[1lh]" aria-live="polite" x-text="words">Adds the attribute and handler method, each as one undo step</p>
         </div>
       </div>
+    </div>
+
+    <!-- Spotlight: Compose previews and Hot Reload -->
+    <div id="compose" class="reveal reveal-c">
+      <div class="mx-auto max-w-[46rem] text-center">
+        <p class="eyebrow rv" style="--i:0">Compose for Desktop</p>
+        {{ replace $ridge "rv-ridge" "rv-ridge mx-auto" | safeHTML }}
+        <div class="rv-mask mt-2"><h2 class="display sec-title rv" style="--i:1">Live Compose previews and Hot Reload</h2></div>
+        <p class="lede mx-auto mt-5 max-w-[42rem] rv" style="--i:2">Kotlin files with top-level <span class="font-mono text-[0.9em] text-snow/85">@Preview</span> functions open in <b class="font-semibold text-snow">Split</b>. Each card renders offscreen using your module's own Compose for Desktop runtime at its declared size and background, and rebuilds when you save.</p>
+      </div>
+      <figure class="relative mt-10 rv rv-tilt" style="--i:3">
+        <div class="window">
+          <img src="{{ "img/compose-preview.webp" | relURL }}" srcset="{{ "img/compose-preview.webp" | relURL }} 1x, {{ "img/compose-preview@2x.webp" | relURL }} 2x" alt="TrailCards.kt open in Split mode: Kotlin @Preview functions on the left with the caret on TrailSummaryLight, and two live Compose Material 3 preview cards (Light outlined in amber, and Dark below it) rendered on the right beside the Build and Refresh button." width="1152" height="600" loading="lazy">
+        </div>
+      </figure>
+      <ol class="mt-8 grid gap-6 sm:grid-cols-2 lg:grid-cols-4" aria-label="Compose preview features">
+        <li class="rise fact" style="--i:0"><p class="fact-title"><span class="fact-n">1</span>Split preview</p><p>Renders every zero-parameter <span class="font-mono text-[0.88em] text-snow/85">@Preview</span> card using your project's own Compose version, JDK, and classpath.</p></li>
+        <li class="rise fact" style="--i:1"><p class="fact-title"><span class="fact-n">2</span>Build on save</p><p>Saving any file in the module recompiles and redraws the cards; <b class="font-semibold text-snow">Build &amp; Refresh</b> triggers it on demand.</p></li>
+        <li class="rise fact" style="--i:2"><p class="fact-title"><span class="fact-n">3</span>Caret sync</p><p>Click any preview card to jump straight to its <span class="font-mono text-[0.88em] text-snow/85">@Preview</span>, and see the card at the caret outlined.</p></li>
+        <li class="rise fact" style="--i:3"><p class="fact-title"><span class="fact-n">4</span>Compose Hot Reload</p><p>Run through <span class="font-mono text-[0.88em] text-snow/85">hotRun</span> and reload on save without losing window state, with a toolbar chip showing the last reload.</p></li>
+      </ol>
     </div>
 
     <!-- Split 3: Code insight -->

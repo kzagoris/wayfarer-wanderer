@@ -15,8 +15,8 @@
   <a href="#development">Development</a>
 </p>
 
-<p align="center"><sub>Latest release: <a href="https://github.com/kzagoris/wayfarer-wanderer/releases/tag/v0.3.1"><b>0.3.1</b></a>
-(<a href="docs/releases/0.3.1.md">what's new</a>) · Windows, macOS (alpha), and Linux · <a href="#download">Download</a></sub></p>
+<p align="center"><sub>Latest release: <a href="https://github.com/kzagoris/wayfarer-wanderer/releases/tag/v0.4.0"><b>0.4.0</b></a>
+(<a href="docs/releases/0.4.0.md">what's new</a>) · Windows, macOS (alpha), and Linux · <a href="#download">Download</a></sub></p>
 
 ## Why Wayfarer
 
@@ -26,7 +26,7 @@ IntelliJ IDEA and [OpenIDEA](https://openidea.sh/en) aim to cover dozens of lang
 |---|---|---|---|
 | **Languages** | Java and Kotlin only | Polyglot (Java, Kotlin, JS/TS, Python, SQL, …) | 60+ languages via generic LSP |
 | **UI stack** | Native .NET, Avalonia, and Skia | JVM / Swing | OS WebView (React + CodeMirror 6) on Tauri |
-| **JVM tooling** | Mixed Java+Kotlin Maven, `F4` Project Structure, JDK downloads, Spring Boot & JavaFX starters, built-in FXML designer | Full JVM & enterprise ecosystem | General LSP/DAP integration |
+| **JVM tooling** | Mixed Java+Kotlin Maven, `F4` Project Structure, JDK downloads, Spring Boot & JavaFX starters, FXML designer & Compose previews | Full JVM & enterprise ecosystem | General LSP/DAP integration |
 | **Scope** | Edit, build, JUnit, debug, Git, terminal | Full suite + AI assistants + plugin ecosystem | Editor + DB client + HTTP client + WASM plugins |
 | **Licence** | MIT (no paid tier) | Free baseline + paid Ultimate tier | Apache-2.0 |
 | **Linux download** | `71 MiB` (`.tar.gz`) | `1.55 GiB` (`.tar.gz`) | `94 MiB` (`.deb`) · `161 MiB` (AppImage) |
@@ -80,6 +80,10 @@ For a Gradle module that uses Compose, **Run > Run with Compose Hot Reload** sta
 calls the module's `reload` task, which swaps the changed code into the running window and keeps its state. The ⚡ chip
 in the toolbar shows how the last reload went, and clicking it opens the Build output. The module must apply the
 `org.jetbrains.compose.hot-reload` plugin.
+
+<p align="center">
+  <img src="docs/readme/compose-preview.webp" width="100%" alt="TrailCards.kt open in Split mode: Kotlin @Preview functions on the left with the caret on TrailSummaryLight, and two live Compose Material 3 preview cards (Light outlined in amber, and Dark below it) rendered on the right beside the Build & Refresh button.">
+</p>
 
 ### Problems and quick fixes
 
@@ -224,7 +228,7 @@ Wayfarer focuses on the desktop IDE shell and delegates language intelligence an
 
 ### Download
 
-The current release is **0.3.1** ([release notes](docs/releases/0.3.1.md)). These links always fetch the latest
+The current release is **0.4.0** ([release notes](docs/releases/0.4.0.md)). These links always fetch the latest
 release.
 
 | | Linux x64 | Windows x64 | macOS Apple Silicon *(alpha)* |

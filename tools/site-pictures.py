@@ -29,6 +29,8 @@ SHARED_WITH_README = {
     "problems",
     "new-project",
     "project-structure",
+    "fxml-designer",
+    "compose-preview",
 }
 
 BENTO_1X_SIZE = (568, 348)
