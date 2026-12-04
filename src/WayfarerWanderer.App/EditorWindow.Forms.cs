@@ -126,7 +126,7 @@ public sealed partial class EditorWindow
         FormDesigner.Follow(design ? Editor.Document : null);
         if (previewed)
         {
-            FormPreview.Notice = FormBuildNotice();
+            FormPreview.Notice = FormBuildNotice(path);
             bool followed = FormPreviewModel.Path == path;
             FormPreviewModel.Follow(Editor.Document, path);
             if (!followed || (FormPreviewModel.Frame is null && FormPreviewModel.Empty is null && !FormPreviewModel.Typing.IsWaiting && !FormPreviewModel.IsDrawing))
@@ -137,6 +137,7 @@ public sealed partial class EditorWindow
         }
         else
         {
+            FormPreview.Notice = null;
             FormPreviewModel.Follow(null, null);
             FormPreview.Outlined = null;
         }
@@ -145,10 +146,26 @@ public sealed partial class EditorWindow
     /// <summary>Draws the form preview again where it shows: the folder trusted or read since.</summary>
     private void RedrawFormPreview()
     {
-        if (FormPreview is { IsVisible: true } && FormPreviewModel.Path is not null)
+        if (FormPreview is { IsVisible: true } && FormPreviewModel.Path is { } path)
         {
-            FormPreview.Notice = FormBuildNotice();
+            FormPreview.Notice = FormBuildNotice(path);
             FormPreviewModel.DrawNow();
+        }
+    }
+
+    /// <summary>Trust was taken back: stop every previewer JVM at once (even when hidden behind another tab) and drop any
+    /// in-flight replies so a late frame can never replace the restriction message.</summary>
+    private void StopPreviewsForUntrustedFolder()
+    {
+        FormPreviews.Restart();
+        FxmlPreviews.Restart();
+        if (FormPreviewModel.Path is not null)
+        {
+            FormPreviewModel.Show(FormPreviewRestricted);
+        }
+        if (FxmlPreviewModel.Path is not null)
+        {
+            FxmlPreviewModel.Show(FxmlPreviewRestricted);
         }
     }
 
@@ -160,12 +177,16 @@ public sealed partial class EditorWindow
         RedrawFormPreview();
     }
 
-    /// <summary>What the preview's header says of the folder's build: a Maven or Gradle build does not compile forms (as
+    /// <summary>What the preview's header says of the form's build: a Maven or Gradle build does not compile forms (as
     /// IntelliJ itself does not when its build is delegated), so the form draws but its fields stay null when run; null
-    /// for an IntelliJ project, which compiles them.</summary>
-    private string? FormBuildNotice()
+    /// for an IntelliJ project, which compiles them, or for a form outside the open folder.</summary>
+    private string? FormBuildNotice(string? path)
     {
-        JvmBuildSystem? system = Session?.Snapshot?.BuildSystem ?? BuildSystemByFiles(Session?.Root);
+        if (path is null || Session is not { } session || !PathNames.IsUnder(path, session.Root))
+        {
+            return null;
+        }
+        JvmBuildSystem? system = session.Snapshot?.BuildSystem ?? BuildSystemByFiles(path, session.Root);
         string? build = system switch
         {
             JvmBuildSystem.Maven => "Maven",
@@ -177,20 +198,27 @@ public sealed partial class EditorWindow
             : $"{build} builds do not compile IntelliJ GUI Designer forms: this form draws here, but its bound fields stay null when the program runs. IntelliJ projects (.iml) compile them.";
     }
 
-    /// <summary>A folder's build by its build files where its project has not been read: Maven's POM, Gradle's scripts,
-    /// else none (an IntelliJ project).</summary>
-    private static JvmBuildSystem? BuildSystemByFiles(string? root)
+    /// <summary>A form's build by its enclosing build files (walking from the form's folder up to the workspace root) where
+    /// its project has not been read yet: Maven's POM, Gradle's scripts, else none (an IntelliJ project).</summary>
+    private static JvmBuildSystem? BuildSystemByFiles(string path, string root)
     {
-        if (root is null)
-        {
-            return null;
-        }
-        if (File.Exists(Path.Combine(root, "pom.xml")))
-        {
-            return JvmBuildSystem.Maven;
-        }
         string[] gradle = ["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"];
-        return gradle.Any(name => File.Exists(Path.Combine(root, name))) ? JvmBuildSystem.Gradle : null;
+        for (string? dir = Path.GetDirectoryName(path); dir is not null && PathNames.Within(dir, root); dir = Path.GetDirectoryName(dir))
+        {
+            if (File.Exists(Path.Combine(dir, "pom.xml")))
+            {
+                return JvmBuildSystem.Maven;
+            }
+            if (gradle.Any(name => File.Exists(Path.Combine(dir, name))))
+            {
+                return JvmBuildSystem.Gradle;
+            }
+            if (PathNames.Same(dir, root))
+            {
+                break;
+            }
+        }
+        return null;
     }
 
     /// <summary>Sends a drawing to the previewer of the form's module; why not where the folder is not trusted (no previewer
@@ -210,14 +238,32 @@ public sealed partial class EditorWindow
             return $"{Path.GetFileName(request.Path)} is outside the open folder";
         }
         WorkspaceSnapshot? snapshot = session.Snapshot;
-        JvmModule? module = snapshot?.Modules
-            .Where(m => PathNames.IsUnder(request.Path, m.Root))
-            .OrderByDescending(m => m.Root.Length)
-            .FirstOrDefault();
+        JvmModule? module = FormModuleOf(snapshot, request.Path);
         FormPreviewTarget target = new(request.Path, session.Root, module);
         return FormPreviews.Send(target, snapshot is null || module is null
             ? request
             : request with { ResourceRoots = FormPreviewer.ResourceRoots(snapshot, module) });
+    }
+
+    /// <summary>The module owning a form: prefers the module with the most specific matching declared source root (since
+    /// IntelliJ <c>.iml</c> files can sit in a different folder from their source roots), falling back to longest module
+    /// directory containment.</summary>
+    internal static JvmModule? FormModuleOf(WorkspaceSnapshot? snapshot, string formPath)
+    {
+        if (snapshot is null)
+        {
+            return null;
+        }
+        JvmModule? byRoot = snapshot.Modules
+            .SelectMany(m => m.SourceRoots.Select(r => (Module: m, Root: r.Path)))
+            .Where(pair => PathNames.Within(formPath, pair.Root))
+            .OrderByDescending(pair => pair.Root.Length)
+            .Select(pair => pair.Module)
+            .FirstOrDefault();
+        return byRoot ?? snapshot.Modules
+            .Where(m => PathNames.Within(formPath, m.Root))
+            .OrderByDescending(m => m.Root.Length)
+            .FirstOrDefault();
     }
 
     /// <summary>A click on the form's preview: the caret to the component's element, the keys to the editor (to the

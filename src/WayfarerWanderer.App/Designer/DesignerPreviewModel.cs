@@ -230,7 +230,7 @@ public class DesignerPreviewModel : IDisposable
         }
         if (send(drawing) is { } whyNot)
         {
-            Drop(drawing.Sequence);
+            Forget();
             ShowEmpty(whyNot);
             Changed?.Invoke(this, EventArgs.Empty);
             return;
@@ -279,6 +279,10 @@ public class DesignerPreviewModel : IDisposable
                 elements.Set(document!, Placed(asked, reply.Elements ?? []));
                 Frames++;
                 Status = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"Live ({took:0} ms)");
+                if (Math.Abs(FrameScale - scale) >= 0.001)
+                {
+                    Resizing.Restart();
+                }
                 break;
             case PreviewKinds.Error:
                 ShowError(reply.Message ?? failedWords, reply.Line, reply.Column);

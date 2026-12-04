@@ -268,6 +268,7 @@ public sealed partial class EditorWindow
         {
             ResetSemanticSession();
             IdeErrors.Observe(WayfarerWanderer.Jvm.ProjectHosts.EndServingAsync(session.Root, "trust in the folder was taken back"));
+            StopPreviewsForUntrustedFolder();
             RedrawFxmlPreview();
             UnawaitedWork.Observe(OpenVcsAsync(session.Root));
             return Task.CompletedTask;

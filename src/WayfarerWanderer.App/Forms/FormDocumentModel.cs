@@ -355,7 +355,9 @@ public sealed class FormDocumentModel
         FormNode? found = null;
         foreach (FormNode node in All)
         {
-            if (node.Span.Start <= offset && offset <= node.Span.End && (found is null || node.Depth >= found.Depth))
+            bool inside = node.Span.Start <= offset
+                && (offset < node.Span.End || (offset == node.Span.End && (offset == Text.Length || node.Span.Start == node.Span.End)));
+            if (inside && (found is null || node.Depth >= found.Depth))
             {
                 found = node;
             }

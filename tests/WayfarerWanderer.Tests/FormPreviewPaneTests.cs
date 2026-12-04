@@ -389,6 +389,82 @@ public sealed class FormPreviewPaneTests : IDisposable
         Assert.Equal(2, host.Started);
     }
 
+    [AvaloniaFact]
+    public async Task RevokingTrustStopsThePreviewerEvenWhenHiddenAndDropsHeldReplies()
+    {
+        stub.Holding = true;
+        EditorWindow window = await OpenAsync(trust: true);
+        try
+        {
+            Assert.True(window.FormPreviews.IsRunning);
+            int heldSeq = stub.Requests[^1].Sequence;
+
+            // Revoking trust while a reply is in flight stops the previewer and forgets the pending request.
+            WorkspaceTrust.TakeBack(trusted!);
+            trusted = null;
+            Settle(window);
+            Assert.False(window.FormPreviews.IsRunning);
+            Assert.True(stub.Disposed);
+            Assert.Equal(EditorWindow.FormPreviewRestricted, window.FormPreview.EmptyShown);
+
+            // Even if a delayed reply arrives for that older sequence, it cannot overwrite the restriction banner.
+            window.FormPreviewModel.Receive(new PreviewReply { Kind = PreviewKinds.Frame, Sequence = heldSeq, Scale = 1, Png = [1, 2, 3] });
+            Settle(window);
+            Assert.Null(window.FormPreviewModel.Frame);
+            Assert.Equal(EditorWindow.FormPreviewRestricted, window.FormPreview.EmptyShown);
+
+            // Trust again, switch to a .java tab so the form is hidden, then revoke trust: the hidden previewer must still stop.
+            stub.Holding = false;
+            trusted = WorkspaceTrust.FolderToTrust(root) ?? root;
+            WorkspaceTrust.Trust(root);
+            Settle(window);
+            Assert.True(window.FormPreviews.IsRunning);
+            window.OpenSource(bound);
+            Settle(window);
+            Assert.False(window.FormPreview.IsVisible);
+            Assert.True(window.FormPreviews.IsRunning);
+
+            WorkspaceTrust.TakeBack(trusted);
+            trusted = null;
+            Settle(window);
+            Assert.False(window.FormPreviews.IsRunning);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task NotesShowInDesignModeAndModuleResolutionPrefersSourceRoots()
+    {
+        stub.Notes = [new PreviewNote("lab.RoundButton is not on the module's classpath", 19)];
+        EditorWindow window = await OpenAsync(trust: true);
+        try
+        {
+            Assert.True(window.FormDesignShown);
+            Assert.Contains("lab.RoundButton", window.FormPreview.NotesShown, StringComparison.Ordinal);
+
+            // Module resolution prefers declared SourceRoots even when .iml files live in a separate modules/ folder.
+            string modulesDir = Path.Combine(root, "modules");
+            string uiSrc = Path.Combine(root, "src", "ui");
+            string coreSrc = Path.Combine(root, "src", "core");
+            JvmToolchain tc = new(null, 17, null);
+            JvmModule core = new("core", "core", modulesDir, [new JvmSourceRoot(coreSrc, JvmSourceKind.MainJava)], new JvmClasspath([], [], []), tc, tc, tc, [], []);
+            JvmModule ui = new("ui", "ui", modulesDir, [new JvmSourceRoot(uiSrc, JvmSourceKind.MainJava)], new JvmClasspath([], [], []), tc, tc, tc, [], []);
+            WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Idea, Path.Combine(modulesDir, "ui.iml"), tc, [core, ui]);
+            Assert.Equal("ui", EditorWindow.FormModuleOf(snapshot, Path.Combine(uiSrc, "Main.form"))?.Id);
+
+            // DesignerViewState normalizes trailing directory separators.
+            var state = new WayfarerWanderer.App.Shell.State.DesignerViewState().Chosen(root + Path.DirectorySeparatorChar, "Split");
+            Assert.Equal("Split", state.ModeOf(root));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
     /// <summary>The window on the folder, opened untrusted (no build is read), then trusted where asked: the preview's
     /// gate sees a trusted folder whose project is not read, which the stub previewer draws for all the same.</summary>
     private async Task<EditorWindow> OpenAsync(bool trust)
@@ -476,7 +552,9 @@ public sealed class FormPreviewPaneTests : IDisposable
 
         public bool Broken { get; set; }
 
-        public bool Holding { get; init; }
+        public bool Holding { get; set; }
+
+        public IReadOnlyList<PreviewNote>? Notes { get; set; }
 
         public bool Disposed { get; private set; }
 
@@ -496,6 +574,7 @@ public sealed class FormPreviewPaneTests : IDisposable
                     Scale = request.Scale,
                     Png = Png((int)Math.Ceiling(200 * request.Scale), (int)Math.Ceiling(120 * request.Scale)),
                     Elements = [.. Boxes(request.Xaml)],
+                    Notes = Notes,
                 };
             if (Holding)
             {

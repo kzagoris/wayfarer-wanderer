@@ -26,6 +26,7 @@ public class DesignerPreviewPane : DockPanel
     private readonly TextBlock status = new() { Classes = { StyleClasses.Caption }, VerticalAlignment = VerticalAlignment.Center };
     private readonly FrameView frame;
     private readonly Border errorBanner;
+    private readonly Border notesBanner;
     private readonly TextBlock errorText = new() { TextWrapping = TextWrapping.Wrap, Classes = { StyleClasses.Caption } };
     private readonly TextBlock emptyText = new()
     {
@@ -138,16 +139,33 @@ public class DesignerPreviewPane : DockPanel
             Child = new ScrollViewer
             {
                 HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-                Content = new StackPanel { Spacing = Gaps.Tight, Children = { propertiesHead, nothingPicked, propertyRows, notesText } },
+                Content = new StackPanel { Spacing = Gaps.Tight, Children = { propertiesHead, nothingPicked, propertyRows } },
             },
         };
         properties.Bind(Border.BorderBrushProperty, properties.GetResourceObservable(TokenKeys.Divider));
+
+        notesBanner = new Border
+        {
+            IsVisible = false,
+            Padding = new Thickness(Gaps.Wide, Gaps.Small),
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            MaxHeight = 76,
+            [DockPanel.DockProperty] = Dock.Bottom,
+            Child = new ScrollViewer
+            {
+                HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+                Content = notesText,
+            },
+        };
+        notesBanner.Bind(Border.BackgroundProperty, notesBanner.GetResourceObservable(TokenKeys.Banner));
+        notesBanner.Bind(Border.BorderBrushProperty, notesBanner.GetResourceObservable(TokenKeys.Divider));
 
         Panel body = new() { Children = { frame, emptyText, errorBanner }, ClipToBounds = true };
         body.Bind(Panel.BackgroundProperty, body.GetResourceObservable(TokenKeys.Panel));
         Children.Add(header);
         Children.Add(noticeBanner);
         Children.Add(properties);
+        Children.Add(notesBanner);
         Children.Add(body);
 
         Model.Changed += (_, _) => Show();
@@ -168,6 +186,9 @@ public class DesignerPreviewPane : DockPanel
 
     /// <summary>Why nothing draws, while nothing does.</summary>
     public string? EmptyShown => emptyText.IsVisible ? emptyText.Text : null;
+
+    /// <summary>Previewer notes (such as placeholder substitutions) shown under the frame in both Split and Design.</summary>
+    public string? NotesShown => notesBanner.IsVisible ? notesText.Text : null;
 
     /// <summary>What the header's notice says (a build that does not compile the file), or null for none.</summary>
     public string? Notice
@@ -264,6 +285,7 @@ public class DesignerPreviewPane : DockPanel
         errorBanner.IsVisible = Model.Error is not null;
         notesText.Text = string.Join(Environment.NewLine, Model.Notes.Select(n => n.Line is { } line ? $"Line {line}: {n.Message}" : n.Message));
         notesText.IsVisible = Model.Notes.Count > 0;
+        notesBanner.IsVisible = Model.Notes.Count > 0;
         if (outlined is not null && !Model.Elements.Contains(outlined))
         {
             // Drawn again or moved: the outline follows the same element where it still is.
