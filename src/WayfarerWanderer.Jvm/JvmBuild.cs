@@ -165,8 +165,19 @@ public sealed class IdeaJvmBuildAdapter : IJvmBuildAdapter
         List<string> arguments = [];
         if (toolchain.LanguageVersion is int level)
         {
-            arguments.Add("--release");
-            arguments.Add(level.ToString(CultureInfo.InvariantCulture));
+            if (level <= 8 && !File.Exists(Path.Combine(toolchain.Home, "lib", "modules")))
+            {
+                string version = level.ToString(CultureInfo.InvariantCulture);
+                arguments.Add("-source");
+                arguments.Add(version);
+                arguments.Add("-target");
+                arguments.Add(version);
+            }
+            else
+            {
+                arguments.Add("--release");
+                arguments.Add(level.ToString(CultureInfo.InvariantCulture));
+            }
         }
         // Line numbers, source names and local variables, so the debugger shows a frame's variables as IntelliJ's build does.
         arguments.Add("-g");
@@ -213,6 +224,59 @@ public sealed class IdeaJvmBuildAdapter : IJvmBuildAdapter
     /// <summary>Whether a module has Java sources to compile.</summary>
     public static bool HasSources(JvmModule module) => JavaSources(module).Count > 0;
 
+    /// <summary>Whether a module has Java sources or GUI Designer forms to compile.</summary>
+    public static bool HasCompilableContent(JvmModule module) => HasSources(module) || FormCompiler.HasForms(module);
+
+    /// <summary>Removes stale <c>.class</c> files from a module's output folder before a fresh compile, so renaming or
+    /// deleting a bound class does not leave an old instrumented <c>.class</c> behind.</summary>
+    internal static void CleanOutputClasses(WorkspaceSnapshot snapshot, JvmModule module, string output)
+    {
+        if (!Directory.Exists(output)
+            || Passenger.Core.PathNames.Within(snapshot.Root, output)
+            || Passenger.Core.PathNames.Within(module.Root, output)
+            || module.SourceRoots.Any(root => Passenger.Core.PathNames.Within(root.Path, output)))
+        {
+            return;
+        }
+        foreach (string file in Directory.EnumerateFiles(output, "*.class", SearchOption.AllDirectories))
+        {
+            File.Delete(file);
+        }
+    }
+
+    internal static void PrepareOutput(JvmModule module, string output)
+    {
+        Directory.CreateDirectory(output);
+        CopyResources(module, output);
+    }
+
+    /// <summary>Enumerates files under <paramref name="root"/> matching <paramref name="pattern"/> without descending
+    /// into subdirectories owned by another declared source root of <paramref name="module"/> (such as a test root nested
+    /// beneath a main root).</summary>
+    internal static IEnumerable<string> EnumerateRootFiles(JvmModule module, JvmSourceRoot root, string pattern)
+    {
+        List<string> nestedRoots = [.. module.SourceRoots
+            .Where(other => !Passenger.Core.PathNames.Same(other.Path, root.Path) && Passenger.Core.PathNames.IsUnder(other.Path, root.Path))
+            .Select(other => other.Path)];
+        Stack<string> pending = new();
+        pending.Push(root.Path);
+        while (pending.Count > 0)
+        {
+            string dir = pending.Pop();
+            foreach (string file in Directory.EnumerateFiles(dir, pattern, SearchOption.TopDirectoryOnly))
+            {
+                yield return file;
+            }
+            foreach (string child in Directory.EnumerateDirectories(dir, "*", SearchOption.TopDirectoryOnly))
+            {
+                if (!nestedRoots.Any(other => Passenger.Core.PathNames.Same(child, other)))
+                {
+                    pending.Push(child);
+                }
+            }
+        }
+    }
+
     /// <summary>Why an IntelliJ module has no JDK to compile with: the JDK it names, and JAVA_HOME.</summary>
     public static string MissingJdk(string? jdkName)
     {
@@ -231,7 +295,7 @@ public sealed class IdeaJvmBuildAdapter : IJvmBuildAdapter
             {
                 continue;
             }
-            files.AddRange(Directory.EnumerateFiles(root.Path, "*.java", SearchOption.AllDirectories));
+            files.AddRange(EnumerateRootFiles(module, root, "*.java"));
         }
         files.Sort(StringComparer.Ordinal);
         return files;
@@ -241,12 +305,18 @@ public sealed class IdeaJvmBuildAdapter : IJvmBuildAdapter
     {
         foreach (JvmSourceRoot root in module.SourceRoots)
         {
-            if (root.Kind != JvmSourceKind.MainResources || !Directory.Exists(root.Path))
+            if (root.Kind is not (JvmSourceKind.MainResources or JvmSourceKind.MainJava or JvmSourceKind.MainKotlin)
+                || !Directory.Exists(root.Path))
             {
                 continue;
             }
-            foreach (string file in Directory.EnumerateFiles(root.Path, "*", SearchOption.AllDirectories))
+            bool sourceRoot = root.Kind is JvmSourceKind.MainJava or JvmSourceKind.MainKotlin;
+            foreach (string file in EnumerateRootFiles(module, root, "*"))
             {
+                if (sourceRoot && IsCompiledSourceFile(file))
+                {
+                    continue;
+                }
                 string relative = Path.GetRelativePath(root.Path, file);
                 string destination = Path.Combine(output, relative);
                 Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
@@ -254,6 +324,9 @@ public sealed class IdeaJvmBuildAdapter : IJvmBuildAdapter
             }
         }
     }
+
+    private static bool IsCompiledSourceFile(string path) =>
+        Path.GetExtension(path).ToLowerInvariant() is ".java" or ".kt" or ".kts" or ".form";
 }
 
 public sealed class JvmBuild
@@ -298,7 +371,7 @@ public sealed class JvmBuild
         {
             // An IntelliJ module's dependency modules compile first, each with javac and then its forms, as IntelliJ's
             // build does.
-            foreach (JvmModule dependency in IdeaJvmBuildAdapter.CompileOrder(snapshot, target).Where(m => m.Id != target.Id && IdeaJvmBuildAdapter.HasSources(m)))
+            foreach (JvmModule dependency in IdeaJvmBuildAdapter.CompileOrder(snapshot, target).Where(m => m.Id != target.Id && IdeaJvmBuildAdapter.HasCompilableContent(m)))
             {
                 ProcessResult compiled = await CompileIdeaModuleAsync(snapshot, adapter, request with { Module = dependency.Id }, output, cancellationToken).ConfigureAwait(false);
                 if (compiled.ExitCode != 0)
@@ -321,10 +394,25 @@ public sealed class JvmBuild
     private async Task<ProcessResult> CompileIdeaModuleAsync(WorkspaceSnapshot snapshot, IJvmBuildAdapter adapter, JvmBuildRequest request,
         Action<ProcessOutput>? output, CancellationToken cancellationToken)
     {
-        ProcessStartInfo javac = adapter.Command(snapshot, request);
         JvmModule? module = snapshot.Module(request.Module);
-        ProjectJdk.Apply(javac, module?.ImportToolchain.Home);
-        ProcessResult compiled = await runner.RunAsync(javac, output, cancellationToken).ConfigureAwait(false);
+        if (module?.Classpath.Runtime.FirstOrDefault() is { Length: > 0 } outputDir)
+        {
+            IdeaJvmBuildAdapter.CleanOutputClasses(snapshot, module, outputDir);
+        }
+        ProcessResult compiled;
+        if (module is not null && !IdeaJvmBuildAdapter.HasSources(module) && FormCompiler.HasForms(module))
+        {
+            string moduleOutput = module.Classpath.Runtime.FirstOrDefault()
+                ?? throw new InvalidDataException($"Module '{module.Name}' has no output directory.");
+            IdeaJvmBuildAdapter.PrepareOutput(module, moduleOutput);
+            compiled = new ProcessResult(0, [], TimeSpan.Zero);
+        }
+        else
+        {
+            ProcessStartInfo javac = adapter.Command(snapshot, request);
+            ProjectJdk.Apply(javac, module?.ImportToolchain.Home);
+            compiled = await runner.RunAsync(javac, output, cancellationToken).ConfigureAwait(false);
+        }
         if (compiled.ExitCode != 0 || module is null || FormCompiler.Forms(module) is not { Count: > 0 } forms)
         {
             return compiled;
@@ -369,7 +457,7 @@ public sealed class JvmBuild
         List<JvmModule> order = [.. snapshot.Modules
             .SelectMany(module => IdeaJvmBuildAdapter.CompileOrder(snapshot, module))
             .DistinctBy(module => module.Id, StringComparer.Ordinal)
-            .Where(IdeaJvmBuildAdapter.HasSources)];
+            .Where(IdeaJvmBuildAdapter.HasCompilableContent)];
         if (order.Count == 0)
         {
             throw new InvalidDataException("The project has no Java sources to compile.");

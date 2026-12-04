@@ -18,7 +18,7 @@ Update this table at the end of every session.
 | Step | Scope | Suggested Branch | Status | Commit | Verification |
 |---|---|---|---|---|---|
 | **0** | What the lectures need, decisions, spike, mockup | — | **Design drafted** (mockup pending) | — | Spike: forms compiled outside IntelliJ and drawn headless (§4) |
-| **1** | Compile & run forms in IntelliJ projects (`jvm/form-compiler`) | `feature/swing-form-designer` | **Done** (uncommitted) | — | 11 Gradle tests (`FormCompilerTest`); 4 .NET `FormCompilerTests` + the opt-in debug test (`WAYFARER_DEBUG_ACCEPTANCE=1`) pass |
+| **1** | Compile & run forms in IntelliJ projects (`jvm/form-compiler`) | `feature/swing-form-designer` | **Done** | `374d704` + review fixes | 11 Gradle tests (`FormCompilerTest`); 8 .NET `FormCompilerTests` + opt-in debug test (`WAYFARER_DEBUG_ACCEPTANCE=1`) + Astra Medium review fixes pass |
 | **2** | Out-of-process Swing previewer (`jvm/form-previewer`) | `swing-step-2-previewer` | Not started | | |
 | **3** | `.form` tabs: `Code \| Split \| Design` shell, read-only tree, shared designer surface | `swing-step-3-split` | Not started | | |
 | **4** | Design mode editing: Palette, grid drops, Component Tree, Property editor | `swing-step-4-designer` | Not started | | |

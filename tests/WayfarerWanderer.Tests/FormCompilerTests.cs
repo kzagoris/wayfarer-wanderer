@@ -186,6 +186,134 @@ public sealed class FormCompilerTests
         }
     }
 
+    [Fact]
+    public async Task RenamingTheBoundClassFailsTheNextBuildInsteadOfKeepingStaleBytecode()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        (string root, WorkspaceSnapshot snapshot, _) = await ImportAsync("idea/forms", cancel);
+        try
+        {
+            ProcessResult first = await new JvmBuild().RunAsync(snapshot, new JvmBuildRequest(root, ".", "classes", []), cancellationToken: cancel);
+            Assert.True(first.ExitCode == 0, string.Join(Environment.NewLine, first.Output.Select(line => line.Line)));
+
+            // Rename Main to RenamedMain while Main.form still binds to Main.
+            string src = Path.Combine(root, "src");
+            File.Delete(Path.Combine(src, "Main.java"));
+            await File.WriteAllTextAsync(Path.Combine(src, "RenamedMain.java"), "public class RenamedMain {}\n", cancel);
+            await File.WriteAllTextAsync(Path.Combine(src, "FormProbe.java"), "public class FormProbe {}\n", cancel);
+
+            ProcessResult second = await new JvmBuild().RunAsync(snapshot, new JvmBuildRequest(root, ".", "classes", []), cancellationToken: cancel);
+            Assert.NotEqual(0, second.ExitCode);
+            Assert.Contains(second.Output, line => line.Line.Contains("Class to bind does not exist: Main", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Close(root);
+        }
+    }
+
+    [Fact]
+    public async Task FormsInResourceRootsAndSidecarResourcesInSourceRootsAreBuiltAndCopied()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        (string root, WorkspaceSnapshot snapshot, Jdk jdk) = await ImportAsync("idea/forms", cancel);
+        try
+        {
+            // Move Main.form into a MainResources root and place a sidecar resource in src/ beside the Java source.
+            string resources = Directory.CreateDirectory(Path.Combine(root, "resources")).FullName;
+            File.Move(Path.Combine(root, "src", "Main.form"), Path.Combine(resources, "Main.form"));
+            await File.WriteAllTextAsync(Path.Combine(root, "src", "labels.properties"), "title=Hello\n", cancel);
+            // A nested test root under src/ must not be treated as production forms.
+            string nestedTest = Directory.CreateDirectory(Path.Combine(root, "src", "nested-test")).FullName;
+            await File.WriteAllTextAsync(Path.Combine(nestedTest, "Broken.form"),
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><form xmlns=\"http://www.intellij.com/uidesigner/form/\" version=\"1\" bind-to-class=\"DoesNotExist\"/>\n", cancel);
+
+            JvmModule original = Assert.Single(snapshot.Modules);
+            JvmModule updated = original with
+            {
+                SourceRoots =
+                [
+                    .. original.SourceRoots,
+                    new JvmSourceRoot(resources, JvmSourceKind.MainResources),
+                    new JvmSourceRoot(nestedTest, JvmSourceKind.TestJava),
+                ],
+            };
+            WorkspaceSnapshot withResources = snapshot with { Modules = [updated] };
+
+            Assert.Equal([Path.Combine(resources, "Main.form")], FormCompiler.Forms(updated));
+            ProcessResult built = await new JvmBuild().RunAsync(withResources, new JvmBuildRequest(root, ".", "classes", []), cancellationToken: cancel);
+            Assert.True(built.ExitCode == 0, string.Join(Environment.NewLine, built.Output.Select(line => line.Line)));
+
+            string output = Path.Combine(root, "out", "production", "Forms");
+            Assert.True(Contains(await File.ReadAllBytesAsync(Path.Combine(output, "Main.class"), cancel), "$$$setupUI$$$"u8));
+            Assert.True(File.Exists(Path.Combine(output, "labels.properties")));
+            Assert.False(File.Exists(Path.Combine(output, "Main.java")));
+
+            string java = Path.Combine(jdk.Home, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java");
+            ProcessResult probe = await new ChildProcessRunner().RunAsync(
+                ChildProcesses.Command(java, ["-Djava.awt.headless=true", "-cp", output, "FormProbe"], root), cancellationToken: cancel);
+            Assert.True(probe.ExitCode == 0, string.Join("\n", probe.Output.Select(line => line.Line)));
+        }
+        finally
+        {
+            Close(root);
+        }
+    }
+
+    [Fact]
+    public async Task AFormOnlyModuleWithNoJavaSourcesIsStillCheckedByBuildProject()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        (string root, WorkspaceSnapshot snapshot, _) = await ImportAsync("idea/forms", cancel);
+        try
+        {
+            // Delete every Java source in the module, leaving only Main.form bound to Main.
+            foreach (string javaFile in Directory.EnumerateFiles(Path.Combine(root, "src"), "*.java"))
+            {
+                File.Delete(javaFile);
+            }
+            ProcessResult built = await new JvmBuild().RunAsync(snapshot, new JvmBuildRequest(root, ".", "classes", []), cancellationToken: cancel);
+            Assert.NotEqual(0, built.ExitCode);
+            Assert.Contains(built.Output, line => line.Line.Contains("Class to bind does not exist: Main", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Close(root);
+        }
+    }
+
+    [Fact]
+    public void Jdk8UsesSourceAndTargetInsteadOfReleaseAndDiagnosticsParseFormLocations()
+    {
+        string root = Directory.CreateTempSubdirectory("wayfarer-jdk8-").FullName;
+        try
+        {
+            string src = Directory.CreateDirectory(Path.Combine(root, "src")).FullName;
+            File.WriteAllText(Path.Combine(src, "Main.java"), "public class Main {}\n");
+            string jdk8 = Directory.CreateDirectory(Path.Combine(root, "jdk8")).FullName;
+            JvmToolchain toolchain = new(jdk8, 8, "1.8");
+            string output = Path.Combine(root, "out");
+            JvmModule module = new("app", "app", root, [new JvmSourceRoot(src, JvmSourceKind.MainJava)],
+                new JvmClasspath([], [], [output]), toolchain, toolchain, toolchain, ["classes"], []);
+            WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Idea, Path.Combine(root, "app.iml"), toolchain, [module]);
+
+            var command = new IdeaJvmBuildAdapter().Command(snapshot, new JvmBuildRequest(root, "app", "classes", []));
+            Assert.DoesNotContain("--release", command.ArgumentList);
+            Assert.Contains("-source", command.ArgumentList);
+            Assert.Contains("-target", command.ArgumentList);
+
+            Assert.Equal(new OutputDiagnostics.SourceLocation("/tmp/my app/src/Main.form", 11, 1),
+                OutputDiagnostics.Location("/tmp/my app/src/Main.form:11: error: Cannot bind: field does not exist: Main.results"));
+            Assert.Equal(new OutputDiagnostics.SourceLocation(@"C:\Users\Student Name\Main.form", 14, 3),
+                OutputDiagnostics.Location(@"C:\Users\Student Name\Main.form:14:3: warning: Duplicate binding"));
+            Assert.Null(OutputDiagnostics.Location("1 error"));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Fact(SkipUnless = nameof(RunDebugAcceptance), Skip = "Set WAYFARER_DEBUG_ACCEPTANCE=1 to build the IntelliJ form project and debug it.")]
     public async Task DebuggingStopsInTheConstructorWithTheFormsFieldsSet()
     {

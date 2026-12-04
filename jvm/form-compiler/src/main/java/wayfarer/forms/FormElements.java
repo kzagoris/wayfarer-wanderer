@@ -175,11 +175,70 @@ public final class FormElements {
                 return null;
             }
             if (attribute.equals("id")) {
-                id = text.substring(at + 1, close);
+                id = unescape(text.substring(at + 1, close));
             }
             at = close + 1;
         }
         return null;
+    }
+
+    /** Decodes XML character references and predefined entities in an attribute value so {@code id} lookups match what
+     *  the XML parser gives the form compiler. */
+    static String unescape(String value) {
+        if (value.indexOf('&') < 0) {
+            return value;
+        }
+        StringBuilder out = new StringBuilder(value.length());
+        int length = value.length();
+        for (int i = 0; i < length; ) {
+            char c = value.charAt(i);
+            if (c == '&') {
+                int semi = value.indexOf(';', i + 1);
+                if (semi > i + 1) {
+                    String ref = value.substring(i + 1, semi);
+                    int codePoint = decodeReference(ref);
+                    if (codePoint >= 0) {
+                        out.appendCodePoint(codePoint);
+                        i = semi + 1;
+                        continue;
+                    }
+                }
+            }
+            out.append(c);
+            i++;
+        }
+        return out.toString();
+    }
+
+    private static int decodeReference(String ref) {
+        if (ref.equals("amp")) {
+            return '&';
+        }
+        if (ref.equals("lt")) {
+            return '<';
+        }
+        if (ref.equals("gt")) {
+            return '>';
+        }
+        if (ref.equals("quot")) {
+            return '"';
+        }
+        if (ref.equals("apos")) {
+            return '\'';
+        }
+        if (ref.startsWith("#")) {
+            try {
+                int code = ref.length() > 1 && (ref.charAt(1) == 'x' || ref.charAt(1) == 'X')
+                    ? Integer.parseInt(ref.substring(2), 16)
+                    : Integer.parseInt(ref.substring(1), 10);
+                if (Character.isValidCodePoint(code)) {
+                    return code;
+                }
+            } catch (NumberFormatException ignored) {
+                return -1;
+            }
+        }
+        return -1;
     }
 
     private static int skipPast(String text, int from, String end) {

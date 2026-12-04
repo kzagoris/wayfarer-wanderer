@@ -26,7 +26,7 @@ public static class FormCompiler
         List<string> forms = [];
         foreach (JvmSourceRoot root in MainRoots(module))
         {
-            forms.AddRange(Directory.EnumerateFiles(root.Path, "*.form", SearchOption.AllDirectories));
+            forms.AddRange(IdeaJvmBuildAdapter.EnumerateRootFiles(module, root, "*.form"));
         }
         forms.Sort(StringComparer.Ordinal);
         return forms;
@@ -89,5 +89,5 @@ public static class FormCompiler
         $"Module '{module.Name}' has GUI Designer forms (.form), but Wayfarer's form compiler (form-compiler/form-compiler.jar) was not found.";
 
     private static IEnumerable<JvmSourceRoot> MainRoots(JvmModule module) =>
-        module.SourceRoots.Where(root => root.Kind is JvmSourceKind.MainJava or JvmSourceKind.MainKotlin && Directory.Exists(root.Path));
+        module.SourceRoots.Where(root => root.Kind is JvmSourceKind.MainJava or JvmSourceKind.MainKotlin or JvmSourceKind.MainResources && Directory.Exists(root.Path));
 }

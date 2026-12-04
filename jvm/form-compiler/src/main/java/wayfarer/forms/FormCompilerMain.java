@@ -3,6 +3,7 @@ package wayfarer.forms;
 import java.io.File;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.io.UnsupportedEncodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
@@ -35,7 +36,17 @@ public final class FormCompilerMain {
     }
 
     public static void main(String[] args) {
-        System.exit(run(args, System.out, System.err));
+        PrintStream out = utf8(System.out);
+        PrintStream err = utf8(System.err);
+        System.exit(run(args, out, err));
+    }
+
+    private static PrintStream utf8(PrintStream stream) {
+        try {
+            return new PrintStream(stream, true, StandardCharsets.UTF_8.name());
+        } catch (UnsupportedEncodingException e) {
+            return stream;
+        }
     }
 
     static int run(String[] args, PrintStream out, PrintStream err) {

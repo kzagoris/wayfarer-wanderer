@@ -25,6 +25,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 import javax.swing.JButton;
@@ -264,31 +265,79 @@ class FormCompilerTest {
     @Test
     void theElementsAreFoundAtTheirLinesAndColumns() {
         String text = "<?xml version=\"1.0\"?>\r\n<form bind-to-class=\"A\">\n  <!-- <component id=\"x\"/> -->\n"
-            + "  <grid id=\"1\"\n    binding=\"p\">\n    <component class='a' id='2'/>\n  </grid>\n</form>\n";
+            + "  <grid id=\"1\"\n    binding=\"p\">\n    <component class='a' id='2'/>\n    <component class='b' id=\"a&#49;b&#x32;c\"/>\n  </grid>\n</form>\n";
         FormElements elements = FormElements.scan(text);
-        assertEquals(List.of("form", "grid", "component"), elements.elements().stream().map(e -> e.name).toList());
+        assertEquals(List.of("form", "grid", "component", "component"), elements.elements().stream().map(e -> e.name).toList());
         assertEquals(2, elements.lineOf(null));
         assertEquals(4, elements.lineOf("1"));
         assertEquals(3, elements.byId("1").column);
         assertEquals(6, elements.lineOf("2"));
         assertEquals(5, elements.byId("2").column);
         assertEquals(2, elements.byId("2").depth);
+        assertEquals(7, elements.lineOf("a1b2c"), "XML character references in id are decoded");
         assertEquals(2, elements.lineOf("x"), "a commented-out element is not one");
     }
 
-    /** As the build runs it: its own process, the arguments in a file, paths with spaces. */
+    /** As the build runs it: its own process, the arguments in a file, paths with spaces and non-ASCII names. */
     @Test
     void theProcessReadsItsArgumentsFromAFile() throws Exception {
         Project project = project("grid");
         Path arguments = temp.resolve("form arguments.txt");
         Files.write(arguments, List.of("--output", project.out.toString(), "--classpath", "", "--source-root", project.src.toString(),
             project.form("Main.form").toString()), StandardCharsets.UTF_8);
-        String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
-        Process process = new ProcessBuilder(java, "-Djava.awt.headless=true", "-cp", System.getProperty("wayfarer.formCompilerClasspath"),
-            "wayfarer.forms.FormCompilerMain", "@" + arguments).redirectErrorStream(true).start();
-        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertTrue(process.waitFor(60, TimeUnit.SECONDS));
-        assertEquals(0, process.exitValue(), output);
+        ProcessOutput run = runProcess(arguments);
+        assertEquals(0, run.exitCode, run.output);
         assertTrue(FormCompiler.hasMethod(project.classBytes("Main"), "$$$setupUI$$$"));
+
+        // Non-ASCII diagnostic paths stay UTF-8 even if the JVM's default file.encoding is ASCII.
+        Path missing = Files.writeString(project.src.resolve("Φόρμα — Main.form"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                + "<form xmlns=\"http://www.intellij.com/uidesigner/form/\" version=\"1\" bind-to-class=\"MissingClass\"/>\n",
+            StandardCharsets.UTF_8);
+        Path missingArgs = temp.resolve("missing arguments.txt");
+        Files.write(missingArgs, List.of("--output", project.out.toString(), "--source-root", project.src.toString(), missing.toString()), StandardCharsets.UTF_8);
+        ProcessOutput error = runProcess(missingArgs, "-Dfile.encoding=US-ASCII");
+        assertEquals(1, error.exitCode, error.output);
+        assertTrue(error.output.contains(missing + ":2: error: Class to bind does not exist: MissingClass"), error.output);
+    }
+
+    private static final class ProcessOutput {
+        final int exitCode;
+        final String output;
+
+        ProcessOutput(int exitCode, String output) {
+            this.exitCode = exitCode;
+            this.output = output;
+        }
+    }
+
+    private static ProcessOutput runProcess(Path arguments, String... extraVmOptions) throws Exception {
+        String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        List<String> command = new ArrayList<>();
+        command.add(java);
+        command.add("-Djava.awt.headless=true");
+        for (String option : extraVmOptions) {
+            command.add(option);
+        }
+        command.add("-cp");
+        command.add(System.getProperty("wayfarer.formCompilerClasspath"));
+        command.add("wayfarer.forms.FormCompilerMain");
+        command.add("@" + arguments);
+        Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
+        CompletableFuture<String> drained = CompletableFuture.supplyAsync(() -> {
+            try {
+                return new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                return e.toString();
+            }
+        });
+        boolean finished = process.waitFor(60, TimeUnit.SECONDS);
+        if (!finished) {
+            process.destroyForcibly();
+            process.waitFor(5, TimeUnit.SECONDS);
+        }
+        String output = drained.get(10, TimeUnit.SECONDS);
+        assertTrue(finished, "form-compiler timed out:\n" + output);
+        return new ProcessOutput(process.exitValue(), output);
     }
 }

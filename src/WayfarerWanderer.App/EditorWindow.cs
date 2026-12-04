@@ -283,7 +283,23 @@ public sealed partial class EditorWindow : Window
         Closed += (_, _) => Themes.LayoutChanged -= followTheme;
     }
 
-    private BuildToolWindow MakeBuildTool() => buildTool = new BuildToolWindow();
+    private BuildToolWindow MakeBuildTool()
+    {
+        BuildToolWindow tool = buildTool = new BuildToolWindow();
+        tool.LocationChosen += (_, location) =>
+        {
+            string path = location.Path;
+            if (!Path.IsPathRooted(path) && Session?.Root is { Length: > 0 } root)
+            {
+                path = Path.Combine(root, path);
+            }
+            if (File.Exists(path))
+            {
+                NavigateTo(path, new TextPosition(Math.Max(0, location.Line - 1), Math.Max(0, location.Column - 1)));
+            }
+        };
+        return tool;
+    }
 
     private TestToolWindow MakeTestsTool()
     {
