@@ -248,6 +248,7 @@ public sealed partial class SettingsDialog : IdeWindow
             "soft wrap wrapping long lines width markdown text files masks",
             "A file whose name matches opens with its lines wrapped at the editor's width; View | Active Editor | Soft-Wrap turns it on or off for one.");
         Add(Declared.SoftWrapIndent);
+        Add(Declared.ReformatOnSave);
         Add(Declared.ShowWhitespaces);
         Add(Declared.WheelZoom);
 

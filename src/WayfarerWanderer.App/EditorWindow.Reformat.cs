@@ -3,6 +3,7 @@ using Passenger.Core;
 using Passenger.Editor;
 using Passenger.Text;
 using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.App.Shell.Workspace;
 using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App;
@@ -65,13 +66,50 @@ public sealed partial class EditorWindow
                     StatusText = was;
                     return;
                 }
-                StatusText = Applied(asked, answer, within, file.Indentation.Options, file.Name) + note;
+                StatusText = Applied(asked, answer, within, file) + note;
             }
         }
         catch (Exception error) when (error is OperationCanceledException or IOException or InvalidOperationException or JsonException
             or TimeoutException or InvalidDataException or KeyNotFoundException or NotSupportedException)
         {
             StatusText = error is NotSupportedException ? error.Message : $"{What} failed: {error.Message}";
+        }
+    }
+
+    private async Task<string> ReformatOnSaveAsync(OpenDocument file)
+    {
+        string path = file.Path;
+        string skipped = $"{file.Name} was not reformatted";
+        if (Language(path) is not { } language)
+            return $"{skipped}: Reformat Code supports Java and Kotlin files";
+        if (file.Text.IsReadOnly)
+            return $"{skipped}: the file is read-only";
+        if (FormattingProvider is null && !SemanticAvailable(path))
+            return semanticBusy ? $"{skipped}: the language service is busy"
+                : $"{skipped}: the file must belong to a trusted, loaded project";
+
+        CancellationToken lifetime = semanticLifetime.Token;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
+        deadline.CancelAfter(TimeSpan.FromSeconds(3));
+        try
+        {
+            var options = Reformatting.Options(file.Indentation.Options, file.Conventions);
+            var (asked, answer, within, _) = await AskFormatAsync(path, language, file.Text, null, options, deadline.Token);
+            using (asked)
+            {
+                deadline.Token.ThrowIfCancellationRequested();
+                if (FindOpenDocument(path) != file.Text || !file.IsModified)
+                    return $"{skipped}: the file was moved, closed or saved meanwhile";
+                return Applied(asked, answer, within, file, skipped);
+            }
+        }
+        catch (OperationCanceledException) when (!lifetime.IsCancellationRequested && deadline.IsCancellationRequested)
+        {
+            return $"{skipped}: the language server took longer than 3 seconds";
+        }
+        catch (Exception error)
+        {
+            return $"{skipped}: {error.Message}";
         }
     }
 
@@ -87,7 +125,7 @@ public sealed partial class EditorWindow
             ChangeTracker tracked = new(document);
             try
             {
-                return (tracked, await provider(path, lines, options, cancel), lines, null);
+                return (tracked, await provider(path, lines, options, cancel).WaitAsync(cancel), lines, null);
             }
             catch
             {
@@ -95,7 +133,7 @@ public sealed partial class EditorWindow
                 throw;
             }
         }
-        JvmLanguageClient client = await LanguageClientAsync(path, cancel);
+        JvmLanguageClient client = await LanguageClientAsync(path, cancel).WaitAsync(cancel);
         string server = language == "kotlin" ? "the Kotlin language server" : "the Java language server";
         string Server = "T" + server[1..];
         if (!client.Formats && !client.FormatsRanges)
@@ -113,7 +151,7 @@ public sealed partial class EditorWindow
             {
                 throw new InvalidOperationException("the file kept changing while it was sent to its language server");
             }
-            client = await LanguageClientAsync(path, cancel);
+            client = await LanguageClientAsync(path, cancel).WaitAsync(cancel);
         }
         ChangeTracker asked = new(document);
         try
@@ -127,9 +165,9 @@ public sealed partial class EditorWindow
                     textDocument = DocumentId(path),
                     range = new { start = Point(text.GetPosition(lines!.Value.Start)), end = Point(text.GetPosition(lines.Value.End)) },
                     options,
-                }, cancel)
+                }, cancel).WaitAsync(cancel)
                 : client.Formats
-                    ? await client.RequestAsync("textDocument/formatting", new { textDocument = DocumentId(path), options }, cancel)
+                    ? await client.RequestAsync("textDocument/formatting", new { textDocument = DocumentId(path), options }, cancel).WaitAsync(cancel)
                     : throw new NotSupportedException($"{Server} lays out only a selection: select the lines to reformat");
             return (asked, answer, ranged ? lines : null, note);
         }
@@ -142,26 +180,30 @@ public sealed partial class EditorWindow
 
     /// <summary>A format answer applied to the text as it is now, as one undo step, the carets carried through it; what it
     /// came to, for the status bar.</summary>
-    private string Applied(ChangeTracker asked, JsonElement answer, TextRange? within, IndentOptions indent, string name)
+    private string Applied(ChangeTracker asked, JsonElement answer, TextRange? within, OpenDocument file, string refusal = "Reformat Code was not applied")
     {
         TextDocument document = asked.Document;
-        List<TextEdit> laid = Reformatting.Edits(asked.Snapshot, answer, document.LineEnding, indent, within);
+        List<TextEdit> laid = Reformatting.Edits(asked.Snapshot, answer, document.LineEnding, file.Indentation.Options, within);
         if (laid.Count == 0)
         {
-            return within is null ? $"{name} is already formatted" : "The selected lines are already formatted";
+            return within is null ? $"{file.Name} is already formatted" : "The selected lines are already formatted";
         }
         if (document.IsReadOnly)
         {
-            return $"Reformat Code was not applied: {name} is read-only";
+            return $"Reformat Code was not applied: {file.Name} is read-only";
         }
         if (asked.Map(laid) is not { } mapped)
         {
-            return "Reformat Code was not applied: the code it changes was edited meanwhile";
+            return $"{refusal}: the code it changes was edited meanwhile";
         }
-        SelectionSet before = Editor.Selections;
+        bool shown = ReferenceEquals(Editor.Document, document);
+        var view = EditorTabs.ViewOf(file);
+        SelectionSet before = shown ? Editor.Selections : view.Selections;
+        SelectionSet after = TextEditing.MapThrough(before, mapped);
         document.BreakUndoGroup();
-        document.Edit(mapped, before, TextEditing.MapThrough(before, mapped));
+        document.Edit(mapped, before, after);
+        if (!shown) EditorTabs.Remember(file, after, view.Scroll);
         document.BreakUndoGroup();
-        return within is null ? $"Reformatted {name}" : "Reformatted the selected lines";
+        return within is null ? $"Reformatted {file.Name}" : "Reformatted the selected lines";
     }
 }

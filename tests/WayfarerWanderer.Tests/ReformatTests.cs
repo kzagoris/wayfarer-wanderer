@@ -121,6 +121,114 @@ public sealed class ReformatTests
     }
 
     [AvaloniaFact]
+    public void SaveAllFormatsOnlyChangedFilesIncludingBackgroundTabs()
+    {
+        string root = Directory.CreateTempSubdirectory("wayfarer-format-save-all-").FullName;
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.Show();
+        var settings = window.SettingsKept.Value;
+        try
+        {
+            window.SettingsKept.Update(s => s with { ReformatOnSave = true });
+            Open(window, root, "Clean.java", Messy);
+            string first = Open(window, root, "First.java", "");
+            window.Editor.Document.SetText(Messy, window.Editor.Selections);
+            string second = Open(window, root, "Second.java", "");
+            window.Editor.Document.SetText(Messy, window.Editor.Selections);
+            window.Editor.Selections = SelectionSet.Single(new Selection(0, 5));
+            List<string> requests = [];
+            window.FormattingProvider = (path, lines, _, _) =>
+            {
+                Assert.Null(lines);
+                requests.Add(path);
+                return Task.FromResult(WholeFile(Messy, Laid));
+            };
+
+            Assert.Null(window.Actions.Registry.Run(AppActions.SaveAll));
+
+            Assert.Equal(new[] { first, second }.Order(), requests.Order());
+            Assert.Equal(Laid, File.ReadAllText(first));
+            Assert.Equal(Laid, File.ReadAllText(second));
+            Assert.Equal(second, window.SourcePath);
+        }
+        finally
+        {
+            window.SettingsKept.Update(_ => settings);
+            window.Close();
+            Directory.Delete(root, true);
+        }
+    }
+
+    [AvaloniaFact]
+    public void ClosingAModifiedTabSavesWithoutRequestingFormatting()
+    {
+        string root = Directory.CreateTempSubdirectory("wayfarer-format-implicit-save-").FullName;
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.Show();
+        var settings = window.SettingsKept.Value;
+        try
+        {
+            window.SettingsKept.Update(s => s with { ReformatOnSave = true });
+            string path = Open(window, root, "Main.java", "");
+            window.Editor.Document.SetText(Messy, window.Editor.Selections);
+            int requests = 0;
+            window.FormattingProvider = (_, _, _, _) =>
+            {
+                requests++;
+                return Task.FromResult(WholeFile(Messy, Laid));
+            };
+
+            Assert.True(window.CloseTab(window.EditorTabs.Active!));
+
+            Assert.Equal(0, requests);
+            Assert.Equal(Messy, File.ReadAllText(path));
+        }
+        finally
+        {
+            window.SettingsKept.Update(_ => settings);
+            window.Close();
+            Directory.Delete(root, true);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task SaveWritesTheLatestTextAfterTimeoutAndIgnoresALateAnswer()
+    {
+        string root = Directory.CreateTempSubdirectory("wayfarer-format-save-timeout-").FullName;
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.Show();
+        var settings = window.SettingsKept.Value;
+        try
+        {
+            window.SettingsKept.Update(s => s with { ReformatOnSave = true });
+            string path = Open(window, root, "Main.java", "");
+            window.Editor.Document.SetText(Messy, window.Editor.Selections);
+            TaskCompletionSource<JsonElement> answer = new();
+            window.FormattingProvider = (_, _, _, _) => answer.Task;
+            TaskCompletionSource saved = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            window.EditorTabs.Active!.Saved += (_, _) => saved.TrySetResult();
+
+            Assert.Null(window.Actions.Registry.Run(AppActions.Save));
+            string latest = Messy + "// edited while waiting";
+            window.Editor.Document.SetText(latest, window.Editor.Selections);
+            await saved.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Contains("3 seconds", window.StatusText);
+            Assert.Equal(latest, File.ReadAllText(path));
+
+            answer.SetResult(WholeFile(Messy, Laid));
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(latest, Text(window));
+            Assert.False(window.Editor.Document.IsModified);
+        }
+        finally
+        {
+            window.SettingsKept.Update(_ => settings);
+            window.Close();
+            Directory.Delete(root, true);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task ASelectionAsksForItsLinesAlone()
     {
         string root = Directory.CreateTempSubdirectory("wayfarer-reformat-lines-").FullName;

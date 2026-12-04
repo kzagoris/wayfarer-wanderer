@@ -44,8 +44,10 @@ public sealed partial class EditorWindow
     public CompletionPopup Completion => completionPopup ??= NewCompletionPopup();
 
     private static string? Language(string path) => Path.GetExtension(path) switch { ".kt" => "kotlin", ".java" => "java", _ => null };
-    private bool SemanticAvailable() => !semanticBusy && Session is { IsTrusted: true, Snapshot: not null } session &&
-        SourcePath is { } path && Language(path) != null && PathNames.IsUnder(PathNames.Canonical(path), PathNames.Canonical(session.Root));
+    private bool SemanticAvailable() => SemanticAvailable(SourcePath);
+
+    private bool SemanticAvailable(string? path) => !semanticBusy && Session is { IsTrusted: true, Snapshot: not null } session &&
+        path is not null && Language(path) != null && PathNames.IsUnder(PathNames.Canonical(path), PathNames.Canonical(session.Root));
 
     private void AddSemanticActions()
     {

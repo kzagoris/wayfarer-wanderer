@@ -103,13 +103,11 @@ views rarely use `$` references, so this waits.
 Code, with each keymap's keys (Ctrl+Alt+L in IntelliJ IDEA's). It lays out the selected lines, or the whole file, through
 the language server, as one undo step. JDT LS lays Java out in IntelliJ IDEA's default style by Wayfarer's Eclipse
 profile (`src/WayfarerWanderer.Jvm/Formatter/intellij-java.xml`, adapted from OpenIDEA, `JdtFormatter.cs`); kotlin-lsp
-uses IntelliJ's own formatter. The file's indentation goes with each request, and JDT LS follows it.
+uses IntelliJ's own formatter. The file's indentation goes with each request, and JDT LS follows it. Settings › Editor ›
+Reformat on save applies whole-file formatting to changed files on Save and Save All, with a three-second wait per file.
 
 Left to do, roughly in order of use:
 
-- **Reformat on save.** `AppSettings.ReformatOnSave` exists but nothing reads it, and Settings doesn't show it. Run
-  Reformat Code on each changed file before an explicit save (never autosave), waiting at most 3 seconds for the server,
-  as Passenger's `CodeActions.ReformatOnSaveAsync` does, and say why a file was left as it was.
 - **Optimize Imports** (Ctrl+Alt+O): JDT LS's `source.organizeImports` code action. IntelliJ's star thresholds (5
   classes, 3 static names) would go in the settings document as `java.sources.organizeImports.starThreshold` and
   `staticStarThreshold` (JDT LS's own default is 99).

@@ -168,8 +168,7 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     /// scrolls.</summary>
     public bool WheelZoom { get; init; }
 
-    /// <summary>"Reformat on save": a save (File, Save All) first reformats each changed file as Reformat Code does, but one
-    /// a language's own on-save formatting takes (Prettier's Run on save, GDScript's Reformat on save).</summary>
+    /// <summary>Reformat changed Java and Kotlin files before an explicit Save or Save All.</summary>
     public bool ReformatOnSave { get; init; }
 
     /// <summary>"Ensure a final line break on save": every save, autosave too, ends a file with a line break where no

@@ -138,20 +138,45 @@ public sealed partial class EditorWindow
             () => UnawaitedWork.Observe(PickWorkspaceAsync())) { KeepsMenuOrder = true, Words = ["Open Folder", "Open Project"] });
         Actions.Add(new EditorAction(EditorActions.OpenSource, "Open File…", () => true,
             () => UnawaitedWork.Observe(PickSourceAsync())) { KeepsMenuOrder = true });
-        Actions.Add(new EditorAction(EditorActions.SaveSource, "Save", () => SourcePath != null, SaveSource));
+        Actions.Add(new EditorAction(EditorActions.SaveSource, "Save", () => SourcePath != null,
+            () => UnawaitedWork.Observe(SaveExplicitlyAsync(all: false))));
         Actions.Registry.Add(new Shell.IdeAction(Shell.AppActions.SaveAll, "Save All", "File", _ =>
-            UnawaitedWork.Observe(SaveAllAsync()))
+            UnawaitedWork.Observe(SaveExplicitlyAsync(all: true)))
         {
             WhyNot = _ => documents.Values.Any(d => d.IsModified) ? null : "No modified files to save",
         });
     }
 
-    private async Task SaveAllAsync()
+    private async Task SaveExplicitlyAsync(bool all)
     {
-        if (await SaveAllFirstAsync(null, CancellationToken.None) is { } refused)
+        if (!SettingsKept.Value.ReformatOnSave)
         {
-            StatusText = refused;
+            if (!all) SaveSource();
+            else if (SaveAllModified() is { } refused) StatusText = refused;
+            return;
         }
+
+        OpenDocument[] files = all ? [.. documents.Values.Where(d => d.IsModified)]
+            : SourcePath is { } path ? [documents[path]] : [];
+        List<string> results = [];
+        foreach (OpenDocument file in files)
+        {
+            if (FindOpenDocument(file.Path) != file.Text) continue;
+            if (file.IsModified)
+            {
+                string originalPath = file.Path;
+                results.Add(await ReformatOnSaveAsync(file));
+                if (FindOpenDocument(originalPath) != file.Text || !file.IsModified) continue;
+            }
+            else if (all) continue;
+
+            if (TrySaveDocument(file) is { } refused)
+            {
+                results.Insert(0, $"{file.Name} could not be saved: {refused}");
+                break;
+            }
+        }
+        if (results.Count > 0) StatusText = string.Join(" · ", results);
     }
 
     private void ToggleCurrentBreakpoint()

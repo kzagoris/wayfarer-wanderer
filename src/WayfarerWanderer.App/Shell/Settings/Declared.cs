@@ -207,6 +207,10 @@ public static class Declared
         new(D.EditorPage, "Opacity of problems at the end of the line", "errors warnings diagnostics problems messages inline end of line error lens virtual text opacity transparency fade dim faded java kotlin",
             "How strongly the messages written after the code show. Lower fades them so they draw the eye less than the code."), "%");
 
+    public static readonly ToggleSetting ReformatOnSave = new(s => s.ReformatOnSave, (s, v) => s with { ReformatOnSave = v },
+        new(D.EditorPage, "Reformat on save", "format code java kotlin save all",
+            "Reformat changed Java and Kotlin files when you choose Save or Save All."));
+
     public static readonly ToggleSetting SoftWrapIndent = new(s => s.SoftWrapIndent, (s, v) => s with { SoftWrapIndent = v },
         new(D.EditorPage, "Use the original line's indent for wrapped fragments", "soft wrap wrapped indent indentation fragments"));
 
