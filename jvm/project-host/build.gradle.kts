@@ -36,3 +36,12 @@ tasks.register<Sync>("stageComposePreviewer") {
     into(target)
     from(project(":compose-previewer").tasks.named("jar")) { rename { "compose-previewer.jar" } }
 }
+
+// Stages the form compiler's jar with its dependencies in lib/ beside it, as its manifest's Class-Path names them:
+// ./gradlew stageFormCompiler -PformCompilerStageDir=<folder>
+tasks.register<Sync>("stageFormCompiler") {
+    val target = providers.gradleProperty("formCompilerStageDir").orElse(layout.buildDirectory.dir("stage-form-compiler").map { it.asFile.path })
+    into(target)
+    from(project(":form-compiler").tasks.named("jar")) { rename { "form-compiler.jar" } }
+    from(project(":form-compiler").configurations.named("runtimeClasspath")) { into("lib") }
+}

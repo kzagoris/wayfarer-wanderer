@@ -4,6 +4,7 @@
 // maven-model       - loaded beside the wrapper-selected Maven's own jars, in a class loader of its own
 // fxml-previewer    - draws .fxml files with a project's own JavaFX for the preview pane (jvm/fxml-previewer)
 // compose-previewer - draws a Kotlin file's @Preview functions with a module's own Compose (jvm/compose-previewer)
+// form-compiler     - instruments the classes IntelliJ GUI Designer forms are bound to, after javac (jvm/form-compiler)
 pluginManagement {
     repositories { gradlePluginPortal() }
 }
@@ -18,9 +19,20 @@ dependencyResolutionManagement {
         google {
             content { includeGroupByRegex("androidx\\..*") }
         }
+        // JetBrains' forms compiler and the IntelliJ platform jars it needs, for the form compiler; its repackaged ASM
+        // (org.jetbrains.intellij.deps) is published to IntelliJ's dependencies repository instead.
+        exclusiveContent {
+            forRepository { maven("https://cache-redirector.jetbrains.com/intellij-repository/releases") }
+            filter { includeGroupByRegex("com\\.jetbrains\\.intellij\\..*") }
+        }
+        exclusiveContent {
+            forRepository { maven("https://cache-redirector.jetbrains.com/intellij-dependencies") }
+            filter { includeGroup("org.jetbrains.intellij.deps") }
+        }
     }
 }
 rootProject.name = "wayfarer-project-host"
-include("host", "gradle-model", "maven-model", "fxml-previewer", "compose-previewer")
+include("host", "gradle-model", "maven-model", "fxml-previewer", "compose-previewer", "form-compiler")
 project(":fxml-previewer").projectDir = file("../fxml-previewer")
 project(":compose-previewer").projectDir = file("../compose-previewer")
+project(":form-compiler").projectDir = file("../form-compiler")

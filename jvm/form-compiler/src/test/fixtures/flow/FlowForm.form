@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<form xmlns="http://www.intellij.com/uidesigner/form/" version="1" bind-to-class="FlowForm">
+  <grid id="20001" binding="contentPane" layout-manager="FlowLayout" hgap="5" vgap="5" flow-align="1">
+    <constraints>
+      <xy x="20" y="20" width="400" height="80"/>
+    </constraints>
+    <properties/>
+    <border type="none"/>
+    <children>
+      <component id="20002" class="javax.swing.JButton" binding="first">
+        <constraints/>
+        <properties>
+          <text value="First"/>
+        </properties>
+      </component>
+      <component id="20003" class="javax.swing.JButton" binding="second">
+        <constraints/>
+        <properties>
+          <text value="Second"/>
+        </properties>
+      </component>
+    </children>
+  </grid>
+</form>

@@ -429,7 +429,12 @@ inherit older successful reports. Window close cancels the session's operations.
 
 A trusted folder whose only build file is an IntelliJ `.iml` is compiled with
 `javac` into `out/production/<module>` and launched with `java`. Maven and
-Gradle projects are unchanged. IntelliJ GUI Designer forms are not run.
+Gradle projects are unchanged. After `javac`, each module's IntelliJ GUI
+Designer forms (`.form`) are compiled into the classes they are bound to with
+JetBrains' own forms compiler, as IntelliJ does, and the form runtime
+(`com.intellij.uiDesigner.core`) is copied into the module's output. A form
+error fails the build like a `javac` error, at the form's line. Forms in Maven
+and Gradle projects are not compiled.
 
 The `--acceptance <case-file> --results <directory>` application mode runs the
 normal host through Avalonia's headless Skia platform and writes a PNG plus
@@ -468,6 +473,11 @@ It builds the Compose previewer too (`jvm/compose-previewer`, staged to
 `artifacts/compose-previewer`). It draws a Kotlin file's `@Preview` functions
 headless with `ImageComposeScene`, on the module's own JDK and runtime
 classpath, so the project's Compose version draws them. It needs no display.
+
+It builds the GUI form compiler too (`jvm/form-compiler`, staged to
+`artifacts/form-compiler` with its JetBrains jars in `lib/`). It runs on an
+IntelliJ module's compile JDK after `javac`; its third-party notices are in
+[`jvm/form-compiler/NOTICES.md`](jvm/form-compiler/NOTICES.md).
 
 See [JVM backend validation](docs/validation/jvm-backends.md) for the
 mixed-language fixture results.

@@ -18,7 +18,7 @@ Update this table at the end of every session.
 | Step | Scope | Suggested Branch | Status | Commit | Verification |
 |---|---|---|---|---|---|
 | **0** | What the lectures need, decisions, spike, mockup | — | **Design drafted** (mockup pending) | — | Spike: forms compiled outside IntelliJ and drawn headless (§4) |
-| **1** | Compile & run forms in IntelliJ projects (`jvm/form-compiler`) | `swing-step-1-compile` | Not started | | |
+| **1** | Compile & run forms in IntelliJ projects (`jvm/form-compiler`) | `feature/swing-form-designer` | **Done** (uncommitted) | — | 11 Gradle tests (`FormCompilerTest`); 4 .NET `FormCompilerTests` + the opt-in debug test (`WAYFARER_DEBUG_ACCEPTANCE=1`) pass |
 | **2** | Out-of-process Swing previewer (`jvm/form-previewer`) | `swing-step-2-previewer` | Not started | | |
 | **3** | `.form` tabs: `Code \| Split \| Design` shell, read-only tree, shared designer surface | `swing-step-3-split` | Not started | | |
 | **4** | Design mode editing: Palette, grid drops, Component Tree, Property editor | `swing-step-4-designer` | Not started | | |
@@ -158,8 +158,18 @@ Done in the scratchpad with JDK 27 and the 263.8311.190 jars. Nothing was added 
                                                    └───────────────────────────┘
 ```
 
-Both helpers are subprojects of `jvm/project-host`'s Gradle build, as `fxml-previewer` and `compose-previewer` are. They
-share the forms-compiler dependency, so they could also be one jar with two main classes. Decide that in Step 1.
+Both helpers are subprojects of `jvm/project-host`'s Gradle build, as `fxml-previewer` and `compose-previewer` are.
+
+**Decided in Step 1: two subprojects, two staged folders.** `jvm/form-compiler` is staged as
+`artifacts/form-compiler/form-compiler.jar` with the JetBrains jars in `lib/` beside it (named by the jar's
+`Class-Path`), and runs on the compile JDK with no project classpath on the JVM's own. Step 2's `jvm/form-previewer`
+is a subproject of its own (main `wayfarer.preview.FormPreviewMain`), staged the same way to
+`artifacts/form-previewer/` (its own `lib/`, about 1.4 MB again), because it runs differently: on the runtime JDK with
+the module's runtime classpath after its jar, and with the wire classes (`Json`, `Wire`, `Png`) carried from
+`fxml-previewer` as `compose-previewer` carries them. It takes `implementation(project(":form-compiler"))` to share
+`wayfarer.forms.FormElements` (each element's line, column and `id`, which the compiler already uses to place
+`FormErrorInfo`) and `FormCompiler.classFile`/`runtimeLocation`; make those `public` as needed. `form-compiler` is Java 8
+bytecode (`options.release = 8`), as the JetBrains jars are; the previewer can be the same or 17.
 
 ---
 
@@ -200,6 +210,22 @@ This alone makes Wayfarer usable for the lectures with forms made in the lab.
   prints that the fields are set.
 - An opt-in debug test stops at a breakpoint in the constructor after `addMouseListener`.
 - Manual: open a real L11 project made in IntelliJ, then Run and click **Run Me**.
+
+**As built:**
+- `FormCompilerMain [@file] --output DIR [--classpath PATH]... [--source-root DIR]... [FORM]...`. The build writes the
+  arguments to a temporary `@file`, one per line, so long classpaths and paths with spaces pass on every system and on
+  JDK 8. The source roots are the module's and those of the modules it needs, for nested forms. No FORM means every
+  `.form` under the source roots.
+- It follows IntelliJ's `FormsInstrumenter`: `AsmClassPropertiesProvider` (no Swing class is loaded), a missing bound
+  class is an **error** ("Class to bind does not exist: X"), a second form bound to the same class is a **warning**, an
+  alien (non-IntelliJ) form is skipped, and the runtime is copied when any form names a bound class. A form with errors
+  leaves its class as javac wrote it. Exit code 1 on any error, 2 for a bad command line.
+- `JvmBuild.CompileIdeaModuleAsync` runs javac and then, when the module has forms, the compiler, for the target module,
+  each dependency module, and every module of Build Project. Build output colours `X.form:N: error:` as javac errors
+  (`OutputDiagnostics`).
+- The JetBrains jars come from two repositories: `intellij-repository/releases` (`com.jetbrains.intellij.*`) and
+  `intellij-dependencies` (`org.jetbrains.intellij.deps`, for `asm-all`), each `exclusiveContent`. `jaxen` is excluded.
+  Their notices are `jvm/form-compiler/NOTICES.md`, shipped as `notices/FormCompiler/`.
 
 ### Step 2 — Swing previewer (`jvm/form-previewer`)
 

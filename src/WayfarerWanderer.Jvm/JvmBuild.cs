@@ -296,21 +296,51 @@ public sealed class JvmBuild
         }
         if (adapter is IdeaJvmBuildAdapter && snapshot.Module(request.Module) is { } target)
         {
-            // An IntelliJ module's dependency modules compile first, each with javac, as IntelliJ's build does.
+            // An IntelliJ module's dependency modules compile first, each with javac and then its forms, as IntelliJ's
+            // build does.
             foreach (JvmModule dependency in IdeaJvmBuildAdapter.CompileOrder(snapshot, target).Where(m => m.Id != target.Id && IdeaJvmBuildAdapter.HasSources(m)))
             {
-                ProcessResult compiled = await runner.RunAsync(adapter.Command(snapshot, request with { Module = dependency.Id }), output, cancellationToken).ConfigureAwait(false);
+                ProcessResult compiled = await CompileIdeaModuleAsync(snapshot, adapter, request with { Module = dependency.Id }, output, cancellationToken).ConfigureAwait(false);
                 if (compiled.ExitCode != 0)
                 {
                     return compiled;
                 }
             }
+            return await CompileIdeaModuleAsync(snapshot, adapter, request, output, cancellationToken).ConfigureAwait(false);
         }
         ProcessStartInfo start = adapter.Command(snapshot, request);
         // The wrapper runs on the JDK the import ran it on, never on the tooling JVM that runs the host.
         JvmModule? module = snapshot.Module(request.Module) ?? snapshot.Modules.FirstOrDefault();
         ProjectJdk.Apply(start, module?.ImportToolchain.Home);
         return await runner.RunAsync(start, output, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>One IntelliJ module compiled as IntelliJ's build compiles it: javac, then, when the module has GUI
+    /// Designer forms, the form compiler over the classes javac wrote (<see cref="FormCompiler"/>). A form's error fails
+    /// the build as a javac error does; the result carries both runs' output.</summary>
+    private async Task<ProcessResult> CompileIdeaModuleAsync(WorkspaceSnapshot snapshot, IJvmBuildAdapter adapter, JvmBuildRequest request,
+        Action<ProcessOutput>? output, CancellationToken cancellationToken)
+    {
+        ProcessStartInfo javac = adapter.Command(snapshot, request);
+        JvmModule? module = snapshot.Module(request.Module);
+        ProjectJdk.Apply(javac, module?.ImportToolchain.Home);
+        ProcessResult compiled = await runner.RunAsync(javac, output, cancellationToken).ConfigureAwait(false);
+        if (compiled.ExitCode != 0 || module is null || FormCompiler.Forms(module) is not { Count: > 0 } forms)
+        {
+            return compiled;
+        }
+        string jar = FormCompiler.Locate() ?? throw new InvalidDataException(FormCompiler.Missing(module));
+        string arguments = Path.Combine(Path.GetTempPath(), $"wayfarer-forms-{Guid.NewGuid():N}.txt");
+        try
+        {
+            FormCompiler.WriteArguments(arguments, FormCompiler.Arguments(snapshot, module, forms));
+            ProcessResult formed = await runner.RunAsync(FormCompiler.Command(module, jar, arguments), output, cancellationToken).ConfigureAwait(false);
+            return new ProcessResult(formed.ExitCode, [.. compiled.Output, .. formed.Output], compiled.Elapsed + formed.Elapsed);
+        }
+        finally
+        {
+            File.Delete(arguments);
+        }
     }
 
     /// <summary>The module a request names to build <paramref name="moduleId"/> alone: its id, but <c>":"</c> for a
@@ -332,7 +362,7 @@ public sealed class JvmBuild
         system == JvmBuildSystem.Gradle && sourceSet.Length > 0 && sourceSet != "main" ? sourceSet + "Classes" : "classes";
 
     /// <summary>An IntelliJ project built whole, as its Build Project does: each module with Java sources compiled with
-    /// javac, the modules it needs first, stopping at the first that fails.</summary>
+    /// javac and its forms compiled after, the modules it needs first, stopping at the first that fails.</summary>
     private async Task<ProcessResult> CompileEveryModuleAsync(WorkspaceSnapshot snapshot, IJvmBuildAdapter adapter, JvmBuildRequest request,
         Action<ProcessOutput>? output, CancellationToken cancellationToken)
     {
@@ -347,7 +377,7 @@ public sealed class JvmBuild
         ProcessResult compiled = null!;
         foreach (JvmModule module in order)
         {
-            compiled = await runner.RunAsync(adapter.Command(snapshot, request with { Module = module.Id }), output, cancellationToken).ConfigureAwait(false);
+            compiled = await CompileIdeaModuleAsync(snapshot, adapter, request with { Module = module.Id }, output, cancellationToken).ConfigureAwait(false);
             if (compiled.ExitCode != 0)
             {
                 return compiled;

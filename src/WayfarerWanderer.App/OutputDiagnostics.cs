@@ -23,7 +23,7 @@ internal static partial class OutputDiagnostics
     }
 
     private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
-    private const string SourcePosition = @"^.+?\.(?:java|kts?):\d+(?::\d+)?:\s*";
+    private const string SourcePosition = @"^.+?\.(?:java|kts?|form):\d+(?::\d+)?:\s*";
 
     [GeneratedRegex(@"^(?:\[ERROR\]|error:|ERROR\s+[-\[]|e:\s|FAILURE:|Cannot start\s)" +
         @"|^(?:\[INFO\]\s+)?BUILD (?:FAILED|FAILURE)\b|^> Task \S+ FAILED$" +
