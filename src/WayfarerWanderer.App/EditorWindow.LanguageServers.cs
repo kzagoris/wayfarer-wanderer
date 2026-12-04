@@ -13,6 +13,12 @@ public sealed partial class EditorWindow
     private readonly HashSet<string> dismissedLanguageServers = new(StringComparer.Ordinal);
     private KotlinLanguageServerExpiredException? expiredKotlinServer;
 
+    private CancellationTokenSource? serverDownload;
+    private string? downloadingLanguage;
+    private string? downloadStage;
+    private string? downloadFailure;
+    private readonly Button cancelServerDownload = new() { Content = "Cancel" };
+
     public Border LanguageServerBanner { get; private set; } = null!;
 
     public TextBlock LanguageServerBannerText { get; } = new() { VerticalAlignment = VerticalAlignment.Center, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
@@ -24,21 +30,18 @@ public sealed partial class EditorWindow
     /// <summary>Languages whose server was needed in this session and not found, in prompt order.</summary>
     public IReadOnlyList<string> MissingLanguageServerList => missingLanguageServers;
 
-    /// <summary>Downloads a language server, given the home of the expired build if any, and returns its installed
-    /// directory or null when cancelled.
-    /// Opens <see cref="LanguageServerDownloadDialog"/> unless a test sets another.</summary>
-    public Func<string, string?, Task<string?>> DownloadLanguageServer { get; set; } = null!;
+    public Func<string, string?, IProgress<LanguageServerDownloadProgress>, CancellationToken, Task<string?>> DownloadLanguageServer
+        { get; set; } = LanguageServerDownloads.InstallAsync;
 
     private Control MissingLanguageServerBanner()
     {
-        DownloadLanguageServer = (language, expiredHome) =>
-            new LanguageServerDownloadDialog(language, expiredHome).ShowDialog<string?>(this);
+        cancelServerDownload.Click += (_, _) => serverDownload?.Cancel();
         DownloadLanguageServerButton.Click += (_, _) => UnawaitedWork.Observe(DownloadMissingLanguageServerAsync());
         DismissLanguageServerButton.Click += (_, _) => DismissMissingLanguageServer();
         LanguageServerBanner = new Border
         {
             IsVisible = false,
-            Child = NoticeStack.Body(LanguageServerBannerText, DownloadLanguageServerButton, DismissLanguageServerButton),
+            Child = NoticeStack.Body(LanguageServerBannerText, DownloadLanguageServerButton, cancelServerDownload, DismissLanguageServerButton),
         };
         return LanguageServerBanner;
     }
@@ -59,6 +62,7 @@ public sealed partial class EditorWindow
 
     public void ClearMissingLanguageServer(string language)
     {
+        if (missingLanguageServers.FirstOrDefault() == language) downloadFailure = null;
         bool removed = missingLanguageServers.Remove(language);
         dismissedLanguageServers.Remove(language);
         if (removed)
@@ -76,6 +80,8 @@ public sealed partial class EditorWindow
 
     private void ClearMissingLanguageServers()
     {
+        downloadFailure = null;
+        downloadingLanguage = null;
         missingLanguageServers.Clear();
         dismissedLanguageServers.Clear();
         expiredKotlinServer = null;
@@ -103,7 +109,16 @@ public sealed partial class EditorWindow
         string more = missingLanguageServers.Count > 1 ? $" (+{missingLanguageServers.Count - 1} more)" : string.Empty;
         string? expiredHome = first == "kotlin" ? expiredKotlinServer?.Home : null;
         bool manual = expiredHome is not null && KotlinUpdateNeedsManualInstall(expiredHome);
-        if (expiredHome is not null)
+        bool running = downloadingLanguage == first;
+        if (running)
+        {
+            LanguageServerBannerText.Text = downloadStage;
+        }
+        else if (downloadFailure is not null)
+        {
+            LanguageServerBannerText.Text = downloadFailure;
+        }
+        else if (expiredHome is not null)
         {
             string instruction = manual ? $" Update the installation at {expiredHome} or unset {KotlinServerInstalls.Variable}, then reopen Wayfarer." : "";
             LanguageServerBannerText.Text = $"The installed {server} build has expired.{instruction}{more}";
@@ -112,15 +127,18 @@ public sealed partial class EditorWindow
         {
             LanguageServerBannerText.Text = $"{langLabel} code intelligence needs {server}, which was not found.{more}";
         }
-        DownloadLanguageServerButton.Content = expiredHome is null ? $"Download {server}" : $"Update {server}";
-        DownloadLanguageServerButton.IsVisible = !manual;
+        DownloadLanguageServerButton.Content = downloadFailure is not null ? "Retry" : expiredHome is null ? $"Download {server}" : $"Update {server}";
+        DownloadLanguageServerButton.IsVisible = !manual && !running;
+        DownloadLanguageServerButton.IsEnabled = serverDownload is null;
+        cancelServerDownload.IsVisible = running;
+        DismissLanguageServerButton.IsVisible = !running;
         LanguageServerBanner.IsVisible = true;
     }
 
     /// <summary>Downloads the first missing or expired server, then starts it in this session.</summary>
     public async Task DownloadMissingLanguageServerAsync()
     {
-        if (missingLanguageServers.Count == 0)
+        if (missingLanguageServers.Count == 0 || serverDownload is not null)
         {
             return;
         }
@@ -131,9 +149,57 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        if (await DownloadLanguageServer(language, expiredHome) is null || Session != session)
+        string name = LanguageServerCatalogue.DisplayName(language);
+        downloadStage = $"Preparing {name}…";
+        using Working? work = Actions.Registry.Work.Begin("app.language-server-download", downloadStage);
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(
+            semanticLifetime.Token, work?.Stopping ?? CancellationToken.None);
+        serverDownload = request;
+        downloadingLanguage = language;
+        downloadFailure = null;
+        RefreshLanguageServerBanner();
+        Editor.Focus();
+        var progress = new Progress<LanguageServerDownloadProgress>(step =>
         {
+            if (serverDownload != request || request.IsCancellationRequested) return;
+            const int megabyte = 1024 * 1024;
+            downloadStage = step.Stage == "Downloading" && step.Total > 0
+                ? $"Downloading {name} · {step.Received / megabyte} of {step.Total / megabyte} MB"
+                : $"{step.Stage} · {name}…";
+            work?.Say(downloadStage);
+            RefreshLanguageServerBanner();
+        });
+        try
+        {
+            string? home = await DownloadLanguageServer(language, expiredHome, progress, request.Token);
+            request.Token.ThrowIfCancellationRequested();
+            if (Session != session) return;
+            if (home is null)
+            {
+                work?.Tell(false, $"Download of {name} cancelled.");
+                return;
+            }
+            work?.Tell(true, $"Installed {name}.");
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
+        {
+            if (downloadingLanguage == language) work?.Tell(false, $"Download of {name} cancelled.");
             return;
+        }
+        catch (LanguageServerDownloadFailed error)
+        {
+            if (!request.IsCancellationRequested && missingLanguageServers.FirstOrDefault() == language)
+            {
+                downloadFailure = error.Message;
+                work?.Tell(false, $"Download of {name} failed.");
+            }
+            return;
+        }
+        finally
+        {
+            serverDownload = null;
+            downloadingLanguage = null;
+            RefreshLanguageServerBanner();
         }
         missingLanguageServers.Remove(language);
         RefreshLanguageServerBanner();
@@ -151,6 +217,8 @@ public sealed partial class EditorWindow
             return;
         }
         string language = missingLanguageServers[0];
+        if (downloadingLanguage == language) return;
+        downloadFailure = null;
         missingLanguageServers.RemoveAt(0);
         dismissedLanguageServers.Add(language);
         RefreshLanguageServerBanner();

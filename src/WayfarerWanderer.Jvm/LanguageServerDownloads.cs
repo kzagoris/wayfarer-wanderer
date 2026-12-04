@@ -307,6 +307,8 @@ public sealed class LanguageServerDownloader
             lock (RunningSync)
             {
                 cancelTransfer = shared.RemoveWaiter(progress) && !shared.Task.IsCompleted;
+                // A retry must start a fresh transfer while this one winds down under the install lock.
+                if (cancelTransfer) Running.Remove(target);
             }
             if (cancelTransfer)
             {
@@ -453,12 +455,17 @@ public sealed class LanguageServerDownloader
         {
             byte[] buffer = new byte[81920];
             int read;
+            var reporting = System.Diagnostics.Stopwatch.StartNew();
             while ((read = await body.ReadAsync(buffer, cancel).ConfigureAwait(false)) > 0)
             {
                 await file.WriteAsync(buffer.AsMemory(0, read), cancel).ConfigureAwait(false);
                 sha.AppendData(buffer, 0, read);
                 received += read;
-                progress?.Report(new LanguageServerDownloadProgress(received, total, "Downloading"));
+                if (received == read || received == total || reporting.ElapsedMilliseconds >= 150)
+                {
+                    progress?.Report(new LanguageServerDownloadProgress(received, total, "Downloading"));
+                    reporting.Restart();
+                }
             }
             if (total > 0 && received < total)
             {

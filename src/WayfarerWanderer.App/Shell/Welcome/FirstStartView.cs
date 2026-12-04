@@ -78,7 +78,7 @@ public sealed class FirstStartView : UserControl, IOwnKeys
         AddHandler(KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
         ActualThemeVariantChanged += (_, _) =>
         {
-            // The system's dark or light moved under the themes' pictures: the tiles come again, the keys where they were.
+            // Refresh the system appearance caption while preserving keyboard focus.
             bool held = IsKeyboardFocusWithin;
             Fill();
             if (held)
@@ -191,7 +191,6 @@ public sealed class FirstStartView : UserControl, IOwnKeys
     private void Fill()
     {
         AppSettings settings = now();
-        bool dark = ActualThemeVariant == ThemeVariant.Dark;
         tiles.Children.Clear();
         tiles.ColumnDefinitions.Clear();
         tiles.RowDefinitions.Clear();
@@ -204,7 +203,7 @@ public sealed class FirstStartView : UserControl, IOwnKeys
                 : $"Choose a theme to begin, then dark or light. {SettingsDialog.PlaceOfPage(SettingsDialog.Appearance)} changes either at any time.";
             foreach (Look look in Looks)
             {
-                Add(Tile(look.Name, look.Words, look.Picture(dark), look.Theme == settings.Look, () => ChooseLook(look)));
+                Add(Tile(look.Name, look.Words, PreviewPair(look), look.Theme == settings.Look, () => ChooseLook(look)));
             }
         }
         else
@@ -212,8 +211,8 @@ public sealed class FirstStartView : UserControl, IOwnKeys
             Look look = Looks.FirstOrDefault(l => l.Theme == settings.Look) ?? Looks[0];
             title.Text = "Dark or light";
             about.Text = $"{look.Name} comes in both. {SettingsDialog.PlaceOfPage(SettingsDialog.Appearance)} changes it at any time.";
-            Add(Tile("Dark", null, look.Picture(dark: true), settings.Theme == ThemeChoice.Dark, () => ChooseVariant(ThemeChoice.Dark)));
-            Add(Tile("Light", null, look.Picture(dark: false), settings.Theme == ThemeChoice.Light, () => ChooseVariant(ThemeChoice.Light)));
+            Add(Tile("Dark", null, Preview(look.Picture(dark: true)), settings.Theme == ThemeChoice.Dark, () => ChooseVariant(ThemeChoice.Dark)));
+            Add(Tile("Light", null, Preview(look.Picture(dark: false)), settings.Theme == ThemeChoice.Light, () => ChooseVariant(ThemeChoice.Light)));
         }
         system.IsVisible = Shown == Screen.DarkOrLight;
         systemWords.Text = SystemWords();
@@ -238,13 +237,35 @@ public sealed class FirstStartView : UserControl, IOwnKeys
         tiles.Children.Add(tile);
     }
 
-    /// <summary>A choice's tile: its picture, its name and a few words, marked when it is the one in force.</summary>
-    private Button Tile(string name, string? words, Uri picture, bool chosen, Action choose)
+    private Grid PreviewPair(Look look)
+    {
+        Grid pair = new() { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 4 };
+        foreach (bool dark in new[] { true, false })
+        {
+            StackPanel variant = new()
+            {
+                Children =
+                {
+                    Preview(look.Picture(dark)),
+                    new TextBlock { Classes = { StyleClasses.FirstStartWords }, Text = dark ? "Dark" : "Light" },
+                },
+            };
+            Grid.SetColumn(variant, dark ? 0 : 1);
+            pair.Children.Add(variant);
+        }
+        return pair;
+    }
+
+    private Border Preview(Uri picture)
     {
         // Never wider than its pixels keep sharp.
         Image image = new() { Source = Picture(picture), Stretch = Stretch.Uniform, MaxWidth = FirstStartPictures.Widest };
         RenderOptions.SetBitmapInterpolationMode(image, BitmapInterpolationMode.HighQuality);
-        Border frame = new() { Classes = { StyleClasses.FirstStartPicture }, Child = image };
+        return new Border { Classes = { StyleClasses.FirstStartPicture }, Child = image };
+    }
+
+    private static Button Tile(string name, string? words, Control preview, bool chosen, Action choose)
+    {
         PathIcon check = new() { Classes = { StyleClasses.FirstStartCheck }, IsVisible = chosen };
         check.Bind(PathIcon.DataProperty, check.GetResourceObservable(IconKeys.Check));
         TextBlock named = new() { Classes = { StyleClasses.FirstStartName }, Text = name };
@@ -254,7 +275,7 @@ public sealed class FirstStartView : UserControl, IOwnKeys
             Classes = { StyleClasses.FirstStartTile },
             Content = new StackPanel
             {
-                Children = { frame, new StackPanel { Classes = { StyleClasses.FirstStartCaption }, Children = { check, named } }, said },
+                Children = { preview, new StackPanel { Classes = { StyleClasses.FirstStartCaption }, Children = { check, named } }, said },
             },
         };
         tile.Classes.Set(StyleClasses.Chosen, chosen);

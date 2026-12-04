@@ -86,6 +86,7 @@ public class WelcomeTests
                 Assert.True(AssetLoader.Exists(look.Picture(dark: true)), look.Name);
                 Assert.True(AssetLoader.Exists(look.Picture(dark: false)), look.Name);
             }
+            Assert.All(page.Tiles, tile => Assert.Equal(2, tile.GetVisualDescendantsOfType<Image>().Count()));
             string said = string.Join("\n", page.GetVisualDescendantsOfType<TextBlock>().Select(t => t.Text));
             Assert.Contains("Welcome to Wayfarer Wanderer", said);
             Assert.DoesNotContain("Passenger", said);

@@ -184,57 +184,16 @@ so stale results from an earlier pass can't mask a failed build.
 ### Themes and accessibility
 
 Wayfarer includes six themes, each with dark and light variants. Choose Wayfarer, Cubicle, High Contrast (WCAG AAA), Tokyo Night, Dracula (Alucard in light mode), or Catppuccin (Mocha and Latte) at first start or in Settings → Appearance.
-Optional sound cues announce what the caret lands on, and UI states never rely on colour alone. The
-previews below automatically match your GitHub appearance.
+Optional sound cues announce what the caret lands on, and UI states never rely on colour alone.
 
-<table>
-  <tr>
-    <td width="33%" align="center">
-      <picture>
-        <source media="(prefers-color-scheme: light)" srcset="site/static/img/wayfarer-light.webp">
-        <img src="site/static/img/wayfarer-dark.webp" alt="The Wayfarer theme: spacious layout in deep blues">
-      </picture>
-      <br><b>Wayfarer</b><br><sub>Spacious layout in deep blues</sub>
-    </td>
-    <td width="33%" align="center">
-      <picture>
-        <source media="(prefers-color-scheme: light)" srcset="site/static/img/cubicle-light.webp">
-        <img src="site/static/img/cubicle-dark.webp" alt="The Cubicle theme: compact layout for dense workspaces">
-      </picture>
-      <br><b>Cubicle</b><br><sub>Compact layout for dense workspaces</sub>
-    </td>
-    <td width="33%" align="center">
-      <picture>
-        <source media="(prefers-color-scheme: light)" srcset="site/static/img/high-contrast-light.webp">
-        <img src="site/static/img/high-contrast-dark.webp" alt="The High Contrast theme: WCAG AAA contrast for text and borders">
-      </picture>
-      <br><b>High Contrast</b><br><sub>WCAG AAA contrast for text and borders</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="33%" align="center">
-      <picture>
-        <source media="(prefers-color-scheme: light)" srcset="src/WayfarerWanderer.App/Shell/Assets/FirstStart/tokyo-night-light.webp">
-        <img src="src/WayfarerWanderer.App/Shell/Assets/FirstStart/tokyo-night-dark.webp" alt="Wayfarer with the Tokyo Night theme">
-      </picture>
-      <br><b>Tokyo Night</b><br><sub>Blue and violet accents</sub>
-    </td>
-    <td width="33%" align="center">
-      <picture>
-        <source media="(prefers-color-scheme: light)" srcset="src/WayfarerWanderer.App/Shell/Assets/FirstStart/dracula-light.webp">
-        <img src="src/WayfarerWanderer.App/Shell/Assets/FirstStart/dracula-dark.webp" alt="Wayfarer with the Dracula theme">
-      </picture>
-      <br><b>Dracula</b><br><sub>Dracula Classic and Alucard</sub>
-    </td>
-    <td width="33%" align="center">
-      <picture>
-        <source media="(prefers-color-scheme: light)" srcset="src/WayfarerWanderer.App/Shell/Assets/FirstStart/catppuccin-light.webp">
-        <img src="src/WayfarerWanderer.App/Shell/Assets/FirstStart/catppuccin-dark.webp" alt="Wayfarer with the Catppuccin theme">
-      </picture>
-      <br><b>Catppuccin</b><br><sub>Mocha and Latte pastels</sub>
-    </td>
-  </tr>
-</table>
+| Theme | Dark | Light |
+|---|---|---|
+| **Wayfarer**<br>Spacious layout in deep blues | ![Wayfarer dark preview](site/static/img/wayfarer-dark.webp) | ![Wayfarer light preview](site/static/img/wayfarer-light.webp) |
+| **Cubicle**<br>Compact layout for dense workspaces | ![Cubicle dark preview](site/static/img/cubicle-dark.webp) | ![Cubicle light preview](site/static/img/cubicle-light.webp) |
+| **High Contrast**<br>WCAG AAA contrast for text and borders | ![High Contrast dark preview](site/static/img/high-contrast-dark.webp) | ![High Contrast light preview](site/static/img/high-contrast-light.webp) |
+| **Tokyo Night**<br>Blue and violet accents | ![Tokyo Night dark preview](src/WayfarerWanderer.App/Shell/Assets/FirstStart/tokyo-night-dark.webp) | ![Tokyo Night light preview](src/WayfarerWanderer.App/Shell/Assets/FirstStart/tokyo-night-light.webp) |
+| **Dracula**<br>Dracula Classic and Alucard | ![Dracula dark preview](src/WayfarerWanderer.App/Shell/Assets/FirstStart/dracula-dark.webp) | ![Dracula light preview](src/WayfarerWanderer.App/Shell/Assets/FirstStart/dracula-light.webp) |
+| **Catppuccin**<br>Mocha and Latte pastels | ![Catppuccin dark preview](src/WayfarerWanderer.App/Shell/Assets/FirstStart/catppuccin-dark.webp) | ![Catppuccin light preview](src/WayfarerWanderer.App/Shell/Assets/FirstStart/catppuccin-light.webp) |
 
 ## How it works
 

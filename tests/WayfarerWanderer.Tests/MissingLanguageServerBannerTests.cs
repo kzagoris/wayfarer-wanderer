@@ -1,6 +1,11 @@
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Passenger.Core;
+using Passenger.Text;
 using WayfarerWanderer.App;
 using WayfarerWanderer.Jvm;
 
@@ -31,7 +36,7 @@ public class MissingLanguageServerBannerTests
             Assert.Equal("Download Eclipse JDT LS", window.DownloadLanguageServerButton.Content);
 
             List<string> downloaded = [];
-            window.DownloadLanguageServer = (language, expiredHome) =>
+            window.DownloadLanguageServer = (language, expiredHome, _, _) =>
             {
                 Assert.Null(expiredHome);
                 downloaded.Add(language);
@@ -118,23 +123,101 @@ public class MissingLanguageServerBannerTests
     }
 
     [AvaloniaFact]
-    public async Task CancellingDownloadKeepsBannerVisible()
+    public async Task ClosingTheDownloadCardKeepsProgressRunningUntilCancelled()
     {
-        EditorWindow window = EditorApplication.CreateWindow(null);
+        var document = new TextDocument("");
+        EditorWindow window = EditorApplication.CreateWindow(document);
         window.Show();
         try
         {
             window.NoteMissingLanguageServer("java");
-            window.DownloadLanguageServer = (_, _) => Task.FromResult<string?>(null);
+            var finish = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int attempts = 0;
+            window.DownloadLanguageServer = (_, _, progress, cancel) =>
+            {
+                attempts++;
+                progress.Report(new(34L << 20, 351L << 20, "Downloading"));
+                return finish.Task.WaitAsync(cancel);
+            };
 
+            Task installing = window.DownloadMissingLanguageServerAsync();
             await window.DownloadMissingLanguageServerAsync();
+            Assert.Equal(1, attempts);
+            Assert.True(window.Editor.IsFocused);
+            window.KeyTextInput("editing");
+            Assert.Equal("editing", document.Snapshot.ToString());
+            window.Notices.Close(window.LanguageServerBanner);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(window.WorkingShown);
+            Assert.Contains("34 of 351 MB", window.StatusText, StringComparison.Ordinal);
+            Assert.False(installing.IsCompleted);
+            window.Notices.Reopen();
+            Button cancel = window.LanguageServerBanner.GetVisualDescendants().OfType<Button>()
+                .Single(button => Equals(button.Content, "Cancel"));
+            cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await installing.WaitAsync(TestContext.Current.CancellationToken);
 
-            Assert.True(window.LanguageServerBanner.IsVisible);
+            Assert.False(window.WorkingShown);
+            Assert.True(window.DownloadLanguageServerButton.IsVisible);
             Assert.Equal(["java"], window.MissingLanguageServerList);
         }
         finally
         {
             window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task FailedInstallCanBeRetriedFromTheSameNotice()
+    {
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.Show();
+        try
+        {
+            window.NoteMissingLanguageServer("kotlin");
+            window.DownloadLanguageServer = (_, _, _, _) => throw new LanguageServerDownloadFailed("Checksum mismatch.");
+            await window.DownloadMissingLanguageServerAsync();
+            Assert.Equal("Checksum mismatch.", window.LanguageServerBannerText.Text);
+            Assert.Equal("Retry", window.DownloadLanguageServerButton.Content);
+            window.DownloadLanguageServer = (_, _, _, _) => Task.FromResult<string?>("/installed");
+            window.DownloadLanguageServerButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.False(window.LanguageServerBanner.IsVisible);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task SwitchingProjectsIgnoresCompletionFromThePreviousRequest()
+    {
+        string root = WorkspaceImportTests.Copy("idea/course");
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.Show();
+        try
+        {
+            window.NoteMissingLanguageServer("java");
+            var finish = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            CancellationToken original = default;
+            window.DownloadLanguageServer = (_, _, _, cancel) =>
+            {
+                original = cancel;
+                return finish.Task;
+            };
+            Task installing = window.DownloadMissingLanguageServerAsync();
+            await window.OpenWorkspaceAsync(root, TestContext.Current.CancellationToken);
+            Assert.True(original.IsCancellationRequested);
+            window.NoteMissingLanguageServer("java");
+            finish.SetResult("/installed");
+            await installing;
+            Assert.Contains("java", window.MissingLanguageServerList);
+            Assert.True(window.DownloadLanguageServerButton.IsEnabled);
+        }
+        finally
+        {
+            window.Close();
+            Directory.Delete(root, recursive: true);
         }
     }
 
@@ -151,7 +234,7 @@ public class MissingLanguageServerBannerTests
             Assert.True(window.LanguageServerBanner.IsVisible);
             Assert.Contains("expired", window.LanguageServerBannerText.Text, StringComparison.OrdinalIgnoreCase);
             Assert.Equal("Update JetBrains kotlin-lsp", window.DownloadLanguageServerButton.Content);
-            window.DownloadLanguageServer = (language, expiredHome) =>
+            window.DownloadLanguageServer = (language, expiredHome, _, _) =>
             {
                 Assert.Equal("kotlin", language);
                 Assert.Equal(home, expiredHome);
