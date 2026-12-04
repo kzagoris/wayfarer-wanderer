@@ -5,8 +5,14 @@ using Tint;
 
 namespace WayfarerWanderer.App.Shell.Languages;
 
+/// <summary>A grammar span keeps a structural bracket's depth until the editor requests its current theme colour.</summary>
+internal readonly record struct GrammarSpan(int Start, int Length, TokenKind Kind, int BraceDepth = -1)
+{
+    public int End => Start + Length;
+}
+
 /// <summary>A line's colours, each span from the line's start, and the grammar's state where it ends.</summary>
-internal readonly record struct TokenLine(SyntaxSpan[] Spans, StateStack? End);
+internal readonly record struct TokenLine(GrammarSpan[] Spans, StateStack? End, int EndDepth);
 
 /// <summary>The colours of every line of one version of a text, as the grammar left them, never changed once made. Lines
 /// from <see cref="StaleFrom"/> on hold colours found from an earlier state (their text is the same, or they are blank),
@@ -74,7 +80,7 @@ internal sealed class LineTableBuilder
     private const int SharedAtLeast = 128;
 
     /// <summary>Blank lines every table shares runs of, never written.</summary>
-    private static readonly TokenLine[] Blanks = [.. Enumerable.Repeat(new TokenLine([], null), 4096)];
+    private static readonly TokenLine[] Blanks = [.. Enumerable.Repeat(new TokenLine([], null, 0), 4096)];
 
     private readonly List<ArraySegment<TokenLine>> runs = [];
     private readonly TokenLine[] pending = new TokenLine[RunLength];

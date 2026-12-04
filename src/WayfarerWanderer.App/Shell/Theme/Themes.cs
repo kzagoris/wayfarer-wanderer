@@ -341,8 +341,20 @@ public static class Themes
         SaidChanged?.Invoke(null, EventArgs.Empty);
     }
 
+    internal static int BraceLevels { get; private set; } = 3;
+
     private static void Lay(Application app, ThemeFile? theme, ThemeFile? scheme, Func<string, byte[]?> images)
     {
+        BraceLevels = 3;
+        while (BraceLevels < 6)
+        {
+            string key = $"Syntax.Brace{BraceLevels + 1}";
+            if (!(theme is not null && Gives(theme, key) || scheme is not null && Gives(scheme, key)))
+            {
+                break;
+            }
+            BraceLevels++;
+        }
         // Made before those in force go; the scheme after the theme, so it wins.
         ResourceDictionary[] next = [.. ((ThemeFile?[])[theme, scheme]).OfType<ThemeFile>().Select(ThemeResources.Dictionary)];
         IList<IResourceProvider> merged = app.Resources.MergedDictionaries;
@@ -367,7 +379,6 @@ public static class Themes
             shows = theme?.Shows ?? ThemeShows.Both;
             UseVariant(app, chosenVariant);
         }
-        // Depths cycle through as many brace colours as the theme and the scheme give, from three to six.
         ThemeLanguages.Use(theme, scheme);
         ThemeBackdrops.Use(theme, images);
         ThemeFonts fonts = theme?.Fonts ?? ThemeFonts.None;

@@ -34,6 +34,9 @@ public sealed partial class TextMateHighlighter : IHighlighter, IBraceMatcher, I
     /// <summary>How often a long pass shows what it has read so far.</summary>
     private static readonly TimeSpan ShowEvery = TimeSpan.FromMilliseconds(60);
 
+    private static readonly TokenKind[] BraceColours =
+        [TokenKind.Brace1, TokenKind.Brace2, TokenKind.Brace3, TokenKind.Brace4, TokenKind.Brace5, TokenKind.Brace6];
+
     private readonly TextDocument document;
     private readonly Grammar grammar;
 
@@ -115,13 +118,14 @@ public sealed partial class TextMateHighlighter : IHighlighter, IBraceMatcher, I
         for (int line = text.GetLineFromOffset(from); line <= last; line++)
         {
             int lineStart = text.GetLineStart(line);
-            foreach (SyntaxSpan span in lines[line].Spans)
+            foreach (GrammarSpan span in lines[line].Spans)
             {
                 int a = Math.Max(lineStart + span.Start, from);
                 int b = Math.Min(lineStart + span.End, to);
                 if (b > a)
                 {
-                    spans.Add(new SyntaxSpan(a, b - a, span.Kind));
+                    TokenKind kind = span.BraceDepth < 0 ? span.Kind : BraceColours[span.BraceDepth % Themes.BraceLevels];
+                    spans.Add(new SyntaxSpan(a, b - a, kind));
                 }
             }
         }
@@ -263,10 +267,11 @@ public sealed partial class TextMateHighlighter : IHighlighter, IBraceMatcher, I
             built.AddRange(old, 0, first);
         }
         StateStack? state = first == 0 ? null : old![first - 1].End;
+        int depth = first == 0 ? 0 : old![first - 1].EndDepth;
         int staleFrom = count;
         int line = first;
         long shown = began;
-        List<SyntaxSpan> scratch = [];
+        List<GrammarSpan> scratch = [];
         char[] buffer = [];
         while (line < count)
         {
@@ -274,8 +279,8 @@ public sealed partial class TextMateHighlighter : IHighlighter, IBraceMatcher, I
             bool converged = false;
             if (text.GetLine(line) is { Length: > LongestLine } longLine)
             {
-                state = EndOfLong(text, longLine, state, limit, longLimit, ref buffer);
-                built.Add(new TokenLine([], state));
+                state = EndOfLong(text, longLine, state, limit, longLimit, ref depth, ref buffer);
+                built.Add(new TokenLine([], state, depth));
                 converged = Converged(++line);
             }
             else
@@ -285,7 +290,7 @@ public sealed partial class TextMateHighlighter : IHighlighter, IBraceMatcher, I
                 {
                     while (!converged && line < until && text.GetLine(line) is { Length: <= LongestLine } span)
                     {
-                        TokenLine read = Read(rules, limit, text, span, state, scratch, ref buffer);
+                        TokenLine read = Read(rules, limit, text, span, state, ref depth, scratch, ref buffer);
                         built.Add(read);
                         state = read.End;
                         converged = Converged(++line);
@@ -324,7 +329,7 @@ public sealed partial class TextMateHighlighter : IHighlighter, IBraceMatcher, I
         bool Converged(int next)
         {
             int was = next - 1 - delta;
-            if (next < convergeFrom || next >= count || was < 0 || was >= old!.StaleFrom || old[was].End is not { } end || !end.Equals(state))
+            if (next < convergeFrom || next >= count || was < 0 || was >= old!.StaleFrom || old[was].End is not { } end || old[was].EndDepth != depth || !end.Equals(state))
             {
                 return false;
             }
@@ -370,7 +375,7 @@ public sealed partial class TextMateHighlighter : IHighlighter, IBraceMatcher, I
     /// <paramref name="limit"/> is read once more, its grammar's patterns now parsed; past it again, it keeps the colours
     /// found and ends in the state it began in (<see cref="Began"/>), so a rule it was stopped inside never reaches the
     /// lines after it.</summary>
-    private TokenLine Read(Tokenizer rules, TimeSpan limit, TextSnapshot text, LineSpan span, StateStack? state, List<SyntaxSpan> scratch, ref char[] buffer)
+    private TokenLine Read(Tokenizer rules, TimeSpan limit, TextSnapshot text, LineSpan span, StateStack? state, ref int depth, List<GrammarSpan> scratch, ref char[] buffer)
     {
         if (buffer.Length < span.Length)
         {
@@ -391,12 +396,40 @@ public sealed partial class TextMateHighlighter : IHighlighter, IBraceMatcher, I
             }
         }
         scratch.Clear();
+        int endDepth = ReadSpans(tokens, buffer.AsSpan(0, span.Length), depth, scratch);
+        if (!rules.StoppedEarly)
+        {
+            depth = endDepth;
+        }
+        return new TokenLine(scratch.Count == 0 ? [] : [.. scratch], next, depth);
+    }
+
+    // Long lines need their ending depth too, but keep no spans.
+    private int ReadSpans(ReadOnlySpan<EncodedToken> tokens, ReadOnlySpan<char> chars, int depth, List<GrammarSpan>? scratch)
+    {
         for (int i = 0; i < tokens.Length; i++)
         {
             int start = tokens[i].Start;
-            int end = Math.Min(i + 1 < tokens.Length ? tokens[i + 1].Start : span.Length, span.Length);
+            int end = Math.Min(i + 1 < tokens.Length ? tokens[i + 1].Start : chars.Length, chars.Length);
             TokenKind kind = grammar.KindOf(EncodedTokenAttributes.GetForeground(tokens[i].Metadata));
-            if (end <= start || kind == TokenKind.Text)
+            if (kind == TokenKind.Text && grammar.CodeBrackets && EncodedTokenAttributes.GetTokenType(tokens[i].Metadata) == Tint.Grammars.StandardTokenType.Other)
+            {
+                for (int column = start; column < end; column++)
+                {
+                    char c = chars[column];
+                    if (c is '(' or '[' or '{')
+                    {
+                        scratch?.Add(new GrammarSpan(column, 1, kind, depth));
+                        depth++;
+                    }
+                    else if (c is ')' or ']' or '}')
+                    {
+                        depth = Math.Max(0, depth - 1);
+                        scratch?.Add(new GrammarSpan(column, 1, kind, depth));
+                    }
+                }
+            }
+            if (scratch is null || end <= start || kind == TokenKind.Text)
             {
                 continue;
             }
@@ -406,17 +439,17 @@ public sealed partial class TextMateHighlighter : IHighlighter, IBraceMatcher, I
             }
             else
             {
-                scratch.Add(new SyntaxSpan(start, end - start, kind));
+                scratch.Add(new GrammarSpan(start, end - start, kind));
             }
         }
-        return new TokenLine(scratch.Count == 0 ? [] : [.. scratch], next);
+        return depth;
     }
 
     /// <summary>The state a line longer than <see cref="LongestLine"/> ends in, read by the grammar's long rules within
     /// <paramref name="longLimit"/>, and once more past it, no hold of the grammar's own rules kept meanwhile; past that
     /// time twice, the state it began in (<see cref="Began"/>), so a rule it was stopped inside never reaches the lines
     /// after it.</summary>
-    private StateStack EndOfLong(TextSnapshot text, LineSpan span, StateStack? state, TimeSpan limit, TimeSpan longLimit, ref char[] buffer)
+    private StateStack EndOfLong(TextSnapshot text, LineSpan span, StateStack? state, TimeSpan limit, TimeSpan longLimit, ref int depth, ref char[] buffer)
     {
         if (buffer.Length < span.Length)
         {
@@ -435,15 +468,16 @@ public sealed partial class TextMateHighlighter : IHighlighter, IBraceMatcher, I
                 grammar.LongRulesWarm = true;
             }
             rules.TimeBudget = longLimit;
-            _ = rules.TokenizeLineEncoded(buffer.AsSpan(0, span.Length), before, out StateStack next);
-            if (!rules.StoppedEarly)
+            ReadOnlySpan<char> chars = buffer.AsSpan(0, span.Length);
+            ReadOnlySpan<EncodedToken> tokens = rules.TokenizeLineEncoded(chars, before, out StateStack next);
+            if (rules.StoppedEarly)
             {
-                return next;
+                // A first read pays for the scanners of the rules it reaches.
+                tokens = rules.TokenizeLineEncoded(chars, before, out next);
             }
-            // Once more: a first read pays for the scanners of the rules it reaches, and the machine's pauses come and go.
-            _ = rules.TokenizeLineEncoded(buffer.AsSpan(0, span.Length), before, out next);
             if (!rules.StoppedEarly)
             {
+                depth = ReadSpans(tokens, chars, depth, null);
                 return next;
             }
         }

@@ -49,7 +49,7 @@ public sealed partial class TextMateHighlighter
         for (int at = line; at >= 0 && at < table!.Count && Math.Abs(at - line) < reach; at += step)
         {
             ReadOnlySpan<char> chars = LineChars(text, at, out int lineStart);
-            SyntaxSpan[] spans = table[at].Spans;
+            GrammarSpan[] spans = table[at].Spans;
             for (int column = at == line ? offset - lineStart : opener ? 0 : chars.Length - 1; column >= 0 && column < chars.Length; column += step)
             {
                 char c = chars[column];
@@ -233,7 +233,7 @@ public sealed partial class TextMateHighlighter
         for (int at = line; forward ? at <= last : at >= last; at += step)
         {
             ReadOnlySpan<char> chars = LineChars(text, at, out int lineStart);
-            SyntaxSpan[] spans = lines[at].Spans;
+            GrammarSpan[] spans = lines[at].Spans;
             int column = at == line ? Math.Min(from - lineStart, chars.Length - (forward ? 0 : 1)) : forward ? 0 : chars.Length - 1;
             while (column >= 0 && column < chars.Length)
             {
@@ -265,7 +265,7 @@ public sealed partial class TextMateHighlighter
     }
 
     /// <summary>The kind of the character at a column of a line, from its spans (sorted, plain text left out).</summary>
-    private static TokenKind KindIn(SyntaxSpan[] spans, int column)
+    private static TokenKind KindIn(GrammarSpan[] spans, int column)
     {
         int at = Sorted.FirstAfter(spans, static s => s.End, column);
         return at < spans.Length && spans[at].Start <= column ? spans[at].Kind : TokenKind.Text;

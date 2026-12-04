@@ -27,6 +27,7 @@ internal sealed class Grammar
     private Grammar(string scope, Tags tags)
     {
         Tags = tags;
+        CodeBrackets = scope is "source.java" or "source.kotlin" or "source.groovy" or "source.json" or "source.yaml" or "source.shell";
         compiled = new(() => Load(scope), LazyThreadSafetyMode.ExecutionAndPublication);
         rules = new(() =>
         {
@@ -54,6 +55,8 @@ internal sealed class Grammar
     public object Gate { get; } = new();
 
     public Tags Tags { get; }
+
+    public bool CodeBrackets { get; }
 
     /// <summary>The compiled rules, loaded on first use (off the UI thread: a grammar is read and its includes with it).</summary>
     public Tokenizer Rules => rules.Value.Rules;
