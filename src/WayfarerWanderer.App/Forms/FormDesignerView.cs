@@ -213,6 +213,10 @@ public sealed class FormDesignerView
     /// <summary>An edit made, in the words that name it (<c>Drop JButton</c>), for the status bar.</summary>
     public event EventHandler<string>? Edited;
 
+    /// <summary>Optional preflight check before changing a component's field binding; returns a refusal message to block
+    /// the `.form` edit (keeping form and bound Java class in sync) or null to proceed.</summary>
+    public Func<FormNode, string?, string?, string?>? CheckBindingChange { get; set; }
+
     /// <summary>A component's field name set, removed, or given as it went in, raised once the edit is made.</summary>
     public event EventHandler<FormBindingChange>? BindingChanged;
 
@@ -350,6 +354,11 @@ public sealed class FormDesignerView
         string? was = now.Binding;
         bool customWas = now.CustomCreate;
         string? given = value.Length == 0 ? null : value;
+        if (name == FormInspector.FieldName && given != was && CheckBindingChange?.Invoke(now, was, given) is { } refused)
+        {
+            Edited?.Invoke(this, refused);
+            return false;
+        }
         FormConstraint? grid = now.Constraints?.Grid;
         int anchor = grid?.Number("anchor") ?? 0;
         int fill = grid?.Number("fill") ?? 0;
@@ -590,8 +599,10 @@ public sealed class FormDesignerView
         {
             return;
         }
-        // Create Listener's keys in IntelliJ's GUI Designer: Ctrl+O (Cmd+O on the Mac).
+        // Create Listener's keys in IntelliJ's GUI Designer: Ctrl+O (Cmd+O on the Mac), unless the active keymap binds
+        // that shortcut to Open File (Visual Studio and VS Code keymaps).
         if (e.Key == Key.O && e.KeyModifiers == (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control)
+            && editor.Keymap?.ActionFor(new Shortcut(Keystroke.From(e))) != AppActions.OpenFile
             && selected is { Kind: not FormNodeKind.Form } chosen)
         {
             ListenerAsked?.Invoke(this, chosen);

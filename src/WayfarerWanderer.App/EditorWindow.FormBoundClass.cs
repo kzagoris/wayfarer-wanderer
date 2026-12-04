@@ -35,6 +35,7 @@ public sealed partial class EditorWindow
     /// <summary>The bound class's side of the form designer, added with the designer.</summary>
     private void AddFormBoundClass()
     {
+        FormDesigner.CheckBindingChange = CheckFormBindingChange;
         FormDesigner.BindingChanged += (_, change) => FollowFormBinding(change);
         FormDesigner.CustomCreateChanged += (_, changed) => FollowCustomCreate(changed.Node, changed.On);
         FormDesigner.BoundFields = model => FormBoundFieldsOf(SourcePath, model.BindToClass);
@@ -115,15 +116,41 @@ public sealed partial class EditorWindow
         IEnumerable<string> roots = (formPath is null ? null : FormModuleOf(Session.Snapshot, formPath))?.SourceRoots
             .Where(r => r.Kind is JvmSourceKind.MainJava or JvmSourceKind.TestJava)
             .Select(r => r.Path) ?? [];
+        string canonicalRoot = PathNames.Canonical(inside);
         foreach (string folder in roots.Concat(ClassRoots(formPath)))
         {
             string candidate = Path.GetFullPath(Path.Combine(folder, relative));
-            if (PathNames.IsUnder(candidate, inside) && File.Exists(candidate))
+            if (PathNames.IsUnder(candidate, inside) && File.Exists(candidate) && PathNames.Within(PathNames.Canonical(candidate), canonicalRoot))
             {
                 return candidate;
             }
         }
         return null;
+    }
+
+    /// <summary>Preflights a field-name rename against the bound Java class before editing the `.form`, so a refused
+    /// rename (shadowed use, destination field collision, or read-only Java file) leaves both files untouched.</summary>
+    private string? CheckFormBindingChange(FormNode node, string? was, string? now)
+    {
+        if (was is null || now is null || was == now || !FormTextEdits.IsIdentifier(now) || FormBoundClass.FieldTypeOf(node) is not { } type)
+        {
+            return null;
+        }
+        if (ShownFormClass(out _) is not { Path: { } path } bound || ControllerText(path) is not { } text)
+        {
+            return null;
+        }
+        FxmlJavaController? parsed = FxmlJavaController.Parse(text, bound.Name);
+        if (parsed.Field(was) is null)
+        {
+            return null;
+        }
+        if (ControllerReadOnly(path))
+        {
+            return $"{Path.GetFileName(path)} is read-only, so {was} was kept";
+        }
+        FxmlControllerEdit? planned = FormBoundClass.RenameField(text, bound.Name, type, was, now, TextDocument.DetectLineEnding(text));
+        return planned is { Added: false } ? planned.Words : null;
     }
 
     /// <summary>The bound class's fields, for the marks: null where the form names no class or it cannot be read.</summary>
@@ -156,8 +183,10 @@ public sealed partial class EditorWindow
     /// one renamed with its uses). A name removed leaves the field as it is, as IntelliJ does.</summary>
     private void FollowFormBinding(FormBindingChange change)
     {
+        formsKept = null;
         if (change.Now is not { } now || !FxmlControllerBridge.IsIdentifier(now) || FormBoundClass.FieldTypeOf(change.Node) is not { } type)
         {
+            FormDesigner.Refresh();
             return;
         }
         if (ShownFormClass(out _) is not { Path: { } path } bound)
@@ -385,22 +414,24 @@ public sealed partial class EditorWindow
         if (rootField is null)
         {
             // The root bound first, as IntelliJ asks: main() reaches the form through the root's field.
-            string named = FormTextEdits.SuggestBinding(model, root.ClassName);
+            // Pick a name unused by both the form and existing Java fields so an unrelated `int panel1` is not reused.
+            HashSet<string> javaFields = [.. FxmlJavaController.Parse(document.Snapshot.ToString(), simple).Fields.Select(f => f.Name)];
+            string named = SuggestFreeRootBinding(model, root.ClassName, javaFields);
             if (ControllerReadOnly(formPath))
             {
                 return $"{Path.GetFileName(formPath)} is read-only, so its root could not be bound";
             }
-            bound = EditController(formPath, (text, _) =>
+            if (!TryEditBoundFile(formPath, (text, _) =>
             {
                 FormDocumentModel now = FormDocumentModel.Parse(text);
                 return now.Root is { } top && FormTextEdits.SetBinding(now, top, named) is { } edit
                     ? new FxmlControllerEdit(edit.Edits, edit.Select, true, $"Bound the root of {Path.GetFileName(formPath)} as {named}")
                     : null;
-            });
-            if (bound is null)
+            }, out string? formResult))
             {
-                return $"The root of {Path.GetFileName(formPath)} could not be bound";
+                return formResult ?? $"The root of {Path.GetFileName(formPath)} could not be bound";
             }
+            bound = formResult;
             rootField = named;
             formsKept = null;
         }
@@ -409,6 +440,89 @@ public sealed partial class EditorWindow
         Editor.Focus();
         StatusText = bound is null ? made.Words : $"{bound}; {made.Words}";
         return null;
+    }
+
+    private static string SuggestFreeRootBinding(FormDocumentModel model, string className, HashSet<string> javaFields)
+    {
+        string stem = FormCatalog.FieldStem(className);
+        HashSet<string> formFields = [.. model.Nodes.Select(n => n.Binding).OfType<string>()];
+        for (int n = 1; ; n++)
+        {
+            string candidate = $"{stem}{n}";
+            if (!formFields.Contains(candidate) && !javaFields.Contains(candidate))
+            {
+                return candidate;
+            }
+        }
+    }
+
+    /// <summary>Edits an open tab or closed file, returning true only when the edit actually applied and saved.</summary>
+    private bool TryEditBoundFile(string path, Func<string, string, FxmlControllerEdit?> make, out string? message)
+    {
+        string full = Path.GetFullPath(path);
+        if (documents.TryGetValue(full, out var open))
+        {
+            if (open.Document.IsReadOnly)
+            {
+                message = $"{Path.GetFileName(path)} is read-only";
+                return false;
+            }
+            string text = open.Document.Snapshot.ToString();
+            if (make(text, open.Document.LineEnding) is not { } edit)
+            {
+                message = null;
+                return false;
+            }
+            if (!edit.Added)
+            {
+                message = edit.Words;
+                return false;
+            }
+            SelectionSet after = SelectionSet.Single(edit.Caret);
+            if (ReferenceEquals(open.Document, Editor.Document))
+            {
+                Editor.ApplyEdits(edit.Edits, after);
+            }
+            else
+            {
+                open.Document.Edit(edit.Edits, EditorTabs.ViewOf(open).Selections, after);
+                EditorTabs.Remember(open, after, EditorTabs.ViewOf(open).Scroll);
+            }
+            message = edit.Words;
+            return true;
+        }
+        try
+        {
+            if (FileText.Load(full) is not { } file)
+            {
+                message = $"{Path.GetFileName(path)} could not be read";
+                return false;
+            }
+            if (make(file.Text, TextDocument.DetectLineEnding(file.Text)) is not { } edit)
+            {
+                message = null;
+                return false;
+            }
+            if (!edit.Added)
+            {
+                message = edit.Words;
+                return false;
+            }
+            string changed = file.Text;
+            foreach (TextEdit change in edit.Edits.OrderByDescending(e => e.Start))
+            {
+                changed = changed.Remove(change.Start, change.Length).Insert(change.Start, change.Text);
+            }
+            FileText.SaveOver(full, file, changed);
+            controllerTexts.Remove(path);
+            message = $"{edit.Words} ({Path.GetFileName(path)} saved)";
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            message = $"{Path.GetFileName(path)} could not be written: {error.Message}";
+            return false;
+        }
     }
 
     // Navigation.
@@ -490,30 +604,10 @@ public sealed partial class EditorWindow
         FxmlJavaController.Parse(text, Path.GetFileNameWithoutExtension(javaPath)) is { ClassName: { } name, QualifiedName: { } qualified }
             && name == Path.GetFileNameWithoutExtension(javaPath) ? qualified : null;
 
-    /// <summary>A form beside a .java file (in its folder), or open, that binds its class: cheap, for Form ↗.</summary>
-    private string? FormBesides(string javaPath, string javaText)
-    {
-        if (QualifiedClassOf(javaPath, javaText) is not { } qualified)
-        {
-            return null;
-        }
-        foreach (string open in documents.Keys.Where(IsForm))
-        {
-            if (FormDocumentModel.Parse(documents[open].Document.Snapshot.ToString()).BindToClass == qualified)
-            {
-                return open;
-            }
-        }
-        try
-        {
-            string? folder = Path.GetDirectoryName(javaPath);
-            return folder is null ? null : Directory.EnumerateFiles(folder, "*.form").FirstOrDefault(form => BindsClass(File.ReadAllText(form), qualified));
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-    }
+    /// <summary>A form binding a .java file's class (using the same module-aware lookup as Form ↗ navigation, with open
+    /// forms taking precedence over disk).</summary>
+    private string? FormBesides(string javaPath, string javaText) =>
+        FormsBinding(javaPath, javaText, cached: true) is [{ Path: var form }, ..] ? form : null;
 
     /// <summary>The forms binding a .java file's class, with their texts (an open form's as it stands): the open forms, then
     /// those under the class's module's source folders and the folders classes are looked up in. Kept a moment where
@@ -532,25 +626,35 @@ public sealed partial class EditorWindow
             {
                 string text = documents[open].Document.Snapshot.ToString();
                 seen.Add(PathNames.Canonical(open));
-                if (BindsClass(text, qualified))
+                if (BindsThisJavaFile(open, text, qualified, javaPath))
                 {
                     found.Add((open, text));
                 }
             }
             IEnumerable<string> roots = FormModuleOf(Session?.Snapshot, javaPath)?.SourceRoots.Select(r => r.Path) ?? [];
             int read = 0;
+            bool capped = false;
             foreach (string root in roots.Concat(ClassRoots(javaPath)).Append(Path.GetDirectoryName(javaPath)!).Where(Directory.Exists).Distinct(PathNames.Comparer))
             {
+                if (capped)
+                {
+                    break;
+                }
                 foreach (string form in FormFilesUnder(root))
                 {
-                    if (!seen.Add(PathNames.Canonical(form)) || ++read > FormSearchLimit)
+                    if (!seen.Add(PathNames.Canonical(form)))
                     {
                         continue;
+                    }
+                    if (++read > FormSearchLimit)
+                    {
+                        capped = true;
+                        break;
                     }
                     try
                     {
                         string text = File.ReadAllText(form);
-                        if (BindsClass(text, qualified))
+                        if (BindsThisJavaFile(form, text, qualified, javaPath))
                         {
                             found.Add((form, text));
                         }
@@ -564,6 +668,16 @@ public sealed partial class EditorWindow
         }
         formsKept = (javaPath, DateTime.UtcNow, found);
         return found;
+    }
+
+    private bool BindsThisJavaFile(string formPath, string formText, string qualified, string javaPath)
+    {
+        if (!BindsClass(formText, qualified))
+        {
+            return false;
+        }
+        // In multi-module workspaces, ensure the form's module resolves this class name to THIS .java file, not another module's.
+        return FormClassSource(formPath, qualified) is not { } resolved || PathNames.SameFile(resolved, javaPath);
     }
 
     /// <summary>The .form files under a folder, build output, tool folders and links passed over.</summary>
@@ -599,7 +713,7 @@ public sealed partial class EditorWindow
 
     /// <summary>Whether a form's text binds a class (its <c>bind-to-class</c>).</summary>
     private static bool BindsClass(string formText, string qualified) =>
-        formText.Contains(qualified, StringComparison.Ordinal) && FormDocumentModel.Parse(formText).BindToClass?.Trim() == qualified;
+        formText.Contains("bind-to-class", StringComparison.Ordinal) && FormDocumentModel.Parse(formText).BindToClass?.Trim() == qualified;
 
     /// <summary>A .java file's diagnostics less the "value of the field … is not used" warnings of the fields a form binds
     /// (IntelliJ leaves them unsaid: the form sets those fields).</summary>
@@ -686,6 +800,10 @@ public sealed partial class EditorWindow
         {
             return $"{Path.GetFileName(Path.TrimEndingDirectorySeparator(into))} is no Java source folder";
         }
+        if (Session?.Root is { } workspace && !PathNames.Within(PathNames.Canonical(into), PathNames.Canonical(workspace)))
+        {
+            return $"{Path.GetFileName(Path.TrimEndingDirectorySeparator(into))} is outside the open folder";
+        }
         formPath = Path.GetFullPath(Path.Combine(into, name + ".form"));
         if (Stands(formPath))
         {
@@ -696,13 +814,18 @@ public sealed partial class EditorWindow
             return null;
         }
         string type = asked.ClassName.Trim();
-        if (!FxmlControllerBridge.IsIdentifier(type))
+        if (!IsJavaTypeName(type))
         {
             return $"{(type.Length == 0 ? "A class name" : type)} is {(type.Length == 0 ? "needed" : "not a class name")}";
         }
         classPath = Path.GetFullPath(Path.Combine(into, type + ".java"));
         return Stands(classPath) ? $"{type}.java is already there" : null;
     }
+
+    private static readonly HashSet<string> RestrictedTypeNames = ["_", "var", "record", "yield", "sealed", "permits"];
+
+    private static bool IsJavaTypeName(string name) =>
+        FormTextEdits.IsIdentifier(name) && !RestrictedTypeNames.Contains(name);
 
     /// <summary>New GUI Form: <c>Name.form</c> (a root JPanel with the base layout manager, a 1 × 1 grid for
     /// GridLayoutManager) and, where asked, its bound class <c>public class Name { }</c> in the folder's package, the

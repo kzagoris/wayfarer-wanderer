@@ -14,6 +14,12 @@ public sealed record JavaMember(string Name, string? Type, int Start, int NameSt
     /// <summary>A method's (or constructor's) body's opening brace, or -1 for a field or a method with no body.</summary>
     public int Open { get; init; } = -1;
 
+    /// <summary>Whether this member is a constructor of the enclosing class (no return type before its name).</summary>
+    public bool IsConstructor { get; init; }
+
+    /// <summary>For a method or constructor, the declared parameter names in order.</summary>
+    public IReadOnlyList<string> ParameterNames { get; init; } = [];
+
     /// <summary>Whether FXMLLoader can reach it: <c>@FXML</c>, or public.</summary>
     public bool Reachable => Fxml || Modifiers.Contains("public");
 
@@ -414,7 +420,15 @@ public sealed class FxmlJavaController
             Token name = tokens[paren - 1];
             int close = Math.Min(MatchingParen(tokens, paren), to);
             int parameters = close > paren + 1 ? 1 + TopLevel(tokens, paren + 1, close).Count(t => t.Is(",")) : 0;
-            methods.Add(new JavaMember(name.Text, null, memberStart, name.Start, end, fxml, true, parameters) { Modifiers = modifiers, Open = open });
+            bool isConstructor = paren - 1 == at || (tokens[at].Is("<") && tokens[paren - 2].Is(">"));
+            List<string> paramNames = ParseParameterNames(tokens, paren + 1, close);
+            methods.Add(new JavaMember(name.Text, null, memberStart, name.Start, end, fxml, true, parameters)
+            {
+                Modifiers = modifiers,
+                Open = open,
+                IsConstructor = isConstructor,
+                ParameterNames = paramNames,
+            });
             return;
         }
         if (paren >= 0)
@@ -464,6 +478,37 @@ public sealed class FxmlJavaController
             }
             fields.Add(new JavaMember(tokens[named].Text, type, memberStart, tokens[named].Start, end, fxml, false) { Modifiers = modifiers });
         }
+    }
+
+    private static List<string> ParseParameterNames(List<Token> tokens, int from, int to)
+    {
+        List<string> names = [];
+        int start = from;
+        int depth = 0;
+        int angles = 0;
+        for (int i = from; i <= to; i++)
+        {
+            bool atEnd = i == to;
+            if (!atEnd)
+            {
+                Token t = tokens[i];
+                angles += t.Is("<") ? 1 : t.Is(">") ? -1 : 0;
+                depth += t.Is("(") || t.Is("{") || t.Is("[") ? 1 : t.Is(")") || t.Is("}") || t.Is("]") ? -1 : 0;
+            }
+            if (atEnd || (tokens[i].Is(",") && depth <= 0 && angles <= 0))
+            {
+                for (int j = i - 1; j >= start; j--)
+                {
+                    if (tokens[j].Kind == TokenKind.Word)
+                    {
+                        names.Add(tokens[j].Text);
+                        break;
+                    }
+                }
+                start = i + 1;
+            }
+        }
+        return names;
     }
 
     /// <summary>The tokens between two indexes outside any parentheses.</summary>

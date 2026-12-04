@@ -157,16 +157,21 @@ public static class FormBoundClass
         string before = string.Empty, after = string.Empty;
         if (last is not null)
         {
-            at = B.LineEndAfter(text, last.End);
-            if (read.BodyClose >= 0 && at > read.BodyClose)
+            int lineEnd = B.LineEndAfter(text, last.End);
+            bool trailingCode = lineEnd > last.End && !text.AsSpan(last.End, lineEnd - last.End).IsWhiteSpace();
+            if ((read.BodyClose >= 0 && lineEnd > read.BodyClose) || trailingCode)
             {
-                // The field shares its line with the class's closing brace: the new one goes right after it, inside.
+                // The field shares its line with the class's closing brace or another member: insert right after its ';'.
                 at = last.End;
                 before = newLine;
             }
-            else if (at == last.End && (at == text.Length || text[at] is not ('\n' or '\r')))
+            else
             {
-                before = newLine;
+                at = lineEnd;
+                if (at == last.End && (at == text.Length || text[at] is not ('\n' or '\r')))
+                {
+                    before = newLine;
+                }
             }
         }
         else
@@ -184,14 +189,25 @@ public static class FormBoundClass
     }
 
     /// <summary>A field name changed from <paramref name="oldName"/> to <paramref name="newName"/>: the class's field of the
-    /// old name renamed with its uses (<see cref="FxmlControllerBridge.RenameMember"/>), else, where it has none, a field
-    /// of the new name added (<see cref="EnsureField"/>). Refused, saying why and changing nothing, where a use cannot be
-    /// told apart.</summary>
-    public static FxmlControllerEdit? RenameField(string text, string? className, string type, string oldName, string newName, string newLine) =>
-        B.RenameMember(text, className, FxmlReferenceKind.Field, oldName, newName) ?? EnsureField(text, className, type, newName, newLine);
+    /// old name renamed with its uses (<see cref="FxmlControllerBridge.RenameMember"/>); if the old field does not exist,
+    /// adds a field of the new name (<see cref="EnsureField"/>); if the new field already exists while the old field is
+    /// still declared, refuses rather than colliding silently.</summary>
+    public static FxmlControllerEdit? RenameField(string text, string? className, string type, string oldName, string newName, string newLine)
+    {
+        FxmlJavaController? read = Read(text, className);
+        if (read is null)
+        {
+            return null;
+        }
+        if (read.Field(oldName) is { } oldField && oldName != newName && read.Field(newName) is not null)
+        {
+            return new FxmlControllerEdit([], oldField.NameStart, false, $"{read.ClassName} already declares field {newName}, so {oldName} was kept");
+        }
+        return B.RenameMember(text, className, FxmlReferenceKind.Field, oldName, newName) ?? EnsureField(text, className, type, newName, newLine);
+    }
 
     /// <summary>Custom create turned on: IntelliJ's <c>private void createUIComponents() { // TODO… }</c> at the end of the
-    /// class, where it has no <c>createUIComponents</c> already.</summary>
+    /// class, where it has no no-arg <c>createUIComponents()</c> already.</summary>
     public static FxmlControllerEdit? EnsureCreateUIComponents(string text, string? className, string newLine)
     {
         FxmlJavaController? read = Read(text, className, closed: true);
@@ -199,7 +215,7 @@ public static class FormBoundClass
         {
             return null;
         }
-        if (read.Method("createUIComponents") is { } there)
+        if (read.Methods.FirstOrDefault(m => m.Name == "createUIComponents" && !m.IsConstructor && m.Parameters == 0) is { } there)
         {
             return new FxmlControllerEdit([], there.NameStart, false, $"createUIComponents() is in {read.ClassName}");
         }
@@ -213,17 +229,22 @@ public static class FormBoundClass
 
     /// <summary>Code › Generate › Form main(): IntelliJ's five lines at the end of the class (<c>JFrame frame = new
     /// JFrame("Main"); frame.setContentPane(new Main().panel1); …</c>), with the root's field added first where the class
-    /// lacks it and <c>javax.swing</c> imported; the caret on <c>main</c>. A class with a <c>main</c> already is left as
-    /// it is.</summary>
+    /// lacks it and <c>javax.swing</c> imported; the caret on <c>main</c>. Refused when the class has only parameterized
+    /// constructors or already declares <c>static void main(String[] args)</c>.</summary>
     public static FxmlControllerEdit? FormMain(string text, string? className, string rootField, string rootType, string newLine)
     {
         if (Read(text, className, closed: true) is not { } read)
         {
             return null;
         }
-        if (read.Methods.FirstOrDefault(m => m.Name == "main" && m.Modifiers.Contains("static")) is { } main)
+        if (read.Methods.FirstOrDefault(m => m.Name == "main" && !m.IsConstructor && m.Modifiers.Contains("static") && m.Parameters == 1) is { } main)
         {
             return new FxmlControllerEdit([], main.NameStart, false, $"{read.ClassName} has a main method already");
+        }
+        List<JavaMember> constructors = [.. read.Methods.Where(m => m.IsConstructor)];
+        if (constructors.Count > 0 && !constructors.Any(c => c.Parameters == 0))
+        {
+            return new FxmlControllerEdit([], read.ClassNameStart, false, $"{read.ClassName} has no no-arg constructor: Form main() needs new {read.ClassName}()");
         }
         return Chain(text, [t => EnsureField(t, className, rootType, rootField, newLine), t => MainMethod(t, className, rootField, newLine)]);
     }
@@ -294,10 +315,13 @@ public static class FormBoundClass
         List<string> imports = [];
         (string memberIndent, string classIndent) = B.Indents(read);
         string step = B.BodyIndent(memberIndent, classIndent)[memberIndent.Length..];
-        JavaMember? constructor = read.Methods.FirstOrDefault(m => m.Name == read.ClassName && m.Open >= 0 && m.End > m.Open && text[m.End - 1] == '}');
+        // Prefer an actual 0-arg constructor; fall back to any other real constructor (never a regular method named like the class).
+        JavaMember? constructor = read.Methods.FirstOrDefault(m => m.IsConstructor && m.Parameters == 0 && m.Open >= 0 && m.End > m.Open && text[m.End - 1] == '}')
+            ?? read.Methods.FirstOrDefault(m => m.IsConstructor && m.Open >= 0 && m.End > m.Open && text[m.End - 1] == '}');
         // The statement's indentation: the constructor's body's.
         string statementIndent = (constructor is null ? memberIndent : LineIndent(text, constructor.Start)) + step;
-        (string statement, int caretIn) = Statement(read, field, listener, written, first, lambda, statementIndent, step, newLine, imports);
+        IReadOnlyList<string> ctorParams = constructor?.ParameterNames ?? [];
+        (string statement, int caretIn) = Statement(read, field, ctorParams, listener, written, first, lambda, statementIndent, step, newLine, imports);
         string verb = lambda ? "a lambda" : listener.Adapter is { } adapter ? $"a {B.Simple(adapter)}" : $"an anonymous {listener.Name}";
         string words = $"Added {field}.{listener.Adder[(listener.Adder.LastIndexOf('.') + 1)..]}(…) with {verb} to {read.ClassName}";
         int at;
@@ -328,10 +352,20 @@ public static class FormBoundClass
             string made = head + statement + newLine + memberIndent + "}" + newLine;
             JavaMember? last = read.Fields.LastOrDefault();
             string before, after = string.Empty;
-            if (last is not null && B.LineEndAfter(text, last.End) <= read.BodyClose)
+            if (last is not null)
             {
-                at = B.LineEndAfter(text, last.End);
-                before = at == last.End ? newLine + newLine : newLine;
+                int lineEnd = B.LineEndAfter(text, last.End);
+                bool trailingCode = lineEnd > last.End && !text.AsSpan(last.End, lineEnd - last.End).IsWhiteSpace();
+                if (lineEnd <= read.BodyClose && !trailingCode)
+                {
+                    at = lineEnd;
+                    before = at == last.End ? newLine + newLine : newLine;
+                }
+                else
+                {
+                    at = last.End;
+                    before = newLine + newLine;
+                }
             }
             else
             {
@@ -350,13 +384,15 @@ public static class FormBoundClass
     }
 
     /// <summary>The listener's statement, its lines indented from <paramref name="indent"/>, and where the caret goes in it.</summary>
-    private static (string Text, int Caret) Statement(FxmlJavaController read, string field, FormListener listener, List<FormListenerMethod> written,
+    private static (string Text, int Caret) Statement(FxmlJavaController read, string field, IReadOnlyList<string> ctorParams, FormListener listener, List<FormListenerMethod> written,
         FormListenerMethod first, bool lambda, string indent, string step, string newLine, List<string> imports)
     {
-        string call = $"{indent}{field}.{listener.Adder}(";
+        string receiver = ctorParams.Contains(field) ? $"this.{field}" : field;
+        string call = $"{indent}{receiver}.{listener.Adder}(";
         if (lambda)
         {
-            string head = $"{call}e -> {{{newLine}{indent}{step}";
+            string param = FreeLambdaParameter(ctorParams, field);
+            string head = $"{call}{param} -> {{{newLine}{indent}{step}";
             return ($"{head}{newLine}{indent}}});", head.Length);
         }
         string type = TypeIn(read, listener.Adapter ?? listener.Interface, imports);
@@ -478,11 +514,12 @@ public static class FormBoundClass
                 }
                 string value = attribute.Value;
                 string trimmed = value.Trim();
+                string decoded = System.Net.WebUtility.HtmlDecode(trimmed);
                 TextRange range = new(attribute.ValueStart + (value.Length - value.TrimStart().Length), trimmed.Length);
                 return attribute.Name switch
                 {
-                    "bind-to-class" when element.Name == "form" && B.IsClassName(trimmed) => new FormReference(FormReferenceKind.Class, trimmed, range),
-                    "binding" when B.IsIdentifier(trimmed) => new FormReference(FormReferenceKind.Field, trimmed, range),
+                    "bind-to-class" when element.Name == "form" && B.IsClassName(decoded) => new FormReference(FormReferenceKind.Class, decoded, range),
+                    "binding" when FormTextEdits.IsIdentifier(decoded) => new FormReference(FormReferenceKind.Field, decoded, range),
                     _ => null,
                 };
             }
@@ -510,17 +547,37 @@ public static class FormBoundClass
         }
         string simple = qualified[(dot + 1)..];
         string package = qualified[..dot];
+        // Explicit import clashes (e.g. import app.JFrame) shadow wildcards (import javax.swing.*), so check Clashes first.
+        if (read.Clashes(qualified) || imports.Any(i => i != qualified && !i.EndsWith(".*", StringComparison.Ordinal) && B.Simple(i) == simple))
+        {
+            return qualified;
+        }
         if (read.Sees(qualified) || imports.Contains(qualified) || imports.Contains(package + ".*"))
         {
             return simple;
         }
-        if (read.Clashes(qualified) || imports.Any(i => !i.EndsWith(".*", StringComparison.Ordinal) && B.Simple(i) == simple))
-        {
-            return qualified;
-        }
         bool oneByOne = read.Imports.Any(i => i.StartsWith(package + ".", StringComparison.Ordinal) && i.LastIndexOf('.') == dot && !i.EndsWith(".*", StringComparison.Ordinal));
         imports.Add(package == Swing && !oneByOne ? Swing + ".*" : qualified);
         return simple;
+    }
+
+    private static string FreeLambdaParameter(IReadOnlyList<string> taken, string field)
+    {
+        foreach (string candidate in new[] { "e", "ev", "event" })
+        {
+            if (candidate != field && !taken.Contains(candidate))
+            {
+                return candidate;
+            }
+        }
+        for (int n = 1; ; n++)
+        {
+            string candidate = $"e{n}";
+            if (candidate != field && !taken.Contains(candidate))
+            {
+                return candidate;
+            }
+        }
     }
 
     private static IEnumerable<TextEdit> Imports(FxmlJavaController read, List<string> imports, string newLine) =>

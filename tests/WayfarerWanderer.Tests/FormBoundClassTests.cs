@@ -306,6 +306,54 @@ public sealed class FormBoundClassTests
     }
 
     [Fact]
+    public void ReviewRegressionChecksOnConstructorsShadowingOverloadsImportsAndEntities()
+    {
+        // 1. Same-line trailing method after field: field & constructor insert after ';', not inside method body.
+        string sameLine = "import javax.swing.*;\npublic class Main {\n    private JButton runMe; void setup() {\n    }\n}\n";
+        string withField = Applied(sameLine, FormBoundClass.EnsureField(sameLine, "Main", "javax.swing.JLabel", "title", "\n")!);
+        Assert.Contains("private JButton runMe;\n    private JLabel title;\n void setup()", withField, StringComparison.Ordinal);
+        string withCtor = Applied(sameLine, FormBoundClass.CreateListener(sameLine, "Main", "runMe", "javax.swing.JButton", Action, ["actionPerformed"], lambda: true, "\n")!);
+        Assert.Contains("private JButton runMe;\n\n    public Main() {", withCtor, StringComparison.Ordinal);
+
+        // 2. RenameField refuses destination collision instead of silently reusing an existing field.
+        string twoFields = "import javax.swing.*;\npublic class Main {\n    private JButton oldBtn;\n    private JButton existingBtn;\n}\n";
+        FxmlControllerEdit collision = FormBoundClass.RenameField(twoFields, "Main", "javax.swing.JButton", "oldBtn", "existingBtn", "\n")!;
+        Assert.False(collision.Added);
+        Assert.Contains("already declares field existingBtn", collision.Words, StringComparison.Ordinal);
+
+        // 3. FormMain refuses a class with only parameterized constructors, and handles explicit import clash with wildcard.
+        string paramOnly = "import javax.swing.*;\npublic class Main {\n    private JPanel panel1;\n    public Main(int x) {}\n}\n";
+        FxmlControllerEdit noNoArg = FormBoundClass.FormMain(paramOnly, "Main", "panel1", "javax.swing.JPanel", "\n")!;
+        Assert.False(noNoArg.Added);
+        Assert.Contains("no-arg constructor", noNoArg.Words, StringComparison.Ordinal);
+
+        string clash = "import app.JFrame;\nimport javax.swing.*;\npublic class Main {\n    private JPanel panel1;\n}\n";
+        string mainClash = Applied(clash, FormBoundClass.FormMain(clash, "Main", "panel1", "javax.swing.JPanel", "\n")!);
+        Assert.Contains("javax.swing.JFrame frame = new javax.swing.JFrame(\"Main\");", mainClash, StringComparison.Ordinal);
+
+        // 4. CreateListener skips void Main(), prefers 0-arg constructor, qualifies shadowed field and avoids shadowed lambda param.
+        string ctors = "import javax.swing.*;\npublic class Main {\n    private JButton runMe;\n    void Main() {}\n    public Main(JButton runMe, int e) {}\n    public Main() {}\n}\n";
+        string inNoArg = Applied(ctors, FormBoundClass.CreateListener(ctors, "Main", "runMe", "javax.swing.JButton", Action, ["actionPerformed"], lambda: true, "\n")!);
+        Assert.Contains("public Main() {\n        runMe.addActionListener(e -> {", inNoArg, StringComparison.Ordinal);
+
+        string shadowed = "import javax.swing.*;\npublic class Main {\n    private JButton runMe;\n    public Main(JButton runMe, int e) {}\n}\n";
+        string inShadowed = Applied(shadowed, FormBoundClass.CreateListener(shadowed, "Main", "runMe", "javax.swing.JButton", Action, ["actionPerformed"], lambda: true, "\n")!);
+        Assert.Contains("this.runMe.addActionListener(ev -> {", inShadowed, StringComparison.Ordinal);
+
+        // 5. Overloads main(int) and createUIComponents(int) do not suppress generated methods.
+        string overloaded = "import javax.swing.*;\npublic class Main {\n    private JPanel panel1;\n    static void main() {}\n    private void createUIComponents(int x) {}\n}\n";
+        Assert.True(FormBoundClass.FormMain(overloaded, "Main", "panel1", "javax.swing.JPanel", "\n")!.Added);
+        Assert.True(FormBoundClass.EnsureCreateUIComponents(overloaded, "Main", "\n")!.Added);
+
+        // 6. XML-escaped binding identifier in ReferenceAt decodes cleanly.
+        string escapedForm = "<form bind-to-class=\"Main\"><component id=\"1\" class=\"javax.swing.JButton\" binding=\"run&#77;e\"/></form>";
+        int at = escapedForm.IndexOf("run&#77;e", StringComparison.Ordinal) + 2;
+        FormReference? reference = FormBoundClass.ReferenceAt(escapedForm, at);
+        Assert.NotNull(reference);
+        Assert.Equal("runMe", reference!.Name);
+    }
+
+    [Fact]
     public void BindToClassAndBindingNameTheClassAndAField()
     {
         string form = FormDocumentModelTests.Main;
