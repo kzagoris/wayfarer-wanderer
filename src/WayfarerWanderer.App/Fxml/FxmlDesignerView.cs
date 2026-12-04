@@ -529,7 +529,7 @@ public sealed class FxmlDesignerView
     private FxmlDropTarget Target(FxmlNode container, int index, Rect zone, string carried, bool labelled)
     {
         string where = container.Holds == FxmlHolds.Regions
-            ? FxmlCatalog.Regions.FirstOrDefault(r => !Model!.PropertiesOf(container).Any(e => e.Name == r && Model.ContentOf(e).Any())) ?? "full"
+            ? Model!.FirstEmptyRegion(container) ?? "full"
             : string.Create(CultureInfo.InvariantCulture, $"{container.Name} child #{index + 1}");
         return new FxmlDropTarget(container, index, zone, $"+ Drop <{carried}> here ({where})", labelled);
     }

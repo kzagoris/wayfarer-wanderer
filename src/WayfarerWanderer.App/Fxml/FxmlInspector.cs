@@ -151,8 +151,14 @@ public sealed class FxmlInspector : DockPanel
                 string value = ValueOf(read, shown, property.Name);
                 switch (fields[property.Name])
                 {
-                    case TextBox box when (other || !box.IsKeyboardFocusWithin) && box.Text != value:
-                        box.Text = value;
+                    case TextBox box:
+                        bool readOnly = property.Name == FxmlTextEdits.Padding && shown.Attribute(property.Name) is not null;
+                        bool refresh = other || readOnly || box.IsReadOnly || !box.IsKeyboardFocusWithin;
+                        box.IsReadOnly = readOnly;
+                        if (refresh && box.Text != value)
+                        {
+                            box.Text = value;
+                        }
                         break;
                     case FormDropDown choice:
                         choice.SelectedItem = choice.Items.Cast<string>().Contains(value) ? value : string.Empty;

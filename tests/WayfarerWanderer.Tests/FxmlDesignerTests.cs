@@ -422,6 +422,48 @@ public sealed class FxmlDesignerTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task ReferencedPropertiesGuideDropsAndShowReadOnlyPadding()
+    {
+        EditorWindow window = await OpenDesignAsync();
+        try
+        {
+            FxmlDesignerView designer = window.FxmlDesigner;
+            TextDocument text = window.Editor.Document;
+            const string view = """
+                <BorderPane xmlns:fx="http://javafx.com/fxml/1" center="$header" padding="$insets">
+                    <fx:define><Label fx:id="header"/><Insets fx:id="insets" topRightBottomLeft="8"/></fx:define>
+                    <top><VBox/></top>
+                </BorderPane>
+                """;
+            window.Editor.ApplyEdits([new TextEdit(0, text.Snapshot.Length, view)], null);
+            Settle(window);
+            designer.Choose(designer.Model!.Root!);
+            designer.Inspector.Tabs.Choice = FxmlInspectorTab.Layout;
+            designer.Inspector.Show(designer.Model, designer.Selected, null);
+            TextBox padding = Assert.IsType<TextBox>(designer.Inspector.Field(FxmlTextEdits.Padding));
+            Assert.True(padding.IsReadOnly);
+            Assert.Equal("set by $insets", padding.Text);
+            Assert.Null(FxmlTextEdits.SetPadding(designer.Model, designer.Model.Root!, "12", new FxmlEditStyle("\n", "    ")));
+
+            Point at = Center(Row(designer, "BorderPane"), (Visual)designer.Overlay.Parent!);
+            Assert.Equal("+ Drop <Button> here (bottom)", designer.TargetAt(at, null, "Button")?.Words);
+            Assert.True(designer.Drop(FxmlCatalog.Entry("Button")!, at));
+            Settle(window);
+            FxmlNode button = designer.Model!.Nodes.Single(n => n.Name == "Button");
+            Assert.Equal("bottom", designer.Model.Elements[button.Element.Parent].Name);
+
+            designer.Choose(designer.Model.Nodes.Single(n => n.Name == "VBox"));
+            padding = Assert.IsType<TextBox>(designer.Inspector.Field(FxmlTextEdits.Padding));
+            Assert.False(padding.IsReadOnly);
+            Assert.Equal(string.Empty, padding.Text);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
     public async Task ADesignWithRegionsAndHiddenChildrenMovesAndGuidesWhereThingsLand()
     {
         EditorWindow window = await OpenDesignAsync();

@@ -193,6 +193,11 @@ public sealed class FxmlDocumentModel
     public IEnumerable<FxmlElement> PropertiesOf(FxmlNode node) =>
         Elements.Where(e => e.Parent == node.Index && !e.IsInstance);
 
+    /// <summary>The first BorderPane region available for a drop, in palette order.</summary>
+    public string? FirstEmptyRegion(FxmlNode pane) =>
+        FxmlCatalog.Regions.FirstOrDefault(region => pane.Attribute(region) is null
+            && !PropertiesOf(pane).Any(e => e.Name == region && ContentOf(e).Any()));
+
     /// <summary>The elements straight inside an object, object and property elements both, in the text's order.</summary>
     public IEnumerable<FxmlElement> ContentOf(FxmlElement element)
     {

@@ -171,6 +171,10 @@ public static class FxmlTextEdits
     /// removes it for an empty value; null where nothing changes or the value is no padding.</summary>
     public static FxmlEdit? SetPadding(FxmlDocumentModel model, FxmlNode node, string value, FxmlEditStyle style)
     {
+        if (node.Attribute(Padding) is not null)
+        {
+            return null;
+        }
         FxmlElement? existing = model.PropertiesOf(node).FirstOrDefault(e => e.Name == Padding);
         if (value.Trim().Length == 0)
         {
@@ -213,6 +217,10 @@ public static class FxmlTextEdits
     /// string for none.</summary>
     public static string PaddingOf(FxmlDocumentModel model, FxmlNode node)
     {
+        if (node.Attribute(Padding) is { } attribute)
+        {
+            return $"set by {attribute}";
+        }
         if (model.PropertiesOf(node).FirstOrDefault(e => e.Name == Padding) is not { } padding
             || model.ContentOf(padding).FirstOrDefault(e => e.Name is "Insets" or "javafx.geometry.Insets") is not { } insets)
         {
@@ -343,12 +351,11 @@ public static class FxmlTextEdits
                 List<FxmlElement> children = [.. container.Children.Select(c => c.Element)];
                 return SpotAmong(model.Text, holder, children, Math.Clamp(index, 0, children.Count), style, null);
             case FxmlHolds.Regions:
-                List<FxmlElement> regions = [.. model.PropertiesOf(container)];
-                string? empty = FxmlCatalog.Regions.FirstOrDefault(r => !regions.Any(e => e.Name == r && model.ContentOf(e).Any()));
-                if (empty is null)
+                if (model.FirstEmptyRegion(container) is not { } empty)
                 {
                     return null;
                 }
+                List<FxmlElement> regions = [.. model.PropertiesOf(container)];
                 if (regions.FirstOrDefault(e => e.Name == empty) is { } written)
                 {
                     // Written but empty (<center/>, <center></center>): the child goes inside it.

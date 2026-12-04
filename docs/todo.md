@@ -82,20 +82,8 @@ Remaining nice-to-have:
 
 ## FXML designer: `$reference` regions and padding
 
-**Status:** not started. Left from the Codex review of JavaFX designer Step 4 (2026-12-02); see the Step 4 notes in
-`docs/javafx-fxml-designer-handoff.md`.
-
-The designer reads a BorderPane region and an element's padding only as property elements (`<center>…</center>`,
-`<padding><Insets/></padding>`). Set by an attribute that refers to a defined value (`center="$header"`,
-`padding="$insets"`), it sees none:
-
-- A palette drop on such a BorderPane writes `<center>` for a region the attribute already fills. `FXMLLoader` applies
-  the attribute afterwards, so the dropped control never shows. The drop guide names that region too.
-- The Inspector shows no padding and writes a new `<padding>` element, which the attribute then overrides.
-
-Needs: count an attribute of the region's name as filling it (in `FxmlTextEdits.SpotIn` and the guide's
-`FxmlDesignerView.Target`). For padding, show the field read-only with "set by `$insets`", or edit the attribute. CS121
-views rarely use `$` references, so this waits.
+**Status:** done. Palette drops and their guides skip BorderPane regions filled by attributes such as
+`center="$header"`. The Inspector shows `padding="$insets"` as read-only with the text `set by $insets`.
 
 ## Reformat Code: what comes after it
 

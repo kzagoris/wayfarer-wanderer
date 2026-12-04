@@ -116,6 +116,14 @@ public sealed class FxmlTextEditsTests
     }
 
     [Fact]
+    public void ABorderPaneWithAllRegionAttributesRefusesADrop()
+    {
+        const string text = """<BorderPane center="$c" top="$t" bottom="$b" left="$l" right="$r"><center/></BorderPane>""";
+        FxmlDocumentModel model = FxmlDocumentModel.Parse(text);
+        Assert.Null(FxmlTextEdits.InsertChild(model, model.Root!, 0, FxmlCatalog.Entry("Button")!, Style));
+    }
+
+    [Fact]
     public void ANodeIsDeletedWithItsLinesAndTheRootIsNot()
     {
         FxmlDocumentModel model = FxmlDocumentModel.Parse(View);
