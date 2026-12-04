@@ -70,14 +70,16 @@ controller in sync, and renaming an `fx:id` or `#handler` updates both files tog
 ### Swing GUI Designer (IntelliJ forms)
 
 IntelliJ GUI Designer forms (`.form`) open in Design, with Code and Split one click away, and are saved in IntelliJ's
-own format, so a project moves between IntelliJ and Wayfarer with no extra diff. **New › GUI Form…** in a Java source
+own format, so a project moves between IntelliJ and Wayfarer with no extra diff. **Add › GUI Form…** in a Java source
 folder makes the form and its bound class. Drag components from the Swing Palette onto the canvas (into a grid cell, or
 a new row or column), arrange them in the Component Tree, and set field names, text, combo box items and grid
 constraints in the Property editor. Each field name is written into the bound class as `private JButton runMe;`.
 **Create Listener** adds a listener to the class's constructor, as an anonymous class or a lambda, and
 **Code › Generate › Form main()** writes the `main` that shows the form in a `JFrame`. The canvas is drawn headless
-in Metal by your project's JDK, from a stand-in class, so your own code never runs to draw it. IntelliJ projects
-compile forms into their classes when they build, so Run and Debug work with every bound field set.
+in Metal by your project's JDK from a stand-in class, so the bound class's constructor, listeners and
+`createUIComponents()` never run to draw it (compiled custom Swing components from the module's classpath do draw, so
+previewing requires a trusted workspace). IntelliJ projects compile forms into their classes when they build, so Run
+and Debug work with every bound field set.
 
 ### Compose previews and Hot Reload
 
@@ -451,12 +453,12 @@ in Maven and Gradle projects open and draw in the designer, but are not
 compiled, as IntelliJ does not compile them when its build is delegated.
 
 The designer side follows CS121's Swing lectures step by step:
-New › GUI Form…, Palette drops, field names and properties in the Property
+Add › GUI Form…, Palette drops, field names and properties in the Property
 editor (written into the bound class), Create Listener, and
 Code › Generate › Form main(). `FormLectureWalkthroughTests` does L11's Hello
 World, L11-lab, L12's Login form and the CounterGUI, GreetApp and TempConverter
 exercises in a headless window, with the real form previewer and compiler, and
-runs each program headless to click its buttons.
+runs headless probes that exercise each program's panels and buttons.
 
 The `--acceptance <case-file> --results <directory>` application mode runs the
 normal host through Avalonia's headless Skia platform and writes a PNG plus

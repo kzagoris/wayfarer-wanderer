@@ -91,10 +91,10 @@ Remaining nice-to-have:
 
 **Status:** done for CS121 L11–L12 (2026-12-04, `docs/swing-form-designer-handoff.md` Steps 1–6). IntelliJ projects
 compile forms after `javac` (`jvm/form-compiler`) and copy the form runtime; `.form` tabs open in Design with the
-Palette, Component Tree, Property editor and a headless Metal canvas (`jvm/form-previewer`); New › GUI Form…, field
+Palette, Component Tree, Property editor and a headless Metal canvas (`jvm/form-previewer`); Add › GUI Form…, field
 names written into the bound class, Create Listener and Code › Generate › Form main(). The lectures are acceptance
 tests (`FormLectureWalkthroughTests`: L11, L11-lab, L12 Login, CounterGUI, GreetApp, TempConverter, each built and
-clicked headless).
+exercised headless).
 
 Left for later (the handoff's §7), roughly in order of use:
 

@@ -112,16 +112,12 @@ public sealed class FormLectureWalkthroughTests
     [AvaloniaFact]
     public async Task L11LabHandWrittenSwingBuildsAndRuns()
     {
-        await using Lecture lecture = await Lecture.StartAsync("SwingLab");
+        await using Lecture lecture = await Lecture.StartAsync("SwingLab", needsFormTools: false);
         lecture.Write("SimpleForm.java", """
             import javax.swing.*;
 
             public class SimpleForm {
-                public static void main(String[] args) {
-                    JFrame frame = new JFrame("Φόρμα Εισαγωγής");
-                    frame.setDefaultCloseOperation(
-                        JFrame.EXIT_ON_CLOSE);
-
+                static JPanel createPanel() {
                     JPanel panel = new JPanel();
                     JLabel label = new JLabel("Εισαγωγή ονόματος:");
                     JTextField textField = new JTextField(20);
@@ -130,8 +126,15 @@ public sealed class FormLectureWalkthroughTests
                     panel.add(label);
                     panel.add(textField);
                     panel.add(button);
+                    return panel;
+                }
 
-                    frame.add(panel);
+                public static void main(String[] args) {
+                    JFrame frame = new JFrame("Φόρμα Εισαγωγής");
+                    frame.setDefaultCloseOperation(
+                        JFrame.EXIT_ON_CLOSE);
+
+                    frame.add(createPanel());
                     frame.setSize(400, 150);
                     frame.setVisible(true);
                 }
@@ -143,10 +146,7 @@ public sealed class FormLectureWalkthroughTests
             import java.awt.event.*;
 
             public class ActionListenerDemo {
-                public static void main(String[] args) {
-                    JFrame frame = new JFrame("ActionListener Demo");
-                    frame.setDefaultCloseOperation(
-                        JFrame.EXIT_ON_CLOSE);
+                static JPanel createPanel() {
                     JPanel panel = new JPanel();
                     JButton button = new JButton("Πάτησέ με");
                     JLabel label = new JLabel("Αναμονή...");
@@ -159,7 +159,14 @@ public sealed class FormLectureWalkthroughTests
 
                     panel.add(button);
                     panel.add(label);
-                    frame.add(panel);
+                    return panel;
+                }
+
+                public static void main(String[] args) {
+                    JFrame frame = new JFrame("ActionListener Demo");
+                    frame.setDefaultCloseOperation(
+                        JFrame.EXIT_ON_CLOSE);
+                    frame.add(createPanel());
                     frame.setSize(300, 150);
                     frame.setVisible(true);
                 }
@@ -171,15 +178,11 @@ public sealed class FormLectureWalkthroughTests
             import java.awt.*;
 
             public class CalculatorUI {
-                public static void main(String[] args) {
-                    JFrame frame = new JFrame("Calculator");
-                    frame.setDefaultCloseOperation(
-                        JFrame.EXIT_ON_CLOSE);
-                    frame.setLayout(new BorderLayout());
-
+                static JPanel createPanel() {
+                    JPanel root = new JPanel(new BorderLayout());
                     JTextField display = new JTextField();
                     display.setEditable(false);
-                    frame.add(display, BorderLayout.NORTH);
+                    root.add(display, BorderLayout.NORTH);
 
                     JPanel buttonPanel = new JPanel(
                         new GridLayout(4, 4, 5, 5));
@@ -195,7 +198,15 @@ public sealed class FormLectureWalkthroughTests
                         buttonPanel.add(new JButton(text));
                     }
 
-                    frame.add(buttonPanel, BorderLayout.CENTER);
+                    root.add(buttonPanel, BorderLayout.CENTER);
+                    return root;
+                }
+
+                public static void main(String[] args) {
+                    JFrame frame = new JFrame("Calculator");
+                    frame.setDefaultCloseOperation(
+                        JFrame.EXIT_ON_CLOSE);
+                    frame.setContentPane(createPanel());
                     frame.setSize(300, 400);
                     frame.setVisible(true);
                 }
@@ -203,39 +214,31 @@ public sealed class FormLectureWalkthroughTests
 
             """);
         lecture.WriteProbe("LabProbe", """
-                // Exercise 2's listener on a panel of its own: the click changes the label.
-                JPanel panel = new JPanel();
-                JButton button = new JButton("Πάτησέ με");
-                JLabel label = new JLabel("Αναμονή...");
-                button.addActionListener(new ActionListener() {
-                    public void actionPerformed(ActionEvent e) {
-                        label.setText("Κουμπί πατήθηκε!");
-                    }
-                });
-                panel.add(button);
-                panel.add(label);
+                // Exercise 1's actual panel: label, text field and OK button.
+                JPanel simple = SimpleForm.createPanel();
+                System.out.println("simple " + simple.getComponentCount());
+
+                // Exercise 2's actual panel and listener: clicking its button updates its label.
+                JPanel panel = ActionListenerDemo.createPanel();
+                JButton button = (JButton) panel.getComponent(0);
+                JLabel label = (JLabel) panel.getComponent(1);
                 button.doClick();
                 System.out.println("label " + label.getText());
 
-                // Exercise 3's calculator: the display across the top, sixteen buttons in four rows of four.
-                JPanel calculator = new JPanel(new BorderLayout());
-                JTextField display = new JTextField();
-                display.setEditable(false);
-                calculator.add(display, BorderLayout.NORTH);
-                JPanel buttonPanel = new JPanel(new GridLayout(4, 4, 5, 5));
-                for (String text : new String[] { "7", "8", "9", "/", "4", "5", "6", "*", "1", "2", "3", "-", "0", ".", "=", "+" }) {
-                    buttonPanel.add(new JButton(text));
-                }
-                calculator.add(buttonPanel, BorderLayout.CENTER);
+                // Exercise 3's actual calculator panel: display across the top, sixteen buttons in four rows of four.
+                JPanel calculator = CalculatorUI.createPanel();
                 calculator.setSize(300, 400);
                 calculator.doLayout();
+                JTextField display = (JTextField) calculator.getComponent(0);
+                JPanel buttonPanel = (JPanel) calculator.getComponent(1);
                 buttonPanel.doLayout();
                 Component seven = buttonPanel.getComponent(0);
                 Component plus = buttonPanel.getComponent(15);
                 System.out.println("display " + display.getWidth() + " " + display.isEditable());
                 System.out.println("buttons " + buttonPanel.getComponentCount() + " " + (seven.getY() < plus.getY()) + " " + (seven.getX() < plus.getX()));
-            """, "java.awt.event.ActionEvent", "java.awt.event.ActionListener", "java.awt.BorderLayout", "java.awt.Component", "java.awt.GridLayout");
+            """, "java.awt.Component");
         IReadOnlyList<string> said = await lecture.BuildAndRunAsync("LabProbe", forms: false);
+        Assert.Contains("simple 3", said);
         Assert.Contains("label Κουμπί πατήθηκε!", said);
         Assert.Contains("display 300 false", said);
         Assert.Contains("buttons 16 true true", said);
@@ -684,9 +687,24 @@ public sealed class FormLectureWalkthroughTests
                 direction.setSelectedIndex(1);
                 convert.doClick();
                 System.out.println("f2c " + result.getText());
+                // Invalid input reaches JOptionPane.showMessageDialog (which throws HeadlessException without a display).
+                input.setText("abc");
+                try {
+                    convert.doClick();
+                    System.out.println("invalid no-dialog");
+                } catch (java.awt.HeadlessException ex) {
+                    boolean dialog = false;
+                    for (StackTraceElement frame : ex.getStackTrace()) {
+                        if (frame.getClassName().equals("javax.swing.JOptionPane")) {
+                            dialog = true;
+                            break;
+                        }
+                    }
+                    System.out.println("invalid dialog " + dialog);
+                }
                 """);
         IReadOnlyList<string> said = await lecture.BuildAndRunAsync("TempProbe");
-        Assert.Equal(["items 2 Celsius → Fahrenheit | Fahrenheit → Celsius", "start Αποτέλεσμα: |Μετατροπή", "c2f 100.00 °C = 212.00 °F", "f2c 32.00 °F = 0.00 °C"],
+        Assert.Equal(["items 2 Celsius → Fahrenheit | Fahrenheit → Celsius", "start Αποτέλεσμα: |Μετατροπή", "c2f 100.00 °C = 212.00 °F", "f2c 32.00 °F = 0.00 °C", "invalid dialog true"],
             said.Where(l => !l.StartsWith("box ", StringComparison.Ordinal)));
         lecture.AssertLaidOutAsDrawn(said, drawn, "inputField", "directionBox", "convertBtn", "resultLabel");
     }
@@ -812,31 +830,64 @@ public sealed class FormLectureWalkthroughTests
         /// <summary>The previewer's last answer.</summary>
         public PreviewReply? Last => replies.LastOrDefault();
 
-        public static async Task<Lecture> StartAsync(string name)
+        public static async Task<Lecture> StartAsync(string name, bool needsFormTools = true)
         {
             CancellationToken cancel = TestContext.Current.CancellationToken;
-            Assert.SkipWhen(FormPreviewer.Locate() is null, "The form previewer is not staged (build with the JVM host).");
-            Assert.SkipWhen(FormCompiler.Locate() is null, "The form compiler is not staged (build with the JVM host).");
+            if (needsFormTools)
+            {
+                Assert.SkipWhen(FormPreviewer.Locate() is null, "The form previewer is not staged (build with the JVM host).");
+                Assert.SkipWhen(FormCompiler.Locate() is null, "The form compiler is not staged (build with the JVM host).");
+            }
             Jdk? jdk = JdkRegistry.Current.All().Where(candidate => candidate.Feature >= 17).OrderBy(candidate => candidate.Feature).FirstOrDefault();
             Assert.SkipWhen(jdk is null, "No JDK 17 or later here to build and draw with.");
             string parent = Directory.CreateTempSubdirectory("wayfarer lecture ").FullName;
-            ProjectGenerationResult made = await ProjectGenerator.GenerateAsync(new ProjectGenerationOptions
+            string? root = null;
+            EditorWindow? window = null;
+            Lecture? lecture = null;
+            try
             {
-                ProjectName = name, Destination = Path.Combine(parent, name), GroupId = "gr.cs121", ArtifactId = name.ToLowerInvariant(),
-                PackageName = "gr.cs121", JdkHome = jdk!.Home, Kind = NewProjectKind.Application, Language = NewProjectLanguage.Java,
-                Build = NewProjectBuild.IntelliJ, LaunchName = "Run",
-            }, cancel);
-            string root = PathNames.Canonical(made.Destination);
-            WorkspaceTrust.Trust(root);
-            EditorWindow window = EditorApplication.CreateWindow(null);
-            window.Width = 1400;
-            window.Height = 800;
-            window.Show();
-            Lecture lecture = new(parent, root, jdk, window);
-            await window.OpenWorkspaceAsync(root, cancel);
-            lecture.Settle();
-            Assert.True(window.Session?.Snapshot is not null, $"{name} was not read: {string.Join("\n", window.BuildTool.Output)}");
-            return lecture;
+                ProjectGenerationResult made = await ProjectGenerator.GenerateAsync(new ProjectGenerationOptions
+                {
+                    ProjectName = name, Destination = Path.Combine(parent, name), GroupId = "gr.cs121", ArtifactId = name.ToLowerInvariant(),
+                    PackageName = "gr.cs121", JdkHome = jdk!.Home, Kind = NewProjectKind.Application, Language = NewProjectLanguage.Java,
+                    Build = NewProjectBuild.IntelliJ, LaunchName = "Run",
+                }, cancel);
+                root = PathNames.Canonical(made.Destination);
+                WorkspaceTrust.Trust(root);
+                window = EditorApplication.CreateWindow(null);
+                window.Width = 1400;
+                window.Height = 800;
+                window.Show();
+                lecture = new(parent, root, jdk, window);
+                await window.OpenWorkspaceAsync(root, cancel);
+                lecture.Settle();
+                Assert.True(window.Session?.Snapshot is not null, $"{name} was not read: {string.Join("\n", window.BuildTool.Output)}");
+                return lecture;
+            }
+            catch
+            {
+                if (lecture is not null)
+                {
+                    await lecture.DisposeAsync();
+                }
+                else
+                {
+                    window?.Close();
+                    if (root is not null)
+                    {
+                        await ProjectHosts.ReleaseAsync(root);
+                        WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root) ?? root);
+                    }
+                    try
+                    {
+                        Directory.Delete(parent, recursive: true);
+                    }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                    {
+                    }
+                }
+                throw;
+            }
         }
 
         /// <summary>Right-click src › New › Swing UI Designer › GUI Form: the form and its bound class, opened in Design and
@@ -943,9 +994,8 @@ public sealed class FormLectureWalkthroughTests
 
         public static Point Center(Rect box) => box.Center;
 
-        /// <summary>Lines typed under the line holding <paramref name="after"/> in the editor's text, at its body's
-        /// indentation (one step in from that line's, or the same where it is a statement); on the empty line the caret
-        /// was left on, where there is one.</summary>
+        /// <summary>Lines typed where Create Listener left the caret (verifying the editor caret actually landed on the
+        /// generated line under <paramref name="after"/>).</summary>
         public void TypeLineAfter(string after, string lines)
         {
             TextDocument document = Window.Editor.Document;
@@ -959,9 +1009,14 @@ public sealed class FormLectureWalkthroughTests
                 indent += "    ";
             }
             int end = text.IndexOf('\n', at);
+            // Assert Create Listener actually placed the caret at the generated body (on `after` itself for super.…, or on the blank line below `{`).
+            int caret = Window.Editor.Selections.Primary.Caret;
+            int next = text.IndexOf('\n', end + 1);
+            int expectedEnd = after.EndsWith('{') && next > end ? next : end;
+            Assert.True(caret >= lineStart && caret <= expectedEnd,
+                $"Expected caret between {lineStart} and {expectedEnd} near `{after}`, was {caret}.");
             string typed = string.Concat(lines.Trim('\n').Split('\n').Select(line => "\n" + indent + line));
             // Where the caret's line is empty (an interface's method, a lambda), the lines are typed on it.
-            int next = text.IndexOf('\n', end + 1);
             int blank = next > end && text.AsSpan(end + 1, next - end - 1).IsWhiteSpace() ? next - end : 0;
             Window.Editor.ApplyEdits([new TextEdit(end, blank, typed)]);
             Settle();
@@ -1030,14 +1085,19 @@ public sealed class FormLectureWalkthroughTests
             TaskCompletionSource<bool> ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
             void End(bool succeeded) => ended.TrySetResult(succeeded);
             session.BuildEnded += End;
+            int startedBefore = Window.FormPreviews.Started;
             int before = replies.Count;
             try
             {
                 Assert.True(Window.Actions.TryExecute(EditorActions.Build));
                 Stopwatch waited = Stopwatch.StartNew();
-                while (!ended.Task.IsCompleted || replies.Count == before)
+                while (!ended.Task.IsCompleted || (ended.Task.Result && (replies.Count == before || Window.FormPreviews.Started <= startedBefore)))
                 {
-                    Assert.True(waited.Elapsed < TimeSpan.FromMinutes(3), $"Build Project did not end and redraw: {string.Join("\n", Window.BuildTool.Output)}");
+                    if (ended.Task.IsCompleted && !ended.Task.Result)
+                    {
+                        break;
+                    }
+                    Assert.True(waited.Elapsed < TimeSpan.FromMinutes(3), $"Build Project did not end, restart previewer, and redraw: {string.Join("\n", Window.BuildTool.Output)}");
                     Settle();
                     await Task.Delay(50, TestContext.Current.CancellationToken);
                 }
@@ -1047,6 +1107,7 @@ public sealed class FormLectureWalkthroughTests
                 session.BuildEnded -= End;
             }
             Assert.True(await ended.Task, string.Join("\n", Window.BuildTool.Output));
+            Assert.True(Window.FormPreviews.Started > startedBefore, "Build Project did not restart the form previewer");
             await DrawnAsync(boxes);
         }
 
@@ -1055,7 +1116,7 @@ public sealed class FormLectureWalkthroughTests
         {
             string java = Path.Combine(Jdk.Home, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java");
             ProcessStartInfo start = ChildProcesses.Command(java,
-                ["-Djava.awt.headless=true", "-Duser.language=en", "-Duser.country=US", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-cp", Output(), mainClass], Root);
+                ["-Djava.awt.headless=true", "-Duser.language=en", "-Duser.country=US", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-cp", Output(), mainClass], Root);
             start.Environment.Remove("DISPLAY");
             start.Environment.Remove("WAYLAND_DISPLAY");
             ProcessResult ran = await new ChildProcessRunner().RunAsync(start, cancellationToken: TestContext.Current.CancellationToken);
@@ -1133,20 +1194,42 @@ public sealed class FormLectureWalkthroughTests
 
         public async ValueTask DisposeAsync()
         {
-            if (Window.Session is { } session)
-            {
-                await session.CancelAsync();
-            }
-            Window.Close();
-            await ProjectHosts.ReleaseAsync(Root);
-            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(Root) ?? Root);
             try
             {
-                Directory.Delete(parent, recursive: true);
+                if (Window.Session is { } session)
+                {
+                    await session.CancelAsync();
+                }
+                TaskCompletionSource closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                void OnClosed(object? sender, EventArgs args) => closed.TrySetResult();
+                Window.Closed += OnClosed;
+                try
+                {
+                    Window.Close();
+                    Stopwatch waited = Stopwatch.StartNew();
+                    while (!closed.Task.IsCompleted && waited.Elapsed < TimeSpan.FromSeconds(5))
+                    {
+                        Settle();
+                        await Task.Delay(25);
+                    }
+                }
+                finally
+                {
+                    Window.Closed -= OnClosed;
+                }
             }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            finally
             {
-                // A watcher or the language server still letting go: the temporary folder is the system's to clear.
+                await ProjectHosts.ReleaseAsync(Root);
+                WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(Root) ?? Root);
+                try
+                {
+                    Directory.Delete(parent, recursive: true);
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    // A watcher or the language server still letting go: the temporary folder is the system's to clear.
+                }
             }
         }
     }

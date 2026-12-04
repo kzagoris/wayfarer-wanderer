@@ -180,6 +180,8 @@ public sealed class IdeaJvmBuildAdapter : IJvmBuildAdapter
             }
         }
         // Line numbers, source names and local variables, so the debugger shows a frame's variables as IntelliJ's build does.
+        arguments.Add("-encoding");
+        arguments.Add("UTF-8");
         arguments.Add("-g");
         arguments.Add("-d");
         arguments.Add(output);

@@ -23,7 +23,7 @@ Update this table at the end of every session.
 | **3** | `.form` tabs: `Code \| Split \| Design` shell, read-only tree, shared designer surface | `feature/swing-form-designer` | **Done** | `38b7b06` + review fixes | 4 `FormDocumentModelTests` + 11 `FormPreviewPaneTests` (stub transport, headless window); all 80 form + FXML tests pass after extraction and Astra Medium review fixes |
 | **4** | Design mode editing: Palette, grid drops, Component Tree, Property editor | `feature/swing-form-designer` | **Done** | `e39b87d` + review fixes | 44 `FormTextEditsTests` (exact XML + Astra Medium review fixes) + 4 `FormDesignerTests` (real palette drag, Property editor, tree keys and drag, stub previewer); all 76 targeted Form + FXML tests pass |
 | **5** | Bound class: New GUI Form, field binding, Create Listener, Form main() | `feature/swing-form-designer` | **Done** | `62eb5e4` + review fixes | 12 `FormBoundClassTests` (exact Java text + Astra Medium review fixes) + 6 `FormBoundClassSyncTests` (headless window, stub previewer); all 106 targeted Form + FXML + Explorer tests pass |
-| **6** | Lecture walkthrough: CS121 L11, L11-lab, L12, L12-lab end to end | `feature/swing-form-designer` | **Done** | (uncommitted) | 6 `FormLectureWalkthroughTests` (headless window, real staged previewer and form compiler, real `javac`, headless `java` probes); `build-jvm-host.py --test` passes |
+| **6** | Lecture walkthrough: CS121 L11, L11-lab, L12, L12-lab end to end | `feature/swing-form-designer` | **Done** | `ff748d6` + review fixes | 6 `FormLectureWalkthroughTests` (headless window, real staged previewer and form compiler, real `javac`, headless `java` probes + Astra Medium review fixes); `build-jvm-host.py --test` passes |
 
 Starting a session:
 
@@ -36,7 +36,7 @@ Starting a session:
 
 Course decks: `~/Projects/courses-presentations/courses/cs121/lectures/lecture-{11,11-lab,12,12-lab}/slides.md`.
 
-| Where | What the student does | Wayfarer today |
+| Where | What the student does | Wayfarer before this plan |
 |---|---|---|
 | L11 "Create GUI Application" | New plain Java project (IntelliJ build) | ✓ New Project › Java › IntelliJ |
 | L11 | Right-click `src` › New › Swing UI Designer › **GUI Form**, name it → `Main.java` + `Main.form` | ✗ |
@@ -548,28 +548,31 @@ update the README (features, the JVM workflows paragraph) and `docs/todo.md`.
 - `tests/WayfarerWanderer.Tests/FormLectureWalkthroughTests.cs`, six `[AvaloniaFact]`s in the `JVM trust` collection,
   run by default with no display. Each makes an IntelliJ project with `ProjectGenerator` (New Project's Java ›
   IntelliJ starter, on the lowest JDK 17+ here), opens it in a headless `EditorWindow` whose form previewer is the
-  **real** staged process, and does the lecture through the window: `CreateGuiForm` (New › GUI Form…), canvas drops
+  **real** staged process, and does the lecture through the window: `CreateGuiForm` (Add › GUI Form…), canvas drops
   with `FormDesignerView.TargetAt`/`Drop` at points of the boxes the previewer drew (the drop's words are checked:
   `cell 0, 0`, `new row 1`, `new column 1`, `cell 1, 1`…), field names, `text` and `model` typed into the Property
-  editor's boxes and committed, `CreateFormListener` (anonymous class or lambda), lines typed where the caret was left,
-  `GenerateFormMain`, Save All. Then `JvmBuild` (javac and the form compiler; L11 uses the window's **Build Project**
-  instead and checks the previewer restarts on the built classes and draws the same boxes), and a probe class run
-  headless with `java -cp out/production/<module>` that clicks the buttons. Skipped only where the previewer or
-  compiler is not staged or no JDK 17+ is found.
-  - Every drawing is checked as a PNG (IHDR size = design × the reply's scale, more than eight colours, paint inside
-    the components' boxes), and every probe lays the root out at 500 × 400 and prints its fields' bounds, which must
-    equal the previewer's boxes exactly: the canvas and the program use one layout, the form compiler's.
+  editor's boxes and committed, `CreateFormListener` (anonymous class or lambda, asserting the caret lands in the new
+  method body), `GenerateFormMain`, Save All. Then `JvmBuild` (javac and the form compiler; L11 uses the window's
+  **Build Project** instead and checks `FormPreviews.Started` increases as the previewer restarts on the built classes
+  and draws the same boxes), and a probe class run headless with `java -cp out/production/<module>` that exercises each
+  program's panels and buttons. The five designer tests skip if the previewer or compiler is not staged or no JDK 17+ is
+  found; the form-free L11-lab only needs a JDK 17+.
+  - Each of the five designer walkthroughs checks its final drawing as a PNG (IHDR size = design × the reply's scale,
+    more than eight colours, paint inside the components' boxes), and its probe lays the root out at 500 × 400 and
+    prints its fields' bounds, which must equal the previewer's boxes exactly: the canvas and the program use one
+    layout, the form compiler's.
   - L11: `Main.java` comes out exactly as the slides show it (fields, the constructor's `MouseAdapter`, Form main());
     the probe's `mouseClicked` sets `results` to `Hello World`.
-  - L11-lab: Exercises 1–3 (`SimpleForm`, `ActionListenerDemo`, `CalculatorUI`) as the slides write them build; each
-    run headless reaches its `JFrame` and stops there with `HeadlessException`, so a probe builds the same panels,
-    clicks the button and lays the 4 × 4 `GridLayout` out. A module with no forms gets no form runtime.
+  - L11-lab: Exercises 1–3 (`SimpleForm`, `ActionListenerDemo`, `CalculatorUI`) expose their panel factory methods called
+    by both `main()` and `LabProbe`, so the probe clicks `ActionListenerDemo`'s real listener and lays out
+    `CalculatorUI`'s real 4 × 4 `GridLayout`, while each `main()` runs headless up to its `JFrame` (`HeadlessException`).
+    A module with no forms gets no form runtime.
   - L12 Login: labels, `JTextField`, `JPasswordField`, Login and Reset in a 3 × 2 grid made by a column drop and
     empty-cell drops; cells, echo char, Reset clearing both fields, Login reaching its `JOptionPane`.
   - CounterGUI (+ a Reset button beyond the slides), GreetApp (one `ActionListener` for the button and Enter, Greek
     text, a `" "` label) and TempConverter (`JComboBox` items `Celsius → Fahrenheit`/`Fahrenheit → Celsius`, the field
-    changed to `JComboBox<String>` and still found; 100 °C → 212 °F, 32 °F → 0 °C) with the root bound as
-    `contentPane` and Form main() using it.
+    changed to `JComboBox<String>` and still found; 100 °C → 212 °F, 32 °F → 0 °C, plus invalid input `"abc"` reaching
+    its `JOptionPane`) with the root bound as `contentPane` and Form main() using it.
 - `WAYFARER_LECTURE_PICTURES=<folder>` keeps each form's last drawing there; no pictures are committed.
 - No product bug turned up: every step worked as Steps 1–5 built it. Friction noted, not changed: a combo box's field
   is written raw (`JComboBox`, Step 5's IntelliJ parity), so JDT warns until `<String>` is typed; rows of a form with
