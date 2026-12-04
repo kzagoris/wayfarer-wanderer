@@ -74,6 +74,19 @@ public sealed partial class EditorWindow
             }
             return;
         }
+        if (IsForm(path) && FormReferenceAt(path, text.Snapshot.ToString(), offset) is { } bound)
+        {
+            // A form's bind-to-class or binding: the bound class, or its field.
+            if (bound.Target is { } target)
+            {
+                NavigateTo(target.Path, target.At);
+            }
+            else
+            {
+                StatusText = bound.Why;
+            }
+            return;
+        }
         (string Path, TextPosition At)? found = await DeclarationAsync(path, Editor.CaretPosition, startServer: true, semanticLifetime.Token);
         if (SourcePath != path || !ReferenceEquals(Editor.Document, text) || Editor.Selections.Primary.Caret != offset)
         {
@@ -107,6 +120,10 @@ public sealed partial class EditorWindow
         if (SourcePath is { } view && IsFxml(view))
         {
             return FxmlReferenceAt(view, Editor.Document.Snapshot.ToString(), offset) is { Target: not null } reference ? reference.Range : null;
+        }
+        if (SourcePath is { } form && IsForm(form))
+        {
+            return FormReferenceAt(form, Editor.Document.Snapshot.ToString(), offset) is { Target: not null } bound ? bound.Range : null;
         }
         if (SourcePath is not { } path || Editor.TokenAt(offset) is not { } token)
         {

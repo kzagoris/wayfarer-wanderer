@@ -21,7 +21,8 @@ public sealed record FormField(string Name, string Section, IReadOnlyList<string
 /// and sizes; and a component the properties its class shows (<see cref="FormCatalog.PropertiesOf"/>), a combo box's or
 /// list's items one to a line. A typed field is taken on Enter (Ctrl+Enter for the items) or as it loses the keys, and
 /// Escape puts it back; a chosen one at once. An empty value removes what it sets. Each change is raised as
-/// <see cref="Edited"/>, which the designer makes one undo step.</summary>
+/// <see cref="Edited"/>, which the designer makes one undo step. A field name the bound class has no field for says so
+/// under it, with Create field (<see cref="FieldAsked"/>).</summary>
 public sealed class FormInspector : DockPanel
 {
     public const string FieldName = "field name";
@@ -56,6 +57,13 @@ public sealed class FormInspector : DockPanel
         Margin = new Thickness(Gaps.Wide),
     };
     private readonly Dictionary<string, Control> fields = [];
+    private readonly TextBlock fieldNoteText = new()
+    {
+        Classes = { StyleClasses.Caption },
+        TextWrapping = Avalonia.Media.TextWrapping.Wrap,
+        VerticalAlignment = VerticalAlignment.Center,
+    };
+    private readonly DockPanel fieldNote;
     private FormNode? node;
     private string shownKey = string.Empty;
     private bool setting;
@@ -69,6 +77,16 @@ public sealed class FormInspector : DockPanel
             grid.Children.Add(subject);
         }
         FormRows.Scope(sheet);
+        fieldNoteText.Bind(TextBlock.ForegroundProperty, fieldNoteText.GetResourceObservable(TokenKeys.Warning));
+        CreateFieldButton.Click += (_, _) =>
+        {
+            if (node is not null)
+            {
+                FieldAsked?.Invoke(this, node);
+            }
+        };
+        DockPanel.SetDock(CreateFieldButton, Dock.Right);
+        fieldNote = new DockPanel { IsVisible = false, Children = { CreateFieldButton, fieldNoteText } };
         Children.Add(head);
         Children.Add(new ScrollViewer
         {
@@ -80,6 +98,18 @@ public sealed class FormInspector : DockPanel
 
     /// <summary>The node shown, or null.</summary>
     public FormNode? Node => node;
+
+    /// <summary>The bound class's fields as last read (null where none is read), against which a field name is checked.</summary>
+    public FormBoundFields? BoundFields { get; set; }
+
+    /// <summary>The note under the field name where the bound class has no such field, or null where none shows.</summary>
+    public string? FieldNoteShown => fieldNote.IsVisible ? fieldNoteText.Text : null;
+
+    /// <summary>Create field, beside the note of a field name the bound class lacks.</summary>
+    public Button CreateFieldButton { get; } = new() { Content = "Create field", Classes = { StyleClasses.Link }, VerticalAlignment = VerticalAlignment.Center };
+
+    /// <summary>Create field pressed for a node whose field name the bound class lacks.</summary>
+    public event EventHandler<FormNode>? FieldAsked;
 
     /// <summary>A field changed: the node, the field's name and its new value (empty to remove what it sets).</summary>
     public event EventHandler<(FormNode Node, string Name, string Value)>? Edited;
@@ -295,6 +325,15 @@ public sealed class FormInspector : DockPanel
         {
             setting = false;
         }
+        ShowFieldNote(shown);
+    }
+
+    /// <summary>The field name's note: shown where the bound class lacks the field.</summary>
+    private void ShowFieldNote(FormNode shown)
+    {
+        bool lacks = BoundFields is { } bound && bound.Lacks(shown);
+        fieldNote.IsVisible = lacks;
+        fieldNoteText.Text = lacks ? $"{BoundFields!.ClassName} has no field {shown.Binding}" : null;
     }
 
     /// <summary>Takes a field's value as typed: for tests, as Enter does.</summary>
@@ -327,6 +366,12 @@ public sealed class FormInspector : DockPanel
             AutomationProperties.SetName(control, field.Name);
             fields[field.Name] = control;
             sheet.Children.Add(FormRows.Of(field.Name, control, top: field.Lines));
+            if (field.Name == FieldName)
+            {
+                // The one note moves to each sheet built: out of the row it stood in before.
+                (fieldNote.Parent as Panel)?.Children.Remove(fieldNote);
+                sheet.Children.Add(FormRows.Of(null, fieldNote));
+            }
         }
     }
 

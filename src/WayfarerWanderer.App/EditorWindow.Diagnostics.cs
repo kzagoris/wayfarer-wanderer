@@ -370,7 +370,7 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        list = WithGoodWarnings(canonical, list, version);
+        list = WithGoodWarnings(canonical, WithoutFormBoundWarnings(canonical, list), version);
         bool typing = TypingIn(canonical);
         HashSet<JvmDiagnostic> quiet = new(ReferenceEqualityComparer.Instance);
         if (typing || EditingLinesIn(canonical))

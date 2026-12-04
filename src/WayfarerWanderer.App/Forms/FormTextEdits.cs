@@ -655,16 +655,7 @@ public static class FormTextEdits
             }
             edits.Add(new TextEdit(cut, old.End - cut, string.Empty));
         }
-        string layout = manager switch
-        {
-            FormCatalog.GridLayoutManager => string.Create(CultureInfo.InvariantCulture,
-                $" layout-manager=\"GridLayoutManager\" row-count=\"{rows}\" column-count=\"{columns}\" same-size-horizontally=\"false\" same-size-vertically=\"false\" hgap=\"-1\" vgap=\"-1\""),
-            FormCatalog.BorderLayout => " layout-manager=\"BorderLayout\" hgap=\"0\" vgap=\"0\"",
-            FormCatalog.FlowLayout => " layout-manager=\"FlowLayout\" hgap=\"5\" vgap=\"5\" flow-align=\"1\"",
-            FormCatalog.CardLayout => " layout-manager=\"CardLayout\" hgap=\"0\" vgap=\"0\"",
-            _ => " layout-manager=\"GridBagLayout\"",
-        };
-        edits.Add(new TextEdit(from, 0, layout));
+        edits.Add(new TextEdit(from, 0, LayoutWritten(manager, rows, columns)));
 
         FxmlElement start = w.ElementAt(container.Span.Start)!;
         List<FxmlElement> own = [.. w.Inside(start)];
@@ -713,6 +704,40 @@ public static class FormTextEdits
             }
         }
         return Made(edits, null, 0, "Set layout manager", container.NameStart);
+    }
+
+    /// <summary>A layout manager's attributes as IntelliJ writes them on a new container (each after a space).</summary>
+    private static string LayoutWritten(string manager, int rows, int columns) => manager switch
+    {
+        FormCatalog.GridLayoutManager => string.Create(CultureInfo.InvariantCulture,
+            $" layout-manager=\"GridLayoutManager\" row-count=\"{rows}\" column-count=\"{columns}\" same-size-horizontally=\"false\" same-size-vertically=\"false\" hgap=\"-1\" vgap=\"-1\""),
+        FormCatalog.BorderLayout => " layout-manager=\"BorderLayout\" hgap=\"0\" vgap=\"0\"",
+        FormCatalog.FlowLayout => " layout-manager=\"FlowLayout\" hgap=\"5\" vgap=\"5\" flow-align=\"1\"",
+        FormCatalog.CardLayout => " layout-manager=\"CardLayout\" hgap=\"0\" vgap=\"0\"",
+        _ => " layout-manager=\"GridBagLayout\"",
+    };
+
+    /// <summary>A new form's text, as IntelliJ's New GUI Form writes it: its root an unbound JPanel with the base layout
+    /// manager given (one of <see cref="FormCatalog.LayoutManagers"/>; GridLayoutManager's 1 × 1 grid and margin), at
+    /// IntelliJ's design place and size, bound to a class (<c>bind-to-class</c>) where one is given.</summary>
+    public static string NewForm(string? bindToClass, string layoutManager, string id)
+    {
+        ArgumentNullException.ThrowIfNull(id);
+        string manager = FormCatalog.LayoutManagers.Contains(layoutManager) ? layoutManager : FormCatalog.GridLayoutManager;
+        string bound = bindToClass is { Length: > 0 } named ? $" bind-to-class=\"{Escape(named)}\"" : string.Empty;
+        string margin = manager == FormCatalog.GridLayoutManager ? "    <margin top=\"0\" left=\"0\" bottom=\"0\" right=\"0\"/>\n" : string.Empty;
+        return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            + $"<form xmlns=\"{FormDocumentModel.Namespace}\" version=\"1\"{bound}>\n"
+            + $"  <grid id=\"{id}\"{LayoutWritten(manager, 1, 1)}>\n"
+            + margin
+            + "    <constraints>\n"
+            + "      <xy x=\"20\" y=\"20\" width=\"500\" height=\"400\"/>\n"
+            + "    </constraints>\n"
+            + "    <properties/>\n"
+            + "    <border type=\"none\"/>\n"
+            + "    <children/>\n"
+            + "  </grid>\n"
+            + "</form>\n";
     }
 
     /// <summary>A value as an attribute writes it between double quotes: <c>&amp;</c>, <c>&lt;</c>, <c>&gt;</c>, <c>"</c>

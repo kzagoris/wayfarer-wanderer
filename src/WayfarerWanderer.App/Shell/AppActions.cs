@@ -277,6 +277,13 @@ public static class AppActions
     // keys of Rider's.
     public const string NewFxmlView = "app.explorer.newFxmlView";
 
+    // IntelliJ's Swing UI Designer: New GUI Form (a .form and its bound class, made in a Java source folder), Create
+    // Listener on a form's component (Ctrl+O in the designer, IntelliJ's own), and Code › Generate's Form main(): no keys
+    // of Rider's.
+    public const string NewGuiForm = "app.explorer.newGuiForm";
+    public const string CreateFormListener = "app.forms.createListener";
+    public const string GenerateFormMain = "app.code.generateFormMain";
+
     // A folder's .editorconfig, .gitignore and .gitattributes made, or opened where one is: no keys of Rider's.
     public const string NewEditorConfig = "app.explorer.newEditorConfig";
     public const string NewGitIgnore = "app.explorer.newGitIgnore";

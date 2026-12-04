@@ -1,6 +1,7 @@
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
@@ -18,8 +19,12 @@ public sealed record FormCarried(FormPaletteEntry? Entry, FormNode? Node);
 
 /// <summary>A component's field name changed by the designer (set or removed in the Property editor, or given as a
 /// component went in): the node as the text now reads, the name it had (null for none) and the one it has (null for
-/// none). The bound class follows it (Step 5).</summary>
-public sealed record FormBindingChange(FormNode Node, string? Was, string? Now);
+/// none). The bound class follows it (<see cref="FormBoundClass"/>).</summary>
+public sealed record FormBindingChange(FormNode Node, string? Was, string? Now)
+{
+    /// <summary>Whether the name was given as the component went in (a palette drop), not typed.</summary>
+    public bool Dropped { get; init; }
+}
 
 /// <summary>A Swing form's designer (Design), as IntelliJ's GUI Designer: the Palette over the Component Tree on the left
 /// (<see cref="Left"/>), the form previewer's canvas in the middle (the shared preview pane, drawing as it does in
@@ -30,7 +35,9 @@ public sealed record FormBindingChange(FormNode Node, string? Was, string? Now);
 /// one in the tree or on the canvas moves the caret to its element, and a caret moved anywhere chooses its node. Palette
 /// entries are dragged onto the canvas (a GridLayoutManager's cell or a new row or column found from the frame's real
 /// boxes, a BorderLayout's region, a place in a FlowLayout) or the tree, and tree rows are dragged to move their
-/// components (<see cref="DragGesture{T}"/> over a <see cref="DropOverlay"/>).</summary>
+/// components (<see cref="DragGesture{T}"/> over a <see cref="DropOverlay"/>). A right-click on a row or the canvas opens
+/// the component's menu (<see cref="MenuFor"/>: Create Listener…), and Ctrl+O on the designer's sides asks for a listener
+/// of the chosen component, as in IntelliJ's GUI Designer.</summary>
 public sealed class FormDesignerView
 {
     /// <summary>How thick the bar lit where a row goes in is, in the surface's units.</summary>
@@ -145,6 +152,17 @@ public sealed class FormDesignerView
         Tree.Chosen += (_, node) => Choose(node);
         Tree.DeleteAsked += (_, node) => Delete(node);
         Tree.MoveAsked += (_, asked) => Move(asked.Node, asked.By);
+        Inspector.FieldAsked += (_, node) => FieldAsked?.Invoke(this, node);
+        rows.ContextRequested += (_, e) => e.Handled = OpenMenu(rows, Tree.Selected);
+        canvas.ContextRequested += (_, e) =>
+        {
+            if (Model is not null && e.TryGetPosition(canvas, out Point at) && canvas.DesignPointAt(at) is { } design
+                && canvas.Model.ElementAt(design) is var index and >= 0 && NodeOf(canvas.Model.Elements[index]) is { } node)
+            {
+                Choose(node);
+                e.Handled = OpenMenu(canvas, selected);
+            }
+        };
         Inspector.Edited += (_, change) =>
         {
             if (!Set(change.Node, change.Name, change.Value) && selected is not null)
@@ -200,6 +218,35 @@ public sealed class FormDesignerView
 
     /// <summary>A component's custom create turned on (true) or off, raised once the edit is made.</summary>
     public event EventHandler<(FormNode Node, bool On)>? CustomCreateChanged;
+
+    /// <summary>Create Listener asked for a component (Ctrl+O, or its menu).</summary>
+    public event EventHandler<FormNode>? ListenerAsked;
+
+    /// <summary>Create field asked for a component whose field name the bound class lacks.</summary>
+    public event EventHandler<FormNode>? FieldAsked;
+
+    /// <summary>The bound class's fields for a form as it reads (null where none is read): what the tree and the Property
+    /// editor mark a field name against.</summary>
+    public Func<FormDocumentModel, FormBoundFields?>? BoundFields { get; set; }
+
+    /// <summary>A component's menu (null or empty for none), opened by a right-click on its row or on the canvas.</summary>
+    public Func<FormNode, IReadOnlyList<Control>?>? MenuFor { get; set; }
+
+    /// <summary>The menu open on a component, if any: for tests.</summary>
+    public ContextMenu? OpenedMenu { get; private set; }
+
+    /// <summary>The bound class's fields as last read.</summary>
+    public FormBoundFields? Fields { get; private set; }
+
+    /// <summary>Reads the text and the bound class again: the class changed under the marks.</summary>
+    public void Refresh() => Read();
+
+    /// <summary>Asks for a listener of a component, as Ctrl+O does.</summary>
+    public void AskListener(FormNode node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        ListenerAsked?.Invoke(this, node);
+    }
 
     /// <summary>Follows a .form file's text while Design shows it (null while it does not): read again as it changes, the
     /// canvas drawn again at once after each change rather than once typing pauses.</summary>
@@ -430,7 +477,7 @@ public sealed class FormDesignerView
         Edited?.Invoke(this, edit.Words);
         if (edit.Bound is { } bound && Model?.NodeNamedAt(edit.Select) is { } made)
         {
-            BindingChanged?.Invoke(this, new FormBindingChange(made, null, bound));
+            BindingChanged?.Invoke(this, new FormBindingChange(made, null, bound) { Dropped = true });
         }
         return true;
     }
@@ -531,7 +578,9 @@ public sealed class FormDesignerView
             return;
         }
         selected = Model.NodeHolding(editor.Selections.Primary.Caret) ?? Model.Form ?? Model.Root;
-        Tree.Show(Model, selected);
+        Fields = BoundFields?.Invoke(Model);
+        Tree.Show(Model, selected, Fields);
+        Inspector.BoundFields = Fields;
         Inspector.Show(selected);
     }
 
@@ -541,11 +590,40 @@ public sealed class FormDesignerView
         {
             return;
         }
+        // Create Listener's keys in IntelliJ's GUI Designer: Ctrl+O (Cmd+O on the Mac).
+        if (e.Key == Key.O && e.KeyModifiers == (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control)
+            && selected is { Kind: not FormNodeKind.Form } chosen)
+        {
+            ListenerAsked?.Invoke(this, chosen);
+            e.Handled = true;
+            return;
+        }
         // Undo and Redo by the keys the keymap in force gives them, as the Edit menu shows.
         if (editor.Keymap?.ActionFor(new Shortcut(Keystroke.From(e))) is { } action && action is Passenger.Editor.EditorActions.Undo or Passenger.Editor.EditorActions.Redo)
         {
             e.Handled = editor.TryExecute(action);
         }
+    }
+
+    /// <summary>Opens a component's menu at the pointer, on a control; whether one opened.</summary>
+    private bool OpenMenu(Control on, FormNode? node)
+    {
+        if (node is null || node.Kind == FormNodeKind.Form || MenuFor?.Invoke(node) is not { Count: > 0 } items)
+        {
+            return false;
+        }
+        OpenedMenu?.Close();
+        ContextMenu menu = new() { ItemsSource = items, Placement = PlacementMode.Pointer };
+        menu.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(OpenedMenu, menu))
+            {
+                OpenedMenu = null;
+            }
+        };
+        OpenedMenu = menu;
+        menu.Open(on);
+        return true;
     }
 
     private DropZone? PlaceAt(FormCarried carried, Point at) =>

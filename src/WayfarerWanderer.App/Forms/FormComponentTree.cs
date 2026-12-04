@@ -12,13 +12,25 @@ using WayfarerWanderer.App.Shell;
 
 namespace WayfarerWanderer.App.Forms;
 
-/// <summary>A row of a form's Component Tree: a node at its depth, with the hint that tells it apart (its text).</summary>
-public sealed class FormTreeRow(FormNode node, string hint) : ITreeRow
+/// <summary>The fields a form's bound class declares, as last read: the class's simple name and its fields' names.</summary>
+public sealed record FormBoundFields(string ClassName, IReadOnlySet<string> Fields)
+{
+    /// <summary>Whether a node is bound to a field its class lacks (a spacer, a nested form or the form never is).</summary>
+    public bool Lacks(FormNode node) =>
+        node.Binding is { } binding && FormBoundClass.FieldTypeOf(node) is not null && !Fields.Contains(binding);
+}
+
+/// <summary>A row of a form's Component Tree: a node at its depth, with the hint that tells it apart (its text), and
+/// whether its field name has no field in the bound class.</summary>
+public sealed class FormTreeRow(FormNode node, string hint, bool missing = false) : ITreeRow
 {
     /// <summary>Its node as the text was last read: the same row takes each reading's, so the list keeps its choice.</summary>
     public FormNode Node { get; internal set; } = node;
 
     public string Hint { get; } = hint;
+
+    /// <summary>Whether its field name names no field of the bound class.</summary>
+    public bool Missing { get; } = missing;
 
     public int Depth => Node.Depth;
 
@@ -26,14 +38,15 @@ public sealed class FormTreeRow(FormNode node, string hint) : ITreeRow
 
     public bool IsExpanded => true;
 
-    /// <summary>What a reader says of it: its class, binding and hint.</summary>
-    public override string ToString() => Hint.Length > 0 ? $"{Node.Label}, {Hint}" : Node.Label;
+    /// <summary>What a reader says of it: its class, binding and hint, and a field missing.</summary>
+    public override string ToString() => (Hint.Length > 0 ? $"{Node.Label}, {Hint}" : Node.Label) + (Missing ? ", no field in the bound class" : string.Empty);
 }
 
 /// <summary>A form's Component Tree: the form and every node under the one holding it (<c>Form (Main) › JPanel panel1 ›
 /// JButton runMe</c>), each with a hint. The row chosen is the node the caret is in, and choosing a row takes the caret
 /// to it, so the tree, the canvas's outline and the code follow one another. Delete deletes the row's component, and
-/// Alt+Up and Alt+Down move it a step; rows are dragged to move their components (the designer's gesture).</summary>
+/// Alt+Up and Alt+Down move it a step; rows are dragged to move their components (the designer's gesture). A field name
+/// the bound class has no field for is drawn in the warning colour with a mark, as IntelliJ marks it.</summary>
 public sealed class FormComponentTree : DockPanel
 {
     private readonly ObservableCollection<FormTreeRow> rows = [];
@@ -103,15 +116,17 @@ public sealed class FormComponentTree : DockPanel
     /// <summary>Alt+Up (-1) or Alt+Down (+1) pressed on a component's row.</summary>
     public event EventHandler<(FormNode Node, int By)>? MoveAsked;
 
-    /// <summary>Shows a form's nodes, the one given chosen; none for no form.</summary>
-    public void Show(FormDocumentModel? model, FormNode? selected)
+    /// <summary>Shows a form's nodes, the one given chosen, each field name the bound class lacks marked (none where
+    /// <paramref name="fields"/> is null: no bound class read); none for no form.</summary>
+    public void Show(FormDocumentModel? model, FormNode? selected, FormBoundFields? fields = null)
     {
         showing = true;
         bool focused = List.IsKeyboardFocusWithin;
         try
         {
             IReadOnlyList<FormNode> nodes = model?.All ?? [];
-            bool same = rows.Count == nodes.Count && rows.Select((r, i) => r.Node.Label == nodes[i].Label && r.Depth == nodes[i].Depth && r.Hint == HintOf(nodes[i])).All(b => b);
+            bool same = rows.Count == nodes.Count && rows.Select((r, i) => r.Node.Label == nodes[i].Label && r.Depth == nodes[i].Depth
+                && r.Hint == HintOf(nodes[i]) && r.Missing == (fields?.Lacks(nodes[i]) ?? false)).All(b => b);
             if (same)
             {
                 // The same rows: each takes its new spans, so the list keeps its containers and scroll.
@@ -125,7 +140,7 @@ public sealed class FormComponentTree : DockPanel
                 rows.Clear();
                 foreach (FormNode node in nodes)
                 {
-                    rows.Add(new FormTreeRow(node, HintOf(node)));
+                    rows.Add(new FormTreeRow(node, HintOf(node), fields?.Lacks(node) ?? false));
                 }
             }
             int components = nodes.Count(n => n.Kind != FormNodeKind.Form);
@@ -203,8 +218,12 @@ public sealed class FormComponentTree : DockPanel
         StackPanel left = new() { Orientation = Orientation.Horizontal, Spacing = Gaps.Tight, Children = { nameText } };
         if (row.Node.Kind != FormNodeKind.Form && row.Node.Binding is { } binding)
         {
-            TextBlock bound = new() { Text = binding, Classes = { StyleClasses.Code }, VerticalAlignment = VerticalAlignment.Center };
-            bound.Bind(TextBlock.ForegroundProperty, bound.GetResourceObservable(TokenKeys.Accent));
+            TextBlock bound = new() { Text = row.Missing ? binding + " ⚠" : binding, Classes = { StyleClasses.Code }, VerticalAlignment = VerticalAlignment.Center };
+            bound.Bind(TextBlock.ForegroundProperty, bound.GetResourceObservable(row.Missing ? TokenKeys.Warning : TokenKeys.Accent));
+            if (row.Missing)
+            {
+                ToolTip.SetTip(bound, $"The bound class has no field {binding}");
+            }
             left.Children.Add(bound);
         }
         TextBlock hint = new()

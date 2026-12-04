@@ -79,6 +79,8 @@ public static class MainMenuPlaces
         // Code and Refactor: the language servers'.
         [EditorWindow.CompleteAction] = [new("Code", 0, 0)],
         [AppActions.QuickFix] = [new("Code", 0, 1)],
+        // Code's Generate (1, 0): IntelliJ's Generate list, Form main() first.
+        [AppActions.GenerateFormMain] = [new("Code/Generate", 0, 0)],
         // Code's Reformat Code, after Folding, as IntelliJ IDEA lists it.
         [AppActions.Reformat] = [new("Code", 4, 0)],
         // Code's Folding (3, 0), its levels' submenus at (0, 3) and (0, 4).

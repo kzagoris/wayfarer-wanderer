@@ -196,6 +196,7 @@ public sealed partial class EditorWindow
         FxmlDesigner.Left.IsVisible = FxmlDesigner.Right.IsVisible = fxmlDesign;
         FxmlDesigner.Follow(fxmlDesign ? Editor.Document : null);
         FormFollowsFile(path, formSplit, formDesign);
+        FormClassButtonFollowsFile(path, form);
         if (design && Editor.IsKeyboardFocusWithin)
         {
             // Another file shown in Design while the editor had the keys (a tab chosen from a .java file): the editor keeps

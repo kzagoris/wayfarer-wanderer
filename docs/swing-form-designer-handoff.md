@@ -22,7 +22,7 @@ Update this table at the end of every session.
 | **2** | Out-of-process Swing previewer (`jvm/form-previewer`) | `feature/swing-form-designer` | **Done** | `0e1bfd8` + review fixes | 16 Gradle tests (`FormPreviewerProcessTest`, real process, no `DISPLAY`); `build-jvm-host.py --test` passes in all 5 subprojects; 4 .NET `FormPreviewWireTests` + `FormCompilerTests` + `FxmlPreviewWireTests` + Astra Medium review fixes pass |
 | **3** | `.form` tabs: `Code \| Split \| Design` shell, read-only tree, shared designer surface | `feature/swing-form-designer` | **Done** | `38b7b06` + review fixes | 4 `FormDocumentModelTests` + 11 `FormPreviewPaneTests` (stub transport, headless window); all 80 form + FXML tests pass after extraction and Astra Medium review fixes |
 | **4** | Design mode editing: Palette, grid drops, Component Tree, Property editor | `feature/swing-form-designer` | **Done** | `e39b87d` + review fixes | 44 `FormTextEditsTests` (exact XML + Astra Medium review fixes) + 4 `FormDesignerTests` (real palette drag, Property editor, tree keys and drag, stub previewer); all 76 targeted Form + FXML tests pass |
-| **5** | Bound class: New GUI Form, field binding, Create Listener, Form main() | `swing-step-5-bound-class` | Not started | | |
+| **5** | Bound class: New GUI Form, field binding, Create Listener, Form main() | `feature/swing-form-designer` | **Done** | (uncommitted) | 11 `FormBoundClassTests` (exact Java text, L11's `Main.java` end to end) + 6 `FormBoundClassSyncTests` (headless window, stub previewer); all 220 Form + FXML + Explorer tests (215 pass, 5 skipped) and the full suite (749 pass, 42 skipped, 0 failed) pass |
 | **6** | Lecture walkthrough: CS121 L11, L11-lab, L12, L12-lab end to end | `swing-step-6-lectures` | Not started | | |
 
 Starting a session:
@@ -478,6 +478,65 @@ after the extraction.
 
 **Verification:** pure edit tests (exact Java text) plus headless window tests: Field name → field, Create Listener →
 L11's MouseAdapter code, Form main() → L11's `main`.
+
+**As built:**
+- `Forms/FormBoundClass` (pure): every edit is a `FxmlControllerEdit(Edits, Caret, Added, Words)` built on
+  `FxmlControllerBridge`'s helpers (now `internal`) and its tolerant `FxmlJavaController`. No new Java lexer.
+  - The GUI designer's imports are IntelliJ's: `javax.swing.*` (unless the class imports Swing classes one by one),
+    listener and event types by name. They are sorted into IntelliJ's layout (others, `javax.*`, `java.*`).
+    `ImportEdits`/`AppendedImports` take an optional order for this; FXML's order is unchanged.
+  - `EnsureField` puts `private <Type> <name>;` after the last field, else at the top of the body. `RenameField`
+    renames the field and its uses, or adds the field where the old one is missing.
+  - `FormMain` and `CreateListener` chain the field (where missing) with the method or the listener call, and come out
+    as one diff edit, so each is one undo step.
+  - `FormMain` writes IntelliJ's five lines exactly; a static `main` already there is gone to, not written again.
+  - `CreateListener` uses a curated catalog per class: `ListenersOf` gives the class's own listeners plus the common
+    ones. Document listeners go through `getDocument().addDocumentListener`. The call goes before the constructor's
+    `}`, or a `public X() {…}` is made after the last field. An adapter (MouseAdapter…) implements the ticked methods,
+    each as `super.m(e);` as L11 shows, with the caret before `super.`. Without an adapter, every method is written.
+    A one-method listener can be a lambda.
+  - `EnsureCreateUIComponents` writes IntelliJ's stub with its TODO.
+  - `IsUnusedBoundField`/`WithoutUnusedBound` drop JDT's "The value of the field C.f is not used" for bound fields.
+  - `ReferenceAt` finds `bind-to-class`'s and `binding`'s values for Go to Declaration.
+- `FormTextEdits.NewForm` writes IntelliJ's new-form template: a root grid, `<margin>` for GridLayoutManager only,
+  `xy 20,20 500×400`, an empty `<properties/>`, `<border type="none"/>` and `<children/>`.
+  `SetLayoutManager`'s attribute writing became `LayoutWritten`.
+- `EditorWindow.FormBoundClass.cs` holds the window's side.
+  - The bound class is found from `bind-to-class`, under the form's module's Java roots, then `ClassRoots`.
+    `FxmlControllerState` is reused for it.
+  - Edits go through `EditController`: an open tab is changed as one undo step, else the file is written
+    ("(Main.java saved)").
+  - A field name set or renamed (`BindingChanged`) writes or renames the field. A palette drop's auto-binding writes
+    the field without replacing the drop's status. A field name removed leaves the field, as IntelliJ does.
+  - Missing fields: `FormBoundFields` drives a `⚠` in the warning colour on the tree row, and the Property editor's
+    "Main has no field x" note with **Create field**. The tree row's and canvas's context menu offer Create Listener…
+    and Create Field x, or Go to Field x where the field exists.
+  - Create Listener… is offered from the context menus, from Ctrl+O (Cmd+O) in the side panes, and as the action
+    `app.forms.createListener`. `FormListenerDialog` shows the listeners, then the methods; ActionListener is chosen
+    first, an adapter's first method is ticked, and "Use a lambda" is shown for one-method listeners. The `.java` tab
+    is opened and the caret lands in the method.
+  - **Code › Generate › Form main()** (`app.code.generateFormMain`) is in a new Code › Generate submenu, and in
+    Generate… (`app.code.generate`, Alt+Insert, which had no action before). It is offered in a `.java` a form binds:
+    a form in the same folder or open, or one found under the open folder (kept 3 s for menus). An unbound root is
+    bound as `panel1` in the form first, and both edits are reported in the status line.
+  - `custom create` turned on adds `createUIComponents()`.
+  - **Class ↗** shows on `.form` tabs (disabled with the reason where the class is not found). **Form ↗** shows on a
+    `.java` tab a form binds. Go to Declaration (and Ctrl+click) on `bind-to-class` goes to the class name, and on
+    `binding` to the field. A missing field says so.
+  - JDT's unused warnings for fields a form binds are dropped in `ApplyDiagnostics`.
+- **Explorer › Add › GUI Form…** (`app.explorer.newGuiForm`) is offered in a Java main or test source folder (before
+  import: a conventional root or `<open folder>/src`).
+  - `NewGuiFormDialog` has: Form name; Base layout manager (GridLayoutManager, then IntelliJ's others); Create bound
+    class (ticked); Class name, which follows the form name until it is typed in. It stays open with the reason when
+    something is refused.
+  - `CreateGuiForm` writes `package p;\n\npublic class X {\n}\n` and the form, never over an existing file. The class
+    is taken back if the form cannot be written. The form is then opened in Design and revealed in the Explorer.
+- Test note: in a checkout whose `artifacts/` still has the JVM host jars from a build without
+  `WayfarerSkipJvmHost`, a real import runs and fails during headless tests. Its "Import of … failed" status can race
+  `FxmlControllerSyncTests.RenamingAnIdInTheInspectorRenamesTheFieldAndItsUses`. The race was seen on the Step 4
+  commit as well.
+- Not done here: no picture of the new dialogs was taken; Create Listener writes nothing for nested forms or
+  spacers; a renamed field's uses in other classes are not followed (the rename is of the bound class only).
 
 ### Step 6 — Lecture walkthrough
 

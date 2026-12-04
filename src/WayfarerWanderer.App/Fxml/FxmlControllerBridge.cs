@@ -11,6 +11,9 @@ public sealed record JavaMember(string Name, string? Type, int Start, int NameSt
     /// <summary>Its modifiers as written (<c>private</c>, <c>static</c>…).</summary>
     public IReadOnlySet<string> Modifiers { get; init; } = new HashSet<string>();
 
+    /// <summary>A method's (or constructor's) body's opening brace, or -1 for a field or a method with no body.</summary>
+    public int Open { get; init; } = -1;
+
     /// <summary>Whether FXMLLoader can reach it: <c>@FXML</c>, or public.</summary>
     public bool Reachable => Fxml || Modifiers.Contains("public");
 
@@ -349,7 +352,7 @@ public sealed class FxmlJavaController
                 bool type = Range(tokens, start, i).Any(t => t.Kind == TokenKind.Word && t.Text is "class" or "interface" or "enum" or "record");
                 if (!type)
                 {
-                    Member(tokens, start, i, close < tokens.Count ? tokens[close].End : tokens[^1].End, fields, methods);
+                    Member(tokens, start, i, close < tokens.Count ? tokens[close].End : tokens[^1].End, fields, methods, tokens[i].Start);
                 }
                 i = close;
                 start = i + 1;
@@ -360,7 +363,7 @@ public sealed class FxmlJavaController
 
     /// <summary>One declaration (tokens <paramref name="from"/> up to its <c>;</c> or <c>{</c>): its annotations and
     /// modifiers passed over, a method where a <c>(</c> comes before any <c>=</c>, else a field (each of its names).</summary>
-    private static void Member(List<Token> tokens, int from, int to, int end, List<JavaMember> fields, List<JavaMember> methods)
+    private static void Member(List<Token> tokens, int from, int to, int end, List<JavaMember> fields, List<JavaMember> methods, int open = -1)
     {
         int at = from;
         bool fxml = false;
@@ -411,7 +414,7 @@ public sealed class FxmlJavaController
             Token name = tokens[paren - 1];
             int close = Math.Min(MatchingParen(tokens, paren), to);
             int parameters = close > paren + 1 ? 1 + TopLevel(tokens, paren + 1, close).Count(t => t.Is(",")) : 0;
-            methods.Add(new JavaMember(name.Text, null, memberStart, name.Start, end, fxml, true, parameters) { Modifiers = modifiers });
+            methods.Add(new JavaMember(name.Text, null, memberStart, name.Start, end, fxml, true, parameters) { Modifiers = modifiers, Open = open });
             return;
         }
         if (paren >= 0)
@@ -929,7 +932,7 @@ public static class FxmlControllerBridge
 
     /// <summary>How a class is written in the controller: by its simple name where it is seen or can be imported (the
     /// import added to <paramref name="imports"/>), with its package where another class takes that simple name.</summary>
-    private static string TypeName(FxmlJavaController read, string qualified, List<string> imports)
+    internal static string TypeName(FxmlJavaController read, string qualified, List<string> imports)
     {
         if (!qualified.Contains('.', StringComparison.Ordinal))
         {
@@ -968,33 +971,8 @@ public static class FxmlControllerBridge
         AddImport(read, FxmlAnnotation, imports);
         string eventName = TypeName(read, eventType, imports);
         (string indent, string classIndent) = Indents(read);
-        string body = indent + indent[classIndent.Length..];
-        if (body.Length == indent.Length)
-        {
-            body = indent + "    ";
-        }
-        int close = read.BodyClose;
-        int closeLine = LineStart(text, close);
-        bool own = text.AsSpan(closeLine, close - closeLine).IsWhiteSpace();
-        int at;
-        string before;
-        string after;
-        if (own && closeLine > read.BodyOpen)
-        {
-            at = closeLine;
-            // A blank line after the member before it, none in an empty body or after a blank line.
-            int previous = PreviousLineStart(text, closeLine);
-            bool empty = text.AsSpan(read.BodyOpen + 1, closeLine - read.BodyOpen - 1).IsWhiteSpace();
-            before = empty || previous < 0 || text.AsSpan(previous, closeLine - previous).IsWhiteSpace() ? string.Empty : newLine;
-            after = string.Empty;
-        }
-        else
-        {
-            // The class closed on a line with something else (class A {}): the method on lines of its own before it.
-            at = close;
-            before = newLine;
-            after = classIndent;
-        }
+        string body = BodyIndent(indent, classIndent);
+        (int at, string before, string after) = AtBodyClose(read, classIndent, newLine);
         string head = $"{before}{indent}@FXML{newLine}{indent}private void {handler}({eventName} event) {{{newLine}{body}";
         string inserted = $"{head}{newLine}{indent}}}{newLine}{after}";
         List<TextEdit> edits = [.. ImportEdits(read, imports, newLine), new TextEdit(at, 0, inserted)];
@@ -1172,7 +1150,7 @@ public static class FxmlControllerBridge
         return new TextPosition(line, offset - lineStart);
     }
 
-    private static void AddImport(FxmlJavaController read, string qualified, List<string> imports)
+    internal static void AddImport(FxmlJavaController read, string qualified, List<string> imports)
     {
         if (!read.Sees(qualified) && !imports.Contains(qualified))
         {
@@ -1182,9 +1160,10 @@ public static class FxmlControllerBridge
 
     /// <summary>The import lines to add, each sorted in among the imports there (before the first that sorts after it,
     /// in the group whose names it shares more of where a blank line parts two groups); with none there, after the
-    /// package statement (a blank line between), else at the top.</summary>
-    private static IEnumerable<TextEdit> ImportEdits(FxmlJavaController read, List<string> imports, string newLine)
+    /// package statement (a blank line between), else at the top. Sorted by <paramref name="order"/>, else by name.</summary>
+    internal static IEnumerable<TextEdit> ImportEdits(FxmlJavaController read, List<string> imports, string newLine, Comparison<string>? order = null)
     {
+        Comparison<string> sorted = order ?? string.CompareOrdinal;
         if (imports.Count == 0)
         {
             return [];
@@ -1194,13 +1173,13 @@ public static class FxmlControllerBridge
         int statementEnd = read.ImportsEnd >= 0 ? read.ImportsEnd : read.PackageEnd;
         if (there.Count == 0 || !text.AsSpan(statementEnd, LineEnd(text, statementEnd) - statementEnd).IsWhiteSpace())
         {
-            return AppendedImports(read, imports, newLine);
+            return AppendedImports(read, imports, newLine, sorted);
         }
         // Each new import's place: before an import there (Start), or after the last (End); several at one place in order.
         SortedDictionary<int, List<string>> places = [];
-        foreach (string import in imports.Order(StringComparer.Ordinal))
+        foreach (string import in imports.Order(Comparer<string>.Create(sorted)))
         {
-            int next = there.FindIndex(i => string.CompareOrdinal(i.Name, import) > 0);
+            int next = there.FindIndex(i => sorted(i.Name, import) > 0);
             int at;
             if (next < 0)
             {
@@ -1254,7 +1233,7 @@ public static class FxmlControllerBridge
     }
 
     /// <summary>How many leading characters two names share.</summary>
-    private static int Shared(string a, string b)
+    internal static int Shared(string a, string b)
     {
         int n = 0;
         while (n < a.Length && n < b.Length && a[n] == b[n])
@@ -1265,7 +1244,7 @@ public static class FxmlControllerBridge
     }
 
     /// <summary>Whether a blank line lies between two offsets.</summary>
-    private static bool BlankBetween(string text, int from, int to)
+    internal static bool BlankBetween(string text, int from, int to)
     {
         int at = LineEndAfter(text, from);
         while (at < to)
@@ -1282,14 +1261,14 @@ public static class FxmlControllerBridge
     /// <summary>The import lines added where the text has no import to sort them in among (or code follows the last
     /// statement on its line): after the last import, else after the package statement (a blank line between), else at
     /// the top.</summary>
-    private static IEnumerable<TextEdit> AppendedImports(FxmlJavaController read, List<string> imports, string newLine)
+    internal static IEnumerable<TextEdit> AppendedImports(FxmlJavaController read, List<string> imports, string newLine, Comparison<string>? order = null)
     {
         if (imports.Count == 0)
         {
             yield break;
         }
         string text = read.Text;
-        string lines = string.Concat(imports.Order(StringComparer.Ordinal).Select(i => $"import {i};{newLine}"));
+        string lines = string.Concat(imports.Order(Comparer<string>.Create(order ?? string.CompareOrdinal)).Select(i => $"import {i};{newLine}"));
         int statementEnd = read.ImportsEnd >= 0 ? read.ImportsEnd : read.PackageEnd;
         if (statementEnd >= 0 && !text.AsSpan(statementEnd, LineEnd(text, statementEnd) - statementEnd).IsWhiteSpace())
         {
@@ -1316,7 +1295,7 @@ public static class FxmlControllerBridge
 
     /// <summary>The indentation of the class's members and of the class itself: a member's as written, else the class's
     /// line's and one step more (a tab where the class is indented by tabs, else four spaces).</summary>
-    private static (string Member, string Class) Indents(FxmlJavaController read)
+    internal static (string Member, string Class) Indents(FxmlJavaController read)
     {
         string text = read.Text;
         int classLine = LineStart(text, read.ClassNameStart);
@@ -1335,9 +1314,38 @@ public static class FxmlControllerBridge
         return (classIndent + step, classIndent);
     }
 
+    /// <summary>The indentation of a member's body: the member's and one step more (the step the member is in from the
+    /// class), else four spaces more.</summary>
+    internal static string BodyIndent(string member, string classIndent)
+    {
+        string body = member + member[Math.Min(classIndent.Length, member.Length)..];
+        return body.Length == member.Length ? member + "    " : body;
+    }
+
+    /// <summary>Where a member goes at the end of a class's closed body, and what goes round it: on the line of the
+    /// closing brace where the brace starts its line (a blank line before it, none in an empty body or after a blank
+    /// line), else just before the brace on lines of its own (<c>class A {}</c>), the brace then indented as the class.</summary>
+    internal static (int At, string Before, string After) AtBodyClose(FxmlJavaController read, string classIndent, string newLine)
+    {
+        string text = read.Text;
+        int close = read.BodyClose;
+        int closeLine = LineStart(text, close);
+        bool own = text.AsSpan(closeLine, close - closeLine).IsWhiteSpace();
+        if (own && closeLine > read.BodyOpen)
+        {
+            // A blank line after the member before it, none in an empty body or after a blank line.
+            int previous = PreviousLineStart(text, closeLine);
+            bool empty = text.AsSpan(read.BodyOpen + 1, closeLine - read.BodyOpen - 1).IsWhiteSpace();
+            string before = empty || previous < 0 || text.AsSpan(previous, closeLine - previous).IsWhiteSpace() ? string.Empty : newLine;
+            return (closeLine, before, string.Empty);
+        }
+        // The class closed on a line with something else (class A {}): the member on lines of its own before it.
+        return (close, newLine, classIndent);
+    }
+
     /// <summary>Where a member goes at the top of a class's body: the start of the line after its <c>{</c>, or right after
     /// the <c>{</c> (<paramref name="before"/> then a line break) where something follows it on its line.</summary>
-    private static int AfterBodyOpen(string text, int open, string newLine, out string before)
+    internal static int AfterBodyOpen(string text, int open, string newLine, out string before)
     {
         int lineEnd = LineEnd(text, open + 1);
         if (text.AsSpan(open + 1, lineEnd - open - 1).IsWhiteSpace() && lineEnd < text.Length)
@@ -1350,15 +1358,15 @@ public static class FxmlControllerBridge
     }
 
     /// <summary>Whether an offset starts a line: the text's start or just past a break.</summary>
-    private static bool StartsLine(string text, int at) => at == 0 || text[at - 1] == '\n';
+    internal static bool StartsLine(string text, int at) => at == 0 || text[at - 1] == '\n';
 
-    private static bool BlankLineAt(string text, int at) => at >= text.Length || text.AsSpan(at, LineEnd(text, at) - at).IsWhiteSpace();
+    internal static bool BlankLineAt(string text, int at) => at >= text.Length || text.AsSpan(at, LineEnd(text, at) - at).IsWhiteSpace();
 
-    private static bool ClosingLineAt(string text, int at, int close) =>
+    internal static bool ClosingLineAt(string text, int at, int close) =>
         close >= 0 && at <= close && text.AsSpan(at, close - at).IsWhiteSpace();
 
     /// <summary>Where an offset of the text is once edits made before it are applied.</summary>
-    private static int Shifted(IReadOnlyList<TextEdit> edits, int offset)
+    internal static int Shifted(IReadOnlyList<TextEdit> edits, int offset)
     {
         int shifted = offset;
         foreach (TextEdit edit in edits.Where(e => e.Start < offset))
@@ -1368,7 +1376,7 @@ public static class FxmlControllerBridge
         return shifted;
     }
 
-    private static int LineStart(string text, int offset)
+    internal static int LineStart(string text, int offset)
     {
         int at = Math.Clamp(offset, 0, text.Length);
         while (at > 0 && text[at - 1] != '\n')
@@ -1378,10 +1386,10 @@ public static class FxmlControllerBridge
         return at;
     }
 
-    private static int PreviousLineStart(string text, int lineStart) => lineStart == 0 ? -1 : LineStart(text, lineStart - 1);
+    internal static int PreviousLineStart(string text, int lineStart) => lineStart == 0 ? -1 : LineStart(text, lineStart - 1);
 
     /// <summary>Where an offset's line's text ends (before its break).</summary>
-    private static int LineEnd(string text, int offset)
+    internal static int LineEnd(string text, int offset)
     {
         int at = Math.Clamp(offset, 0, text.Length);
         while (at < text.Length && text[at] is not ('\n' or '\r'))
@@ -1392,7 +1400,7 @@ public static class FxmlControllerBridge
     }
 
     /// <summary>Where the line after an offset's starts, or the text's end.</summary>
-    private static int LineEndAfter(string text, int offset)
+    internal static int LineEndAfter(string text, int offset)
     {
         int at = LineEnd(text, offset);
         if (at < text.Length && text[at] == '\r')
@@ -1406,7 +1414,7 @@ public static class FxmlControllerBridge
         return at;
     }
 
-    private static int Indented(string text, int lineStart)
+    internal static int Indented(string text, int lineStart)
     {
         int at = lineStart;
         while (at < text.Length && text[at] is ' ' or '\t')

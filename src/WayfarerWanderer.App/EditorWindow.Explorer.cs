@@ -109,6 +109,8 @@ public sealed partial class EditorWindow
         Row(A.NewType, "Java/Kotlin Class…", row => AskType(row.Into!), Holds);
         Row(A.NewFxmlView, "JavaFX View…", row => AskName("New JavaFX View", string.Empty, name => CreateFxmlView(row.Into!, name)),
             row => row.Into is null ? $"Nothing new goes in {row.Name}" : FxmlViewFolders(row.Into) is null ? $"{row.Name} is no package of main sources or resources" : null);
+        Row(A.NewGuiForm, "GUI Form…", row => IdeErrors.Observe(AskGuiFormAsync(row.Into!)),
+            row => row.Into is null ? $"Nothing new goes in {row.Name}" : GuiFormPackage(row.Into) is null ? $"{row.Name} is no Java source folder" : null);
         ClipboardAction(E.Cut, "Cut", row => IdeErrors.Observe(HoldAsync(row, cut: true)), Movable, box => box.Cut());
         ClipboardAction(E.Copy, "Copy", row => IdeErrors.Observe(HoldAsync(row, cut: false)), Movable, box => box.Copy());
         ClipboardAction(E.Paste, "Paste", row => IdeErrors.Observe(PasteAsync(row)),
@@ -269,7 +271,9 @@ public sealed partial class EditorWindow
         {
             // A JavaFX view is offered only in a package of main sources or resources, where it can be made.
             Control[] fxml = FxmlViewFolders(node.Into) is null ? [] : [Item(A.NewFxmlView)];
-            items.AddRange([Sub("Add", [Item(A.NewFile), Item(A.NewFolder), Item(A.NewType), .. fxml, new Separator(), Item(A.NewEditorConfig), Item(A.NewGitIgnore),
+            // A Swing GUI form, in a Java source folder, as IntelliJ's Swing UI Designer offers it there.
+            Control[] form = GuiFormPackage(node.Into) is null ? [] : [Item(A.NewGuiForm)];
+            items.AddRange([Sub("Add", [Item(A.NewFile), Item(A.NewFolder), Item(A.NewType), .. fxml, .. form, new Separator(), Item(A.NewEditorConfig), Item(A.NewGitIgnore),
                 Item(A.NewGitAttributes)]), new Separator()]);
         }
         List<Control> edit = [];

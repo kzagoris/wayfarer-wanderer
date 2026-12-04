@@ -76,6 +76,7 @@ public sealed partial class EditorWindow
         FormModes.Chosen += (_, mode) => ChooseFormMode(mode);
         EditorTabs.Tools.Children.Insert(EditorTabs.Tools.Children.IndexOf(FxmlModes) + 1, FormModes);
         Editor.SelectionChanged += (_, _) => OutlineCaretFormElement();
+        AddFormBoundClass();
         Closed += (_, _) =>
         {
             FormDesigner.Follow(null);

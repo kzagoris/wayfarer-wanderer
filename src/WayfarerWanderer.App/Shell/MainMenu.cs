@@ -32,6 +32,7 @@ public static class MainMenu
         new("View/" + ToolWindows, 0, 0),
         new("View/Active Editor", 2, 0),
         new("View/Appearance", 4, 0),
+        new("Code/Generate", 1, 0),
         new("Code/Folding", 3, 0),
         new("Code/Folding/Expand to Level", 0, 3),
         new("Code/Folding/Expand All to Level", 0, 4),
