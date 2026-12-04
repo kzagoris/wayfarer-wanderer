@@ -1,0 +1,325 @@
+# Swing GUI Forms (IntelliJ `.form`) — Design & Session Handoff
+
+Created: 2026-12-04 · Baseline commit: `41e1f8e` · Companion of [`javafx-fxml-designer-handoff.md`](javafx-fxml-designer-handoff.md)
+
+Wayfarer's second GUI designer. CS121 Lectures 11 and 12 (and their labs) teach Swing through IntelliJ's **Swing UI
+Designer**. You right-click `src`, choose New › Swing UI Designer › GUI Form, drag components from the Palette, set field
+names in the Property editor, use Create Listener and Code › Generate › Form main(), then Run. This plan lets a student do
+those lectures in Wayfarer, step for step, on files IntelliJ opens unchanged.
+
+Each step below is scoped for **one clean-context coding session**, as in the FXML handoff.
+
+---
+
+## 1. Status Tracker
+
+Update this table at the end of every session.
+
+| Step | Scope | Suggested Branch | Status | Commit | Verification |
+|---|---|---|---|---|---|
+| **0** | What the lectures need, decisions, spike, mockup | — | **Design drafted** (mockup pending) | — | Spike: forms compiled outside IntelliJ and drawn headless (§4) |
+| **1** | Compile & run forms in IntelliJ projects (`jvm/form-compiler`) | `swing-step-1-compile` | Not started | | |
+| **2** | Out-of-process Swing previewer (`jvm/form-previewer`) | `swing-step-2-previewer` | Not started | | |
+| **3** | `.form` tabs: `Code \| Split \| Design` shell, read-only tree, shared designer surface | `swing-step-3-split` | Not started | | |
+| **4** | Design mode editing: Palette, grid drops, Component Tree, Property editor | `swing-step-4-designer` | Not started | | |
+| **5** | Bound class: New GUI Form, field binding, Create Listener, Form main() | `swing-step-5-bound-class` | Not started | | |
+| **6** | Lecture walkthrough: CS121 L11, L11-lab, L12, L12-lab end to end | `swing-step-6-lectures` | Not started | | |
+
+Starting a session:
+
+> Implement **Step N** of `docs/swing-form-designer-handoff.md` on a new branch. Read only the files listed under Step N's
+> "Read first" before planning edits. When finished, run the step's verification and update the Status Tracker.
+
+---
+
+## 2. What the lectures need
+
+Course decks: `~/Projects/courses-presentations/courses/cs121/lectures/lecture-{11,11-lab,12,12-lab}/slides.md`.
+
+| Where | What the student does | Wayfarer today |
+|---|---|---|
+| L11 "Create GUI Application" | New plain Java project (IntelliJ build) | ✓ New Project › Java › IntelliJ |
+| L11 | Right-click `src` › New › Swing UI Designer › **GUI Form**, name it → `Main.java` + `Main.form` | ✗ |
+| L11 "Graphical View" | Four panes: **Component Tree**, **Property editor** (`bind to class`), **design area**, **Palette** (Swing group: HSpacer, VSpacer, JPanel, JScrollPane, JButton, JRadioButton, JCheckBox, JLabel, JTextField, JPasswordField, JFormattedTextField, JTextArea, JTextPane, JEditorPane, JComboBox, JTable, JList, JTree, JTabbedPane, JSplitPane, JSpinner, JSlider, JSeparator, JProgressBar, JToolBar, JToolBar.Separator, JScrollBar) | ✗ (FXML has the same four panes) |
+| L11 | Drag a JPanel onto the form | ✗ |
+| L11 "Run Application" | In `Main.java`: Code › Generate › **Form main()** → `JFrame frame = new JFrame("Main"); frame.setContentPane(new Main().panel1); …` | ✗ (no Code › Generate menu yet) |
+| L11 | Right-click › Run / Debug → an empty window | ✗ (the form is not compiled: `panel1` is null) |
+| L11 "Hello World" | Drag JTextField (field name `results`), JButton (field name `runMe`, `text` = "Run Me") | ✗ |
+| L11 | Right-click the JButton › **Create Listener** › MouseListener › `mouseClicked` → `runMe.addMouseListener(new MouseAdapter() { @Override public void mouseClicked(MouseEvent e) { super.mouseClicked(e); } });` in the constructor | ✗ |
+| L11 | Type `results.setText("Hello World");`, Run, click | ✗ |
+| L11 Exercises 1–3, L11-lab | Hand-written Swing (`JFrame`, `BorderLayout`, `GridLayout`, `ActionListener`) | ✓ plain Java |
+| L12 Layout Managers, Dialogs | Theory, `JOptionPane`, custom `JDialog` in code | ✓ plain Java |
+| L12 Login form, Exercises 1–3, L12-lab | New GUI Form (`CounterGUI`, `GreetApp`, `TempConverter`) with the root bound as **`contentPane`**; JLabel/JButton/JTextField/JPasswordField; **JComboBox items** (`"Celsius → Fahrenheit"`, …); listeners written by hand as lambdas; `main` uses `new TempConverter().contentPane` | ✗ |
+| L13 | Recap code with `JButton` | ✓ plain Java |
+
+So every step that touches a `.form` is missing, and the first wall is **Run**. A form project made in IntelliJ, such as
+one a student brings from the lab PCs, builds in Wayfarer today, but every bound field is null and `new Main()` throws
+`NullPointerException`. The README says so: "IntelliJ GUI Designer forms are not run".
+
+---
+
+## 3. Decisions
+
+Proposed. Confirm before Step 1. Once confirmed, don't re-litigate them.
+
+1. **The file format is IntelliJ's `.form`, written as IntelliJ writes it.** Namespace `http://www.intellij.com/uidesigner/form/`,
+   5-hex-digit `id`s, IntelliJ's element and attribute order, two-space indent, empty `<properties/>`. A project goes back
+   and forth between the lab's IntelliJ and Wayfarer with no diff beyond the change made.
+2. **Forms are compiled by JetBrains' own forms compiler, into class files.** `com.jetbrains.intellij.java:java-gui-forms-compiler`
+   (Apache 2.0, from `https://cache-redirector.jetbrains.com/intellij-repository/releases`, 263.8311.190 as of today)
+   runs `AsmCodeGenerator` directly, without Ant, after javac. This is IntelliJ's default "Generate GUI into: Binary class
+   files". The student's `.java` gets no generated code and stays as the slides show it. Writing our own form compiler
+   would re-implement six layout managers, borders, fonts, mnemonics, bundles and nested forms for no gain.
+3. **The form runtime is copied into the output**, as IntelliJ's "Automatically copy form runtime classes to the output
+   directory" does. The `com.intellij.uiDesigner.core` classes (GridLayoutManager, Spacer, SupportCode; the
+   `java-gui-forms-rt` jar is 62 KB) go into `out/production/<module>` whenever a compiled form uses them. Run, Debug and
+   a hand-typed `java -cp out/production/X Main` all work with no classpath change.
+4. **Scope: IntelliJ-format (`.iml`) projects**, which is how CS121 builds. In a Maven or Gradle project the designer
+   still opens and draws a `.form`. Its header says the build does not compile forms, since IntelliJ itself does not
+   compile them when its build is delegated to Gradle. Maven and Gradle support is deferred (§7).
+5. **The preview never runs the student's code.** `jvm/form-previewer` compiles the form into a **stand-in class**: one
+   public field per component, with a made-up binding for each unbound one, and the form's `custom-create` components
+   ignored. It loads that class, takes `$$$getRootComponent$$$()`, lays it out and paints it. The bound class's
+   constructor, `createUIComponents()` and listeners never run. The form compiler builds the components, so the preview
+   is drawn by the same code that runs the program.
+6. **Drawn headless, in Metal.** With `-Djava.awt.headless=true`, Swing's lightweight components lay out and paint into a
+   `BufferedImage` with no display. That means no xvfb on Linux CI, unlike the JavaFX previewer. Metal is the look and
+   feel the program shows when run on Windows and Linux, which is what the student compares against.
+7. **One designer shell, two document models.** The `Code | Split | Design` segments, the three-column Design layout,
+   the preview pane's frame, outline, click and drop overlay, and `PreviewHost`/`PreviewProcess` are shared with FXML.
+   They move out of `Fxml/` into a `Designer/` folder only as far as forms need them (Step 3). The models stay separate:
+   FXML is ordered children, a form is grid cells with explicit row, column and span constraints.
+8. **The text is the source of truth**, as in FXML. Every designer action is a `TextEdit` on the `.form` document and one
+   undo step. Changes to the bound class are separate edits of the `.java`: in place in an open tab, else written to
+   disk, as FXML's Bind @FXML does.
+9. **GridLayoutManager first.** It is IntelliJ's default for new forms and every lecture form uses it. A drop lands in an
+   empty cell, or between rows or columns, which inserts a row or column and renumbers the siblings. The Property editor
+   still offers IntelliJ's other layouts (BorderLayout, FlowLayout, GridBagLayout, CardLayout), with simple drops for
+   BorderLayout regions and FlowLayout order. FormLayout (JGoodies) is drawn when present but not offered, since it needs
+   a jar at run time.
+10. **Generated code reads as IntelliJ writes it.** Create Listener writes an anonymous class with `@Override`, and an
+    adapter's method calls `super.…`, as the L11 screenshot shows. Form main() writes IntelliJ's five lines. *Open
+    question:* offer a lambda for single-method listeners (`plusButton.addActionListener(e -> { … });`), as L12's
+    solutions are written?
+
+---
+
+## 4. Spike (2026-12-04): both runtimes work outside IntelliJ
+
+Done in the scratchpad with JDK 27 and the 263.8311.190 jars. Nothing was added to the repo.
+
+- **Compile:** a copy of L11's `Main.java` was compiled by javac, and IntelliJ's format `Main.form` (GridLayoutManager,
+  JTextField `results`, JButton `runMe`) was instrumented with:
+  ```java
+  URL[] platform = { InstrumentationClassFinder.createJDKPlatformUrl(System.getProperty("java.home")) };
+  InstrumentationClassFinder finder = new InstrumentationClassFinder(platform, classpathUrls);
+  LwRootContainer root = Utils.getRootContainer(formText, new CompiledClassPropertiesProvider(finder.getLoader()));
+  ClassReader reader = new ClassReader(classBytes);
+  ClassWriter writer = new InstrumenterClassWriter(
+      InstrumenterClassWriter.getAsmClassWriterFlags(InstrumenterClassWriter.getClassFileVersion(reader)), finder);
+  AsmCodeGenerator generator = new AsmCodeGenerator(root, finder, nestedFormLoader, /*ignoreCustomCreation*/ false, writer);
+  generator.patchFile(classFile);           // then generator.getErrors() / getWarnings(): FormErrorInfo(componentId, message)
+  ```
+  `Main` gained `$$$setupUI$$$()` and `$$$getRootComponent$$$()`. Its constructor's `runMe.addMouseListener(…)` ran
+  without a NullPointerException, so the fields are set before the constructor's own code, as in IntelliJ.
+- **Draw:** with `java.awt.headless=true` and Metal, the root was sized to its preferred size, laid out recursively and
+  painted into a 2× `BufferedImage`: a correct text field and button, `—` and `×` included. Boxes came from
+  `SwingUtilities.convertRectangle`: JPanel `0,0 300×63`, JTextField `8,8 284×18`, JButton `8,31 284×24`.
+- **Stand-in preview:** the same form with `results` unbound was bound to a stand-in class made with ASM. It had a public
+  field per component, `wayfarer$0` for the unbound text field, and `ignoreCustomCreation = true`. The form was patched in
+  memory and loaded from a class loader of its own, and every component came back with its box. The student's class was
+  never loaded.
+- **Dependencies** (`java-gui-forms-compiler`'s POM): `java-gui-forms-rt`, `util-jdom`, `asm-all` 9.6.1 (IntelliJ's
+  repackaged ASM), `java-compiler-instrumentation-util` (+ `-java8`), `com.jgoodies:forms` 1.1-preview,
+  `org.jetbrains:annotations`. That is about 1.3 MB together. Their licences need checking for the release's third-party
+  notices (Apache 2.0, BSD and JDOM's).
+
+---
+
+## 5. Architecture
+
+```
+┌───────────────────────────────────────────────────────────────────────────────┐
+│ WayfarerWanderer.App (Avalonia)                                               │
+│  .form tab: Code (XML) │ Split │ Design                                       │
+│   Design: Palette + Component Tree │ canvas (shared preview pane) │ Property  │
+│           editor          ▲ TextEdits on the .form (one undo step each)       │
+│   Bound class: FormBoundClass edits the .java (fields, listeners, Form main)  │
+│                    FormPreviewHost (PreviewHost<,>, as FXML and Compose)      │
+└────────────────────────────┼──────────────────────────────────────────────────┘
+                             │ stdio JSON lines (Passenger.Core.PreviewWire)
+┌────────────────────────────▼──────────────────┐  ┌───────────────────────────┐
+│ jvm/form-previewer (headless, module's JDK)   │  │ jvm/form-compiler         │
+│  .form text → LwRootContainer → stand-in class│  │  after javac (IntelliJ    │
+│  → AsmCodeGenerator → load → layout → paint   │  │  modules): instrument the │
+│  → PNG + PreviewBox(line, col of each element)│  │  bound classes, copy the  │
+└───────────────────────────────────────────────┘  │  form runtime, report     │
+                                                   │  errors as file:line      │
+                                                   └───────────────────────────┘
+```
+
+Both helpers are subprojects of `jvm/project-host`'s Gradle build, as `fxml-previewer` and `compose-previewer` are. They
+share the forms-compiler dependency, so they could also be one jar with two main classes. Decide that in Step 1.
+
+---
+
+## 6. Steps
+
+### Step 1 — Compile and run forms in IntelliJ projects
+
+**Goal:** a CS121 form project made in IntelliJ (for example L11's Hello World) builds, runs and debugs in Wayfarer.
+This alone makes Wayfarer usable for the lectures with forms made in the lab.
+
+**Read first:** `src/WayfarerWanderer.Jvm/JvmBuild.cs` (`IdeaJvmBuildAdapter`, `JvmBuild.RunAsync`,
+`CompileEveryModuleAsync`), `jvm/project-host/settings.gradle.kts`, `jvm/fxml-previewer/build.gradle.kts`,
+`src/WayfarerWanderer.Jvm/JvmHost.targets`, `tools/build-jvm-host.py`, `src/WayfarerWanderer.Jvm/FxmlPreview.cs`
+(`Locate`/`Command` pattern), how Build output becomes problems (`JvmDiagnostics.cs` / the Build tool window).
+
+**Changes:**
+1. `jvm/form-compiler` (main `wayfarer.forms.FormCompilerMain`). Arguments: the output folder, the compile classpath, and
+   the `.form` files of the module's source roots. It runs on the module's **compile JDK**, so `createJDKPlatformUrl`
+   sees the right platform classes. It does the following:
+   - Instruments each form's bound class. A class that already has `$$$setupUI$$$` is skipped, so instrumenting twice is harmless.
+   - Gives nested forms (`<nested-form form-file="…"/>`) a `NestedFormLoader` reading from the source roots.
+   - Copies the `com.intellij.uiDesigner.core` classes into the output when any form needs them.
+   - Prints each `FormErrorInfo` as `path/Main.form:LINE: error: message`. The line is that of the element whose `id`
+     the error names, so Build output links to it.
+   - Leaves a form with no `bind-to-class` uncompiled, as IntelliJ does.
+2. The build runs it after javac for each IntelliJ module that has `.form` files, and Build Project / Rebuild run it too.
+   A form error fails the build like a javac error.
+3. The JetBrains repository is added to the host build, limited to `com.jetbrains.intellij.*` and
+   `org.jetbrains.intellij.deps`. It goes in the dependency lock and `verification-metadata.xml`, and the jar is staged
+   and checked by the release workflow like the previewers.
+4. The README's "IntelliJ GUI Designer forms are not run" changes.
+
+**Verification:**
+- Gradle tests over fixture forms: GridLayoutManager, BorderLayout, FlowLayout and GridBagLayout; a JComboBox `model`;
+  a nested form; a missing bound field (error at the element's line); a missing bound class.
+- A .NET test builds an IntelliJ fixture project with L11's `Main.form`. It checks that `Main.class` has `$$$setupUI$$$`
+  and the output has `com/intellij/uiDesigner/core/GridLayoutManager.class`. A headless `java` run of a probe main then
+  prints that the fields are set.
+- An opt-in debug test stops at a breakpoint in the constructor after `addMouseListener`.
+- Manual: open a real L11 project made in IntelliJ, then Run and click **Run Me**.
+
+### Step 2 — Swing previewer (`jvm/form-previewer`)
+
+**Goal:** a `.form` text in, a PNG plus a `PreviewBox` per component out, over the vendored `PreviewWire`, as
+`fxml-previewer` does.
+
+**Read first:** `vendor/passenger/src/Passenger.Core/PreviewWire.cs`, `jvm/fxml-previewer/src/main/java/**`
+(`FxmlPreviewMain`, `Wire`, `Json`, `Png`), this doc §4.
+
+**Changes:** the stand-in class of §3.5. `PreviewBox(line, column)` is the start tag of the element with that component's
+`id`. The design size is the root's `<xy width height>`, or the request's `width`/`height`. The classpath is the module's
+output plus its runtime classpath, so a project's own `JComponent` subclasses draw once built. An unbuilt one draws as a
+labelled placeholder. Errors carry a line and column, from not well-formed XML or from the compiler's `FormErrorInfo` →
+element. Output stays on the wire (`System.out` saved, then pointed at `System.err`), and a hang triggers a restart as
+in FXML Step 3.
+
+**Verification:** Gradle tests driving the real process. They check L11's form and L12's TempConverter (boxes in
+pre-order, PNG size), an unbound component, a custom-create component, malformed XML, an unknown component class, a
+hint of 2× scale, and no `DISPLAY` set.
+
+### Step 3 — `.form` tabs: `Code | Split | Design`, read-only
+
+**Goal:** opening a `.form` shows the shared segments. **Split** shows the live preview, with click-to-element and
+caret-to-outline, and a read-only Component Tree. This is the FXML Step 3 experience, on a shared surface.
+
+**Read first:** `src/WayfarerWanderer.App/Fxml/FxmlPreviewPane.cs`, `FxmlPreviewModel.cs`, `FxmlDesignerView.cs`,
+`EditorWindow.Fxml.cs`, `src/WayfarerWanderer.App/Previews/PreviewHost.cs`, `Shell/Languages/Language.cs`.
+
+**Changes:**
+- Register `*.form` as XML.
+- Extract into `Designer/` what forms reuse: the preview pane and its frame, outline, hit-test and design-size chooser;
+  the mode segments and their per-folder state; the three-column layout with dividers.
+- `FormElements` / `FormDocumentModel`: a span-accurate tree of `<grid>`, `<component>`, `<hspacer>`, `<vspacer>`,
+  `<scrollpane>`, `<tabbedpane>`, `<splitpane>` and `<toolbar>`, with each one's `id`, `class`, `binding`, constraints
+  and properties.
+- **Design** opens by default for `.form` files (IntelliJ shows no XML at all). Code stays one click away.
+
+**Verification:** headless pane tests with a stub transport, as `FxmlPreviewPaneTests`, plus the FXML suites unchanged
+after the extraction.
+
+### Step 4 — Design mode editing
+
+**Goal:** CS121 L11's four panes, editable.
+
+**Read first:** Step 3's files, `Fxml/FxmlTextEdits.cs`, `FxmlPalette.cs`, `FxmlComponentTree.cs`, `FxmlInspector.cs`,
+`Shell/Docking/DragGesture.cs`, `DropOverlay.cs`, the mockup.
+
+**Changes:**
+- `FormTextEdits`:
+  - Insert a component in a cell or a new row/column, renumbering siblings and the grid's `row-count`/`column-count`.
+  - Delete; move; set and remove a property; set a constraint.
+  - New ids are unique 5-hex values.
+  - New components take the palette's `<default-constraints>` (IntelliJ's palette table, also written into
+    `.idea/uiDesigner.xml` by IntelliJ: JTextField grows horizontally with a preferred width of 150, JButton fills
+    horizontally, JLabel anchors west…).
+- **Palette:** IntelliJ's Swing group in IntelliJ's order (§2).
+- **Canvas drops** on GridLayoutManager:
+  - Cell highlight, or a row/column insertion line, from the real boxes.
+  - The first drop into an empty panel takes cell 0,0.
+  - Simple drops for BorderLayout and FlowLayout.
+- **Component Tree:** `Form (Main) › JPanel panel1 › JButton runMe`, with Delete, Alt+Up/Down and drag.
+- **Property editor:**
+  - Every component: `field name` (binding), `custom create`.
+  - Containers: `layout manager`, `hgap`/`vgap`, `margins`, `same size horizontally/vertically`, `border` title.
+  - Grid constraints: horizontal/vertical align, size policies, indent, minimum/preferred/maximum size.
+  - Common properties: `text`, `toolTipText`, `enabled`, `editable`, `horizontalAlignment`, `columns`, `font`.
+  - Item lists: `model` (JComboBox/JList items, as `<model><item value="…"/></model>`).
+  - The list is curated per class for now. A "Show expert properties" fed by the previewer's bean introspection comes later.
+- Each change is one undo step, and the canvas redraws at once.
+
+**Verification:**
+- Pure `FormTextEditsTests`: exact XML for each operation, compared with forms saved by IntelliJ.
+- Headless designer tests: a real mouse drag of a JButton below a JTextField adds row 1, and one Undo restores the
+  original text; the field name and `text`; JComboBox items.
+- A picture compared with the mockup.
+
+### Step 5 — Bound class
+
+**Goal:** the bound-class half of the lectures.
+
+**Read first:** `Fxml/FxmlControllerBridge.cs` (Java tokenizer, field/import/handler insertion, rename), `EditorWindow.FxmlController.cs`,
+`EditorWindow.Explorer.cs` (`A.NewFxmlView`), `MainMenuPlaces.cs` / `EditorWindow.MainMenu.cs`.
+
+**Changes:**
+- **Explorer › Add › GUI Form…**: IntelliJ's dialog. It asks for the form name, the base layout manager
+  (GridLayoutManager by default), a "Create bound class" check box and the class name. It writes the `.form` (a root
+  JPanel, 1×1 grid) and the class, and opens the form in Design.
+- **Field name** writes `private <Type> <name>;` in the bound class, with imports sorted in as FXML's Bind does.
+  Renaming the binding renames the field, and a binding with no field is marked in the tree and the Property editor.
+  - The access modifier follows IntelliJ's "Default accessibility for UI-bound fields" (private).
+  - Bound fields get no JDT "value of the field … is not used" warnings, as IntelliJ hides them.
+- **Create Listener** (component context menu, and Ctrl+O in IntelliJ's keymap):
+  - The component class's `add…Listener` methods (ActionListener, MouseListener, KeyListener, FocusListener,
+    ChangeListener, ItemListener…), then which methods to implement.
+  - The code goes in the bound class's constructor (made if missing), and the caret lands in the body.
+- **Code › Generate › Form main()**, a new Code › Generate… menu with Form main() its first item:
+  - It is offered in a class bound by a form.
+  - It writes IntelliJ's `main`, binding the root as `panel1` first if it is unbound (the L11 screenshot shows that field).
+- `custom create` writes a `createUIComponents()` stub.
+- Navigation:
+  - **Form ↗ / Class ↗** jumps between the form and its class.
+  - Go to Declaration on `bind-to-class` and `binding` goes to the class and the field.
+
+**Verification:** pure edit tests (exact Java text) plus headless window tests: Field name → field, Create Listener →
+L11's MouseAdapter code, Form main() → L11's `main`.
+
+### Step 6 — Lecture walkthrough
+
+Do L11 (Hello World), L11-lab, L12's Login form, and Exercises 1–3 + L12-lab (`CounterGUI`, `GreetApp`,
+`TempConverter`) in Wayfarer only. Record each as an acceptance test where possible, with real previewer pictures. Then
+update the README (features, the JVM workflows paragraph) and `docs/todo.md`.
+
+---
+
+## 7. Deferred
+
+- **Maven / Gradle builds:** run the same instrumenter after `target/classes` / `build/classes` for Wayfarer's Run.
+  Packaging (`mvn package`, `gradle jar`) would still lack it, so that needs a plugin or a documented antrun setup. Not
+  needed by CS121.
+- "Generate GUI into: Java source files" mode, Create Dialog Class, Form Snapshot, and a custom palette from
+  `.idea/uiDesigner.xml`.
+- Offering FormLayout (JGoodies); a look-and-feel chooser for the preview; editing nested forms in place.
+- Bundled strings (`resource-bundle` text): drawn from the bundle on the classpath; editing them in the Property editor.
