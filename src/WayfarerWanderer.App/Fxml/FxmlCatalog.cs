@@ -1,8 +1,10 @@
+using WayfarerWanderer.App.Designer;
+
 namespace WayfarerWanderer.App.Fxml;
 
 /// <summary>A control the designer's palette offers: its name, the group it is listed in, the class it imports, the
 /// element a drop writes (one line, self-closing) and its icon: path data in a 16 × 16 box, drawn as a stroke.</summary>
-public sealed record FxmlPaletteEntry(string Name, string Group, string Import, string Snippet, string Icon)
+public sealed record FxmlPaletteEntry(string Name, string Group, string Import, string Snippet, string Icon) : IDesignerPaletteEntry
 {
     public override string ToString() => Name;
 }
@@ -180,10 +182,10 @@ public static class FxmlCatalog
     private static FxmlPaletteEntry Control(string name, string snippet, string icon) => new(name, Controls, "javafx.scene.control." + name, snippet, icon);
 
     /// <summary>An icon's rounded rectangle, as path data.</summary>
-    private static string Box(double x, double y, double w, double h, double r) => FormattableString.Invariant(
+    internal static string Box(double x, double y, double w, double h, double r) => FormattableString.Invariant(
         $"M{x + r} {y}H{x + w - r}A{r} {r} 0 0 1 {x + w} {y + r}V{y + h - r}A{r} {r} 0 0 1 {x + w - r} {y + h}H{x + r}A{r} {r} 0 0 1 {x} {y + h - r}V{y + r}A{r} {r} 0 0 1 {x + r} {y}Z");
 
     /// <summary>An icon's circle, as path data.</summary>
-    private static string Ring(double cx, double cy, double r) => FormattableString.Invariant(
+    internal static string Ring(double cx, double cy, double r) => FormattableString.Invariant(
         $"M{cx - r} {cy}A{r} {r} 0 1 0 {cx + r} {cy}A{r} {r} 0 1 0 {cx - r} {cy}Z");
 }

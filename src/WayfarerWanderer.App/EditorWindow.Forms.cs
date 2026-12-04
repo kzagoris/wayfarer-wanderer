@@ -17,9 +17,9 @@ public enum FormViewMode
 
 /// <summary>An IntelliJ GUI Designer form (<c>.form</c>) in its tab: <c>Code | Split | Design</c> at the tab strip's end, on
 /// the surface FXML's designer shares (<see cref="DesignerLayout"/>, <see cref="DesignerPreviewPane"/>). Design shows at
-/// first, as IntelliJ shows no XML at all: the Component Tree left of the form previewer's drawing and the chosen
-/// component's properties right of it (<see cref="FormDesignerView"/>, read only for now), the editor kept but given no
-/// width. Split shows the XML beside the same drawing, a click on it going to the component's element and the caret's
+/// first, as IntelliJ shows no XML at all: the Palette and Component Tree left of the form previewer's drawing and the
+/// Property editor right of it (<see cref="FormDesignerView"/>), every change one undo step of the editor's text, the
+/// editor kept but given no width. Split shows the XML beside the same drawing, a click on it going to the component's element and the caret's
 /// component outlined. The text is drawn again as typing pauses. The mode chosen is kept for the folder. The previewer
 /// (<see cref="FormPreviewHost"/>) never runs the form's bound class, but loads the project's own components, so a folder
 /// not trusted starts none and says why; it starts again after a build, so rebuilt components draw. A Maven or Gradle
@@ -68,8 +68,10 @@ public sealed partial class EditorWindow
         FormPreviews.Stopped += (_, why) => FormPreviewModel.Stopped(why);
         designerLayout.AddPreview(FormPreview);
 
-        FormDesigner = new FormDesignerView(Editor, FormPreview);
+        FormDesigner = new FormDesignerView(Editor, FormPreview, designerLayout.Area);
+        FormDesigner.Edited += (_, words) => StatusText = words;
         designerLayout.AddSides(FormDesigner.Left, FormDesigner.Right);
+        designerLayout.AddOverlay(FormDesigner.Overlay);
 
         FormModes.Chosen += (_, mode) => ChooseFormMode(mode);
         EditorTabs.Tools.Children.Insert(EditorTabs.Tools.Children.IndexOf(FxmlModes) + 1, FormModes);

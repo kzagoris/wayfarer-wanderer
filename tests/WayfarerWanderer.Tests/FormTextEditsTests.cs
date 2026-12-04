@@ -1,0 +1,708 @@
+using Avalonia;
+using Passenger.Text;
+using WayfarerWanderer.App.Forms;
+
+namespace WayfarerWanderer.Tests;
+
+/// <summary>The form designer's edits (Step 4 of the Swing form designer), each checked as the exact text IntelliJ writes:
+/// two spaces a level, IntelliJ's element and attribute order, empty elements self-closing, new ids five hex digits and
+/// the palette's default constraints; drops into a grid's cell or a new row or column renumbering the siblings, into
+/// BorderLayout and FlowLayout; deleting and moving; field names, custom create, properties and item lists; a
+/// container's layout, gaps, margins and border title; and grid constraints and sizes.</summary>
+public sealed class FormTextEditsTests
+{
+    /// <summary>L11's form with its text field alone, as IntelliJ writes it.</summary>
+    private const string OneField = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <form xmlns="http://www.intellij.com/uidesigner/form/" version="1" bind-to-class="Main">
+          <grid id="27dc6" binding="panel1" layout-manager="GridLayoutManager" row-count="1" column-count="1" same-size-horizontally="false" same-size-vertically="false" hgap="-1" vgap="-1">
+            <margin top="0" left="0" bottom="0" right="0"/>
+            <constraints>
+              <xy x="20" y="20" width="500" height="400"/>
+            </constraints>
+            <properties/>
+            <border type="none"/>
+            <children>
+              <component id="a1b2c" class="javax.swing.JTextField" binding="results">
+                <constraints>
+                  <grid row="0" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="6" anchor="8" fill="1" indent="0" use-parent-layout="false">
+                    <preferred-size width="150" height="-1"/>
+                  </grid>
+                </constraints>
+                <properties/>
+              </component>
+            </children>
+          </grid>
+        </form>
+
+        """;
+
+    /// <summary>A new form as IntelliJ's New › GUI Form writes it: a root JPanel, a 1 × 1 grid and nothing in it.</summary>
+    private const string Empty = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <form xmlns="http://www.intellij.com/uidesigner/form/" version="1" bind-to-class="Counter">
+          <grid id="27dc6" binding="contentPane" layout-manager="GridLayoutManager" row-count="1" column-count="1" same-size-horizontally="false" same-size-vertically="false" hgap="-1" vgap="-1">
+            <margin top="0" left="0" bottom="0" right="0"/>
+            <constraints>
+              <xy x="20" y="20" width="500" height="400"/>
+            </constraints>
+            <properties/>
+            <border type="none"/>
+            <children/>
+          </grid>
+        </form>
+
+        """;
+
+    private const string Main = FormDocumentModelTests.Main;
+
+    [Fact]
+    public void AButtonDroppedUnderTheTextFieldTakesANewRowWithIntelliJsDefaultsAndAFieldOfItsOwn()
+    {
+        FormDocumentModel model = FormDocumentModel.Parse(OneField);
+        FormEdit edit = FormTextEdits.Insert(model, FormPlace.NewRow(model.Root!, 1, 0), FormCatalog.Entry("JButton")!, Ids("d3e4f"))!;
+        string expected = OneField
+            .Replace("row-count=\"1\"", "row-count=\"2\"", StringComparison.Ordinal)
+            .Replace("""
+                    <properties/>
+                  </component>
+                </children>
+            """, """
+                    <properties/>
+                  </component>
+                  <component id="d3e4f" class="javax.swing.JButton" binding="button1" default-binding="true">
+                    <constraints>
+                      <grid row="1" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="3" anchor="0" fill="1" indent="0" use-parent-layout="false"/>
+                    </constraints>
+                    <properties>
+                      <text value="Button"/>
+                    </properties>
+                  </component>
+                </children>
+            """, StringComparison.Ordinal);
+        string made = Apply(OneField, edit);
+        Assert.Equal(expected, made);
+        Assert.Equal("Drop JButton", edit.Words);
+        Assert.Equal("button1", edit.Bound);
+        Assert.Equal(made.IndexOf("<component id=\"d3e4f\"", StringComparison.Ordinal) + 1, edit.Select);
+        Assert.Equal(["JPanel panel1", "JTextField results", "JButton button1"], FormDocumentModel.Parse(made).Nodes.Select(n => n.Label));
+    }
+
+    [Fact]
+    public void TheFirstDropIntoAnEmptyPanelTakesItsFirstCellAndOpensItsChildren()
+    {
+        FormDocumentModel model = FormDocumentModel.Parse(Empty);
+        Assert.Equal(FormPlaceKind.Cell, FormTextEdits.PlaceIn(model.Root!)!.Kind);
+        FormEdit edit = FormTextEdits.Insert(model, FormTextEdits.PlaceIn(model.Root!)!, FormCatalog.Entry("JLabel")!, Ids("0c0de"))!;
+        Assert.Equal(Empty.Replace("    <children/>\n", """
+                <children>
+                  <component id="0c0de" class="javax.swing.JLabel">
+                    <constraints>
+                      <grid row="0" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
+                    </constraints>
+                    <properties>
+                      <text value="Label"/>
+                    </properties>
+                  </component>
+                </children>
+
+            """, StringComparison.Ordinal), Apply(Empty, edit));
+        Assert.Null(edit.Bound);
+    }
+
+    [Fact]
+    public void ARowOrColumnInsertedRenumbersTheSiblingsPastItAndWidensThoseSpanningIt()
+    {
+        FormDocumentModel model = FormDocumentModel.Parse(Main);
+        string above = Apply(Main, FormTextEdits.Insert(model, FormPlace.NewRow(model.Root!, 0, 0), FormCatalog.Entry("JLabel")!, Ids("0c0de"))!);
+        Assert.Contains("row-count=\"3\" column-count=\"1\"", above, StringComparison.Ordinal);
+        Assert.Contains("<grid row=\"1\" column=\"0\" row-span=\"1\" col-span=\"1\" vsize-policy=\"0\" hsize-policy=\"6\"", above, StringComparison.Ordinal);
+        Assert.Contains("<grid row=\"2\" column=\"0\" row-span=\"1\" col-span=\"1\" vsize-policy=\"0\" hsize-policy=\"3\"", above, StringComparison.Ordinal);
+        Assert.Contains("<grid row=\"0\" column=\"0\" row-span=\"1\" col-span=\"1\" vsize-policy=\"0\" hsize-policy=\"0\" anchor=\"8\"", above, StringComparison.Ordinal);
+
+        // A column right of the text field; the button spanning both columns is widened.
+        string spanning = Main.Replace("row=\"1\" column=\"0\" row-span=\"1\" col-span=\"1\"", "row=\"1\" column=\"0\" row-span=\"1\" col-span=\"2\"", StringComparison.Ordinal)
+            .Replace("column-count=\"1\"", "column-count=\"2\"", StringComparison.Ordinal);
+        model = FormDocumentModel.Parse(spanning);
+        string right = Apply(spanning, FormTextEdits.Insert(model, FormPlace.NewColumn(model.Root!, 0, 1), FormCatalog.Entry("HSpacer")!, Ids("5ace1"))!);
+        Assert.Equal(spanning
+            .Replace("column-count=\"2\"", "column-count=\"3\"", StringComparison.Ordinal)
+            .Replace("row=\"1\" column=\"0\" row-span=\"1\" col-span=\"2\"", "row=\"1\" column=\"0\" row-span=\"1\" col-span=\"3\"", StringComparison.Ordinal)
+            .Replace("""
+                  </component>
+                </children>
+            """, """
+                  </component>
+                  <hspacer id="5ace1">
+                    <constraints>
+                      <grid row="0" column="1" row-span="1" col-span="1" vsize-policy="1" hsize-policy="6" anchor="0" fill="1" indent="0" use-parent-layout="false"/>
+                    </constraints>
+                  </hspacer>
+                </children>
+            """, StringComparison.Ordinal), right);
+
+        // A column at the left moves both on.
+        model = FormDocumentModel.Parse(Main);
+        string left = Apply(Main, FormTextEdits.Insert(model, FormPlace.NewColumn(model.Root!, 1, 0), FormCatalog.Entry("VSpacer")!, Ids("5ace2"))!);
+        Assert.Contains("row-count=\"2\" column-count=\"2\"", left, StringComparison.Ordinal);
+        Assert.Contains("<grid row=\"0\" column=\"1\" row-span=\"1\" col-span=\"1\" vsize-policy=\"0\" hsize-policy=\"6\"", left, StringComparison.Ordinal);
+        Assert.Contains("<grid row=\"1\" column=\"1\" row-span=\"1\" col-span=\"1\" vsize-policy=\"0\" hsize-policy=\"3\"", left, StringComparison.Ordinal);
+        Assert.Contains("<grid row=\"1\" column=\"0\" row-span=\"1\" col-span=\"1\" vsize-policy=\"6\" hsize-policy=\"1\" anchor=\"0\" fill=\"2\"", left, StringComparison.Ordinal);
+
+        // A taken cell takes nothing.
+        Assert.Null(FormTextEdits.Insert(model, FormPlace.Cell(model.Root!, 1, 0), FormCatalog.Entry("JLabel")!));
+    }
+
+    [Fact]
+    public void ABorderLayoutTakesAComponentInAFreeRegionAndAFlowLayoutInItsOrder()
+    {
+        string border = Empty.Replace(
+            "layout-manager=\"GridLayoutManager\" row-count=\"1\" column-count=\"1\" same-size-horizontally=\"false\" same-size-vertically=\"false\" hgap=\"-1\" vgap=\"-1\">\n    <margin top=\"0\" left=\"0\" bottom=\"0\" right=\"0\"/>\n",
+            "layout-manager=\"BorderLayout\" hgap=\"0\" vgap=\"0\">\n", StringComparison.Ordinal);
+        FormDocumentModel model = FormDocumentModel.Parse(border);
+        Assert.Equal(FormHolds.Border, FormTextEdits.HoldsOf(model.Root!));
+        string north = Apply(border, FormTextEdits.Insert(model, FormPlace.InRegion(model.Root!, "North"), FormCatalog.Entry("JLabel")!, Ids("10001"))!);
+        Assert.Equal(border.Replace("    <children/>\n", """
+                <children>
+                  <component id="10001" class="javax.swing.JLabel">
+                    <constraints border-constraint="North"/>
+                    <properties>
+                      <text value="Label"/>
+                    </properties>
+                  </component>
+                </children>
+
+            """, StringComparison.Ordinal), north);
+        model = FormDocumentModel.Parse(north);
+        Assert.Null(FormTextEdits.Insert(model, FormPlace.InRegion(model.Root!, "North"), FormCatalog.Entry("JButton")!));
+        Assert.Equal("Center", FormTextEdits.FreeRegion(model.Root!));
+        string center = Apply(north, FormTextEdits.Insert(model, FormTextEdits.PlaceIn(model.Root!)!, FormCatalog.Entry("JTextArea")!, Ids("10002"))!);
+        Assert.Contains("""
+                  <component id="10002" class="javax.swing.JTextArea" binding="textArea1" default-binding="true">
+                    <constraints border-constraint="Center"/>
+                    <properties/>
+                  </component>
+            """, center, StringComparison.Ordinal);
+
+        // FlowLayout: before the label, by its order.
+        string flow = north.Replace("layout-manager=\"BorderLayout\" hgap=\"0\" vgap=\"0\"", "layout-manager=\"FlowLayout\" hgap=\"5\" vgap=\"5\" flow-align=\"1\"", StringComparison.Ordinal)
+            .Replace("<constraints border-constraint=\"North\"/>", "<constraints/>", StringComparison.Ordinal);
+        model = FormDocumentModel.Parse(flow);
+        string first = Apply(flow, FormTextEdits.Insert(model, FormPlace.At(model.Root!, 0), FormCatalog.Entry("JCheckBox")!, Ids("10003"))!);
+        Assert.Contains("""
+                <children>
+                  <component id="10003" class="javax.swing.JCheckBox" binding="checkBox1" default-binding="true">
+                    <constraints/>
+                    <properties>
+                      <text value="CheckBox"/>
+                    </properties>
+                  </component>
+                  <component id="10001" class="javax.swing.JLabel">
+            """, first, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ContainersFromThePaletteAreWrittenAsIntelliJWritesThem()
+    {
+        FormDocumentModel model = FormDocumentModel.Parse(Empty);
+        string panel = Apply(Empty, FormTextEdits.Insert(model, FormPlace.Cell(model.Root!, 0, 0), FormCatalog.Entry("JPanel")!, Ids("20001"))!);
+        Assert.Contains("""
+                <children>
+                  <grid id="20001" layout-manager="GridLayoutManager" row-count="1" column-count="1" same-size-horizontally="false" same-size-vertically="false" hgap="-1" vgap="-1">
+                    <margin top="0" left="0" bottom="0" right="0"/>
+                    <constraints>
+                      <grid row="0" column="0" row-span="1" col-span="1" vsize-policy="3" hsize-policy="3" anchor="0" fill="3" indent="0" use-parent-layout="false"/>
+                    </constraints>
+                    <properties/>
+                    <border type="none"/>
+                    <children/>
+                  </grid>
+                </children>
+            """, panel, StringComparison.Ordinal);
+
+        // A scroll pane, then a list dropped into it; and a tabbed pane whose tab is named.
+        model = FormDocumentModel.Parse(panel);
+        FormNode inner = model.Nodes.Single(n => n.Id == "20001");
+        string scroll = Apply(panel, FormTextEdits.Insert(model, FormPlace.Cell(inner, 0, 0), FormCatalog.Entry("JScrollPane")!, Ids("20002"))!);
+        model = FormDocumentModel.Parse(scroll);
+        FormNode pane = model.Nodes.Single(n => n.Id == "20002");
+        Assert.Equal(FormHolds.ScrollPane, FormTextEdits.HoldsOf(pane));
+        string list = Apply(scroll, FormTextEdits.Insert(model, FormTextEdits.PlaceIn(pane)!, FormCatalog.Entry("JList")!, Ids("20003"))!);
+        Assert.Contains("""
+                      <scrollpane id="20002">
+                        <constraints>
+                          <grid row="0" column="0" row-span="1" col-span="1" vsize-policy="7" hsize-policy="7" anchor="0" fill="3" indent="0" use-parent-layout="false"/>
+                        </constraints>
+                        <properties/>
+                        <border type="none"/>
+                        <children>
+                          <component id="20003" class="javax.swing.JList" binding="list1" default-binding="true">
+                            <constraints/>
+                            <properties/>
+                          </component>
+                        </children>
+                      </scrollpane>
+            """, list, StringComparison.Ordinal);
+        Assert.Null(FormTextEdits.PlaceIn(FormDocumentModel.Parse(list).Nodes.Single(n => n.Id == "20002")));
+
+        model = FormDocumentModel.Parse(Empty);
+        string tabs = Apply(Empty, FormTextEdits.Insert(model, FormPlace.Cell(model.Root!, 0, 0), FormCatalog.Entry("JTabbedPane")!, Ids("30001"))!);
+        Assert.Contains("""
+                  <tabbedpane id="30001" binding="tabbedPane1" default-binding="true">
+                    <constraints>
+                      <grid row="0" column="0" row-span="1" col-span="1" vsize-policy="3" hsize-policy="3" anchor="0" fill="3" indent="0" use-parent-layout="false">
+                        <preferred-size width="200" height="200"/>
+                      </grid>
+                    </constraints>
+                    <properties/>
+                    <border type="none"/>
+                    <children/>
+                  </tabbedpane>
+            """, tabs, StringComparison.Ordinal);
+        model = FormDocumentModel.Parse(tabs);
+        string tab = Apply(tabs, FormTextEdits.Insert(model, FormTextEdits.PlaceIn(model.Nodes.Single(n => n.Id == "30001"))!, FormCatalog.Entry("JPanel")!, Ids("30002"))!);
+        Assert.Contains("""
+                      <grid id="30002" layout-manager="GridLayoutManager" row-count="1" column-count="1" same-size-horizontally="false" same-size-vertically="false" hgap="-1" vgap="-1">
+                        <margin top="0" left="0" bottom="0" right="0"/>
+                        <constraints>
+                          <tabbedpane title="Untitled"/>
+                        </constraints>
+            """, tab, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("HSpacer", "vsize-policy=\"1\" hsize-policy=\"6\" anchor=\"0\" fill=\"1\"", null)]
+    [InlineData("VSpacer", "vsize-policy=\"6\" hsize-policy=\"1\" anchor=\"0\" fill=\"2\"", null)]
+    [InlineData("JPanel", "vsize-policy=\"3\" hsize-policy=\"3\" anchor=\"0\" fill=\"3\"", null)]
+    [InlineData("JScrollPane", "vsize-policy=\"7\" hsize-policy=\"7\" anchor=\"0\" fill=\"3\"", null)]
+    [InlineData("JButton", "vsize-policy=\"0\" hsize-policy=\"3\" anchor=\"0\" fill=\"1\"", null)]
+    [InlineData("JRadioButton", "vsize-policy=\"0\" hsize-policy=\"3\" anchor=\"8\" fill=\"0\"", null)]
+    [InlineData("JCheckBox", "vsize-policy=\"0\" hsize-policy=\"3\" anchor=\"8\" fill=\"0\"", null)]
+    [InlineData("JLabel", "vsize-policy=\"0\" hsize-policy=\"0\" anchor=\"8\" fill=\"0\"", null)]
+    [InlineData("JTextField", "vsize-policy=\"0\" hsize-policy=\"6\" anchor=\"8\" fill=\"1\"", "<preferred-size width=\"150\" height=\"-1\"/>")]
+    [InlineData("JPasswordField", "vsize-policy=\"0\" hsize-policy=\"6\" anchor=\"8\" fill=\"1\"", "<preferred-size width=\"150\" height=\"-1\"/>")]
+    [InlineData("JFormattedTextField", "vsize-policy=\"0\" hsize-policy=\"6\" anchor=\"8\" fill=\"1\"", "<preferred-size width=\"150\" height=\"-1\"/>")]
+    [InlineData("JTextArea", "vsize-policy=\"6\" hsize-policy=\"6\" anchor=\"0\" fill=\"3\"", "<preferred-size width=\"150\" height=\"50\"/>")]
+    [InlineData("JTextPane", "vsize-policy=\"6\" hsize-policy=\"6\" anchor=\"0\" fill=\"3\"", "<preferred-size width=\"150\" height=\"50\"/>")]
+    [InlineData("JEditorPane", "vsize-policy=\"6\" hsize-policy=\"6\" anchor=\"0\" fill=\"3\"", "<preferred-size width=\"150\" height=\"50\"/>")]
+    [InlineData("JComboBox", "vsize-policy=\"0\" hsize-policy=\"2\" anchor=\"8\" fill=\"1\"", null)]
+    [InlineData("JTable", "vsize-policy=\"6\" hsize-policy=\"6\" anchor=\"0\" fill=\"3\"", "<preferred-size width=\"150\" height=\"50\"/>")]
+    [InlineData("JList", "vsize-policy=\"6\" hsize-policy=\"2\" anchor=\"0\" fill=\"3\"", "<preferred-size width=\"150\" height=\"50\"/>")]
+    [InlineData("JTree", "vsize-policy=\"6\" hsize-policy=\"6\" anchor=\"0\" fill=\"3\"", "<preferred-size width=\"150\" height=\"50\"/>")]
+    [InlineData("JTabbedPane", "vsize-policy=\"3\" hsize-policy=\"3\" anchor=\"0\" fill=\"3\"", "<preferred-size width=\"200\" height=\"200\"/>")]
+    [InlineData("JSplitPane", "vsize-policy=\"3\" hsize-policy=\"3\" anchor=\"0\" fill=\"3\"", "<preferred-size width=\"200\" height=\"200\"/>")]
+    [InlineData("JSpinner", "vsize-policy=\"0\" hsize-policy=\"6\" anchor=\"8\" fill=\"1\"", null)]
+    [InlineData("JSlider", "vsize-policy=\"0\" hsize-policy=\"6\" anchor=\"8\" fill=\"1\"", null)]
+    [InlineData("JSeparator", "vsize-policy=\"6\" hsize-policy=\"6\" anchor=\"0\" fill=\"3\"", null)]
+    [InlineData("JProgressBar", "vsize-policy=\"0\" hsize-policy=\"6\" anchor=\"0\" fill=\"1\"", null)]
+    [InlineData("JToolBar", "vsize-policy=\"0\" hsize-policy=\"6\" anchor=\"0\" fill=\"1\"", "<preferred-size width=\"-1\" height=\"20\"/>")]
+    [InlineData("JToolBar.Separator", "vsize-policy=\"0\" hsize-policy=\"0\" anchor=\"0\" fill=\"1\"", null)]
+    [InlineData("JScrollBar", "vsize-policy=\"6\" hsize-policy=\"0\" anchor=\"0\" fill=\"2\"", null)]
+    public void EveryPaletteEntryGoesInWithIntelliJsDefaultConstraints(string name, string policies, string? preferred)
+    {
+        FormDocumentModel model = FormDocumentModel.Parse(Empty);
+        string made = Apply(Empty, FormTextEdits.Insert(model, FormPlace.Cell(model.Root!, 0, 0), FormCatalog.Entry(name)!, Ids("4a4a4"))!);
+        string grid = $"<grid row=\"0\" column=\"0\" row-span=\"1\" col-span=\"1\" {policies} indent=\"0\" use-parent-layout=\"false\"";
+        Assert.Contains(preferred is null ? grid + "/>" : $"{grid}>\n            {preferred}\n          </grid>", made, StringComparison.Ordinal);
+        FormNode node = FormDocumentModel.Parse(made).Nodes.Single(n => n.Id == "4a4a4");
+        Assert.Equal(FormCatalog.Entry(name)!.ClassName, node.ClassName);
+    }
+
+    [Fact]
+    public void ThePaletteIsIntelliJsSwingGroupInItsOrder()
+    {
+        Assert.Equal(
+            ["HSpacer", "VSpacer", "JPanel", "JScrollPane", "JButton", "JRadioButton", "JCheckBox", "JLabel", "JTextField", "JPasswordField",
+             "JFormattedTextField", "JTextArea", "JTextPane", "JEditorPane", "JComboBox", "JTable", "JList", "JTree", "JTabbedPane",
+             "JSplitPane", "JSpinner", "JSlider", "JSeparator", "JProgressBar", "JToolBar", "JToolBar.Separator", "JScrollBar"],
+            FormCatalog.Palette.Select(e => e.Name));
+        Assert.All(FormCatalog.Palette, e => Assert.Equal(FormCatalog.Swing, e.Group));
+        Assert.DoesNotContain("FormLayout", FormCatalog.LayoutManagers);
+    }
+
+    [Fact]
+    public void DeletingTakesTheElementsLinesAndTheLastChildLeavesEmptyChildren()
+    {
+        FormDocumentModel model = FormDocumentModel.Parse(Main);
+        FormNode button = model.Nodes.Single(n => n.Binding == "runMe");
+        FormEdit edit = FormTextEdits.Delete(model, button)!;
+        string one = Apply(Main, edit);
+        Assert.Equal(Main.Replace("""
+                  <component id="d3e4f" class="javax.swing.JButton" binding="runMe">
+                    <constraints>
+                      <grid row="1" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="3" anchor="0" fill="1" indent="0" use-parent-layout="false"/>
+                    </constraints>
+                    <properties>
+                      <text value="Run Me"/>
+                    </properties>
+                  </component>
+
+            """, string.Empty, StringComparison.Ordinal), one);
+        Assert.Equal("Delete JButton", edit.Words);
+        Assert.Equal(model.Root!.NameStart, edit.Select);
+
+        model = FormDocumentModel.Parse(one);
+        string none = Apply(one, FormTextEdits.Delete(model, model.Nodes.Single(n => n.Binding == "results"))!);
+        Assert.Contains("    <border type=\"none\"/>\n    <children/>\n  </grid>\n</form>\n", none, StringComparison.Ordinal);
+        Assert.Null(FormTextEdits.Delete(model, model.Root!));
+        Assert.Null(FormTextEdits.Delete(model, model.Form!));
+    }
+
+    [Fact]
+    public void MovingInAGridChangesOnlyConstraintsAndAStepSwapsWithTheNeighbour()
+    {
+        FormDocumentModel model = FormDocumentModel.Parse(Main);
+        FormNode button = model.Nodes.Single(n => n.Binding == "runMe");
+        FormNode field = model.Nodes.Single(n => n.Binding == "results");
+        string beside = Apply(Main, FormTextEdits.Move(model, button, FormPlace.Cell(model.Root!, 0, 1))!);
+        Assert.Equal(Main
+            .Replace("row-count=\"2\" column-count=\"1\"", "row-count=\"2\" column-count=\"2\"", StringComparison.Ordinal)
+            .Replace("<grid row=\"1\" column=\"0\" row-span=\"1\" col-span=\"1\" vsize-policy=\"0\" hsize-policy=\"3\"", "<grid row=\"0\" column=\"1\" row-span=\"1\" col-span=\"1\" vsize-policy=\"0\" hsize-policy=\"3\"", StringComparison.Ordinal), beside);
+        Assert.Null(FormTextEdits.Move(model, button, FormPlace.Cell(model.Root!, 0, 0)));
+        Assert.Null(FormTextEdits.Move(model, button, FormPlace.Cell(model.Root!, 1, 0)));
+
+        // Above the text field: a new row 0, the field renumbered, the button's old row left empty.
+        string above = Apply(Main, FormTextEdits.Move(model, button, FormPlace.NewRow(model.Root!, 0, 0))!);
+        Assert.Contains("row-count=\"3\"", above, StringComparison.Ordinal);
+        Assert.Equal(1, FormDocumentModel.Parse(above).Nodes.Single(n => n.Binding == "results").Constraints!.Row);
+        Assert.Equal(0, FormDocumentModel.Parse(above).Nodes.Single(n => n.Binding == "runMe").Constraints!.Row);
+
+        // Alt+Down on the text field swaps it with the button below; Alt+Up on the top row does nothing.
+        FormEdit step = FormTextEdits.Step(model, field, 1)!;
+        string swapped = Apply(Main, step);
+        Assert.Equal(Main
+            .Replace("<grid row=\"0\" column=\"0\" row-span=\"1\" col-span=\"1\" vsize-policy=\"0\" hsize-policy=\"6\"", "<grid row=\"1\" column=\"0\" row-span=\"1\" col-span=\"1\" vsize-policy=\"0\" hsize-policy=\"6\"", StringComparison.Ordinal)
+            .Replace("<grid row=\"1\" column=\"0\" row-span=\"1\" col-span=\"1\" vsize-policy=\"0\" hsize-policy=\"3\"", "<grid row=\"0\" column=\"0\" row-span=\"1\" col-span=\"1\" vsize-policy=\"0\" hsize-policy=\"3\"", StringComparison.Ordinal), swapped);
+        Assert.Equal(field.NameStart, step.Select);
+        Assert.Null(FormTextEdits.Step(model, field, -1));
+        Assert.Null(FormTextEdits.Step(model, button, 1));
+    }
+
+    [Fact]
+    public void MovingIntoAnotherContainerRewritesItsConstraintsForThatLayoutAndReordersAFlow()
+    {
+        FormDocumentModel model = FormDocumentModel.Parse(Main);
+        string withPanel = Apply(Main, FormTextEdits.Insert(model, FormPlace.Cell(model.Root!, 0, 1), FormCatalog.Entry("JPanel")!, Ids("50001"))!);
+        model = FormDocumentModel.Parse(withPanel);
+        FormNode panel = model.Nodes.Single(n => n.Id == "50001");
+        string bordered = Apply(withPanel, FormTextEdits.SetLayoutManager(model, panel, FormCatalog.BorderLayout)!);
+        Assert.Contains("<grid id=\"50001\" layout-manager=\"BorderLayout\" hgap=\"0\" vgap=\"0\">\n        <constraints>", bordered, StringComparison.Ordinal);
+        model = FormDocumentModel.Parse(bordered);
+        panel = model.Nodes.Single(n => n.Id == "50001");
+        FormNode button = model.Nodes.Single(n => n.Binding == "runMe");
+        FormEdit moved = FormTextEdits.Move(model, button, FormPlace.InRegion(panel, "South"))!;
+        string inside = Apply(bordered, moved);
+        Assert.Contains("""
+                    <border type="none"/>
+                    <children>
+                      <component id="d3e4f" class="javax.swing.JButton" binding="runMe">
+                        <constraints border-constraint="South"/>
+                        <properties>
+                          <text value="Run Me"/>
+                        </properties>
+                      </component>
+                    </children>
+                  </grid>
+            """, inside, StringComparison.Ordinal);
+        Assert.DoesNotContain("<grid row=\"1\"", inside, StringComparison.Ordinal);
+        Assert.Equal(inside.IndexOf("<component id=\"d3e4f\"", StringComparison.Ordinal) + 1, moved.Select);
+        Assert.Equal("Move JButton", moved.Words);
+
+        // Back out into the outer grid's row 1: a grid constraint with its palette defaults.
+        model = FormDocumentModel.Parse(inside);
+        string back = Apply(inside, FormTextEdits.Move(model, model.Nodes.Single(n => n.Binding == "runMe"), FormPlace.Cell(model.Root!, 1, 0))!);
+        Assert.Contains("<grid id=\"50001\" layout-manager=\"BorderLayout\" hgap=\"0\" vgap=\"0\">", back, StringComparison.Ordinal);
+        Assert.Contains("        <children/>\n      </grid>", back, StringComparison.Ordinal);
+        Assert.Contains("""
+                  <component id="d3e4f" class="javax.swing.JButton" binding="runMe">
+                    <constraints>
+                      <grid row="1" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="3" anchor="0" fill="1" indent="0" use-parent-layout="false"/>
+                    </constraints>
+            """, back, StringComparison.Ordinal);
+        Assert.Null(FormTextEdits.Move(model, model.Nodes.Single(n => n.Id == "50001"), FormPlace.InRegion(model.Nodes.Single(n => n.Id == "50001"), "North")));
+    }
+
+    [Fact]
+    public void FieldNamesAndCustomCreateAreSetInIntelliJsAttributeOrder()
+    {
+        FormDocumentModel model = FormDocumentModel.Parse(OneField);
+        string dropped = Apply(OneField, FormTextEdits.Insert(model, FormPlace.NewRow(model.Root!, 1, 0), FormCatalog.Entry("JButton")!, Ids("d3e4f"))!);
+        model = FormDocumentModel.Parse(dropped);
+        FormNode button = model.Nodes.Single(n => n.Id == "d3e4f");
+        FormEdit named = FormTextEdits.SetBinding(model, button, "runMe")!;
+        string runMe = Apply(dropped, named);
+        Assert.Contains("<component id=\"d3e4f\" class=\"javax.swing.JButton\" binding=\"runMe\">", runMe, StringComparison.Ordinal);
+        Assert.Equal("Set field name", named.Words);
+        Assert.Null(FormTextEdits.SetBinding(model, button, "results"));
+        Assert.Null(FormTextEdits.SetBinding(model, button, "2fast"));
+        Assert.Null(FormTextEdits.SetBinding(model, button, "class"));
+
+        model = FormDocumentModel.Parse(runMe);
+        FormNode field = model.Nodes.Single(n => n.Binding == "results");
+        string custom = Apply(runMe, FormTextEdits.SetCustomCreate(model, field, true)!);
+        Assert.Contains("<component id=\"a1b2c\" class=\"javax.swing.JTextField\" binding=\"results\" custom-create=\"true\">", custom, StringComparison.Ordinal);
+        model = FormDocumentModel.Parse(custom);
+        string unbound = Apply(custom, FormTextEdits.SetBinding(model, model.Nodes.Single(n => n.Binding == "results"), null)!);
+        Assert.Contains("<component id=\"a1b2c\" class=\"javax.swing.JTextField\" custom-create=\"true\">", unbound, StringComparison.Ordinal);
+        model = FormDocumentModel.Parse(unbound);
+        string rebound = Apply(unbound, FormTextEdits.SetBinding(model, model.Nodes.Single(n => n.Id == "a1b2c"), "results")!);
+        Assert.Equal(custom, rebound);
+        model = FormDocumentModel.Parse(rebound);
+        Assert.Equal(runMe, Apply(rebound, FormTextEdits.SetCustomCreate(model, model.Nodes.Single(n => n.Id == "a1b2c"), false)!));
+        Assert.Null(FormTextEdits.SetCustomCreate(FormDocumentModel.Parse(runMe), FormDocumentModel.Parse(runMe).Nodes.Single(n => n.Id == "a1b2c"), false));
+    }
+
+    [Fact]
+    public void PropertiesGoInByNameAndTheLastGoneLeavesEmptyProperties()
+    {
+        FormDocumentModel model = FormDocumentModel.Parse(Main);
+        FormNode button = model.Nodes.Single(n => n.Binding == "runMe");
+        string renamed = Apply(Main, FormTextEdits.SetProperty(model, button, "text", "Μετατροπή → \"go\" & <run>")!);
+        Assert.Contains("<text value=\"Μετατροπή → &quot;go&quot; &amp; &lt;run&gt;\"/>", renamed, StringComparison.Ordinal);
+        Assert.Equal("Μετατροπή → \"go\" & <run>", FormDocumentModel.Parse(renamed).Nodes.Single(n => n.Binding == "runMe").Property("text"));
+        Assert.Null(FormTextEdits.SetProperty(model, button, "text", "Run Me"));
+
+        // Into empty properties, then in name order around it.
+        FormNode field = model.Nodes.Single(n => n.Binding == "results");
+        string one = Apply(Main, FormTextEdits.SetProperty(model, field, "text", "Hello")!);
+        Assert.Contains("""
+                    </constraints>
+                    <properties>
+                      <text value="Hello"/>
+                    </properties>
+                  </component>
+            """, one, StringComparison.Ordinal);
+        model = FormDocumentModel.Parse(one);
+        string two = Apply(one, FormTextEdits.SetProperty(model, model.Nodes.Single(n => n.Binding == "results"), "toolTipText", "Result")!);
+        model = FormDocumentModel.Parse(two);
+        string three = Apply(two, FormTextEdits.SetProperty(model, model.Nodes.Single(n => n.Binding == "results"), "editable", "false")!);
+        model = FormDocumentModel.Parse(three);
+        string four = Apply(three, FormTextEdits.SetFont(model, model.Nodes.Single(n => n.Binding == "results"), "Dialog", 14, 1)!);
+        Assert.Contains("""
+                    <properties>
+                      <editable value="false"/>
+                      <font name="Dialog" size="14" style="1"/>
+                      <text value="Hello"/>
+                      <toolTipText value="Result"/>
+                    </properties>
+            """, four, StringComparison.Ordinal);
+
+        // Removed one by one, back to <properties/> and the text as it was.
+        string text = four;
+        foreach (string name in new[] { "toolTipText", "font", "editable", "text" })
+        {
+            model = FormDocumentModel.Parse(text);
+            text = Apply(text, FormTextEdits.SetProperty(model, model.Nodes.Single(n => n.Binding == "results"), name, null)!);
+        }
+        Assert.Equal(Main, text);
+        Assert.Null(FormTextEdits.SetProperty(FormDocumentModel.Parse(Main), FormDocumentModel.Parse(Main).Nodes.Single(n => n.Binding == "results"), "text", null));
+    }
+
+    [Fact]
+    public void AComboBoxsItemsAreWrittenAsItsModel()
+    {
+        FormDocumentModel model = FormDocumentModel.Parse(Empty);
+        string combo = Apply(Empty, FormTextEdits.Insert(model, FormPlace.Cell(model.Root!, 0, 0), FormCatalog.Entry("JComboBox")!, Ids("60001"))!);
+        model = FormDocumentModel.Parse(combo);
+        FormNode box = model.Nodes.Single(n => n.Id == "60001");
+        FormEdit edit = FormTextEdits.SetItems(model, box, ["Celsius → Fahrenheit", "Fahrenheit → Celsius", "a & \"b\""])!;
+        string items = Apply(combo, edit);
+        Assert.Contains("""
+                  <component id="60001" class="javax.swing.JComboBox" binding="comboBox1" default-binding="true">
+                    <constraints>
+                      <grid row="0" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="2" anchor="8" fill="1" indent="0" use-parent-layout="false"/>
+                    </constraints>
+                    <properties>
+                      <model>
+                        <item value="Celsius → Fahrenheit"/>
+                        <item value="Fahrenheit → Celsius"/>
+                        <item value="a &amp; &quot;b&quot;"/>
+                      </model>
+                    </properties>
+                  </component>
+            """, items, StringComparison.Ordinal);
+        Assert.Equal("Set model", edit.Words);
+        Assert.Equal(["Celsius → Fahrenheit", "Fahrenheit → Celsius", "a & \"b\""], FormDocumentModel.Parse(items).Nodes.Single(n => n.Id == "60001").Properties.Single().Items);
+
+        // Replaced whole, then taken out.
+        model = FormDocumentModel.Parse(items);
+        string fewer = Apply(items, FormTextEdits.SetItems(model, model.Nodes.Single(n => n.Id == "60001"), ["Celsius → Kelvin"])!);
+        Assert.Contains("<model>\n            <item value=\"Celsius → Kelvin\"/>\n          </model>", fewer, StringComparison.Ordinal);
+        model = FormDocumentModel.Parse(fewer);
+        Assert.Equal(combo, Apply(fewer, FormTextEdits.SetItems(model, model.Nodes.Single(n => n.Id == "60001"), [])!));
+    }
+
+    [Fact]
+    public void AContainersLayoutGapsMarginsAndBorderTitleAreSet()
+    {
+        FormDocumentModel model = FormDocumentModel.Parse(Main);
+        FormNode root = model.Root!;
+        string border = Apply(Main, FormTextEdits.SetLayoutManager(model, root, FormCatalog.BorderLayout)!);
+        Assert.Equal(Main
+            .Replace("layout-manager=\"GridLayoutManager\" row-count=\"2\" column-count=\"1\" same-size-horizontally=\"false\" same-size-vertically=\"false\" hgap=\"-1\" vgap=\"-1\">\n    <margin top=\"0\" left=\"0\" bottom=\"0\" right=\"0\"/>\n", "layout-manager=\"BorderLayout\" hgap=\"0\" vgap=\"0\">\n", StringComparison.Ordinal)
+            .Replace("""
+                    <constraints>
+                      <grid row="0" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="6" anchor="8" fill="1" indent="0" use-parent-layout="false">
+                        <preferred-size width="150" height="-1"/>
+                      </grid>
+                    </constraints>
+            """, """
+                    <constraints border-constraint="Center"/>
+            """, StringComparison.Ordinal)
+            .Replace("""
+                    <constraints>
+                      <grid row="1" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="3" anchor="0" fill="1" indent="0" use-parent-layout="false"/>
+                    </constraints>
+            """, """
+                    <constraints border-constraint="North"/>
+            """, StringComparison.Ordinal), border);
+
+        // And back to a grid: one column of rows, each with its palette defaults and IntelliJ's empty margin.
+        model = FormDocumentModel.Parse(border);
+        string grid = Apply(border, FormTextEdits.SetLayoutManager(model, model.Root!, FormCatalog.GridLayoutManager)!);
+        Assert.Equal(Main, grid);
+        Assert.Null(FormTextEdits.SetLayoutManager(model, model.Root!, "FormLayout"));
+
+        model = FormDocumentModel.Parse(Main);
+        string gaps = Apply(Main, FormTextEdits.SetContainerAttribute(model, model.Root!, "hgap", "4")!);
+        Assert.Contains("same-size-vertically=\"false\" hgap=\"4\" vgap=\"-1\">", gaps, StringComparison.Ordinal);
+        model = FormDocumentModel.Parse(gaps);
+        string margins = Apply(gaps, FormTextEdits.SetMargin(model, model.Root!, new FormMargin(10, 12, 10, 12))!);
+        Assert.Contains("<margin top=\"10\" left=\"12\" bottom=\"10\" right=\"12\"/>", margins, StringComparison.Ordinal);
+        model = FormDocumentModel.Parse(margins);
+        string titled = Apply(margins, FormTextEdits.SetBorderTitle(model, model.Root!, "Login")!);
+        Assert.Contains("<border type=\"none\" title=\"Login\"/>", titled, StringComparison.Ordinal);
+        model = FormDocumentModel.Parse(titled);
+        Assert.Equal(margins, Apply(titled, FormTextEdits.SetBorderTitle(model, model.Root!, null)!));
+        model = FormDocumentModel.Parse(titled);
+        string same = Apply(titled, FormTextEdits.SetContainerAttribute(model, model.Root!, "same-size-horizontally", "true")!);
+        Assert.Contains("same-size-horizontally=\"true\" same-size-vertically=\"false\"", same, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void GridConstraintsAndSizesAreSetInPlace()
+    {
+        FormDocumentModel model = FormDocumentModel.Parse(Main);
+        FormNode button = model.Nodes.Single(n => n.Binding == "runMe");
+        (int anchor, int fill) = FormCatalog.WithHorizontalAlign(0, 1, "Right");
+        string right = Apply(Main, FormTextEdits.SetGrid(model, button, ("anchor", anchor.ToString(System.Globalization.CultureInfo.InvariantCulture)), ("fill", fill.ToString(System.Globalization.CultureInfo.InvariantCulture)))!);
+        Assert.Contains("<grid row=\"1\" column=\"0\" row-span=\"1\" col-span=\"1\" vsize-policy=\"0\" hsize-policy=\"3\" anchor=\"4\" fill=\"0\" indent=\"0\" use-parent-layout=\"false\"/>", right, StringComparison.Ordinal);
+        Assert.Equal("Right", FormCatalog.HorizontalAlign(4, 0));
+        Assert.Equal("Center", FormCatalog.VerticalAlign(4, 0));
+        Assert.Equal("Fill", FormCatalog.HorizontalAlign(8, 1));
+        Assert.Equal((9, 1), FormCatalog.WithVerticalAlign(8, 1, "Top"));
+
+        // A column-span past the grid's columns widens the grid too.
+        model = FormDocumentModel.Parse(right);
+        string wide = Apply(right, FormTextEdits.SetGrid(model, model.Nodes.Single(n => n.Binding == "runMe"), ("col-span", "2"), ("hsize-policy", "7"))!);
+        Assert.Contains("row-count=\"2\" column-count=\"2\"", wide, StringComparison.Ordinal);
+        Assert.Contains("col-span=\"2\" vsize-policy=\"0\" hsize-policy=\"7\"", wide, StringComparison.Ordinal);
+
+        // A size goes in a self-closing grid (opened for it), in IntelliJ's order, and out again.
+        model = FormDocumentModel.Parse(Main);
+        button = model.Nodes.Single(n => n.Binding == "runMe");
+        string minimum = Apply(Main, FormTextEdits.SetSize(model, button, "minimum-size", new FormSize(80, -1))!);
+        Assert.Contains("""
+                      <grid row="1" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="3" anchor="0" fill="1" indent="0" use-parent-layout="false">
+                        <minimum-size width="80" height="-1"/>
+                      </grid>
+            """, minimum, StringComparison.Ordinal);
+        model = FormDocumentModel.Parse(minimum);
+        Assert.Equal(Main, Apply(minimum, FormTextEdits.SetSize(model, model.Nodes.Single(n => n.Binding == "runMe"), "minimum-size", null)!));
+        model = FormDocumentModel.Parse(Main);
+        FormNode field = model.Nodes.Single(n => n.Binding == "results");
+        string sizes = Apply(Main, FormTextEdits.SetSize(model, field, "maximum-size", new FormSize(300, 40))!);
+        model = FormDocumentModel.Parse(sizes);
+        sizes = Apply(sizes, FormTextEdits.SetSize(model, model.Nodes.Single(n => n.Binding == "results"), "minimum-size", new FormSize(100, -1))!);
+        Assert.Contains("""
+                        <minimum-size width="100" height="-1"/>
+                        <preferred-size width="150" height="-1"/>
+                        <maximum-size width="300" height="40"/>
+            """, sizes, StringComparison.Ordinal);
+        model = FormDocumentModel.Parse(Main);
+        string unset = Apply(Main, FormTextEdits.SetSize(model, model.Nodes.Single(n => n.Binding == "results"), "preferred-size", new FormSize(-1, -1))!);
+        Assert.Contains("indent=\"0\" use-parent-layout=\"false\"/>\n        </constraints>\n        <properties/>", unset, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void NewIdsAreFiveHexDigitsNoElementHasAndBindingsAreNumbered()
+    {
+        FormDocumentModel model = FormDocumentModel.Parse(Main);
+        Assert.Equal("0beef", FormTextEdits.NewId(model, Ids("27dc6", "a1b2c", "xyz12", "123", "0beef")));
+        for (int i = 0; i < 200; i++)
+        {
+            string id = FormTextEdits.NewId(model);
+            Assert.Matches("^[0-9a-f]{5}$", id);
+            Assert.DoesNotContain(id, model.All.Select(n => n.Id));
+        }
+        Assert.Equal("button1", FormTextEdits.SuggestBinding(model, "javax.swing.JButton"));
+        Assert.Equal("textField1", FormTextEdits.SuggestBinding(model, "javax.swing.JTextField"));
+        Assert.Equal("separator1", FormTextEdits.SuggestBinding(model, "javax.swing.JToolBar$Separator"));
+        string two = Apply(Main, FormTextEdits.Insert(model, FormPlace.NewRow(model.Root!, 2, 0), FormCatalog.Entry("JButton")!, Ids("00001"))!);
+        Assert.Equal("button2", FormTextEdits.SuggestBinding(FormDocumentModel.Parse(two.Replace("binding=\"runMe\"", "binding=\"button1\"", StringComparison.Ordinal)), "javax.swing.JButton"));
+
+        // No bound class, no field made up.
+        string unbound = Empty.Replace(" bind-to-class=\"Counter\"", string.Empty, StringComparison.Ordinal);
+        model = FormDocumentModel.Parse(unbound);
+        Assert.Null(FormTextEdits.Insert(model, FormPlace.Cell(model.Root!, 0, 0), FormCatalog.Entry("JButton")!, Ids("00002"))!.Bound);
+    }
+
+    [Fact]
+    public void DropTargetsInAGridComeFromTheRealBoxes()
+    {
+        FormDocumentModel model = FormDocumentModel.Parse(Main);
+        FormNode root = model.Root!;
+        Dictionary<string, Rect> boxes = new() { ["a1b2c"] = new Rect(10, 10, 180, 30), ["d3e4f"] = new Rect(10, 50, 180, 30) };
+        Rect? BoxOf(FormNode node) => node.Id is { } id && boxes.TryGetValue(id, out Rect box) ? box : null;
+        Rect all = new(0, 0, 200, 120);
+
+        // Below the last row: a new row 2.
+        (FormPlace below, Rect line, FormZoneKind kind) = FormDropTargets.InGrid(root, all, BoxOf, new Point(100, 100), null);
+        Assert.Equal((FormPlaceKind.NewRow, 2, 0), (below.Kind, below.Row, below.Column));
+        Assert.Equal(FormZoneKind.RowLine, kind);
+        Assert.Equal(80, line.Y);
+
+        // Near the button's top edge: a new row 1, between the two; near its right edge: a new column 1.
+        (FormPlace between, line, _) = FormDropTargets.InGrid(root, all, BoxOf, new Point(100, 52), null);
+        Assert.Equal((FormPlaceKind.NewRow, 1), (between.Kind, between.Row));
+        Assert.Equal(45, line.Y);
+        (FormPlace column, _, kind) = FormDropTargets.InGrid(root, all, BoxOf, new Point(188, 65), null);
+        Assert.Equal((FormPlaceKind.NewColumn, 1, 1), (column.Kind, column.Row, column.Column));
+        Assert.Equal(FormZoneKind.ColumnLine, kind);
+
+        // The button dragged over its own cell finds it empty; an empty panel's first cell wherever it lands.
+        FormNode button = model.Nodes.Single(n => n.Binding == "runMe");
+        (FormPlace own, _, kind) = FormDropTargets.InGrid(root, all, BoxOf, new Point(100, 65), button);
+        Assert.Equal((FormPlaceKind.Cell, 1, 0), (own.Kind, own.Row, own.Column));
+        Assert.Equal(FormZoneKind.Area, kind);
+        FormDocumentModel empty = FormDocumentModel.Parse(Empty);
+        (FormPlace first, Rect zone, _) = FormDropTargets.InGrid(empty.Root!, all, _ => null, new Point(150, 90), null);
+        Assert.Equal((FormPlaceKind.Cell, 0, 0), (first.Kind, first.Row, first.Column));
+        Assert.Equal(all, zone);
+
+        // A BorderLayout by the part of its box; a taken region takes nothing.
+        string border = Empty.Replace("layout-manager=\"GridLayoutManager\" row-count=\"1\" column-count=\"1\" same-size-horizontally=\"false\" same-size-vertically=\"false\" hgap=\"-1\" vgap=\"-1\"", "layout-manager=\"BorderLayout\" hgap=\"0\" vgap=\"0\"", StringComparison.Ordinal);
+        FormNode borderRoot = FormDocumentModel.Parse(border).Root!;
+        Assert.Equal("North", FormDropTargets.InBorder(borderRoot, all, new Point(100, 10), null)?.Place.Region);
+        Assert.Equal("East", FormDropTargets.InBorder(borderRoot, all, new Point(190, 60), null)?.Place.Region);
+        Assert.Equal("Center", FormDropTargets.InBorder(borderRoot, all, new Point(100, 60), null)?.Place.Region);
+    }
+
+    /// <summary>Gives the ids given, in turn.</summary>
+    private static Func<string> Ids(params string[] ids)
+    {
+        Queue<string> left = new(ids);
+        return () => left.Count > 0 ? left.Dequeue() : "fffff";
+    }
+
+    /// <summary>A text with an edit's edits made, each in the text's coordinates as the document takes them.</summary>
+    private static string Apply(string text, FormEdit edit)
+    {
+        string made = text;
+        foreach (TextEdit change in edit.Edits.OrderByDescending(e => e.Start).ThenByDescending(e => e.Length))
+        {
+            made = made[..change.Start] + change.Text + made[(change.Start + change.Length)..];
+        }
+        return made;
+    }
+}

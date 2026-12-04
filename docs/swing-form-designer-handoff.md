@@ -21,7 +21,7 @@ Update this table at the end of every session.
 | **1** | Compile & run forms in IntelliJ projects (`jvm/form-compiler`) | `feature/swing-form-designer` | **Done** | `374d704` + review fixes | 11 Gradle tests (`FormCompilerTest`); 8 .NET `FormCompilerTests` + opt-in debug test (`WAYFARER_DEBUG_ACCEPTANCE=1`) + Astra Medium review fixes pass |
 | **2** | Out-of-process Swing previewer (`jvm/form-previewer`) | `feature/swing-form-designer` | **Done** | `0e1bfd8` + review fixes | 16 Gradle tests (`FormPreviewerProcessTest`, real process, no `DISPLAY`); `build-jvm-host.py --test` passes in all 5 subprojects; 4 .NET `FormPreviewWireTests` + `FormCompilerTests` + `FxmlPreviewWireTests` + Astra Medium review fixes pass |
 | **3** | `.form` tabs: `Code \| Split \| Design` shell, read-only tree, shared designer surface | `feature/swing-form-designer` | **Done** | `38b7b06` + review fixes | 4 `FormDocumentModelTests` + 11 `FormPreviewPaneTests` (stub transport, headless window); all 80 form + FXML tests pass after extraction and Astra Medium review fixes |
-| **4** | Design mode editing: Palette, grid drops, Component Tree, Property editor | `swing-step-4-designer` | Not started | | |
+| **4** | Design mode editing: Palette, grid drops, Component Tree, Property editor | `feature/swing-form-designer` | **Done** | (uncommitted) | 43 `FormTextEditsTests` (exact XML) + 4 `FormDesignerTests` (real palette drag, Property editor, tree keys and drag, stub previewer); all 140 form + FXML tests pass (1 opt-in skip) |
 | **5** | Bound class: New GUI Form, field binding, Create Listener, Form main() | `swing-step-5-bound-class` | Not started | | |
 | **6** | Lecture walkthrough: CS121 L11, L11-lab, L12, L12-lab end to end | `swing-step-6-lectures` | Not started | | |
 
@@ -389,6 +389,65 @@ after the extraction.
 - Headless designer tests: a real mouse drag of a JButton below a JTextField adds row 1, and one Undo restores the
   original text; the field name and `text`; JComboBox items.
 - A picture compared with the mockup.
+
+**As built:**
+- `Forms/FormCatalog`: IntelliJ's Swing palette group in its order, each `FormPaletteEntry` with the element it writes
+  (`component`, `grid` for JPanel, `scrollpane`, `tabbedpane`, `splitpane`, `toolbar`, `hspacer`, `vspacer`), its class,
+  `<default-constraints>` (size policies, anchor, fill, preferred size), starting `text` and `auto-create-binding`, all
+  as IntelliJ's `uiDesigner.xml` palette has them. Also the offered layout managers (no FormLayout), BorderLayout's
+  regions, the size-policy and align words (anchor/fill bits), `horizontalAlignment`'s `SwingConstants`, the
+  curated properties per class, and `FieldStem` (`JButton` → `button`).
+- `Forms/FormTextEdits` (pure, `FormEdit(Edits, Select, Words)` plus `Bound`): `Insert` at a `FormPlace` (`Cell`,
+  `NewRow`, `NewColumn`, `Region`, `Index`), `Delete`, `Move`, `Step` (Alt+Up/Down), `SetBinding`, `SetCustomCreate`,
+  `SetProperty`, `SetItems` (`<model><item value="…"/></model>`), `SetFont`, `SetContainerAttribute`, `SetMargin`,
+  `SetBorderTitle`, `SetGrid`, `SetSize`, `SetLayoutManager`, plus `HoldsOf`, `PlaceIn`, `Occupant`, `CountsOf`,
+  `NewId` and `SuggestBinding`. Details:
+  - The text is scanned once per edit (`FxmlElements.Scan`) to find `<children>`, `<properties>`, sizes and margins;
+    `FormDocumentModel` is unchanged. Indentation is the file's own level (the root's indent under `<form>`), else two
+    spaces; the line ending is the file's.
+  - A new component is bound like IntelliJ (`binding="button1" default-binding="true"`) when its entry auto-binds and
+    the form has a `bind-to-class`. Setting a field name drops `default-binding`. Attribute order: `id`, `class`,
+    `binding`, `custom-create`, `default-binding`, then the layout's attributes.
+  - A new row or column renumbers the siblings at or past it, widens those spanning it, and grows
+    `row-count`/`column-count`. A cell drop grows the counts where the cell is past them. Delete keeps the empty
+    row; a container's last child going leaves `<children/>`; the last property going leaves `<properties/>`; the last
+    size going closes `<grid …/>` again.
+  - Properties go in by name (IntelliJ's order). Values are escaped (`&amp; &lt; &gt; &quot;`), with non-ASCII (`→`) kept.
+  - A move inside its own grid changes the constraints alone (spans back to 1); in its own BorderLayout, the region
+    alone. Anywhere else the element is moved whole and its `<constraints>` rewritten for the new layout (grid with the
+    class's palette defaults, `border-constraint`, `<tabbedpane title="Untitled"/>`, `<splitpane position>`,
+    `<card name>`, `<gridbag weightx weighty>`).
+  - `Step` swaps two one-cell components in a grid, steps a component into an empty cell above or below it, and
+    reorders ordered children; it does nothing in a BorderLayout.
+  - `SetLayoutManager` rewrites the layout's attributes as IntelliJ writes them new, keeps `<margin>` for
+    GridLayoutManager only, and rewrites every child's constraints. Grid ↔ GridBag keeps the cells; anything else
+    becomes one column of rows, the regions in turn, flow order, or cards.
+- `Forms/FormDropTargets`: the grid's row and column stretches come from the real `PreviewBox`es (rows that nothing
+  shows share the room left evenly). A point in an empty cell lights the cell. Over a component it lights a row line
+  or a column line on the side the point is nearest. Past the last row or column it lights a line there. An empty
+  panel's first drop is always cell 0,0. BorderLayout splits the box into quarters by region; FlowLayout and tool
+  bars go by box middles.
+- `Designer/DesignerPalette<TEntry>` (`IDesignerPaletteEntry`) is the FXML palette, made generic. `FxmlPalette` and
+  the new `FormPalette` are one-line subclasses, and the FXML tests pass unchanged.
+- `Forms/FormComponentTree` (moved out of `FormDesignerView.cs`): Delete (never the form's row), Alt+Up/Down,
+  `RowAt` for drags.
+- `Forms/FormInspector` (Property editor, right side): sections Component (`field name`, `custom create`), Layout
+  (`layout manager`, `hgap`/`vgap`, `margins`, `same size horizontally/vertically`, `border title`), Constraints
+  (`horizontal`/`vertical align`, size policies, `indent`, minimum/preferred/maximum size) and Properties (curated per
+  class; `model` one item a line, Ctrl+Enter or leaving the box takes it). It raises `Edited(node, name, value)`. Text
+  typed into a field is kept for its own node when another node is chosen, as FXML's Inspector does.
+- `Forms/FormDesignerView`: the Palette over the tree (hairline between), the Property editor on the right, and
+  `DragGesture` over a `DropOverlay` (added with `DesignerLayout.AddOverlay`) for palette drags and tree-row drags.
+  Canvas targets search outward from the container under the pointer until one takes the drop. Tree targets put a
+  drop into a container in the middle of its row, else beside the row's component (a new row over or under it in a
+  grid). A palette click inserts into the chosen container, else beside the chosen component. Every edit goes through
+  `Apply`: one `CodeEditor.ApplyEdits` undo step, the caret on the edited node, then `Edited(words)` for the status
+  bar. Events for Step 5: `BindingChanged(FormBindingChange(Node, Was, Now))` is raised on a field name set or
+  removed, and on a drop that bound a new component; `CustomCreateChanged(node, on)`. `Ids` lets tests fix new ids.
+- Redraw: a designer edit, and any Undo/Redo, calls `DrawNow` at once. Text typed (or written by another tool)
+  still waits out typing's pause, as Step 3's test asks.
+- Not done here: a picture compared with the mockup (none was taken this session); deleting an emptied row or column;
+  XY and FormLayout containers take no drops; a nested form is not on the palette.
 
 ### Step 5 — Bound class
 
