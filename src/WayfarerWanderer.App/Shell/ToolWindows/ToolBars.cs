@@ -35,6 +35,15 @@ public static class ToolBars
         return bar;
     }
 
+    /// <summary>A top bar that is the editor's own (its breadcrumbs), on the editor's ground, so the open tab, the bar and
+    /// the code under it read as one surface.</summary>
+    public static Border OfEditor(Control content)
+    {
+        Border bar = Top(content);
+        bar.Bind(Border.BackgroundProperty, bar.GetResourceObservable(TokenKeys.Editor_Background));
+        return bar;
+    }
+
     /// <summary>A bar down a window's left, docked there, its buttons from the top and those with no room behind More
     /// (<see cref="ToolColumn"/>), its rule at its right.</summary>
     public static Border Side(params Control[] buttons)

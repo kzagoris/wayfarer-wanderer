@@ -17,10 +17,10 @@ public sealed class HairlineSplitter : GridSplitter
     private Panel? Holder() => Parent is Panel panel and not Grid ? panel : null;
 }
 
-/// <summary>The divider between two panes of a grid, in a 1 px row or column of its own: the hairline, and a splitter
-/// reaching a tight step past it on either side. It stands above the panes, since the one after it would otherwise take
-/// the pointer on that side of the line. Between panes of two grounds (a tool window beside the editor) it draws no line,
-/// the shades telling them apart, and is only the splitter.</summary>
+/// <summary>The divider between two panes of a grid, in a row or column of its own (1 px, or the frame's gutter between
+/// the dock's areas): the hairline, and a splitter reaching a tight step past it on either side. It stands above the
+/// panes, since the one after it would otherwise take the pointer on that side of the line. Between the dock's areas
+/// (a tool window beside the editor) it draws no line, the frame's gutter parting them, and is only the splitter.</summary>
 public sealed class HairlineDivider : Panel
 {
     private readonly Border line = new() { IsHitTestVisible = false };

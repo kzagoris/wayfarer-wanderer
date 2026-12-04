@@ -132,6 +132,13 @@ public sealed class DockHost : Grid
         leftDivider = Divider(GridResizeDirection.Columns);
         rightDivider = Divider(GridResizeDirection.Columns);
         bottomDivider = Divider(GridResizeDirection.Rows);
+        // The frame under the side areas (showing over them) and in the gutters between the areas, where the window's own
+        // ground, a tool window's, would show.
+        Place(FrameGround(), 0, 1);
+        Place(FrameGround(), 0, 2);
+        Place(FrameGround(), 0, 4);
+        Place(FrameGround(), 0, 5);
+        Place(FrameGround(), 1, 1, columnSpan: 5);
         Place(leftArea, 0, 1);
         Place(leftDivider, 0, 2);
         Place(center, 0, 3);
@@ -139,7 +146,21 @@ public sealed class DockHost : Grid
         Place(rightArea, 0, 5);
         Place(bottomDivider, 1, 1, columnSpan: 5);
         Place(bottomArea, 2, 1, columnSpan: 5);
-        // The bottom area meets a side area of the same ground, so a seam marks that edge.
+        // The side areas start as far below the frame's top as the editor's tabs do (the room over a tab), and the areas
+        // stand that far apart on the frame (Gutter), so a tool window's top meets the open tab's.
+        foreach (Grid area in (Grid[])[leftArea, rightArea])
+        {
+            area.Bind(MarginProperty, area.GetResourceObservable(TokenKeys.TabMargin, margin => margin is Thickness given ? new Thickness(0, given.Top, 0, 0) : default(Thickness)));
+        }
+        leftArea.PropertyChanged += (_, e) =>
+        {
+            // Once every place has its pane, which Fit reads.
+            if (e.Property == MarginProperty && panes.Count == Enum.GetValues<ToolAnchor>().Length)
+            {
+                Fit();
+            }
+        };
+        // With no gutter between them, the bottom area meets a side area of the same ground, so a seam marks that edge.
         Place(leftSeam, 1, 1);
         Place(rightSeam, 1, 5);
         foreach (Border seam in (Border[])[leftSeam, rightSeam])
@@ -1364,6 +1385,10 @@ public sealed class DockHost : Grid
     /// <summary>The stripes' or edges' widths, as they are to be laid out.</summary>
     private double Stripes => ColumnDefinitions[0].Width.Value + ColumnDefinitions[6].Width.Value;
 
+    /// <summary>The frame between two open areas, where their divider stands: the room the theme leaves over a tab (the
+    /// side areas' top), never less than the hairline a divider needs to be taken hold of.</summary>
+    private double Gutter => Math.Max(1, leftArea.Margin.Top);
+
     protected override void OnSizeChanged(SizeChangedEventArgs e)
     {
         base.OnSizeChanged(e);
@@ -1382,8 +1407,9 @@ public sealed class DockHost : Grid
         bool bottomOpen = panes[ToolAnchor.BottomLeft].Window is not null || panes[ToolAnchor.BottomRight].Window is not null;
         double share = maximized is null ? EditorShare : 0;
         // Before the first layout there is no frame: the sizes are fitted once there is.
-        double across = Math.Max(0, Bounds.Width - Stripes - 2);
-        double down = Math.Max(0, Bounds.Height - RowDefinitions[3].Height.Value - 1);
+        double gutter = Gutter;
+        double across = Math.Max(0, Bounds.Width - Stripes - 2 * gutter);
+        double down = Math.Max(0, Bounds.Height - RowDefinitions[3].Height.Value - gutter);
         double left = leftOpen ? leftWidth : 0;
         double right = rightOpen ? rightWidth : 0;
         double bottom = bottomOpen ? bottomHeight : 0;
@@ -1398,22 +1424,22 @@ public sealed class DockHost : Grid
         }
         ColumnDefinitions[1].Width = new GridLength(left);
         ColumnDefinitions[1].MinWidth = Math.Max(Least(ToolAnchor.LeftTop), Least(ToolAnchor.LeftBottom));
-        ColumnDefinitions[2].Width = new GridLength(leftOpen ? 1 : 0);
+        ColumnDefinitions[2].Width = new GridLength(leftOpen ? gutter : 0);
         ColumnDefinitions[3].MinWidth = across * share;
-        ColumnDefinitions[4].Width = new GridLength(rightOpen ? 1 : 0);
+        ColumnDefinitions[4].Width = new GridLength(rightOpen ? gutter : 0);
         ColumnDefinitions[5].Width = new GridLength(right);
         ColumnDefinitions[5].MinWidth = Math.Max(Least(ToolAnchor.RightTop), Least(ToolAnchor.RightBottom));
         bottomArea.ColumnDefinitions[0].MinWidth = Least(ToolAnchor.BottomLeft);
         bottomArea.ColumnDefinitions[2].MinWidth = Least(ToolAnchor.BottomRight);
         RowDefinitions[0].MinHeight = down * share;
-        RowDefinitions[1].Height = new GridLength(bottomOpen ? 1 : 0);
+        RowDefinitions[1].Height = new GridLength(bottomOpen ? gutter : 0);
         RowDefinitions[2].Height = new GridLength(bottom);
         // A closed area's divider, over the editor's edge, would drag an empty area open.
         leftDivider.IsVisible = leftOpen;
         rightDivider.IsVisible = rightOpen;
         bottomDivider.IsVisible = bottomOpen;
-        leftSeam.IsVisible = leftOpen && bottomOpen;
-        rightSeam.IsVisible = rightOpen && bottomOpen;
+        leftSeam.IsVisible = leftOpen && bottomOpen && leftArea.Margin.Top < 1;
+        rightSeam.IsVisible = rightOpen && bottomOpen && leftArea.Margin.Top < 1;
         given = (left, right, bottom);
         PlacePeek(across, down);
     }
@@ -1532,7 +1558,15 @@ public sealed class DockHost : Grid
         Children.Add(control);
     }
 
-    /// <summary>An area's divider: a tool window's ground beside the editor's, told apart by shade, so no line.</summary>
+    /// <summary>The frame's ground, with its share of the theme's picture, where it shows between the areas.</summary>
+    private static Border FrameGround()
+    {
+        Border ground = new() { IsHitTestVisible = false, Child = new ThemeBackdrop(BackgroundPlaces.Frame) };
+        ground.Bind(Border.BackgroundProperty, ground.GetResourceObservable(TokenKeys.Frame));
+        return ground;
+    }
+
+    /// <summary>An area's divider: in the frame's gutter between the areas, which parts them, so no line.</summary>
     private HairlineDivider Divider(GridResizeDirection direction)
     {
         HairlineDivider divider = new(direction, drawn: false);

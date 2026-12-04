@@ -16,7 +16,10 @@
          a step lighter, the editor the page. -->
 
     <!-- Shapes: a control's corners, a toolbar's and a stripe's buttons', a popup's; a badge's and a chip's; the editor tabs'
-         (pills on their strip here); a popup's top edge (its crown here). -->
+         (the open one a card of the editor's own colour joined to it, its top corners as round as a stripe button's); a
+         popup's top edge (its crown here). The room over a tab (TabMargin's top) is also the frame's gutter between the
+         window's areas and above the side ones (DockHost), so a tool window's top meets the tabs' and its header ends
+         where the strip does: ToolHeaderHeight is TabStripHeight less that room. -->
     <CornerRadius x:Key="Passenger.ControlRadius">6</CornerRadius>
     <CornerRadius x:Key="Passenger.ToolRadius">8</CornerRadius>
     <CornerRadius x:Key="Passenger.PopupRadius">10</CornerRadius>
@@ -24,15 +27,15 @@
     <CornerRadius x:Key="Passenger.BadgeRadius">6</CornerRadius>
     <CornerRadius x:Key="Passenger.ChipRadius">10</CornerRadius>
     <x:Double x:Key="Passenger.TabStripHeight">38</x:Double>
-    <Thickness x:Key="Passenger.TabMargin">2,5</Thickness>
+    <Thickness x:Key="Passenger.TabMargin">2,5,2,0</Thickness>
     <Thickness x:Key="Passenger.TabPadding">10,0,6,0</Thickness>
-    <CornerRadius x:Key="Passenger.TabRadius">7</CornerRadius>
-    <BoxShadows x:Key="Passenger.TabShadow">0 1 2 0 #1F000000</BoxShadows>
+    <CornerRadius x:Key="Passenger.TabRadius">8,8,0,0</CornerRadius>
+    <BoxShadows x:Key="Passenger.TabShadow">0 0 0 0 #00000000</BoxShadows>
     <Thickness x:Key="Passenger.PopupEdge">1,3,1,1</Thickness>
     <!-- Margins: between the editor's gutter and its text; a tool window's header's height and its title's margin; the
          padding round a dialog's footer. -->
     <x:Double x:Key="Passenger.EditorTextPadding">6</x:Double>
-    <x:Double x:Key="Passenger.ToolHeaderHeight">38</x:Double>
+    <x:Double x:Key="Passenger.ToolHeaderHeight">33</x:Double>
     <Thickness x:Key="Passenger.ToolTitleMargin">14,0,0,0</Thickness>
     <Thickness x:Key="Passenger.DialogFooterPadding">16,10</Thickness>
 
@@ -141,7 +144,7 @@
             <!-- The open tool window's stripe button, the open editor tab, an unsaved file's dot. -->
             <SolidColorBrush x:Key="Passenger.Stripe.Selected" Color="#1F3A75" />
             <SolidColorBrush x:Key="Passenger.Stripe.SelectedIcon" Color="#CFDDFF" read:Mark="Stripe.Selected" />
-            <SolidColorBrush x:Key="Passenger.Tab.Active" Color="#22304D" />
+            <SolidColorBrush x:Key="Passenger.Tab.Active" Color="#0F131C" />
             <SolidColorBrush x:Key="Passenger.Tab.ActiveText" Color="#F2F6FF" read:Text="Tab.Active" />
             <SolidColorBrush x:Key="Passenger.Modified" Color="#FFBE50" read:Mark="Frame Panel" />
 

@@ -356,13 +356,25 @@ public sealed class EditorTabs
         }
     }, DispatcherPriority.Loaded);
 
-    /// <summary>The theme's open tab down a side: an inset shadow along its top turned to the side toward the editor.</summary>
+    /// <summary>The theme's tab turned for a side, as a tab across the top would stand if the strip were turned to face the
+    /// editor: the room over it and its rounded corners on the side away from the editor, joined to the editor on the
+    /// side toward it, its chosen mark on the outer side, and an inset shadow along its top turned to the side toward the
+    /// editor.</summary>
     private Styles SideShadows(EditorTabsPlace place)
     {
+        bool left = place == EditorTabsPlace.Left;
+        Style tabStyle = new(x => x.OfType<Border>().Class(StyleClasses.Tab));
+        tabStyle.Setters.Add(new Setter(Layoutable.MarginProperty, tabBar.GetResourceObservable(TokenKeys.TabMargin,
+            margin => margin is Thickness m ? left ? new Thickness(m.Top, m.Right, m.Bottom, m.Left) : new Thickness(m.Bottom, m.Left, m.Top, m.Right) : margin).ToBinding()));
+        tabStyle.Setters.Add(new Setter(Border.CornerRadiusProperty, tabBar.GetResourceObservable(TokenKeys.TabRadius,
+            radius => radius is CornerRadius r ? left ? new CornerRadius(r.TopRight, r.BottomRight, r.BottomLeft, r.TopLeft)
+                : new CornerRadius(r.BottomLeft, r.TopLeft, r.TopRight, r.BottomRight) : radius).ToBinding()));
+        Style markStyle = new(x => x.OfType<Border>().Class(StyleClasses.Tab).Child().OfType<Panel>().Child().OfType<ChosenMark>());
+        markStyle.Setters.Add(new Setter(ChosenMark.SideProperty, left ? Dock.Left : Dock.Right));
         Style activeStyle = new(x => x.OfType<Border>().Class(StyleClasses.Tab).Class(StyleClasses.Active));
         activeStyle.Setters.Add(new Setter(Border.BoxShadowProperty,
             tabBar.GetResourceObservable(TokenKeys.TabShadow, shadow => shadow is BoxShadows shadows ? Turned(shadows) : shadow).ToBinding()));
-        return [activeStyle];
+        return [tabStyle, markStyle, activeStyle];
 
         BoxShadows Turned(BoxShadows shadows)
         {

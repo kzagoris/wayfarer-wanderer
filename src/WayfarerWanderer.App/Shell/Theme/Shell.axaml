@@ -718,9 +718,10 @@
     <Style Selector="ToggleButton.stripe:pointerover /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{DynamicResource Passenger.Hover}" />
     </Style>
-    <!-- The open window's button on a chip of the accent's, its icon in the accent, the chosen mark at its start. -->
+    <!-- The open window's button on the tool windows' ground, as an open editor tab is on the editor's (the ground of
+         what it opens), its icon in the accent, the chosen mark at its start. -->
     <Style Selector="ToggleButton.stripe:checked /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource Passenger.Stripe.Selected}" />
+        <Setter Property="Background" Value="{DynamicResource Passenger.Panel}" />
     </Style>
     <Style Selector="ToggleButton.stripe:checked PathIcon">
         <Setter Property="Foreground" Value="{DynamicResource Passenger.Stripe.SelectedIcon}" />
@@ -987,8 +988,9 @@
     </Style>
 
     <!-- What is chosen, the one way in every list, tree, drop-down, tab strip and stripe: its ground, and beside it the
-         chosen mark (ChosenMark), a bar along its start or along a tab's edge toward what it names (its foot, but its top at
-         a place's foot) that reads at 3:1 on the page and the ground alike. Each row, choice, tab and toolbar toggle is the
+         chosen mark (ChosenMark), a bar along its start or along a toggle's foot, along an editor tab's outer edge (its top,
+         as the tab joins its file at its foot), and along the top of a place's tabs at its foot, toward the window they
+         name, that reads at 3:1 on the page and the ground alike. Each row, choice, tab and toolbar toggle is the
          theme's template with the mark beside its presenter; a Border laid out by hand holds one through ChosenMark.Hold,
          an open tab's or a chosen row's (its chosen class) shown as a template's is. -->
     <Style Selector="ListBoxItem">
@@ -1004,10 +1006,13 @@
     <Style Selector=":is(ListBoxItem):selected /template/ app|ChosenMark, ToggleButton:checked /template/ app|ChosenMark, Border.tab.active > Panel > app|ChosenMark, Border.chosen > Panel > app|ChosenMark">
         <Setter Property="IsVisible" Value="True" />
     </Style>
-    <Style Selector="ToggleButton.panelTab /template/ app|ChosenMark, ToggleButton.segment /template/ app|ChosenMark, ToggleButton.tool /template/ app|ChosenMark, ToggleButton.outcome /template/ app|ChosenMark, Border.tab > Panel > app|ChosenMark">
+    <Style Selector="ToggleButton.panelTab /template/ app|ChosenMark, ToggleButton.segment /template/ app|ChosenMark, ToggleButton.tool /template/ app|ChosenMark, ToggleButton.outcome /template/ app|ChosenMark">
         <Setter Property="Side" Value="Bottom" />
     </Style>
-    <!-- Tabs down a side, as a list's rows. -->
+    <Style Selector="Border.tab > Panel > app|ChosenMark">
+        <Setter Property="Side" Value="Top" />
+    </Style>
+    <!-- Tabs down a side, as a list's rows (EditorTabs turns the mark to the right for tabs down the right). -->
     <Style Selector="Border.sideTabs Border.tab > Panel > app|ChosenMark">
         <Setter Property="Side" Value="Left" />
     </Style>
@@ -1049,9 +1054,10 @@
         <Setter Property="Padding" Value="4" />
     </Style>
 
-    <!-- An editor tab on the frame: the open one filled (a pill on its strip in Passenger's theme, a card of the editor's
-         own colour joined to it in Harbour's, as the theme's shapes say) with the chosen mark under it, the one under the
-         pointer lit, a modified one with a dot that turns into the close button under the pointer. -->
+    <!-- An editor tab on the frame: the open one a card of the editor's own colour joined to it (Tab.Active is the
+         editor's ground, the theme's shapes rounding the card's top and leaving no room under it), the chosen mark along
+         its top, the one under the pointer lit, a modified one with a dot that turns into the close button under the
+         pointer. -->
     <Style Selector="Border.tab">
         <Setter Property="Margin" Value="{DynamicResource Passenger.TabMargin}" />
         <Setter Property="Padding" Value="{DynamicResource Passenger.TabPadding}" />
@@ -1104,11 +1110,16 @@
     <Style Selector="Border.toolTabStrip Border.tab > Panel > app|ChosenMark">
         <Setter Property="Side" Value="Top" />
     </Style>
-    <!-- A hidden tool window's tab along the frame's edge: apart from the next, its words clear of its ends and of the
-         chosen mark, which stands at its start down a side as a stripe button's does, under it across the foot. -->
+    <!-- A hidden tool window's tab along the frame's edge: apart from the next, rounded all round as a control (joined to
+         nothing, as an editor's tab is), its words clear of its ends and of the chosen mark, which stands at its start down
+         a side as a stripe button's does, under it across the foot. -->
     <Style Selector="Border.edgeTabs Border.tab">
         <Setter Property="Margin" Value="2" />
         <Setter Property="Padding" Value="8,0" />
+        <Setter Property="CornerRadius" Value="{DynamicResource Passenger.ControlRadius}" />
+    </Style>
+    <Style Selector="Border.edgeTabs Border.tab > Panel > app|ChosenMark">
+        <Setter Property="Side" Value="Bottom" />
     </Style>
     <Style Selector="Border.edgeTabsDown Border.tab">
         <Setter Property="Padding" Value="0,8" />

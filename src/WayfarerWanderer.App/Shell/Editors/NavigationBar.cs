@@ -63,7 +63,7 @@ public sealed class NavigationBar
     public NavigationBar(CodeEditor editor)
     {
         this.editor = editor;
-        Bar = ToolBars.OverEditor(crumbs);
+        Bar = ToolBars.OfEditor(crumbs);
         Bar.IsVisible = false;
         AutomationProperties.SetName(Bar, Said);
         Bar.AddHandler(InputElement.KeyDownEvent, (_, _) => keyed = true, RoutingStrategies.Tunnel, handledEventsToo: true);
