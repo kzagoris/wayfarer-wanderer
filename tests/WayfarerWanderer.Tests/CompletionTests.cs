@@ -132,6 +132,74 @@ public sealed class CompletionTests
         Assert.Equal(9, after);
     }
 
+    [Fact]
+    public void AfterACommandsEditTheCaretGoesPastTheNameOrIntoTheCallsParentheses()
+    {
+        // kotlin-lsp's command inserts the rest of the name where the caret stands: "Gree|" takes "ting".
+        SelectionSet caret = SelectionSet.Single(4);
+        TextEdit[] name = [new TextEdit(4, 0, "ting")];
+        Assert.Equal(8, EditorWindow.CaretAfterCompletion(caret, name, Json("""{ "label": "Greeting", "labelDetails": { "detail": " (example)" } }""")).Primary.Caret);
+
+        // A call that takes arguments leaves the caret inside its parentheses, one that takes none after them; an import
+        // added above moves both down by its length.
+        TextEdit[] call = [new TextEdit(0, 0, "import a.B\n"), new TextEdit(4, 0, "sage()")];
+        Assert.Equal(20, EditorWindow.CaretAfterCompletion(caret, call, Json("""{ "label": "message", "labelDetails": { "detail": "(name: String!)" } }""")).Primary.Caret);
+        Assert.Equal(21, EditorWindow.CaretAfterCompletion(caret, call, Json("""{ "label": "message", "labelDetails": { "detail": "()" } }""")).Primary.Caret);
+
+        // An edit away from the caret only moves it along.
+        Assert.Equal(15, EditorWindow.CaretAfterCompletion(caret, [new TextEdit(0, 0, "import a.B\n")], Json("""{ "label": "B" }""")).Primary.Caret);
+    }
+
+    [AvaloniaFact(SkipUnless = nameof(KotlinClassBridgeTests.RunLanguageAcceptance), SkipType = typeof(KotlinClassBridgeTests),
+        Skip = "Set WAYFARER_LANGUAGE_ACCEPTANCE=1 and install kotlin-lsp to complete Kotlin through the server's command.")]
+    public async Task EnterTakesAKotlinSuggestionThroughTheServersCommand()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string root = WorkspaceImportTests.Copy("gradle");
+        WorkspaceTrust.Trust(root);
+        var window = EditorApplication.CreateWindow(new TextDocument());
+        window.Width = 1600;
+        window.Height = 900;
+        window.Show();
+        try
+        {
+            await window.OpenWorkspaceAsync(root, cancel);
+            window.OpenSource(Path.Combine(root, "app", "src", "main", "kotlin", "example", "Main.kt"));
+            TextDocument document = window.Editor.Document;
+            window.Editor.GoTo(new TextPosition(3, document.Snapshot.GetLineText(3).Length));
+            window.Editor.Focus();
+            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            window.KeyTextInput("val s = Gree");
+            // The first answers come while the server still indexes: ask again (every ten seconds, as an ask gives way to the
+            // next) until the name is suggested.
+            int polls = 0;
+            await UntilAsync(() =>
+            {
+                if (++polls % 100 == 0 && !window.Completion.IsOpen) window.Actions.TryExecute(EditorWindow.CompleteAction);
+                return SelectedName(window) == "Greeting";
+            }, () => "Greeting was never suggested: " + window.StatusText);
+
+            // Its item inserts nothing itself; Enter runs its command, whose edit puts the rest of the name in.
+            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            await UntilAsync(() => LineAtCaret(window) == "    val s = Greeting", () => "Greeting was never inserted: " + LineAtCaret(window));
+            Assert.Equal(LineAtCaret(window).Length, window.Editor.CaretPosition.Column);
+
+            // A function that takes an argument goes in with its parentheses, the caret between them.
+            window.KeyTextInput(".mes");
+            await UntilAsync(() => SelectedName(window) == "message", "message was never suggested.");
+            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            await UntilAsync(() => LineAtCaret(window) == "    val s = Greeting.message()", () => "message() was never inserted: " + LineAtCaret(window));
+            Assert.Equal(LineAtCaret(window).Length - 1, window.Editor.CaretPosition.Column);
+        }
+        finally
+        {
+            window.Close();
+            await ProjectHosts.ReleaseAsync(root);
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root) ?? root);
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
     [AvaloniaFact(SkipUnless = nameof(KotlinClassBridgeTests.RunLanguageAcceptance), SkipType = typeof(KotlinClassBridgeTests),
         Skip = "Set WAYFARER_LANGUAGE_ACCEPTANCE=1 and install JDT LS to complete Java as it is typed.")]
     public async Task TypingInANewIntelliJStarterSuggestsAndInsertsWithImports()
@@ -309,6 +377,10 @@ public sealed class CompletionTests
             try { Directory.Delete(parent, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
+
+    /// <summary>The chosen suggestion's own name, without the detail its row shows beside it.</summary>
+    private static string? SelectedName(EditorWindow window) =>
+        window.Completion.Selected is { } chosen && chosen.Item.TryGetProperty("label", out JsonElement label) ? label.GetString() : null;
 
     private static string LineAtCaret(EditorWindow window) => window.Editor.Document.Snapshot.GetLineText(window.Editor.CaretPosition.Line);
 

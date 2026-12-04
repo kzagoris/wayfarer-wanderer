@@ -107,6 +107,10 @@ public sealed class JvmLanguageClient : IAsyncDisposable
             client.HasHover = hover.ValueKind is JsonValueKind.True or JsonValueKind.Object;
             client.Formats = Offered(capabilities, "documentFormattingProvider");
             client.FormatsRanges = Offered(capabilities, "documentRangeFormattingProvider");
+            if (capabilities.ValueKind == JsonValueKind.Object && capabilities.TryGetProperty("executeCommandProvider", out JsonElement runs)
+                && runs.ValueKind == JsonValueKind.Object && runs.TryGetProperty("commands", out JsonElement named) && named.ValueKind == JsonValueKind.Array)
+                client.Commands = named.EnumerateArray().Where(c => c.ValueKind == JsonValueKind.String).Select(c => c.GetString()!)
+                    .ToHashSet(StringComparer.Ordinal);
             client.HasInlayHints = hints.ValueKind is JsonValueKind.True or JsonValueKind.Object;
             client.ResolvesInlayHints = hints.ValueKind == JsonValueKind.Object
                 && hints.TryGetProperty("resolveProvider", out JsonElement resolves) && resolves.ValueKind == JsonValueKind.True;
@@ -186,6 +190,10 @@ public sealed class JvmLanguageClient : IAsyncDisposable
 
     /// <summary>Whether the server formats part of a file (<c>textDocument/rangeFormatting</c>).</summary>
     public bool FormatsRanges { get; private set; }
+
+    /// <summary>The commands the server runs itself (<c>executeCommandProvider</c>), as it said when it started: those of a
+    /// suggestion's that are not the client's own (VS Code's <c>editor.action.triggerParameterHints</c>).</summary>
+    public IReadOnlySet<string> Commands { get; private set; } = new HashSet<string>(StringComparer.Ordinal);
 
     /// <summary>Whether a server's capabilities offer a provider: <c>true</c>, or its options.</summary>
     private static bool Offered(JsonElement capabilities, string provider) =>
@@ -299,6 +307,28 @@ public sealed class JvmLanguageClient : IAsyncDisposable
     public Task NotifyAsync(string method, object parameters, CancellationToken cancel) =>
         SendAsync(new { jsonrpc = "2.0", method, @params = parameters }, cancel);
 
+    private readonly SemaphoreSlim commands = new(1);
+    private Func<JsonElement, Task<bool>>? commandEdits;
+
+    /// <summary>Runs a server's command (<c>workspace/executeCommand</c>) whose edits come back as <c>workspace/applyEdit</c>
+    /// while it runs, as kotlin-lsp's completion does: each edit asked for then is handed to <paramref name="applyEdit"/>,
+    /// which says whether it was applied. An edit asked for at any other time is still refused.</summary>
+    public async Task<JsonElement> ExecuteCommandAsync(string command, JsonElement? arguments, Func<JsonElement, Task<bool>> applyEdit, CancellationToken cancel)
+    {
+        await commands.WaitAsync(cancel).ConfigureAwait(false);
+        commandEdits = applyEdit;
+        try
+        {
+            return await RequestAsync("workspace/executeCommand", arguments is { ValueKind: JsonValueKind.Array } given
+                ? new { command, arguments = given } : new { command }, cancel).ConfigureAwait(false);
+        }
+        finally
+        {
+            commandEdits = null;
+            commands.Release();
+        }
+    }
+
     public async Task<JsonElement> RequestAsync(string method, object parameters, CancellationToken cancel)
     {
         int id = Interlocked.Increment(ref nextId);
@@ -407,11 +437,19 @@ public sealed class JvmLanguageClient : IAsyncDisposable
         }
     }
 
-    private Task RespondAsync(JsonElement id, string? method, JsonElement message)
+    private async Task RespondAsync(JsonElement id, string? method, JsonElement message)
     {
         object? result;
         switch (method)
         {
+            case "workspace/applyEdit" when commandEdits is { } apply && message.TryGetProperty("params", out JsonElement asked)
+                && asked.TryGetProperty("edit", out JsonElement edit):
+                bool applied;
+                try { applied = await apply(edit.Clone()).ConfigureAwait(false); }
+                // An edit that cannot be applied is the server's to hear about; it never ends the connection.
+                catch (Exception) { applied = false; }
+                result = applied ? new { applied } : new { applied, failureReason = "The edit no longer fits the file." };
+                break;
             case "workspace/configuration":
                 result = message.GetProperty("params").GetProperty("items").EnumerateArray().Select(item =>
                 {
@@ -432,9 +470,11 @@ public sealed class JvmLanguageClient : IAsyncDisposable
             case "window/workDoneProgress/create":
             case "workspace/semanticTokens/refresh": case "workspace/diagnostic/refresh": result = null; break;
             case "workspace/inlayHint/refresh": result = null; HintsChanged?.Invoke(); break;
-            default: return SendAsync(new { jsonrpc = "2.0", id, error = new { code = -32601, message = "Unsupported client method: " + method } }, default);
+            default:
+                await SendAsync(new { jsonrpc = "2.0", id, error = new { code = -32601, message = "Unsupported client method: " + method } }, default).ConfigureAwait(false);
+                return;
         }
-        return SendAsync(new { jsonrpc = "2.0", id, result }, default);
+        await SendAsync(new { jsonrpc = "2.0", id, result }, default).ConfigureAwait(false);
     }
 
     public IReadOnlyDictionary<string, IReadOnlyList<JvmDiagnostic>> Diagnostics => diagnostics;

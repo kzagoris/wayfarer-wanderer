@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
+using Avalonia.Threading;
 using Passenger.Core;
 using Passenger.Text;
 using WayfarerWanderer.App.Shell.Vcs;
@@ -50,12 +51,12 @@ public sealed partial class EditorWindow
     {
         Actions.Add(new(CompleteAction, "Complete Code", () => ShownAssist is not null || SemanticAvailable(),
             () => UnawaitedWork.Observe(ShownAssist is { } assist ? AskAssistCompletionAsync(assist, explicitly: true)
-                : AskCompletionAsync(trigger: null, explicitly: true, delay: TimeSpan.Zero))));
+                : AskCompletionAsync(trigger: null, explicitly: true, delay: TimeSpan.Zero))) { KeysOf = Shell.AppActions.Complete });
         // A workspace rename edits files from the model; while it is older than the build files (an import failed or is
         // running) the rename waits. Completion only suggests, so it stays.
         // In a .fxml file, Rename on an fx:id or a #handler renames it in the view and in its controller.
         Actions.Add(new(RenameAction, "Rename Symbol…", () => (SemanticAvailable() && Session?.IsStale == false) || FxmlRenameAvailable(),
-            () => UnawaitedWork.Observe(FxmlRenameAvailable() ? RenameFxmlAsync() : RunSemanticAsync(RenameAsync))));
+            () => UnawaitedWork.Observe(FxmlRenameAvailable() ? RenameFxmlAsync() : RunSemanticAsync(RenameAsync))) { KeysOf = Shell.AppActions.Rename });
         Actions.Add(new(UndoRenameAction, "Undo Workspace Rename", () => !semanticBusy && lastRename != null && Session?.IsTrusted == true,
             () => UnawaitedWork.Observe(RunSemanticAsync(UndoRenameAsync))));
         AddHandler(KeyDownEvent, (_, args) =>
@@ -74,7 +75,8 @@ public sealed partial class EditorWindow
             if (args.Source is Avalonia.Visual source && source != Editor && !Avalonia.VisualTree.VisualExtensions.IsVisualAncestorOf(Editor, source))
                 return;
             string? bound = keys.ActionFor(new Passenger.Editor.Shortcut(Passenger.Editor.Keystroke.From(args)));
-            if (bound == CompleteAction || (bound is null && args.Key == Key.Space && args.KeyModifiers == KeyModifiers.Control))
+            // The keymaps bind Complete Code by the shell's id (Ctrl+Space, and Ctrl+I in VS Code's).
+            if (bound is CompleteAction or Shell.AppActions.Complete || (bound is null && args.Key == Key.Space && args.KeyModifiers == KeyModifiers.Control))
                 args.Handled = Actions.TryExecute(CompleteAction);
             else if (bound is RenameAction or Shell.AppActions.Rename || (bound is null && args.Key == Key.F2 && args.KeyModifiers == KeyModifiers.None))
                 args.Handled = Actions.TryExecute(RenameAction);
@@ -570,8 +572,80 @@ public sealed partial class EditorWindow
         {
             ToolDock.ShowBehind(Shell.ToolWindowIds.Build);
             BuildTool.AppendError(error.Message);
+            Editor.Focus();
+            return;
         }
+        if (item.TryGetProperty("command", out JsonElement command) && session.Client is { HasExited: false } client)
+            await RunCompletionCommandAsync(session, client, item, command);
         Editor.Focus();
+    }
+
+    /// <summary>Runs a suggestion's command, which kotlin-lsp's carry: its item's own edit only takes the text back to what
+    /// the server was asked about, and the command sends the insertion (the name, its import, a call's parentheses) back as
+    /// an edit of this file to apply.</summary>
+    private async Task RunCompletionCommandAsync(CompletionSession session, JvmLanguageClient client, JsonElement item, JsonElement command)
+    {
+        if (command.ValueKind != JsonValueKind.Object || !command.TryGetProperty("command", out JsonElement named) ||
+            named.ValueKind != JsonValueKind.String || named.GetString() is not { Length: > 0 } name || !client.Commands.Contains(name))
+            return;
+        JsonElement? arguments = command.TryGetProperty("arguments", out JsonElement given) ? given : null;
+        using CancellationTokenSource running = CancellationTokenSource.CreateLinkedTokenSource(semanticLifetime.Token);
+        running.CancelAfter(TimeSpan.FromSeconds(10));
+        try
+        {
+            await client.ExecuteCommandAsync(name, arguments,
+                edit => Dispatcher.UIThread.InvokeAsync(() => ApplyCompletionEdit(session, item, edit)).GetTask(), running.Token);
+        }
+        catch (Exception error) when (error is OperationCanceledException or TimeoutException or IOException)
+        {
+            // The suggestion's text stays as it was; nothing more to take in.
+        }
+        catch (InvalidOperationException error)
+        {
+            StatusText = "The suggestion could not be completed: " + error.Message;
+        }
+    }
+
+    /// <summary>A workspace edit a suggestion's command asks for, applied to the file it was asked in, as one step of Undo;
+    /// refused for another file, or where the text is no longer what the server last read.</summary>
+    private bool ApplyCompletionEdit(CompletionSession session, JsonElement item, JsonElement edit)
+    {
+        if (SourcePath != session.Path || !ReferenceEquals(Editor.Document, session.Document) || Session?.Snapshot is not { } snapshot ||
+            !sentSources.TryGetValue(session.Path, out var sent) || sent.Text.ToString() != session.Document.Snapshot.ToString())
+            return false;
+        Dictionary<string, JsonElement> files = JvmSemanticEdits.Documents(edit, snapshot.Root, path => sentSources.TryGetValue(path, out var known) ? known.Version : null);
+        if (files.Count != 1 || !files.TryGetValue(session.Path, out JsonElement changes))
+            return false;
+        TextSnapshot text = session.Document.Snapshot;
+        TextEdit[] edits = [.. changes.EnumerateArray()
+            .Select(e => JvmSemanticEdits.Edit(text, e.GetProperty("range"), e.GetProperty("newText").GetString() ?? ""))
+            .OrderBy(e => e.Start)];
+        if (edits.Length == 0) return true;
+        SelectionSet before = Editor.Selections;
+        SelectionSet after = CaretAfterCompletion(before, edits, item);
+        session.Document.Edit(edits, before, after);
+        Editor.GoTo(session.Document.Snapshot.GetPosition(after.Primary.Caret));
+        return true;
+    }
+
+    /// <summary>Where the caret goes once a suggestion's command has edited the file: past the text inserted where it stood
+    /// (kotlin-lsp inserts the rest of the name at the caret, "ting" after "Gree"), inside the parentheses of a call that
+    /// takes arguments; elsewhere it keeps its place among the edits.</summary>
+    internal static SelectionSet CaretAfterCompletion(SelectionSet before, IReadOnlyList<TextEdit> edits, JsonElement item)
+    {
+        int caret = before.Primary.Caret;
+        int at = edits.ToList().FindIndex(e => e.Start <= caret && caret <= e.Start + e.Length);
+        if (at < 0)
+            return TextEditing.MapThrough(before, edits);
+        TextEdit touching = edits[at];
+        int shift = edits.Where(e => e.Start < touching.Start).Sum(e => e.Text.Length - e.Length);
+        int after = touching.Start + shift + touching.Text.Length;
+        bool takesArguments = item.TryGetProperty("labelDetails", out JsonElement details) && details.ValueKind == JsonValueKind.Object &&
+            details.TryGetProperty("detail", out JsonElement detail) && detail.ValueKind == JsonValueKind.String &&
+            detail.GetString() is ['(', _, ..] parameters && !parameters.StartsWith("()", StringComparison.Ordinal);
+        if (takesArguments && touching.Text.EndsWith("()", StringComparison.Ordinal))
+            after--;
+        return SelectionSet.Single(after);
     }
 
     private static Window ChoiceDialog(string title, Control content, string acceptText, out Button accept)

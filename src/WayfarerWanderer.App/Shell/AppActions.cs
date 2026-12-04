@@ -1185,8 +1185,11 @@ public static class AppActions
                 .Bind(CloseOtherTabs, "meta alt T", "meta K , U")
                 .Bind(CloseAllTabs, "meta K , meta W")
                 .Bind(SoftWrap, "alt Z")
-                .Bind(IncreaseFontSize, "meta EQUALS", "control shift PERIOD")
-                .Bind(DecreaseFontSize, "meta MINUS", "control shift COMMA")
+                // VS Code's Zoom In takes Cmd+Shift+= (Cmd++) and the keypad's + beside Cmd+=, Zoom Out the keypad's -, and
+                // Reset Zoom Cmd+Numpad0.
+                .Bind(IncreaseFontSize, "meta EQUALS", "meta shift EQUALS", "meta ADD", "control shift PERIOD")
+                .Bind(DecreaseFontSize, "meta MINUS", "meta SUBTRACT", "control shift COMMA")
+                .Bind(ResetFontSize, "meta NUMPAD0")
                 .Bind(CloseSolution, "meta K , F", "meta shift W")
                 .Bind(ShowTerminal, "control BACK_QUOTE")
                 .Bind(MaximizeToolWindow, "meta shift QUOTE")
@@ -1310,8 +1313,11 @@ public static class AppActions
             .Bind(CloseOtherTabs, "control K , U")
             .Bind(CloseAllTabs, "control K , control W")
             .Bind(SoftWrap, "alt Z")
-            .Bind(IncreaseFontSize, "control EQUALS", "alt shift PERIOD")
-            .Bind(DecreaseFontSize, "control MINUS", "alt shift COMMA")
+            // VS Code's Zoom In takes Ctrl+Shift+= (Ctrl++) and the keypad's + beside Ctrl+=, Zoom Out the keypad's -, and
+            // Reset Zoom Ctrl+Numpad0.
+            .Bind(IncreaseFontSize, "control EQUALS", "control shift EQUALS", "control ADD", "alt shift PERIOD")
+            .Bind(DecreaseFontSize, "control MINUS", "control SUBTRACT", "alt shift COMMA")
+            .Bind(ResetFontSize, "control NUMPAD0")
             .Bind(CloseSolution, "control K , F", "control shift W")
             .Bind(ShowTerminal, "control BACK_QUOTE")
             .Bind(MaximizeToolWindow, "control shift QUOTE")

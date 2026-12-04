@@ -138,6 +138,18 @@ public sealed class GitIgnoreTests : IDisposable
             window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
             await Until(() => !window.Completion.IsOpen);
             Assert.Equal("*.log\n*.tmp\ntodo.md", document.Snapshot.ToString());
+
+            // Ctrl+Space, the keymaps' Complete Code, lists them again once Escape has closed the list, and the menus show it.
+            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            window.KeyTextInput("n");
+            await Until(() => window.Completion.IsOpen);
+            window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            Assert.False(window.Completion.IsOpen);
+            window.KeyPress(Key.Space, RawInputModifiers.Control, PhysicalKey.Space, null);
+            await Until(() => window.Completion.IsOpen);
+            Assert.Equal("notes/", window.Completion.Selected?.Label);
+            Assert.Equal("*.log\n*.tmp\ntodo.md\nn", document.Snapshot.ToString());
+            Assert.NotNull(window.Actions.Registry.Gesture(EditorWindow.CompleteAction));
         }
         finally
         {

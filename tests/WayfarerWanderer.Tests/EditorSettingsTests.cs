@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
 using Avalonia.Threading;
 using Passenger.Editor;
 using Passenger.Text;
@@ -136,6 +138,49 @@ public sealed class EditorSettingsTests
             dialog.Close();
             window.SettingsKept.Update(_ => new AppSettings());
             window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void VsCodesZoomKeysChangeTheEditorsFontInTheEditor()
+    {
+        string root = Directory.CreateTempSubdirectory("wayfarer-zoom-keys-").FullName;
+        AppActions.Choose(KeymapPreset.VSCode, new Dictionary<string, string[]>());
+        var window = EditorApplication.CreateWindow(null);
+        window.Show();
+        try
+        {
+            string code = Path.Combine(root, "Main.kt");
+            File.WriteAllText(code, "fun main() {}\n");
+            window.OpenSource(code);
+            Assert.True(window.Editor.Focus());
+            double size = window.SettingsKept.Value.CodeSize();
+            RawInputModifiers command = OperatingSystem.IsMacOS() ? RawInputModifiers.Meta : RawInputModifiers.Control;
+
+            double Press(Key key, RawInputModifiers modifiers, PhysicalKey physical, string? symbol)
+            {
+                window.KeyPress(key, modifiers, physical, symbol);
+                window.KeyRelease(key, modifiers, physical, symbol);
+                Dispatcher.UIThread.RunJobs();
+                return window.SettingsKept.Value.CodeSize();
+            }
+
+            // Ctrl+=, Ctrl++ (Shift with =) and the keypad's + zoom in; Ctrl+- and the keypad's - out; Ctrl+Numpad0 resets.
+            Assert.Equal(size + 1, Press(Key.OemPlus, command, PhysicalKey.Equal, "="));
+            Assert.Equal(size + 2, Press(Key.OemPlus, command | RawInputModifiers.Shift, PhysicalKey.Equal, "+"));
+            Assert.Equal(size + 3, Press(Key.Add, command, PhysicalKey.NumPadAdd, "+"));
+            Assert.Equal(size + 2, Press(Key.OemMinus, command, PhysicalKey.Minus, "-"));
+            Assert.Equal(size + 1, Press(Key.Subtract, command, PhysicalKey.NumPadSubtract, "-"));
+            Assert.Equal(size, Press(Key.NumPad0, command, PhysicalKey.NumPad0, "0"));
+            Assert.Null(window.SettingsKept.Value.EditorFontSize);
+            Assert.Equal("fun main() {}\n", window.Editor.Document.Snapshot.ToString());
+        }
+        finally
+        {
+            AppActions.Choose(KeymapPreset.VisualStudio, new Dictionary<string, string[]>());
+            window.SettingsKept.Update(_ => new AppSettings());
+            window.Close();
+            Directory.Delete(root, true);
         }
     }
 }

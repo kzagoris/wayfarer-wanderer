@@ -21,6 +21,10 @@ public sealed record EditorAction(string Id, string Title, Func<bool> Available,
     /// <summary>Other names Find Action finds it by (Make Project for Build Project).</summary>
     public IReadOnlyList<string> Words { get; init; } = [];
 
+    /// <summary>The keymap's action whose keys run it and its menus show (<see cref="IdeAction.KeysOf"/>), where the keymaps
+    /// bind it by the shell's id; its own id's otherwise.</summary>
+    public string? KeysOf { get; init; }
+
     public bool TryExecute()
     {
         if (!Available())
@@ -89,6 +93,7 @@ public sealed class EditorActions
             KeepsMenuOrder = action.KeepsMenuOrder,
             TitleIn = action.TitleNow is { } title ? _ => title() : null,
             Words = action.Words,
+            KeysOf = action.KeysOf is { } keys ? () => keys : null,
         });
         views[action.Id] = action;
     }
