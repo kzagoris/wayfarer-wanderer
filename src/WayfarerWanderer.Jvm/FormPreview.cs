@@ -30,11 +30,21 @@ public sealed record FormPreviewRequest : PreviewRequest
 public static class FormPreviewer
 {
     public const string MainClass = "wayfarer.preview.FormPreviewMain";
+    public const int MinimumJdkFeature = 17;
 
     /// <summary>The previewer's command for a module (<see cref="JvmPreviewers.Command"/>), headless: it needs no display.
-    /// Null, with why, for a module without a JDK or a classpath.</summary>
-    public static (ProcessStartInfo? Start, string? WhyNot) Command(JvmModule module, string jar) =>
-        JvmPreviewers.Command(module, jar, MainClass, ["-Djava.awt.headless=true"]);
+    /// Null, with why, for a module without a JDK 17+ or a classpath.</summary>
+    public static (ProcessStartInfo? Start, string? WhyNot) Command(JvmModule module, string jar)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        string? home = new[] { module.RuntimeToolchain.Home, module.CompileToolchain.Home, module.ImportToolchain.Home }
+            .FirstOrDefault(found => !string.IsNullOrWhiteSpace(found));
+        if (home is not null && BuildLanguageSettings.Release(home) is int feature && feature < MinimumJdkFeature)
+        {
+            return (null, $"{module.Name} uses Java {feature}; the form previewer needs JDK {MinimumJdkFeature} or later");
+        }
+        return JvmPreviewers.Command(module, jar, MainClass, ["-Djava.awt.headless=true"]);
+    }
 
     /// <summary>The folders a module's forms find what they name in: the main source and resource roots of the module and
     /// of the modules it needs (where IntelliJ looks for nested forms, as the form compiler's <c>--source-root</c>s),

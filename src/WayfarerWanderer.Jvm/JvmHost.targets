@@ -39,12 +39,12 @@
   <Target Name="WayfarerBuildJvmHost"
           Condition="'$(WayfarerSkipJvmHost)' != 'true'"
           Inputs="@(WayfarerJvmHostInput)"
-          Outputs="$(WayfarerJvmHostStage)host.jar;$(WayfarerFxmlPreviewerStage)fxml-previewer.jar;$(WayfarerComposePreviewerStage)compose-previewer.jar;$(WayfarerFormCompilerStage)form-compiler.jar;$(WayfarerFormPreviewerStage)form-previewer.jar">
+          Outputs="$(WayfarerJvmHostStage)host.jar;$(WayfarerFxmlPreviewerStage)fxml-previewer.jar;$(WayfarerComposePreviewerStage)compose-previewer.jar;$(WayfarerFormCompilerStage)form-compiler.jar;$(WayfarerFormPreviewerStage)form-previewer.jar;$(WayfarerFormPreviewerStage)lib/form-compiler.jar">
     <Exec Command="&quot;$(WayfarerPython)&quot; &quot;$(WayfarerRepositoryRoot)tools/build-jvm-host.py&quot; --stage &quot;$(WayfarerJvmHostStage.TrimEnd('/'))&quot; --previewer-stage &quot;$(WayfarerFxmlPreviewerStage.TrimEnd('/'))&quot; --compose-previewer-stage &quot;$(WayfarerComposePreviewerStage.TrimEnd('/'))&quot; --form-compiler-stage &quot;$(WayfarerFormCompilerStage.TrimEnd('/'))&quot; --form-previewer-stage &quot;$(WayfarerFormPreviewerStage.TrimEnd('/'))&quot;"
           WorkingDirectory="$(WayfarerRepositoryRoot)"
           IgnoreStandardErrorWarningFormat="true" />
     <!-- The stage keeps its old timestamps when nothing changed, so mark it current for the next incremental check. -->
-    <Touch Files="$(WayfarerJvmHostStage)host.jar;$(WayfarerFxmlPreviewerStage)fxml-previewer.jar;$(WayfarerComposePreviewerStage)compose-previewer.jar;$(WayfarerFormCompilerStage)form-compiler.jar;$(WayfarerFormPreviewerStage)form-previewer.jar" />
+    <Touch Files="$(WayfarerJvmHostStage)host.jar;$(WayfarerFxmlPreviewerStage)fxml-previewer.jar;$(WayfarerComposePreviewerStage)compose-previewer.jar;$(WayfarerFormCompilerStage)form-compiler.jar;$(WayfarerFormPreviewerStage)form-previewer.jar;$(WayfarerFormPreviewerStage)lib/form-compiler.jar" />
   </Target>
 
   <Target Name="WayfarerCarryJvmHost" BeforeTargets="AssignTargetPaths" DependsOnTargets="WayfarerBuildJvmHost">

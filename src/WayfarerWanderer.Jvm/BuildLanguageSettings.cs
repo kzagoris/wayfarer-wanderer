@@ -82,7 +82,7 @@ public static class BuildLanguageSettings
 
     /// <summary>The feature version a JDK's <c>release</c> file names; a module compiled at release 17 on JDK 24 has
     /// home 24 and level 17, and naming JDK 24 "JavaSE-17" would mislead JDT LS.</summary>
-    private static int? Release(string home)
+    internal static int? Release(string home)
     {
         string file = Path.Combine(home, "release");
         if (!File.Exists(file))

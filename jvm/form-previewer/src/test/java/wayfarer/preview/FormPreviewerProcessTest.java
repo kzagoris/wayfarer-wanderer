@@ -240,8 +240,112 @@ class FormPreviewerProcessTest {
         Reply large = draw(fixture("Main.form"), FIXTURES.resolve("Main.form"), 2, 5000, 100);
         assertEquals("nothing", large.kind());
         assertEquals("The design is too large to draw: 5000 × 100", large.members().get("message"));
+        Reply hugeWidth = draw(fixture("Main.form"), FIXTURES.resolve("Main.form"), 1, 9000, 100);
+        assertEquals("nothing", hugeWidth.kind());
+        assertEquals("The design is too large to draw: 9000 × 100", hugeWidth.members().get("message"));
+        Reply hugeArea = draw(fixture("Main.form"), FIXTURES.resolve("Main.form"), 1, 8000, 8000);
+        assertEquals("nothing", hugeArea.kind());
+        assertEquals("The design is too large to draw: 8000 × 8000", hugeArea.members().get("message"));
         Reply alien = draw("<?xml version=\"1.0\"?>\n<form/>\n", FIXTURES.resolve("Main.form"), 1, 0, 0);
         assertEquals("nothing", alien.kind());
+    }
+
+    @Test
+    void rootNestedFormSelfCycleAndPathTraversalAreHandledSafely() throws Exception {
+        // Root <nested-form> compiles and renders its nested form cleanly.
+        String rootNested = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <form xmlns="http://www.intellij.com/uidesigner/form/" version="1">
+              <nested-form id="rn001" form-file="inner/Inner.form">
+                <constraints>
+                  <xy x="0" y="0" width="200" height="80"/>
+                </constraints>
+              </nested-form>
+            </form>
+            """;
+        Reply rootReply = draw(rootNested, FIXTURES.resolve("RootNested.form"), 1, 200, 80, FIXTURES.toString());
+        assertEquals("frame", rootReply.kind(), String.valueOf(rootReply.members()));
+        assertEquals(1, rootReply.boxes().size());
+        assertBox(rootReply.boxes().get(0), 3, 4, 0, 0, 200, 80);
+
+        // Open form referencing itself is caught as a cycle without reading stale disk content.
+        String selfNested = fixture("Outer.form").replace("inner/Inner.form", "Outer.form");
+        Reply cycleReply = draw(selfNested, FIXTURES.resolve("Outer.form"), 1, 0, 0, FIXTURES.toString());
+        assertEquals("frame", cycleReply.kind(), String.valueOf(cycleReply.members()));
+        assertTrue(cycleReply.notes().stream().anyMatch(note -> note.contains("nests itself")), cycleReply.notes().toString());
+
+        // Path traversal outside source roots is rejected and turned into a placeholder.
+        String escaped = fixture("Outer.form").replace("inner/Inner.form", "../build.gradle.kts");
+        Reply escapedReply = draw(escaped, FIXTURES.resolve("Outer.form"), 1, 0, 0, FIXTURES.toString());
+        assertEquals("frame", escapedReply.kind(), String.valueOf(escapedReply.members()));
+        assertTrue(escapedReply.notes().stream().anyMatch(note -> note.contains("outside the project's source roots")), escapedReply.notes().toString());
+
+        // Even with a project class named wayfarer.standin.Form on the classpath, it must never be loaded.
+        assertFalse(Files.exists(marker), "colliding project class wayfarer.standin.Form was loaded");
+    }
+
+    @Test
+    void scrollPaneClipsChildBoxesAndInheritedPaintFailureOnlyReplacesCulprit() throws Exception {
+        String scrollForm = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <form xmlns="http://www.intellij.com/uidesigner/form/" version="1">
+              <grid id="sc001" layout-manager="GridLayoutManager" row-count="1" column-count="1" same-size-horizontally="false" same-size-vertically="false" hgap="-1" vgap="-1">
+                <margin top="0" left="0" bottom="0" right="0"/>
+                <constraints><xy x="0" y="0" width="120" height="80"/></constraints>
+                <properties/>
+                <border type="none"/>
+                <children>
+                  <scrollpane id="sc002">
+                    <constraints><grid row="0" column="0" row-span="1" col-span="1" vsize-policy="7" hsize-policy="7" anchor="0" fill="3" indent="0" use-parent-layout="false"/></constraints>
+                    <properties/>
+                    <border type="none"/>
+                    <children>
+                      <component id="sc003" class="javax.swing.JTextArea">
+                        <constraints/>
+                        <properties>
+                          <columns value="40"/>
+                          <rows value="20"/>
+                        </properties>
+                      </component>
+                    </children>
+                  </scrollpane>
+                </children>
+              </grid>
+            </form>
+            """;
+        Reply scrollReply = draw(scrollForm, FIXTURES.resolve("Scroll.form"), 1, 120, 80);
+        assertEquals("frame", scrollReply.kind(), String.valueOf(scrollReply.members()));
+        assertEquals(3, scrollReply.boxes().size());
+        double[] area = scrollReply.boxes().get(2);
+        assertTrue(area[4] <= 120 && area[5] <= 80, "text area box escaped scrollpane: " + java.util.Arrays.toString(area));
+
+        String inherited = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <form xmlns="http://www.intellij.com/uidesigner/form/" version="1">
+              <grid id="ip001" layout-manager="GridLayoutManager" row-count="2" column-count="1" same-size-horizontally="false" same-size-vertically="false" hgap="-1" vgap="-1">
+                <margin top="0" left="0" bottom="0" right="0"/>
+                <constraints><xy x="0" y="0" width="200" height="120"/></constraints>
+                <properties/>
+                <border type="none"/>
+                <children>
+                  <component id="ip002" class="fixture.Dial">
+                    <constraints><grid row="0" column="0" row-span="1" col-span="1" vsize-policy="3" hsize-policy="3" anchor="0" fill="3" indent="0" use-parent-layout="false"/></constraints>
+                    <properties/>
+                  </component>
+                  <component id="ip003" class="fixture.ChildExploding">
+                    <constraints><grid row="1" column="0" row-span="1" col-span="1" vsize-policy="3" hsize-policy="3" anchor="0" fill="3" indent="0" use-parent-layout="false"/></constraints>
+                    <properties/>
+                  </component>
+                </children>
+              </grid>
+            </form>
+            """;
+        Reply inheritedReply = draw(inherited, FIXTURES.resolve("Inherited.form"), 1, 200, 120);
+        assertEquals("frame", inheritedReply.kind(), String.valueOf(inheritedReply.members()));
+        double[] dial = inheritedReply.boxes().get(1);
+        int pixel = inheritedReply.image().getRGB((int) (dial[2] + dial[4] / 2), (int) (dial[3] + dial[5] / 2));
+        assertEquals(0xFFFF0000, pixel, "healthy Dial should still paint red");
+        assertTrue(inheritedReply.notes().stream().anyMatch(note -> note.startsWith("fixture.ChildExploding failed while it was drawn")), inheritedReply.notes().toString());
     }
 
     @Test
@@ -332,8 +436,13 @@ class FormPreviewerProcessTest {
         private final BufferedReader output;
 
         Previewer(Path marker) throws IOException {
-            String classpath = System.getProperty("wayfarer.previewerClasspath") + File.pathSeparator
-                + Path.of(FormPreviewerProcessTest.class.getProtectionDomain().getCodeSource().getLocation().getPath());
+            Path classes;
+            try {
+                classes = Path.of(FormPreviewerProcessTest.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+            } catch (java.net.URISyntaxException e) {
+                throw new IOException(e);
+            }
+            String classpath = System.getProperty("wayfarer.previewerClasspath") + File.pathSeparator + classes;
             String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
             ProcessBuilder builder = new ProcessBuilder(java, "-Djava.awt.headless=true", "-Dwayfarer.studentMarker=" + marker,
                 "-cp", classpath, "wayfarer.preview.FormPreviewMain");

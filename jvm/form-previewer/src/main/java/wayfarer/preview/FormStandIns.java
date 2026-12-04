@@ -61,6 +61,8 @@ final class FormStandIns {
     private static final String SYNTHETIC = "wayfarer$";
     private static final String PLACEHOLDER = "wayfarer/preview/FormPlaceholder";
     private static final String JCOMPONENT = "javax.swing.JComponent";
+    /** Maximum size in bytes read for a nested form file from disk or the classpath. */
+    private static final long MAX_FORM_BYTES = 4L * 1024 * 1024;
 
     /** The component elements of a form, and the class each container element stands for when it names none. */
     private static final Map<String, String> DEFAULT_CLASSES = Map.of(
@@ -109,28 +111,39 @@ final class FormStandIns {
     }
 
     /**
-     * Compiles a form's text. {@code roots} are the folders nested forms are looked for in (then the classpath);
-     * {@code failed} names the module's component classes that failed while drawn, each with why, to draw as
-     * placeholders.
+     * Compiles a form's text. {@code openPath} is the open form's real path on disk (or null when unsaved/virtual),
+     * seeded into cycle detection so a form referencing itself cannot read stale disk content; {@code roots} are the
+     * folders nested forms are looked for in (then the classpath); {@code failed} names the module's component classes
+     * that failed while drawn, each with why, to draw as placeholders.
      */
-    Compiled compile(String text, List<Path> roots, Map<String, String> failed) throws Failure {
+    Compiled compile(String text, Path openPath, List<Path> roots, Map<String, String> failed) throws Failure {
         Document document = parse(text);
         FormElements elements = FormElements.scan(text);
         Element form = document.getRootElement();
         if (!"form".equals(form.getName()) || !FORM_NAMESPACE.equals(form.getNamespaceURI())) {
             throw new Failure("This is not an IntelliJ GUI Designer form (its root is not <form xmlns=\"" + FORM_NAMESPACE + "\">), so there is nothing to draw.", true, null, null);
         }
-        Run run = new Run(elements, roots, failed);
+        Run run = new Run(elements, openPath, roots, failed);
         try {
             Unit top = run.unit(document, TOP, null);
             if (top.root.getComponentCount() == 0) {
                 throw new Failure("The form has no components: there is nothing to draw.", true, null, null);
             }
             List<Part> parts = new ArrayList<>();
-            collect((LwComponent) top.root.getComponent(0), elements, parts);
-            LwComponent rootComponent = (LwComponent) top.root.getComponent(0);
-            return new Compiled(TOP.replace('/', '.'), Map.copyOf(run.memory), List.copyOf(parts), List.copyOf(run.notes),
-                rootComponent.getBounds().width, rootComponent.getBounds().height, Set.copyOf(run.projectClasses));
+            int width;
+            int height;
+            if (top.forwardedId != null) {
+                parts.add(new Part(elements.byId(top.forwardedId), null, false));
+                width = top.width;
+                height = top.height;
+            } else {
+                LwComponent rootComponent = (LwComponent) top.root.getComponent(0);
+                collect(rootComponent, elements, parts);
+                width = rootComponent.getBounds().width;
+                height = rootComponent.getBounds().height;
+            }
+            return new Compiled(top.className.replace('/', '.'), Map.copyOf(run.memory), List.copyOf(parts), List.copyOf(run.notes),
+                width, height, Set.copyOf(run.projectClasses));
         } catch (UnitFailure error) {
             FormElements.Element at = error.componentId != null ? elements.byId(error.componentId) : null;
             at = at != null ? at : elements.root();
@@ -173,14 +186,24 @@ final class FormStandIns {
         }
     }
 
-    /** One form's stand-in: its class, the form as the compiler reads it, and its fields. */
+    /** One form's stand-in: its class, the form as the compiler reads it, and optional root-nested forwarding. */
     private static final class Unit {
         final String className;
         final LwRootContainer root;
+        final String forwardedId;
+        final int width;
+        final int height;
 
         Unit(String className, LwRootContainer root) {
+            this(className, root, null, 0, 0);
+        }
+
+        Unit(String className, LwRootContainer root, String forwardedId, int width, int height) {
             this.className = className;
             this.root = root;
+            this.forwardedId = forwardedId;
+            this.width = width;
+            this.height = height;
         }
     }
 
@@ -204,23 +227,47 @@ final class FormStandIns {
         final List<Wire.Note> notes = new ArrayList<>();
         final Set<String> projectClasses = new LinkedHashSet<>();
         final Map<String, Unit> nested = new HashMap<>();
+        final Map<String, String> nestedAliases = new HashMap<>();
         final Set<String> reading = new HashSet<>();
         final Map<String, String> placeholders = new HashMap<>();
         final AsmClassPropertiesProvider properties;
         int nestedCount;
 
-        Run(FormElements elements, List<Path> roots, Map<String, String> failed) {
+        Run(FormElements elements, Path openPath, List<Path> roots, Map<String, String> failed) {
             this.elements = elements;
             this.roots = roots;
             this.failed = failed;
             this.properties = new AsmClassPropertiesProvider(finder);
             finder.memory = memory;
+            if (openPath != null) {
+                reading.add("file:" + openPath);
+            }
         }
 
         /** A form's document made into its stand-in. {@code noteLine} is the line its notes are said at: null for the
          *  drawn form (each element's own), else that of the drawn form's {@code <nested-form>} it is drawn for. */
         Unit unit(Document document, String className, Integer noteLine) throws UnitFailure {
             Element form = document.getRootElement();
+            Element rootChild = null;
+            for (Element child : form.getChildren()) {
+                if (COMPONENTS.contains(child.getName())) {
+                    rootChild = child;
+                    break;
+                }
+            }
+            if (rootChild != null && "nested-form".equals(rootChild.getName())) {
+                Integer line = noteLine != null ? noteLine : lineOf(rootChild);
+                String file = rootChild.getAttributeValue("form-file");
+                String why = nestedForm(file, line);
+                if (why == null) {
+                    Unit target = nested.get(nestedAliases.get(file.replace('\\', '/')));
+                    int[] xy = xySize(rootChild);
+                    LwComponent targetRoot = (LwComponent) target.root.getComponent(0);
+                    int width = xy[0] > 0 ? xy[0] : targetRoot.getBounds().width;
+                    int height = xy[1] > 0 ? xy[1] : targetRoot.getBounds().height;
+                    return new Unit(target.className, target.root, rootChild.getAttributeValue("id"), width, height);
+                }
+            }
             form.setAttribute("bind-to-class", className.replace('/', '.'));
             Map<String, String> fields = new LinkedHashMap<>();
             boolean first = true;
@@ -273,7 +320,8 @@ final class FormStandIns {
                 String file = element.getAttributeValue("form-file");
                 String why = nestedForm(file, line);
                 if (why == null) {
-                    descriptor = root ? descriptor : "Ljava/lang/Object;";
+                    // JetBrains assigns the nested stand-in instance to this field even when <nested-form> is the root.
+                    descriptor = "Ljava/lang/Object;";
                 } else {
                     element.setName("component");
                     element.removeAttribute("form-file");
@@ -358,27 +406,43 @@ final class FormStandIns {
             return name.replace('/', '.');
         }
 
+        /** A resolved nested form: its canonical identity (for cycle detection and deduplication) and its text. */
+        private record ResolvedForm(String identity, String text) {
+        }
+
         /** Reads and compiles a form a {@code <nested-form>} names; null when it can be drawn, else why not. */
         private String nestedForm(String file, Integer line) throws UnitFailure {
             if (file == null || file.isBlank()) {
                 return "A nested form names no form file, so it is drawn as a placeholder.";
             }
-            String key = file.replace('\\', '/');
-            if (nested.containsKey(key)) {
+            String refKey = file.replace('\\', '/');
+            if (nestedAliases.containsKey(refKey)) {
                 return null;
             }
-            if (reading.contains(key)) {
-                return "The nested form " + file + " nests itself, so it is drawn as a placeholder.";
+            String relative = safeRelativePath(refKey);
+            if (relative == null) {
+                return "The nested form " + file + " is outside the project's source roots, so it is drawn as a placeholder.";
             }
-            String text = read(key);
-            if (text == null) {
+            ResolvedForm resolved = resolve(relative);
+            if (resolved == null) {
                 return "The nested form " + file + " was not found, so it is drawn as a placeholder.";
             }
-            reading.add(key);
+            String identity = resolved.identity();
+            if (nested.containsKey(identity)) {
+                nestedAliases.put(refKey, identity);
+                return null;
+            }
+            if (reading.contains(identity)) {
+                return "The nested form " + file + " nests itself, so it is drawn as a placeholder.";
+            }
+            if (resolved.text() == null) {
+                return "The nested form " + file + " is too large to draw, so it is drawn as a placeholder.";
+            }
+            reading.add(identity);
             try {
                 Document document;
                 try {
-                    document = parse(text);
+                    document = parse(resolved.text());
                 } catch (Failure error) {
                     return "The nested form " + file + " is not well-formed XML (" + error.getMessage() + "), so it is drawn as a placeholder.";
                 }
@@ -398,30 +462,76 @@ final class FormStandIns {
                     memory.remove(className);
                     return "The nested form " + file + " has no components, so it is drawn as a placeholder.";
                 }
-                nested.put(key, unit);
+                nested.put(identity, unit);
+                nestedAliases.put(refKey, identity);
                 return null;
             } finally {
-                reading.remove(key);
+                reading.remove(identity);
             }
         }
 
-        /** A nested form's text: from the roots (the module's source roots), else from the classpath. */
-        private String read(String file) {
+        /** Rejects absolute paths, drive prefixes, and parent-directory traversal; returns a normalized relative path. */
+        private static String safeRelativePath(String raw) {
+            if (raw.startsWith("/") || (raw.length() >= 2 && raw.charAt(1) == ':')) {
+                return null;
+            }
+            List<String> segments = new ArrayList<>();
+            for (String segment : raw.split("/")) {
+                if (segment.isEmpty() || segment.equals(".")) {
+                    continue;
+                }
+                if (segment.equals("..")) {
+                    return null;
+                }
+                segments.add(segment);
+            }
+            return segments.isEmpty() ? null : String.join("/", segments);
+        }
+
+        /** A nested form's canonical identity and bounded text: from allowed roots (verifying real-path containment),
+         *  else from the classpath. Returns a record with null text when the file exceeds {@link #MAX_FORM_BYTES}. */
+        private ResolvedForm resolve(String relative) {
             for (Path root : roots) {
-                Path candidate = root.resolve(file);
-                if (Files.isRegularFile(candidate)) {
-                    try {
-                        return strip(new String(Files.readAllBytes(candidate), StandardCharsets.UTF_8));
-                    } catch (IOException ignored) {
-                        // not readable: the next root, else the classpath
+                try {
+                    Path realRoot = root.toRealPath();
+                    Path candidate = realRoot.resolve(relative).normalize();
+                    if (!candidate.startsWith(realRoot) || !Files.isRegularFile(candidate)) {
+                        continue;
                     }
+                    Path realCandidate = candidate.toRealPath();
+                    if (!realCandidate.startsWith(realRoot)) {
+                        continue;
+                    }
+                    String identity = "file:" + realCandidate;
+                    if (reading.contains(identity) || nested.containsKey(identity)) {
+                        return new ResolvedForm(identity, "");
+                    }
+                    if (Files.size(realCandidate) > MAX_FORM_BYTES) {
+                        return new ResolvedForm(identity, null);
+                    }
+                    return new ResolvedForm(identity, strip(new String(Files.readAllBytes(realCandidate), StandardCharsets.UTF_8)));
+                } catch (IOException | RuntimeException ignored) {
+                    // not readable or invalid path under this root: try next root
                 }
             }
-            try (InputStream in = ClassLoader.getSystemResourceAsStream(file)) {
-                return in == null ? null : strip(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+            try (InputStream in = ClassLoader.getSystemResourceAsStream(relative)) {
+                if (in == null) {
+                    return null;
+                }
+                String identity = "classpath:" + relative;
+                if (reading.contains(identity) || nested.containsKey(identity)) {
+                    return new ResolvedForm(identity, "");
+                }
+                byte[] bytes = readBounded(in);
+                return new ResolvedForm(identity, bytes == null ? null : strip(new String(bytes, StandardCharsets.UTF_8)));
             } catch (IOException error) {
                 return null;
             }
+        }
+
+        private static byte[] readBounded(InputStream in) throws IOException {
+            byte[] data = in.readNBytes((int) MAX_FORM_BYTES + 1);
+            return data.length > MAX_FORM_BYTES ? null : data;
         }
 
         private Integer lineOf(Element element) {
@@ -429,9 +539,30 @@ final class FormStandIns {
             return found != null ? found.line : null;
         }
 
+        private static int[] xySize(Element element) {
+            Element constraints = element.getChild("constraints", element.getNamespace());
+            Element xy = constraints == null ? null : constraints.getChild("xy", element.getNamespace());
+            if (xy == null) {
+                return new int[] {0, 0};
+            }
+            return new int[] {parseInt(xy.getAttributeValue("width")), parseInt(xy.getAttributeValue("height"))};
+        }
+
+        private static int parseInt(String value) {
+            if (value == null) {
+                return 0;
+            }
+            try {
+                return Math.max(0, Integer.parseInt(value.trim()));
+            } catch (NumberFormatException ignored) {
+                return 0;
+            }
+        }
+
         @Override
         public LwRootContainer loadForm(String formFileName) throws Exception {
-            Unit unit = nested.get(formFileName.replace('\\', '/'));
+            String identity = nestedAliases.get(formFileName.replace('\\', '/'));
+            Unit unit = identity == null ? null : nested.get(identity);
             if (unit == null) {
                 throw new Exception("Cannot find nested form file " + formFileName);
             }

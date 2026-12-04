@@ -19,7 +19,7 @@ Update this table at the end of every session.
 |---|---|---|---|---|---|
 | **0** | What the lectures need, decisions, spike, mockup | — | **Design drafted** (mockup pending) | — | Spike: forms compiled outside IntelliJ and drawn headless (§4) |
 | **1** | Compile & run forms in IntelliJ projects (`jvm/form-compiler`) | `feature/swing-form-designer` | **Done** | `374d704` + review fixes | 11 Gradle tests (`FormCompilerTest`); 8 .NET `FormCompilerTests` + opt-in debug test (`WAYFARER_DEBUG_ACCEPTANCE=1`) + Astra Medium review fixes pass |
-| **2** | Out-of-process Swing previewer (`jvm/form-previewer`) | `feature/swing-form-designer` | **Done** | (uncommitted) | 14 Gradle tests (`FormPreviewerProcessTest`, real process, no `DISPLAY`); `build-jvm-host.py --test` passes in all 5 subprojects; 4 .NET `FormPreviewWireTests` + `FormCompilerTests` + `FxmlPreviewWireTests` pass |
+| **2** | Out-of-process Swing previewer (`jvm/form-previewer`) | `feature/swing-form-designer` | **Done** | `0e1bfd8` + review fixes | 16 Gradle tests (`FormPreviewerProcessTest`, real process, no `DISPLAY`); `build-jvm-host.py --test` passes in all 5 subprojects; 4 .NET `FormPreviewWireTests` + `FormCompilerTests` + `FxmlPreviewWireTests` + Astra Medium review fixes pass |
 | **3** | `.form` tabs: `Code \| Split \| Design` shell, read-only tree, shared designer surface | `swing-step-3-split` | Not started | | |
 | **4** | Design mode editing: Palette, grid drops, Component Tree, Property editor | `swing-step-4-designer` | Not started | | |
 | **5** | Bound class: New GUI Form, field binding, Create Listener, Form main() | `swing-step-5-bound-class` | Not started | | |

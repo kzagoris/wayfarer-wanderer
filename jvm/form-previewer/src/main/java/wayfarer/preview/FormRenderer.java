@@ -8,6 +8,8 @@ import java.awt.Graphics2D;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
+import java.awt.image.DataBufferInt;
+import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.net.MalformedURLException;
 import java.net.URL;
@@ -40,6 +42,8 @@ import wayfarer.forms.FormElements;
 final class FormRenderer {
     /** How many of a module's own component classes may fail in one drawing before it gives up. */
     private static final int ATTEMPTS = 6;
+    /** Maximum pixels in one rendered PNG (4096 × 4096 = 16 MP, ~64 MiB ARGB) so a large request cannot OOM the JVM. */
+    private static final long MAX_PIXELS = 16_777_216L;
     private static final String GET_ROOT = "$$$getRootComponent$$$";
 
     private final FormStandIns standIns = new FormStandIns();
@@ -69,13 +73,17 @@ final class FormRenderer {
         }
         List<Path> roots = roots(request);
         List<Path> formRoots = new ArrayList<>(roots);
-        formRoots.addAll(folders(request));
+        Path openPath = openPath(request);
+        Path formFolder = formFolder(request);
+        if (formFolder != null && !formRoots.contains(formFolder)) {
+            formRoots.add(formFolder);
+        }
         Map<String, String> failed = new LinkedHashMap<>();
         try {
             for (int attempt = 0; ; attempt++) {
                 FormStandIns.Compiled compiled;
                 try {
-                    compiled = standIns.compile(text, formRoots, failed);
+                    compiled = standIns.compile(text, openPath, formRoots, failed);
                 } catch (FormStandIns.Failure failure) {
                     return failure.nothing
                         ? Wire.Reply.nothing(sequence, scale, failure.getMessage())
@@ -130,6 +138,9 @@ final class FormRenderer {
 
         int pixelsWide = Math.max(1, (int) Math.ceil(width * scale));
         int pixelsHigh = Math.max(1, (int) Math.ceil(height * scale));
+        if ((long) pixelsWide * pixelsHigh > MAX_PIXELS) {
+            return Wire.Reply.nothing(sequence, scale, String.format(Locale.ROOT, "The design is too large to draw: %.0f × %.0f", width, height));
+        }
         BufferedImage image = new BufferedImage(pixelsWide, pixelsHigh, BufferedImage.TYPE_INT_ARGB);
         Graphics2D graphics = image.createGraphics();
         try {
@@ -142,20 +153,18 @@ final class FormRenderer {
         } finally {
             graphics.dispose();
         }
-        int[] pixels = image.getRGB(0, 0, pixelsWide, pixelsHigh, null, 0, pixelsWide);
+        int[] pixels = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
 
         List<Wire.Box> boxes = new ArrayList<>();
         for (FormStandIns.Part part : compiled.parts()) {
             if (part.element() == null) {
                 continue;
             }
-            Component component = component(type, form, part);
-            if (component == null || !shown(component, root)) {
+            Component component = component(type, form, part, root);
+            Rectangle box = component == null ? null : visibleBox(component, root);
+            if (box == null) {
                 continue;
             }
-            Rectangle box = component == root
-                ? new Rectangle(0, 0, root.getWidth(), root.getHeight())
-                : SwingUtilities.convertRectangle(component.getParent(), component.getBounds(), root);
             boxes.add(new Wire.Box(part.element().line, part.element().column + 1, box.x, box.y, box.width, box.height));
         }
         return Wire.Reply.frame(sequence, Png.encode(pixels, pixelsWide, pixelsHigh), scale, boxes, compiled.notes());
@@ -173,8 +182,11 @@ final class FormRenderer {
         }
     }
 
-    /** A component as its field holds it; a nested form's, the root of its stand-in. */
-    private static Component component(Class<?> type, Object form, FormStandIns.Part part) throws ReflectiveOperationException {
+    /** A component as its field holds it; a nested form's, the root of its stand-in; null field means the root itself. */
+    private static Component component(Class<?> type, Object form, FormStandIns.Part part, Component root) throws ReflectiveOperationException {
+        if (part.field() == null) {
+            return root;
+        }
         Object value = type.getField(part.field()).get(form);
         if (part.nested() && value != null && !(value instanceof Component)) {
             value = value.getClass().getMethod(GET_ROOT).invoke(value);
@@ -182,18 +194,36 @@ final class FormRenderer {
         return value instanceof Component component ? component : null;
     }
 
-    /** Whether a component is shown in the root: it and every parent up to the root visible (a hidden tab's or card's
-     *  components are not). */
-    private static boolean shown(Component component, Component root) {
+    /** The component's visible rectangle in {@code root} coordinates, clipped to every ancestor container up to
+     *  {@code root} (so a child inside a {@code JScrollPane} viewport never extends beyond the painted viewport).
+     *  Returns null when the component or any ancestor is hidden, detached, or clipped to empty. */
+    private static Rectangle visibleBox(Component component, Component root) {
+        Rectangle box = component == root
+            ? new Rectangle(0, 0, root.getWidth(), root.getHeight())
+            : component.getParent() == null
+                ? null
+                : SwingUtilities.convertRectangle(component.getParent(), component.getBounds(), root);
+        if (box == null || box.width <= 0 || box.height <= 0) {
+            return null;
+        }
+        boolean reachedRoot = false;
         for (Component at = component; at != null; at = at.getParent()) {
             if (!at.isVisible()) {
-                return false;
+                return null;
+            }
+            Rectangle clip = at == root
+                ? new Rectangle(0, 0, root.getWidth(), root.getHeight())
+                : SwingUtilities.convertRectangle(at.getParent(), at.getBounds(), root);
+            box = box.intersection(clip);
+            if (box.width <= 0 || box.height <= 0) {
+                return null;
             }
             if (at == root) {
-                return true;
+                reachedRoot = true;
+                break;
             }
         }
-        return false;
+        return reachedRoot ? box : null;
     }
 
     /** Lays a tree of components out from the top, as a window's validation does, without a window. */
@@ -206,15 +236,27 @@ final class FormRenderer {
         }
     }
 
-    /** The module's own component classes a failure came from: those in its stack traces, else all of them for a
-     *  failure that names none (a class that does not link); empty when none is left to swap for a placeholder. */
+    /** The module's own component classes a failure came from: those in its stack traces (directly or via an inherited
+     *  project superclass/interface), else all of them for a failure that names none (a class that does not link); empty
+     *  when none is left to swap for a placeholder. */
     static Set<String> culprits(Throwable error, Set<String> projectClasses, Set<String> failed) {
-        Set<String> found = new LinkedHashSet<>();
+        Set<String> traceClasses = new LinkedHashSet<>();
         for (Throwable at = error; at != null; at = at.getCause() == at ? null : at.getCause()) {
             for (StackTraceElement frame : at.getStackTrace()) {
-                String className = frame.getClassName();
-                if (projectClasses.contains(className) && !failed.contains(className)) {
-                    found.add(className);
+                traceClasses.add(frame.getClassName());
+            }
+        }
+        Set<String> found = new LinkedHashSet<>();
+        for (String className : traceClasses) {
+            if (projectClasses.contains(className) && !failed.contains(className)) {
+                found.add(className);
+            }
+        }
+        if (found.isEmpty()) {
+            ClassLoader system = ClassLoader.getSystemClassLoader();
+            for (String candidate : projectClasses) {
+                if (!failed.contains(candidate) && inheritsAny(candidate, traceClasses, system)) {
+                    found.add(candidate);
                 }
             }
         }
@@ -226,6 +268,30 @@ final class FormRenderer {
             }
         }
         return found;
+    }
+
+    private static boolean inheritsAny(String projectClass, Set<String> traceClasses, ClassLoader loader) {
+        try {
+            Class<?> type = Class.forName(projectClass, false, loader);
+            for (Class<?> at = type; at != null; at = at.getSuperclass()) {
+                String name = at.getName();
+                if (name.startsWith("java.") || name.startsWith("javax.") || name.startsWith("wayfarer.")) {
+                    break;
+                }
+                if (traceClasses.contains(name)) {
+                    return true;
+                }
+                for (Class<?> iface : at.getInterfaces()) {
+                    String ifaceName = iface.getName();
+                    if (!ifaceName.startsWith("java.") && !ifaceName.startsWith("javax.") && traceClasses.contains(ifaceName)) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            // cannot inspect hierarchy without initializing
+        }
+        return false;
     }
 
     private static Throwable root(Throwable error) {
@@ -257,22 +323,34 @@ final class FormRenderer {
         return List.copyOf(roots);
     }
 
-    /** The form's own folder and the folders above it, where its nested forms are looked for after the request's
-     *  roots: a form in a source root's package names them from that root. */
-    private static List<Path> folders(Wire.Request request) {
-        List<Path> roots = new ArrayList<>();
+    /** The open form's real path on disk, if it exists, for canonical cycle detection. */
+    private static Path openPath(Wire.Request request) {
         try {
             if (!request.path().isBlank()) {
-                for (Path folder = Path.of(request.path()).toAbsolutePath().getParent(); folder != null; folder = folder.getParent()) {
-                    if (Files.isDirectory(folder)) {
-                        roots.add(folder);
-                    }
+                Path file = Path.of(request.path());
+                if (Files.isRegularFile(file)) {
+                    return file.toRealPath();
+                }
+            }
+        } catch (IOException | InvalidPathException ignored) {
+            // unsaved or virtual path
+        }
+        return null;
+    }
+
+    /** The open form's own folder (never its ancestors above it), allowed as a fallback root for sibling nested forms. */
+    private static Path formFolder(Wire.Request request) {
+        try {
+            if (!request.path().isBlank()) {
+                Path folder = Path.of(request.path()).toAbsolutePath().getParent();
+                if (folder != null && Files.isDirectory(folder)) {
+                    return folder;
                 }
             }
         } catch (InvalidPathException ignored) {
             // a path that is not one of this system's: only the request's roots
         }
-        return List.copyOf(roots);
+        return null;
     }
 
     /** Runs on Swing's thread and returns what it made, or throws what it threw. */
@@ -307,6 +385,24 @@ final class FormRenderer {
         Loader(Map<String, byte[]> classes, List<Path> roots) {
             super(urls(roots), ClassLoader.getSystemClassLoader());
             this.classes = classes;
+        }
+
+        @Override
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            // Generated stand-ins and placeholders always take precedence over any project class on the system loader.
+            if (classes.containsKey(name.replace('.', '/'))) {
+                synchronized (getClassLoadingLock(name)) {
+                    Class<?> loaded = findLoadedClass(name);
+                    if (loaded == null) {
+                        loaded = findClass(name);
+                    }
+                    if (resolve) {
+                        resolveClass(loaded);
+                    }
+                    return loaded;
+                }
+            }
+            return super.loadClass(name, resolve);
         }
 
         @Override

@@ -88,8 +88,43 @@ public sealed class FormPreviewWireTests
         Assert.Equal("wayfarer.preview.FormPreviewMain", FormPreviewer.MainClass);
         string? jar = FormPreviewer.Locate();
         Assert.SkipWhen(jar is null, "The form previewer is not staged (build with the JVM host).");
-        Assert.True(File.Exists(Path.Combine(Path.GetDirectoryName(jar)!, "lib", "java-gui-forms-compiler-263.8311.190.jar")),
+        string lib = Path.Combine(Path.GetDirectoryName(jar)!, "lib");
+        Assert.True(File.Exists(Path.Combine(lib, "java-gui-forms-compiler-263.8311.190.jar")),
             "the previewer's JetBrains jars are not beside it");
+        Assert.True(File.Exists(Path.Combine(lib, "form-compiler.jar")),
+            "the shared form-compiler jar is not beside the previewer");
+
+        string root = Directory.CreateTempSubdirectory("wayfarer-form-preview-cmd-").FullName;
+        try
+        {
+            string jdk17 = Directory.CreateDirectory(Path.Combine(root, "jdk17")).FullName;
+            File.WriteAllText(Path.Combine(jdk17, "release"), "JAVA_VERSION=\"17.0.10\"\n");
+            string jdk8 = Directory.CreateDirectory(Path.Combine(root, "jdk8")).FullName;
+            File.WriteAllText(Path.Combine(jdk8, "release"), "JAVA_VERSION=\"1.8.0_402\"\n");
+            string outDir = Directory.CreateDirectory(Path.Combine(root, "out")).FullName;
+
+            JvmToolchain modern = new(jdk17, 17, null);
+            JvmModule module = new("app", "app", root, [], new JvmClasspath([], [], [outDir]), modern, modern, modern, ["classes"], []);
+            (ProcessStartInfo? start, string? whyNot) = FormPreviewer.Command(module, jar!);
+            Assert.Null(whyNot);
+            Assert.NotNull(start);
+            Assert.StartsWith(jdk17, start!.FileName, StringComparison.Ordinal);
+            Assert.Equal("-Djava.awt.headless=true", start.ArgumentList[0]);
+            Assert.Equal("-cp", start.ArgumentList[1]);
+            Assert.Contains(jar!, start.ArgumentList[2], StringComparison.Ordinal);
+            Assert.Contains(outDir, start.ArgumentList[2], StringComparison.Ordinal);
+            Assert.Equal(FormPreviewer.MainClass, start.ArgumentList[3]);
+
+            JvmToolchain old = new(jdk8, 8, null);
+            JvmModule legacy = module with { RuntimeToolchain = old, CompileToolchain = old, ImportToolchain = old };
+            (ProcessStartInfo? rejected, string? reason) = FormPreviewer.Command(legacy, jar!);
+            Assert.Null(rejected);
+            Assert.Contains("JDK 17", reason, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
     }
 
     private static FormPreviewRequest GoldenRequest() => new()

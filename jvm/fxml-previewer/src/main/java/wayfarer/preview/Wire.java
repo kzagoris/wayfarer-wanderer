@@ -89,9 +89,9 @@ final class Wire {
             side(wide), side(high));
     }
 
-    /** A design side asked for: a positive number of the design's units, else 0 for the root's own. */
+    /** A design side asked for: a finite positive number of the design's units, else 0 for the root's own. */
     private static double side(Object value) {
-        return value instanceof Double units && units > 0 && units <= LARGEST ? units : 0;
+        return value instanceof Double units && Double.isFinite(units) && units > 0 ? units : 0;
     }
 
     /** A member by its name in any case, as System.Text.Json's web defaults read them. */

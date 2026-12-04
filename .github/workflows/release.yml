@@ -111,6 +111,7 @@ jobs:
           if (!(Test-Path "$publish/form-compiler/form-compiler.jar")) { throw "Missing GUI form compiler" }
           if (!(Test-Path "$publish/form-compiler/lib/java-gui-forms-compiler-*.jar")) { throw "Missing GUI form compiler libraries" }
           if (!(Test-Path "$publish/form-previewer/form-previewer.jar")) { throw "Missing GUI form previewer" }
+          if (!(Test-Path "$publish/form-previewer/lib/form-compiler.jar")) { throw "Missing shared form-compiler jar in form previewer" }
           if (!(Test-Path "$publish/form-previewer/lib/java-gui-forms-compiler-*.jar")) { throw "Missing GUI form previewer libraries" }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
