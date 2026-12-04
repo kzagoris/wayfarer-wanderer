@@ -1,7 +1,8 @@
 # GUI form compiler: third-party notices
 
-Wayfarer Wanderer compiles IntelliJ GUI Designer forms (`.form`) with JetBrains' own forms compiler. The jars below are
-shipped unchanged in `form-compiler/lib/`, beside Wayfarer's `form-compiler.jar`. When a project's form is compiled, the
+Wayfarer Wanderer compiles and draws IntelliJ GUI Designer forms (`.form`) with JetBrains' own forms compiler. The jars
+below are shipped unchanged in `form-compiler/lib/`, beside Wayfarer's `form-compiler.jar`, and in `form-previewer/lib/`,
+beside Wayfarer's `form-previewer.jar`. When a project's form is compiled, the
 form runtime's classes (`com.intellij.uiDesigner.core`, from `java-gui-forms-rt`) are copied into that project's output
 folder, as IntelliJ IDEA does. The licence texts this file refers to are beside it: `Apache-2.0.txt` and
 `BSD-3-Clause.txt`.

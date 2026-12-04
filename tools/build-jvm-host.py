@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
-"""Builds Wayfarer Wanderer's JVM project host, its FXML and Compose previewers and its GUI form compiler and stages
-them under artifacts/jvm-host, artifacts/fxml-previewer, artifacts/compose-previewer and artifacts/form-compiler.
+"""Builds Wayfarer Wanderer's JVM project host, its FXML and Compose previewers and its GUI form compiler and form
+previewer and stages them under artifacts/jvm-host, artifacts/fxml-previewer, artifacts/compose-previewer,
+artifacts/form-compiler and artifacts/form-previewer.
 
-All four are built by the host's checked-in Gradle wrapper (jvm/project-host; the previewers, jvm/fxml-previewer and
-jvm/compose-previewer, and the form compiler, jvm/form-compiler, are subprojects of its build), whose distribution
+All five are built by the host's checked-in Gradle wrapper (jvm/project-host; the previewers, jvm/fxml-previewer,
+jvm/compose-previewer and jvm/form-previewer, and the form compiler, jvm/form-compiler, are subprojects of its build), whose distribution
 checksum, dependency locks and verification metadata are pinned. Building needs a JDK 21 or later: JAVA_HOME when it
 names one, else the java on PATH. A clean clone also needs network access once, for the Gradle distribution and the
 dependencies.
 
     python tools/build-jvm-host.py [--stage DIR] [--previewer-stage DIR] [--compose-previewer-stage DIR]
-                                   [--form-compiler-stage DIR] [--test]
+                                   [--form-compiler-stage DIR] [--form-previewer-stage DIR] [--test]
 
---test also runs the previewers' and the form compiler's tests, which draw with JavaFX and with Compose. On Linux JavaFX
+--test also runs the previewers' and the form compiler's tests, which draw with JavaFX, Compose and Swing. On Linux JavaFX
 needs a display (X11 or Wayland) even offscreen: without one its drawing tests are skipped, so run them under xvfb-run.
-Compose and the form compiler need none.
+Compose, the form compiler and the form previewer need none.
 """
 
 from __future__ import annotations
@@ -70,19 +71,23 @@ def main() -> int:
                         help="folder to stage the Compose previewer into")
     parser.add_argument("--form-compiler-stage", type=Path, default=ROOT / "artifacts" / "form-compiler",
                         help="folder to stage the GUI form compiler into")
+    parser.add_argument("--form-previewer-stage", type=Path, default=ROOT / "artifacts" / "form-previewer",
+                        help="folder to stage the GUI form previewer into")
     parser.add_argument("--test", action="store_true", help="also run the host's and the previewer's own tests")
     args = parser.parse_args()
 
     home = java_home()
     wrapper = HOST / ("gradlew.bat" if os.name == "nt" else "gradlew")
-    tasks = ["stage", "stagePreviewer", "stageComposePreviewer", "stageFormCompiler"] + (["test"] if args.test else [])
+    tasks = ["stage", "stagePreviewer", "stageComposePreviewer", "stageFormCompiler", "stageFormPreviewer"] + (["test"] if args.test else [])
     command = [str(wrapper), "--no-daemon", "--quiet", "--console=plain", *tasks, f"-PstageDir={args.stage.resolve()}",
                f"-PpreviewerStageDir={args.previewer_stage.resolve()}",
                f"-PcomposePreviewerStageDir={args.compose_previewer_stage.resolve()}",
-               f"-PformCompilerStageDir={args.form_compiler_stage.resolve()}"]
+               f"-PformCompilerStageDir={args.form_compiler_stage.resolve()}",
+               f"-PformPreviewerStageDir={args.form_previewer_stage.resolve()}"]
     environment = dict(os.environ, JAVA_HOME=str(home))
     print(f"build-jvm-host: building with {home} into {args.stage.resolve()}, {args.previewer_stage.resolve()}, "
-          f"{args.compose_previewer_stage.resolve()} and {args.form_compiler_stage.resolve()}", flush=True)
+          f"{args.compose_previewer_stage.resolve()}, {args.form_compiler_stage.resolve()} and "
+          f"{args.form_previewer_stage.resolve()}", flush=True)
     completed = subprocess.run(command, cwd=HOST, env=environment)
     if completed.returncode != 0:
         print("build-jvm-host: the host's Gradle build failed (a clean clone needs network access once for the "
@@ -99,6 +104,9 @@ def main() -> int:
         return 1
     if not (args.form_compiler_stage / "form-compiler.jar").exists():
         print(f"build-jvm-host: the build left no form-compiler.jar in {args.form_compiler_stage}", file=sys.stderr)
+        return 1
+    if not (args.form_previewer_stage / "form-previewer.jar").exists():
+        print(f"build-jvm-host: the build left no form-previewer.jar in {args.form_previewer_stage}", file=sys.stderr)
         return 1
     return 0
 

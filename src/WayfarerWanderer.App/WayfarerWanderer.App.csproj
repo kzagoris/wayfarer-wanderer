@@ -46,7 +46,8 @@
           Link="notices/SyntaxColours/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="../WayfarerWanderer.Jvm/Formatter/NOTICES.md;../../vendor/passenger/tools/Passenger.Notices/Licenses/Apache-2.0.txt"
           Link="notices/JavaFormatter/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <!-- The GUI form compiler's JetBrains, JDOM, ASM and JGoodies jars (form-compiler/lib, JvmHost.targets). -->
+    <!-- The GUI form compiler's and form previewer's JetBrains, JDOM, ASM and JGoodies jars (form-compiler/lib and
+         form-previewer/lib, JvmHost.targets). -->
     <None Include="../../jvm/form-compiler/NOTICES.md;../../vendor/passenger/tools/Passenger.Notices/Licenses/Apache-2.0.txt;../../vendor/passenger/tools/Passenger.Notices/Licenses/BSD-3-Clause.txt"
           Link="notices/FormCompiler/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="Tint" />

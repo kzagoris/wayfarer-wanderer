@@ -46,8 +46,9 @@ import org.xml.sax.SAXParseException;
  * without {@code bind-to-class} is left alone, and so is a class that already has {@code $$$setupUI$$$}, so running it
  * twice over the same output is harmless. When any form is bound, the form runtime ({@code com.intellij.uiDesigner.core})
  * is copied into the output, as IntelliJ's "Automatically copy form runtime classes to the output directory" does.
+ * The form previewer ({@code jvm/form-previewer}) shares its {@link #platform()} and {@link #runtimeLocation()}.
  */
-final class FormCompiler {
+public final class FormCompiler {
     static final String SETUP_METHOD = AsmCodeGenerator.SETUP_METHOD_NAME;
     static final String RUNTIME_PACKAGE = "com/intellij/uiDesigner/core/";
 
@@ -225,7 +226,7 @@ final class FormCompiler {
     }
 
     /** The platform classes of the JDK this runs on: its jrt image (9 and later), else its boot classpath (8). */
-    private static URL[] platform() throws MalformedURLException {
+    public static URL[] platform() throws MalformedURLException {
         String version = System.getProperty("java.specification.version", "");
         if (!version.startsWith("1.")) {
             return new URL[] {InstrumentationClassFinder.createJDKPlatformUrl(System.getProperty("java.home"))};
@@ -278,7 +279,7 @@ final class FormCompiler {
     }
 
     /** The jar (or folder) the form runtime is loaded from here. */
-    static File runtimeLocation() {
+    public static File runtimeLocation() {
         try {
             URL location = GridConstraints.class.getProtectionDomain().getCodeSource().getLocation();
             return new File(location.toURI());

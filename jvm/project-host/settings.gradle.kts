@@ -5,6 +5,7 @@
 // fxml-previewer    - draws .fxml files with a project's own JavaFX for the preview pane (jvm/fxml-previewer)
 // compose-previewer - draws a Kotlin file's @Preview functions with a module's own Compose (jvm/compose-previewer)
 // form-compiler     - instruments the classes IntelliJ GUI Designer forms are bound to, after javac (jvm/form-compiler)
+// form-previewer    - draws IntelliJ GUI Designer forms headless, in Metal, for the preview pane (jvm/form-previewer)
 pluginManagement {
     repositories { gradlePluginPortal() }
 }
@@ -32,7 +33,8 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "wayfarer-project-host"
-include("host", "gradle-model", "maven-model", "fxml-previewer", "compose-previewer", "form-compiler")
+include("host", "gradle-model", "maven-model", "fxml-previewer", "compose-previewer", "form-compiler", "form-previewer")
 project(":fxml-previewer").projectDir = file("../fxml-previewer")
 project(":compose-previewer").projectDir = file("../compose-previewer")
 project(":form-compiler").projectDir = file("../form-compiler")
+project(":form-previewer").projectDir = file("../form-previewer")

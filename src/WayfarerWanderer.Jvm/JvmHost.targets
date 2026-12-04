@@ -1,10 +1,11 @@
 <Project>
   <!-- Builds the JVM project host (jvm/project-host), the FXML and Compose previewers (jvm/fxml-previewer and
-       jvm/compose-previewer) and the GUI form compiler (jvm/form-compiler), subprojects of the host's build, with the
-       host's own Gradle wrapper and stages them under artifacts/jvm-host, artifacts/fxml-previewer,
-       artifacts/compose-previewer and artifacts/form-compiler, then carries the staged files to the output as
-       jvm-host/, fxml-previewer/, compose-previewer/ and form-compiler/, beside the app and in every project that
-       references this one. Incremental on their sources and pinned build files;
+       jvm/compose-previewer), the GUI form compiler (jvm/form-compiler) and the GUI form previewer
+       (jvm/form-previewer), subprojects of the host's build, with the host's own Gradle wrapper and stages them under
+       artifacts/jvm-host, artifacts/fxml-previewer, artifacts/compose-previewer, artifacts/form-compiler and
+       artifacts/form-previewer, then carries the staged files to the output as jvm-host/, fxml-previewer/,
+       compose-previewer/, form-compiler/ and form-previewer/, beside the app and in every project that references
+       this one. Incremental on their sources and pinned build files;
        never part of restore. -p:WayfarerSkipJvmHost=true skips the Gradle build (whatever is staged already is still
        carried). -->
   <PropertyGroup>
@@ -17,6 +18,8 @@
     <WayfarerComposePreviewerStage>$(WayfarerRepositoryRoot)artifacts/compose-previewer/</WayfarerComposePreviewerStage>
     <WayfarerFormCompilerSource>$(WayfarerRepositoryRoot)jvm/form-compiler/</WayfarerFormCompilerSource>
     <WayfarerFormCompilerStage>$(WayfarerRepositoryRoot)artifacts/form-compiler/</WayfarerFormCompilerStage>
+    <WayfarerFormPreviewerSource>$(WayfarerRepositoryRoot)jvm/form-previewer/</WayfarerFormPreviewerSource>
+    <WayfarerFormPreviewerStage>$(WayfarerRepositoryRoot)artifacts/form-previewer/</WayfarerFormPreviewerStage>
     <WayfarerPython Condition="'$(WayfarerPython)' == '' and '$(OS)' == 'Windows_NT'">python</WayfarerPython>
     <WayfarerPython Condition="'$(WayfarerPython)' == ''">python3</WayfarerPython>
   </PropertyGroup>
@@ -28,6 +31,7 @@
     <WayfarerJvmHostInput Include="$(WayfarerFxmlPreviewerSource)src/main/**/*;$(WayfarerFxmlPreviewerSource)*.gradle.kts;$(WayfarerFxmlPreviewerSource)gradle.lockfile" />
     <WayfarerJvmHostInput Include="$(WayfarerComposePreviewerSource)src/main/**/*;$(WayfarerComposePreviewerSource)*.gradle.kts;$(WayfarerComposePreviewerSource)gradle.lockfile" />
     <WayfarerJvmHostInput Include="$(WayfarerFormCompilerSource)src/main/**/*;$(WayfarerFormCompilerSource)*.gradle.kts;$(WayfarerFormCompilerSource)gradle.lockfile" />
+    <WayfarerJvmHostInput Include="$(WayfarerFormPreviewerSource)src/main/**/*;$(WayfarerFormPreviewerSource)*.gradle.kts;$(WayfarerFormPreviewerSource)gradle.lockfile" />
     <WayfarerJvmHostInput Include="$(WayfarerRepositoryRoot)tools/build-jvm-host.py" />
     <WayfarerJvmHostInput Remove="$(WayfarerJvmHostSource)**/build/**;$(WayfarerJvmHostSource)**/.gradle/**" />
   </ItemGroup>
@@ -35,12 +39,12 @@
   <Target Name="WayfarerBuildJvmHost"
           Condition="'$(WayfarerSkipJvmHost)' != 'true'"
           Inputs="@(WayfarerJvmHostInput)"
-          Outputs="$(WayfarerJvmHostStage)host.jar;$(WayfarerFxmlPreviewerStage)fxml-previewer.jar;$(WayfarerComposePreviewerStage)compose-previewer.jar;$(WayfarerFormCompilerStage)form-compiler.jar">
-    <Exec Command="&quot;$(WayfarerPython)&quot; &quot;$(WayfarerRepositoryRoot)tools/build-jvm-host.py&quot; --stage &quot;$(WayfarerJvmHostStage.TrimEnd('/'))&quot; --previewer-stage &quot;$(WayfarerFxmlPreviewerStage.TrimEnd('/'))&quot; --compose-previewer-stage &quot;$(WayfarerComposePreviewerStage.TrimEnd('/'))&quot; --form-compiler-stage &quot;$(WayfarerFormCompilerStage.TrimEnd('/'))&quot;"
+          Outputs="$(WayfarerJvmHostStage)host.jar;$(WayfarerFxmlPreviewerStage)fxml-previewer.jar;$(WayfarerComposePreviewerStage)compose-previewer.jar;$(WayfarerFormCompilerStage)form-compiler.jar;$(WayfarerFormPreviewerStage)form-previewer.jar">
+    <Exec Command="&quot;$(WayfarerPython)&quot; &quot;$(WayfarerRepositoryRoot)tools/build-jvm-host.py&quot; --stage &quot;$(WayfarerJvmHostStage.TrimEnd('/'))&quot; --previewer-stage &quot;$(WayfarerFxmlPreviewerStage.TrimEnd('/'))&quot; --compose-previewer-stage &quot;$(WayfarerComposePreviewerStage.TrimEnd('/'))&quot; --form-compiler-stage &quot;$(WayfarerFormCompilerStage.TrimEnd('/'))&quot; --form-previewer-stage &quot;$(WayfarerFormPreviewerStage.TrimEnd('/'))&quot;"
           WorkingDirectory="$(WayfarerRepositoryRoot)"
           IgnoreStandardErrorWarningFormat="true" />
     <!-- The stage keeps its old timestamps when nothing changed, so mark it current for the next incremental check. -->
-    <Touch Files="$(WayfarerJvmHostStage)host.jar;$(WayfarerFxmlPreviewerStage)fxml-previewer.jar;$(WayfarerComposePreviewerStage)compose-previewer.jar;$(WayfarerFormCompilerStage)form-compiler.jar" />
+    <Touch Files="$(WayfarerJvmHostStage)host.jar;$(WayfarerFxmlPreviewerStage)fxml-previewer.jar;$(WayfarerComposePreviewerStage)compose-previewer.jar;$(WayfarerFormCompilerStage)form-compiler.jar;$(WayfarerFormPreviewerStage)form-previewer.jar" />
   </Target>
 
   <Target Name="WayfarerCarryJvmHost" BeforeTargets="AssignTargetPaths" DependsOnTargets="WayfarerBuildJvmHost">
@@ -63,6 +67,11 @@
       <WayfarerFormCompilerStaged Include="$(WayfarerFormCompilerStage)**/*" />
       <None Include="@(WayfarerFormCompilerStaged)"
             Link="form-compiler/%(RecursiveDir)%(Filename)%(Extension)"
+            CopyToOutputDirectory="PreserveNewest"
+            CopyToPublishDirectory="PreserveNewest" />
+      <WayfarerFormPreviewerStaged Include="$(WayfarerFormPreviewerStage)**/*" />
+      <None Include="@(WayfarerFormPreviewerStaged)"
+            Link="form-previewer/%(RecursiveDir)%(Filename)%(Extension)"
             CopyToOutputDirectory="PreserveNewest"
             CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>

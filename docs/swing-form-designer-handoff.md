@@ -19,7 +19,7 @@ Update this table at the end of every session.
 |---|---|---|---|---|---|
 | **0** | What the lectures need, decisions, spike, mockup | — | **Design drafted** (mockup pending) | — | Spike: forms compiled outside IntelliJ and drawn headless (§4) |
 | **1** | Compile & run forms in IntelliJ projects (`jvm/form-compiler`) | `feature/swing-form-designer` | **Done** | `374d704` + review fixes | 11 Gradle tests (`FormCompilerTest`); 8 .NET `FormCompilerTests` + opt-in debug test (`WAYFARER_DEBUG_ACCEPTANCE=1`) + Astra Medium review fixes pass |
-| **2** | Out-of-process Swing previewer (`jvm/form-previewer`) | `swing-step-2-previewer` | Not started | | |
+| **2** | Out-of-process Swing previewer (`jvm/form-previewer`) | `feature/swing-form-designer` | **Done** | (uncommitted) | 14 Gradle tests (`FormPreviewerProcessTest`, real process, no `DISPLAY`); `build-jvm-host.py --test` passes in all 5 subprojects; 4 .NET `FormPreviewWireTests` + `FormCompilerTests` + `FxmlPreviewWireTests` pass |
 | **3** | `.form` tabs: `Code \| Split \| Design` shell, read-only tree, shared designer surface | `swing-step-3-split` | Not started | | |
 | **4** | Design mode editing: Palette, grid drops, Component Tree, Property editor | `swing-step-4-designer` | Not started | | |
 | **5** | Bound class: New GUI Form, field binding, Create Listener, Form main() | `swing-step-5-bound-class` | Not started | | |
@@ -245,6 +245,45 @@ in FXML Step 3.
 **Verification:** Gradle tests driving the real process. They check L11's form and L12's TempConverter (boxes in
 pre-order, PNG size), an unbound component, a custom-create component, malformed XML, an unknown component class, a
 hint of 2× scale, and no `DISPLAY` set.
+
+**As built:**
+- `jvm/form-previewer` (Java 17, main `wayfarer.preview.FormPreviewMain`), staged by `stageFormPreviewer` to
+  `artifacts/form-previewer/form-previewer.jar` with the JetBrains jars (the form compiler's set, plus
+  `form-compiler.jar`) in `lib/`, named by the jar's `Class-Path`. It carries `Json`, `Wire`, `Png` and `Requests` from
+  `fxml-previewer` (`compileOnly`), so the request has **the FXML request's shape**: `resourceRoots`, `width`, `height`,
+  newest first. `FormPreviewRequest`/`FormPreviewer` (`src/WayfarerWanderer.Jvm/FormPreview.cs`) follow
+  `FxmlPreview.cs`: `Command` (headless, via `JvmPreviewers.Command`), `Locate`, and `ResourceRoots(snapshot, module)`:
+  the main source and resource roots of the module and the modules it needs (as the compiler's `--source-root`s), then
+  its outputs. The golden request is `jvm/form-previewer/protocol/request.json`, read by both ends' tests.
+- `FormStandIns` reads the text into a JDOM document (as the compiler does: no DTD), then rewrites it before
+  `LwRootContainer.read`: `bind-to-class` becomes `wayfarer.standin.Form`, every component element is bound to a field
+  of its own (its binding when that is a usable, unique Java name, else `wayfarer$N`), and a class the finder cannot
+  load, or that is not a JComponent, becomes a generated `FormPlaceholder` subclass labelled with its simple name, with
+  a note at the element's line (a `<scrollpane>`, `<tabbedpane>`, `<splitpane>` or `<toolbar>` gets its standard class
+  instead). The stand-in (ASM: public fields typed `JComponent` for the root, `Component` otherwise, `Object` for a
+  nested form) is patched by `AsmCodeGenerator` with `ignoreCustomCreation = true`. One `InstrumentationClassFinder`
+  per process (the platform from `FormCompiler.platform()`, then `java.class.path`, the form runtime and the previewer's
+  own jar) serves the generated classes from memory (`lookupClassBeforeClasspath`) and lets its classpath go after each
+  drawing, so a rebuilt module is read again.
+- Nested forms are read from the request's roots, then the form's own folder and those above it, then the classpath, and
+  compiled into stand-ins of their own (`wayfarer.standin.NestedN`), so a nested form's bound class never runs either.
+  One that is missing, not well-formed, nests itself or does not compile is a placeholder (`Gone.form`) with a note.
+  Only the drawn form's own elements get boxes.
+- `FormRenderer` sets Metal once, then for each request loads the classes in a fresh `URLClassLoader` (parent: the
+  system loader, which has the module's classpath; URLs: the roots, for icons and bundles not built yet), creates the
+  stand-in on Swing's thread, takes `$$$getRootComponent$$$()`, sizes it to the request's `width`/`height`, else the
+  root's `<xy width height>`, else its preferred size, lays it out recursively (`doLayout`, twice) and paints it, double
+  buffering off, into a white `BufferedImage` scaled by `scale`. Too large is `nothing` with `PreviewWire.TooLarge`'s
+  text. Boxes are in pre-order (the `Lw` tree), skip invisible components (hidden tabs and cards), are in design units,
+  and sit at `FormElements`' element `line` and `column + 1` (the name, as FXML's boxes do). A test draws one form 25
+  times in one process and sees the stand-in classes unloaded.
+- Errors: XML that is not well-formed gives the parser's line and column (the end tag's name for a mismatched end tag);
+  a compiler `FormErrorInfo` gives its component's element (`line`, `column + 1`), else the `<form>` element's.
+- A module's own component that throws while it is created, laid out or painted (a frame of its class in the stack
+  trace; a `LinkageError` blames all of them) is drawn again as a placeholder with a note, up to six times.
+- Left for Step 3's `FormPreviewHost`: the module's own component classes are loaded by the system class loader, so
+  after a build the host restarts the previewer to draw the rebuilt classes; a hang is handled by the host's restart,
+  as in FXML. The previewer needs a runtime JDK 17 or later, as the FXML previewer does.
 
 ### Step 3 — `.form` tabs: `Code | Split | Design`, read-only
 

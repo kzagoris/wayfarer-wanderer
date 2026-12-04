@@ -49,7 +49,7 @@ public static class FxmlPreviewer
     public static string? Locate() => JvmPreviewers.Locate("fxml-previewer");
 }
 
-/// <summary>What the previewers under <c>jvm/</c> (FXML's, Compose's) share: their command on a module's JDK and
+/// <summary>What the previewers under <c>jvm/</c> (FXML's, Compose's, forms') share: their command on a module's JDK and
 /// classpath, and where their staged jar is found.</summary>
 public static class JvmPreviewers
 {

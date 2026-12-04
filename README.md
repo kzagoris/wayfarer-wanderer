@@ -479,6 +479,11 @@ It builds the GUI form compiler too (`jvm/form-compiler`, staged to
 IntelliJ module's compile JDK after `javac`; its third-party notices are in
 [`jvm/form-compiler/NOTICES.md`](jvm/form-compiler/NOTICES.md).
 
+And it builds the GUI form previewer (`jvm/form-previewer`, staged to
+`artifacts/form-previewer` with the same JetBrains jars in `lib/`). It draws a
+`.form` headless, in Metal, on the module's runtime JDK and classpath, from a
+stand-in class, so the form's bound class never runs. It needs no display.
+
 See [JVM backend validation](docs/validation/jvm-backends.md) for the
 mixed-language fixture results.
 
