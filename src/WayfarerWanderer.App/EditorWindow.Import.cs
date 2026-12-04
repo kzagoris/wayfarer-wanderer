@@ -50,28 +50,13 @@ public sealed partial class EditorWindow
         ImportAgainButton.Click += (_, _) => UnawaitedWork.Observe(TryImportAgainAsync());
         ImportOutputButton.Click += (_, _) => ToolDock.Activate(ToolWindowIds.Build);
         ImportBannerText.Bind(TextBlock.ForegroundProperty, ImportBannerText.GetResourceObservable(TokenKeys.TextMuted));
-        Grid layout = new()
-        {
-            ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"),
-            ColumnSpacing = 10,
-            Children =
-            {
-                new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { ImportBannerTitle, ImportBannerText } },
-                ImportAgainButton,
-                ImportOutputButton,
-            },
-        };
-        Grid.SetColumn(ImportAgainButton, 1);
-        Grid.SetColumn(ImportOutputButton, 2);
         ImportBanner = new Border
         {
             IsVisible = false,
-            Padding = new Thickness(12, 8),
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            Child = layout,
+            Child = NoticeStack.Body(
+                new StackPanel { Spacing = 2, Children = { ImportBannerTitle, ImportBannerText } },
+                ImportAgainButton, ImportOutputButton),
         };
-        ImportBanner.Bind(Border.BackgroundProperty, ImportBanner.GetResourceObservable(TokenKeys.Banner));
-        ImportBanner.Bind(Border.BorderBrushProperty, ImportBanner.GetResourceObservable(TokenKeys.Separator));
         importClock.Tick += (_, _) => SayImport();
         return ImportBanner;
     }

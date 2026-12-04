@@ -84,7 +84,7 @@ public sealed partial record ThemeSource(ThemeSourceKind Kind, string Name)
 
     /// <summary>The themes Passenger carries in its built-in source beside its own, by name, which the command line's
     /// <c>--look</c> names.</summary>
-    public static readonly IReadOnlyList<string> Carried = ["Cubicle", HighContrast];
+    public static readonly IReadOnlyList<string> Carried = ["Cubicle", HighContrast, "Tokyo Night", "Dracula", "Catppuccin"];
 
     /// <summary>The carried theme of high contrast, its words at WCAG AAA's 7:1, which Wayfarer takes while the system asks
     /// for high contrast, as the window reads it of the system.</summary>

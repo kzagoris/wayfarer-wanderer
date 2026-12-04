@@ -42,7 +42,7 @@ together (on Maven, Kotlin is compiled with the wrapper and attached to JDT LS s
 - Build, run named launch configurations, run JUnit tests through the build, debug with breakpoints (F9), step,
   stack and locals.
 - Editor: completion, diagnostics, hover cards, parameter and type name hints, Quick Documentation, rename.
-- Themes: Wayfarer, Cubicle, High Contrast, each dark and light. Version control, terminal, Build window.
+- Themes: Wayfarer, Cubicle, High Contrast, Tokyo Night, Dracula and Catppuccin, each dark and light. Version control, terminal, Build window.
 - Kotlin needs the kotlin-lsp standalone build unpacked locally; Java uses JDT LS (`WAYFARER_JDTLS_HOME`) or VS Code's
   `redhat.java` extension. Wayfarer ships no language server today.
 

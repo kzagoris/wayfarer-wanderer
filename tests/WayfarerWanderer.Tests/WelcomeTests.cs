@@ -80,7 +80,7 @@ public class WelcomeTests
             FirstStartView page = window.ShowFirstStart();
             window.UpdateLayout();
             Assert.Equal(FirstStartView.Screen.Theme, page.Shown);
-            Assert.Equal([Themes.OwnName, "Cubicle", ThemeSource.HighContrast], page.Looks.Select(l => l.Name));
+            Assert.Equal([Themes.OwnName, "Cubicle", ThemeSource.HighContrast, "Tokyo Night", "Dracula", "Catppuccin"], page.Looks.Select(l => l.Name));
             foreach (FirstStartView.Look look in page.Looks)
             {
                 Assert.True(AssetLoader.Exists(look.Picture(dark: true)), look.Name);
@@ -95,8 +95,8 @@ public class WelcomeTests
             window.KeyPress(Key.A, (OperatingSystem.IsMacOS() ? RawInputModifiers.Meta : RawInputModifiers.Control) | RawInputModifiers.Shift, PhysicalKey.A, "A");
             Assert.NotNull(window.FirstStart);
 
-            page.ChooseLook(page.Looks[1]);
-            Assert.Equal("Cubicle", window.SettingsKept.Value.Look?.Name);
+            page.ChooseLook(page.Looks.Single(l => l.Name == "Dracula"));
+            Assert.Equal("Dracula", window.SettingsKept.Value.Look?.Name);
             Assert.Equal(FirstStartView.Screen.DarkOrLight, page.Shown);
             page.ChooseVariant(ThemeChoice.Dark);
             Assert.Null(window.FirstStart);

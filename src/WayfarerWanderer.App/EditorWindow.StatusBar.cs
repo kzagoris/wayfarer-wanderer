@@ -36,6 +36,11 @@ public sealed partial class EditorWindow
     {
         Classes = { StyleClasses.StatusItem, StyleClasses.Reaching }, Focusable = false, IsVisible = false,
     };
+    private readonly Button noticesButton = new()
+    {
+        Classes = { StyleClasses.StatusItem }, Focusable = false, IsVisible = false, Margin = new Thickness(-6, 0),
+    };
+    private readonly TextBlock noticesText = new() { Classes = { StyleClasses.Status }, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button problemsButton = StatusWidget();
     private readonly Button caretButton = StatusWidget();
     private readonly Button lineSeparatorButton = StatusWidget();
@@ -112,7 +117,7 @@ public sealed partial class EditorWindow
             Orientation = Orientation.Horizontal,
             Spacing = 18,
             VerticalAlignment = VerticalAlignment.Center,
-            Children = { updateButton, problemsButton, branchButton, caretButton, lineSeparatorButton, encodingButton, indentButton, languageText, readOnlyButton },
+            Children = { updateButton, noticesButton, problemsButton, branchButton, caretButton, lineSeparatorButton, encodingButton, indentButton, languageText, readOnlyButton },
         };
         DockPanel.SetDock(widgets, Dock.Right);
         // A gap before the widgets, as between them, so neither a deep path nor what the bar says runs on against them.
@@ -135,6 +140,7 @@ public sealed partial class EditorWindow
             Orientation = Orientation.Horizontal, Spacing = 5, Children = { updateIcon, updateText, updateVersion },
         };
         Opened += (_, _) => RefreshUpdateButton();
+        AddNoticesButton();
         updateButton.Click += (_, _) => IdeErrors.Observe(OpenUpdateNoticeAsync());
         problemsButton.Click += (_, _) => ToolDock.Activate(ToolWindowIds.Problems);
         caretButton.Click += (_, _) => Actions.TryExecute(A.GoToLine);
@@ -330,5 +336,22 @@ public sealed partial class EditorWindow
         document.Text.IsReadOnly = FileText.IsReadOnly(document.Path);
         StatusText = document.IsReadOnly ? $"{document.Name} is still read-only" : $"{document.Name} is writable now";
         FileShown();
+    }
+
+    /// <summary>The status bar's count of notices whose card was closed while what they tell of still holds; a click shows
+    /// their cards again.</summary>
+    private void AddNoticesButton()
+    {
+        PathIcon bell = new() { Classes = { StyleClasses.Status }, Width = 12, Height = 12, VerticalAlignment = VerticalAlignment.Center };
+        bell.Bind(PathIcon.DataProperty, bell.GetResourceObservable(IconKeys.Notifications));
+        noticesButton.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, Children = { bell, noticesText } };
+        noticesButton.Click += (_, _) => Notices.Reopen();
+        Notices.ClosedChanged += (_, _) =>
+        {
+            int count = Notices.ClosedCount;
+            noticesText.Text = count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            noticesButton.IsVisible = count > 0;
+            ToolTip.SetTip(noticesButton, count == 1 ? "Show the closed notification" : $"Show {count} closed notifications");
+        };
     }
 }

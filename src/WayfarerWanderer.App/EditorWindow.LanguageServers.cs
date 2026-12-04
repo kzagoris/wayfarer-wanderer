@@ -35,25 +35,11 @@ public sealed partial class EditorWindow
             new LanguageServerDownloadDialog(language, expiredHome).ShowDialog<string?>(this);
         DownloadLanguageServerButton.Click += (_, _) => UnawaitedWork.Observe(DownloadMissingLanguageServerAsync());
         DismissLanguageServerButton.Click += (_, _) => DismissMissingLanguageServer();
-        Grid row = new()
-        {
-            ColumnDefinitions = new("*,Auto,Auto"),
-            ColumnSpacing = 8,
-            Children = { LanguageServerBannerText, DownloadLanguageServerButton, DismissLanguageServerButton },
-        };
-        Grid.SetColumn(LanguageServerBannerText, 0);
-        Grid.SetColumn(DownloadLanguageServerButton, 1);
-        Grid.SetColumn(DismissLanguageServerButton, 2);
-        DownloadLanguageServerButton.VerticalAlignment = VerticalAlignment.Center;
-        DismissLanguageServerButton.VerticalAlignment = VerticalAlignment.Center;
         LanguageServerBanner = new Border
         {
             IsVisible = false,
-            Padding = new(8),
-            Child = row,
+            Child = NoticeStack.Body(LanguageServerBannerText, DownloadLanguageServerButton, DismissLanguageServerButton),
         };
-        LanguageServerBanner.Bind(Border.BackgroundProperty, LanguageServerBanner.GetResourceObservable(TokenKeys.Banner));
-        DockPanel.SetDock(LanguageServerBanner, Dock.Top);
         return LanguageServerBanner;
     }
 

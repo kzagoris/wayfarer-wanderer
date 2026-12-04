@@ -43,7 +43,7 @@ public sealed partial class EditorWindow
     /// sets another.</summary>
     public Func<JdkRequirement, Task<Jdk?>> DownloadJdk { get; set; } = null!;
 
-    private Control MissingJdkBanner()
+    private void AddMissingJdkNotices()
     {
         PickJdk = missing => new JdkPickerDialog(missing).ShowDialog<Jdk?>(this);
         DownloadJdk = wanted => new JdkDownloadDialog(wanted).ShowDialog<Jdk?>(this);
@@ -54,39 +54,24 @@ public sealed partial class EditorWindow
         JdkBanner = new Border
         {
             IsVisible = false,
-            Padding = new(8),
-            Child = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 8,
-                Children = { JdkBannerText, ChooseJdkButton, DownloadJdkButton, ProjectStructureButton },
-            },
+            Child = NoticeStack.Body(JdkBannerText, ChooseJdkButton, DownloadJdkButton, ProjectStructureButton),
         };
         DownloadToolingJvmButton.Click += (_, _) => UnawaitedWork.Observe(DownloadToolingJvmAsync());
         ChooseToolingJvmButton.Click += (_, _) => UnawaitedWork.Observe(ChooseToolingJvmAsync());
         ToolingJvmBanner = new Border
         {
             IsVisible = false,
-            Padding = new(8),
-            Child = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 8,
-                Children =
+            Child = NoticeStack.Body(
+                new TextBlock
                 {
-                    new TextBlock
-                    {
-                        Text = $"Wayfarer needs Java {ToolingJvms.Minimum} or later to read projects, and none was found.",
-                        VerticalAlignment = VerticalAlignment.Center,
-                    },
-                    DownloadToolingJvmButton,
-                    ChooseToolingJvmButton,
+                    Text = $"Wayfarer needs Java {ToolingJvms.Minimum} or later to read projects, and none was found.",
+                    TextWrapping = Avalonia.Media.TextWrapping.Wrap,
                 },
-            },
+                DownloadToolingJvmButton, ChooseToolingJvmButton),
         };
-        StackPanel banners = new() { Children = { ToolingJvmBanner, ImportProblemBanner(), JdkBanner } };
-        DockPanel.SetDock(banners, Dock.Top);
-        return banners;
+        Notices.Add(ToolingJvmBanner);
+        Notices.Add(ImportProblemBanner());
+        Notices.Add(JdkBanner);
     }
 
     /// <summary>Shows the banner for the session's accepted model, or puts it away when nothing is missing.</summary>

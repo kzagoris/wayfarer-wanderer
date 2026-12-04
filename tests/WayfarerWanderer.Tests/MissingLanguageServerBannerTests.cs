@@ -18,14 +18,13 @@ public class MissingLanguageServerBannerTests
         try
         {
             Assert.False(window.LanguageServerBanner.IsVisible);
-            Grid layout = Assert.IsType<Grid>(window.LanguageServerBanner.Child);
-            Assert.Equal(3, layout.ColumnDefinitions.Count);
-            Assert.True(layout.ColumnDefinitions[0].Width.IsStar);
+            Assert.False(window.Notices.Shows(window.LanguageServerBanner));
 
             window.NoteMissingLanguageServer("java");
             window.NoteMissingLanguageServer("kotlin");
 
             Assert.True(window.LanguageServerBanner.IsVisible);
+            Assert.True(window.Notices.Shows(window.LanguageServerBanner));
             Assert.Equal(["java", "kotlin"], window.MissingLanguageServerList);
             Assert.Contains("Eclipse JDT LS", window.LanguageServerBannerText.Text, StringComparison.Ordinal);
             Assert.Contains("+1 more", window.LanguageServerBannerText.Text, StringComparison.Ordinal);
@@ -53,6 +52,39 @@ public class MissingLanguageServerBannerTests
             // Re-noting a dismissed language in the same session keeps the banner hidden.
             window.NoteMissingLanguageServer("kotlin");
             Assert.False(window.LanguageServerBanner.IsVisible);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void ClosingTheCardKeepsTheNoticeCountedUntilItIsReopenedOrSettled()
+    {
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.Show();
+        try
+        {
+            window.NoteMissingLanguageServer("java");
+            Assert.Equal(0, window.Notices.ClosedCount);
+
+            window.Notices.Close(window.LanguageServerBanner);
+            Assert.False(window.Notices.Shows(window.LanguageServerBanner));
+            Assert.Equal(["java"], window.MissingLanguageServerList);
+            Assert.Equal(1, window.Notices.ClosedCount);
+
+            window.Notices.Reopen();
+            Assert.True(window.Notices.Shows(window.LanguageServerBanner));
+            Assert.Equal(0, window.Notices.ClosedCount);
+
+            window.Notices.Close(window.LanguageServerBanner);
+            window.ClearMissingLanguageServer("java");
+            Assert.Equal(0, window.Notices.ClosedCount);
+
+            // Coming back after it was settled, the notice shows its card again.
+            window.NoteMissingLanguageServer("java");
+            Assert.True(window.Notices.Shows(window.LanguageServerBanner));
         }
         finally
         {

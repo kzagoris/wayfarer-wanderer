@@ -37,6 +37,9 @@ public sealed partial class EditorWindow : Window
     public DockHost ToolDock { get; } = new();
     public ProjectSession? Session { get; private set; }
     public Border TrustBanner { get; }
+    /// <summary>The cards over the bottom-right corner telling of what wants settling: a missing JDK or language server, a
+    /// failed import.</summary>
+    public NoticeStack Notices { get; } = new();
 
     public EditorWindow(TextDocument? document)
     {
@@ -81,7 +84,9 @@ public sealed partial class EditorWindow : Window
         DockPanel.SetDock(asking, Dock.Top);
         Control bar = Toolbar();
         DockPanel.SetDock(bar, Dock.Top);
-        frame = new DockPanel { Children = { bar, TrustBanner, MissingJdkBanner(), MissingLanguageServerBanner(), asking, StatusLine(), ToolDock } };
+        AddMissingJdkNotices();
+        Notices.Add(MissingLanguageServerBanner());
+        frame = new DockPanel { Children = { bar, TrustBanner, asking, StatusLine(), new Panel { Children = { ToolDock, Notices } } } };
         Content = new Panel { Children = { frame, searchLayer } };
         // An editing action's keys (the clipboard's, Undo) are the editor's or a text box's where one has them; elsewhere
         // they run nothing, as a menu item for them would run them in the editor.

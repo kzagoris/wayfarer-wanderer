@@ -183,7 +183,7 @@ so stale results from an earlier pass can't mask a failed build.
 
 ### Themes and accessibility
 
-Wayfarer includes three themes in light and dark variants, including a WCAG AAA High Contrast theme.
+Wayfarer includes six themes, each with dark and light variants. Choose Wayfarer, Cubicle, High Contrast (WCAG AAA), Tokyo Night, Dracula (Alucard in light mode), or Catppuccin (Mocha and Latte) at first start or in Settings → Appearance.
 Optional sound cues announce what the caret lands on, and UI states never rely on colour alone. The
 previews below automatically match your GitHub appearance.
 
@@ -209,6 +209,29 @@ previews below automatically match your GitHub appearance.
         <img src="site/static/img/high-contrast-dark.webp" alt="The High Contrast theme: WCAG AAA contrast for text and borders">
       </picture>
       <br><b>High Contrast</b><br><sub>WCAG AAA contrast for text and borders</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" align="center">
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="src/WayfarerWanderer.App/Shell/Assets/FirstStart/tokyo-night-light.webp">
+        <img src="src/WayfarerWanderer.App/Shell/Assets/FirstStart/tokyo-night-dark.webp" alt="Wayfarer with the Tokyo Night theme">
+      </picture>
+      <br><b>Tokyo Night</b><br><sub>Blue and violet accents</sub>
+    </td>
+    <td width="33%" align="center">
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="src/WayfarerWanderer.App/Shell/Assets/FirstStart/dracula-light.webp">
+        <img src="src/WayfarerWanderer.App/Shell/Assets/FirstStart/dracula-dark.webp" alt="Wayfarer with the Dracula theme">
+      </picture>
+      <br><b>Dracula</b><br><sub>Dracula Classic and Alucard</sub>
+    </td>
+    <td width="33%" align="center">
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="src/WayfarerWanderer.App/Shell/Assets/FirstStart/catppuccin-light.webp">
+        <img src="src/WayfarerWanderer.App/Shell/Assets/FirstStart/catppuccin-dark.webp" alt="Wayfarer with the Catppuccin theme">
+      </picture>
+      <br><b>Catppuccin</b><br><sub>Mocha and Latte pastels</sub>
     </td>
   </tr>
 </table>

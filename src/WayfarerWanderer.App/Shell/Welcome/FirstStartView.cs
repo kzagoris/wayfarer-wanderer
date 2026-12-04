@@ -26,14 +26,14 @@ public sealed class FirstStartView : UserControl, IOwnKeys
 {
     /// <summary>The gap between two tiles.</summary>
     private const double Gap = Gaps.Page;
-
+    private const int TilesPerRow = 3;
 
     private readonly Func<AppSettings> now;
     private readonly Action<Func<AppSettings, AppSettings>> change;
     private readonly Dictionary<string, Bitmap> pictures = [];
     private readonly TextBlock title = new() { Classes = { StyleClasses.WelcomeTitle } };
     private readonly TextBlock about = new() { Classes = { StyleClasses.WelcomeSubtitle }, TextWrapping = TextWrapping.Wrap };
-    private readonly Grid tiles = new();
+    private readonly Grid tiles = new() { RowSpacing = Gap, ColumnSpacing = Gap };
     private readonly Button system;
     private readonly PathIcon systemChosen = new() { Classes = { StyleClasses.FirstStartCheck } };
     private readonly TextBlock systemWords = new() { VerticalAlignment = VerticalAlignment.Center };
@@ -194,6 +194,7 @@ public sealed class FirstStartView : UserControl, IOwnKeys
         bool dark = ActualThemeVariant == ThemeVariant.Dark;
         tiles.Children.Clear();
         tiles.ColumnDefinitions.Clear();
+        tiles.RowDefinitions.Clear();
         if (Shown == Screen.Theme)
         {
             title.Text = $"Welcome to {Product.Name}";
@@ -223,12 +224,17 @@ public sealed class FirstStartView : UserControl, IOwnKeys
 
     private void Add(Button tile)
     {
-        if (tiles.ColumnDefinitions.Count > 0)
+        int column = tiles.Children.Count % TilesPerRow;
+        if (column == 0)
         {
-            tiles.ColumnDefinitions.Add(new ColumnDefinition(Gap, GridUnitType.Pixel));
+            tiles.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
         }
-        tiles.ColumnDefinitions.Add(new ColumnDefinition(1, GridUnitType.Star));
-        Grid.SetColumn(tile, tiles.ColumnDefinitions.Count - 1);
+        if (tiles.RowDefinitions.Count == 1)
+        {
+            tiles.ColumnDefinitions.Add(new ColumnDefinition(1, GridUnitType.Star));
+        }
+        Grid.SetColumn(tile, column);
+        Grid.SetRow(tile, tiles.RowDefinitions.Count - 1);
         tiles.Children.Add(tile);
     }
 
@@ -314,6 +320,12 @@ public sealed class FirstStartView : UserControl, IOwnKeys
                 break;
             case Key.Left or Key.Right or Key.Up when at < 0:
                 (shown.FirstOrDefault(t => t.Classes.Contains(StyleClasses.Chosen)) ?? shown[0]).Focus(NavigationMethod.Directional);
+                break;
+            case Key.Down when at >= 0 && at + TilesPerRow < shown.Count:
+                shown[at + TilesPerRow].Focus(NavigationMethod.Directional);
+                break;
+            case Key.Up when at >= TilesPerRow:
+                shown[at - TilesPerRow].Focus(NavigationMethod.Directional);
                 break;
             case Key.Down when at >= 0 && system.IsVisible:
                 system.Focus(NavigationMethod.Directional);
