@@ -87,6 +87,35 @@ Remaining nice-to-have:
 - Have the JVM host automatically fetch a listed `-sources.jar` on another machine when missing from `~/.m2/repository`,
   as it already fetches missing `CLASSES` jars.
 
+## Swing GUI Designer (IntelliJ `.form`): what comes after it
+
+**Status:** done for CS121 L11–L12 (2026-12-04, `docs/swing-form-designer-handoff.md` Steps 1–6). IntelliJ projects
+compile forms after `javac` (`jvm/form-compiler`) and copy the form runtime; `.form` tabs open in Design with the
+Palette, Component Tree, Property editor and a headless Metal canvas (`jvm/form-previewer`); New › GUI Form…, field
+names written into the bound class, Create Listener and Code › Generate › Form main(). The lectures are acceptance
+tests (`FormLectureWalkthroughTests`: L11, L11-lab, L12 Login, CounterGUI, GreetApp, TempConverter, each built and
+clicked headless).
+
+Left for later (the handoff's §7), roughly in order of use:
+
+- **Maven and Gradle builds.** Forms draw, and the pane says they are not compiled. Run the same instrumenter after
+  `target/classes` / `build/classes` for Wayfarer's Run; packaging (`mvn package`, `gradle jar`) would still lack it,
+  so that needs a plugin or a documented antrun setup. CS121 does not need it.
+- **"Generate GUI into: Java source files"**: IntelliJ's other mode, writing `$$$setupUI$$$()` into the `.java`.
+- **Create Dialog Class**, **Form Snapshot** (a form from a running window), and a custom palette read from
+  `.idea/uiDesigner.xml`.
+- **FormLayout (JGoodies)** offered in the Property editor (drawn today, not offered, since it needs a jar at run time).
+- **A look-and-feel chooser** for the canvas (Metal only today).
+- **Nested forms edited in place** (drawn, but not on the palette and not editable inside the outer form).
+- **Bundled strings**: `resource-bundle` text is drawn from the bundle on the classpath; editing it in the Property
+  editor is not done.
+- Smaller gaps from Steps 4–5: deleting an emptied row or column; drops into XY and FormLayout containers; Create
+  Listener for nested forms and spacers; a renamed field's uses in classes other than the bound one; pictures of the
+  New GUI Form and Create Listener dialogs.
+- A combo box's field is written raw (`private JComboBox comboBox1;`), as Step 5 chose for IntelliJ parity, so JDT warns
+  of a raw type until the student adds `<String>`. The form and the build accept either (TempConverter's walkthrough
+  declares `JComboBox<String>`). Check what current IntelliJ writes and match it.
+
 ## FXML designer: `$reference` regions and padding
 
 **Status:** done. Palette drops and their guides skip BorderPane regions filled by attributes such as

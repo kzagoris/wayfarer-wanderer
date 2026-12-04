@@ -26,7 +26,7 @@ IntelliJ IDEA and [OpenIDEA](https://openidea.sh/en) aim to cover dozens of lang
 |---|---|---|---|
 | **Languages** | Java and Kotlin only | Polyglot (Java, Kotlin, JS/TS, Python, SQL, …) | 60+ languages via generic LSP |
 | **UI stack** | Native .NET, Avalonia, and Skia | JVM / Swing | OS WebView (React + CodeMirror 6) on Tauri |
-| **JVM tooling** | Mixed Java+Kotlin Maven, `F4` Project Structure, JDK downloads, Spring Boot & JavaFX starters, FXML designer & Compose previews | Full JVM & enterprise ecosystem | General LSP/DAP integration |
+| **JVM tooling** | Mixed Java+Kotlin Maven, `F4` Project Structure, JDK downloads, Spring Boot & JavaFX starters, FXML & Swing GUI designers, Compose previews | Full JVM & enterprise ecosystem | General LSP/DAP integration |
 | **Scope** | Edit, build, JUnit, debug, Git, terminal | Full suite + AI assistants + plugin ecosystem | Editor + DB client + HTTP client + WASM plugins |
 | **Licence** | MIT (no paid tier) | Free baseline + paid Ultimate tier | Apache-2.0 |
 | **Linux download** | `71 MiB` (`.tar.gz`) | `1.55 GiB` (`.tar.gz`) | `94 MiB` (`.deb`) · `161 MiB` (AppImage) |
@@ -66,6 +66,18 @@ controller in sync, and renaming an `fx:id` or `#handler` updates both files tog
 <p align="center">
   <img src="docs/readme/fxml-designer.webp" width="100%" alt="The Temperature Converter view in Design mode: Palette and Component Tree on the left with Button #convertBtn chosen, the real JavaFX canvas outlining the Convert button at line 22, and the Inspector showing fx:id convertBtn bound with @FXML and defaultButton true.">
 </p>
+
+### Swing GUI Designer (IntelliJ forms)
+
+IntelliJ GUI Designer forms (`.form`) open in Design, with Code and Split one click away, and are saved in IntelliJ's
+own format, so a project moves between IntelliJ and Wayfarer with no extra diff. **New › GUI Form…** in a Java source
+folder makes the form and its bound class. Drag components from the Swing Palette onto the canvas (into a grid cell, or
+a new row or column), arrange them in the Component Tree, and set field names, text, combo box items and grid
+constraints in the Property editor. Each field name is written into the bound class as `private JButton runMe;`.
+**Create Listener** adds a listener to the class's constructor, as an anonymous class or a lambda, and
+**Code › Generate › Form main()** writes the `main` that shows the form in a `JFrame`. The canvas is drawn headless
+in Metal by your project's JDK, from a stand-in class, so your own code never runs to draw it. IntelliJ projects
+compile forms into their classes when they build, so Run and Debug work with every bound field set.
 
 ### Compose previews and Hot Reload
 
@@ -433,8 +445,18 @@ Gradle projects are unchanged. After `javac`, each module's IntelliJ GUI
 Designer forms (`.form`) are compiled into the classes they are bound to with
 JetBrains' own forms compiler, as IntelliJ does, and the form runtime
 (`com.intellij.uiDesigner.core`) is copied into the module's output. A form
-error fails the build like a `javac` error, at the form's line. Forms in Maven
-and Gradle projects are not compiled.
+error fails the build like a `javac` error, at the form's line. Run, Debug and
+a plain `java -cp out/production/<module> Main` all find the fields set. Forms
+in Maven and Gradle projects open and draw in the designer, but are not
+compiled, as IntelliJ does not compile them when its build is delegated.
+
+The designer side follows CS121's Swing lectures step by step:
+New › GUI Form…, Palette drops, field names and properties in the Property
+editor (written into the bound class), Create Listener, and
+Code › Generate › Form main(). `FormLectureWalkthroughTests` does L11's Hello
+World, L11-lab, L12's Login form and the CounterGUI, GreetApp and TempConverter
+exercises in a headless window, with the real form previewer and compiler, and
+runs each program headless to click its buttons.
 
 The `--acceptance <case-file> --results <directory>` application mode runs the
 normal host through Avalonia's headless Skia platform and writes a PNG plus
