@@ -145,7 +145,14 @@ public sealed class FormDesignerView
         Tree.Chosen += (_, node) => Choose(node);
         Tree.DeleteAsked += (_, node) => Delete(node);
         Tree.MoveAsked += (_, asked) => Move(asked.Node, asked.By);
-        Inspector.Edited += (_, change) => Set(change.Node, change.Name, change.Value);
+        Inspector.Edited += (_, change) =>
+        {
+            if (!Set(change.Node, change.Name, change.Value) && selected is not null)
+            {
+                // Rejected value (e.g. negative columns or gap < -1): restore the model's valid value in the field.
+                Inspector.Show(selected);
+            }
+        };
         editor.SelectionChanged += (_, _) => FollowCaret();
     }
 
@@ -202,6 +209,7 @@ public sealed class FormDesignerView
         {
             return;
         }
+        Inspector.FlushPending();
         if (document is not null)
         {
             document.Changed -= OnTextChanged;
@@ -283,7 +291,12 @@ public sealed class FormDesignerView
         ArgumentNullException.ThrowIfNull(node);
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(value);
-        if (Model is not { } model || model.NodeNamedAt(node.NameStart) is not { } now)
+        if (Model is not { } model)
+        {
+            return false;
+        }
+        FormNode? now = node.Id is { Length: > 0 } id ? model.NodeById(id) : model.NodeNamedAt(node.NameStart);
+        if (now is null)
         {
             return false;
         }
@@ -293,15 +306,16 @@ public sealed class FormDesignerView
         FormConstraint? grid = now.Constraints?.Grid;
         int anchor = grid?.Number("anchor") ?? 0;
         int fill = grid?.Number("fill") ?? 0;
+        int minGap = now.LayoutManager == FormCatalog.GridLayoutManager ? -1 : 0;
         FormEdit? edit = name switch
         {
             FormInspector.FieldName => FormTextEdits.SetBinding(model, now, given),
             FormInspector.CustomCreate => FormTextEdits.SetCustomCreate(model, now, value == "true"),
             FormInspector.Layout => FormTextEdits.SetLayoutManager(model, now, value),
-            FormInspector.HGap or FormInspector.VGap => Whole(given, out string? gap) ? FormTextEdits.SetContainerAttribute(model, now, name, gap) : null,
+            FormInspector.HGap or FormInspector.VGap => Whole(given, minGap, out string? gap) ? FormTextEdits.SetContainerAttribute(model, now, name, gap) : null,
             FormInspector.SameSizeHorizontally => FormTextEdits.SetContainerAttribute(model, now, "same-size-horizontally", given),
             FormInspector.SameSizeVertically => FormTextEdits.SetContainerAttribute(model, now, "same-size-vertically", given),
-            FormInspector.Margins => Numbers(value, 4) is { } m ? FormTextEdits.SetMargin(model, now, new FormMargin(m[0], m[1], m[2], m[3])) : null,
+            FormInspector.Margins => Numbers(value, 4, min: 0) is { } m ? FormTextEdits.SetMargin(model, now, new FormMargin(m[0], m[1], m[2], m[3])) : null,
             FormInspector.BorderTitle => FormTextEdits.SetBorderTitle(model, now, given),
             FormInspector.HorizontalAlign => FormCatalog.WithHorizontalAlign(anchor, fill, value) is var h
                 ? FormTextEdits.SetGrid(model, now, ("anchor", Text(h.Anchor)), ("fill", Text(h.Fill))) : null,
@@ -309,13 +323,13 @@ public sealed class FormDesignerView
                 ? FormTextEdits.SetGrid(model, now, ("anchor", Text(v.Anchor)), ("fill", Text(v.Fill))) : null,
             FormInspector.HorizontalSizePolicy => Policy(value) is { } hp ? FormTextEdits.SetGrid(model, now, ("hsize-policy", Text(hp))) : null,
             FormInspector.VerticalSizePolicy => Policy(value) is { } vp ? FormTextEdits.SetGrid(model, now, ("vsize-policy", Text(vp))) : null,
-            FormInspector.Indent => Whole(given ?? "0", out string? indent) ? FormTextEdits.SetGrid(model, now, ("indent", indent)) : null,
+            FormInspector.Indent => Whole(given ?? "0", 0, out string? indent) ? FormTextEdits.SetGrid(model, now, ("indent", indent)) : null,
             FormInspector.MinimumSize or FormInspector.PreferredSize or FormInspector.MaximumSize => Size(name, value),
-            FormInspector.Items => FormTextEdits.SetItems(model, now, [.. value.Split('\n').Select(i => i.TrimEnd('\r')).Where(i => i.Length > 0)]),
+            FormInspector.Items => FormTextEdits.SetItems(model, now, ParseItems(value)),
             "font" => Font(value),
             "horizontalAlignment" => given is null ? FormTextEdits.SetProperty(model, now, name, null)
                 : FormCatalog.Alignments.FirstOrDefault(a => a.Name == value) is { Name: not null } alignment ? FormTextEdits.SetProperty(model, now, name, Text(alignment.Value)) : null,
-            "columns" => Whole(given, out string? columns) ? FormTextEdits.SetProperty(model, now, name, columns) : null,
+            "columns" => Whole(given, 0, out string? columns) ? FormTextEdits.SetProperty(model, now, name, columns) : null,
             _ => FormTextEdits.SetProperty(model, now, name, given),
         };
         if (edit is not null && selected is { } chosen && chosen.NameStart != now.NameStart)
@@ -328,13 +342,14 @@ public sealed class FormDesignerView
         {
             return false;
         }
-        if (Model?.NodeNamedAt(at) is { } after)
+        FormNode? after = now.Id is { Length: > 0 } afterId ? Model?.NodeById(afterId) : Model?.NodeNamedAt(at);
+        if (after is not null)
         {
             if (name == FormInspector.FieldName && after.Binding != was)
             {
                 BindingChanged?.Invoke(this, new FormBindingChange(after, was, after.Binding));
             }
-            else if (name == FormInspector.CustomCreate && after.CustomCreate != customWas)
+            if (after.CustomCreate != customWas)
             {
                 CustomCreateChanged?.Invoke(this, (after, after.CustomCreate));
             }
@@ -348,7 +363,7 @@ public sealed class FormDesignerView
             {
                 return FormTextEdits.SetSize(model, now, element, null);
             }
-            return Numbers(typed, 2) is { } wh ? FormTextEdits.SetSize(model, now, element, new FormSize(wh[0], wh[1])) : null;
+            return Numbers(typed, 2, min: -1) is { } wh ? FormTextEdits.SetSize(model, now, element, new FormSize(wh[0], wh[1])) : null;
         }
 
         FormEdit? Font(string typed)
@@ -361,6 +376,10 @@ public sealed class FormDesignerView
             {
                 if (int.TryParse(word, NumberStyles.Integer, CultureInfo.InvariantCulture, out int points))
                 {
+                    if (points <= 0)
+                    {
+                        return null;
+                    }
                     size = points;
                 }
                 else if (word.ToLowerInvariant() is "plain" or "bold" or "italic")
@@ -379,6 +398,16 @@ public sealed class FormDesignerView
                 }
             }
             return FormTextEdits.SetFont(model, now, family, size, styled ? style : null);
+        }
+
+        static IReadOnlyList<string> ParseItems(string raw)
+        {
+            string normalized = raw.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+            if (normalized.Trim('\n').Length == 0)
+            {
+                return [];
+            }
+            return normalized.TrimEnd('\n').Split('\n');
         }
     }
 
@@ -408,15 +437,15 @@ public sealed class FormDesignerView
 
     private static string Text(int value) => value.ToString(CultureInfo.InvariantCulture);
 
-    /// <summary>Whether a value is a whole number (null for an empty one).</summary>
-    private static bool Whole(string? value, out string? number)
+    /// <summary>Whether a value is a whole number at least <paramref name="min"/> (null for an empty one).</summary>
+    private static bool Whole(string? value, int min, out string? number)
     {
         number = null;
         if (value is null)
         {
             return true;
         }
-        if (!int.TryParse(value.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int read))
+        if (!int.TryParse(value.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int read) || read < min)
         {
             return false;
         }
@@ -424,8 +453,8 @@ public sealed class FormDesignerView
         return true;
     }
 
-    /// <summary>A count of whole numbers, written apart by commas, spaces or <c>×</c>; null where it is not that many.</summary>
-    private static int[]? Numbers(string value, int count)
+    /// <summary>A count of whole numbers (each at least <paramref name="min"/>), written apart by commas, spaces or <c>×</c>; null where invalid.</summary>
+    private static int[]? Numbers(string value, int count, int min = int.MinValue)
     {
         string[] parts = value.Split([',', ' ', '×', '\t'], StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length != count)
@@ -435,7 +464,7 @@ public sealed class FormDesignerView
         int[] read = new int[count];
         for (int i = 0; i < count; i++)
         {
-            if (!int.TryParse(parts[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out read[i]))
+            if (!int.TryParse(parts[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out read[i]) || read[i] < min)
             {
                 return null;
             }
@@ -613,9 +642,10 @@ public sealed class FormDesignerView
             }
             switch (FormTextEdits.HoldsOf(container))
             {
+                case FormHolds.Grid when FormDropTargets.InGrid(container, box, BoxOf, design, moving) is { } gridTarget:
+                    return Zoned(pane, gridTarget.Place, gridTarget.Zone, gridTarget.Kind, carried);
                 case FormHolds.Grid:
-                    (FormPlace cell, Rect zone, FormZoneKind kind) = FormDropTargets.InGrid(container, box, BoxOf, design, moving);
-                    return Zoned(pane, cell, zone, kind, carried);
+                    continue;
                 case FormHolds.Border when FormDropTargets.InBorder(container, box, design, moving) is { } region:
                     return Target(region.Place, Surface(pane, pane.ViewRectOf(region.Zone)), carried, true);
                 case FormHolds.Flow or FormHolds.ToolBar:

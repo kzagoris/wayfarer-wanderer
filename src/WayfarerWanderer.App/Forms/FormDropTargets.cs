@@ -24,7 +24,7 @@ public static class FormDropTargets
 {
     /// <summary>Where a point drops into a GridLayoutManager container, whose box is given and whose children's boxes
     /// <paramref name="boxOf"/> gives (null for one not drawn); <paramref name="moving"/> is passed over as it leaves.</summary>
-    public static (FormPlace Place, Rect Zone, FormZoneKind Kind) InGrid(FormNode grid, Rect box, Func<FormNode, Rect?> boxOf, Point at, FormNode? moving)
+    public static (FormPlace Place, Rect Zone, FormZoneKind Kind)? InGrid(FormNode grid, Rect box, Func<FormNode, Rect?> boxOf, Point at, FormNode? moving)
     {
         ArgumentNullException.ThrowIfNull(grid);
         ArgumentNullException.ThrowIfNull(boxOf);
@@ -60,17 +60,21 @@ public static class FormDropTargets
             if (Math.Min(fy, 1 - fy) <= Math.Min(fx, 1 - fx))
             {
                 int newRow = fy < 0.5 ? r : r + rs;
-                return (FormPlace.NewRow(grid, newRow, column), RowLine(box, rowBands, newRow), FormZoneKind.RowLine);
+                FormPlace place = FormPlace.NewRow(grid, newRow, column);
+                return FormTextEdits.GridPlaceIsFree(grid, place, moving) ? (place, RowLine(box, rowBands, newRow), FormZoneKind.RowLine) : null;
             }
             int newColumn = fx < 0.5 ? c : c + cs;
-            return (FormPlace.NewColumn(grid, row, newColumn), ColumnLine(box, columnBands, newColumn), FormZoneKind.ColumnLine);
+            FormPlace colPlace = FormPlace.NewColumn(grid, row, newColumn);
+            return FormTextEdits.GridPlaceIsFree(grid, colPlace, moving) ? (colPlace, ColumnLine(box, columnBands, newColumn), FormZoneKind.ColumnLine) : null;
         }
         if (inColumn || !inRow)
         {
             int under = Math.Clamp(column, 0, columns - 1);
-            return (FormPlace.NewRow(grid, row, inColumn ? column : under), RowLine(box, rowBands, row), FormZoneKind.RowLine);
+            FormPlace place = FormPlace.NewRow(grid, row, inColumn ? column : under);
+            return FormTextEdits.GridPlaceIsFree(grid, place, moving) ? (place, RowLine(box, rowBands, row), FormZoneKind.RowLine) : null;
         }
-        return (FormPlace.NewColumn(grid, row, column), ColumnLine(box, columnBands, column), FormZoneKind.ColumnLine);
+        FormPlace insertCol = FormPlace.NewColumn(grid, row, column);
+        return FormTextEdits.GridPlaceIsFree(grid, insertCol, moving) ? (insertCol, ColumnLine(box, columnBands, column), FormZoneKind.ColumnLine) : null;
     }
 
     /// <summary>The BorderLayout region a point is in (a quarter of the container's box at each side, the middle
@@ -90,28 +94,69 @@ public static class FormDropTargets
         return FormTextEdits.RegionHolder(container, region, moving) is null ? (FormPlace.InRegion(container, region), zone) : null;
     }
 
-    /// <summary>The place among a FlowLayout's or a tool bar's children a point is at (past every child whose box's middle
-    /// it is right of), and the line between the children there; the whole box where none is drawn.</summary>
+    /// <summary>The place among a FlowLayout's or a tool bar's children a point is at, handling vertical tool bars and
+    /// wrapped FlowLayout rows by selecting the visual row (or vertical axis) before comparing neighbors.</summary>
     public static (FormPlace Place, Rect Zone, FormZoneKind Kind) InOrder(FormNode container, Rect box, Func<FormNode, Rect?> boxOf, Point at)
     {
         ArgumentNullException.ThrowIfNull(container);
         ArgumentNullException.ThrowIfNull(boxOf);
-        int slot = 0;
-        foreach (FormNode child in container.Children)
+        List<(FormNode Node, Rect Box)> drawn = [.. container.Children.Select(c => (Node: c, Box: boxOf(c))).Where(d => d.Box is not null).Select(d => (d.Node, d.Box!.Value))];
+        if (drawn.Count == 0)
         {
-            if (boxOf(child) is { } childBox && at.X > childBox.Center.X)
+            return (FormPlace.At(container, 0), box, FormZoneKind.Area);
+        }
+        bool vertical = container.Kind == FormNodeKind.ToolBar && container.Property("orientation") == "1";
+        if (vertical)
+        {
+            int slot = 0;
+            foreach ((FormNode child, Rect childBox) in drawn)
             {
-                slot = child.Place + 1;
+                if (at.Y > childBox.Center.Y)
+                {
+                    slot = child.Place + 1;
+                }
+            }
+            Rect? before = drawn.LastOrDefault(d => d.Node.Place < slot).Node is not null ? drawn.Last(d => d.Node.Place < slot).Box : null;
+            Rect? after = drawn.FirstOrDefault(d => d.Node.Place >= slot).Node is not null ? drawn.First(d => d.Node.Place >= slot).Box : null;
+            double y = before is not { } top ? after!.Value.Y : after is not { } bottom ? top.Bottom : (top.Bottom + bottom.Y) / 2;
+            return (FormPlace.At(container, slot), new Rect(box.X, y, box.Width, 0), FormZoneKind.RowLine);
+        }
+        // Group horizontal children into visual rows (overlapping vertical bands) so wrapped FlowLayout rows compare within their own row.
+        List<List<(FormNode Node, Rect Box)>> rows = [];
+        foreach ((FormNode Node, Rect Box) item in drawn)
+        {
+            List<(FormNode Node, Rect Box)>? row = rows.LastOrDefault();
+            if (row is null || item.Box.Top >= row.Max(r => r.Box.Bottom) - 1)
+            {
+                rows.Add([item]);
+            }
+            else
+            {
+                row.Add(item);
             }
         }
-        Rect? before = container.Children.Take(slot).Select(boxOf).LastOrDefault(b => b is not null);
-        Rect? after = container.Children.Skip(slot).Select(boxOf).FirstOrDefault(b => b is not null);
-        if (before is null && after is null)
+        List<(FormNode Node, Rect Box)> targetRow = rows
+            .OrderBy(r =>
+            {
+                double top = r.Min(i => i.Box.Top);
+                double bottom = r.Max(i => i.Box.Bottom);
+                return at.Y < top ? top - at.Y : at.Y > bottom ? at.Y - bottom : 0;
+            })
+            .First();
+        int rowSlot = targetRow[0].Node.Place;
+        foreach ((FormNode child, Rect childBox) in targetRow)
         {
-            return (FormPlace.At(container, slot), box, FormZoneKind.Area);
+            if (at.X > childBox.Center.X)
+            {
+                rowSlot = child.Place + 1;
+            }
         }
-        double x = before is not { } left ? after!.Value.X : after is not { } right ? left.Right : (left.Right + right.X) / 2;
-        return (FormPlace.At(container, slot), new Rect(x, box.Y, 0, box.Height), FormZoneKind.ColumnLine);
+        double rowTop = targetRow.Min(i => i.Box.Top);
+        double rowHeight = targetRow.Max(i => i.Box.Bottom) - rowTop;
+        Rect? leftBox = targetRow.LastOrDefault(d => d.Node.Place < rowSlot).Node is not null ? targetRow.Last(d => d.Node.Place < rowSlot).Box : null;
+        Rect? rightBox = targetRow.FirstOrDefault(d => d.Node.Place >= rowSlot).Node is not null ? targetRow.First(d => d.Node.Place >= rowSlot).Box : null;
+        double x = leftBox is not { } left ? rightBox!.Value.X : rightBox is not { } right ? left.Right : (left.Right + right.X) / 2;
+        return (FormPlace.At(container, rowSlot), new Rect(x, rowTop, 0, Math.Max(1, rowHeight)), FormZoneKind.ColumnLine);
     }
 
     /// <summary>Each row's (or column's) stretch: as far as the components drawn in it alone reach, and the rows nothing

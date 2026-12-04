@@ -222,6 +222,18 @@ public sealed class FormInspector : DockPanel
         return string.Join(' ', words);
     }
 
+    /// <summary>Commits any in-progress typed field immediately (synchronously), e.g. before switching documents so the
+    /// edit never lands on another file.</summary>
+    public void FlushPending()
+    {
+        if (node is { } current
+            && fields.FirstOrDefault(f => f.Value is TextBox { IsKeyboardFocusWithin: true, IsReadOnly: false }) is { Value: TextBox typing } pending
+            && Taken(current, pending.Key, typing.Text ?? string.Empty) is { } typed)
+        {
+            Edited?.Invoke(this, (current, pending.Key, typed));
+        }
+    }
+
     /// <summary>Shows a node's fields (none for null). The same node's fields keep the keys, only the values not being
     /// typed are refreshed; another node chosen while a field is typed in takes what was typed to the node it was typed
     /// for.</summary>
@@ -232,7 +244,7 @@ public sealed class FormInspector : DockPanel
             && Taken(node!, pending.Key, typing.Text ?? string.Empty) is { } typed)
         {
             (FormNode was, string name) = (node!, pending.Key);
-            UiThread.Post(() => Edited?.Invoke(this, (was, name, typed)));
+            Edited?.Invoke(this, (was, name, typed));
         }
         node = shown;
         subject.Text = shown?.Label ?? string.Empty;
@@ -271,6 +283,10 @@ public sealed class FormInspector : DockPanel
                         break;
                     case FormDropDown choice:
                         choice.SelectedItem = choice.Items.Cast<string>().Contains(value) ? value : string.Empty;
+                        if (field.Name == CustomCreate)
+                        {
+                            choice.IsEnabled = shown.Binding is { Length: > 0 } || shown.CustomCreate;
+                        }
                         break;
                 }
             }

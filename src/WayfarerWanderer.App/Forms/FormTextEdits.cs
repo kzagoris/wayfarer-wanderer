@@ -411,16 +411,29 @@ public static class FormTextEdits
         }
         Writer w = new(model);
         List<TextEdit> edits = [];
-        SetAttributes(w, node.Attributes, AfterName(node), NodeOrder, edits, ("binding", value), ("default-binding", null));
+        if (value is null && node.CustomCreate)
+        {
+            SetAttributes(w, node.Attributes, AfterName(node), NodeOrder, edits, ("binding", null), ("default-binding", null), ("custom-create", null));
+        }
+        else
+        {
+            SetAttributes(w, node.Attributes, AfterName(node), NodeOrder, edits, ("binding", value), ("default-binding", null));
+        }
         return Made(edits, null, 0, value is null ? "Remove field name" : "Set field name", node.NameStart);
     }
 
-    /// <summary>Marks a component made by the bound class's <c>createUIComponents()</c> (<c>custom-create="true"</c>), or not.</summary>
+    /// <summary>Marks a component made by the bound class's <c>createUIComponents()</c> (<c>custom-create="true"</c>), or not.
+    /// IntelliJ's form compiler requires a field binding for custom-created components, so enabling it on an unbound component
+    /// returns null.</summary>
     public static FormEdit? SetCustomCreate(FormDocumentModel model, FormNode node, bool on)
     {
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(node);
         if (node.Kind is FormNodeKind.Form or FormNodeKind.HSpacer or FormNodeKind.VSpacer)
+        {
+            return null;
+        }
+        if (on && string.IsNullOrWhiteSpace(node.Binding))
         {
             return null;
         }
@@ -562,9 +575,18 @@ public static class FormTextEdits
         {
             (int row, int column, int rowSpan, int columnSpan) = CellOf(node);
             int Value(string name, int was) => values.FirstOrDefault(v => v.Name == name).Value is { } given && FormNode.Number(given) is { } read ? read : was;
+            int nextRow = Value("row", row);
+            int nextColumn = Value("column", column);
+            int nextRowSpan = Value("row-span", rowSpan);
+            int nextColSpan = Value("col-span", columnSpan);
+            if (nextRow < 0 || nextColumn < 0 || nextRowSpan < 1 || nextColSpan < 1
+                || OverlapsSibling(parent, nextRow, nextColumn, nextRowSpan, nextColSpan, node))
+            {
+                return null;
+            }
             (int rows, int columns) = CountsOf(parent);
-            int reachRows = Value("row", row) + Value("row-span", rowSpan);
-            int reachColumns = Value("column", column) + Value("col-span", columnSpan);
+            int reachRows = nextRow + nextRowSpan;
+            int reachColumns = nextColumn + nextColSpan;
             SetAttributes(w, parent.Attributes, AfterName(parent), NodeOrder, edits,
                 ("row-count", reachRows > rows ? Number(reachRows) : parent.Attribute("row-count")),
                 ("column-count", reachColumns > columns ? Number(reachColumns) : parent.Attribute("column-count")));
@@ -601,6 +623,10 @@ public static class FormTextEdits
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(container);
         if (container.Kind != FormNodeKind.Grid || !FormCatalog.LayoutManagers.Contains(manager) || container.LayoutManager == manager)
+        {
+            return null;
+        }
+        if (manager == FormCatalog.BorderLayout && container.Children.Count > FormCatalog.Regions.Count)
         {
             return null;
         }
@@ -643,9 +669,21 @@ public static class FormTextEdits
         FxmlElement start = w.ElementAt(container.Span.Start)!;
         List<FxmlElement> own = [.. w.Inside(start)];
         FxmlElement? margin = own.FirstOrDefault(e => e.Name == "margin");
-        if (manager == FormCatalog.GridLayoutManager && margin is null && own.Count > 0 && IsLineLead(text, own[0].Start))
+        if (manager == FormCatalog.GridLayoutManager && margin is null)
         {
-            edits.Add(new TextEdit(LineStart(text, own[0].Start), 0, IndentOf(text, own[0].Start) + MarginElement(new FormMargin(0, 0, 0, 0)) + w.NewLine));
+            string marginXml = MarginElement(new FormMargin(0, 0, 0, 0));
+            if (own.Count > 0 && IsLineLead(text, own[0].Start))
+            {
+                edits.Add(new TextEdit(LineStart(text, own[0].Start), 0, IndentOf(text, own[0].Start) + marginXml + w.NewLine));
+            }
+            else if (own.Count > 0)
+            {
+                edits.Add(new TextEdit(own[0].Start, 0, marginXml));
+            }
+            else if (!start.SelfClosing && start.EndTagStart >= start.StartTagEnd)
+            {
+                edits.Add(new TextEdit(start.StartTagEnd, 0, marginXml));
+            }
         }
         else if (manager != FormCatalog.GridLayoutManager && margin is not null)
         {
@@ -731,7 +769,7 @@ public static class FormTextEdits
         }
     }
 
-    /// <summary>Whether a name is a Java identifier (and no keyword).</summary>
+    /// <summary>Whether a name is a valid Java field identifier (and no keyword or Java 9+ underscore).</summary>
     public static bool IsIdentifier(string? name) =>
         name is { Length: > 0 } && (char.IsLetter(name[0]) || name[0] is '_' or '$') && name.All(c => char.IsLetterOrDigit(c) || c is '_' or '$')
         && !Keywords.Contains(name);
@@ -742,7 +780,7 @@ public static class FormTextEdits
         "double", "else", "enum", "extends", "final", "finally", "float", "for", "goto", "if", "implements", "import",
         "instanceof", "int", "interface", "long", "native", "new", "package", "private", "protected", "public", "return",
         "short", "static", "strictfp", "super", "switch", "synchronized", "this", "throw", "throws", "transient", "try",
-        "void", "volatile", "while", "true", "false", "null", "var", "record", "yield",
+        "void", "volatile", "while", "true", "false", "null", "_",
     ];
 
     /// <summary>A component's default constraints: its palette entry's (a spacer's by its kind), else a container's.</summary>
@@ -784,11 +822,19 @@ public static class FormTextEdits
                         return true;
                     case FormPlaceKind.NewRow:
                         row = Math.Min(row, rows);
+                        if (!GridPlaceIsFree(container, FormPlace.NewRow(container, row, column), moving))
+                        {
+                            return false;
+                        }
                         Shift(w, container, "row", "row-span", row, moving, edits);
                         Grow(w, container, rows + 1, Math.Max(columns, column + 1), edits);
                         return true;
                     case FormPlaceKind.NewColumn:
                         column = Math.Min(column, columns);
+                        if (!GridPlaceIsFree(container, FormPlace.NewColumn(container, row, column), moving))
+                        {
+                            return false;
+                        }
                         Shift(w, container, "column", "col-span", column, moving, edits);
                         Grow(w, container, Math.Max(rows, row + 1), columns + 1, edits);
                         return true;
@@ -819,6 +865,62 @@ public static class FormTextEdits
     {
         HashSet<string> taken = [.. container.Children.Where(c => !ReferenceEquals(c, except)).Select(c => c.Constraints?.Of("splitpane")?.Attribute("position") ?? "left")];
         return new[] { "left", "right" }.FirstOrDefault(side => !taken.Contains(side));
+    }
+
+    /// <summary>Whether placing a 1×1 component at <paramref name="place"/> in <paramref name="grid"/> leaves no
+    /// sibling overlapping its destination cell after any row/column shift (including components spanning across an
+    /// inserted row or column).</summary>
+    public static bool GridPlaceIsFree(FormNode grid, FormPlace place, FormNode? except = null)
+    {
+        (int rows, int columns) = CountsOf(grid);
+        int row = Math.Max(0, place.Row);
+        int column = Math.Max(0, place.Column);
+        if (place.Kind == FormPlaceKind.Cell)
+        {
+            return Occupant(grid, row, column, except) is null;
+        }
+        int insertRow = place.Kind == FormPlaceKind.NewRow ? Math.Min(row, rows) : -1;
+        int insertCol = place.Kind == FormPlaceKind.NewColumn ? Math.Min(column, columns) : -1;
+        foreach (FormNode child in grid.Children)
+        {
+            if (ReferenceEquals(child, except) || child.Constraints?.Grid is null)
+            {
+                continue;
+            }
+            (int r, int c, int rs, int cs) = CellOf(child);
+            if (insertRow >= 0)
+            {
+                if (r >= insertRow) r++;
+                else if (r + rs > insertRow) rs++;
+            }
+            if (insertCol >= 0)
+            {
+                if (c >= insertCol) c++;
+                else if (c + cs > insertCol) cs++;
+            }
+            if (row >= r && row < r + rs && column >= c && column < c + cs)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static bool OverlapsSibling(FormNode grid, int row, int column, int rowSpan, int columnSpan, FormNode except)
+    {
+        foreach (FormNode child in grid.Children)
+        {
+            if (ReferenceEquals(child, except) || child.Constraints?.Grid is null)
+            {
+                continue;
+            }
+            (int r, int c, int rs, int cs) = CellOf(child);
+            if (row < r + rs && row + rowSpan > r && column < c + cs && column + columnSpan > c)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>A grid's children at or past an index renumbered one on, and those spanning across it spanning one more.</summary>
@@ -957,9 +1059,22 @@ public static class FormTextEdits
             return null;
         }
         Writer w = new(model);
-        if (w.Inside(w.ElementAt(node.Span.Start)!).FirstOrDefault(e => e.Name == "properties") is not { } holder)
+        FxmlElement parent = w.ElementAt(node.Span.Start)!;
+        List<FxmlElement> own = [.. w.Inside(parent)];
+        if (own.FirstOrDefault(e => e.Name == "properties") is not { } holder)
         {
-            return null;
+            if (lines is null)
+            {
+                return null;
+            }
+            List<string> created = ["<properties>", .. lines.Select(l => w.Unit + l), "</properties>"];
+            int after = own.FindIndex(e => e.Name is "border" or "children");
+            if (after < 0)
+            {
+                after = own.Count;
+            }
+            (TextEdit Edit, int Local)? placed = Spot(w, parent, own, after, created);
+            return placed is null ? null : Made([placed.Value.Edit], null, 0, words, node.NameStart);
         }
         List<FxmlElement> properties = [.. w.Inside(holder)];
         TextEdit? edit = PutAmong(w, holder, properties, name, lines, null);
@@ -968,7 +1083,8 @@ public static class FormTextEdits
 
     /// <summary>Puts an element (lines) among a holder's elements, replacing the one of its name, else before the first
     /// that comes after it (by <paramref name="rank"/>, else by name), a self-closing holder opened for it; or takes the
-    /// one of its name out for null, a holder left empty written self-closing. Null where nothing changes.</summary>
+    /// one of its name out for null, a holder left empty (with no comments or other text) written self-closing. Null
+    /// where nothing changes.</summary>
     private static TextEdit? PutAmong(Writer w, FxmlElement holder, IReadOnlyList<FxmlElement> among, string name, IReadOnlyList<string>? lines, Func<string, int>? rank)
     {
         string text = w.Text;
@@ -979,7 +1095,7 @@ public static class FormTextEdits
             {
                 return null;
             }
-            if (among.Count == 1)
+            if (among.Count == 1 && OnlyWhitespaceOutside(text, holder, existing.Whole))
             {
                 int close = holder.StartTagEnd - 1;
                 return new TextEdit(close, holder.End - close, "/>");
@@ -1043,20 +1159,46 @@ public static class FormTextEdits
             return null;
         }
         string lead = w.NewLine + indent;
-        return (new TextEdit(holder.StartTagEnd, holder.EndTagStart - holder.StartTagEnd, lead + body + w.NewLine + holderIndent), lead.Length + 1);
+        if (IsWhitespace(text, holder.StartTagEnd, holder.EndTagStart))
+        {
+            return (new TextEdit(holder.StartTagEnd, holder.EndTagStart - holder.StartTagEnd, lead + body + w.NewLine + holderIndent), lead.Length + 1);
+        }
+        int insertAt = IsLineLead(text, holder.EndTagStart) ? LineStart(text, holder.EndTagStart) : holder.EndTagStart;
+        string prefix = insertAt < holder.EndTagStart ? indent : lead;
+        string suffix = insertAt < holder.EndTagStart ? w.NewLine : w.NewLine + holderIndent;
+        return (new TextEdit(insertAt, 0, prefix + body + suffix), prefix.Length + 1);
     }
 
     /// <summary>What taking a component out removes: its element with the lines it has to itself, or, where it is its
-    /// container's only child, the container's whole <c>&lt;children&gt;</c> written empty.</summary>
+    /// container's only child and nothing else (such as comments) is inside <c>&lt;children&gt;</c>, the container's whole
+    /// <c>&lt;children&gt;</c> written empty.</summary>
     private static TextEdit Taken(Writer w, FormNode node)
     {
         FormNode parent = node.Parent!;
-        if (parent.Children.Count == 1 && w.Inside(w.ElementAt(parent.Span.Start)!).FirstOrDefault(e => e.Name == "children") is { } children)
+        if (parent.Children.Count == 1 && w.Inside(w.ElementAt(parent.Span.Start)!).FirstOrDefault(e => e.Name == "children") is { } children
+            && OnlyWhitespaceOutside(w.Text, children, node.Span.Whole))
         {
             return new TextEdit(children.Start, children.End - children.Start, "<children/>");
         }
         TextRange gone = WithLines(w.Text, node.Span.Whole);
         return new TextEdit(gone.Start, gone.Length, string.Empty);
+    }
+
+    private static bool OnlyWhitespaceOutside(string text, FxmlElement holder, TextRange removed) =>
+        holder.EndTagStart >= holder.StartTagEnd
+        && IsWhitespace(text, holder.StartTagEnd, removed.Start)
+        && IsWhitespace(text, removed.End, holder.EndTagStart);
+
+    private static bool IsWhitespace(string text, int start, int end)
+    {
+        for (int i = Math.Max(0, start); i < Math.Min(text.Length, end); i++)
+        {
+            if (!char.IsWhiteSpace(text[i]))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     /// <summary>Sets and removes (a null value) attributes of a start tag: a value replaced inside its quotes, an attribute
@@ -1082,8 +1224,10 @@ public static class FormTextEdits
                 }
                 else if (attribute.Value != value && attribute.ValueStart >= 0)
                 {
-                    int close = attribute.End > attribute.ValueStart && text[attribute.End - 1] is '"' or '\'' ? attribute.End - 1 : attribute.End;
-                    edits.Add(new TextEdit(attribute.ValueStart, close - attribute.ValueStart, Escape(value)));
+                    char quote = attribute.End > attribute.ValueStart && text[attribute.End - 1] is '"' or '\'' ? text[attribute.End - 1] : '"';
+                    int close = attribute.End > attribute.ValueStart && text[attribute.End - 1] == quote ? attribute.End - 1 : attribute.End;
+                    string escaped = quote == '\'' ? Escape(value).Replace("'", "&apos;", StringComparison.Ordinal) : Escape(value);
+                    edits.Add(new TextEdit(attribute.ValueStart, close - attribute.ValueStart, escaped));
                 }
                 continue;
             }

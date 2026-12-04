@@ -443,12 +443,13 @@ public sealed class FormTextEditsTests
         Assert.Contains("<component id=\"a1b2c\" class=\"javax.swing.JTextField\" binding=\"results\" custom-create=\"true\">", custom, StringComparison.Ordinal);
         model = FormDocumentModel.Parse(custom);
         string unbound = Apply(custom, FormTextEdits.SetBinding(model, model.Nodes.Single(n => n.Binding == "results"), null)!);
-        Assert.Contains("<component id=\"a1b2c\" class=\"javax.swing.JTextField\" custom-create=\"true\">", unbound, StringComparison.Ordinal);
+        Assert.Contains("<component id=\"a1b2c\" class=\"javax.swing.JTextField\">", unbound, StringComparison.Ordinal);
         model = FormDocumentModel.Parse(unbound);
+        Assert.Null(FormTextEdits.SetCustomCreate(model, model.Nodes.Single(n => n.Id == "a1b2c"), true));
         string rebound = Apply(unbound, FormTextEdits.SetBinding(model, model.Nodes.Single(n => n.Id == "a1b2c"), "results")!);
-        Assert.Equal(custom, rebound);
-        model = FormDocumentModel.Parse(rebound);
-        Assert.Equal(runMe, Apply(rebound, FormTextEdits.SetCustomCreate(model, model.Nodes.Single(n => n.Id == "a1b2c"), false)!));
+        Assert.Equal(runMe, rebound);
+        model = FormDocumentModel.Parse(custom);
+        Assert.Equal(runMe, Apply(custom, FormTextEdits.SetCustomCreate(model, model.Nodes.Single(n => n.Id == "a1b2c"), false)!));
         Assert.Null(FormTextEdits.SetCustomCreate(FormDocumentModel.Parse(runMe), FormDocumentModel.Parse(runMe).Nodes.Single(n => n.Id == "a1b2c"), false));
     }
 
@@ -657,26 +658,26 @@ public sealed class FormTextEditsTests
         Rect all = new(0, 0, 200, 120);
 
         // Below the last row: a new row 2.
-        (FormPlace below, Rect line, FormZoneKind kind) = FormDropTargets.InGrid(root, all, BoxOf, new Point(100, 100), null);
+        (FormPlace below, Rect line, FormZoneKind kind) = FormDropTargets.InGrid(root, all, BoxOf, new Point(100, 100), null)!.Value;
         Assert.Equal((FormPlaceKind.NewRow, 2, 0), (below.Kind, below.Row, below.Column));
         Assert.Equal(FormZoneKind.RowLine, kind);
         Assert.Equal(80, line.Y);
 
         // Near the button's top edge: a new row 1, between the two; near its right edge: a new column 1.
-        (FormPlace between, line, _) = FormDropTargets.InGrid(root, all, BoxOf, new Point(100, 52), null);
+        (FormPlace between, line, _) = FormDropTargets.InGrid(root, all, BoxOf, new Point(100, 52), null)!.Value;
         Assert.Equal((FormPlaceKind.NewRow, 1), (between.Kind, between.Row));
         Assert.Equal(45, line.Y);
-        (FormPlace column, _, kind) = FormDropTargets.InGrid(root, all, BoxOf, new Point(188, 65), null);
+        (FormPlace column, _, kind) = FormDropTargets.InGrid(root, all, BoxOf, new Point(188, 65), null)!.Value;
         Assert.Equal((FormPlaceKind.NewColumn, 1, 1), (column.Kind, column.Row, column.Column));
         Assert.Equal(FormZoneKind.ColumnLine, kind);
 
         // The button dragged over its own cell finds it empty; an empty panel's first cell wherever it lands.
         FormNode button = model.Nodes.Single(n => n.Binding == "runMe");
-        (FormPlace own, _, kind) = FormDropTargets.InGrid(root, all, BoxOf, new Point(100, 65), button);
+        (FormPlace own, _, kind) = FormDropTargets.InGrid(root, all, BoxOf, new Point(100, 65), button)!.Value;
         Assert.Equal((FormPlaceKind.Cell, 1, 0), (own.Kind, own.Row, own.Column));
         Assert.Equal(FormZoneKind.Area, kind);
         FormDocumentModel empty = FormDocumentModel.Parse(Empty);
-        (FormPlace first, Rect zone, _) = FormDropTargets.InGrid(empty.Root!, all, _ => null, new Point(150, 90), null);
+        (FormPlace first, Rect zone, _) = FormDropTargets.InGrid(empty.Root!, all, _ => null, new Point(150, 90), null)!.Value;
         Assert.Equal((FormPlaceKind.Cell, 0, 0), (first.Kind, first.Row, first.Column));
         Assert.Equal(all, zone);
 
@@ -686,6 +687,92 @@ public sealed class FormTextEditsTests
         Assert.Equal("North", FormDropTargets.InBorder(borderRoot, all, new Point(100, 10), null)?.Place.Region);
         Assert.Equal("East", FormDropTargets.InBorder(borderRoot, all, new Point(190, 60), null)?.Place.Region);
         Assert.Equal("Center", FormDropTargets.InBorder(borderRoot, all, new Point(100, 60), null)?.Place.Region);
+    }
+
+    [Fact]
+    public void ReviewRegressionChecksOnXmlEscapingSpansCustomCreateCommentsAndIdentifiers()
+    {
+        // 1. Single-quoted attribute escapes apostrophe.
+        string singleQuoted = Empty.Replace("<border type=\"none\"/>", "<border type='none' title='Old'/>", StringComparison.Ordinal);
+        FormDocumentModel sqModel = FormDocumentModel.Parse(singleQuoted);
+        FormEdit sqEdit = FormTextEdits.SetBorderTitle(sqModel, sqModel.Root!, "Student's name")!;
+        Assert.Contains("title='Student&apos;s name'", Apply(singleQuoted, sqEdit), StringComparison.Ordinal);
+
+        // 2. Compact single-line grid conversion still inserts <margin>.
+        string compact = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><form xmlns=\"http://www.intellij.com/uidesigner/form/\" version=\"1\"><grid id=\"g1\" layout-manager=\"BorderLayout\"><constraints><xy x=\"0\" y=\"0\" width=\"100\" height=\"100\"/></constraints><properties/><border type=\"none\"/><children/></grid></form>";
+        FormDocumentModel cModel = FormDocumentModel.Parse(compact);
+        FormEdit cEdit = FormTextEdits.SetLayoutManager(cModel, cModel.Root!, FormCatalog.GridLayoutManager)!;
+        Assert.Contains("<margin top=\"0\" left=\"0\" bottom=\"0\" right=\"0\"/>", Apply(compact, cEdit), StringComparison.Ordinal);
+
+        // 3. Inserting a row through a spanning sibling in the same column is rejected.
+        string spanned = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <form xmlns="http://www.intellij.com/uidesigner/form/" version="1">
+              <grid id="sp001" layout-manager="GridLayoutManager" row-count="2" column-count="2" same-size-horizontally="false" same-size-vertically="false" hgap="-1" vgap="-1">
+                <margin top="0" left="0" bottom="0" right="0"/>
+                <constraints><xy x="0" y="0" width="200" height="100"/></constraints>
+                <properties/>
+                <border type="none"/>
+                <children>
+                  <component id="sp002" class="javax.swing.JLabel">
+                    <constraints><grid row="0" column="0" row-span="2" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false"/></constraints>
+                    <properties/>
+                  </component>
+                  <component id="sp003" class="javax.swing.JButton">
+                    <constraints><grid row="0" column="1" row-span="1" col-span="1" vsize-policy="0" hsize-policy="3" anchor="0" fill="1" indent="0" use-parent-layout="false"/></constraints>
+                    <properties/>
+                  </component>
+                </children>
+              </grid>
+            </form>
+            """;
+        FormDocumentModel spModel = FormDocumentModel.Parse(spanned);
+        Assert.Null(FormTextEdits.Insert(spModel, FormPlace.NewRow(spModel.Root!, 1, 0), FormCatalog.Entry("JButton")!, Ids("aa111")));
+        Assert.NotNull(FormTextEdits.Insert(spModel, FormPlace.NewRow(spModel.Root!, 1, 1), FormCatalog.Entry("JButton")!, Ids("aa112")));
+        // Direct SetGrid into an occupied cell is rejected.
+        FormNode spBtn = spModel.NodeById("sp003")!;
+        Assert.Null(FormTextEdits.SetGrid(spModel, spBtn, ("column", "0")));
+
+        // 4. Custom create requires a binding, and clearing a binding also clears custom-create.
+        Assert.Null(FormTextEdits.SetCustomCreate(spModel, spModel.NodeById("sp002")!, true));
+        FormDocumentModel oneModel = FormDocumentModel.Parse(OneField);
+        FormNode boundField = oneModel.NodeById("a1b2c")!;
+        string withCustom = Apply(OneField, FormTextEdits.SetCustomCreate(oneModel, boundField, true)!);
+        Assert.Contains("custom-create=\"true\"", withCustom, StringComparison.Ordinal);
+        FormDocumentModel customModel = FormDocumentModel.Parse(withCustom);
+        string cleared = Apply(withCustom, FormTextEdits.SetBinding(customModel, customModel.NodeById("a1b2c")!, null)!);
+        Assert.DoesNotContain("custom-create=", cleared, StringComparison.Ordinal);
+
+        // 5. Missing <properties> is created on first property edit; comments in <children> are preserved.
+        string noProps = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <form xmlns="http://www.intellij.com/uidesigner/form/" version="1">
+              <grid id="np001" layout-manager="GridLayoutManager" row-count="1" column-count="1" same-size-horizontally="false" same-size-vertically="false" hgap="-1" vgap="-1">
+                <margin top="0" left="0" bottom="0" right="0"/>
+                <constraints><xy x="0" y="0" width="200" height="100"/></constraints>
+                <properties/>
+                <border type="none"/>
+                <children>
+                  <!-- keep note -->
+                  <component id="np002" class="javax.swing.JButton">
+                    <constraints><grid row="0" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="3" anchor="0" fill="1" indent="0" use-parent-layout="false"/></constraints>
+                  </component>
+                </children>
+              </grid>
+            </form>
+            """;
+        FormDocumentModel npModel = FormDocumentModel.Parse(noProps);
+        string addedProp = Apply(noProps, FormTextEdits.SetProperty(npModel, npModel.NodeById("np002")!, "text", "Go")!);
+        Assert.Contains("<properties>", addedProp, StringComparison.Ordinal);
+        Assert.Contains("<text value=\"Go\"/>", addedProp, StringComparison.Ordinal);
+        string deletedKeepingComment = Apply(noProps, FormTextEdits.Delete(npModel, npModel.NodeById("np002")!)!);
+        Assert.Contains("<!-- keep note -->", deletedKeepingComment, StringComparison.Ordinal);
+
+        // 6. Java identifier rules: "_" rejected, contextual keywords record/yield/var allowed as field names.
+        Assert.False(FormTextEdits.IsIdentifier("_"));
+        Assert.True(FormTextEdits.IsIdentifier("record"));
+        Assert.True(FormTextEdits.IsIdentifier("yield"));
+        Assert.True(FormTextEdits.IsIdentifier("var"));
     }
 
     /// <summary>Gives the ids given, in turn.</summary>
