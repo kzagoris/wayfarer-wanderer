@@ -64,7 +64,14 @@ lists every code action at the caret. An error stripe mark's tooltip gives its p
 colour, and its line. While a file has errors, the warnings of its last answer without errors stay (2026-11-30,
 `EditorWindow.WithGoodWarnings`): JDT stops analysing a method once it finds an error there, so it stops sending that
 method's warnings (an unused local, a resource leak) until the code compiles again. A kept warning whose text is edited is
-dropped. Still to do: fixes whose edit changes another file or creates, renames or deletes one (JDT LS's
+dropped. Where the caret types (2026-12-04, `ProblemHolds`): new problems in the block of a method typed in (an `if`'s, a
+`for`'s, a `try`'s, a lambda's; not a type's or a member's own body) wait until the caret leaves it or the edited line's
+delay runs out, as do new syntax errors anywhere while the file's brackets don't balance. Settings' "Hold new problems
+while typing in" chooses the block or the line alone, and "What waits where you are typing" chooses the whole problem or
+only its message at the end of the line (`Marker.MessageHeld`). A chain of syntax errors on a statement (JDT's `insert ")"`
+and `insert ";"` at one place, and the errors on its line they cause; Kotlin's `Expecting …` running on over space to the
+next line) shows as its first syntax error, the rest read in its card and stripe tooltip (`Marker.Also`); Problems lists
+every one. Still to do: fixes whose edit changes another file or creates, renames or deletes one (JDT LS's
 Create class, or Create method in another class), and those that run a server command (`java.action.*` prompts). Wayfarer leaves
 these out of the list for now (`QuickFixes.Parse`), because applying them needs a reviewed multi-file preview like
 Rename's, plus `workspace/applyEdit`, which `JvmLanguageClient` refuses today.

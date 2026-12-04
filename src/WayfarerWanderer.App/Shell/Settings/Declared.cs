@@ -192,9 +192,21 @@ public static class Declared
 
     public static readonly NumberSetting EditedLineDiagnosticsDelay = new(s => s.EditedLineDiagnosticsDelay,
         (s, v) => s with { EditedLineDiagnosticsDelay = (int)Math.Round(v) }, 0, 10000, 500,
-        new(D.EditorPage, "Error highlighting delay on the line you are typing", "errors warnings diagnostics problems squiggles underline red wavy highlighting typing pause delay wait debounce current line caret cursor edited noise java kotlin",
-            "How long new errors and warnings on the line you are typing on wait after you stop typing, unless you move off the line first. "
-            + "Other lines wait only the error highlighting delay. 0 treats the line like the rest of the file."), "ms");
+        new(D.EditorPage, "Error highlighting delay where you are typing", "errors warnings diagnostics problems squiggles underline red wavy highlighting typing pause delay wait debounce current line block caret cursor edited noise java kotlin",
+            "How long new errors and warnings where you are typing (the line, or the block) wait after you stop typing, unless you move out first. "
+            + "The rest of the file waits only the error highlighting delay. 0 treats where you type like the rest of the file."), "ms");
+
+    public static readonly ChoiceSetting<ProblemHoldScope> ProblemsHeldIn = new(s => s.ProblemsHeldIn, (s, v) => s with { ProblemsHeldIn = v },
+        [(ProblemHoldScope.Block, "The block you are typing in"), (ProblemHoldScope.Line, "The line you are typing on")],
+        new(D.EditorPage, "Hold new problems while typing in", "errors warnings diagnostics problems squiggles typing hold wait block scope braces if for while try catch lambda line caret noise java kotlin",
+            "In a block inside a method (an if, a for, a try, a lambda), new problems wait until the caret leaves the block, and while the file's braces don't balance, new syntax errors anywhere wait too. "
+            + "Directly in a method's body or a class, the line waits alone."));
+
+    public static readonly ChoiceSetting<ProblemHoldPart> ProblemsHeldPart = new(s => s.ProblemsHeldPart, (s, v) => s with { ProblemsHeldPart = v },
+        [(ProblemHoldPart.Problems, "The whole problem"), (ProblemHoldPart.Messages, "Only its message at the end of the line")],
+        new(D.EditorPage, "What waits where you are typing", "errors warnings diagnostics problems squiggles underline message end of line error lens hold wait typing noise java kotlin",
+            "The whole problem: no underline, stripe mark or Problems entry until it shows. "
+            + "Only its message: the underline shows after the error highlighting delay, and the words after the code wait."));
 
     public static readonly ChoiceSetting<Passenger.Editor.LineEndMessages> ProblemsAtLineEnd = new(s => s.ProblemsAtLineEnd, (s, v) => s with { ProblemsAtLineEnd = v },
         [(Passenger.Editor.LineEndMessages.ErrorsAndWarnings, "Errors and warnings"), (Passenger.Editor.LineEndMessages.Errors, "Errors"),

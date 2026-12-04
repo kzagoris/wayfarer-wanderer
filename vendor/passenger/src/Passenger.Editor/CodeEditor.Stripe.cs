@@ -306,7 +306,8 @@ public sealed partial class CodeEditor
     }
 
     /// <summary>What a mark says: a problem's, the messages of its kind on its line (without their checkers' codes), each
-    /// once, in order; read as the pointer rests on it rather than for every mark.</summary>
+    /// once, in order, those a marker stands for (<see cref="Marker.Also"/>) after its own; read as the pointer rests on it
+    /// rather than for every mark.</summary>
     private string Said(StripeMark mark)
     {
         TextSnapshot text = document.Snapshot;
@@ -325,17 +326,20 @@ public sealed partial class CodeEditor
             {
                 break;
             }
-            if (marker.Kind != kind)
+            foreach (Marker one in (IEnumerable<Marker>)[marker, .. marker.Also ?? []])
             {
-                continue;
-            }
-            if (first is null)
-            {
-                first = marker.Said;
-            }
-            else if (marker.Said != first && all?.Contains(marker.Said) != true)
-            {
-                (all ??= [first]).Add(marker.Said);
+                if (one.Kind != kind)
+                {
+                    continue;
+                }
+                if (first is null)
+                {
+                    first = one.Said;
+                }
+                else if (one.Said != first && all?.Contains(one.Said) != true)
+                {
+                    (all ??= [first]).Add(one.Said);
+                }
             }
         }
         return all is null ? first ?? mark.Message : string.Join('\n', all);

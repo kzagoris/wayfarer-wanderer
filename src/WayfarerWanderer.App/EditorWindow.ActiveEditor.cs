@@ -108,6 +108,7 @@ public sealed partial class EditorWindow
         Editor.LineEndMessageOpacity = next.ProblemsAtLineEndOpacity / 100.0;
         FollowDiagnosticsDelay(next.DiagnosticsDelay);
         FollowEditedLineDelay(next.EditedLineDiagnosticsDelay);
+        FollowProblemHolds(next.ProblemsHeldIn, next.ProblemsHeldPart);
         if (!hinted && ShowsHints)
         {
             // Nothing was asked while neither kind showed.

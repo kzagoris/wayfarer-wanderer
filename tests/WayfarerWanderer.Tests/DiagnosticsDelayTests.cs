@@ -288,7 +288,9 @@ public sealed class DiagnosticsDelayTests
         {
             dialog.Page = SettingsDialog.EditorPage;
             Assert.Contains("Error highlighting delay", dialog.Shown);
-            Assert.Contains("Error highlighting delay on the line you are typing", dialog.Shown);
+            Assert.Contains("Error highlighting delay where you are typing", dialog.Shown);
+            Assert.Contains("Hold new problems while typing in", dialog.Shown);
+            Assert.Contains("What waits where you are typing", dialog.Shown);
             Assert.Equal(AppSettings.DefaultEditedLineDiagnosticsDelay, window.SettingsKept.Value.EditedLineDiagnosticsDelay);
             Assert.Equal(AppSettings.DefaultDiagnosticsDelay, window.SettingsKept.Value.DiagnosticsDelay);
             dialog.Change(s => s with { DiagnosticsDelay = 0 });

@@ -382,7 +382,8 @@ public sealed partial class CodeEditor
     private double lineEndOpacity = 1;
 
     /// <summary>The message written after a line's (from zero) code: the first line of what its most severe marker that
-    /// <see cref="LineEndMessages"/> shows says, of those starting on it; null for none.</summary>
+    /// <see cref="LineEndMessages"/> shows says, of those starting on it whose message is not held
+    /// (<see cref="Marker.MessageHeld"/>); null for none.</summary>
     private LineAnnotation? LineEndMessage(TextSnapshot text, int line)
     {
         MarkerList markers = decorations.Markers;
@@ -395,8 +396,8 @@ public sealed partial class CodeEditor
         for (int i = markers.FirstReaching(span.Start); i < markers.Count && markers[i].Range.Start <= span.End; i++)
         {
             Marker marker = markers[i];
-            bool counts = marker.Kind == MarkerKind.Error
-                || (marker.Kind == MarkerKind.Warning && lineEndMessages == LineEndMessages.ErrorsAndWarnings);
+            bool counts = !marker.MessageHeld && (marker.Kind == MarkerKind.Error
+                || (marker.Kind == MarkerKind.Warning && lineEndMessages == LineEndMessages.ErrorsAndWarnings));
             if (marker.Range.Start >= span.Start && counts && (shown is null || (marker.Kind == MarkerKind.Error && shown.Value.Kind != MarkerKind.Error)))
             {
                 shown = marker;

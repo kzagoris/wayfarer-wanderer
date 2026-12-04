@@ -40,9 +40,10 @@ public sealed partial class EditorWindow
     /// <summary>The problems of the file shown at an offset, worst first: those it is in or at either end of.</summary>
     public IReadOnlyList<Marker> ProblemsAt(int offset) => Worst(Editor.Markers.Where(m => m.Range.Start <= offset && offset <= m.Range.End));
 
+    /// <summary>Problems worst first, each followed by those it stands for (<see cref="Marker.Also"/>).</summary>
     private static IReadOnlyList<Marker> Worst(IEnumerable<Marker> markers) =>
         [.. markers.OrderBy(m => m.Kind switch { MarkerKind.Error => 0, MarkerKind.Warning => 1, MarkerKind.Unnecessary => 2, _ => 3 })
-            .ThenBy(m => m.Range.Start)];
+            .ThenBy(m => m.Range.Start).SelectMany(m => (IEnumerable<Marker>)[m, .. m.Also ?? []])];
 
     /// <summary>The problems starting on a line (from zero), in the card under it at the pointer: what its message after
     /// the code stands for, all of them in full.</summary>

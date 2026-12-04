@@ -41,6 +41,15 @@ public readonly record struct Marker(TextRange Range, MarkerKind Kind, string Me
 
     public string? LinkText { get; init; }
 
+    /// <summary>Problems found with this one that it stands for (the rest of a statement's chain of syntax errors): drawn by
+    /// no squiggle, mark or message of their own, read after it wherever its problems are listed, their ranges where they
+    /// were found (not carried through later edits as this one's is); null for none.</summary>
+    public IReadOnlyList<Marker>? Also { get; init; }
+
+    /// <summary>Whether its message waits to be written after its line's code (<see cref="CodeEditor.LineEndMessages"/>):
+    /// its line is still being typed on, so its squiggle shows and its words wait.</summary>
+    public bool MessageHeld { get; init; }
+
     /// <summary>Where its start goes when text is typed at it while it holds text: <see cref="AnchorGravity.Before"/> takes
     /// the text in, as a squiggle under a word takes what is typed onto that word; <see cref="AnchorGravity.After"/> leaves
     /// the text before it.</summary>

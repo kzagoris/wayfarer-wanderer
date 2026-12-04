@@ -2,6 +2,7 @@ using Passenger.Core;
 using Passenger.Editor;
 using Passenger.Text;
 using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.App.Shell.Languages;
 using WayfarerWanderer.App.Shell.Settings;
 using WayfarerWanderer.App.Shell.Workspace;
 using WayfarerWanderer.Jvm;
@@ -11,10 +12,14 @@ namespace WayfarerWanderer.App;
 /// <summary>Live language-server diagnostics: maps <c>textDocument/publishDiagnostics</c> onto the open editor's squiggles
 /// and error stripe, the Problems tool window, and the status bar's inspection widget. While typing in the shown file, a
 /// diagnostic the server has not given before waits until typing pauses (Settings' error highlighting delay), and one it
-/// no longer gives clears at once. One on the line typed on waits longer still, until the caret leaves the line or the
-/// edited line's delay runs out: a statement half written is not yet a mistake. Each answer is placed in the text it was found in, carried to where that text has moved
-/// since; an answer for a text older than the one the server was last sent is dropped, the newer one's on its way. While
-/// an open file has errors, the warnings of its last answer without any stay (see <see cref="WithGoodWarnings"/>).</summary>
+/// no longer gives clears at once. One where the caret types waits longer still, until the caret leaves or the edited
+/// line's delay runs out: a statement half written is not yet a mistake. Where is the line typed on, or (Settings' Hold new
+/// problems while typing in) the block of a method typed in, an <c>if</c>'s or a lambda's, and while the file's brackets
+/// don't balance, every new syntax error; and what waits is the whole problem, or only its message after the line's code.
+/// Each answer is placed in the text it was found in, carried to where that text has moved since; an answer for a text
+/// older than the one the server was last sent is dropped, the newer one's on its way. While an open file has errors, the
+/// warnings of its last answer without any stay (see <see cref="WithGoodWarnings"/>). A statement's chain of syntax
+/// errors shows as its first (see <see cref="ProblemHolds.Chains"/>), the rest read in its card.</summary>
 public sealed partial class EditorWindow
 {
     private readonly Dictionary<string, IReadOnlyList<JvmDiagnostic>> workspaceDiagnostics = new(PathNames.Comparer);
@@ -42,6 +47,21 @@ public sealed partial class EditorWindow
 
     /// <summary>The lines (from zero) of the shown file the last change ended on: where the caret types.</summary>
     private HashSet<int> editedLines = [];
+
+    /// <summary>Where in the shown file the last typing ended: what the block typed in is found around.</summary>
+    private int editedAt;
+
+    /// <summary>The block typed in (<see cref="ProblemHolds.HeldBlock"/>) as found in the text of <see cref="blockText"/>;
+    /// found again once the colours have caught up with a newer text.</summary>
+    private (int First, int Last)? editedBlock;
+    private TextSnapshot? blockText;
+
+    /// <summary>Settings' Hold new problems while typing in, and what of them waits.</summary>
+    private ProblemHoldScope holdScope = ProblemHoldScope.Block;
+    private ProblemHoldPart holdPart = ProblemHoldPart.Problems;
+
+    /// <summary>The shown file's problems on show whose message waits (<see cref="ProblemHoldPart.Messages"/>).</summary>
+    private HashSet<JvmDiagnostic> heldMessages = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>The shown file whose typing puts new diagnostics off, and its path as diagnostics name it.</summary>
     private TextDocument? typedText;
@@ -98,10 +118,25 @@ public sealed partial class EditorWindow
         LeaveEditedLine();
     }
 
-    /// <summary>The caret moved off the lines typed on: what waited there shows, as typing elsewhere has paused.</summary>
+    /// <summary>Settings' Hold new problems while typing in taken: what waits under the former shows now, as it is held
+    /// again under the new.</summary>
+    private void FollowProblemHolds(ProblemHoldScope scope, ProblemHoldPart part)
+    {
+        if (scope == holdScope && part == holdPart)
+        {
+            return;
+        }
+        holdScope = scope;
+        holdPart = part;
+        blockText = null;
+        ShowHeldDiagnostics();
+    }
+
+    /// <summary>The caret moved off the lines typed on, or out of the block typed in: what waited there shows, as typing
+    /// elsewhere has paused.</summary>
     private void AddEditedLineHold() => Editor.SelectionChanged += (_, _) =>
     {
-        if (editedLinePause is { IsWaiting: true } && editedLines.Count > 0 && CaretLine() is { } caret && !editedLines.Contains(caret))
+        if (editedLinePause is { IsWaiting: true } && editedLines.Count > 0 && CaretLine() is { } caret && !Holds(caret, caret))
         {
             LeaveEditedLine();
         }
@@ -117,20 +152,58 @@ public sealed partial class EditorWindow
     {
         editedLinePause?.Stop();
         editedLines = [];
+        blockText = null;
         ShowHeldDiagnostics();
     }
 
+    /// <summary>Whether typing holds a line from <paramref name="first"/> to <paramref name="last"/> (from zero) of the shown
+    /// file: one typed on, or one of the block typed in.</summary>
+    private bool Holds(int first, int last) =>
+        editedLines.Any(line => line >= first && line <= last)
+        || (EditedBlock() is { } block && block.First <= last && first <= block.Last);
+
+    /// <summary>The block the caret types in, where Settings holds a block and the colours have caught up with the text to
+    /// tell it; null where a line holds alone, or until they have.</summary>
+    private (int First, int Last)? EditedBlock()
+    {
+        if (holdScope != ProblemHoldScope.Block || editedLines.Count == 0 || typedText is null
+            || !ReferenceEquals(Editor.Document, typedText))
+        {
+            return null;
+        }
+        TextSnapshot now = typedText.Snapshot;
+        if (ReferenceEquals(blockText, now))
+        {
+            return editedBlock;
+        }
+        if (Editor.Highlighter is not ICodeBlocks blocks
+            || blocks.BlocksAround(now, Math.Clamp(editedAt, 0, now.Length), 2) is not { } around)
+        {
+            return null;
+        }
+        blockText = now;
+        editedBlock = ProblemHolds.HeldBlock(around, now);
+        return editedBlock;
+    }
+
+    /// <summary>Whether the brackets of the shown file don't balance, as a block typed is still open: where every new
+    /// syntax error waits with those of the block.</summary>
+    private bool BracketsOpen() =>
+        holdScope == ProblemHoldScope.Block && typedText is not null && ReferenceEquals(Editor.Document, typedText)
+        && Editor.Highlighter is ICodeBlocks blocks && blocks.BracketsClosed(typedText.Snapshot) == false;
+
     /// <summary>The lines (from zero) a change ends its edits on, in the text it made: the line a key typed on, the new line
-    /// Enter opens, the last line of what is pasted.</summary>
-    private static HashSet<int> EndLines(DocumentChangedEventArgs e)
+    /// Enter opens, the last line of what is pasted; and where its last edit ends.</summary>
+    private static (HashSet<int> Lines, int End) EndLines(DocumentChangedEventArgs e)
     {
         HashSet<int> lines = [];
+        int last = 0;
         foreach (TextEdit edit in e.Edits)
         {
-            int end = TextEditing.MapOffset(edit.End, e.Edits, afterInsertions: true);
-            lines.Add(e.After.GetPosition(Math.Clamp(end, 0, e.After.Length)).Line);
+            last = Math.Clamp(TextEditing.MapOffset(edit.End, e.Edits, afterInsertions: true), 0, e.After.Length);
+            lines.Add(e.After.GetPosition(last).Line);
         }
-        return lines;
+        return (lines, last);
     }
 
     /// <summary>Another file shown, or none: the last one's typing no longer puts anything off, so what waited shows.</summary>
@@ -171,13 +244,15 @@ public sealed partial class EditorWindow
         {
             if (Editor.IsEditingAtCarets && ReferenceEquals(Editor.Document, typedText))
             {
-                editedLines = EndLines(e);
+                (editedLines, editedAt) = EndLines(e);
+                blockText = null;
                 editedLinePause.Restart();
             }
             else if (editedLines.Count > 0)
             {
                 // Changed from outside (a reload, an undo, a refactoring): the lines typed on move with their text.
                 editedLines = [.. editedLines.Select(line => TextEditing.MapLine(e.Before, e.Edits, e.After, line))];
+                editedAt = Math.Clamp(TextEditing.MapOffset(editedAt, e.Edits, afterInsertions: true), 0, e.After.Length);
             }
         }
     }
@@ -185,11 +260,11 @@ public sealed partial class EditorWindow
     /// <summary>Whether typing in <paramref name="path"/> has not paused yet.</summary>
     private bool TypingIn(string path) => diagnosticsPause is { IsWaiting: true } && typedPath is { } typed && PathNames.Same(typed, path);
 
-    /// <summary>Whether lines of <paramref name="path"/> were typed on with the caret still there and their wait not over;
-    /// a change made away from the caret (a format, a rename) holds no line.</summary>
+    /// <summary>Whether lines of <paramref name="path"/> were typed on with the caret still there (or in the block typed
+    /// in) and their wait not over; a change made away from the caret (a format, a rename) holds no line.</summary>
     private bool EditingLinesIn(string path) =>
         editedLinePause is { IsWaiting: true } && editedLines.Count > 0 && typedPath is { } typed && PathNames.Same(typed, path)
-        && CaretLine() is { } caret && editedLines.Contains(caret);
+        && CaretLine() is { } caret && Holds(caret, caret);
 
     /// <summary>The line (from zero) of the shown file the caret is on; null when the editor shows another text.</summary>
     private int? CaretLine()
@@ -203,7 +278,7 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>Whether <paramref name="item"/>, found in the text of <paramref name="version"/>, stands on an edited line
-    /// of the shown file now.</summary>
+    /// of the shown file now, or in the block typed in.</summary>
     private bool OnEditedLine(string path, JvmDiagnostic item, int? version)
     {
         if (typedText is null)
@@ -220,7 +295,7 @@ public sealed partial class EditorWindow
             startLine = now.GetPosition(Math.Clamp(sent.MapOffset(range.Start), 0, now.Length)).Line;
             endLine = now.GetPosition(Math.Clamp(sent.MapOffset(range.End), 0, now.Length)).Line;
         }
-        return editedLines.Any(line => line >= startLine && line <= endLine);
+        return Holds(startLine, endLine);
     }
 
     private Task ShowHeldDiagnosticsAsync()
@@ -296,18 +371,33 @@ public sealed partial class EditorWindow
             return;
         }
         list = WithGoodWarnings(canonical, list, version);
-        bool typing = TypingIn(canonical);        if (typing || EditingLinesIn(canonical))
+        bool typing = TypingIn(canonical);
+        HashSet<JvmDiagnostic> quiet = new(ReferenceEqualityComparer.Instance);
+        if (typing || EditingLinesIn(canonical))
         {
-            // New ones wait: all of them while typing goes on, then those on the lines typed on until the caret leaves them.
-            IReadOnlyList<JvmDiagnostic> known = StillFound(workspaceDiagnostics.GetValueOrDefault(canonical) ?? [], list);
-            HashSet<JvmDiagnostic> waiting = new(Unsaid(known, list).Where(d => typing || OnEditedLine(canonical, d, version)),
-                ReferenceEqualityComparer.Instance);
-            heldDiagnostics = waiting.Count > 0 ? (canonical, version, list) : null;
+            // New ones wait: all of them while typing goes on, then those where the caret types until it leaves, the
+            // syntax errors anywhere with them while the brackets don't balance.
+            IReadOnlyList<JvmDiagnostic> shown = workspaceDiagnostics.GetValueOrDefault(canonical) ?? [];
+            bool open = !typing && BracketsOpen();
+            bool Held(JvmDiagnostic d) => typing || OnEditedLine(canonical, d, version) || (open && ProblemHolds.IsSyntax(d));
+            HashSet<JvmDiagnostic> waiting = new(Unsaid(StillFound(shown, list), list)
+                .Where(d => typing || (holdPart == ProblemHoldPart.Problems && Held(d))), ReferenceEqualityComparer.Instance);
+            if (holdPart == ProblemHoldPart.Messages && PathNames.Same(typedPath ?? string.Empty, canonical))
+            {
+                // Only the words wait: a squiggle on show stays, its message still held while it stands where the caret types.
+                List<JvmDiagnostic> loud = [.. shown.Where(d => !heldMessages.Contains(d))];
+                quiet.UnionWith(Unsaid(StillFound(loud, list), list).Where(d => !waiting.Contains(d) && Held(d)));
+            }
+            heldDiagnostics = waiting.Count > 0 || quiet.Count > 0 ? (canonical, version, list) : null;
             list = waiting.Count > 0 ? [.. list.Where(d => !waiting.Contains(d))] : list;
         }
         else if (heldDiagnostics is { } held && PathNames.Same(held.Path, canonical))
         {
             heldDiagnostics = null;
+        }
+        if (typedPath is { } typedNow && PathNames.Same(typedNow, canonical))
+        {
+            heldMessages = quiet;
         }
         if (list.Count == 0)
         {
@@ -317,9 +407,9 @@ public sealed partial class EditorWindow
         {
             workspaceDiagnostics[canonical] = list;
         }
-        if (documents.TryGetValue(canonical, out OpenDocument? open))
+        if (documents.TryGetValue(canonical, out OpenDocument? document))
         {
-            ApplyDiagnosticsToDocument(open, list, version);
+            ApplyDiagnosticsToDocument(document, list, version, quiet);
         }
         RefreshProblemsViews();
     }
@@ -386,6 +476,7 @@ public sealed partial class EditorWindow
     private void ClearDiagnostics()
     {
         heldDiagnostics = null;
+        heldMessages = new(ReferenceEqualityComparer.Instance);
         goodWarnings.Clear();
         foreach (string path in workspaceDiagnostics.Keys.ToArray())
         {
@@ -411,8 +502,11 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>The markers of <paramref name="list"/>, placed in the text the server was last sent where they were found
-    /// in it (or where it does not say), carried to where that text is now; one whose text was since deleted is left out.</summary>
-    private void ApplyDiagnosticsToDocument(OpenDocument open, IReadOnlyList<JvmDiagnostic> list, int? version = null)
+    /// in it (or where it does not say), carried to where that text is now; one whose text was since deleted is left out.
+    /// A chain of syntax errors is one marker, its first, standing for the rest (<see cref="Marker.Also"/>); those of
+    /// <paramref name="quiet"/> keep their messages from the end of the line.</summary>
+    private void ApplyDiagnosticsToDocument(OpenDocument open, IReadOnlyList<JvmDiagnostic> list, int? version = null,
+        IReadOnlySet<JvmDiagnostic>? quiet = null)
     {
         if (Decorated(open.Document) is not { } decorations)
         {
@@ -422,8 +516,31 @@ public sealed partial class EditorWindow
             && ReferenceEquals(tracker.Document, open.Document) && (version is null || version == tracker.Version) ? tracker : null;
         TextSnapshot snapshot = sent?.Snapshot ?? open.Document.Snapshot;
         int length = open.Document.Snapshot.Length;
+        Dictionary<JvmDiagnostic, List<JvmDiagnostic>> chains = ProblemHolds.Chains(list, snapshot);
+        HashSet<JvmDiagnostic> followers = new(chains.Values.SelectMany(rest => rest), ReferenceEqualityComparer.Instance);
         List<Marker> markers = new(list.Count);
         foreach (JvmDiagnostic item in list)
+        {
+            if (followers.Contains(item))
+            {
+                continue;
+            }
+            List<Marker> chain = [];
+            foreach (JvmDiagnostic one in (IEnumerable<JvmDiagnostic>)[item, .. chains.GetValueOrDefault(item) ?? []])
+            {
+                if (MarkerOf(one) is { } marker)
+                {
+                    chain.Add(marker);
+                }
+            }
+            if (chain.Count > 0)
+            {
+                markers.Add(chain[0] with { Also = chain.Count > 1 ? chain[1..] : null, MessageHeld = quiet?.Contains(item) == true });
+            }
+        }
+        decorations.SetMarkers(markers);
+
+        Marker? MarkerOf(JvmDiagnostic item)
         {
             MarkerKind kind = item.Unnecessary ? MarkerKind.Unnecessary : item.Severity switch
             {
@@ -438,13 +555,12 @@ public sealed partial class EditorWindow
                 int end = Math.Clamp(sent.MapOffset(range.End), start, length);
                 if (range.Length > 0 && end == start)
                 {
-                    continue;
+                    return null;
                 }
                 range = TextRange.FromBounds(start, end);
             }
-            markers.Add(Marker.Coded(range, kind, item.Code, item.Message));
+            return Marker.Coded(range, kind, item.Code, item.Message);
         }
-        decorations.SetMarkers(markers);
     }
 
     private static TextRange RangeOf(TextSnapshot snapshot, JvmDiagnostic item)

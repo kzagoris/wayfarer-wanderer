@@ -130,6 +130,15 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     /// <see cref="DiagnosticsDelay"/>. 0 holds the line no longer than the rest of the file.</summary>
     public int EditedLineDiagnosticsDelay { get; init; } = DefaultEditedLineDiagnosticsDelay;
 
+    /// <summary>"Hold new problems while typing in": where new problems wait while the caret types, as long as
+    /// <see cref="EditedLineDiagnosticsDelay"/> at most: the block of a method typed in (an <c>if</c>'s, a lambda's, and every
+    /// new syntax error while the file's brackets don't balance), or the line typed on alone.</summary>
+    public ProblemHoldScope ProblemsHeldIn { get; init; } = ProblemHoldScope.Block;
+
+    /// <summary>"What waits there": the whole problem, or only its message after the line's code, its underline showing
+    /// after <see cref="DiagnosticsDelay"/>.</summary>
+    public ProblemHoldPart ProblemsHeldPart { get; init; } = ProblemHoldPart.Problems;
+
     /// <summary>"Show problems at the end of the line": the message of a line's most severe error (or warning) written
     /// after its code, as VS Code's Error Lens and Zed do.</summary>
     public Passenger.Editor.LineEndMessages ProblemsAtLineEnd { get; init; } = Passenger.Editor.LineEndMessages.ErrorsAndWarnings;
@@ -572,6 +581,20 @@ public enum BuildResultsMode
     ForWarningsOrErrors,
     ForErrors,
     Never,
+}
+
+/// <summary>The choices for "Hold new problems while typing in", in the order Settings lists them.</summary>
+public enum ProblemHoldScope
+{
+    Block,
+    Line,
+}
+
+/// <summary>The choices for what of a problem waits where the caret types, in the order Settings lists them.</summary>
+public enum ProblemHoldPart
+{
+    Problems,
+    Messages,
 }
 
 /// <summary>The choices for "Open project in", in the order Settings lists them.</summary>

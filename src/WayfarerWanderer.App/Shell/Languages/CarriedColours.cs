@@ -10,7 +10,7 @@ namespace WayfarerWanderer.App.Shell.Languages;
 /// parser's colour (an attribute's value around the expression it holds). They are carried through every edit made since
 /// they were read, as a range is drawn, so they never lag a key nor flash plain. The parser's word of where its colours
 /// changed passes through as this one's, and brackets and tags stay the parser's to pair. A UI-thread object.</summary>
-public abstract class CarriedColours : IHighlighter, IBraceMatcher, IDisposable
+public abstract class CarriedColours : IHighlighter, IBraceMatcher, ICodeBlocks, IDisposable
 {
     private readonly IHighlighter syntax;
     private readonly TextDocument text;
@@ -56,6 +56,12 @@ public abstract class CarriedColours : IHighlighter, IBraceMatcher, IDisposable
 
     /// <summary>The parser's word whether a closer is its code's own (<see cref="IBraceMatcher.ClosesWhole"/>).</summary>
     public bool ClosesWhole(TextSnapshot snapshot, int offset) => (syntax as IBraceMatcher)?.ClosesWhole(snapshot, offset) == true;
+
+    /// <summary>The parser's blocks (<see cref="ICodeBlocks"/>).</summary>
+    public IReadOnlyList<CodeBlock>? BlocksAround(TextSnapshot snapshot, int offset, int levels) =>
+        (syntax as ICodeBlocks)?.BlocksAround(snapshot, offset, levels);
+
+    public bool? BracketsClosed(TextSnapshot snapshot) => (syntax as ICodeBlocks)?.BracketsClosed(snapshot);
 
     public virtual void Dispose()
     {
