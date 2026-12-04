@@ -20,7 +20,7 @@ Update this table at the end of every session.
 | **0** | What the lectures need, decisions, spike, mockup | — | **Design drafted** (mockup pending) | — | Spike: forms compiled outside IntelliJ and drawn headless (§4) |
 | **1** | Compile & run forms in IntelliJ projects (`jvm/form-compiler`) | `feature/swing-form-designer` | **Done** | `374d704` + review fixes | 11 Gradle tests (`FormCompilerTest`); 8 .NET `FormCompilerTests` + opt-in debug test (`WAYFARER_DEBUG_ACCEPTANCE=1`) + Astra Medium review fixes pass |
 | **2** | Out-of-process Swing previewer (`jvm/form-previewer`) | `feature/swing-form-designer` | **Done** | `0e1bfd8` + review fixes | 16 Gradle tests (`FormPreviewerProcessTest`, real process, no `DISPLAY`); `build-jvm-host.py --test` passes in all 5 subprojects; 4 .NET `FormPreviewWireTests` + `FormCompilerTests` + `FxmlPreviewWireTests` + Astra Medium review fixes pass |
-| **3** | `.form` tabs: `Code \| Split \| Design` shell, read-only tree, shared designer surface | `swing-step-3-split` | Not started | | |
+| **3** | `.form` tabs: `Code \| Split \| Design` shell, read-only tree, shared designer surface | `feature/swing-form-designer` | **Done** | (uncommitted) | 4 `FormDocumentModelTests` + 9 `FormPreviewPaneTests` (stub transport, headless window); the FXML suites (`FxmlPreviewPaneTests`, `FxmlDesignerTests`, `FxmlControllerSyncTests`, `FxmlTextEditsTests`, `FxmlControllerBridgeTests`, `FxmlPreviewWireTests`) unchanged and passing after the extraction |
 | **4** | Design mode editing: Palette, grid drops, Component Tree, Property editor | `swing-step-4-designer` | Not started | | |
 | **5** | Bound class: New GUI Form, field binding, Create Listener, Form main() | `swing-step-5-bound-class` | Not started | | |
 | **6** | Lecture walkthrough: CS121 L11, L11-lab, L12, L12-lab end to end | `swing-step-6-lectures` | Not started | | |
@@ -304,6 +304,55 @@ caret-to-outline, and a read-only Component Tree. This is the FXML Step 3 experi
 
 **Verification:** headless pane tests with a stub transport, as `FxmlPreviewPaneTests`, plus the FXML suites unchanged
 after the extraction.
+
+**As built:**
+- `*.form` is XML (`Language.Xml`).
+- `Designer/` holds what both designers share, moved out of `Fxml/` with the FXML types kept as thin subclasses, so the
+  FXML tests compile and pass unchanged:
+  - `DesignerPreviewModel` (was `FxmlPreviewModel`): frames, errors, notes, empty states, typing and resize pauses,
+    elements anchored to the text, hit-test and caret lookup. A designer passes its `scan` (text → `DesignerScanned`
+    elements: span, name, label, attributes for the strip), its request (from a neutral `DesignerDrawing`) and its
+    error words. `IsDrawing` keeps a file followed again while its first drawing is in flight from sending a second.
+    `FxmlPreviewModel` and `FormPreviewModel` are subclasses; `DesignSize` is shared (`FxmlDesignSize.Offered` forwards).
+  - `DesignerPreviewPane` (was `FxmlPreviewPane`): header, design-size chooser, frame, outline and badge, click
+    hit-test, error banner, empty text, the Split attributes strip, and a new header `Notice` banner. Its design-size
+    chooser is capped at 150 px (a `FormDropDown` takes all the room offered, which hid the status and spilled over the
+    right side in a narrow Design canvas). `FxmlPreviewPane`
+    is an empty subclass; the form pane is the shared one.
+  - `DesignerModes<TMode>`: a tab's `Code | Split | Design` segments and the mode kept per folder, each kind with its
+    own first mode (FXML Code, forms Design) and state file (`fxmlViews.json`, new `formViews.json`; the record is now
+    `DesignerViewState`).
+  - `DesignerLayout`: the five-column surface (left side, hairline, editor area, hairline, right side) and the editor
+    area's three (editor, hairline, preview column), with `AddPreview` (FXML, form, Compose panes), `AddSides` (each
+    designer's own pair, hidden unless its file shows in Design), `AddOverlay` (FXML's drop overlay; forms' Step 4 drag
+    overlay goes here too) and `Arrange(code, divider, preview, designing)`. `Header(title, hint)` moved here from
+    `FxmlDesignerView`.
+  - The tolerant XML scan (`FxmlElements.Scan`) is reused as it is by the form model; it was not moved.
+- `Forms/FormDocumentModel`: `FormNode`s for `<form>`, `<grid>`, `<xy>`, `<scrollpane>`, `<tabbedpane>`,
+  `<splitpane>`, `<toolbar>`, `<component>`, `<hspacer>`, `<vspacer>`, `<nested-form>`, each with its exact
+  `FormSpan` (start, name, start tag end, end, line and column from 1), attributes (entities read), `Id`, `ClassName`
+  (standard class for containers, `Spacer`, the nested form's file), `Binding`, `CustomCreate`, layout manager (grid →
+  GridLayoutManager, xy → XYLayout by default), `RowCount`/`ColumnCount`/gaps/same-size, `Margin`, `Border`,
+  `Constraints` (`border-constraint`, then `grid` with min/preferred/max sizes, `xy`, `tabbedpane`, `splitpane`,
+  `card`…) and `Properties` (value, attributes, `<model>` items). Only elements in a container's `<children>` (or right
+  in the form) are nodes. It never throws: every prefix of a form is read in the tests.
+- `Forms/FormPreviewHost` (`PreviewHost<FormPreviewTarget, FormPreviewRequest>`, `FormPreviewProcess.Start` via
+  `FormPreviewer.Command`/`Locate`), `FormPreviewModel` (labels `JButton runMe`; `Shown(node)` lists class, field name,
+  custom create, constraints, layout, margins, border, properties and id for the strip and the Design side).
+- `Forms/FormDesignerView`: Design's left side is the read-only `FormComponentTree` (`Form (Main) › JPanel panel1 ›
+  JButton runMe`, binding in the accent, text as hint), the right side a read-only Properties list. The chosen node is
+  the caret's: a row chosen moves the caret (and so the canvas outline), a canvas click moves the caret (and so the
+  row). Both sides are `DockPanel`s so Step 4 docks the Palette over the tree and swaps the list for the Property editor.
+- `EditorWindow.Forms.cs`: `FormModes` (after `FxmlModes`), Design first; `SendFormPreview` refuses in a folder not
+  trusted (`FormPreviewRestricted`) without starting anything, and sends `FormPreviewer.ResourceRoots(snapshot,
+  module)` once the project is read, and the design size. `FormBuildNotice()` puts "Maven/Gradle builds do not compile
+  IntelliJ GUI Designer forms…" in the pane's notice, by the snapshot's build system or, before it is read, the root's
+  build files. `PreviewsFollowBuild` (every build end, success or not, and every re-import) restarts the FXML and
+  form previewers and redraws, so rebuilt components load fresh; a hang is the host's restart. `DesignersFollowFile`
+  (was `FxmlFollowsFile`) lays out all three previews; `PreviewersFollowOpenFiles` stops a kept previewer once the
+  last file of its kind closes.
+- Not done here: a navigation-bar outline for `.form` files (FXML has one), and drawing the canvas at once after a
+  designer edit (Step 4's edits will call `DrawNow` as FXML's designer does).
 
 ### Step 4 — Design mode editing
 

@@ -7,6 +7,7 @@ using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using WayfarerWanderer.App.Designer;
 using WayfarerWanderer.App.Shell;
 
 namespace WayfarerWanderer.App.Fxml;
@@ -75,7 +76,7 @@ public sealed class FxmlComponentTree : DockPanel
                 e.Handled = true;
             }
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        Border head = FxmlDesignerView.Header("Component Tree", null);
+        Border head = DesignerLayout.Header("Component Tree", null);
         if (head.Child is Grid grid)
         {
             Grid.SetColumn(count, 1);

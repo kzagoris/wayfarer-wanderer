@@ -94,9 +94,9 @@ public sealed class Language
     public static readonly Language Groovy = new("groovy", "Groovy", ["*.groovy", "*.gradle", "*.gvy", "Jenkinsfile"],
         line: "//", block: ("/*", "*/"), grammar: new("source.groovy", "groovy.tmLanguage.json"));
 
-    /// <summary>XML: Maven's POMs and settings, IntelliJ's modules, JavaFX's layouts and the rest.</summary>
+    /// <summary>XML: Maven's POMs and settings, IntelliJ's modules and GUI Designer forms, JavaFX's layouts and the rest.</summary>
     public static readonly Language Xml = new("xml", "XML",
-        ["*.xml", "*.pom", "*.iml", "*.xsd", "*.xsl", "*.xslt", "*.wsdl", "*.fxml", "*.svg", "*.plist"],
+        ["*.xml", "*.pom", "*.iml", "*.form", "*.xsd", "*.xsl", "*.xslt", "*.wsdl", "*.fxml", "*.svg", "*.plist"],
         block: ("<!--", "-->"), grammar: new("text.xml", "xml.tmLanguage.json", Tags.Xml), folds: FoldScan.Xml);
 
     public static readonly Language Json = new("json", "JSON", ["*.json", "*.jsonc"], line: "//", block: ("/*", "*/"),

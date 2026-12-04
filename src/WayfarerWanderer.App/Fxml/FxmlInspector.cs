@@ -6,6 +6,7 @@ using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
+using WayfarerWanderer.App.Designer;
 using WayfarerWanderer.App.Shell;
 
 namespace WayfarerWanderer.App.Fxml;
@@ -37,7 +38,7 @@ public sealed class FxmlInspector : DockPanel
 
     public FxmlInspector()
     {
-        Border head = FxmlDesignerView.Header("Inspector", null);
+        Border head = DesignerLayout.Header("Inspector", null);
         if (head.Child is Grid grid)
         {
             Grid.SetColumn(subject, 1);

@@ -192,7 +192,7 @@ public sealed partial class EditorWindow
             ForgetLanguage(document.Document);
             NotifyDocumentClosed(document.Path);
             DocumentClosed(document);
-            FxmlPreviewerFollowsOpenFiles();
+            PreviewersFollowOpenFiles();
         }
         closedTabs.Add(new ClosedTab(document.Path, index, caret, scroll, pinned));
         if (closedTabs.Count > ClosedTabsKept)

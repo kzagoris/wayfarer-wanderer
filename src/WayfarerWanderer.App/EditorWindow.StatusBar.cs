@@ -227,7 +227,7 @@ public sealed partial class EditorWindow
         ShowProblemsWidget();
         ShowLanguage();
         BreadcrumbsFollowFile();
-        FxmlFollowsFile();
+        DesignersFollowFile();
         HintsFollowFile();
         DiagnosticsFollowFile();
     }

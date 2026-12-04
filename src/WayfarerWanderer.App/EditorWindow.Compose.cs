@@ -60,8 +60,7 @@ public sealed partial class EditorWindow
         ComposePreviewModel.Changed += (_, _) => OutlineCaretPreview();
         ComposePreviewer.Replied += (_, reply) => ComposePreviewModel.Receive(reply);
         ComposePreviewer.Stopped += (_, why) => ComposePreviewModel.Stopped(why);
-        Grid.SetColumn(ComposePreview, 2);
-        editorArea.Children.Insert(editorArea.Children.IndexOf(FxmlPreview) + 1, ComposePreview);
+        designerLayout.AddPreview(ComposePreview);
         composeBuild = new Debounce(ComposeBuildPause, () =>
         {
             BuildComposePreviews(composeBuildPath);
@@ -72,7 +71,7 @@ public sealed partial class EditorWindow
         ToolTip.SetTip(ComposeModes.Add(ComposeViewMode.Split, "Split", "ComposeSplit"), "The code beside its @Preview functions, drawn");
         ComposeModes.Chosen += (_, mode) => ChooseComposeMode(mode);
         ComposeModes.IsVisible = false;
-        EditorTabs.Tools.Children.Insert(EditorTabs.Tools.Children.IndexOf(FxmlModes) + 1, ComposeModes);
+        EditorTabs.Tools.Children.Insert(EditorTabs.Tools.Children.IndexOf(FormModes) + 1, ComposeModes);
 
         Editor.SelectionChanged += (_, _) => OutlineCaretPreview();
         Closed += (_, _) =>
@@ -88,7 +87,7 @@ public sealed partial class EditorWindow
     {
         bool focused = Editor.IsFocused || Editor.IsKeyboardFocusWithin || ComposeModes.IsKeyboardFocusWithin;
         composeMode = mode;
-        FxmlFollowsFile();
+        DesignersFollowFile();
         if (focused && Editor.IsVisible)
         {
             Editor.Focus();

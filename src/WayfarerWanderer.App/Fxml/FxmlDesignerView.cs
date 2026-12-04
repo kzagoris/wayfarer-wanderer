@@ -8,6 +8,7 @@ using Avalonia.VisualTree;
 using Passenger.Core;
 using Passenger.Editor;
 using Passenger.Text;
+using WayfarerWanderer.App.Designer;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Docking;
 
@@ -185,28 +186,6 @@ public sealed class FxmlDesignerView
     /// <summary>A property set from the Inspector: its name, the value it had (null where it was not set) and the one
     /// it has now (empty where it was removed), raised once the edit is made.</summary>
     public event EventHandler<(string Name, string? Was, string Value)>? PropertySet;
-
-    /// <summary>A header over a side: its title in strong caption type and, right of it, a muted hint.</summary>
-    public static Border Header(string title, string? hint)
-    {
-        Grid row = new() { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = Gaps.Normal };
-        row.Children.Add(new TextBlock { Text = title, Classes = { StyleClasses.Strong, StyleClasses.Caption }, VerticalAlignment = VerticalAlignment.Center });
-        if (hint is not null)
-        {
-            TextBlock said = new() { Text = hint, Classes = { StyleClasses.Caption, StyleClasses.Muted }, VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(said, 1);
-            row.Children.Add(said);
-        }
-        Border header = new()
-        {
-            Padding = new Thickness(Gaps.Wide, Gaps.Small),
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            Child = row,
-            [DockPanel.DockProperty] = Dock.Top,
-        };
-        header.Bind(Border.BorderBrushProperty, header.GetResourceObservable(TokenKeys.Divider));
-        return header;
-    }
 
     /// <summary>Follows a .fxml file's text while Design shows it (null while it does not): read again as it changes,
     /// the canvas drawn again at once after each change rather than once typing pauses.</summary>
@@ -541,11 +520,11 @@ public sealed class FxmlDesignerView
     /// <summary>The frame's box of an element, in the design's units, or null where the frame has none.</summary>
     private Rect? BoxOf(FxmlNode node)
     {
-        FxmlPreviewElement? drawn = Canvas.Model.Elements.FirstOrDefault(e => e.NameStart == node.NameStart);
+        DesignerElement? drawn = Canvas.Model.Elements.FirstOrDefault(e => e.NameStart == node.NameStart);
         return drawn is null ? null : new Rect(drawn.Box.X, drawn.Box.Y, drawn.Box.Width, drawn.Box.Height);
     }
 
     /// <summary>The object a frame's element is, by where its name is in the text as it stands.</summary>
-    private FxmlNode? NodeOf(FxmlPreviewElement element) =>
+    private FxmlNode? NodeOf(DesignerElement element) =>
         Model!.NodeNamedAt(element.NameStart) ?? Model.NodeHolding(element.NameStart);
 }

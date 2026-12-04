@@ -6,6 +6,7 @@ using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using WayfarerWanderer.App.Designer;
 using WayfarerWanderer.App.Shell;
 using Path = Avalonia.Controls.Shapes.Path;
 
@@ -33,7 +34,7 @@ public sealed class FxmlPalette : DockPanel
 
     public FxmlPalette()
     {
-        Children.Add(FxmlDesignerView.Header("Palette", "Drag to canvas"));
+        Children.Add(DesignerLayout.Header("Palette", "Drag to canvas"));
         Filter.Margin = new Thickness(Gaps.Small, Gaps.Small, Gaps.Small, 0);
         Filter[DockProperty] = Dock.Top;
         ToolTip.SetTip(Filter, "Type part of a name: Enter adds the first match after the chosen element, Escape empties the filter");

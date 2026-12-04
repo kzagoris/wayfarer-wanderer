@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Passenger.Core;
 using Passenger.Text;
+using WayfarerWanderer.App.Designer;
 using WayfarerWanderer.App.Fxml;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Navigation;
@@ -30,17 +31,13 @@ public sealed partial class EditorWindow
     /// <summary>Why a folder not trusted draws no preview.</summary>
     public const string FxmlPreviewRestricted = "The preview runs the project's JavaFX code, so it draws once you trust this folder.";
 
-    /// <summary>How wide the designer's sides start.</summary>
-    private const double DesignLeftWidth = 250;
-    private const double DesignRightWidth = 300;
-
-    private readonly Grid editorArea = new() { ColumnDefinitions = new ColumnDefinitions("*,0,0") };
-    private readonly Grid designArea = new() { ColumnDefinitions = new ColumnDefinitions("0,0,*,0,0") };
-    private HairlineDivider fxmlDivider = null!;
-    private HairlineDivider designLeftDivider = null!;
-    private HairlineDivider designRightDivider = null!;
-    private FxmlViewMode fxmlMode = FxmlViewMode.Code;
-    private string? fxmlModeRoot;
+    private readonly DesignerModes<FxmlViewMode> fxmlModes = new(FxmlViewMode.Code, () => EditorApplication.State?.FxmlViews,
+    [
+        (FxmlViewMode.Code, "Code", "FxmlCode", null),
+        (FxmlViewMode.Split, "Split", "FxmlSplit", null),
+        (FxmlViewMode.Design, "Design", "FxmlDesign", "The visual designer: palette, component tree, canvas and Inspector"),
+    ]);
+    private DesignerLayout designerLayout = null!;
 
     /// <summary>The window's FXML previewer.</summary>
     public FxmlPreviewHost FxmlPreviews { get; } = new();
@@ -55,64 +52,43 @@ public sealed partial class EditorWindow
     public FxmlDesignerView FxmlDesigner { get; private set; } = null!;
 
     /// <summary>A .fxml tab's <c>Code | Split | Design</c>, at the tab strip's end.</summary>
-    public Segments<FxmlViewMode> FxmlModes { get; } = new();
+    public Segments<FxmlViewMode> FxmlModes => fxmlModes.Segments;
 
     /// <summary>A .fxml tab's jump to its <c>fx:controller</c>'s source.</summary>
     public Button FxmlControllerButton { get; } = new() { Content = "Controller ↗", Classes = { StyleClasses.Caption }, VerticalAlignment = VerticalAlignment.Center };
 
     /// <summary>How .fxml files are shown in this folder.</summary>
-    public FxmlViewMode FxmlMode => fxmlMode;
+    public FxmlViewMode FxmlMode => fxmlModes.Mode;
 
     /// <summary>Whether the visual designer shows.</summary>
     public bool FxmlDesignShown => FxmlDesigner is { Left.IsVisible: true };
 
-    /// <summary>The editor and, beside it in Split, a .fxml file's preview, with the inline diff over both; in Design the
-    /// designer's sides round the preview.</summary>
+    /// <summary>The editor and, beside it in Split, a designer file's preview (a .fxml file's, a .form file's, a Kotlin
+    /// file's Compose previews), with the inline diff over both; in Design a designer's sides round its preview
+    /// (<see cref="DesignerLayout"/>).</summary>
     private Grid EditorArea()
     {
+        designerLayout = new DesignerLayout(Editor);
         FxmlPreviewModel = new FxmlPreviewModel(SendFxmlPreview);
         FxmlPreview = new FxmlPreviewPane(FxmlPreviewModel) { IsVisible = false, MinWidth = 220 };
         FxmlPreview.ElementClicked += (_, element) => GoToFxmlElement(element);
         FxmlPreviewModel.Changed += (_, _) => OutlineCaretElement();
         FxmlPreviews.Replied += (_, reply) => FxmlPreviewModel.Receive(reply);
         FxmlPreviews.Stopped += (_, why) => FxmlPreviewModel.Stopped(why);
-        fxmlDivider = new HairlineDivider(GridResizeDirection.Columns) { IsVisible = false };
         Editor.MinWidth = 160;
-        Grid.SetColumn(fxmlDivider, 1);
-        Grid.SetColumn(FxmlPreview, 2);
-        Grid.SetColumnSpan(inlineDiffHost, 3);
-        editorArea.Children.Add(Editor);
-        editorArea.Children.Add(fxmlDivider);
-        editorArea.Children.Add(FxmlPreview);
-        editorArea.Children.Add(inlineDiffHost);
+        designerLayout.AddPreview(FxmlPreview);
 
-        FxmlDesigner = new FxmlDesignerView(Editor, FxmlPreview, designArea);
-        FxmlDesigner.Left.IsVisible = FxmlDesigner.Right.IsVisible = false;
+        FxmlDesigner = new FxmlDesignerView(Editor, FxmlPreview, designerLayout.Area);
         FxmlDesigner.Edited += (_, words) => StatusText = words;
         FxmlDesigner.Controllers = model => FxmlControllerOf(SourcePath, model.Text);
         FxmlDesigner.Inspector.ClassExists = qualified => ClassSource(SourcePath, qualified) is not null;
         FxmlDesigner.PropertySet += (_, set) => FollowFxmlRename(set.Name, set.Was, set.Value);
         FxmlDesigner.Inspector.BindAsked += (_, node) => BindFxmlField(node);
         FxmlDesigner.Inspector.HandlerAsked += (_, asked) => CreateFxmlHandler(asked.Node, asked.Event);
-        designLeftDivider = new HairlineDivider(GridResizeDirection.Columns) { IsVisible = false };
-        designRightDivider = new HairlineDivider(GridResizeDirection.Columns) { IsVisible = false };
-        Grid.SetColumn(designLeftDivider, 1);
-        Grid.SetColumn(editorArea, 2);
-        Grid.SetColumn(designRightDivider, 3);
-        Grid.SetColumn(FxmlDesigner.Right, 4);
-        Grid.SetColumnSpan(FxmlDesigner.Overlay, 5);
-        designArea.Children.Add(FxmlDesigner.Left);
-        designArea.Children.Add(designLeftDivider);
-        designArea.Children.Add(editorArea);
-        designArea.Children.Add(designRightDivider);
-        designArea.Children.Add(FxmlDesigner.Right);
-        designArea.Children.Add(FxmlDesigner.Overlay);
+        designerLayout.AddSides(FxmlDesigner.Left, FxmlDesigner.Right);
+        designerLayout.AddOverlay(FxmlDesigner.Overlay);
 
-        FxmlModes.Add(FxmlViewMode.Code, "Code", "FxmlCode");
-        FxmlModes.Add(FxmlViewMode.Split, "Split", "FxmlSplit");
-        ToolTip.SetTip(FxmlModes.Add(FxmlViewMode.Design, "Design", "FxmlDesign"), "The visual designer: palette, component tree, canvas and Inspector");
         FxmlModes.Chosen += (_, mode) => ChooseFxmlMode(mode);
-        FxmlModes.IsVisible = false;
         FxmlControllerButton.IsVisible = false;
         FxmlControllerButton.Click += (_, _) => OpenFxmlController();
         EditorTabs.Tools.Children.Add(FxmlModes);
@@ -121,18 +97,12 @@ public sealed partial class EditorWindow
         Editor.SelectionChanged += (_, _) => OutlineCaretElement();
         // In Design the editor has no width but would still take typing: whatever hands it the keys (a tab chosen, a
         // dialog closed) hands them to the component tree instead.
-        Editor.GotFocus += (_, _) =>
-        {
-            if (FxmlDesignShown)
-            {
-                FxmlDesigner.Tree.FocusRows();
-            }
-        };
+        Editor.GotFocus += (_, _) => FocusDesignerTree();
         Editor.PropertyChanged += (_, e) =>
         {
             if (e.Property == Visual.IsVisibleProperty)
             {
-                FxmlFollowsFile();
+                DesignersFollowFile();
             }
         };
         Closed += (_, _) =>
@@ -141,8 +111,11 @@ public sealed partial class EditorWindow
             FxmlPreviews.Dispose();
             FxmlPreviewModel.Dispose();
         };
+        AddFormDesigner();
         AddComposePreview();
-        return designArea;
+        Grid.SetColumnSpan(inlineDiffHost, 3);
+        designerLayout.EditorArea.Children.Add(inlineDiffHost);
+        return designerLayout.Area;
     }
 
     /// <summary>Whether a path is a .fxml file's.</summary>
@@ -153,12 +126,8 @@ public sealed partial class EditorWindow
     {
         bool focused = Editor.IsFocused || Editor.IsKeyboardFocusWithin || FxmlModes.IsKeyboardFocusWithin
             || FxmlDesigner.Left.IsKeyboardFocusWithin || FxmlDesigner.Right.IsKeyboardFocusWithin;
-        fxmlMode = mode;
-        if (Session?.Root is { } root && EditorApplication.State?.FxmlViews is { } kept)
-        {
-            kept.Set(kept.Value.Chosen(root, mode.ToString()));
-        }
-        FxmlFollowsFile();
+        fxmlModes.Choose(Session?.Root, mode);
+        DesignersFollowFile();
         if (!focused)
         {
             return;
@@ -173,23 +142,34 @@ public sealed partial class EditorWindow
         }
     }
 
-    /// <summary>The file shown changed, or the editor was hidden or shown: a .fxml file's tools and preview follow it.</summary>
-    private void FxmlFollowsFile()
+    /// <summary>In Design, the keys go to the designer's component tree rather than to the editor that has no width.</summary>
+    private void FocusDesignerTree()
     {
-        if (FxmlPreview is null || ComposePreview is null)
+        if (FxmlDesignShown)
+        {
+            FxmlDesigner.Tree.FocusRows();
+        }
+        else if (FormDesignShown)
+        {
+            FormDesigner.Tree.FocusRows();
+        }
+    }
+
+    /// <summary>The file shown changed, or the editor was hidden or shown: a designer file's tools, preview and designer
+    /// follow it (a .fxml file's here, a .form file's in <c>EditorWindow.Forms.cs</c>, a Kotlin file's Compose previews in
+    /// <c>EditorWindow.Compose.cs</c>), laid out by <see cref="DesignerLayout"/>.</summary>
+    private void DesignersFollowFile()
+    {
+        if (FxmlPreview is null || ComposePreview is null || FormPreview is null)
         {
             return;
         }
-        if (Session?.Root != fxmlModeRoot)
-        {
-            fxmlModeRoot = Session?.Root;
-            fxmlMode = fxmlModeRoot is { } root && EditorApplication.State?.FxmlViews.Value.ModeOf(root) is { } kept
-                && Enum.TryParse(kept, out FxmlViewMode mode) ? mode : FxmlViewMode.Code;
-        }
+        fxmlModes.Follow(Session?.Root);
         string? path = Editor.IsVisible && !inlineDiffHost.IsVisible ? SourcePath : null;
         bool fxml = IsFxml(path);
+        bool form = IsForm(path);
         // A Kotlin file with @Preview functions shows them in the same column, in Split (EditorWindow.Compose.cs).
-        bool composed = !fxml && HasComposePreviews(path);
+        bool composed = !fxml && !form && HasComposePreviews(path);
         bool composeShown = composed && composeMode == ComposeViewMode.Split;
         // A controller's .java (it has @FXML) jumps the other way, to the view naming it.
         bool controllerShown = !fxml && path is not null && Path.GetExtension(path).Equals(".java", StringComparison.OrdinalIgnoreCase)
@@ -202,42 +182,35 @@ public sealed partial class EditorWindow
             FxmlControllerButton.IsEnabled = true;
             ToolTip.SetTip(FxmlControllerButton, "Open the view whose fx:controller is this class");
         }
-        FxmlModes.Choice = fxmlMode;
-        bool split = fxml && fxmlMode == FxmlViewMode.Split;
-        bool design = fxml && fxmlMode == FxmlViewMode.Design;
-        bool previewed = split || design;
+        FxmlModes.Choice = fxmlModes.Mode;
+        bool fxmlSplit = fxml && fxmlModes.Mode == FxmlViewMode.Split;
+        bool fxmlDesign = fxml && fxmlModes.Mode == FxmlViewMode.Design;
+        (bool formSplit, bool formDesign) = FormModesFollowFile(form);
+        bool split = fxmlSplit || formSplit || composeShown;
+        bool design = fxmlDesign || formDesign;
         // Design keeps the editor (its text, caret and undo are the designer's) but gives it no width.
-        editorArea.ColumnDefinitions[0].Width = design ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+        designerLayout.Arrange(code: !design, divider: split, preview: split || design, designing: design);
         Editor.MinWidth = design ? 0 : 160;
-        editorArea.ColumnDefinitions[1].Width = split || composeShown ? new GridLength(1) : new GridLength(0);
-        editorArea.ColumnDefinitions[2].Width = previewed || composeShown ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        fxmlDivider.IsVisible = split || composeShown;
-        FxmlPreview.IsVisible = previewed;
-        FxmlPreview.Designing = design;
-        if (design != FxmlDesigner.Left.IsVisible)
-        {
-            designArea.ColumnDefinitions[0].Width = design ? new GridLength(DesignLeftWidth) : new GridLength(0);
-            designArea.ColumnDefinitions[1].Width = design ? new GridLength(1) : new GridLength(0);
-            designArea.ColumnDefinitions[3].Width = design ? new GridLength(1) : new GridLength(0);
-            designArea.ColumnDefinitions[4].Width = design ? new GridLength(DesignRightWidth) : new GridLength(0);
-        }
-        FxmlDesigner.Left.IsVisible = FxmlDesigner.Right.IsVisible = designLeftDivider.IsVisible = designRightDivider.IsVisible = design;
-        FxmlDesigner.Follow(design ? Editor.Document : null);
+        FxmlPreview.IsVisible = fxmlSplit || fxmlDesign;
+        FxmlPreview.Designing = fxmlDesign;
+        FxmlDesigner.Left.IsVisible = FxmlDesigner.Right.IsVisible = fxmlDesign;
+        FxmlDesigner.Follow(fxmlDesign ? Editor.Document : null);
+        FormFollowsFile(path, formSplit, formDesign);
         if (design && Editor.IsKeyboardFocusWithin)
         {
             // Another file shown in Design while the editor had the keys (a tab chosen from a .java file): the editor keeps
             // its focus without being focused again, so the keys go to the tree here.
-            FxmlDesigner.Tree.FocusRows();
+            FocusDesignerTree();
         }
         if (fxml)
         {
             ShowFxmlController();
         }
-        if (previewed)
+        if (fxmlSplit || fxmlDesign)
         {
             bool followed = FxmlPreviewModel.Path == path;
             FxmlPreviewModel.Follow(Editor.Document, path);
-            if (!followed || (FxmlPreviewModel.Frame is null && FxmlPreviewModel.Empty is null && !FxmlPreviewModel.Typing.IsWaiting))
+            if (!followed || (FxmlPreviewModel.Frame is null && FxmlPreviewModel.Empty is null && !FxmlPreviewModel.Typing.IsWaiting && !FxmlPreviewModel.IsDrawing))
             {
                 FxmlPreviewModel.DrawNow();
             }
@@ -247,16 +220,21 @@ public sealed partial class EditorWindow
             FxmlPreviewModel.Follow(null, null);
             FxmlPreview.Outlined = null;
         }
-        FxmlPreviewerFollowsOpenFiles();
+        PreviewersFollowOpenFiles();
         ComposeFollowsFile(path, composed, composeShown);
     }
 
-    /// <summary>No .fxml file left open (the last one closed, shown or not): the previewer kept hidden goes with it.</summary>
-    private void FxmlPreviewerFollowsOpenFiles()
+    /// <summary>No .fxml (or .form) file left open (the last one closed, shown or not): the previewer kept hidden goes
+    /// with it.</summary>
+    private void PreviewersFollowOpenFiles()
     {
         if (!documents.Keys.Any(IsFxml))
         {
             FxmlPreviews.Restart();
+        }
+        if (!documents.Keys.Any(IsForm))
+        {
+            FormPreviews.Restart();
         }
     }
 
@@ -269,35 +247,43 @@ public sealed partial class EditorWindow
         ToolTip.SetShowOnDisabled(FxmlControllerButton, true);
     }
 
-    /// <summary>Draws the preview again where it shows: the folder trusted or read since, a build done, a new model.</summary>
+    /// <summary>Draws the previews again where they show: the folder trusted or read since, a build done, a new model.</summary>
     private void RedrawFxmlPreview()
     {
         if (FxmlPreview is { IsVisible: true } && FxmlPreviewModel.Path is not null)
         {
             FxmlPreviewModel.DrawNow();
         }
+        RedrawFormPreview();
         RedrawComposePreview();
     }
 
     /// <summary>A build ended or the project was read again: the previewer starts again on the new classes and classpath.</summary>
     private void FollowFxmlBuilds(ProjectSession session)
     {
-        // The Compose previews follow too (EditorWindow.Compose.cs): drawn again, or kept as they were after a failed build.
         void Built(bool succeeded)
         {
-            if (Session != session)
+            if (Session == session)
             {
-                return;
+                PreviewsFollowBuild(succeeded);
             }
-            FxmlPreviews.Restart();
-            if (FxmlPreview is { IsVisible: true } && FxmlPreviewModel.Path is not null)
-            {
-                FxmlPreviewModel.DrawNow();
-            }
-            FollowComposeBuild(succeeded);
         }
         session.BuildEnded += succeeded => UiThread.Post(() => Built(succeeded));
         session.SnapshotChanged += () => Built(true);
+    }
+
+    /// <summary>A build ended (or the project was read again): the FXML and form previewers start again on the new classes,
+    /// drawing again where they show; the Compose previews follow too (EditorWindow.Compose.cs), drawn again, or kept as
+    /// they were after a failed build.</summary>
+    internal void PreviewsFollowBuild(bool succeeded)
+    {
+        FxmlPreviews.Restart();
+        if (FxmlPreview is { IsVisible: true } && FxmlPreviewModel.Path is not null)
+        {
+            FxmlPreviewModel.DrawNow();
+        }
+        FormFollowsBuild();
+        FollowComposeBuild(succeeded);
     }
 
     /// <summary>Sends a drawing to the previewer of the file's module; why not where the folder is not trusted (no
@@ -326,7 +312,7 @@ public sealed partial class EditorWindow
 
     /// <summary>A click on the preview: the caret to the element's name in its start tag, the keys to the editor (to the
     /// component tree in Design, where the element is chosen).</summary>
-    private void GoToFxmlElement(FxmlPreviewElement element)
+    private void GoToFxmlElement(DesignerElement element)
     {
         TextSnapshot text = Editor.Document.Snapshot;
         Editor.GoTo(text.GetPosition(Math.Clamp(element.NameStart, 0, text.Length)));
