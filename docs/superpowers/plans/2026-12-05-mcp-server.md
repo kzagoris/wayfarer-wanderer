@@ -586,19 +586,82 @@ Pre-existing:
 
 ## Phase 3: tools that change things
 
-- [ ] `edit`, `save_all`, `rename`, `format`, `code_actions`, `apply_code_action`, `replace_in_files`. Each is one Undo
+- [x] `edit`, `save_all`, `rename`, `format`, `code_actions`, `apply_code_action`, `replace_in_files`. Each is one Undo
   step, and the agent's tab opens behind the person's without moving their caret.
-- [ ] `build`, `run`, `stop`, `output`, `tests_list`, `tests_run`, through `ProjectSession`, so the Build/Run/Test tool
+- [x] `build`, `run`, `stop`, `output`, `tests_list`, `tests_run`, through `ProjectSession`, so the Build/Run/Test tool
   windows show what the agent started. Progress goes out through `AgentCall` every 10 s so long Maven/Gradle builds don't
   time out (OpenCode's 60 s).
-- [ ] The debugger: `breakpoint_set`, `debug_start`, `debug_step`, `debug_continue`, `debug_pause`, `debug_evaluate`,
+- [x] The debugger: `breakpoint_set`, `debug_start`, `debug_step`, `debug_continue`, `debug_pause`, `debug_evaluate`,
   `debug_state`, `debug_input`. Each waits until the program stops and answers with the place and the locals.
-- [ ] `vcs_commit`, `vcs_checkout`, `vcs_stash`, `vcs_resolve`, `terminal_run`, `settings_set` (enforcing
+- [x] `vcs_commit`, `vcs_checkout`, `vcs_stash`, `vcs_resolve`, `terminal_run`, `settings_set` (enforcing
   `AppSettings.PersonsAlone` with tool-level refusal tests for `mcpServer`, `agentFolders` and `terminalShell`),
   `ide_action`, and the `app_*` input tools on `app ide` (with Passenger's `KeptFromAgents` guard covering protected
   dialogs and their owned popups).
-- [ ] Untrusted refusals (list above), tested on a fresh, untrusted copy of a fixture.
-- [ ] Tests ported from `McpBuildConfigurationTests`, `McpDebuggingTests`, `McpRefactorTests`, `McpIdeTests`.
+- [x] Untrusted refusals (list above), tested on a fresh, untrusted copy of a fixture.
+- [x] Tests ported from `McpBuildConfigurationTests`, `McpDebuggingTests`, `McpRefactorTests`, `McpIdeTests`.
+
+### Phase 3 outcome
+
+- **What was done.** Implemented all Phase 3 changing tools on `WayfarerTools`, wired through `ProjectSession`,
+  `EditorWindow`, `JvmLanguageClient`, `JvmBuild`, `JvmLaunch`, `JvmInteractiveDebugger`, `VcsController`,
+  `TerminalPanel` (`AgentShell` behind the person's tab) and `ActionRegistry`:
+  - Editing, refactoring & search: `edit`, `save_all`, `rename` (including `MixedMethodRename` and `RenameProvider` test
+    seam), `format`, `code_actions`, `apply_code_action`, `replace_in_files`, plus `diagnostics` waiting briefly for
+    fresh language-server publications (`WaitForDiagnosticsForAgentAsync` + `AgentDiagnosticsFor`). Every edit opens
+    behind the person's active tab without moving their caret (`OpenDocumentBehind`), applies as a single Undo step
+    (`ApplyEditsAsOneUndo`), respects `AgentReach.Changes`, and refuses read-only or outside-folder files.
+  - Build, run, tests & Hot Reload: `build`, `run`, `stop`, `output` (`build`/`run`/`debug`/`terminal`), `tests_list`,
+    `tests_run`, `hot_reload`, reporting `AgentCall` progress on long waits and updating the Build/Run/Tests tool windows.
+  - Debugger: `breakpoint_set` (without switching active tab), `debug_start`, `debug_state` (`stop`, `breakpoints`,
+    `reference` expansion), `debug_step` (`over`/`into`/`out`), `debug_continue`, `debug_pause`, `debug_evaluate`
+    (expression evaluation and `value` variable mutation), `debug_input`.
+  - VCS, terminal, settings, actions & IDE window input: `vcs_log` extended with `path` + `startLine`/`endLine` file
+    history (per Phase 1 outcome), `vcs_commit` (whole, partial `lines`, `stage`, `amend`), `vcs_checkout`, `vcs_stash`,
+    `vcs_resolve`, `terminal_run`, `settings_set` (enforcing `AppSettings.PersonsAlone` atomically for `mcpServer`,
+    `agentFolders`, `terminalShell`), `ide_action` (always refusing `app.trustFolder` and untrusted code-running actions),
+    and `app_click`, `app_type`, `app_key`, `app_scroll` on `app ide` via Avalonia raw input (`RawInputBridge`) with
+    `EditorWindow.KeptFromAgents` blocking `SettingsDialog`, `ProjectTrustDialog`, `ConfirmDialog`, `AgentAdmissionDialog`,
+    `AgentToolDialog`, active `agentDialogs`, their owned dialogs/popups (`PopupRoot`), and `TrustBanner` (by selector or
+    raw coordinates).
+  - Updated Phase 2 consent/settings/instructions copy (`AgentAdmissionDialog`, `Declared.McpServer`,
+    `SettingsDialog.Mcp.cs`, `McpHost.Instructions`) now that Phase 3 registers asking tools.
+- **Bugs caught and fixed while implementing and testing.**
+  - `AgentSocket.OnOwnWindows`: omitting `app` on `app_click`/`app_type`/`app_key`/`app_scroll` defaults to `ide`, so
+    `OnOwnWindows` now treats omitted `app` as own-windows too (preventing bypass of the own-windows consent warning).
+  - `AppSettings.Clamped()`: restored the `foreach (Setting setting in Declared.All)` clamping loop from upstream
+    Passenger so numeric settings (such as `caretWidth`) are clamped consistently on `SettingsStore` updates and
+    `settings_set`.
+  - `JunitTestModel.TestInvocation`: Maven Surefire 3.5.3 ignores `-Dsurefire.reportsDirectory` (not a CLI user
+    property) and fails multi-module `-pl app -am -Dtest=...` builds on upstream modules with no matching tests unless
+    `-Dsurefire.failIfNoSpecifiedTests=false` is passed. Added `Prepare()` (clears stale module `target/surefire-reports`
+    before Maven starts), fallback report copying in `Complete()`, and `-Dsurefire.failIfNoSpecifiedTests=false` for
+    filtered Maven runs.
+  - `ProjectSession.DebugAsync`: added `useGiven: true` for agent launches so `debug_start` argument overrides are not
+    overwritten by a saved launch configuration.
+- **What changed from the plan.**
+  - Included `hot_reload` and `vcs_log` file/line history (`path`/`startLine`/`endLine`) in Phase 3 alongside the listed
+    tools.
+  - Added `[Collection(JvmTrustCollection.Name)]` to the new Phase 3 MCP test classes so tests mutating `WorkspaceTrust`
+    or running Maven/Gradle serialize cleanly with the rest of the JVM test suites.
+- **End-to-end check and suite.**
+  - End-to-end `--mcp-attach` test (`McpAttachTests.AnAgentEditsBuildsTestsAndDebugsTheMavenFixtureOverAttach`) ran in
+    `omabox` against a copy of `tests/fixtures/jvm/maven`: `edit` → `build` → `tests_run` → `breakpoint_set` →
+    `debug_start` → `debug_step` → `debug_evaluate` → `debug_continue` all passed end to end.
+  - Build: `dotnet build WayfarerWanderer.slnx -c Debug --no-restore` — 0 warnings, 0 errors.
+  - Focused run (`Mcp*`, `NoPassengerInUiTests`, `AgentSetupTests`) in `omabox`: 121 total, 119 passed, 2 skipped
+    (Windows-only + `WAYFARER_LANGUAGE_ACCEPTANCE=1`), 0 failed.
+  - Full suite in `omabox` (`--overlay artifacts/test-results`, `JAVA_HOME` at `temurin-26.0.2+101`): 923 total, 877
+    passed, 45 skipped, 1 failed (`FxmlControllerSyncTests.RenamingAnIdInTheInspectorRenamesTheFieldAndItsUses` hit a
+    pre-existing Maven background-import status-text ticker race under full-suite load; passes 100% when run alone).
+- **What Phase 4 must know.**
+  - All Phase 3 per-tool consent (`AgentToolDialog`), full-access (`request_full_access`), untrusted-folder
+    (`McpTools.Untrusted`), `AgentCall` progress, behind-tab (`OpenDocumentBehind`) and single-Undo
+    (`ApplyEditsAsOneUndo`) infrastructure is now active and tested.
+  - Phase 4 tools (`usages`, `hierarchy`, `refactor`, `library_search`, `library_add`, `jdks`, `project_structure`,
+    `debug_attach`) should follow the same `ConnectedTool.Asks` annotations (`ReadOnly = true` for queries,
+    `Destructive = true` for mutating tools), `McpTools.Untrusted` already lists `library_add` and `debug_attach`, and
+    `McpWindowTests.TheReadOnlyToolsAnswerOverTheSocket` checks exact tool annotation sets so new Phase 4 tools should
+    be added to its lists.
 
 ## Phase 4: missing language features and Java-only tools
 
