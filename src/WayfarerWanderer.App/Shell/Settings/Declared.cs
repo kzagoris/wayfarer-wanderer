@@ -283,6 +283,6 @@ public static class Declared
 
     public static readonly ToggleSetting McpServer = new(s => s.McpServer, (s, v) => s with { McpServer = v },
         new(D.McpServerPage, "Enable MCP server", D.McpWords,
-            "Agents started with --mcp-attach can use this window without asking to read and search files, ask the language servers about symbols and problems, inspect Git status and history, read settings and see the window. "
-            + "Off, the window asks before letting each agent in. Either way, the window asks before an agent opens another folder here."));
+            "Agents started with --mcp-attach can join this window without asking to read and search files, inspect symbols, problems, Git history and settings, and see the window. "
+            + "Off, the window asks before letting each agent in. Either way, the window asks before an agent changes files, builds, runs, tests, debugs, uses Git or the terminal, changes settings, drives the window, or opens another folder here."));
 }

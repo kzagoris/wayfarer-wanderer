@@ -48,6 +48,9 @@ public sealed class ConfirmDialog : IdeWindow
         init => confirm.IsDefault = value;
     }
 
+    /// <summary>Why an agent's input may not answer this question, or null when nothing beyond the dialog's own guard applies.</summary>
+    public string? PersonsAlone { get; init; }
+
     /// <summary>Whether the person agreed, once they answered: what a question shown without waiting on it reads as it
     /// closes.</summary>
     public bool? Answered { get; private set; }

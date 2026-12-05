@@ -1,6 +1,7 @@
-// From Passenger 494009d7 src/Passenger.App/ToolWindows/TerminalPanel.cs, MIT (notices/Passenger/LICENSE): its shells
-// alone, without run configurations' programs, the agents' shell or a .NET installation's PATH.
+// From Passenger 91ab762a src/Passenger.App/ToolWindows/TerminalPanel.cs, MIT (notices/Passenger/LICENSE): its shells
+// and Agent Shell, without run configurations' programs or a .NET installation's PATH.
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
@@ -39,6 +40,17 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
     private readonly Func<string> folder;
     private int opened;
     private bool firstComing;
+    private (TerminalTab Tab, Task<(TerminalSession Shell, string? Problem)> Ready)? agents;
+
+    /// <summary>The tab name for the agents' own shell.</summary>
+    public const string AgentShellName = "Agent Shell";
+
+    /// <summary>How long the agents' shell is given to prompt as it starts.</summary>
+    private static readonly TimeSpan AgentPromptLimit = TimeSpan.FromSeconds(20);
+
+    /// <summary>The shell agents' commands run in (terminal_run), in a tab of its own, never a person's: null until the first
+    /// is started (<see cref="AgentShellAsync"/>), and again once its shell has ended.</summary>
+    public TerminalSession? AgentShell => agents is { } own && tabs.Contains(own.Tab) ? own.Tab.Session : null;
 
     /// <param name="folder">Where a new shell starts: the folder the window holds, else the home folder.</param>
     public TerminalPanel(Func<string> folder)
@@ -134,6 +146,81 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
             session.Screen.Feed($"{Product.Name} could not start a shell: {failed.Message}\r\n");
         }
         return session;
+    }
+
+    /// <summary>The shell agents' commands run in, at its first prompt, in the window's one tab of it: the one running or
+    /// starting, else one started in the open folder, in place of one that could not start; shown with the keys only where
+    /// <paramref name="show"/> says, else shown only while no tab is, the keys left where they are. Its problem is why it
+    /// could not start, or ended before it prompted, else null.</summary>
+    public Task<(TerminalSession Shell, string? Problem)> AgentShellAsync(bool show)
+    {
+        UiThread.Check();
+        int at = tabs.Count;
+        if (agents is { } own && tabs.IndexOf(own.Tab) is int index and >= 0)
+        {
+            if (!own.Ready.IsCompleted || own.Tab.Session.IsRunning)
+            {
+                return own.Ready;
+            }
+            at = index;
+            tabs.RemoveAt(at);
+            IdeErrors.Observe(own.Tab.Session.DisposeAsync().AsTask());
+        }
+        TerminalSession session = new(view.Session?.Screen.Columns ?? 120, view.Session?.Screen.Rows ?? 30);
+        TerminalTab tab = new(session, AgentShellName);
+        tabs.Insert(at, tab);
+        if (show || ActiveTab is null)
+        {
+            Show(tab, focus: show);
+        }
+        int code = 0;
+        session.Exited += (_, exited) =>
+        {
+            code = exited;
+            Close(tab);
+        };
+        Task<(TerminalSession, string?)> ready = StartAsync();
+        agents = (tab, ready);
+        return ready;
+
+        async Task<(TerminalSession, string?)> StartAsync()
+        {
+            (string App, string[] Arguments)? given = Shell;
+            string program = (given ?? TerminalSession.DefaultShell()).App;
+            try
+            {
+                if (given is { } custom && string.IsNullOrWhiteSpace(custom.App))
+                {
+                    throw new InvalidOperationException("the Shell path in Settings names no program to start");
+                }
+                string zsh = await BackgroundWork.Run(() => FirstOnPath.ZshFolder(Path.Combine(State.StateStore.DefaultRoot, "cache", "terminal")));
+                await session.StartAsync(folder(), given?.App, given?.Arguments, marks: zsh);
+            }
+            catch (Exception failed) when (failed is IOException or InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception)
+            {
+                session.Screen.Feed($"{Product.Name} could not start a shell: {failed.Message}\r\n");
+                return (session, $"{Product.Name} could not start the Agent Shell's shell, '{program}': {failed.Message}");
+            }
+            long began = Stopwatch.GetTimestamp();
+            long changed = began;
+            int version = -1;
+            while (Stopwatch.GetElapsedTime(began) < AgentPromptLimit
+                && (Prompt(session.Screen).Length == 0 || Stopwatch.GetElapsedTime(changed) < TimeSpan.FromMilliseconds(300)))
+            {
+                if (!session.IsRunning)
+                {
+                    string said = string.Join(' ', session.Screen.Lines.Select(l => l.Text().Trim()).Where(l => l.Length > 0)).Trim();
+                    return (session, $"The Agent Shell's shell, '{program}', ended as it started, with exit code {code}{(said.Length > 0 ? $": {said}" : string.Empty)}");
+                }
+                if (session.Screen.Version != version)
+                {
+                    version = session.Screen.Version;
+                    changed = Stopwatch.GetTimestamp();
+                }
+                await Task.Delay(50);
+            }
+            return (session, null);
+        }
     }
 
     /// <summary>The text before the cursor on its line, which at a shell waiting for a command is its prompt.</summary>

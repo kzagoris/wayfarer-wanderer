@@ -2,7 +2,10 @@
 // (a Wayfarer is one window a process); the screenshot's agent and the inspector's refusals cut; clicking the status
 // bar's agent mark when no question waits opens the list of connected agents and lets the person shut them out.
 using System.Net.Sockets;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.VisualTree;
 using Passenger.Core;
 using WayfarerWanderer.App.Mcp;
 using WayfarerWanderer.App.Shell;
@@ -346,6 +349,40 @@ public sealed partial class EditorWindow
     {
         agentWork.Remove(title);
         ShowAgents();
+    }
+
+    /// <summary>Why an agent's input (app_click, app_type, app_key, app_scroll on app ide) may not reach one of Wayfarer's
+    /// own windows, popups or controls, else null: Settings, the workspace trust dialog or Safe Mode trust banner, any
+    /// confirmation dialog, or any question Wayfarer asks the person on an agent's behalf, plus every popup or dialog owned
+    /// by any of them.</summary>
+    internal string? KeptFromAgents(object? reached)
+    {
+        UiThread.Check();
+        if (reached is Visual visual && (ReferenceEquals(visual, TrustBanner) || TrustBanner.IsVisualAncestorOf(visual)))
+        {
+            return "Trusting a folder is the person's alone: no agent's input reaches Trust Project";
+        }
+        TopLevel? start = reached as TopLevel ?? (reached is Visual v ? TopLevel.GetTopLevel(v) : null);
+        for (TopLevel? at = start; at is not null; at = at is PopupRoot { ParentTopLevel: { } parent } ? parent : (at as Window)?.Owner)
+        {
+            if (at is SettingsDialog)
+            {
+                return "Settings is the person's alone: no agent's input reaches it (settings_set changes what an agent may)";
+            }
+            if (at is ProjectTrustDialog)
+            {
+                return "Trusting a folder is the person's alone: no agent's input reaches the trust dialog";
+            }
+            if (at is Window asking && (agentDialogs.Contains(asking) || asking is AgentAdmissionDialog or AgentToolDialog))
+            {
+                return $"\"{asking.Title}\" is {Product.Name}'s question to the person on an agent's behalf: only they answer it, never an agent's input";
+            }
+            if (at is ConfirmDialog confirm)
+            {
+                return confirm.PersonsAlone ?? $"\"{confirm.Title}\" is a confirmation dialog for the person alone: no agent's input reaches it";
+            }
+        }
+        return null;
     }
 
     /// <summary>The status bar's mark on agents: a question one waits on first, which the person may not have seen, then

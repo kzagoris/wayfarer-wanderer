@@ -41,19 +41,28 @@ public static class McpHost
         "way by meaning rather than by text: find_symbol finds a class or member by name, outline lists a file's classes and members with their " +
         "lines, and symbol_info and definition follow the symbol at a line and column, across Java and Kotlin (a Java call of a Kotlin function " +
         "leads to the Kotlin that declares it); find_in_files searches text. editor_text reads a file with its lines numbered, unsaved changes " +
-        "included; diagnostics lists the problems the language servers last reported for it (as the Problems window does, so a change made a " +
-        "moment before may not be in them yet), or with no path the Problems window's. A code tool waits for the language server and the " +
-        "folder's import to be done, so it never answers half a workspace. Also version control (vcs_status, vcs_log), the settings " +
-        $"(settings), the IDE's actions (ide_actions) and {Product.Name}'s own window (app_windows, app_tree and app_screenshot with app ide).\n\n" +
+        "included; edit replaces text, save_all saves every dirty file, replace_in_files replaces across files, format formats a file, rename " +
+        "renames a symbol across Java and Kotlin, and code_actions / apply_code_action list and apply quick fixes and refactorings (every edit " +
+        "is one Undo step, opening tabs behind the person's without moving their caret). diagnostics waits briefly for fresh problems after an " +
+        "edit and lists the problems for a file or the whole workspace. A code tool waits for the language server and the folder's import to be " +
+        "done, so it never answers half a workspace.\n\n" +
+        "Build, run, test and debug through the IDE: build compiles with Maven or Gradle and reports diagnostics, run launches a main class or " +
+        "Gradle task, stop stops running or debugged programs, output reads Build / Run / Debug / Terminal output, tests_list and tests_run " +
+        "discover and run JUnit tests, and hot_reload swaps changed classes into a paused or running debug session. Debug with breakpoint_set, " +
+        "debug_start, debug_state, debug_step, debug_continue, debug_pause, debug_evaluate (reading or setting variables) and debug_input. " +
+        "Also version control (vcs_status, vcs_log including file/line history, vcs_commit, vcs_checkout, vcs_stash, vcs_resolve), the terminal " +
+        $"(terminal_run), settings (settings, settings_set — refusing mcpServer, agentFolders and terminalShell), IDE actions (ide_actions, " +
+        $"ide_action), and {Product.Name}'s own windows (app_windows, app_tree, app_screenshot, app_click, app_type, app_key, app_scroll with app ide).\n\n" +
         $"Attached to a person's {Product.Name} (--mcp-attach), the first call joins the {Product.Name} window open on the agent's folder (the " +
         $"folder after --mcp-attach, else the agent's working folder). With none open, it starts {Product.Name} on that folder, in a window the " +
         "person sees, and waits for it. Unless the person has turned on Enable MCP server, or let agents into that folder always, the window asks " +
         "them to let the agent in. The person is also asked before a call of a tool that changes something (allowing that call alone or the tool " +
-        "until the agent disconnects or the window opens another folder; reading and open never ask for tool permission), and before it opens " +
-        "another folder in their window. When a build registers tools that ask per call, an agent about to change several things can ask once with " +
-        "request_full_access, which the person may answer by allowing every such tool until it disconnects. A call waits for each answer 2 minutes " +
-        "at most, telling its progress meanwhile when asked to; one refused or left unanswered says so, and a later call asks again. Where the " +
-        "person has not trusted the folder, none of its code runs until they trust it (no Maven or Gradle import, no language server), and the code tools say so.";
+        "until the agent disconnects or the window opens another folder; reading, open, save_all, stop and stepping/continuing/pausing a running " +
+        "debug session never ask for tool permission), and before it opens another folder in their window. An agent about to change several things " +
+        "can ask once with request_full_access, which the person may answer by allowing every asking tool until it disconnects. A call waits for " +
+        "each answer 2 minutes at most, telling its progress meanwhile when asked to; one refused or left unanswered says so, and a later call asks " +
+        "again. Where the person has not trusted the folder, none of its code runs until they trust it (no Maven or Gradle import, no language " +
+        "server, and build, run, tests_run, debug_start, hot_reload and terminal_run refuse until trusted).";
 
     /// <summary>The server as an agent sees it, whichever way it is reached.</summary>
     internal static Implementation ServerInfo => new()

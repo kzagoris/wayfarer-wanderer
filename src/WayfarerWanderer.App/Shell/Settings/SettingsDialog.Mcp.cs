@@ -58,7 +58,7 @@ public sealed partial class SettingsDialog
                 new TextBlock { Classes = { StyleClasses.PaneTitle }, Text = "Set up an agent" },
                 Muted($"Each runs this copy of {Product.Name}, by its own path, with --mcp-attach. An agent has {Product.Name}'s tools from its start; "
                     + $"its first call joins the window open on the folder it works in, or starts {Product.Name} on that folder, in a window you see. "
-                    + "That window asks you before it lets the agent in and before it opens another folder here, "
+                    + "That window asks you before it lets the agent in, before a tool changes files or runs code, and before it opens another folder here, "
                     + "and a call waits 2 minutes at most for each answer, telling the agent so."),
             },
         });

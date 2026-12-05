@@ -432,7 +432,7 @@ public sealed class AgentConnection(CancellationToken gone, bool attached)
         {
             return null;
         }
-        bool own = OnOwnWindows(arguments);
+        bool own = OnOwnWindows(tool.Name, arguments);
         string key = own ? $"{tool.Name} {WayfarerTools.OwnWindows}" : tool.Name;
         string named = own ? $"{tool.Name} in {Product.Name}'s own windows (app {WayfarerTools.OwnWindows})" : tool.Name;
         (Admission said, string? folder) = await AnswerAsync(window, key, named, takenAway => window.AllowAgentAsync(Agent, tool.Name, tool.Title ?? tool.Name, own,
@@ -566,11 +566,21 @@ public sealed class AgentConnection(CancellationToken gone, bool attached)
     /// <summary>Whether the person allowed the tool keyed so for the session, or every tool at once.</summary>
     private bool Allows(string key) => allowed.Contains(key) || allowed.Contains(EveryTool);
 
-    /// <summary>Whether a call gives its input to Wayfarer's own windows (an app_ tool's app ide), where it does what the
-    /// person's would.</summary>
-    private static bool OnOwnWindows(IDictionary<string, JsonElement>? arguments) =>
-        arguments is not null && arguments.TryGetValue("app", out JsonElement app) && app.ValueKind == JsonValueKind.String
-        && app.GetString() == WayfarerTools.OwnWindows;
+    /// <summary>Whether a call gives its input to Wayfarer's own windows (an app_ input tool whose app is omitted or ide),
+    /// where it does what the person's would.</summary>
+    private static bool OnOwnWindows(string toolName, IDictionary<string, JsonElement>? arguments)
+    {
+        if (toolName is not (McpTools.AppClick or McpTools.AppType or McpTools.AppKey or McpTools.AppScroll))
+        {
+            return arguments is not null && arguments.TryGetValue("app", out JsonElement other) && other.ValueKind == JsonValueKind.String
+                && string.Equals(other.GetString(), WayfarerTools.OwnWindows, StringComparison.OrdinalIgnoreCase);
+        }
+        if (arguments is null || !arguments.TryGetValue("app", out JsonElement app) || app.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+        {
+            return true;
+        }
+        return app.ValueKind == JsonValueKind.String && string.Equals(app.GetString(), WayfarerTools.OwnWindows, StringComparison.OrdinalIgnoreCase);
+    }
 
     private void Forget(string tool, Asked asked)
     {
