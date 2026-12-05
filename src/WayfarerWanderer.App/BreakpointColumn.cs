@@ -35,6 +35,37 @@ public sealed class BreakpointColumn(Action<int> clickLine) : IGutterColumn
 
     internal int[] DebugLines() => [.. lines.Order().Select(line => line + 1)];
 
+    /// <summary>The 1-based breakpoint lines currently set in <paramref name="path"/>.</summary>
+    internal int[] LinesFor(string path) =>
+        sources.TryGetValue(path, out HashSet<int>? set) ? [.. set.Order().Select(line => line + 1)] : [];
+
+    /// <summary>Sets a 0-based breakpoint line in <paramref name="path"/> without switching the active editor tab.</summary>
+    internal void Set(string path, int line)
+    {
+        if (!sources.TryGetValue(path, out HashSet<int>? set))
+        {
+            sources[path] = set = [];
+        }
+        if (set.Add(line) && selectedPath is not null && Passenger.Core.PathNames.Same(selectedPath, path))
+        {
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    /// <summary>Removes a 0-based breakpoint line from <paramref name="path"/> without switching the active editor tab.</summary>
+    internal bool Remove(string path, int line)
+    {
+        if (!sources.TryGetValue(path, out HashSet<int>? set) || !set.Remove(line))
+        {
+            return false;
+        }
+        if (selectedPath is not null && Passenger.Core.PathNames.Same(selectedPath, path))
+        {
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
+        return true;
+    }
+
     internal IReadOnlyDictionary<string, int[]> Snapshot() => sources
         .Where(pair => pair.Value.Count > 0)
         .ToDictionary(pair => pair.Key, pair => pair.Value.Order().Select(line => line + 1).ToArray(),

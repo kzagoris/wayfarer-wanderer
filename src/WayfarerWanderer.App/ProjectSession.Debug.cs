@@ -15,24 +15,48 @@ public sealed partial class ProjectSession
     /// <summary>Whether a debug session runs now (paused or not), as against a build, test or run.</summary>
     public bool IsDebugging => debugger is not null;
 
+    /// <summary>The active interactive debugger while a debug session runs.</summary>
+    internal JvmInteractiveDebugger? Debugger => debugger;
+
+    /// <summary>The latest pause snapshot while suspended, cleared when execution resumes or ends.</summary>
+    internal JvmDebugPause? LastPause { get; private set; }
+
+    /// <summary>Monotonically incremented on every pause so callers waiting on a step or continue never miss a fast stop.</summary>
+    internal int DebugStopCount { get; private set; }
+
+    /// <summary>Exit code of the most recently ended debuggee, if it exited cleanly.</summary>
+    internal int? LastDebugExitCode { get; private set; }
+
+    /// <summary>Error message if the most recent debug session failed to launch or run.</summary>
+    internal string? LastDebugError { get; private set; }
+
     public event Action<JvmDebugFrame>? PausedAt;
+
+    /// <summary>Raised on the UI thread with the full pause snapshot when the debugger suspends.</summary>
+    internal event Action<JvmDebugPause>? Paused;
+
+    /// <summary>Raised on the UI thread when a debug session ends.</summary>
+    internal event Action? DebugEnded;
 
     /// <summary>Raised on the window's thread as the target runs on after a stop, or the session ends.</summary>
     public event Action? Resumed;
 
-    public Task DebugAsync(JvmLaunchConfiguration configuration, IReadOnlyDictionary<string, int[]> breakpoints)
+    public Task DebugAsync(JvmLaunchConfiguration configuration, IReadOnlyDictionary<string, int[]> breakpoints, bool useGiven = false)
     {
         WorkspaceTrust.Check(Root);
         if (IsRunning) throw new InvalidOperationException("Another workspace command is running.");
-        return debugWork = DebugLoopAsync(configuration, breakpoints);
+        return debugWork = DebugLoopAsync(configuration, breakpoints, useGiven);
     }
 
-    private async Task DebugLoopAsync(JvmLaunchConfiguration configuration, IReadOnlyDictionary<string, int[]> breakpoints)
+    private async Task DebugLoopAsync(JvmLaunchConfiguration configuration, IReadOnlyDictionary<string, int[]> breakpoints, bool useGiven)
     {
         CancellationTokenSource running = BeginOperation(default);
         TaskCompletionSource ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
         var active = new JvmInteractiveDebugger(DebugWindow.Console);
         debugger = active;
+        LastPause = null;
+        LastDebugExitCode = null;
+        LastDebugError = null;
         DebugWindow.Attach(active);
         void IfCurrent(Action update) => OnUi(() =>
         {
@@ -43,8 +67,11 @@ public sealed partial class ProjectSession
         active.Paused += pause => IfCurrent(() =>
         {
             IsPaused = true;
+            LastPause = pause;
+            DebugStopCount++;
             DebugWindow.ShowPause(pause);
             if (pause.Frames.FirstOrDefault(frame => frame.Path is not null) is { } top) PausedAt?.Invoke(top);
+            Paused?.Invoke(pause);
         });
         DebugWindow.Status = "Starting debugger…";
         BuildWindow.Reset();
@@ -52,9 +79,12 @@ public sealed partial class ProjectSession
         try
         {
             WorkspaceSnapshot snapshot = Snapshot ?? await ImportAsync(running.Token);
-            var saved = (await launches.ListAsync(running.Token)).FirstOrDefault(item =>
-                item.MainClass == configuration.MainClass && snapshot.Module(item.Module) == snapshot.Module(configuration.Module));
-            await active.StartAsync(snapshot, saved ?? configuration, breakpoints, running.Token);
+            JvmLaunchConfiguration effective = useGiven
+                ? configuration
+                : (await launches.ListAsync(running.Token)).FirstOrDefault(item =>
+                    item.MainClass == configuration.MainClass && snapshot.Module(item.Module) == snapshot.Module(configuration.Module))
+                    ?? configuration;
+            await active.StartAsync(snapshot, effective, breakpoints, running.Token);
             ready = true;
             if (!IsPaused) DebugWindow.Status = "Running";
             foreach (var (path, lines) in pendingBreakpoints.ToArray())
@@ -68,6 +98,7 @@ public sealed partial class ProjectSession
         catch (Exception error)
         {
             status = error.Message;
+            LastDebugError = error.Message;
             BuildWindow.AppendError(error.Message);
         }
         finally
@@ -75,15 +106,21 @@ public sealed partial class ProjectSession
             ready = false;
             debugger = null;
             IsPaused = false;
+            LastPause = null;
             pendingBreakpoints.Clear();
             try { await active.DisposeAsync(); }
             finally
             {
                 DebugWindow.Detach(active);
+                LastDebugExitCode = active.ExitCode;
                 if (active.ExitCode is int code && status == "Debugger finished") status = $"Process finished with exit code {code}";
                 DebugWindow.Status = status;
                 EndOperation(running);
-                OnUi(() => Resumed?.Invoke());
+                OnUi(() =>
+                {
+                    Resumed?.Invoke();
+                    DebugEnded?.Invoke();
+                });
             }
         }
     }
@@ -103,13 +140,16 @@ public sealed partial class ProjectSession
     internal async Task ResumeAsync(Func<JvmInteractiveDebugger, Task> command)
     {
         if (!IsPaused || debugger is not { } active) return;
+        JvmDebugPause? previous = LastPause;
         IsPaused = false;
+        LastPause = null;
         DebugWindow.ShowRunning();
         Resumed?.Invoke();
         try { await command(active); }
         catch (Exception error) when (active == debugger)
         {
             IsPaused = true;
+            LastPause = previous;
             DebugWindow.Status = error.Message;
         }
     }

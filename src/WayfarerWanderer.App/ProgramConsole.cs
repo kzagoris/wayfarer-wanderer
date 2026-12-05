@@ -30,6 +30,16 @@ public sealed class ProgramConsole : DockPanel, IJvmProgramHost
     /// <summary>Whether a program runs in the console now.</summary>
     public bool IsRunning => session?.IsRunning == true;
 
+    /// <summary>Sends text to the running program's standard input.</summary>
+    internal void WriteInput(string text)
+    {
+        if (session is not { IsRunning: true } active)
+        {
+            throw new InvalidOperationException("No program is running in this console");
+        }
+        active.Write(text);
+    }
+
     /// <summary>Everything the console shows, its scrollback first, each line's trailing blanks dropped.</summary>
     public string Text
     {
