@@ -1,0 +1,569 @@
+using System.ComponentModel;
+using System.Globalization;
+using System.Text;
+using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
+using Passenger.Core;
+using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.Jvm;
+
+namespace WayfarerWanderer.App.Mcp;
+
+/// <summary>The build, run, stop, output, unit-test and Hot Reload tools, driven through <see cref="ProjectSession"/> so
+/// the Build, Run and Tests tool windows show what the agent started, and long runs report progress through
+/// <see cref="AgentCall"/>.</summary>
+public sealed partial class WayfarerTools
+{
+    [McpServerTool(Name = McpTools.Build, Title = "Build", Destructive = true), Description(
+        "Builds the open Maven, Gradle or IntelliJ project (or one module, as workspace lists them), saving open modified files " +
+        "first and showing output in the Build tool window. task defaults to the project's build (or build, rebuild, clean, " +
+        "package, or a Maven goal / Gradle task). Returns whether it succeeded, its errors and warnings, and the output's last " +
+        "lines when it failed (output of build has them all).")]
+    public Task<BuildResult> Build(
+        string? module = null,
+        string? task = null,
+        CancellationToken cancel = default) => OnUi(cancel, async () =>
+    {
+        ProjectSession session = await WithServerAsync((say, within) => window.AgentSessionAsync(say, within), cancel);
+        if (session.IsRunning)
+        {
+            throw new InvalidOperationException("A build or run is already under way: stop ends it");
+        }
+        WorkspaceSnapshot snapshot = session.Snapshot!;
+        EnsureAllSaved();
+        window.ToolDock.ShowBehind(ToolWindowIds.Build);
+
+        JvmModule? targetModule = null;
+        if (!string.IsNullOrWhiteSpace(module))
+        {
+            targetModule = ResolveModule(snapshot, module);
+        }
+
+        string label = targetModule?.Name ?? session.Name;
+        AgentCall.Say(string.IsNullOrWhiteSpace(task) ? $"Building {label}" : $"Building {label} ({task.Trim()})");
+        try
+        {
+            ProcessResult built;
+            string trimmedTask = task?.Trim() ?? string.Empty;
+            if (targetModule is not null)
+            {
+                if (trimmedTask.Length == 0 || trimmedTask.Equals("build", StringComparison.OrdinalIgnoreCase))
+                {
+                    built = await session.BuildModuleAsync(targetModule.Id, "classes", cancel);
+                }
+                else
+                {
+                    IReadOnlyList<string> words = VmOptionsLine.Split(trimmedTask);
+                    built = await session.BuildAsync(JvmBuild.ModuleOnly(snapshot, targetModule.Id), words[0], [.. words.Skip(1)], cancel);
+                }
+            }
+            else if (trimmedTask.Length == 0 || trimmedTask.Equals("build", StringComparison.OrdinalIgnoreCase))
+            {
+                (string Task, IReadOnlyList<string> Arguments) run = ProjectBuildTasks.Of(ProjectBuildKind.Build, snapshot.BuildSystem)
+                    ?? throw new InvalidOperationException($"Build is not available for {snapshot.BuildSystem}");
+                built = await session.BuildAsync(".", run.Task, run.Arguments, cancel, heading: $"Building {session.Name}…");
+            }
+            else if (NamedBuildKind(trimmedTask) is { } kind)
+            {
+                (string Task, IReadOnlyList<string> Arguments) run = ProjectBuildTasks.Of(kind, snapshot.BuildSystem)
+                    ?? throw new InvalidOperationException($"{trimmedTask} is not available for {snapshot.BuildSystem} projects");
+                built = await session.BuildAsync(".", run.Task, run.Arguments, cancel);
+            }
+            else
+            {
+                IReadOnlyList<string> words = VmOptionsLine.Split(trimmedTask);
+                built = await session.BuildAsync(".", words[0], [.. words.Skip(1)], cancel, heading: $"Running {trimmedTask}…");
+            }
+
+            List<Finding> problems = ParseBuildFindings(built.Output, session.Root);
+            int errors = problems.Count(p => p.Severity == "error");
+            int warnings = problems.Count(p => p.Severity == "warning");
+            string summary = built.ExitCode == 0
+                ? $"Build succeeded in {Durations.Said(built.Elapsed)}"
+                : $"Build failed (exit code {built.ExitCode}) in {Durations.Said(built.Elapsed)}";
+            string? tail = built.ExitCode == 0 || built.Output.Count == 0
+                ? null
+                : TailLines([.. built.Output.Select(o => OutputDiagnostics.BuildText(o.Line))], 120);
+            BuildResult result = new(built.ExitCode == 0, summary, errors, warnings, [], tail);
+            int kept = AgentAnswers.Fitting(problems, Size, Math.Max(0, Room(result)));
+            return result with
+            {
+                Problems = kept == problems.Count ? problems : [.. problems.Take(kept)],
+                More = kept < problems.Count ? AgentAnswers.More(problems.Count - kept, "problem", "output of build shows the full build log") : null,
+            };
+        }
+        finally
+        {
+            AgentCall.Say(null);
+        }
+    });
+
+    [McpServerTool(Name = McpTools.Run, Title = "Run a configuration", Destructive = true), Description(
+        "Runs a configuration as Run does (a saved Gradle configuration by name, a main class as 'module: class' or class name, " +
+        "or the toolbar's chosen one by default), saving modified files and building first, and waits up to waitSeconds for it " +
+        "to end. Returns whether it is still running, its exit code once it has one, status, and the last lines of output.")]
+    public Task<RunResult> Run(
+        string? configuration = null,
+        string? arguments = null,
+        int waitSeconds = 30,
+        CancellationToken cancel = default) => OnUi(cancel, async () =>
+    {
+        ProjectSession session = await WithServerAsync((say, within) => window.AgentSessionAsync(say, within), cancel);
+        if (session.IsRunning)
+        {
+            throw new InvalidOperationException("A build or run is already under way: stop ends it");
+        }
+        (GradleRunConfiguration? gradle, JvmLaunchConfiguration? main, string label) =
+            await window.ResolveAgentLaunchAsync(configuration, arguments, forDebug: false, cancel);
+        EnsureAllSaved();
+        if (main is not null)
+        {
+            window.EnsureAgentLaunchJdkReady(session, main);
+        }
+
+        TimeSpan limit = TimeSpan.FromSeconds(Math.Clamp(waitSeconds, 0, 600));
+        AgentCall.Say($"Running {label}: waiting up to {Durations.Said(limit)} for it to end");
+        try
+        {
+            Task<ProcessResult> running = gradle is not null
+                ? window.StartGradleRunForAgentAsync(session, gradle)
+                : window.StartMainRunForAgentAsync(session, main!);
+            Shell.IdeErrors.Observe(running);
+
+            bool finished = await WaitForTaskAsync(running, limit, cancel);
+            if (!finished)
+            {
+                string liveOutput = gradle is not null
+                    ? TailLines([.. window.BuildTool.Output], 200)
+                    : TailText(window.RunTool.Console.Text, 200);
+                return new RunResult(true, null, $"Running {label}", liveOutput);
+            }
+
+            ProcessResult result = await running;
+            if (gradle is not null)
+            {
+                string gradleOut = TailLines([.. window.BuildTool.Output], 200);
+                string status = result.ExitCode == 0
+                    ? $"{label} finished with exit code 0"
+                    : $"{label} failed with exit code {result.ExitCode}";
+                return new RunResult(false, result.ExitCode, status, gradleOut);
+            }
+
+            // Let ProgramConsole finish pumping the final PTY output lines if the program ran there.
+            await Task.Delay(50, cancel);
+            string consoleText = window.RunTool.Console.Text;
+            string output = consoleText.Length > 0
+                ? TailText(consoleText, 200)
+                : TailLines([.. window.BuildTool.Output], 200);
+            if (consoleText.Length == 0 && result.ExitCode != 0)
+            {
+                throw new InvalidOperationException($"{label} failed before starting (exit code {result.ExitCode}):\n{output}");
+            }
+            return new RunResult(false, result.ExitCode, $"{label} exited with code {result.ExitCode}", output);
+        }
+        finally
+        {
+            AgentCall.Say(null);
+        }
+    });
+
+    [McpServerTool(Name = McpTools.Stop, Title = "Stop", Destructive = false), Description(
+        "Stops whatever build, run, test, debug session or import is currently running in the workspace.")]
+    public Task<string> Stop(CancellationToken cancel = default) => OnUi(cancel, async () =>
+        await window.StopForAgentAsync() ? "Stopped" : "Nothing is running, so nothing was stopped");
+
+    [McpServerTool(Name = McpTools.Output, Title = "A console's last lines", ReadOnly = true), Description(
+        "The last lines of a console. of run (the default, unless debugging): what Run's program wrote. of debug: the debugged " +
+        "program's console. of build: the Build tool window's output. of terminal: the Terminal tool window's active tab.")]
+    public Task<string> Output(
+        string? of = null,
+        int lines = 200,
+        CancellationToken cancel = default) => OnUi(cancel, () =>
+    {
+        if (lines < 1)
+        {
+            throw new ArgumentException($"lines is {lines}: a console's last lines are 1 or more");
+        }
+        string target = of ?? (window.Session is { IsDebugging: true } && !window.RunTool.Console.IsRunning ? "debug" : "run");
+        string text = target.ToLowerInvariant() switch
+        {
+            "build" => window.BuildTool.Output.Count == 0
+                ? "The Build console is empty"
+                : TailLines([.. window.BuildTool.Output], lines),
+            "run" => window.RunTool.Console.Text is { Length: > 0 } runText
+                ? TailText(runText, lines)
+                : "Run has produced no console output yet",
+            "debug" => window.DebugTool.Console.Text is { Length: > 0 } debugText
+                ? TailText(debugText, lines)
+                : "Debug has produced no console output yet",
+            "terminal" => window.TerminalPanel.ActiveTab is { } shell
+                ? TailTerminal(shell.Session, lines)
+                : throw new InvalidOperationException("The terminal has no shell running"),
+            _ => throw new ArgumentException($"No console '{of}'; there are run, debug, build and terminal", nameof(of)),
+        };
+        return Task.FromResult(text);
+    });
+
+    [McpServerTool(Name = McpTools.TestsList, Title = "The unit tests", ReadOnly = true), Description(
+        "The JUnit tests discovered in the workspace's test source roots and the results from the last test run, each with its " +
+        "full name, state (passed, failed, skipped, notRun) and file:line. filter narrows by substring of the full name; state " +
+        "narrows by state.")]
+    public Task<CallToolResult> TestsList(
+        [Description("Part of a test's full name (package.Class.method)")] string? filter = null,
+        [Description("passed, failed, skipped or notRun")] string? state = null,
+        int limit = 200,
+        CancellationToken cancel = default) => OnUi(cancel, async () =>
+    {
+        if (limit < 1)
+        {
+            throw new ArgumentException($"limit {limit} lists nothing: give 1 or more");
+        }
+        string? wantedState = state is null ? null : state.ToLowerInvariant() switch
+        {
+            "passed" => "passed",
+            "failed" => "failed",
+            "skipped" => "skipped",
+            "notrun" => "notRun",
+            _ => throw new ArgumentException($"No state '{state}'; there are passed, failed, skipped and notRun"),
+        };
+        await OpenedAsync(cancel);
+        if (window.Session is not { } session)
+        {
+            throw new InvalidOperationException($"{Refusals.NoFolder}: open opens one");
+        }
+        if (session.IsImporting)
+        {
+            await session.WaitForImportAsync(cancel);
+        }
+
+        List<TestInfoRow> rows = [];
+        Dictionary<string, int> byFullName = new(StringComparer.Ordinal);
+        if (session.Snapshot is { } snapshot)
+        {
+            foreach (EditorWindow.DiscoveredTest test in window.DiscoverTestsForAgent(snapshot))
+            {
+                byFullName[test.FullName] = rows.Count;
+                rows.Add(new TestInfoRow(test.FullName, "notRun", string.Create(CultureInfo.InvariantCulture, $"{Relative(test.Path)}:{test.Line}")));
+            }
+        }
+        foreach (JunitCase ran in window.TestsTool.Cases)
+        {
+            string full = string.IsNullOrWhiteSpace(ran.ClassName) ? ran.DisplayName : $"{ran.ClassName}.{ran.DisplayName}";
+            string bareMethod = ran.DisplayName.IndexOf('(') is int paren and > 0 ? ran.DisplayName[..paren] : ran.DisplayName;
+            string canonicalKey = string.IsNullOrWhiteSpace(ran.ClassName) ? bareMethod : $"{ran.ClassName}.{bareMethod}";
+            string outcome = ran.Outcome switch
+            {
+                TestOutcome.Passed => "passed",
+                TestOutcome.Failed => "failed",
+                _ => "skipped",
+            };
+            string? loc = ran.SourcePath is { Length: > 0 } p
+                ? ran.Line is int l ? string.Create(CultureInfo.InvariantCulture, $"{Relative(p)}:{l}") : Relative(p)
+                : null;
+            if (byFullName.TryGetValue(canonicalKey, out int existing))
+            {
+                rows[existing] = rows[existing] with { State = outcome, Location = loc ?? rows[existing].Location };
+            }
+            else
+            {
+                rows.Add(new TestInfoRow(full, outcome, loc));
+            }
+        }
+
+        List<TestInfoRow> matched = [.. rows.Where(r =>
+            (filter is null || r.Name.Contains(filter, StringComparison.OrdinalIgnoreCase))
+            && (wantedState is null || r.State == wantedState))];
+        (IReadOnlyList<TestInfoRow> kept, string? more) = AgentAnswers.Listed(matched, limit, "test", "filter or state narrows them, a larger limit lists them");
+        (kept, string? cut) = AgentAnswers.Within(kept, Size, AgentAnswers.MostCharacters - WordsRoom, "test", "filter or state narrows them");
+        return Listed(kept, more ?? cut);
+    });
+
+    [McpServerTool(Name = McpTools.TestsRun, Title = "Run unit tests", Destructive = true), Description(
+        "Builds and runs JUnit tests through the project's Maven or Gradle wrapper, showing results in the Tests tool window " +
+        "and build output in Build. filter selects a class (AppTest, example.AppTest), a method (AppTest#greets or " +
+        "AppTest.greets) or a substring matching a discovered test; module narrows to one module. Returns the summary counts " +
+        "and every failure with its location and details.")]
+    public Task<TestRunInfo> TestsRun(
+        string? filter = null,
+        string? module = null,
+        CancellationToken cancel = default) => OnUi(cancel, async () =>
+    {
+        ProjectSession session = await WithServerAsync((say, within) => window.AgentSessionAsync(say, within), cancel);
+        if (session.IsRunning)
+        {
+            throw new InvalidOperationException("A build or run is already under way: stop ends it");
+        }
+        WorkspaceSnapshot snapshot = session.Snapshot!;
+        if (snapshot.BuildSystem == JvmBuildSystem.Idea)
+        {
+            throw new InvalidOperationException("IntelliJ projects have no Maven or Gradle JUnit runner");
+        }
+        EnsureAllSaved();
+
+        JvmModule? targetModule = string.IsNullOrWhiteSpace(module) ? null : ResolveModule(snapshot, module);
+        TestSelector selector = BuildTestSelector(snapshot, targetModule, filter);
+
+        window.ToolDock.ShowBehind(ToolWindowIds.Tests);
+        window.BuildTool.Reset();
+        AgentCall.Say(string.IsNullOrWhiteSpace(filter)
+            ? $"Running unit tests{(targetModule is null ? string.Empty : $" in {targetModule.Name}")}"
+            : $"Running unit tests matching '{filter.Trim()}'");
+        try
+        {
+            TestRunResult result = await session.TestAsync(selector, cancel);
+            int passed = result.Cases.Count(c => c.Outcome == TestOutcome.Passed);
+            int failed = result.Cases.Count(c => c.Outcome == TestOutcome.Failed);
+            int skipped = result.Cases.Count(c => c.Outcome == TestOutcome.Skipped);
+            List<TestFailure> failures = [.. result.Cases
+                .Where(c => c.Outcome == TestOutcome.Failed)
+                .Select(c => new TestFailure(
+                    string.IsNullOrWhiteSpace(c.ClassName) ? c.DisplayName : $"{c.ClassName}.{c.DisplayName}",
+                    c.SourcePath is { Length: > 0 } p ? c.Line is int l ? string.Create(CultureInfo.InvariantCulture, $"{Relative(p)}:{l}") : Relative(p) : null,
+                    AgentAnswers.Cut(c.Detail ?? string.Empty, 4_000)))];
+
+            string summary = result.Cases.Count == 0
+                ? result.ExitCode == 0 ? "No tests ran" : $"Test build failed (exit code {result.ExitCode})"
+                : $"{passed} passed, {failed} failed, {skipped} skipped";
+            string? output = result.ExitCode != 0 && result.Cases.Count == 0
+                ? TailLines([.. window.BuildTool.Output], 120)
+                : null;
+
+            TestRunInfo info = new(summary, passed, failed, skipped, [], output);
+            int kept = AgentAnswers.Fitting(failures, Size, Math.Max(0, Room(info)));
+            return info with
+            {
+                Failures = kept == failures.Count ? failures : [.. failures.Take(kept)],
+                More = kept < failures.Count ? AgentAnswers.More(failures.Count - kept, "failure", "filter narrows the test run") : null,
+            };
+        }
+        finally
+        {
+            AgentCall.Say(null);
+        }
+    });
+
+    [McpServerTool(Name = McpTools.HotReload, Title = "Apply Hot Reload changes", Destructive = true), Description(
+        "Applies saved edits to the Compose for Desktop program running under Run with Compose Hot Reload, saving modified " +
+        "open files first and running the module's reload task.")]
+    public Task<HotReloadInfo> HotReload(CancellationToken cancel = default) => OnUi(cancel, async () =>
+    {
+        ProjectSession session = await WithServerAsync((say, within) => window.AgentSessionAsync(say, within), cancel);
+        if (session.HotReloading is not { } module)
+        {
+            throw new InvalidOperationException("Compose Hot Reload is not running: start a Compose Gradle module with Run with Compose Hot Reload first");
+        }
+        EnsureAllSaved();
+        AgentCall.Say($"Reloading {module.Name}");
+        try
+        {
+            ProcessResult? result = await session.HotReloadAsync(cancel);
+            if (result is null)
+            {
+                throw new InvalidOperationException("Compose Hot Reload ended before changes could be reloaded");
+            }
+            string? tail = result.ExitCode == 0 || result.Output.Count == 0
+                ? null
+                : TailLines([.. result.Output.Select(o => OutputDiagnostics.BuildText(o.Line))], 80);
+            return new HotReloadInfo(
+                result.ExitCode == 0 ? "applied" : "failed",
+                result.ExitCode == 0
+                    ? $"Reloaded {module.Name} in {Durations.Said(result.Elapsed)}"
+                    : $"Reload of {module.Name} failed (exit code {result.ExitCode})",
+                tail);
+        }
+        finally
+        {
+            AgentCall.Say(null);
+        }
+    });
+
+    private void EnsureAllSaved()
+    {
+        (_, IReadOnlyList<(string Path, string Why)> failed) = window.SaveAllForAgent();
+        if (failed.Count > 0)
+        {
+            throw new InvalidOperationException($"Could not save modified files first: {string.Join(", ", failed.Select(f => $"{Relative(f.Path)} ({f.Why})"))}");
+        }
+    }
+
+    private static JvmModule ResolveModule(WorkspaceSnapshot snapshot, string name) =>
+        snapshot.Modules.FirstOrDefault(m => string.Equals(m.Name, name, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(m.Id, name, StringComparison.OrdinalIgnoreCase))
+        ?? throw new ArgumentException($"No module is named '{name}'; workspace lists: {string.Join(", ", snapshot.Modules.Select(m => m.Name))}");
+
+    private static ProjectBuildKind? NamedBuildKind(string task) => task.ToLowerInvariant() switch
+    {
+        "rebuild" => ProjectBuildKind.Rebuild,
+        "clean" => ProjectBuildKind.Clean,
+        "package" => ProjectBuildKind.Package,
+        _ => null,
+    };
+
+    private TestSelector BuildTestSelector(WorkspaceSnapshot snapshot, JvmModule? targetModule, string? filter)
+    {
+        string moduleId = targetModule?.Id ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(filter))
+        {
+            return new TestSelector(snapshot.BuildSystem, moduleId, string.Empty);
+        }
+        string query = filter.Trim();
+        IReadOnlyList<EditorWindow.DiscoveredTest> discovered = window.DiscoverTestsForAgent(snapshot);
+        if (targetModule is not null)
+        {
+            discovered = [.. discovered.Where(d => string.Equals(d.ModuleId, targetModule.Id, StringComparison.OrdinalIgnoreCase))];
+        }
+
+        // Exact Class#method notation.
+        if (query.IndexOf('#') is int hash and > 0)
+        {
+            string cls = query[..hash].Trim();
+            string method = query[(hash + 1)..].Trim();
+            EditorWindow.DiscoveredTest? match = discovered.FirstOrDefault(d =>
+                (d.ClassName.Equals(cls, StringComparison.OrdinalIgnoreCase) || d.ClassName.EndsWith("." + cls, StringComparison.OrdinalIgnoreCase))
+                && d.MethodName.Equals(method, StringComparison.OrdinalIgnoreCase));
+            return new TestSelector(snapshot.BuildSystem, match?.ModuleId ?? DefaultTestModule(snapshot, targetModule), match?.ClassName ?? cls, match?.MethodName ?? method);
+        }
+
+        List<EditorWindow.DiscoveredTest> matchingMethods = [.. discovered.Where(d =>
+            d.FullName.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || d.MethodName.Equals(query, StringComparison.OrdinalIgnoreCase))];
+        if (matchingMethods.Count == 1)
+        {
+            EditorWindow.DiscoveredTest only = matchingMethods[0];
+            bool classMatched = only.ClassName.Equals(query, StringComparison.OrdinalIgnoreCase)
+                || only.ClassName.EndsWith("." + query, StringComparison.OrdinalIgnoreCase);
+            return new TestSelector(snapshot.BuildSystem, only.ModuleId, only.ClassName, classMatched ? null : only.MethodName);
+        }
+        if (matchingMethods.Count > 1)
+        {
+            string[] distinctClasses = [.. matchingMethods.Select(m => m.ClassName).Distinct(StringComparer.Ordinal)];
+            if (distinctClasses.Length == 1)
+            {
+                return new TestSelector(snapshot.BuildSystem, matchingMethods[0].ModuleId, distinctClasses[0]);
+            }
+        }
+        return new TestSelector(snapshot.BuildSystem, DefaultTestModule(snapshot, targetModule), query);
+    }
+
+    private static string DefaultTestModule(WorkspaceSnapshot snapshot, JvmModule? targetModule)
+    {
+        if (targetModule is not null)
+        {
+            return targetModule.Id;
+        }
+        JvmModule[] withTests = [.. snapshot.Modules.Where(m => m.SourceRoots.Any(r => r.Kind is JvmSourceKind.TestJava or JvmSourceKind.TestKotlin))];
+        return withTests.Length == 1 ? withTests[0].Id : string.Empty;
+    }
+
+    private List<Finding> ParseBuildFindings(IReadOnlyList<ProcessOutput> output, string root)
+    {
+        List<Finding> findings = [];
+        HashSet<(string, int, int, string)> seen = [];
+        foreach (ProcessOutput item in output)
+        {
+            string line = OutputDiagnostics.BuildText(item.Line);
+            if (OutputDiagnostics.Location(line) is not { } loc)
+            {
+                continue;
+            }
+            string? colour = OutputDiagnostics.Colour(line);
+            string severity = colour == TokenKeys.Syntax_BuildWarning ? "warning" : "error";
+            string path = Path.IsPathRooted(loc.Path) ? loc.Path : Path.Combine(root, loc.Path);
+            string relative = Relative(PathNames.Canonical(path));
+            string message = line.Trim();
+            if (seen.Add((relative, loc.Line, loc.Column, message)))
+            {
+                findings.Add(new Finding(severity, null, message, relative, loc.Line, loc.Column));
+            }
+        }
+        return findings;
+    }
+
+    private static async Task<bool> WaitForTaskAsync(Task task, TimeSpan limit, CancellationToken cancel)
+    {
+        if (task.IsCompleted)
+        {
+            return true;
+        }
+        if (limit <= TimeSpan.Zero)
+        {
+            return false;
+        }
+        using CancellationTokenSource wait = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        wait.CancelAfter(limit);
+        try
+        {
+            await task.WaitAsync(wait.Token);
+            return true;
+        }
+        catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
+        {
+            return task.IsCompleted;
+        }
+    }
+
+    private static string TailText(string text, int maxLines) =>
+        TailLines(text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'), maxLines);
+
+    private static string TailLines(IReadOnlyList<string> all, int maxLines)
+    {
+        int start = Math.Max(0, all.Count - maxLines);
+        int room = AgentAnswers.MostCharacters - WordsRoom;
+        List<string> kept = [];
+        int total = 0;
+        for (int i = all.Count - 1; i >= start; i--)
+        {
+            string line = all[i];
+            if (kept.Count > 0 && total + line.Length + 1 > room)
+            {
+                break;
+            }
+            kept.Add(line.Length > room ? AgentAnswers.Cut(line, room) : line);
+            total += kept[^1].Length + 1;
+        }
+        kept.Reverse();
+        return string.Join('\n', kept);
+    }
+
+    private static string TailTerminal(Passenger.Terminal.TerminalSession session, int maxLines)
+    {
+        List<string> all = [];
+        foreach (Passenger.Terminal.TerminalLine line in session.Screen.Scrollback)
+        {
+            all.Add(line.Text().TrimEnd());
+        }
+        foreach (Passenger.Terminal.TerminalLine line in session.Screen.Lines)
+        {
+            all.Add(line.Text().TrimEnd());
+        }
+        while (all.Count > 0 && all[^1].Length == 0)
+        {
+            all.RemoveAt(all.Count - 1);
+        }
+        return TailLines(all, maxLines);
+    }
+}
+
+/// <summary>The outcome of build: whether it succeeded, summary, error/warning counts, parsed findings, and output tail when failed.</summary>
+public sealed record BuildResult(bool Succeeded, string Message, int Errors, int Warnings, IReadOnlyList<Finding> Problems, string? Output)
+{
+    public string? More { get; init; }
+}
+
+/// <summary>The outcome of run: whether the program is still running, exit code once ended, status, and recent output.</summary>
+public sealed record RunResult(bool Running, int? ExitCode, string Status, string Output);
+
+/// <summary>A unit test as tests_list lists it.</summary>
+public sealed record TestInfoRow(string Name, string State, string? Location);
+
+/// <summary>The outcome of tests_run: summary, counts, failing tests, and build output tail when the test build failed.</summary>
+public sealed record TestRunInfo(string Summary, int Passed, int Failed, int Skipped, IReadOnlyList<TestFailure> Failures, string? Output = null)
+{
+    public string? More { get; init; }
+}
+
+/// <summary>One failing test from tests_run.</summary>
+public sealed record TestFailure(string Name, string? Location, string Detail);
+
+/// <summary>The outcome of hot_reload.</summary>
+public sealed record HotReloadInfo(string Result, string Said, string? Output = null);
