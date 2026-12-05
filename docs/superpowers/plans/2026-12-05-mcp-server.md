@@ -1,6 +1,6 @@
 # Wayfarer as an MCP server, as Passenger is
 
-**Status:** plan (2026-12-05). Phase 0 done.
+**Status:** plan (2026-12-05). Phase 0 done and reviewed.
 
 **Goal** An agent (Claude Code, Codex, OpenCode, Claude Desktop) drives the Wayfarer window the person has open, the way
 it drives Passenger today: it reads and edits code through the editor, asks JDT LS and `kotlin-lsp` about symbols,
@@ -86,7 +86,7 @@ repository's code. `library_search` asks only Maven Central, so it stays allowed
 - [x] Add `<PackageReference Include="ModelContextProtocol.Core" />` to `WayfarerWanderer.App.csproj`, then restore and
   update `packages.lock.json` (the README restores with `--locked-mode`).
 - [x] Extend `LaunchArguments` with `--mcp-attach [PID] [FOLDER]` and `--no-mcp`, keeping "an unknown flag is fatal".
-  Leave `--mcp` for Phase 4.
+  Leave `--mcp` for Phase 5.
 - [x] `--mcp-attach` runs before Avalonia or Velopack's startup writes anything. Stdout belongs to JSON-RPC, so check
   that `VelopackApp.Build().Run()` and the first-start code print nothing in that mode.
 - [x] Names: server `wayfarer` (title "Wayfarer Wanderer"), variables `WAYFARER_MCP_*` / `WAYFARER_START`, socket folder
@@ -101,19 +101,22 @@ repository's code. `library_search` asks only Maven Central, so it stays allowed
   ships as `notices/Passenger/`.
 - **Flags.** `LaunchArguments` has `McpAttach`, `AttachTo` and `ListenForAgents`, and parses as Passenger's
   `LaunchOptions` does: a PID only straight after `--mcp-attach` and only digits (`0` or past `int` is fatal), FOLDER
-  optional (null means the agent's working folder, as in Passenger) and never a file, and no other flag with
-  `--mcp-attach`. `--no-mcp` goes with a folder or `--new-window`. Passenger refuses `--new-window --no-mcp`, but in
-  Wayfarer each window is its own process, so the pair is allowed. Any flag given twice is now fatal, `--new-window`
-  included. `--mcp` stays an unknown flag. (The checklist said Phase 4. Decision 1 and Phase 5 put it in Phase 5.)
-  Nothing reads `ListenForAgents` yet. Phase 1's `AgentSocket` will.
+  optional (null means the agent's working folder, as in Passenger) and, when given, a folder that exists (made
+  canonical with `PathNames.Canonical`, as Passenger's is), and no other flag with `--mcp-attach`. As in Passenger, an
+  empty argument names nothing, anything that begins with `-` is a flag, and a path the system can't read is a
+  `FormatException` (exit 2). `--no-mcp` goes with a folder or `--new-window`. Passenger refuses `--new-window --no-mcp`,
+  but in Wayfarer each window is its own process, so the pair is allowed. Any flag given twice is now fatal,
+  `--new-window` included. `--mcp` stays an unknown flag, until Phase 5. Nothing reads `ListenForAgents` yet. Phase 1's
+  `AgentSocket` will.
 - **Clean stdout.** `Program.Main` now parses the command line before Velopack, right after `StateStore.NameWhole()`, and
   `--mcp-attach` returns there. That is before Velopack, Avalonia, `IdeErrors` and the first-start questions, and before
   anything that writes to stdout. For now it says `--mcp-attach is not served by this build yet` on stderr and exits 2.
-  Phase 1 replaces those two lines with `McpProxy`. Everything that runs before that point (git askpass/gpg,
-  `ThisCopy.Read`, `NameWhole`) writes to stderr or to nothing. Velopack only runs on Windows installs, and
-  `VelopackApp.Run()` logs to its file (`velopack.log`, with `ConsoleVelopackLogger` opt-in only). So even a window
-  start writes nothing to stdout, but attach skips it anyway. Velopack's hook starts pass only `--velo…` flags and a
-  version, which the parser leaves to Velopack, so reading the command line first doesn't stop a hook.
+  Phase 1 replaces those two lines with `McpProxy`. Everything that runs before that point (`ThisCopy.Read`,
+  `NameWhole`) writes to stderr or to nothing. Git's askpass and gpg helpers are skipped when the command line has
+  `--mcp-attach` (see the review below). Velopack only runs on Windows installs, and `VelopackApp.Run()` logs to its
+  file (`velopack.log`, with `ConsoleVelopackLogger` opt-in only). So even a window start writes nothing to stdout, but
+  attach skips it anyway. An installer's hook (`LaunchArguments.IsInstallerHook`) goes to Velopack before the command
+  line is parsed.
 - **Names.** These are in `Mcp/McpNames.cs` (Wayfarer's own file, not a copy): `Server` `wayfarer`, `Title`
   `Program.Name`, `StartVariable` `WAYFARER_START`, `StartedForVariable` `WAYFARER_STARTED_FOR`, `ProgressVariable`
   `WAYFARER_MCP_PROGRESS_MS`, `ServerLimitVariable` `WAYFARER_MCP_SERVER_WAIT_MS`, and `SocketFolder`
@@ -124,14 +127,80 @@ repository's code. `library_search` asks only Maven Central, so it stays allowed
 - **`[IdentifierHome]`: dropped from the copies.** Wayfarer's projects don't import `vendor/passenger/Directory.Build.props`,
   so Passenger.Analyzers (PSG0001) never runs on them. The earlier shell copies already drop the attribute (for example,
   `Shell/Theme/SystemContrast.cs` keeps `WAYFARER_SYSTEM_CONTRAST` without it).
-- **Tests.** `tests/WayfarerWanderer.Tests/Mcp/McpLaunchTests.cs` covers parsing (PID and folder, the fatal cases, `--no-mcp`).
-  It also starts the built app host with `--mcp-attach`, with no display, and checks that stdout is empty, stderr names the
-  flag and the exit code is 2.
+- **Tests.** `tests/WayfarerWanderer.Tests/Mcp/McpLaunchTests.cs` covers parsing (PID and folder, the fatal cases, `--no-mcp`,
+  installer hooks). It also starts the built app host with `--mcp-attach`, with no display, and checks that stdout is
+  empty, stderr has the Phase 0 stub's own words and the exit code is 2.
 - **Suite.** The full suite ran in an omabox box: 744 passed, 69 skipped and 5 failed. All 5 were Gradle imports
   (`WorkspaceImportTests` ×2, `NewProjectTests` Gradle ×3) failing with "Unsupported class file major version 71". The box's
   HOME is `/home/sbx`, so `JdkRegistry.Installed()` can't see the host's mise JDKs and falls back to the system's JDK 27,
   which Gradle 9.7.1 can't run. With `JAVA_HOME` set to the host's temurin-26, the same 14 cases pass in the box. Later
   phases should run the suite in a box with `--env JAVA_HOME=…temurin-26`.
+
+### Phase 0 review
+
+Reviewed `05cd85bd` against `928e60a4` and Passenger `91ab762a`: six important findings and two nits. Each was checked
+against the code before it was settled. The fixes are one commit after `05cd85bd`. Each new test was run against the
+Phase 0 code first and failed there.
+
+1. **Attach took malformed folder arguments, and `--mcp-attach ""` aborted the process.** Confirmed: `Path.GetFullPath("")`
+   threw an `ArgumentException` that Main doesn't catch. `-1`, a folder that isn't there and `file/` all reached the stub.
+   *Fixed* in `LaunchArguments`, following Passenger's `LaunchOptions`: an empty argument names nothing, anything that
+   begins with `-` is a flag (so `-1` is an unknown flag), and a path the system can't read becomes a
+   `FormatException` (exit 2). An explicit attach FOLDER must pass `Directory.Exists` before `PathNames.Canonical`.
+   These rules hold for a window's command line too, except that a window still takes a folder that isn't there (a
+   recent folder since moved, which the window reports). Tests: `AnEmptyArgumentNamesNothing`,
+   `APathTheSystemCannotReadIsFatal`, `AttachRefusesASecondFolderAFileOrAFolderNotThere` (real temporary folder and
+   file), the new `AnythingElseIsFatal` cases, and `AttachThatCannotBeReadSaysWhyOnItsErrorStream` plus
+   `AttachWritesNothingOnStandardOutput("")` against the built app.
+2. **Git's helpers could take an attach.** Confirmed: with `PASSENGER_GPG` set, `GpgLoopback` ran it with the attach's
+   arguments, writing them to stdout. `PASSENGER_GIT_ASKPASS` claimed the one-argument `--mcp-attach`. Passenger has
+   the same order. *Fixed:* Main skips both helpers when the command line has `--mcp-attach`
+   (`LaunchArguments.AsksForAttach`), which git never passes to either. Test: `GitsHelpersNeverTakeAnAttach`, which
+   runs the app with `PASSENGER_GPG` or `PASSENGER_GPGSM` set to `/bin/echo` as a stand-in, or `PASSENGER_GIT_ASKPASS`
+   set to a socket that isn't there, with and without a folder.
+3. **Parsing before Velopack broke installer hooks.** Confirmed against Velopack 1.2.161's `VelopackApp.Run`: it
+   matches `args[0]` case-insensitively against `--veloapp-{install,updated,obsolete,uninstall}` and the former
+   `--squirrel-*` names, with a version after it. The parser skipped only a case-sensitive `--velo` prefix, so
+   `--VELOAPP-INSTALL 0.4.0` and `--squirrel-install 0.4.0` exited 2, while `--mcp-attach --velo-typo` reached the stub.
+   *Fixed:* on a Windows install (`sq.version`), `LaunchArguments.IsInstallerHook` (Velopack's table) hands the hook to
+   Velopack before anything is parsed, and Velopack ends the process. The parser no longer skips `--velo…`, so
+   such a token is an unknown flag. Velopack's Update.exe signals the first run through `VELOPACK_FIRSTRUN`, not an
+   argument (checked in `install.rs` at the same Velopack commit). So `RecentShortcutsTests` no longer expects
+   `--veloapp-firstrun` to be ignored. Tests: `InstallerHooksAreVelopacks` and the Velopack cases in
+   `AnythingElseIsFatal`. `OnAWindowsInstallHooksAreVelopacksAndAttachLeavesFirst` copies the app beside a
+   `sq.version` and checks that the attach leaves first and that both hook spellings reach Velopack (no `wayfarer:`
+   diagnostic, exit code not 2). It's Windows-only and hasn't been run yet. These Linux checks skip it.
+4. **Phase 1 needs startup paths for the windows the proxy starts.** Agreed. Wayfarer has no `--headless`, and
+   `AcceptanceRunner` closes its window, so a literal port's headless child would exit before its socket exists. A
+   visible child on fresh state would put up the first-start overlay over the frame. *Settled in the plan:* Phase 1
+   now has items for "A headless child for the tests" (`--headless`, alive until stdin closes) and "A window started
+   for an agent" (consumes `WAYFARER_STARTED_FOR` and leaves the first start for the next launch with a kept marker,
+   since `UsedBefore` alone would be spent).
+5. **Phase 1 needs an AppImage launch target.** Agreed. `AppRun` execs the mounted `usr/bin/WayfarerWanderer.App`, so
+   `Environment.ProcessPath` would leave the detached window on the proxy's mount. *Settled in the plan:* Phase 1's
+   "What the proxy starts" item launches `ThisCopy.AppImage`, detached, with stdio never the agent's, through one
+   helper that Phase 2's setup commands share.
+6. **The socket needs admission in Phase 1.** Agreed. Passenger's `ConnectedTool` admits before every call, read-only
+   ones included, and an unconditional yes would open the project to any same-user process. *Settled in the plan:* a
+   minimal admission item moved into Phase 1 (`AdmitAsync` copied; `LetsAgentsIn` true only for the headless window;
+   otherwise a plain Allow or Don't allow question once per connection). Phase 2 keeps Always, `AgentFolders`,
+   `McpServer` and the restyled dialogs.
+
+Nits:
+
+1. **The process test passed for an unknown-flag rejection too.** *Fixed:* `AttachWritesNothingOnStandardOutput` and
+   the helper tests assert the stub's own words (`--mcp-attach is not served by this build yet`). Malformed command
+   lines have their own test, which asserts the parser's words and not the stub's.
+2. **The checklist and checks pointed to the wrong phases.** *Fixed:* the Phase 0 checklist says Phase 5 for `--mcp`,
+   and "Order and checks" says Phase 0's check is the CLI subprocess test, with live Claude Code attach checks from
+   Phase 1 on.
+
+**Suite after the fixes.** The build had 0 warnings. The focused run (`McpLaunchTests`, `RecentShortcutsTests`,
+`NoPassengerInUiTests`) had 50 passed and 2 Windows-only skips. The full suite in a box with `JAVA_HOME` at temurin-26
+had 850 tests: 799 passed, 44 skipped and 7 failed. Six of the failures were picture tests writing PNGs to
+`artifacts/test-results`, which the box mounts read-only. One was `FxmlControllerSyncTests`, an import of a temporary
+project that failed under the full run's load. With `omabox up --overlay artifacts/test-results`, all 17 cases of those
+tests passed, the whole FXML class included. Later boxes should be started with that overlay.
 
 ## Phase 1: the window listens, and agents attach (read-only tools)
 
@@ -143,30 +212,56 @@ adapt `MainWindow` to `EditorWindow`:
   `AgentReach` (reduced to the open folder, plus read-only JDK sources and Maven library sources that Go to Declaration
   opens).
 - [ ] `McpProxy` without `Follow`/`RelayTransport`. Joins the process whose window folder holds FOLDER. With none, it
-  starts `WayfarerWanderer.App FOLDER` and waits for that window's socket. Following an update comes in Phase 5.
+  starts Wayfarer on FOLDER and waits for that window's socket. Following an update comes in Phase 5.
+- [ ] **What the proxy starts, apart from itself.** Started detached (`ChildProcesses.StartApart`), with
+  `WAYFARER_STARTED_FOR=agent`, and with stdin, stdout and stderr never the agent's. The target is the installed app the
+  person would start, not always `Environment.ProcessPath`: inside the AppImage it's `ThisCopy.AppImage` (captured
+  before Main clears `APPIMAGE`), so the new window runs its own AppImage runtime and mount and doesn't depend on the
+  proxy's mount, which goes away when the agent disconnects. On macOS it goes through LaunchServices (`open --env … -a`),
+  as in Passenger. Phase 2's setup commands need the same stable path, so share one helper.
+- [ ] **A window started for an agent.** The window consumes `WAYFARER_STARTED_FOR` at start and takes it out of its
+  environment, so nothing it runs inherits it. It doesn't put up the first-start overlay, which disables the frame. That
+  question is kept for the person's next launch, so `ShowFirstStartOnce` needs a kept marker (Passenger's
+  `UpdatesState.FirstStartLeft`). Today it reads only `StateStore.UsedBefore`, which this start would spend.
+- [ ] **A headless child for the tests.** `--headless [FOLDER]` in `LaunchArguments` (Passenger's flag: a person's
+  window on the headless platform, refused with `--mcp-attach` and `--no-mcp`). It opens a real `EditorWindow` and
+  `ProjectSession` on the folder and keeps it and its socket alive until its stdin closes, which ties its life to the
+  proxy's. Under `WAYFARER_START=headless` the proxy starts this build that way, as a child with redirected streams, in
+  place of the installed app. `AcceptanceRunner` can't stand in for this: it runs a script and closes the window.
+- [ ] **Minimal admission, which the socket needs from its first call.** Passenger's `ConnectedTool` calls
+  `AgentConnection.AdmitAsync` before every call, read-only ones included. Copy that, and don't replace it with an
+  unconditional yes: that would let any same-user process read the project through the socket. The Phase 1
+  `EditorWindow.LetsAgentsIn` is true only for a window nobody is at (the headless one, Passenger's `AgentsUnattended`).
+  Otherwise `AskToLetInAsync` asks once per connection, Allow or Don't allow, in a plain `ConfirmDialog`. There's no
+  Always and no setting yet. The question goes away once no call waits, and a later call asks again, as in Passenger.
 - [ ] `WayfarerTools` (partial class, one file per group), with the read-only tools first: `workspace`, `open`,
   `editor_text`, `outline`, `find_symbol`, `symbol_info`, `definition`, `diagnostics`, `find_in_files`, `vcs_status`,
   `vcs_log`, `settings`, `ide_actions`, `app_windows`/`app_tree`/`app_screenshot` for `app ide`.
 - [ ] Wait for the language server and the import, as Passenger waits (`ServerLimit`, `WAYFARER_MCP_SERVER_WAIT_MS`), so a
   tool called during the JDT LS import waits instead of answering half a workspace.
 - [ ] Tests (`tests/WayfarerWanderer.Tests/Mcp/`): an in-process MCP client over a headless window's socket on
-  `tests/fixtures/jvm/maven`, plus `--mcp-attach` started as a child with `WAYFARER_START=headless`. Port the patterns
-  from `McpAttachTests`, `McpNavigationTests`, `McpReachTests` and `McpLongAnswersTests`.
+  `tests/fixtures/jvm/maven`, plus `--mcp-attach` started as a child with `WAYFARER_START=headless`, which must publish
+  its socket and answer before the test closes its stdin. Port the patterns from `McpAttachTests`,
+  `McpNavigationTests`, `McpReachTests` and `McpLongAnswersTests`. Also: admission (asked once per connection, no
+  answer as a refusal, the headless window unasked), a window started for an agent leaving the first start for the next
+  launch, and the launch target inside an AppImage (`ThisCopy.AppImage`, not the mounted program).
 
 **Done when** `claude mcp add wayfarer -- <path> --mcp-attach` in a Maven project lists the tools, joins the open window
-and answers `workspace`, `outline` and `definition` on a Java→Kotlin call.
+once the person lets it in, and answers `workspace`, `outline` and `definition` on a Java→Kotlin call.
 
 ## Phase 2: consent and settings
 
 - [ ] Settings `McpServer` (Enable MCP Server) and `AgentFolders` (always let in), refused by `settings_set`.
-- [ ] `AgentAdmissionDialog` (let this agent into this folder: once / always / no) and `AgentToolDialog` (this call /
-  this tool until disconnect), restyled with Wayfarer's dialog pieces (`ConfirmDialog`, `DialogFooter`).
-  `request_full_access`.
+- [ ] `AgentAdmissionDialog` (let this agent into this folder: once / always / no) in place of Phase 1's plain
+  question, with Always kept in `AgentFolders`. `LetsAgentsIn` gains `McpServer` and Always, as in Passenger. Then
+  `AgentToolDialog` (this call / this tool until disconnect), restyled with Wayfarer's dialog pieces (`ConfirmDialog`,
+  `DialogFooter`). `request_full_access`.
 - [ ] A Settings › MCP Server page (copy of `SettingsDialog.Mcp.cs` + `AgentSetup`): the toggle, the folder list, and
   copyable setup for Claude Code, `.mcp.json`, Codex, Claude Desktop and OpenCode.
 - [ ] **The executable path in those commands must outlive an update.** For the Linux AppImage it's `$APPIMAGE`, not the
   mounted `Product.Program` (Program.cs clears `APPIMAGE` for children, so read it first). For Velopack installs, use
   the stable `current` folder. For macOS, the binary inside `WayfarerWanderer.app`. Portable copies use their own path.
+  Use the helper Phase 1's proxy launch uses.
 - [ ] A status-bar mark while an agent is connected, which opens the list of agents and lets the person shut them out.
 
 ## Phase 3: tools that change things
@@ -204,8 +299,10 @@ and answers `workspace`, `outline` and `definition` on a Java→Kotlin call.
 ## Order and checks
 
 Phases 0–2 ship together as the first usable release: read-only tools behind consent. Phase 3 is the release where an
-agent works in the IDE. Phase 4 items stand alone. Each phase runs the full test suite and an `--mcp-attach` check from
-Claude Code against `tests/fixtures/jvm/maven` in an isolated desktop (`run-wayfarer`).
+agent works in the IDE. Phase 4 items stand alone. Each phase runs the full test suite in an omabox box with
+`--env JAVA_HOME=…temurin-26`. Phase 0's attach is a stub, so its check is the CLI subprocess test (`McpLaunchTests`).
+From Phase 1 on, each phase also runs an `--mcp-attach` check from Claude Code against `tests/fixtures/jvm/maven` in an
+isolated desktop (`run-wayfarer`).
 
 ## Decisions (2026-12-05)
 

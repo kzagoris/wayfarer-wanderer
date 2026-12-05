@@ -143,14 +143,17 @@ internal static class Program
     {
         // Before anything reads the program's path or the state folder, so both are Wayfarer's.
         EditorApplication.Identify();
+        // An agent's server is never git's helper, though the agent's environment names one (git runs neither with
+        // --mcp-attach): the helpers would answer on its standard output, the agent's JSON-RPC.
+        bool attaching = LaunchArguments.AsksForAttach(args);
         // Run by git to ask for a login: the window answers over the operation's socket, and nothing of the IDE starts.
-        if (Passenger.Vcs.GitAskPass.Answer(args) is int asked)
+        if (!attaching && Passenger.Vcs.GitAskPass.Answer(args) is int asked)
         {
             return asked;
         }
         // Run by git as its gpg to sign a commit, nothing of the IDE started. Main has no synchronization context yet, so
         // waiting here holds no thread the work needs.
-        if (Passenger.Vcs.GpgLoopback.RunAsync(args).GetAwaiter().GetResult() is int signed)
+        if (!attaching && Passenger.Vcs.GpgLoopback.RunAsync(args).GetAwaiter().GetResult() is int signed)
         {
             return signed;
         }
@@ -175,8 +178,14 @@ internal static class Program
         }
         // Before anything reads the state folder, so the programs Wayfarer starts take the same one.
         StateStore.NameWhole();
-        // The command line read before Velopack's startup, so --mcp-attach can leave first; Velopack's hooks pass only its
-        // own --velo… flags (and a version), which LaunchArguments leaves to it.
+        // An installer's hook is Velopack's before the command line is read as Wayfarer's (its names in any case, Squirrel's
+        // former ones, a version after): Velopack runs it and ends the process.
+        bool installed = OperatingSystem.IsWindows() && File.Exists(Path.Combine(AppContext.BaseDirectory, "sq.version"));
+        if (installed && LaunchArguments.IsInstallerHook(args))
+        {
+            VelopackApp.Build().SetArgs(args).SetAutoApplyOnStartup(false).Run();
+        }
+        // The rest of the command line read before Velopack's startup, so --mcp-attach can leave first.
         AcceptanceOptions? acceptance;
         LaunchArguments launch;
         try
@@ -196,7 +205,7 @@ internal static class Program
             Console.Error.WriteLine($"wayfarer: {LaunchArguments.McpAttachFlag} is not served by this build yet");
             return 2;
         }
-        if (OperatingSystem.IsWindows() && File.Exists(Path.Combine(AppContext.BaseDirectory, "sq.version")))
+        if (installed)
         {
             VelopackApp.Build().SetArgs(args).SetAutoApplyOnStartup(false).Run();
         }

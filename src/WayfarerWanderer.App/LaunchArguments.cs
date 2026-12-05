@@ -1,4 +1,5 @@
 using System.Globalization;
+using Passenger.Core;
 
 namespace WayfarerWanderer.App;
 
@@ -8,9 +9,11 @@ namespace WayfarerWanderer.App;
 /// starts it; <c>--new-window</c> is a window with nothing open, the jump list's New Window; <c>--no-mcp</c> is a window that
 /// never lets agents in. <c>--mcp-attach</c> is what an agent starts as its Model Context Protocol server, on standard input
 /// and output, joining at its first tool call the window whose folder holds FOLDER (else the agent's working folder), of the
-/// running Wayfarer PID names where one is named; it takes no other flag. A flag it does not know (<c>--mcp</c>, an agent's
-/// own IDE with no window, among them), a flag given twice, a PID it cannot read, or a second folder is fatal, never ignored;
-/// Velopack's own <c>--velo…</c> flags are Velopack's.</summary>
+/// running Wayfarer PID names where one is named; it takes no other flag, and its FOLDER is one there. An empty argument
+/// names nothing, as Passenger reads it; anything else that begins with <c>-</c> is a flag. A flag it does not know
+/// (<c>--mcp</c>, an agent's own IDE with no window, and Velopack's hooks outside an install among them), a flag given twice,
+/// a PID it cannot read, a path it cannot read, or a second folder is fatal, never ignored. Velopack's hooks on an install
+/// are Velopack's, before this reads anything (<see cref="IsInstallerHook"/>).</summary>
 public sealed record LaunchArguments(string? Folder, bool NewWindow)
 {
     public const string NewWindowFlag = "--new-window";
@@ -20,6 +23,14 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
     public const string NoMcpFlag = "--no-mcp";
 
     private const string Usage = $"WayfarerWanderer.App [FOLDER] [{NewWindowFlag}] [{NoMcpFlag}] | {McpAttachFlag} [PID] [FOLDER]";
+
+    /// <summary>The first arguments Velopack 1.2.161's <c>VelopackApp.Run</c> takes as an installer's hook, in any case, the
+    /// version after it: its own and Squirrel's former ones.</summary>
+    private static readonly HashSet<string> InstallerHooks = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "--veloapp-install", "--veloapp-updated", "--veloapp-obsolete", "--veloapp-uninstall",
+        "--squirrel-install", "--squirrel-updated", "--squirrel-obsolete", "--squirrel-uninstall",
+    };
 
     public static LaunchArguments None { get; } = new(null, false);
 
@@ -33,6 +44,14 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
     /// <summary>Whether the window may let agents in over its socket (<c>--no-mcp</c> says never).</summary>
     public bool ListenForAgents { get; init; } = true;
 
+    /// <summary>Whether the command line is an installer's hook, as Velopack reads one: a hook's name first, in any case,
+    /// then the version. An install hands it to Velopack before anything else reads it, and Velopack ends the process.</summary>
+    public static bool IsInstallerHook(IReadOnlyList<string> arguments) => arguments.Count >= 2 && InstallerHooks.Contains(arguments[0]);
+
+    /// <summary>Whether the command line asks for an agent's server, which nothing else that starts before it (git's
+    /// askpass and gpg) may take for its own: neither is ever given <c>--mcp-attach</c>.</summary>
+    public static bool AsksForAttach(IReadOnlyList<string> arguments) => arguments.Contains(McpAttachFlag, StringComparer.Ordinal);
+
     public static LaunchArguments Parse(IReadOnlyList<string> arguments)
     {
         string? folder = null;
@@ -44,11 +63,12 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
         for (int i = 0; i < arguments.Count; i++)
         {
             string argument = arguments[i];
-            if (argument.StartsWith("--velo", StringComparison.Ordinal))
+            if (argument.Length == 0)
             {
+                // Names nothing, as Passenger reads it: a launcher's empty folder, never the folder Wayfarer was started in.
                 continue;
             }
-            if (argument.StartsWith("--", StringComparison.Ordinal))
+            if (argument.StartsWith('-'))
             {
                 if (!given.Add(argument))
                 {
@@ -75,7 +95,7 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
                         }
                         break;
                     default:
-                        throw new FormatException($"'{argument}' is no flag Wayfarer takes: {Usage}");
+                        throw new FormatException($"'{argument}' is no flag Wayfarer takes (a folder that begins with - is given as ./{argument}): {Usage}");
                 }
             }
             else if (folder is not null)
@@ -84,21 +104,44 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
             }
             else
             {
-                folder = Path.GetFullPath(argument);
+                folder = argument;
             }
         }
         if (attach && given.FirstOrDefault(flag => flag != McpAttachFlag) is { } other)
         {
             throw new FormatException($"{McpAttachFlag} joins a running Wayfarer's window and takes only its process id and a folder, not {other}");
         }
-        if (attach && folder is not null && File.Exists(folder))
+        string? whole = folder is null ? null : Whole(folder);
+        if (attach && whole is not null)
         {
-            throw new FormatException($"{McpAttachFlag} finds the window by its folder, and '{folder}' is a file");
+            // The window is found by the folder as the disk names it, so it must be one: never a file, a path not there,
+            // or a file spelled as a folder (file/).
+            if (!Directory.Exists(whole))
+            {
+                throw new FormatException(File.Exists(whole)
+                    ? $"{McpAttachFlag} finds the window by its folder, and '{folder}' is a file"
+                    : $"{McpAttachFlag} finds the window by its folder, and '{folder}' is no folder");
+            }
+            whole = PathNames.Canonical(whole);
         }
-        if (folder is not null && newWindow)
+        if (whole is not null && newWindow)
         {
-            throw new FormatException($"{NewWindowFlag} opens nothing, so it takes no folder ('{folder}')");
+            throw new FormatException($"{NewWindowFlag} opens nothing, so it takes no folder ('{whole}')");
         }
-        return new LaunchArguments(folder, newWindow) { McpAttach = attach, AttachTo = attachTo, ListenForAgents = listen };
+        return new LaunchArguments(whole, newWindow) { McpAttach = attach, AttachTo = attachTo, ListenForAgents = listen };
+    }
+
+    /// <summary>The path made whole from the folder Wayfarer was started in; one the system cannot read as a path (a NUL in
+    /// it, a name Windows refuses) is fatal as the rest of the command line is.</summary>
+    private static string Whole(string path)
+    {
+        try
+        {
+            return Path.GetFullPath(path);
+        }
+        catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            throw new FormatException($"'{path}' is no path Wayfarer can read: {error.Message}");
+        }
     }
 }

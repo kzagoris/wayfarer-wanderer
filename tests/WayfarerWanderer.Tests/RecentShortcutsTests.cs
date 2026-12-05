@@ -20,7 +20,6 @@ public class RecentShortcutsTests
         Assert.Equal(LaunchArguments.None, LaunchArguments.Parse([]));
         Assert.Equal(new LaunchArguments(Path.GetFullPath(folder), false), LaunchArguments.Parse([folder]));
         Assert.Equal(new LaunchArguments(null, true), LaunchArguments.Parse(["--new-window"]));
-        Assert.Equal(LaunchArguments.None, LaunchArguments.Parse(["--veloapp-firstrun"]));
         Assert.Throws<FormatException>(() => LaunchArguments.Parse(["--nonsense"]));
         Assert.Throws<FormatException>(() => LaunchArguments.Parse([folder, folder + "2"]));
         Assert.Throws<FormatException>(() => LaunchArguments.Parse([folder, "--new-window"]));
