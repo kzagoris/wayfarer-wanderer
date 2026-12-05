@@ -644,15 +644,69 @@ Pre-existing:
   - Added `[Collection(JvmTrustCollection.Name)]` to the new Phase 3 MCP test classes so tests mutating `WorkspaceTrust`
     or running Maven/Gradle serialize cleanly with the rest of the JVM test suites.
 - **End-to-end check and suite.**
-  - End-to-end `--mcp-attach` test (`McpAttachTests.AnAgentEditsBuildsTestsAndDebugsTheMavenFixtureOverAttach`) ran in
-    `omabox` against a copy of `tests/fixtures/jvm/maven`: `edit` → `build` → `tests_run` → `breakpoint_set` →
-    `debug_start` → `debug_step` → `debug_evaluate` → `debug_continue` all passed end to end.
+  - The headless stdio `--mcp-attach` integration
+    (`McpAttachTests.AnAgentEditsBuildsTestsAndDebugsTheMavenFixtureOverAttach`) ran in `omabox` against a copy of
+    `tests/fixtures/jvm/maven`: `edit` → `build` → `tests_run` (exactly one passing JUnit test) → `breakpoint_set` →
+    `debug_start` → `debug_step` → `debug_evaluate` → `debug_continue` all passed end to end. This is not a signed-in
+    Claude Code attaching to a person's already-open visible window; that check remains outstanding.
   - Build: `dotnet build WayfarerWanderer.slnx -c Debug --no-restore` — 0 warnings, 0 errors.
-  - Focused run (`Mcp*`, `NoPassengerInUiTests`, `AgentSetupTests`) in `omabox`: 121 total, 119 passed, 2 skipped
-    (Windows-only + `WAYFARER_LANGUAGE_ACCEPTANCE=1`), 0 failed.
-  - Full suite in `omabox` (`--overlay artifacts/test-results`, `JAVA_HOME` at `temurin-26.0.2+101`): 923 total, 877
-    passed, 45 skipped, 1 failed (`FxmlControllerSyncTests.RenamingAnIdInTheInspectorRenamesTheFieldAndItsUses` hit a
-    pre-existing Maven background-import status-text ticker race under full-suite load; passes 100% when run alone).
+  - Focused review run in `omabox`: 12 passed, 0 failed; the headless attach integration separately passed 1/1.
+  - Full suite in a persistent `omabox up --overlay artifacts/test-results` with `JAVA_HOME` at
+    `temurin-26.0.2+101`: 930 total, 885 passed, 45 skipped, 0 failed.
+
+### Phase 3 review
+
+Reviewed `497e8fe..d09d497` against the plan and Passenger `91ab762a`: seven important findings and three nits. Every
+finding below was traced in the Phase 3 code before it was settled. The new regressions were first run on `d09d497`
+with test-only hold seams; the targeted old-code run had nine failures, with the corrected launch/replacement setups
+also failing after the initial run.
+
+1. **Five mutating tools skipped permission.** *Fixed.* `save_all`, `stop`, `debug_step`, `debug_continue` and
+   `debug_pause` now advertise `Destructive = true`; the MCP instructions, exact annotation sets and a denial test cover
+   each after admission. `open` remains the Passenger-compatible, read-only navigation tool: opening another folder
+   still has its own person question, while opening a file inside the workspace has no mutation permission to grant.
+2. **Agent saves could write outside `AgentReach`.** *Fixed.* The common `SaveDocumentForAgent` boundary refuses an
+   outside-folder or read-only document. `SaveAllForAgent` validates the whole dirty set before writing any of it, so
+   explicit `save_all` and the implicit save before build/run/test/hot-reload cannot partially save an allowed file and
+   write an external tab. Tests cover both direct save and Build.
+3. **Asynchronous tools could outlive their workspace or operation.** *Fixed.* Launch resolution revalidates the call's
+   workspace mark and trust after held preparation and passes cancellation into saved-configuration lookup;
+   `ProjectSession.BeginOperation` atomically refuses a second operation rather than cancelling the person's first.
+   Replace in Files captures its session/generation and rechecks before applying, cancellation reaches its background
+   work, and the Agent Shell records the workspace generation so a later call in a replacement folder gets a shell in
+   that folder without touching the person's terminal tabs. Tests hold launch and replacement preflight over a folder
+   switch, race two operation starts, and check a post-switch terminal `pwd`. A launch that has passed this preflight is
+   independent of its call's wait; a timeout only changes the call's answer, not the person's approved operation.
+4. **Closed-file replacements bypassed the editor and Undo.** *Fixed.* The MCP path opens every validated closed file
+   behind the person's tab, rechecks the disk stamp and text, and applies its replacements as one editor Undo step
+   before saving. The ordinary Find in Files route keeps writing closed files on disk. The replacement regression now
+   undoes both the already-open file and the formerly closed file.
+5. **Maven reports came from guessed, shared directories.** *Fixed.* Every Maven invocation sets a unique
+   `surefire.reportNameSuffix`, leaves existing reports untouched, and recursively collects only that invocation's
+   XML from the workspace (including nested modules and custom directories below the workspace). A failed invocation
+   keeps its exit code in the summary and build output even when partial cases were produced. Tests cover a nested
+   custom report path, stale output preservation, and a failing run with partial cases.
+6. **Tool schemas diverged from Passenger.** *Fixed.* Added Passenger's `replace_in_files.project` alias,
+   `rename.renameFiles`/`force`, `apply_code_action.choice`/`name`, optional `breakpoint_set.path`/`line`,
+   debugger `session`, `tests_run.debug`, and `hot_reload.restart`/`waitSeconds`. JVM-only unsupported choices are
+   refused in words rather than silently accepted. `apply_code_action` accepts the exact `title [kind]` value that
+   `code_actions` lists. A schema contract test and the refactor round-trip test cover these shapes.
+7. **Editor-root confirmation popups escaped the input guard.** *Fixed.* `KeptFromAgents` recognizes the editor's open
+   `asking` popup by its effective visual or `PopupRoot`, independent of its host, so raw input cannot confirm Replace
+   in Files or another Explorer confirmation. The app-input test now requires an attached popup host and drives the
+   real editor confirmation surface, remaining pending after an agent click.
+8. **The attach test could pass with no executed test.** *Fixed.* The attach fixture now creates one JUnit 5 test and the
+   integration asserts exactly one pass and zero failures. The outcome calls it a headless stdio integration check,
+   not a live signed-in Claude Code check.
+9. **Owned-popup coverage omitted a hosting mode.** *Fixed.* The Settings popup test asserts an actual attached
+   `TopLevel` and exercises rejection on that host's real type; it no longer skips silently when `PopupRoot` is absent.
+10. **Server instructions described JDWP Hot Reload.** *Fixed.* The instructions and tool copy now describe Compose
+    Hot Reload's Gradle workflow and explicitly distinguish it from JDWP HotSwap; a focused schema/instructions assertion
+    keeps that wording.
+
+**Review suite.** Build had 0 warnings and 0 errors. The focused review set passed 12/12, and the attach integration
+passed 1/1. The full suite passed 885 tests with 45 skipped and 0 failed (930 total).
+
 - **What Phase 4 must know.**
   - All Phase 3 per-tool consent (`AgentToolDialog`), full-access (`request_full_access`), untrusted-folder
     (`McpTools.Untrusted`), `AgentCall` progress, behind-tab (`OpenDocumentBehind`) and single-Undo

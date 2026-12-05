@@ -40,7 +40,7 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
     private readonly Func<string> folder;
     private int opened;
     private bool firstComing;
-    private (TerminalTab Tab, Task<(TerminalSession Shell, string? Problem)> Ready)? agents;
+    private (TerminalTab Tab, Task<(TerminalSession Shell, string? Problem)> Ready, long Generation)? agents;
 
     /// <summary>The tab name for the agents' own shell.</summary>
     public const string AgentShellName = "Agent Shell";
@@ -152,13 +152,13 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
     /// starting, else one started in the open folder, in place of one that could not start; shown with the keys only where
     /// <paramref name="show"/> says, else shown only while no tab is, the keys left where they are. Its problem is why it
     /// could not start, or ended before it prompted, else null.</summary>
-    public Task<(TerminalSession Shell, string? Problem)> AgentShellAsync(bool show)
+    public Task<(TerminalSession Shell, string? Problem)> AgentShellAsync(bool show, long generation)
     {
         UiThread.Check();
         int at = tabs.Count;
         if (agents is { } own && tabs.IndexOf(own.Tab) is int index and >= 0)
         {
-            if (!own.Ready.IsCompleted || own.Tab.Session.IsRunning)
+            if (own.Generation == generation && (!own.Ready.IsCompleted || own.Tab.Session.IsRunning))
             {
                 return own.Ready;
             }
@@ -180,7 +180,7 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
             Close(tab);
         };
         Task<(TerminalSession, string?)> ready = StartAsync();
-        agents = (tab, ready);
+        agents = (tab, ready, generation);
         return ready;
 
         async Task<(TerminalSession, string?)> StartAsync()

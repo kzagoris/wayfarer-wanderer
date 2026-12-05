@@ -168,6 +168,41 @@ public class McpConsentTests
     }
 
     [AvaloniaFact]
+    public async Task SaveStopAndDebuggerMovesAskEvenAfterAdmission()
+    {
+        string folder = McpWindowTests.Folder();
+        EditorWindow window = await OpenedAsync(folder);
+        window.SettingsKept.Update(s => s with { McpServer = true });
+        try
+        {
+            await using McpClient agent = await McpWindowTests.ConnectAsync(window);
+            foreach (string tool in new[]
+                     {
+                         McpTools.SaveAll,
+                         McpTools.Stop,
+                         McpTools.DebugStep,
+                         McpTools.DebugContinue,
+                         McpTools.DebugPause,
+                     })
+            {
+                Task<CallToolResult> called = agent.CallToolAsync(tool, cancellationToken: Cancel).AsTask();
+                AgentToolDialog asked = await ToolDialogAsync(window);
+                Assert.Contains(tool, asked.Title ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+                McpWindowTests.Answer(asked, AgentToolDialog.Deny);
+                CallToolResult refused = await McpWindowTests.Until(called);
+                Assert.True(refused.IsError);
+                Assert.Contains($"did not allow {tool}", McpWindowTests.Text(refused), StringComparison.Ordinal);
+            }
+        }
+        finally
+        {
+            window.SettingsKept.Update(s => s with { McpServer = false });
+            window.Close();
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task AgentToolDialogSupportsOnceSessionDenyOwnWindowsAndResetsOnFolderChange()
     {
         string folder = McpWindowTests.Folder();

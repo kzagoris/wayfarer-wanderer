@@ -139,6 +139,44 @@ public class McpAttachTests
                 UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
                 UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
         }
+        string appPom = Path.Combine(root, "app", "pom.xml");
+        File.WriteAllText(appPom, File.ReadAllText(appPom)
+            .Replace("</dependencies>", """
+                <dependency>
+                  <groupId>org.junit.jupiter</groupId>
+                  <artifactId>junit-jupiter</artifactId>
+                  <version>5.13.4</version>
+                  <scope>test</scope>
+                </dependency>
+              </dependencies>
+              """, StringComparison.Ordinal)
+            .Replace("</project>", """
+              <build>
+                <plugins>
+                  <plugin>
+                    <artifactId>maven-surefire-plugin</artifactId>
+                    <version>3.5.3</version>
+                  </plugin>
+                </plugins>
+              </build>
+            </project>
+            """, StringComparison.Ordinal));
+        string testFolder = Path.Combine(root, "app", "src", "test", "java", "example");
+        Directory.CreateDirectory(testFolder);
+        File.WriteAllText(Path.Combine(testFolder, "AttachTest.java"), """
+            package example;
+
+            import static org.junit.jupiter.api.Assertions.assertTrue;
+
+            import org.junit.jupiter.api.Test;
+
+            class AttachTest {
+                @Test
+                void executes() {
+                    assertTrue(true);
+                }
+            }
+            """);
         string state = Directory.CreateTempSubdirectory("wayfarer-mcp-state-").FullName;
         Process attach = Start(root, state);
         try
@@ -163,7 +201,9 @@ public class McpAttachTests
             // 3. Run tests_run on the Maven copy.
             CallToolResult tested = await agent.CallToolAsync(McpTools.TestsRun, new Dictionary<string, object?>(), cancellationToken: Cancel);
             Assert.True(tested.IsError != true, McpWindowTests.Text(tested));
-            Assert.Equal(0, McpWindowTests.Json(tested).GetProperty("failed").GetInt32());
+            JsonElement testJson = McpWindowTests.Json(tested);
+            Assert.Equal(1, testJson.GetProperty("passed").GetInt32());
+            Assert.Equal(0, testJson.GetProperty("failed").GetInt32());
 
             // 4. Set a breakpoint on line 6 ("int count = 3;") and debug_start → debug_step → debug_evaluate → debug_continue.
             CallToolResult bp = await agent.CallToolAsync(McpTools.BreakpointSet, new Dictionary<string, object?>

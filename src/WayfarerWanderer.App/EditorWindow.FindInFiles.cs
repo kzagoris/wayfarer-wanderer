@@ -12,6 +12,8 @@ namespace WayfarerWanderer.App;
 /// has it. The scope, the mask and the directories and masks used lately are kept while the window is open.</summary>
 public sealed partial class EditorWindow
 {
+    internal Func<Task>? AgentReplacementPrepared { get; set; }
+
     public const string RecentlyViewedScope = "Recently Viewed Files";
     public const string OpenFilesScope = "Open Files";
     public const string CurrentFileScope = "Current File";
@@ -249,8 +251,12 @@ public sealed partial class EditorWindow
     /// <summary>Replaces a query's matches in the files they were found in: open files as one undo step (preserving the
     /// active tab and caret), closed files written on disk in their own encoding.</summary>
     internal async Task<(IReadOnlyList<SearchMatch> Replaced, IReadOnlyList<string> ChangedFiles, IReadOnlyList<string> Converted, IReadOnlyList<(string Path, string Why)> Refused)>
-        ReplaceInFilesDetailedAsync(SearchQuery query, string replacement, IReadOnlyList<SearchMatch> matches)
+        ReplaceInFilesDetailedAsync(SearchQuery query, string replacement, IReadOnlyList<SearchMatch> matches,
+            CancellationToken cancel = default, bool openClosedForAgent = false)
     {
+        ProjectSession? startedSession = Session;
+        long startedGeneration = WorkspaceGeneration;
+        string? startedFolder = Folder;
         SearchPattern pattern = SearchPattern.For(query, TextSearch.Apart);
         List<(string Path, string Why)> refused = [];
         List<string> converted = [];
@@ -271,7 +277,16 @@ public sealed partial class EditorWindow
             }
             files.Add((path, open?.Snapshot));
         }
-        List<FileSearch.Replacing> planned = await BackgroundWork.Run(() => files.Select(f => FileSearch.Plan(f.Path, f.Open, pattern, replacement)).ToList());
+        List<FileSearch.Replacing> planned = await BackgroundWork.Run(() => files.Select(f => FileSearch.Plan(f.Path, f.Open, pattern, replacement)).ToList(), cancel);
+        if (AgentReplacementPrepared is { } prepared)
+        {
+            await prepared();
+        }
+        cancel.ThrowIfCancellationRequested();
+        if (!ReferenceEquals(Session, startedSession) || WorkspaceGeneration != startedGeneration)
+        {
+            throw new InvalidOperationException(Mcp.AgentConnection.FolderChanged(startedFolder));
+        }
         List<FileSearch.Replacing> closed = [];
         HashSet<string> changed = new(PathNames.Comparer);
         foreach (FileSearch.Replacing plan in planned)
@@ -294,11 +309,33 @@ public sealed partial class EditorWindow
             }
             else if (plan is { Closed: not null, After: not null })
             {
-                closed.Add(plan);
+                if (!openClosedForAgent)
+                {
+                    closed.Add(plan);
+                    continue;
+                }
+                if (FileStamp.Of(plan.Path) != plan.Read)
+                {
+                    refused.Add((plan.Path, FileSearch.ChangedWhy));
+                    continue;
+                }
+                OpenDocument open = OpenDocumentBehind(plan.Path);
+                if (open.Text.IsReadOnly)
+                {
+                    refused.Add((plan.Path, FileSearch.ReadOnlyWhy));
+                    continue;
+                }
+                if (open.Text.Snapshot.ToString() != plan.Closed.Text)
+                {
+                    refused.Add((plan.Path, FileSearch.ChangedWhy));
+                    continue;
+                }
+                ApplyEditsAsOneUndo(open, plan.Edits);
+                changed.Add(plan.Path);
             }
         }
         List<(string Path, (string? Refused, string? Converted)? Written)> writes =
-            await BackgroundWork.Run(() => closed.Select(plan => (plan.Path, FileSearch.Write(plan))).ToList());
+            await BackgroundWork.Run(() => closed.Select(plan => (plan.Path, FileSearch.Write(plan))).ToList(), cancel);
         foreach ((string path, (string? Refused, string? Converted)? written) in writes)
         {
             if (written is { Refused: { } why })

@@ -70,6 +70,32 @@ public sealed class JvmRuntimeFoundationTests
     }
 
     [Fact]
+    public void MavenInvocationCollectsOnlyItsNestedReportsWithoutDeletingSharedOutput()
+    {
+        string root = TestDirectory();
+        TestSelector selector = new(JvmBuildSystem.Maven, string.Empty, string.Empty);
+        TestInvocation invocation = new(root, root, selector);
+        string shared = Path.Combine(root, "modules", "deep", "app", "target", "custom-reports");
+        Directory.CreateDirectory(shared);
+        string stale = Path.Combine(root, "target", "surefire-reports", "TEST-stale.xml");
+        Directory.CreateDirectory(Path.GetDirectoryName(stale)!);
+        File.WriteAllText(stale, "<testsuite><testcase classname=\"old.Test\" name=\"stale\"/></testsuite>");
+
+        invocation.Prepare();
+        Assert.True(File.Exists(stale), "Prepare deleted shared Maven output");
+        string suffix = invocation.BuildRequest().AdditionalArguments
+            .Single(a => a.StartsWith("-Dsurefire.reportNameSuffix=", StringComparison.Ordinal))
+            .Split('=', 2)[1];
+        File.WriteAllText(Path.Combine(shared, $"TEST-nested-{suffix}.xml"),
+            "<testsuite><testcase classname=\"new.Test\" name=\"nested\"/></testsuite>");
+
+        TestRunResult completed = invocation.Complete(0);
+        Assert.Single(completed.Cases);
+        Assert.Contains("nested", completed.Cases[0].DisplayName, StringComparison.Ordinal);
+        Directory.Delete(root, recursive: true);
+    }
+
+    [Fact]
     public async Task PersistsNamedLaunchConfigurationWithArgumentsAndEnvironment()
     {
         string root = TestDirectory();

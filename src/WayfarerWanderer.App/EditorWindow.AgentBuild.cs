@@ -10,6 +10,9 @@ namespace WayfarerWanderer.App;
 /// keeping the Build, Run and Tests tool windows showing what the agent started.</summary>
 public sealed partial class EditorWindow
 {
+    /// <summary>A test hold after an agent's launch preparation, before it saves files or starts work.</summary>
+    internal Func<Task>? AgentLaunchPrepared { get; set; }
+
     /// <summary>A JUnit test method discovered from a module's test source roots before or alongside a test run.</summary>
     internal sealed record DiscoveredTest(string ModuleId, string ClassName, string MethodName, string Path, int Line)
     {
@@ -39,7 +42,7 @@ public sealed partial class EditorWindow
                 GradleRunConfiguration adjusted = parsedArgs is null ? selectedGradle : selectedGradle with { Arguments = [.. parsedArgs] };
                 return (adjusted, null, selectedGradle.Name);
             }
-            JvmLaunchConfiguration current = await CurrentLaunchAsync()
+            JvmLaunchConfiguration current = await CurrentLaunchAsync(cancel)
                 ?? throw new InvalidOperationException("No main class was found in this workspace");
             JvmLaunchConfiguration adjustedMain = parsedArgs is null ? current : current with { Arguments = parsedArgs };
             return (null, adjustedMain, current.MainClass);
@@ -116,6 +119,15 @@ public sealed partial class EditorWindow
 
     private static string SimpleName(string className) =>
         className.LastIndexOf('.') is int dot and >= 0 ? className[(dot + 1)..] : className;
+
+    internal async Task WaitForAgentLaunchPreparedAsync(CancellationToken cancel)
+    {
+        if (AgentLaunchPrepared is { } prepared)
+        {
+            await prepared();
+            cancel.ThrowIfCancellationRequested();
+        }
+    }
 
     /// <summary>Checks that the launch configuration's configured JDK is ready, throwing a clear refusal if not.</summary>
     internal void EnsureAgentLaunchJdkReady(ProjectSession session, JvmLaunchConfiguration configuration)

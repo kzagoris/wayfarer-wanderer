@@ -138,14 +138,15 @@ public class McpWindowTests
         {
             await using McpClient agent = await ConnectAsync(window);
             IList<McpClientTool> tools = await Until(agent.ListToolsAsync(cancellationToken: Cancel).AsTask());
+            Assert.Contains("Compose Hot Reload, not JDWP HotSwap", McpHost.Instructions, StringComparison.Ordinal);
             string[] names = [.. tools.Select(t => t.Name)];
             string[] readOnly = [McpTools.Workspace, McpTools.EditorText, McpTools.Outline, McpTools.FindSymbol, McpTools.SymbolInfo,
                 McpTools.Definition, McpTools.Diagnostics, McpTools.CodeActions, McpTools.FindInFiles, McpTools.Output, McpTools.TestsList,
                 McpTools.DebugState, McpTools.VcsStatus, McpTools.VcsLog, McpTools.Settings, McpTools.IdeActions,
                 McpTools.AppWindows, McpTools.AppTree, McpTools.AppScreenshot];
-            string[] unaskedChanging = [McpTools.Open, McpTools.RequestFullAccess, McpTools.SaveAll, McpTools.Stop,
-                McpTools.DebugStep, McpTools.DebugContinue, McpTools.DebugPause];
-            string[] asking = [McpTools.Edit, McpTools.Rename, McpTools.Format, McpTools.ApplyCodeAction, McpTools.ReplaceInFiles,
+            string[] unaskedChanging = [McpTools.Open, McpTools.RequestFullAccess];
+            string[] asking = [McpTools.SaveAll, McpTools.Stop, McpTools.DebugStep, McpTools.DebugContinue, McpTools.DebugPause,
+                McpTools.Edit, McpTools.Rename, McpTools.Format, McpTools.ApplyCodeAction, McpTools.ReplaceInFiles,
                 McpTools.Build, McpTools.Run, McpTools.TestsRun, McpTools.HotReload,
                 McpTools.BreakpointSet, McpTools.DebugStart, McpTools.DebugEvaluate, McpTools.DebugInput,
                 McpTools.VcsCommit, McpTools.VcsCheckout, McpTools.VcsStash, McpTools.VcsResolve,
@@ -158,6 +159,25 @@ public class McpWindowTests
             Assert.All(tools.Where(t => readOnly.Contains(t.Name)), t => Assert.True(t.ProtocolTool.Annotations?.ReadOnlyHint, $"{t.Name} is not read-only"));
             Assert.All(tools.Where(t => unaskedChanging.Contains(t.Name)), t => Assert.False(t.ProtocolTool.Annotations?.DestructiveHint, $"{t.Name} should not ask per call"));
             Assert.All(tools.Where(t => asking.Contains(t.Name)), t => Assert.True(t.ProtocolTool.Annotations?.DestructiveHint, $"{t.Name} should ask per call"));
+
+            AssertHasParameters(tools, McpTools.ReplaceInFiles, "project");
+            AssertHasParameters(tools, McpTools.Rename, "renameFiles", "force");
+            AssertHasParameters(tools, McpTools.ApplyCodeAction, "choice", "name");
+            AssertHasParameters(tools, McpTools.BreakpointSet, "path", "line");
+            JsonElement breakpointSchema = tools.Single(t => t.Name == McpTools.BreakpointSet).ProtocolTool.InputSchema;
+            string[] required = breakpointSchema.TryGetProperty("required", out JsonElement requiredBySchema)
+                ? [.. requiredBySchema.EnumerateArray().Select(p => p.GetString() ?? string.Empty)]
+                : [];
+            Assert.DoesNotContain("path", required);
+            Assert.DoesNotContain("line", required);
+            AssertHasParameters(tools, McpTools.DebugState, "session");
+            AssertHasParameters(tools, McpTools.DebugStep, "session");
+            AssertHasParameters(tools, McpTools.DebugContinue, "session");
+            AssertHasParameters(tools, McpTools.DebugPause, "session");
+            AssertHasParameters(tools, McpTools.DebugEvaluate, "session");
+            AssertHasParameters(tools, McpTools.DebugInput, "session");
+            AssertHasParameters(tools, McpTools.TestsRun, "debug");
+            AssertHasParameters(tools, McpTools.HotReload, "restart", "waitSeconds");
 
             CallToolResult text = await CallAsync(agent, McpTools.EditorText, new() { ["path"] = "Main.java" });
             Assert.Equal("     1\tclass Main {}", Text(text));
@@ -194,6 +214,16 @@ public class McpWindowTests
         {
             window.Close();
             Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    private static void AssertHasParameters(IList<McpClientTool> tools, string tool, params string[] parameters)
+    {
+        JsonElement schema = tools.Single(t => t.Name == tool).ProtocolTool.InputSchema;
+        JsonElement properties = schema.GetProperty("properties");
+        foreach (string parameter in parameters)
+        {
+            Assert.True(properties.TryGetProperty(parameter, out _), $"{tool} has no {parameter} parameter");
         }
     }
 

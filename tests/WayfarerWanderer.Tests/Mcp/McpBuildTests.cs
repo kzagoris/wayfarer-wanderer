@@ -4,9 +4,11 @@ using Avalonia.Headless.XUnit;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using Passenger.Core;
+using Passenger.Text;
 using WayfarerWanderer.App;
 using WayfarerWanderer.App.Mcp;
 using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.App.Shell.Workspace;
 using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.Tests;
@@ -158,12 +160,138 @@ public sealed class McpBuildTests
             JsonElement failJson = McpWindowTests.Json(failed);
             Assert.True(failJson.GetProperty("failed").GetInt32() >= 1, McpWindowTests.Text(failed));
             Assert.True(failJson.GetProperty("failures").GetArrayLength() >= 1);
+            string? buildOutput = failJson.TryGetProperty("output", out JsonElement output) ? output.GetString() : null;
+            Assert.False(string.IsNullOrWhiteSpace(buildOutput), "A nonzero test invocation must keep its build output even with partial results");
         }
         finally
         {
             window.Close();
             WorkspaceTrust.TakeBack(folder);
             Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task AnAgentOperationNeverCancelsOneAlreadyRunning()
+    {
+        string folder = WorkspaceImportTests.Copy("maven");
+        WorkspaceTrust.Trust(folder);
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.AgentsUnattended = true;
+        window.Width = 1200;
+        window.Height = 800;
+        window.Show();
+        try
+        {
+            await window.OpenWorkspaceAsync(folder, Cancel);
+            ProjectSession session = window.Session ?? throw new InvalidOperationException("No project session");
+            CancellationTokenSource first = session.BeginOperationForAgent(Cancel);
+            try
+            {
+                Assert.Throws<InvalidOperationException>(() => session.BeginOperationForAgent(Cancel));
+                Assert.False(first.IsCancellationRequested);
+            }
+            finally
+            {
+                session.EndOperationForAgent(first);
+            }
+        }
+        finally
+        {
+            window.Close();
+            WorkspaceTrust.TakeBack(folder);
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task BuildRefusesToSaveAnOutsideDirtyTab()
+    {
+        string folder = WorkspaceImportTests.Copy("maven");
+        string outsideFolder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-mcp-build-outside-").FullName);
+        string outside = Path.Combine(outsideFolder, "Outside.java");
+        File.WriteAllText(outside, "class Outside {}\n");
+        WorkspaceTrust.Trust(folder);
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.AgentsUnattended = true;
+        window.Width = 1200;
+        window.Height = 800;
+        window.Show();
+        try
+        {
+            await window.OpenWorkspaceAsync(folder, Cancel);
+            window.OpenSource(outside);
+            OpenDocument outsideDoc = window.EditorTabs.Tabs.Single(t => PathNames.Same(t.Document.Path, outside)).Document;
+            outsideDoc.Document.Edit([new TextEdit(0, outsideDoc.Document.Snapshot.Length, "class Outside { int value; }\n")],
+                SelectionSet.Single(0), SelectionSet.Single(0));
+            await using McpClient agent = await McpWindowTests.ConnectAsync(window);
+
+            CallToolResult refused = await McpWindowTests.Refused(agent, McpTools.Build, []);
+            Assert.Contains("outside", McpWindowTests.Text(refused), StringComparison.OrdinalIgnoreCase);
+            Assert.True(outsideDoc.IsModified);
+            Assert.Equal("class Outside {}\n", File.ReadAllText(outside));
+        }
+        finally
+        {
+            window.Close();
+            WorkspaceTrust.TakeBack(folder);
+            Directory.Delete(folder, recursive: true);
+            Directory.Delete(outsideFolder, recursive: true);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task APreparedAgentLaunchDoesNothingAfterTheWindowChangesFolder()
+    {
+        string first = WorkspaceImportTests.Copy("maven");
+        string second = McpWindowTests.Folder();
+        WorkspaceTrust.Trust(first);
+        WorkspaceTrust.Trust(second);
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.AgentsUnattended = true;
+        window.Width = 1200;
+        window.Height = 800;
+        window.Show();
+        try
+        {
+            await window.OpenWorkspaceAsync(first, Cancel);
+            await using McpClient agent = await McpWindowTests.ConnectAsync(window);
+            TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            window.AgentLaunchPrepared = async () =>
+            {
+                entered.TrySetResult();
+                await release.Task;
+            };
+
+            Task<CallToolResult> running = agent.CallToolAsync(McpTools.Run, new Dictionary<string, object?>
+            {
+                ["configuration"] = "example.Main",
+                ["waitSeconds"] = 0,
+            }, cancellationToken: Cancel).AsTask();
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+
+            await window.OpenWorkspaceAsync(second, Cancel);
+            string file = Path.Combine(second, "Keep.java");
+            File.WriteAllText(file, "class Keep {}\n");
+            window.OpenSource(file);
+            OpenDocument document = window.EditorTabs.Tabs.Single().Document;
+            document.Document.Edit([new TextEdit(0, document.Document.Snapshot.Length, "class Keep { int value; }\n")], SelectionSet.Single(0), SelectionSet.Single(0));
+            release.TrySetResult();
+
+            CallToolResult refused = await McpWindowTests.Until(running);
+            Assert.True(refused.IsError);
+            Assert.Contains("folder", McpWindowTests.Text(refused), StringComparison.OrdinalIgnoreCase);
+            Assert.True(document.IsModified);
+            Assert.Equal("class Keep {}\n", File.ReadAllText(file));
+        }
+        finally
+        {
+            window.Close();
+            WorkspaceTrust.TakeBack(first);
+            WorkspaceTrust.TakeBack(second);
+            Directory.Delete(first, recursive: true);
+            Directory.Delete(second, recursive: true);
         }
     }
 

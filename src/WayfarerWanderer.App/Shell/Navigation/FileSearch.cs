@@ -353,8 +353,9 @@ public static class FileSearch
                 return new Replacing(path, null, [], null, null, null);
             }
             SearchResult found = TextSearch.FindAll(file.Text, pattern, int.MaxValue);
+            IReadOnlyList<TextEdit> edits = found.Replacements(replacement);
             return Unreplaced(found, replacement) is { } why ? new Replacing(path, null, [], null, null, why)
-                : new Replacing(path, null, [], file, Applied(file.Text, found.Replacements(replacement)), null) { Read = read };
+                : new Replacing(path, null, edits, file, Applied(file.Text, edits), null) { Read = read };
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {

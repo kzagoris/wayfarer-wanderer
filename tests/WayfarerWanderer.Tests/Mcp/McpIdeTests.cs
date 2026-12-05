@@ -1,8 +1,10 @@
+using System.Reflection;
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless.XUnit;
+using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -169,6 +171,24 @@ public sealed class McpIdeTests
             // Agent Shell was created behind the person's tab without stealing selection.
             Assert.NotNull(window.TerminalPanel.AgentShell);
             Assert.Same(personTab, window.TerminalPanel.ActiveTab);
+
+            string second = McpWindowTests.Folder();
+            WorkspaceTrust.Trust(second);
+            try
+            {
+                await window.OpenWorkspaceAsync(second, Cancel);
+                CallToolResult moved = await McpWindowTests.CallAsync(agent, McpTools.TerminalRun, new()
+                {
+                    ["command"] = "pwd",
+                    ["waitSeconds"] = 15,
+                });
+                Assert.Contains(second, McpWindowTests.Text(moved), StringComparison.Ordinal);
+            }
+            finally
+            {
+                WorkspaceTrust.TakeBack(second);
+                Directory.Delete(second, recursive: true);
+            }
         }
         finally
         {
@@ -394,23 +414,41 @@ public sealed class McpIdeTests
                 });
                 Assert.Contains("Settings is the person's alone", McpWindowTests.Text(blockedSettings), StringComparison.Ordinal);
 
-                if (TopLevel.GetTopLevel(popupButton) is PopupRoot popupRoot)
+                TopLevel popupHost = Assert.IsAssignableFrom<TopLevel>(TopLevel.GetTopLevel(popupButton));
+                Assert.NotNull(window.KeptFromAgents(popupHost));
+                CallToolResult blockedPopup = await McpWindowTests.Refused(agent, McpTools.AppClick, new()
                 {
-                    Assert.NotNull(window.KeptFromAgents(popupRoot));
-                    CallToolResult blockedPopup = await McpWindowTests.Refused(agent, McpTools.AppClick, new()
-                    {
-                        ["window"] = "PopupRoot",
-                        ["x"] = 5,
-                        ["y"] = 5,
-                    });
-                    Assert.Contains("Settings is the person's alone", McpWindowTests.Text(blockedPopup), StringComparison.Ordinal);
-                }
+                    ["window"] = popupHost.GetType().Name,
+                    ["x"] = 5,
+                    ["y"] = 5,
+                });
+                Assert.Contains("Settings is the person's alone", McpWindowTests.Text(blockedPopup), StringComparison.Ordinal);
             }
             finally
             {
                 ownedPopup.IsOpen = false;
                 settings.Close();
             }
+
+            MethodInfo confirm = typeof(EditorWindow).GetMethod("ConfirmAsync", BindingFlags.Instance | BindingFlags.NonPublic)
+                ?? throw new InvalidOperationException("The editor's confirmation popup is missing");
+            Task<bool> confirmation = Assert.IsType<Task<bool>>(confirm.Invoke(
+                window, ["Replace in Files", "Replace 1 match?", "Replace All"]));
+            Dispatcher.UIThread.RunJobs();
+            Control popup = Assert.IsAssignableFrom<Control>(window.Asking);
+            Button affirmative = Assert.Single(popup.GetVisualDescendants().OfType<Button>(), b => b.Content as string == "Replace All");
+            TopLevel confirmationHost = Assert.IsAssignableFrom<TopLevel>(TopLevel.GetTopLevel(affirmative));
+            Assert.Contains("person's alone", window.KeptFromAgents(affirmative) ?? string.Empty, StringComparison.Ordinal);
+            CallToolResult blockedPopupConfirmation = await McpWindowTests.Refused(agent, McpTools.AppClick, new()
+            {
+                ["window"] = confirmationHost.GetType().Name,
+                ["control"] = "Button \"Replace All\"",
+            });
+            Assert.Contains("person's alone", McpWindowTests.Text(blockedPopupConfirmation), StringComparison.Ordinal);
+            Assert.False(confirmation.IsCompleted);
+            Button cancel = Assert.Single(popup.GetVisualDescendants().OfType<Button>(), b => b.Content as string == "Cancel");
+            cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.False(await confirmation);
 
             // 5. KeptFromAgents refuses ProjectTrustDialog and ConfirmDialog.
             ProjectTrustDialog trustDialog = ProjectTrustDialog.ForOpen(folder);

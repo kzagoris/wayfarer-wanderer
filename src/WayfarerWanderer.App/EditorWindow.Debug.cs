@@ -244,13 +244,13 @@ public sealed partial class EditorWindow
 
     /// <summary>The configuration Run and Debug use for the current main class: the one saved for it (its JDK and
     /// arguments), else the module's defaults.</summary>
-    private async Task<JvmLaunchConfiguration?> CurrentLaunchAsync()
+    private async Task<JvmLaunchConfiguration?> CurrentLaunchAsync(CancellationToken cancel = default)
     {
         if (CurrentLaunch() is not { } current || Session is not { } session)
         {
             return null;
         }
-        IReadOnlyList<JvmLaunchConfiguration> saved = await session.Launches.ListAsync();
+        IReadOnlyList<JvmLaunchConfiguration> saved = await session.Launches.ListAsync(cancel);
         return saved.FirstOrDefault(item => item.MainClass == current.MainClass && item.Module == current.Module) ?? current;
     }
 

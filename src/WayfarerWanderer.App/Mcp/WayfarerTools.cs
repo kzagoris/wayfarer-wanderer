@@ -214,7 +214,7 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
         };
     }
 
-    [McpServerTool(Name = McpTools.SaveAll, Title = "Save every file", Destructive = false), Description(
+    [McpServerTool(Name = McpTools.SaveAll, Title = "Save every file", Destructive = true), Description(
         "Saves every open file with unsaved changes.")]
     public Task<string> SaveAll(CancellationToken cancel = default) => OnUi(cancel, () =>
     {
@@ -443,6 +443,22 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
             // A fault of the IDE's: logged, and its words the agent's, where the SDK would hide them.
             IdeErrors.Report(error);
             throw new ModelContextProtocol.McpException($"{Faulted}{error.GetType().Name}: {error.Message}", error);
+        }
+    }
+
+    /// <summary>Revalidates the workspace and trust of a call after asynchronous preparation.</summary>
+    private void EnsureCurrent(ProjectSession session, CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        ConnectedTool.ActiveCall? active = McpHost.CurrentCall.Value;
+        if (!ReferenceEquals(window.Session, session)
+            || active is not null && !active.Connection.StillAt(window, active.Mark))
+        {
+            throw new InvalidOperationException(AgentConnection.FolderChanged(active?.Mark.Folder ?? session.Root));
+        }
+        if (active is not null && McpTools.Untrusted.TryGetValue(active.ToolName, out string? untrusted) && !session.IsTrusted)
+        {
+            throw new InvalidOperationException(untrusted);
         }
     }
 

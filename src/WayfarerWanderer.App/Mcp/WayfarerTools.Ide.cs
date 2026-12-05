@@ -33,6 +33,7 @@ public sealed partial class WayfarerTools
     public Task<FindInFilesResult> FindInFiles(string text, bool matchCase = false, bool wholeWords = false, bool regex = false,
         string? scope = null,
         string? module = null,
+        string? project = null,
         string? directory = null,
         bool recursive = true,
         string? mask = null,
@@ -42,7 +43,7 @@ public sealed partial class WayfarerTools
         {
             throw new ArgumentException($"limit {limit} is outside 1 to 1000");
         }
-        (SearchQuery query, SearchScope asked) = await BuildSearchAsync(text, matchCase, wholeWords, regex, scope, module, directory, recursive, mask, cancel);
+        (SearchQuery query, SearchScope asked) = await BuildSearchAsync(text, matchCase, wholeWords, regex, scope, module, project, directory, recursive, mask, cancel);
         const int most = 1000;
         (FilesFound found, _) = Reached(await window.SearchFilesAsync(query, asked, cancel, most + 1), changes: false);
         List<Place> matches = [.. found.Matches.Select(m => new Place(Relative(m.Path), m.Line + 1, m.Column + 1, AgentAnswers.Line(m.LineText, m.Column + 1)))];
@@ -67,12 +68,13 @@ public sealed partial class WayfarerTools
     public Task<string> ReplaceInFiles(string text, string replacement, bool matchCase = false, bool wholeWords = false, bool regex = false,
         string? scope = null,
         string? module = null,
+        string? project = null,
         string? directory = null,
         bool recursive = true,
         string? mask = null,
         CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
-        (SearchQuery query, SearchScope asked) = await BuildSearchAsync(text, matchCase, wholeWords, regex, scope, module, directory, recursive, mask, cancel);
+        (SearchQuery query, SearchScope asked) = await BuildSearchAsync(text, matchCase, wholeWords, regex, scope, module, project, directory, recursive, mask, cancel);
         (FilesFound found, IReadOnlyList<string> unreached) = Reached(await window.SearchFilesAsync(query, asked, cancel, int.MaxValue), changes: true);
         string? outside = unreached.Count == 0 ? null : $"not replaced (outside open folder): {string.Join(", ", unreached.Select(Relative))}";
         IReadOnlyList<SearchMatch> replaceable = found.Replaceable;
@@ -83,7 +85,7 @@ public sealed partial class WayfarerTools
                 : "Nothing matches, so nothing was replaced";
         }
         (IReadOnlyList<SearchMatch> replaced, IReadOnlyList<string> changedFiles, IReadOnlyList<string> converted, IReadOnlyList<(string Path, string Why)> refused) =
-            await window.ReplaceInFilesDetailedAsync(query, replacement ?? string.Empty, replaceable);
+            await window.ReplaceInFilesDetailedAsync(query, replacement ?? string.Empty, replaceable, cancel, openClosedForAgent: true);
         List<string> notes = [.. converted];
         if (outside is not null)
         {
@@ -120,7 +122,7 @@ public sealed partial class WayfarerTools
     });
 
     private async Task<(SearchQuery Query, SearchScope Scope)> BuildSearchAsync(string text, bool matchCase, bool wholeWords, bool regex,
-        string? scope, string? module, string? directory, bool recursive, string? mask, CancellationToken cancel)
+        string? scope, string? module, string? project, string? directory, bool recursive, string? mask, CancellationToken cancel)
     {
         if (text.Length == 0)
         {
@@ -136,11 +138,16 @@ public sealed partial class WayfarerTools
         {
             throw new InvalidOperationException($"{Refusals.NoFolder}: open opens one");
         }
-        string kind = scope ?? (module is not null ? "module" : directory is not null ? "directory" : "project");
+        if (module is not null && project is not null && !module.Equals(project, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("module and project name the same scope; give only one");
+        }
+        string? projectName = module ?? project;
+        string kind = scope ?? (projectName is not null ? "module" : directory is not null ? "directory" : "project");
         SearchScope asked = kind switch
         {
             "project" or "solution" => new(SearchScopeKind.Project, null, null, recursive, null, mask),
-            "module" or "project:" => new(SearchScopeKind.Module, ModuleFolder(session, module), null, recursive, null, mask),
+            "module" or "project:" => new(SearchScopeKind.Module, ModuleFolder(session, projectName), null, recursive, null, mask),
             "directory" => new(SearchScopeKind.Directory, null, Resolve(Named(directory ?? throw new ArgumentException("scope directory takes directory"))), recursive, null, mask),
             "openFiles" => new(SearchScopeKind.Scope, null, null, recursive, EditorWindow.OpenFilesScope, mask),
             "currentFile" => new(SearchScopeKind.Scope, null, null, recursive, EditorWindow.CurrentFileScope, mask),
@@ -632,7 +639,7 @@ public sealed partial class WayfarerTools
     {
         TerminalPanel panel = window.TerminalPanel;
         TerminalSession? had = panel.AgentShell;
-        Task<(TerminalSession Shell, string? Problem)> ready = panel.AgentShellAsync(show: !Beside);
+        Task<(TerminalSession Shell, string? Problem)> ready = panel.AgentShellAsync(show: !Beside, window.WorkspaceGeneration);
         if (panel.AgentShell != had)
         {
             window.ToolDock.ShowBehind(ToolWindowIds.Terminal);

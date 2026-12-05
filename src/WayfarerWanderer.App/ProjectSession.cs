@@ -403,8 +403,11 @@ public sealed partial class ProjectSession : IAsyncDisposable
         }
         CancellationTokenSource next = CancellationTokenSource.CreateLinkedTokenSource(
             lifetime.Token, cancellationToken);
-        CancellationTokenSource? previous = Interlocked.Exchange(ref operation, next);
-        previous?.Cancel();
+        if (Interlocked.CompareExchange(ref operation, next, null) is not null)
+        {
+            next.Dispose();
+            throw new InvalidOperationException("Another workspace command is running.");
+        }
         return next;
     }
 
@@ -413,6 +416,11 @@ public sealed partial class ProjectSession : IAsyncDisposable
         Interlocked.CompareExchange(ref operation, null, ended);
         ended.Dispose();
     }
+
+    internal CancellationTokenSource BeginOperationForAgent(CancellationToken cancellationToken = default) =>
+        BeginOperation(cancellationToken);
+
+    internal void EndOperationForAgent(CancellationTokenSource ended) => EndOperation(ended);
 
     private static void OnUi(Action action)
     {

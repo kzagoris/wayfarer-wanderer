@@ -383,6 +383,10 @@ public sealed partial class EditorWindow
     internal (string? Refused, string? Converted) SaveDocumentForAgent(OpenDocument source)
     {
         UiThread.Check();
+        if (AgentSaveRefusal(source) is { } invalid)
+        {
+            return (invalid, null);
+        }
         try
         {
             string text = source.Text.Snapshot.ToString();
@@ -408,6 +412,14 @@ public sealed partial class EditorWindow
     {
         UiThread.Check();
         List<OpenDocument> modified = [.. documents.Values.Where(d => d.IsModified)];
+        List<(string Path, string Why)> invalid = [.. modified
+            .Select(d => (d.Path, Why: AgentSaveRefusal(d)))
+            .Where(d => d.Why is not null)
+            .Select(d => (d.Path, d.Why!))];
+        if (invalid.Count > 0)
+        {
+            return (modified.Count, invalid);
+        }
         List<(string Path, string Why)> failed = [];
         bool savedKotlin = false;
         foreach (OpenDocument open in modified)
@@ -435,6 +447,19 @@ public sealed partial class EditorWindow
             RefreshKotlinClasses(forceCompile: true);
         }
         return (modified.Count, failed);
+    }
+
+    /// <summary>Why an agent may not save <paramref name="source"/>: outside its workspace or read-only.</summary>
+    private string? AgentSaveRefusal(OpenDocument source)
+    {
+        string canonical = PathNames.Canonical(source.Path);
+        if (!Mcp.AgentReach.Changes(canonical, Folder))
+        {
+            return Folder is { } folder
+                ? $"{canonical} is outside {folder}, the open folder, which is all an agent may change"
+                : $"{Refusals.NoFolder}: open opens one";
+        }
+        return source.Text.IsReadOnly ? "read-only" : null;
     }
 
     /// <summary>Ensures the language server has the file's latest text and waits briefly for a matching diagnostics publish
@@ -590,7 +615,7 @@ public sealed partial class EditorWindow
             throw new InvalidOperationException($"'{title}' was not applied: {open.Name} is read-only");
         }
         IReadOnlyList<QuickFix> fixes = await CodeActionsForAgentAsync(full, line, column, endLine, endColumn, say, cancel);
-        QuickFix chosen = fixes.FirstOrDefault(f => f.Title == title)
+        QuickFix chosen = fixes.FirstOrDefault(f => f.Title == title || (f.Kind is { Length: > 0 } kind && $"{f.Title} [{kind}]" == title))
             ?? throw new InvalidOperationException(fixes.Count == 0
                 ? $"No code actions are offered at {Path.GetFileName(full)}:{line}:{column}"
                 : $"No action '{title}' here; there are: {string.Join("; ", fixes.Select(f => f.Title))}");

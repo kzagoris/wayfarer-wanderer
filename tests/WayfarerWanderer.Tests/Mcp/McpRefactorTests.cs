@@ -6,6 +6,7 @@ using Passenger.Core;
 using Passenger.Text;
 using WayfarerWanderer.App;
 using WayfarerWanderer.App.Mcp;
+using WayfarerWanderer.App.Shell.Navigation;
 using WayfarerWanderer.App.Shell.Workspace;
 using WayfarerWanderer.Jvm;
 
@@ -146,6 +147,42 @@ public sealed class McpRefactorTests
     }
 
     [AvaloniaFact]
+    public async Task SaveAllRefusesOutsideDirtyTabsBeforeSavingAnyFile()
+    {
+        string folder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-mcp-save-inside-").FullName);
+        string outsideFolder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-mcp-save-outside-").FullName);
+        string inside = Path.Combine(folder, "Inside.java");
+        string outside = Path.Combine(outsideFolder, "Outside.java");
+        File.WriteAllText(inside, "class Inside {}\n");
+        File.WriteAllText(outside, "class Outside {}\n");
+
+        EditorWindow window = await OpenedAsync(folder, inside);
+        try
+        {
+            window.OpenSource(outside);
+            OpenDocument insideDoc = OpenDoc(window, inside);
+            OpenDocument outsideDoc = OpenDoc(window, outside);
+            insideDoc.Document.Edit([new TextEdit(0, insideDoc.Document.Snapshot.Length, "class Inside { int value; }\n")], SelectionSet.Single(0), SelectionSet.Single(0));
+            outsideDoc.Document.Edit([new TextEdit(0, outsideDoc.Document.Snapshot.Length, "class Outside { int value; }\n")], SelectionSet.Single(0), SelectionSet.Single(0));
+
+            await using McpClient agent = await McpWindowTests.ConnectAsync(window);
+            CallToolResult refused = await McpWindowTests.Refused(agent, McpTools.SaveAll, []);
+            Assert.Contains("outside", McpWindowTests.Text(refused), StringComparison.OrdinalIgnoreCase);
+            Assert.True(insideDoc.IsModified);
+            Assert.True(outsideDoc.IsModified);
+            Assert.Equal("class Inside {}\n", File.ReadAllText(inside));
+            Assert.Equal("class Outside {}\n", File.ReadAllText(outside));
+        }
+        finally
+        {
+            window.Close();
+            WorkspaceTrust.TakeBack(folder);
+            Directory.Delete(folder, recursive: true);
+            Directory.Delete(outsideFolder, recursive: true);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task FormatCodeActionsAndRenameEditBehindTabInOneUndoStep()
     {
         string folder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-mcp-refactor-").FullName);
@@ -222,7 +259,7 @@ public sealed class McpRefactorTests
                 ["path"] = "Target.java",
                 ["line"] = 2,
                 ["column"] = 5,
-                ["title"] = "Add final modifier",
+                ["title"] = actionList[0].GetString(),
             });
             Assert.Contains("Add final modifier", McpWindowTests.Text(applied), StringComparison.Ordinal);
             Assert.Equal(personFile, window.SourcePath);
@@ -333,6 +370,11 @@ public sealed class McpRefactorTests
             OpenDocument openDoc = OpenDoc(window, openFile);
             openDoc.Document.Undo();
             Assert.Equal("class Open {\n    String a = \"OLD_TOKEN\";\n    String b = \"OLD_TOKEN\";\n}\n", openDoc.Document.Snapshot.ToString());
+
+            OpenDocument closedDoc = OpenDoc(window, closedFile);
+            Assert.Equal(personFile, window.SourcePath);
+            closedDoc.Document.Undo();
+            Assert.Equal("class Closed {\n    String c = \"OLD_TOKEN\";\n}\n", closedDoc.Document.Snapshot.ToString());
         }
         finally
         {
@@ -340,6 +382,47 @@ public sealed class McpRefactorTests
             WorkspaceTrust.TakeBack(folder);
             Directory.Delete(folder, recursive: true);
             Directory.Delete(outsideFolder, recursive: true);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task APreparedReplacementDoesNotWriteAfterTheWindowChangesFolder()
+    {
+        string first = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-mcp-replace-before-").FullName);
+        string second = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-mcp-replace-after-").FullName);
+        string file = Path.Combine(first, "Closed.java");
+        File.WriteAllText(file, "class Closed { String value = \"OLD\"; }\n");
+        File.WriteAllText(Path.Combine(second, "Main.java"), "class Main {}\n");
+        string person = Path.Combine(first, "Person.java");
+        File.WriteAllText(person, "class Person {}\n");
+        EditorWindow window = await OpenedAsync(first, person);
+        try
+        {
+            SearchQuery query = new("OLD", false, false, false);
+            FilesFound found = await window.SearchFilesAsync(query, new SearchScope(SearchScopeKind.Project, null, null, true, null, null), Cancel, int.MaxValue);
+            TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            window.AgentReplacementPrepared = async () =>
+            {
+                entered.TrySetResult();
+                await release.Task;
+            };
+            Task<(IReadOnlyList<SearchMatch>, IReadOnlyList<string>, IReadOnlyList<string>, IReadOnlyList<(string Path, string Why)>)> replacing =
+                window.ReplaceInFilesDetailedAsync(query, "NEW", found.Matches, Cancel);
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+            await window.OpenWorkspaceAsync(second, Cancel);
+            release.TrySetResult();
+
+            await Assert.ThrowsAnyAsync<Exception>(async () => await replacing);
+            Assert.Equal("class Closed { String value = \"OLD\"; }\n", File.ReadAllText(file));
+        }
+        finally
+        {
+            window.Close();
+            WorkspaceTrust.TakeBack(first);
+            WorkspaceTrust.TakeBack(second);
+            Directory.Delete(first, recursive: true);
+            Directory.Delete(second, recursive: true);
         }
     }
 

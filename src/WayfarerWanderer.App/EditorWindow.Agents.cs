@@ -358,6 +358,12 @@ public sealed partial class EditorWindow
     internal string? KeptFromAgents(object? reached)
     {
         UiThread.Check();
+        if (asking.IsOpen && (reached is PopupRoot
+            || Asking is { } confirmation && reached is Visual target
+                && (ReferenceEquals(target, confirmation) || confirmation.IsVisualAncestorOf(target))))
+        {
+            return "The editor's confirmation popup is the person's alone: no agent's input reaches it";
+        }
         if (reached is Visual visual && (ReferenceEquals(visual, TrustBanner) || TrustBanner.IsVisualAncestorOf(visual)))
         {
             return "Trusting a folder is the person's alone: no agent's input reaches Trust Project";

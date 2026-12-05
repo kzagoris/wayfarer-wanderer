@@ -249,11 +249,16 @@ public sealed partial class WayfarerTools
         "where both are present, as one Undo step per file, opening tabs behind the person's without moving their caret, and " +
         "saves the changed files.")]
     public Task<string> Rename(string newName, string? path = null, int? line = null, int? column = null, string? symbol = null,
+        bool renameFiles = true, bool force = false,
         CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
         if (string.IsNullOrWhiteSpace(newName))
         {
             throw new ArgumentException("newName names what to rename the symbol to");
+        }
+        if (force)
+        {
+            throw new ArgumentException("force is not supported for Java and Kotlin rename");
         }
         (string file, TextPosition at) = (await AskedAtAsync(path, line, column, symbol, cancel))[0];
         ResolveChange(file);
@@ -302,8 +307,17 @@ public sealed partial class WayfarerTools
         "Applies the code action titled as code_actions lists it at a position (or selection to endLine:endColumn), as one Undo " +
         "step, opening its tab behind the person's without moving their caret, and saves the file.")]
     public Task<string> ApplyCodeAction(string path, int line, int column, string title, int? endLine = null, int? endColumn = null,
+        string? choice = null, string? name = null,
         CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
+        if (choice is not null)
+        {
+            throw new ArgumentException("choice is not supported for Java and Kotlin code actions");
+        }
+        if (name is not null)
+        {
+            throw new ArgumentException("name is not supported for Java and Kotlin code actions");
+        }
         string file = CodeFile(path);
         ResolveChange(file);
         return await WithServerAsync((say, within) => window.ApplyCodeActionForAgentAsync(file, line, column, title, endLine, endColumn, say, within), cancel);

@@ -48,7 +48,8 @@ public static class McpHost
         "done, so it never answers half a workspace.\n\n" +
         "Build, run, test and debug through the IDE: build compiles with Maven or Gradle and reports diagnostics, run launches a main class or " +
         "Gradle task, stop stops running or debugged programs, output reads Build / Run / Debug / Terminal output, tests_list and tests_run " +
-        "discover and run JUnit tests, and hot_reload swaps changed classes into a paused or running debug session. Debug with breakpoint_set, " +
+        "discover and run JUnit tests, and hot_reload saves and reloads the changed code of a Compose for Desktop program that a Gradle module " +
+        "runs under Run with Compose Hot Reload (Compose Hot Reload, not JDWP HotSwap: a debug session's classes are not swapped). Debug with breakpoint_set, " +
         "debug_start, debug_state, debug_step, debug_continue, debug_pause, debug_evaluate (reading or setting variables) and debug_input. " +
         "Also version control (vcs_status, vcs_log including file/line history, vcs_commit, vcs_checkout, vcs_stash, vcs_resolve), the terminal " +
         $"(terminal_run), settings (settings, settings_set — refusing mcpServer, agentFolders and terminalShell), IDE actions (ide_actions, " +
@@ -57,8 +58,9 @@ public static class McpHost
         $"folder after --mcp-attach, else the agent's working folder). With none open, it starts {Product.Name} on that folder, in a window the " +
         "person sees, and waits for it. Unless the person has turned on Enable MCP server, or let agents into that folder always, the window asks " +
         "them to let the agent in. The person is also asked before a call of a tool that changes something (allowing that call alone or the tool " +
-        "until the agent disconnects or the window opens another folder; reading, open, save_all, stop and stepping/continuing/pausing a running " +
-        "debug session never ask for tool permission), and before it opens another folder in their window. An agent about to change several things " +
+        "until the agent disconnects or the window opens another folder; reading and open never ask for tool permission, while save_all, stop, " +
+        "debug_step, debug_continue and debug_pause do, since they write the person's files or move their programs), and before it opens " +
+        "another folder in their window. An agent about to change several things " +
         "can ask once with request_full_access, which the person may answer by allowing every asking tool until it disconnects. A call waits for " +
         "each answer 2 minutes at most, telling its progress meanwhile when asked to; one refused or left unanswered says so, and a later call asks " +
         "again. Where the person has not trusted the folder, none of its code runs until they trust it (no Maven or Gradle import, no language " +

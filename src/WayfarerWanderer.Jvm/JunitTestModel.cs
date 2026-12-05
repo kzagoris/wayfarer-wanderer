@@ -1,3 +1,5 @@
+using Passenger.Core;
+
 namespace WayfarerWanderer.Jvm;
 
 public enum TestSelectorScope
@@ -50,6 +52,8 @@ public sealed class TestInvocation
 
     public string WorkspaceRoot { get; }
 
+    private string ReportNameSuffix => "wayfarer-" + Id.ToString("N");
+
     public TestInvocation(string resultsRoot, string workspaceRoot, TestSelector selector)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(resultsRoot);
@@ -65,45 +69,26 @@ public sealed class TestInvocation
     {
     }
 
-    /// <summary>Clears any stale Maven surefire XML reports in the tested scope before a run starts so a failed compile
-    /// never surfaces an older run's results (Maven Surefire 3.x has no CLI property to redirect <c>reportsDirectory</c>).</summary>
+    /// <summary>Maven reports are marked by this invocation rather than deleting shared build output.</summary>
     public void Prepare()
     {
-        if (Selector.BuildSystem != JvmBuildSystem.Maven)
-        {
-            return;
-        }
-        foreach (string reportDir in MavenSurefireDirectories())
-        {
-            foreach (string file in Directory.EnumerateFiles(reportDir, "TEST-*.xml", SearchOption.TopDirectoryOnly))
-            {
-                try
-                {
-                    File.Delete(file);
-                }
-                catch (IOException)
-                {
-                }
-            }
-        }
     }
 
     public TestRunResult Complete(int exitCode, bool wasCancelled = false)
     {
         List<string> files = [.. Directory.EnumerateFiles(ReportDirectory, "TEST-*.xml", SearchOption.AllDirectories)
             .Order(StringComparer.Ordinal)];
-        if (files.Count == 0 && Selector.BuildSystem == JvmBuildSystem.Maven)
+        if (Selector.BuildSystem == JvmBuildSystem.Maven)
         {
             int index = 0;
-            foreach (string reportDir in MavenSurefireDirectories())
+            foreach (string source in Directory.EnumerateFiles(
+                WorkspaceRoot, $"TEST-*-{ReportNameSuffix}.xml", SearchOption.AllDirectories)
+                .Where(path => !PathNames.IsUnder(path, ReportDirectory))
+                .Order(StringComparer.Ordinal))
             {
-                foreach (string source in Directory.EnumerateFiles(reportDir, "TEST-*.xml", SearchOption.TopDirectoryOnly)
-                    .Order(StringComparer.Ordinal))
-                {
-                    string copy = Path.Combine(ReportDirectory, $"{index++:D4}-{Path.GetFileName(source)}");
-                    File.Copy(source, copy, overwrite: true);
-                    files.Add(copy);
-                }
+                string copy = Path.Combine(ReportDirectory, $"{index++:D4}-{Path.GetFileName(source)}");
+                File.Copy(source, copy, overwrite: true);
+                files.Add(copy);
             }
         }
         List<JunitCase> cases = [];
@@ -113,41 +98,6 @@ public sealed class TestInvocation
             cases.AddRange(JunitResults.Read(report));
         }
         return new TestRunResult(Id, WorkspaceRoot, Selector, exitCode, cases, wasCancelled);
-    }
-
-    private IEnumerable<string> MavenSurefireDirectories()
-    {
-        if (!Directory.Exists(WorkspaceRoot))
-        {
-            yield break;
-        }
-        if (Selector.Module.Length > 0 && Selector.Module is not ("." or ":"))
-        {
-            string scoped = Path.Combine(WorkspaceRoot, Selector.Module, "target", "surefire-reports");
-            if (Directory.Exists(scoped))
-            {
-                yield return scoped;
-            }
-            yield break;
-        }
-        string rootReports = Path.Combine(WorkspaceRoot, "target", "surefire-reports");
-        if (Directory.Exists(rootReports))
-        {
-            yield return rootReports;
-        }
-        foreach (string child in Directory.EnumerateDirectories(WorkspaceRoot))
-        {
-            string name = Path.GetFileName(child);
-            if (name is ".git" or ".wayfarer" or "target" or "build" or "out")
-            {
-                continue;
-            }
-            string nested = Path.Combine(child, "target", "surefire-reports");
-            if (Directory.Exists(nested))
-            {
-                yield return nested;
-            }
-        }
     }
 
     public JvmBuildRequest BuildRequest(string task = "test")
@@ -160,7 +110,7 @@ public sealed class TestInvocation
         }
         else
         {
-            arguments.Add("-Dsurefire.reportsDirectory=" + ReportDirectory);
+            arguments.Add("-Dsurefire.reportNameSuffix=" + ReportNameSuffix);
             if (Selector.Scope != TestSelectorScope.Module)
             {
                 arguments.Add("-Dsurefire.failIfNoSpecifiedTests=false");

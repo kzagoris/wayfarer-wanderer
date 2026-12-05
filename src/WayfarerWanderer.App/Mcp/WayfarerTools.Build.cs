@@ -115,6 +115,12 @@ public sealed partial class WayfarerTools
         }
         (GradleRunConfiguration? gradle, JvmLaunchConfiguration? main, string label) =
             await window.ResolveAgentLaunchAsync(configuration, arguments, forDebug: false, cancel);
+        await window.WaitForAgentLaunchPreparedAsync(cancel);
+        EnsureCurrent(session, cancel);
+        if (session.IsRunning)
+        {
+            throw new InvalidOperationException("A build or run is already under way: stop ends it");
+        }
         EnsureAllSaved();
         if (main is not null)
         {
@@ -167,7 +173,7 @@ public sealed partial class WayfarerTools
         }
     });
 
-    [McpServerTool(Name = McpTools.Stop, Title = "Stop", Destructive = false), Description(
+    [McpServerTool(Name = McpTools.Stop, Title = "Stop", Destructive = true), Description(
         "Stops whatever build, run, test, debug session or import is currently running in the workspace.")]
     public Task<string> Stop(CancellationToken cancel = default) => OnUi(cancel, async () =>
         await window.StopForAgentAsync() ? "Stopped" : "Nothing is running, so nothing was stopped");
@@ -286,8 +292,13 @@ public sealed partial class WayfarerTools
     public Task<TestRunInfo> TestsRun(
         string? filter = null,
         string? module = null,
+        bool debug = false,
         CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
+        if (debug)
+        {
+            throw new ArgumentException("Running JUnit tests under the debugger is not supported here");
+        }
         ProjectSession session = await WithServerAsync((say, within) => window.AgentSessionAsync(say, within), cancel);
         if (session.IsRunning)
         {
@@ -324,7 +335,11 @@ public sealed partial class WayfarerTools
             string summary = result.Cases.Count == 0
                 ? result.ExitCode == 0 ? "No tests ran" : $"Test build failed (exit code {result.ExitCode})"
                 : $"{passed} passed, {failed} failed, {skipped} skipped";
-            string? output = result.ExitCode != 0 && result.Cases.Count == 0
+            if (result.Cases.Count > 0 && result.ExitCode != 0)
+            {
+                summary += $"; test invocation failed (exit code {result.ExitCode})";
+            }
+            string? output = result.ExitCode != 0
                 ? TailLines([.. window.BuildTool.Output], 120)
                 : null;
 
@@ -345,8 +360,19 @@ public sealed partial class WayfarerTools
     [McpServerTool(Name = McpTools.HotReload, Title = "Apply Hot Reload changes", Destructive = true), Description(
         "Applies saved edits to the Compose for Desktop program running under Run with Compose Hot Reload, saving modified " +
         "open files first and running the module's reload task.")]
-    public Task<HotReloadInfo> HotReload(CancellationToken cancel = default) => OnUi(cancel, async () =>
+    public Task<HotReloadInfo> HotReload(
+        bool? restart = null,
+        int waitSeconds = 30,
+        CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
+        if (restart == true)
+        {
+            throw new ArgumentException("Restart-on-edit is not supported by Compose Hot Reload here");
+        }
+        if (waitSeconds < 1)
+        {
+            throw new ArgumentException("waitSeconds is 1 or more");
+        }
         ProjectSession session = await WithServerAsync((say, within) => window.AgentSessionAsync(say, within), cancel);
         if (session.HotReloading is not { } module)
         {
@@ -356,7 +382,8 @@ public sealed partial class WayfarerTools
         AgentCall.Say($"Reloading {module.Name}");
         try
         {
-            ProcessResult? result = await session.HotReloadAsync(cancel);
+            ProcessResult? result = await session.HotReloadAsync(cancel)
+                .WaitAsync(TimeSpan.FromSeconds(Math.Min(waitSeconds, 600)), cancel);
             if (result is null)
             {
                 throw new InvalidOperationException("Compose Hot Reload ended before changes could be reloaded");
