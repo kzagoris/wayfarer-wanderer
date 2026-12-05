@@ -203,8 +203,7 @@ public sealed partial class WayfarerTools
             string file = CodeFile(within);
             await WithServerAsync(async (say, at) =>
             {
-                // The file's question asked of its server, so it has read the file before its diagnostics are read.
-                await window.OutlineForAgentAsync(file, say, at);
+                await window.WaitForDiagnosticsForAgentAsync(file, say, at);
                 return true;
             }, cancel);
         }
@@ -216,9 +215,10 @@ public sealed partial class WayfarerTools
                 throw new InvalidOperationException($"{Refusals.NoFolder}: open opens one");
             }
         }
-        List<Finding> found = [.. window.AgentProblems
-            .Where(p => within is null || PathNames.Within(p.Key, within))
-            .SelectMany(p => p.Value)
+        IEnumerable<JvmDiagnostic> source = within is not null && File.Exists(within)
+            ? window.AgentDiagnosticsFor(within)
+            : window.AgentProblems.Where(p => within is null || PathNames.Within(p.Key, within)).SelectMany(p => p.Value);
+        List<Finding> found = [.. source
             .Where(d => most is null || (int)d.Severity <= most)
             .OrderBy(d => (int)d.Severity).ThenBy(d => d.Path, PathNames.Comparer).ThenBy(d => d.StartLine).ThenBy(d => d.StartColumn)
             .Select(d => new Finding(SeverityOf(d.Severity), d.Code, d.Message, Relative(d.Path), d.StartLine + 1, d.StartColumn + 1))];
@@ -243,6 +243,71 @@ public sealed partial class WayfarerTools
         JvmDiagnosticSeverity.Information => "info",
         _ => "hint",
     };
+
+    [McpServerTool(Name = McpTools.Rename, Title = "Rename a symbol", Destructive = true), Description(
+        "Renames the Java or Kotlin symbol at a position (or named by symbol) everywhere it is used, across Java and Kotlin " +
+        "where both are present, as one Undo step per file, opening tabs behind the person's without moving their caret, and " +
+        "saves the changed files.")]
+    public Task<string> Rename(string newName, string? path = null, int? line = null, int? column = null, string? symbol = null,
+        CancellationToken cancel = default) => OnUi(cancel, async () =>
+    {
+        if (string.IsNullOrWhiteSpace(newName))
+        {
+            throw new ArgumentException("newName names what to rename the symbol to");
+        }
+        (string file, TextPosition at) = (await AskedAtAsync(path, line, column, symbol, cancel))[0];
+        ResolveChange(file);
+        (IReadOnlyList<string> changed, string? note) = await WithServerAsync((say, within) => window.RenameForAgentAsync(file, at, newName, say, within), cancel);
+        if (changed.Count == 0)
+        {
+            return "Nothing changed";
+        }
+        string listed = AgentAnswers.Named([.. changed.Select(Relative)], "file", "diagnostics or vcs_status lists the rest");
+        string summary = $"Renamed in {Plural.Of(changed.Count, "file")}: {listed}";
+        return note is null ? summary : $"{summary}; note: {note}";
+    });
+
+    [McpServerTool(Name = McpTools.Format, Title = "Reformat a file", Destructive = true), Description(
+        "Reformats a Java or Kotlin file as Reformat Code does (using .editorconfig and Wayfarer's default profile), as one " +
+        "Undo step, opening its tab behind the person's without moving their caret, and saves it.")]
+    public Task<string> Format(string path, CancellationToken cancel = default) => OnUi(cancel, async () =>
+    {
+        string file = CodeFile(path);
+        ResolveChange(file);
+        return await WithServerAsync((say, within) => window.FormatForAgentAsync(file, say, within), cancel);
+    });
+
+    [McpServerTool(Name = McpTools.CodeActions, Title = "Fixes and refactorings", ReadOnly = true), Description(
+        "The quick fixes and code actions offered at a position (or over a selection to endLine:endColumn) in a Java or Kotlin " +
+        "file, as Show Context Actions lists them, as 'title [kind]', which apply_code_action takes. Only actions editing that " +
+        "file are offered.")]
+    public Task<IReadOnlyList<string>> CodeActions(string path, int line, int column, int? endLine = null, int? endColumn = null,
+        string? title = null, CancellationToken cancel = default) => OnUi<IReadOnlyList<string>>(cancel, async () =>
+    {
+        string file = CodeFile(path);
+        IReadOnlyList<QuickFix> fixes = await WithServerAsync((say, within) => window.CodeActionsForAgentAsync(file, line, column, endLine, endColumn, say, within), cancel);
+        List<(string Title, string Shown)> listed = [.. fixes.Select(f => (f.Title, f.Kind is { Length: > 0 } kind ? $"{f.Title} [{kind}]" : f.Title))];
+        if (title is null)
+        {
+            return [.. listed.Select(a => a.Shown)];
+        }
+        List<string> matched = [.. listed.Where(a => a.Title == title).Select(a => a.Shown)];
+        return matched.Count > 0 ? matched
+            : throw new InvalidOperationException(listed.Count == 0
+                ? $"No code actions are offered at {Relative(file)}:{line}:{column}"
+                : $"No action '{title}' here; there are: {string.Join("; ", listed.Select(a => a.Title))}");
+    });
+
+    [McpServerTool(Name = McpTools.ApplyCodeAction, Title = "Apply a fix or refactoring", Destructive = true), Description(
+        "Applies the code action titled as code_actions lists it at a position (or selection to endLine:endColumn), as one Undo " +
+        "step, opening its tab behind the person's without moving their caret, and saves the file.")]
+    public Task<string> ApplyCodeAction(string path, int line, int column, string title, int? endLine = null, int? endColumn = null,
+        CancellationToken cancel = default) => OnUi(cancel, async () =>
+    {
+        string file = CodeFile(path);
+        ResolveChange(file);
+        return await WithServerAsync((say, within) => window.ApplyCodeActionForAgentAsync(file, line, column, title, endLine, endColumn, say, within), cancel);
+    });
 
     /// <summary>A symbol's kind as the tools say it.</summary>
     private static string KindOf(SymbolKind kind) => kind.ToString().ToLowerInvariant() switch

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Passenger.Core;
+using Passenger.Editor;
 using Passenger.Text;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Navigation;
@@ -320,5 +321,463 @@ public sealed partial class EditorWindow
             rows.AddRange(WorkspaceSymbols(await client.RequestAsync("workspace/symbol", new { query }, cancel), Session?.Root));
         }
         return rows;
+    }
+
+    /// <summary>Supplies a <c>textDocument/rename</c> answer in place of the language servers: for tests.</summary>
+    public Func<string, TextPosition, string, CancellationToken, Task<JsonElement>>? RenameProvider { get; set; }
+
+    /// <summary>Opens <paramref name="path"/> for an agent's edit without disturbing what the person sees: if it is open
+    /// already, returns that document untouched; if another file is open in front, adds its tab behind the person's without
+    /// changing <see cref="SourcePath"/> or moving their caret; only when no file is open yet does it show in the editor.</summary>
+    internal OpenDocument OpenDocumentBehind(string path)
+    {
+        UiThread.Check();
+        string full = Path.GetFullPath(path);
+        if (documents.TryGetValue(full, out OpenDocument? existing))
+        {
+            return existing;
+        }
+        if (SourcePath is null)
+        {
+            OpenSource(full);
+            return documents[full];
+        }
+        FileText file = FileText.Load(full) ?? throw new InvalidDataException($"Cannot open binary file '{full}'.");
+        OpenDocument opened = new(full, new TextDocument(file.Text), file);
+        documents[full] = opened;
+        FileOpened(opened);
+        opened.Decorations = Decorated(opened.Document);
+        ApplyKnownDiagnostics(opened);
+        DocumentOpened(opened);
+        EditorTabs.Add(opened);
+        EditorTabs.TabStrip.IsVisible = true;
+        EnsureLanguageServerStarted(full);
+        return opened;
+    }
+
+    /// <summary>Applies <paramref name="edits"/> to <paramref name="open"/> as a single Undo step, keeping the person's
+    /// active tab and mapping their caret cleanly through the change without jumping to the edit site.</summary>
+    internal void ApplyEditsAsOneUndo(OpenDocument open, IReadOnlyList<TextEdit> edits)
+    {
+        UiThread.Check();
+        if (edits.Count == 0)
+        {
+            return;
+        }
+        TextDocument document = open.Text;
+        bool shown = ReferenceEquals(Editor.Document, document);
+        (SelectionSet Selections, Avalonia.Vector Scroll) view = EditorTabs.ViewOf(open);
+        SelectionSet before = shown ? Editor.Selections : view.Selections;
+        SelectionSet after = TextEditing.MapThrough(before, edits);
+        document.BreakUndoGroup();
+        document.Edit(edits, before, after);
+        if (!shown)
+        {
+            EditorTabs.Remember(open, after, view.Scroll);
+        }
+        document.BreakUndoGroup();
+    }
+
+    /// <summary>Saves one document for an agent: writes over disk, marks saved, notifies language servers and refreshes
+    /// Kotlin classes when needed. Returns any save error or encoding conversion note.</summary>
+    internal (string? Refused, string? Converted) SaveDocumentForAgent(OpenDocument source)
+    {
+        UiThread.Check();
+        try
+        {
+            string text = source.Text.Snapshot.ToString();
+            (FileText written, string? converted) = FileText.SaveOver(source.Path, source.File, text);
+            source.Text.MarkSaved();
+            source.OnSaved(written);
+            NotifyDocumentSaved(source.Path, text);
+            if (Language(source.Path) == "kotlin")
+            {
+                RefreshKotlinClasses(forceCompile: true);
+            }
+            return (null, converted);
+        }
+        catch (Exception refused) when (refused is IOException or UnauthorizedAccessException)
+        {
+            Cue(SoundCue.SaveRefused);
+            return (refused.Message, null);
+        }
+    }
+
+    /// <summary>Saves every open modified file for an agent's save_all, naming any file that could not be saved.</summary>
+    internal (int TotalModified, IReadOnlyList<(string Path, string Why)> Failed) SaveAllForAgent()
+    {
+        UiThread.Check();
+        List<OpenDocument> modified = [.. documents.Values.Where(d => d.IsModified)];
+        List<(string Path, string Why)> failed = [];
+        bool savedKotlin = false;
+        foreach (OpenDocument open in modified)
+        {
+            try
+            {
+                string text = open.Text.Snapshot.ToString();
+                (FileText written, _) = FileText.SaveOver(open.Path, open.File, text);
+                open.Text.MarkSaved();
+                open.OnSaved(written);
+                NotifyDocumentSaved(open.Path, text);
+                if (Language(open.Path) == "kotlin")
+                {
+                    savedKotlin = true;
+                }
+            }
+            catch (Exception refused) when (refused is IOException or UnauthorizedAccessException)
+            {
+                Cue(SoundCue.SaveRefused);
+                failed.Add((open.Path, refused.Message));
+            }
+        }
+        if (savedKotlin)
+        {
+            RefreshKotlinClasses(forceCompile: true);
+        }
+        return (modified.Count, failed);
+    }
+
+    /// <summary>Ensures the language server has the file's latest text and waits briefly for a matching diagnostics publish
+    /// if the open file was edited since the last publish.</summary>
+    internal async Task WaitForDiagnosticsForAgentAsync(string path, Action<string?> say, CancellationToken cancel)
+    {
+        UiThread.Check();
+        string full = Path.GetFullPath(path);
+        if (!documents.TryGetValue(full, out OpenDocument? open))
+        {
+            await OutlineForAgentAsync(full, say, cancel);
+            return;
+        }
+        string language = Language(full) ?? throw new InvalidOperationException($"{Path.GetFileName(full)} is neither Java nor Kotlin: no language server reads it");
+        (int? publishedVersion, long beforeSeq) = DiagnosticsState(full);
+        int targetVersion = open.Document.Version;
+        bool wasSynced = sentSources.TryGetValue(full, out (int Version, TextSnapshot Text) sent) && ReferenceEquals(sent.Text, open.Document.Snapshot);
+        await AgentServerAsync(language, say, cancel);
+        await LanguageClientAsync(full, cancel);
+        if (wasSynced && publishedVersion is int v && v >= targetVersion)
+        {
+            return;
+        }
+        // Wait briefly for the server's publishDiagnostics matching this version or sequence.
+        string canonical = PathNames.Canonical(full);
+        TaskCompletionSource arrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnPublished(string publishedPath, int? version)
+        {
+            if (PathNames.Same(publishedPath, canonical) && (version is null || version >= targetVersion))
+            {
+                arrived.TrySetResult();
+            }
+        }
+        DiagnosticsPublished += OnPublished;
+        try
+        {
+            (int? nowVersion, long nowSeq) = DiagnosticsState(full);
+            if (nowSeq > beforeSeq && (nowVersion is null || nowVersion >= targetVersion))
+            {
+                return;
+            }
+            using CancellationTokenSource wait = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            wait.CancelAfter(TimeSpan.FromSeconds(2));
+            try
+            {
+                await arrived.Task.WaitAsync(wait.Token);
+            }
+            catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
+            {
+                // The server may not re-publish when a clean file stays clean.
+            }
+        }
+        finally
+        {
+            DiagnosticsPublished -= OnPublished;
+        }
+    }
+
+    /// <summary>Reformats a Java or Kotlin file for an agent as one Undo step, opening it behind the person's tab and saving it.</summary>
+    internal async Task<string> FormatForAgentAsync(string path, Action<string?> say, CancellationToken cancel)
+    {
+        UiThread.Check();
+        string full = Path.GetFullPath(path);
+        string language = Language(full) ?? throw new InvalidOperationException($"{Path.GetFileName(full)} is neither Java nor Kotlin: Reformat Code formats Java and Kotlin files");
+        OpenDocument file = OpenDocumentBehind(full);
+        if (file.Text.IsReadOnly)
+        {
+            throw new InvalidOperationException($"Reformat Code was not applied: {file.Name} is read-only");
+        }
+        if (FormattingProvider is null)
+        {
+            await AgentServerAsync(language, say, cancel);
+        }
+        IReadOnlyDictionary<string, object> options = Reformatting.Options(file.Indentation.Options, file.Conventions);
+        (ChangeTracker asked, JsonElement answer, TextRange? within, string? note) = await AskFormatAsync(full, language, file.Text, null, options, cancel);
+        string result;
+        using (asked)
+        {
+            result = Applied(asked, answer, within, file) + note;
+        }
+        if (result.StartsWith("Reformat Code was not applied", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(result);
+        }
+        if (file.IsModified)
+        {
+            (string? refused, string? converted) = SaveDocumentForAgent(file);
+            if (refused is not null)
+            {
+                throw new InvalidOperationException($"{result}, but could not be saved: {refused}");
+            }
+            if (converted is not null)
+            {
+                result = $"{result} ({converted})";
+            }
+        }
+        return result;
+    }
+
+    /// <summary>Lists quick fixes and code actions at a position or range for an agent.</summary>
+    internal async Task<IReadOnlyList<QuickFix>> CodeActionsForAgentAsync(string path, int line, int column, int? endLine, int? endColumn,
+        Action<string?> say, CancellationToken cancel)
+    {
+        UiThread.Check();
+        string full = Path.GetFullPath(path);
+        if (QuickFixProvider is null)
+        {
+            string language = Language(full) ?? throw new InvalidOperationException($"{Path.GetFileName(full)} is neither Java nor Kotlin: no language server reads it");
+            await AgentServerAsync(language, say, cancel);
+        }
+        OpenDocument? open = documents.GetValueOrDefault(full);
+        TextDocument document;
+        if (open is not null)
+        {
+            document = open.Text;
+        }
+        else
+        {
+            FileText disk = FileText.Load(full) ?? throw new InvalidDataException($"Cannot open binary file '{full}'.");
+            document = new TextDocument(disk.Text);
+        }
+        TextSnapshot text = document.Snapshot;
+        TextRange range = AgentRange(text, full, line, column, endLine, endColumn);
+        IReadOnlyList<Marker> problems = AgentProblemsInRange(full, text, range);
+        if (QuickFixProvider is { } provider)
+        {
+            JsonElement answer = await provider(full, range, cancel);
+            return ReferenceEquals(document.Snapshot, text) ? QuickFixes.Parse(answer, full, text) : [];
+        }
+        if (open is not null)
+        {
+            return await QuickFixesAsync(full, document, range, problems, startServer: true, cancel);
+        }
+        JsonElement serverAnswer = await AskServerForAgentAsync(full, client => client.RequestAsync("textDocument/codeAction", new
+        {
+            textDocument = DocumentId(full),
+            range = new { start = Point(text.GetPosition(range.Start)), end = Point(text.GetPosition(range.End)) },
+            context = new { diagnostics = ServerDiagnostics(full, text, problems), triggerKind = 1 },
+        }, cancel), say, cancel);
+        return QuickFixes.Parse(serverAnswer, full, text);
+    }
+
+    /// <summary>Applies the code action titled <paramref name="title"/> at a position or range for an agent, as one Undo step,
+    /// opening the file behind the person's tab and saving it.</summary>
+    internal async Task<string> ApplyCodeActionForAgentAsync(string path, int line, int column, string title, int? endLine, int? endColumn,
+        Action<string?> say, CancellationToken cancel)
+    {
+        UiThread.Check();
+        string full = Path.GetFullPath(path);
+        OpenDocument open = OpenDocumentBehind(full);
+        if (open.Text.IsReadOnly)
+        {
+            throw new InvalidOperationException($"'{title}' was not applied: {open.Name} is read-only");
+        }
+        IReadOnlyList<QuickFix> fixes = await CodeActionsForAgentAsync(full, line, column, endLine, endColumn, say, cancel);
+        QuickFix chosen = fixes.FirstOrDefault(f => f.Title == title)
+            ?? throw new InvalidOperationException(fixes.Count == 0
+                ? $"No code actions are offered at {Path.GetFileName(full)}:{line}:{column}"
+                : $"No action '{title}' here; there are: {string.Join("; ", fixes.Select(f => f.Title))}");
+        if (!ReferenceEquals(open.Text.Snapshot, chosen.Text))
+        {
+            throw new InvalidOperationException($"'{title}' was not applied: {open.Name} changed meanwhile");
+        }
+        if (chosen.Unresolved is { } unresolved)
+        {
+            JsonElement resolved = await ResolveQuickFixAsync(full, unresolved, cancel);
+            if (!ReferenceEquals(open.Text.Snapshot, chosen.Text))
+            {
+                throw new InvalidOperationException($"'{title}' was not applied: {open.Name} changed meanwhile");
+            }
+            chosen = QuickFixes.Resolved(chosen, resolved)
+                ?? throw new InvalidOperationException($"'{title}' changes more than {open.Name}; only fixes within the file are applied");
+        }
+        ApplyEditsAsOneUndo(open, chosen.Edits);
+        (string? refused, string? converted) = SaveDocumentForAgent(open);
+        if (refused is not null)
+        {
+            throw new InvalidOperationException($"Applied '{title}', but {open.Name} could not be saved: {refused}");
+        }
+        return converted is null ? $"Applied '{title}' to {open.Name}" : $"Applied '{title}' to {open.Name} ({converted})";
+    }
+
+    /// <summary>Renames the symbol at <paramref name="at"/> in <paramref name="path"/> across the workspace for an agent:
+    /// opens each touched file behind the person's tab, applies each file's edits as one Undo step without moving the
+    /// person's caret, and saves every changed file.</summary>
+    internal async Task<(IReadOnlyList<string> ChangedFiles, string? Note)> RenameForAgentAsync(string path, TextPosition at, string newName,
+        Action<string?> say, CancellationToken cancel)
+    {
+        UiThread.Check();
+        if (string.IsNullOrWhiteSpace(newName))
+        {
+            throw new ArgumentException("newName names what to rename the symbol to");
+        }
+        string full = Path.GetFullPath(path);
+        string root = Session?.Root ?? Folder ?? throw new InvalidOperationException(Refusals.NoFolder);
+        JsonElement result;
+        if (RenameProvider is { } provider)
+        {
+            result = await provider(full, at, newName, cancel);
+        }
+        else
+        {
+            ProjectSession session = await AgentSessionAsync(say, cancel);
+            if (session.IsStale)
+            {
+                throw new InvalidOperationException("The project model is stale: wait for or retry the import before renaming");
+            }
+            string language = Language(full) ?? throw new InvalidOperationException($"{Path.GetFileName(full)} is neither Java nor Kotlin: no language server reads it");
+            await AgentServerAsync(language, say, cancel);
+            OpenDocumentBehind(full);
+            JvmLanguageClient client = await LanguageClientAsync(full, cancel);
+            result = await client.RequestAsync("textDocument/rename", new { textDocument = DocumentId(full), position = Point(at), newName }, cancel);
+        }
+        Dictionary<string, JsonElement> files = JvmSemanticEdits.Documents(result, root, p => sentSources.TryGetValue(p, out (int Version, TextSnapshot Text) v) ? v.Version : null);
+        Dictionary<string, List<TextEdit>> rawEdits = new(PathNames.Comparer);
+        foreach ((string target, JsonElement edits) in files)
+        {
+            string canonical = PathNames.Canonical(target);
+            if (!Mcp.AgentReach.Changes(canonical, Folder))
+            {
+                throw new InvalidOperationException($"Rename was not applied: {canonical} is outside {Folder}");
+            }
+            TextSnapshot source = OpenText(canonical)
+                ?? TextSnapshot.From((FileText.Load(canonical) ?? throw new IOException($"Cannot read {canonical}")).Text);
+            rawEdits[canonical] = [.. edits.EnumerateArray()
+                .Select(e => JvmSemanticEdits.Edit(source, e.GetProperty("range"), e.GetProperty("newText").GetString()!))
+                .OrderBy(e => e.Start)];
+        }
+        string? note = null;
+        if (RenameProvider is null && Session?.Snapshot is { } snapshot)
+        {
+            bool mixed = snapshot.Modules.SelectMany(m => m.SourceRoots)
+                .Where(s => Directory.Exists(s.Path)).SelectMany(s => Directory.EnumerateFiles(s.Path, "*", new EnumerationOptions { RecurseSubdirectories = true }))
+                .Select(Language).Where(l => l != null).Distinct().Take(2).Count() == 2;
+            if (mixed)
+            {
+                try
+                {
+                    MixedMethodRename coordinator = new(snapshot.Root);
+                    if (coordinator.Mixed)
+                    {
+                        note = await coordinator.CoordinateAsync(rawEdits, newName, async (targetFile, pos) =>
+                        {
+                            JvmLanguageClient targetClient = await LanguageClientAsync(targetFile, cancel);
+                            return await targetClient.RequestAsync("textDocument/definition", new { textDocument = DocumentId(targetFile), position = Point(pos) }, cancel);
+                        });
+                        if (note is null)
+                        {
+                            coordinator.Revalidate();
+                        }
+                    }
+                }
+                catch (Exception error) when (error is IOException or InvalidOperationException)
+                {
+                    note = error.Message;
+                }
+            }
+        }
+        // Validate every target file before changing any, so a refusal leaves nothing half-renamed.
+        List<(OpenDocument Document, TextEdit[] Edits)> planned = [];
+        foreach ((string target, List<TextEdit> edits) in rawEdits)
+        {
+            string canonical = PathNames.Canonical(target);
+            if (!Mcp.AgentReach.Changes(canonical, Folder))
+            {
+                throw new InvalidOperationException($"Rename was not applied: {canonical} is outside {Folder}");
+            }
+            if (edits.Count == 0)
+            {
+                continue;
+            }
+            OpenDocument open = OpenDocumentBehind(canonical);
+            if (open.Text.IsReadOnly)
+            {
+                throw new InvalidOperationException($"Rename was not applied: {open.Name} is read-only");
+            }
+            planned.Add((open, [.. edits.OrderBy(e => e.Start)]));
+        }
+        List<string> changed = [];
+        foreach ((OpenDocument open, TextEdit[] edits) in planned)
+        {
+            ApplyEditsAsOneUndo(open, edits);
+            (string? refused, _) = SaveDocumentForAgent(open);
+            if (refused is not null)
+            {
+                throw new InvalidOperationException($"Renamed in {open.Name}, but could not save it: {refused}");
+            }
+            changed.Add(open.Path);
+        }
+        return (changed, note);
+    }
+
+    private static TextRange AgentRange(TextSnapshot text, string path, int line, int column, int? endLine, int? endColumn)
+    {
+        int startLine = line >= 1 && line <= text.LineCount ? line - 1
+            : throw new ArgumentException($"Line {line} is outside {Path.GetFileName(path)}, whose lines are 1 to {text.LineCount}");
+        int startLineLen = text.GetLine(startLine).Length;
+        if (column < 1 || column > startLineLen + 1)
+        {
+            throw new ArgumentException($"Column {column} is outside line {line}, whose columns are 1 to {startLineLen + 1}");
+        }
+        int start = text.GetOffset(new TextPosition(startLine, column - 1));
+        if (endLine is null && endColumn is null)
+        {
+            return new TextRange(start, 0);
+        }
+        int lastLine = (endLine ?? line) is int el && el >= 1 && el <= text.LineCount ? el - 1
+            : throw new ArgumentException($"endLine {endLine} is outside {Path.GetFileName(path)}, whose lines are 1 to {text.LineCount}");
+        int lastLineLen = text.GetLine(lastLine).Length;
+        int endCol = endColumn ?? (lastLineLen + 1);
+        if (endCol < 1 || endCol > lastLineLen + 1)
+        {
+            throw new ArgumentException($"endColumn {endCol} is outside line {lastLine + 1}, whose columns are 1 to {lastLineLen + 1}");
+        }
+        int end = text.GetOffset(new TextPosition(lastLine, endCol - 1));
+        return end < start ? throw new ArgumentException("endLine:endColumn is before line:column") : TextRange.FromBounds(start, end);
+    }
+
+    private IReadOnlyList<Marker> AgentProblemsInRange(string path, TextSnapshot text, TextRange range)
+    {
+        IReadOnlyList<JvmDiagnostic> published = AgentDiagnosticsFor(path);
+        if (published.Count == 0)
+        {
+            return [];
+        }
+        int startLine = text.GetPosition(range.Start).Line;
+        int endLine = text.GetPosition(range.End).Line;
+        List<Marker> markers = [];
+        foreach (JvmDiagnostic item in published)
+        {
+            if (item.EndLine < startLine || item.StartLine > endLine)
+            {
+                continue;
+            }
+            TextRange span = RangeOf(text, item);
+            MarkerKind kind = item.Unnecessary ? MarkerKind.Unnecessary : item.Severity switch
+            {
+                JvmDiagnosticSeverity.Error => MarkerKind.Error,
+                JvmDiagnosticSeverity.Warning => MarkerKind.Warning,
+                _ => MarkerKind.Info,
+            };
+            markers.Add(Marker.Coded(span, kind, item.Code, item.Message));
+        }
+        return markers;
     }
 }

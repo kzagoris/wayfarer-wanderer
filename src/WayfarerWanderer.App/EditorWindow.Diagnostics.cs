@@ -23,6 +23,25 @@ namespace WayfarerWanderer.App;
 public sealed partial class EditorWindow
 {
     private readonly Dictionary<string, IReadOnlyList<JvmDiagnostic>> workspaceDiagnostics = new(PathNames.Comparer);
+    private readonly Dictionary<string, (int? Version, long Sequence)> publishedDiagnostics = new(PathNames.Comparer);
+    private long diagnosticsSequence;
+
+    /// <summary>Raised on the UI thread whenever diagnostics arrive for a canonical path, with the document version if reported.</summary>
+    internal event Action<string, int?>? DiagnosticsPublished;
+
+    /// <summary>The latest diagnostics published for <paramref name="path"/>, including any currently held by typing delays.</summary>
+    internal IReadOnlyList<JvmDiagnostic> AgentDiagnosticsFor(string path)
+    {
+        string canonical = PathNames.Canonical(path);
+        if (heldDiagnostics is { } held && PathNames.Same(held.Path, canonical))
+        {
+            return held.List;
+        }
+        return workspaceDiagnostics.GetValueOrDefault(canonical) ?? [];
+    }
+
+    internal (int? Version, long Sequence) DiagnosticsState(string path) =>
+        publishedDiagnostics.GetValueOrDefault(PathNames.Canonical(path));
 
     /// <summary>Each open source's text as last sent to its server, with its changes since.</summary>
     private readonly Dictionary<string, ChangeTracker> sentTexts = new(PathNames.Comparer);
@@ -373,6 +392,8 @@ public sealed partial class EditorWindow
         {
             return;
         }
+        publishedDiagnostics[canonical] = (version, ++diagnosticsSequence);
+        DiagnosticsPublished?.Invoke(canonical, version);
         list = WithGoodWarnings(canonical, WithoutFormBoundWarnings(canonical, list), version);
         bool typing = TypingIn(canonical);
         HashSet<JvmDiagnostic> quiet = new(ReferenceEqualityComparer.Instance);
@@ -489,6 +510,7 @@ public sealed partial class EditorWindow
             }
         }
         workspaceDiagnostics.Clear();
+        publishedDiagnostics.Clear();
         RefreshProblemsViews();
     }
 

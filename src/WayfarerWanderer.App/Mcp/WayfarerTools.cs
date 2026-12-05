@@ -214,6 +214,108 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
         };
     }
 
+    [McpServerTool(Name = McpTools.SaveAll, Title = "Save every file", Destructive = false), Description(
+        "Saves every open file with unsaved changes.")]
+    public Task<string> SaveAll(CancellationToken cancel = default) => OnUi(cancel, () =>
+    {
+        (int total, IReadOnlyList<(string Path, string Why)> failed) = window.SaveAllForAgent();
+        if (failed.Count > 0)
+        {
+            string names = string.Join(", ", failed.Select(f => $"{Relative(f.Path)} ({f.Why})"));
+            throw new InvalidOperationException($"Saved {Numbers.Said(total - failed.Count)} of {Numbers.Said(total)} files; not saved: {names}");
+        }
+        return Task.FromResult(total == 0 ? "Nothing to save" : $"Saved {Plural.Of(total, "file")}");
+    });
+
+    [McpServerTool(Name = McpTools.Edit, Title = "Edit a file", Destructive = true), Description(
+        "Replaces text in one file as the editor does: oldText exactly as the file has it (case, spaces and indentation; lines " +
+        "joined by \\n), found once (every time with all), becomes newText (empty deletes it), as one Undo step, opening its tab " +
+        "behind the person's without moving their caret, and saved. Returns where it changed and those lines as they are now, " +
+        "numbered as editor_text's. Text not there, or there more than once without all, changes nothing and says so.")]
+    public Task<string> Edit(
+        string path,
+        string oldText,
+        string newText,
+        bool all = false,
+        CancellationToken cancel = default) => OnUi(cancel, () =>
+    {
+        if (string.IsNullOrEmpty(oldText))
+        {
+            throw new ArgumentException("Give oldText, the text to replace as the file has it; to add text, give the line before it as oldText and that line with the new text after it as newText");
+        }
+        string full = ResolveChange(Named(path));
+        if (Directory.Exists(full))
+        {
+            throw new ArgumentException($"{Relative(full)} is a folder, not a file");
+        }
+        if (!File.Exists(full) && window.OpenText(full) is null)
+        {
+            throw new FileNotFoundException($"No file at {full}");
+        }
+        Shell.Workspace.OpenDocument document;
+        try
+        {
+            document = window.OpenDocumentBehind(full);
+        }
+        catch (InvalidDataException)
+        {
+            throw new InvalidOperationException($"{Relative(full)} is a binary file, with no text to edit");
+        }
+        string name = Relative(document.Path);
+        if (document.Text.IsReadOnly)
+        {
+            throw new InvalidOperationException($"{name} is read-only, so nothing changed");
+        }
+        TextSnapshot text = document.Text.Snapshot;
+        string eol = document.Text.LineEnding;
+        string needle = LineEndings.In(oldText, eol);
+        List<int> found = [.. text.Occurrences(needle)];
+        if (found.Count == 0)
+        {
+            throw new InvalidOperationException($"{name} has no \"{AgentAnswers.Cut(oldText, 121)}\" as written (case, spaces and line breaks included), so nothing changed; editor_text shows the file as the editor has it");
+        }
+        if (found.Count > 1 && !all)
+        {
+            int[] lines = [.. found.Select(o => text.GetLineFromOffset(o) + 1).Distinct()];
+            throw new InvalidOperationException($"{name} has \"{AgentAnswers.Cut(oldText, 121)}\" {Numbers.Said(found.Count)} times (lines {string.Join(", ", lines.Take(10))}{(lines.Length > 10 ? ", …" : string.Empty)}), so nothing changed: give more of the text around the one to change, or all true for every one");
+        }
+        string written = LineEndings.In(newText ?? string.Empty, eol);
+        List<TextEdit> edits = [.. found.Select(o => new TextEdit(o, needle.Length, written))];
+        window.ApplyEditsAsOneUndo(document, edits);
+        (string? refused, string? converted) = window.SaveDocumentForAgent(document);
+        string saved = refused is not null ? $"not saved: {refused}"
+            : converted is not null ? $"saved ({converted})"
+            : "saved";
+        TextSnapshot after = document.Text.Snapshot;
+        List<(int First, int Last)> spans = [];
+        int moved = 0;
+        foreach (TextEdit edit in edits)
+        {
+            int start = edit.Start + moved;
+            moved += written.Length - needle.Length;
+            int first = after.GetLineFromOffset(start);
+            int last = after.GetLineFromOffset(Math.Min(after.Length, start + written.Length));
+            spans.Add((first, last));
+        }
+        const int mostEditLines = 40;
+        StringBuilder said = new($"Changed {name} {(edits.Count == 1 ? string.Create(CultureInfo.InvariantCulture, $"at line {spans[0].First + 1}") : $"in {Numbers.Said(edits.Count)} places")}, {saved}:");
+        int shown = 0;
+        int lastShown = -1;
+        foreach ((int first, int last) in spans)
+        {
+            for (int line = Math.Max(first, lastShown + 1); line <= last && shown < mostEditLines; line++, shown++)
+            {
+                said.Append('\n').Append(string.Create(CultureInfo.InvariantCulture, $"{line + 1,6}\t{after.GetLineText(line)}"));
+                lastShown = line;
+            }
+        }
+        if (shown >= mostEditLines)
+        {
+            said.Append("\n…");
+        }
+        return Task.FromResult(said.ToString());
+    });
+
     [McpServerTool(Name = McpTools.EditorText, Title = "A file's text in the editor", ReadOnly = true), Description(
         "A file's text as the editor holds it, unsaved changes included (a file not open, as it is on disk), its lines numbered.")]
     public Task<string> EditorText(string path, int? from = null, int? to = null, int? column = null, CancellationToken cancel = default) => OnUi(cancel, async () =>
@@ -401,6 +503,12 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
     private string Resolve(string full) => AgentReach.Reads(full, window.Folder) ? full
         : throw new InvalidOperationException(window.Folder is { } folder
             ? $"{full} is outside {folder}, the open folder, which is all an agent reads (besides the JDK's and the libraries' sources)"
+            : $"{Refusals.NoFolder}: open opens one");
+
+    /// <summary>A path an agent gave to change, refused where it lies outside the open folder (<see cref="AgentReach.Changes"/>).</summary>
+    private string ResolveChange(string full) => AgentReach.Changes(full, window.Folder) ? full
+        : throw new InvalidOperationException(window.Folder is { } folder
+            ? $"{full} is outside {folder}, the open folder, which is all an agent may change"
             : $"{Refusals.NoFolder}: open opens one");
 
     /// <summary>A path an agent gave, from the open folder unless rooted, as the IDE names it, wherever it is. One whose

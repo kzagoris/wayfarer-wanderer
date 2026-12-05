@@ -3,6 +3,7 @@ using Passenger.Text;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Explorer;
 using WayfarerWanderer.App.Shell.Navigation;
+using WayfarerWanderer.App.Shell.Workspace;
 
 namespace WayfarerWanderer.App;
 
@@ -239,6 +240,17 @@ public sealed partial class EditorWindow
     /// <summary>Replaces a query's matches in the files they were found in: what the status line says of it.</summary>
     public async Task<string> ReplaceInFilesAsync(SearchQuery query, string replacement, IReadOnlyList<SearchMatch> matches)
     {
+        (IReadOnlyList<SearchMatch> replaced, _, IReadOnlyList<string> converted, IReadOnlyList<(string Path, string Why)> refused) =
+            await ReplaceInFilesDetailedAsync(query, replacement, matches);
+        string? left = refused.Count == 0 ? null : "not replaced: " + string.Join(", ", refused.Select(r => $"{Path.GetFileName(r.Path)} ({r.Why})"));
+        return string.Join("; ", [replaced.Count > 0 ? $"Replaced {FilesFound.Said(replaced)}" : "Nothing replaced", .. converted, .. left is null ? [] : new[] { left }]);
+    }
+
+    /// <summary>Replaces a query's matches in the files they were found in: open files as one undo step (preserving the
+    /// active tab and caret), closed files written on disk in their own encoding.</summary>
+    internal async Task<(IReadOnlyList<SearchMatch> Replaced, IReadOnlyList<string> ChangedFiles, IReadOnlyList<string> Converted, IReadOnlyList<(string Path, string Why)> Refused)>
+        ReplaceInFilesDetailedAsync(SearchQuery query, string replacement, IReadOnlyList<SearchMatch> matches)
+    {
         SearchPattern pattern = SearchPattern.For(query, TextSearch.Apart);
         List<(string Path, string Why)> refused = [];
         List<string> converted = [];
@@ -270,14 +282,13 @@ public sealed partial class EditorWindow
             }
             else if (plan.Searched is { } searched)
             {
-                if (FindOpenDocument(plan.Path) is not { } open || !ReferenceEquals(open.Snapshot, searched))
+                if (!documents.TryGetValue(plan.Path, out OpenDocument? open) || !ReferenceEquals(open.Text.Snapshot, searched))
                 {
                     refused.Add((plan.Path, FileSearch.ChangedWhy));
                 }
                 else if (plan.Edits.Count > 0)
                 {
-                    SelectionSet before = ReferenceEquals(Editor.Document, open) ? Editor.Selections : SelectionSet.Single(0);
-                    open.Edit(plan.Edits, before, TextEditing.MapThrough(before, plan.Edits));
+                    ApplyEditsAsOneUndo(open, plan.Edits);
                     changed.Add(plan.Path);
                 }
             }
@@ -308,7 +319,6 @@ public sealed partial class EditorWindow
             CameOrWent([.. changed]);
         }
         IReadOnlyList<SearchMatch> replaced = [.. matches.Where(m => changed.Contains(m.Path))];
-        string? left = refused.Count == 0 ? null : "not replaced: " + string.Join(", ", refused.Select(r => $"{Path.GetFileName(r.Path)} ({r.Why})"));
-        return string.Join("; ", [replaced.Count > 0 ? $"Replaced {FilesFound.Said(replaced)}" : "Nothing replaced", .. converted, .. left is null ? [] : new[] { left }]);
+        return (replaced, [.. changed], converted, refused);
     }
 }
