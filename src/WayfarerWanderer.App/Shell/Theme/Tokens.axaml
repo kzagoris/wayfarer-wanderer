@@ -16,10 +16,12 @@
          a step lighter, the editor the page. -->
 
     <!-- Shapes: a control's corners, a toolbar's and a stripe's buttons', a popup's; a badge's and a chip's; the editor tabs'
-         (the open one a card of the editor's own colour joined to it, its top corners as round as a stripe button's); a
-         popup's top edge (its crown here). The room over a tab (TabMargin's top) is also the frame's gutter between the
-         window's areas and above the side ones (DockHost), so a tool window's top meets the tabs' and its header ends
-         where the strip does: ToolHeaderHeight is TabStripHeight less that room. -->
+         (the open one a card of the editor's own colour joined to it, its top corners a control's, as round as a stripe
+         button's and a field's beside it); a popup's top edge (its crown here). The room over a tab (TabMargin's top) is
+         also the frame's gutter between the window's areas and above the side ones (DockHost), so a tool window's top
+         meets the tabs' and its header ends where the strip does: ToolHeaderHeight is TabStripHeight less that room. A
+         side area's top corner toward the editor is as round as the tab's (DockHost), the stripe's side of it square,
+         where the open window's stripe button joins it (Stripe). -->
     <CornerRadius x:Key="Passenger.ControlRadius">6</CornerRadius>
     <CornerRadius x:Key="Passenger.ToolRadius">8</CornerRadius>
     <CornerRadius x:Key="Passenger.PopupRadius">10</CornerRadius>
@@ -29,7 +31,7 @@
     <x:Double x:Key="Passenger.TabStripHeight">38</x:Double>
     <Thickness x:Key="Passenger.TabMargin">2,5,2,0</Thickness>
     <Thickness x:Key="Passenger.TabPadding">10,0,6,0</Thickness>
-    <CornerRadius x:Key="Passenger.TabRadius">8,8,0,0</CornerRadius>
+    <CornerRadius x:Key="Passenger.TabRadius">6,6,0,0</CornerRadius>
     <BoxShadows x:Key="Passenger.TabShadow">0 0 0 0 #00000000</BoxShadows>
     <Thickness x:Key="Passenger.PopupEdge">1,3,1,1</Thickness>
     <!-- Margins: between the editor's gutter and its text; a tool window's header's height and its title's margin; the

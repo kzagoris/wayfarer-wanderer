@@ -7,6 +7,7 @@ using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
+using Avalonia.Styling;
 using Avalonia.VisualTree;
 using Passenger.Editor;
 
@@ -58,10 +59,53 @@ internal sealed class Stripe : Border
         StackPanel sides = new() { [DockPanel.DockProperty] = Dock.Top, Children = { groups[upper], gap, groups[lower], more } };
         groups[bottom].VerticalAlignment = VerticalAlignment.Bottom;
         groups[bottom][DockPanel.DockProperty] = Dock.Bottom;
-        Child = new Panel { Children = { new DockPanel { Margin = new Thickness(0, Gaps.Small), Children = { sides, groups[bottom] } }, new ThemeBackdrop(BackgroundPlaces.Frame) } };
+        // The first button starts as far below the frame's top as the side areas do (the room over a tab), level with the
+        // top of the window beside it.
+        DockPanel column = new() { Children = { sides, groups[bottom] } };
+        column.Bind(MarginProperty, column.GetResourceObservable(TokenKeys.TabMargin,
+            margin => new Thickness(0, margin is Thickness given ? given.Top : Gaps.Small, 0, Gaps.Small)));
+        Child = new Panel { Children = { column, new ThemeBackdrop(BackgroundPlaces.Frame) } };
         SizeChanged += (_, _) => FitButtons();
+        LayoutUpdated += (_, _) => JoinButtons();
         Classes.Add(StyleClasses.StripeBar);
+        Classes.Set(ShellClasses.AtRight, !OnLeft);
+        // A joined button is rounded on its outer side only, as round as a control.
+        Style joined = new(x => x.OfType<ToggleButton>().Class(StyleClasses.Stripe).Class(ShellClasses.Joined));
+        joined.Setters.Add(new Setter(ToggleButton.CornerRadiusProperty, this.GetResourceObservable(TokenKeys.ControlRadius,
+            radius => radius is CornerRadius r ? OnLeft ? new CornerRadius(r.TopLeft, 0, 0, r.BottomLeft) : new CornerRadius(0, r.TopRight, r.BottomRight, 0) : radius).ToBinding()));
+        Styles.Add(joined);
         AddHandler(ContextRequestedEvent, OnContextRequested);
+    }
+
+    /// <summary>Whether this is the left edge's stripe.</summary>
+    private bool OnLeft => upper == ToolAnchor.LeftTop;
+
+    /// <summary>Joins each open window's button to its window while the button stands beside it, top to bottom within
+    /// the window's height and the window against the stripe, so the open button is the edge of what it opens, as the
+    /// open tab is the top of its file. A button beside another window (a lower one's, by the upper window) stays a
+    /// button of its own, so it never points at the wrong window.</summary>
+    private void JoinButtons()
+    {
+        foreach ((ToolWindow window, ToggleButton button) in buttons)
+        {
+            bool join = button.IsVisible && button.IsChecked == true
+                && host.ShownAt([window.Anchor]).FirstOrDefault(shown => shown.Window == window).Place is { } pane && Beside(button, pane);
+            if (button.Classes.Contains(ShellClasses.Joined) != join)
+            {
+                button.Classes.Set(ShellClasses.Joined, join);
+            }
+        }
+    }
+
+    private bool Beside(Control button, Control pane)
+    {
+        if (button.TranslatePoint(default, this) is not { } at || pane.TranslatePoint(default, this) is not { } from)
+        {
+            return false;
+        }
+        double edge = OnLeft ? from.X : from.X + pane.Bounds.Width;
+        return Math.Abs(edge - (OnLeft ? Bounds.Width : 0)) < 1
+            && at.Y >= from.Y - 0.5 && at.Y + button.Bounds.Height <= from.Y + pane.Bounds.Height + 0.5;
     }
 
     /// <summary>Styled as a Border of its own class (Shell.axaml's stripeBar), its look the theme's.</summary>
@@ -280,8 +324,7 @@ internal sealed class Stripe : Border
         }
         if (!atPointer)
         {
-            bool left = upper == ToolAnchor.LeftTop;
-            menu.Placement = left ? PlacementMode.RightEdgeAlignedTop : PlacementMode.LeftEdgeAlignedTop;
+            menu.Placement = OnLeft ? PlacementMode.RightEdgeAlignedTop : PlacementMode.LeftEdgeAlignedTop;
         }
         host.StripeMenu?.Close();
         host.StripeMenu = menu;
@@ -301,7 +344,7 @@ internal sealed class Stripe : Border
     {
         more.IsChecked = false;
         // Beside the stripe, level with the button, opening into the window.
-        bool left = upper == ToolAnchor.LeftTop;
+        bool left = OnLeft;
         double at = more.TranslatePoint(default, this)?.X ?? 0;
         ContextMenu menu = new()
         {

@@ -5,6 +5,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
+using Avalonia.Media;
 using Avalonia.VisualTree;
 using Passenger.Editor;
 
@@ -152,6 +153,8 @@ public sealed class DockHost : Grid
         {
             area.Bind(MarginProperty, area.GetResourceObservable(TokenKeys.TabMargin, margin => margin is Thickness given ? new Thickness(0, given.Top, 0, 0) : default(Thickness)));
         }
+        RoundTowardEditor(leftArea, left: true);
+        RoundTowardEditor(rightArea, left: false);
         leftArea.PropertyChanged += (_, e) =>
         {
             // Once every place has its pane, which Fit reads.
@@ -1556,6 +1559,53 @@ public sealed class DockHost : Grid
         SetRowSpan(control, rowSpan);
         SetColumnSpan(control, columnSpan);
         Children.Add(control);
+    }
+
+    /// <summary>Clips a side area's top corner toward the editor as round as the tab across the gutter from it, so the
+    /// tool window's top and the open tab's are the same shape; its corner at the stripe stays square, where the open
+    /// window's stripe button joins it (<see cref="Stripe"/>).</summary>
+    private static void RoundTowardEditor(Grid area, bool left)
+    {
+        double radius = 0;
+        void Clip()
+        {
+            Size size = area.Bounds.Size;
+            double r = Math.Min(radius, Math.Min(size.Width, size.Height));
+            area.Clip = r > 0 ? TopCorner(size, r, rounded: left ? Dock.Right : Dock.Left) : null;
+        }
+        area.GetResourceObservable(TokenKeys.TabRadius).Subscribe(new Avalonia.Reactive.AnonymousObserver<object?>(value =>
+        {
+            radius = value is CornerRadius corners ? left ? corners.TopRight : corners.TopLeft : 0;
+            Clip();
+        }));
+        area.SizeChanged += (_, _) => Clip();
+    }
+
+    /// <summary>A rectangle of a size with one top corner (the right's or the left's) rounded.</summary>
+    private static StreamGeometry TopCorner(Size size, double radius, Dock rounded)
+    {
+        StreamGeometry geometry = new();
+        using StreamGeometryContext context = geometry.Open();
+        Size arc = new(radius, radius);
+        if (rounded == Dock.Right)
+        {
+            context.BeginFigure(default, isFilled: true);
+            context.LineTo(new Point(size.Width - radius, 0));
+            context.ArcTo(new Point(size.Width, radius), arc, 0, isLargeArc: false, SweepDirection.Clockwise);
+            context.LineTo(new Point(size.Width, size.Height));
+            context.LineTo(new Point(0, size.Height));
+        }
+        else
+        {
+            context.BeginFigure(new Point(radius, 0), isFilled: true);
+            context.LineTo(new Point(size.Width, 0));
+            context.LineTo(new Point(size.Width, size.Height));
+            context.LineTo(new Point(0, size.Height));
+            context.LineTo(new Point(0, radius));
+            context.ArcTo(new Point(radius, 0), arc, 0, isLargeArc: false, SweepDirection.Clockwise);
+        }
+        context.EndFigure(isClosed: true);
+        return geometry;
     }
 
     /// <summary>The frame's ground, with its share of the theme's picture, where it shows between the areas.</summary>

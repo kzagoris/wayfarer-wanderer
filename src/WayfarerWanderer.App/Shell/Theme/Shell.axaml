@@ -704,12 +704,13 @@
         <Setter Property="BorderBrush" Value="{DynamicResource Passenger.Divider}" />
     </Style>
 
-    <!-- A stripe button: an icon down the window's edge that opens a tool window. -->
+    <!-- A stripe button: an icon down the window's edge that opens a tool window, its corners a control's, as round as
+         the field's and the editor tab's beside it. -->
     <Style Selector="ToggleButton.stripe">
         <Setter Property="Width" Value="30" />
         <Setter Property="Height" Value="30" />
         <Setter Property="Padding" Value="0" />
-        <Setter Property="CornerRadius" Value="{DynamicResource Passenger.ToolRadius}" />
+        <Setter Property="CornerRadius" Value="{DynamicResource Passenger.ControlRadius}" />
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="HorizontalContentAlignment" Value="Center" />
@@ -725,6 +726,22 @@
     </Style>
     <Style Selector="ToggleButton.stripe:checked PathIcon">
         <Setter Property="Foreground" Value="{DynamicResource Passenger.Stripe.SelectedIcon}" />
+    </Style>
+    <!-- The open window's button beside its own window (Stripe joins it): reaching across the stripe's room to the
+         window's edge and square there (Stripe rounds only its outer corners), so the two read as one, its icon kept in
+         line with the other buttons'. -->
+    <Style Selector="ToggleButton.stripe.joined">
+        <Setter Property="Width" Value="35" />
+        <Setter Property="Margin" Value="0,0,-5,0" />
+        <Setter Property="Padding" Value="0,0,5,0" />
+    </Style>
+    <Style Selector="Border.stripeBar.atRight ToggleButton.stripe.joined">
+        <Setter Property="Margin" Value="-5,0,0,0" />
+        <Setter Property="Padding" Value="5,0,0,0" />
+    </Style>
+    <!-- Down the right, a button's chosen mark is on its outer edge, the right, as it is on the left down the left. -->
+    <Style Selector="Border.stripeBar.atRight ToggleButton.stripe /template/ app|ChosenMark">
+        <Setter Property="Side" Value="Right" />
     </Style>
     <Style Selector="ToggleButton.stripe:pressed /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{DynamicResource Passenger.Selected}" />
