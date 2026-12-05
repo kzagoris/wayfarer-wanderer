@@ -175,33 +175,36 @@ internal static class Program
         }
         // Before anything reads the state folder, so the programs Wayfarer starts take the same one.
         StateStore.NameWhole();
-        if (OperatingSystem.IsWindows() && File.Exists(Path.Combine(AppContext.BaseDirectory, "sq.version")))
-        {
-            VelopackApp.Build().SetArgs(args).SetAutoApplyOnStartup(false).Run();
-        }
+        // The command line read before Velopack's startup, so --mcp-attach can leave first; Velopack's hooks pass only its
+        // own --velo… flags (and a version), which LaunchArguments leaves to it.
         AcceptanceOptions? acceptance;
+        LaunchArguments launch;
         try
         {
             acceptance = AcceptanceOptions.Parse(args);
+            launch = acceptance is null ? LaunchArguments.Parse(args) : LaunchArguments.None;
         }
         catch (FormatException error)
         {
             Console.Error.WriteLine($"wayfarer: {error.Message}");
             return 2;
+        }
+        // An agent's server: its standard output is the agent's JSON-RPC from the first byte, so it leaves before Velopack's
+        // startup, Avalonia and the first start's questions, and says what goes wrong on its error stream alone.
+        if (launch.McpAttach)
+        {
+            Console.Error.WriteLine($"wayfarer: {LaunchArguments.McpAttachFlag} is not served by this build yet");
+            return 2;
+        }
+        if (OperatingSystem.IsWindows() && File.Exists(Path.Combine(AppContext.BaseDirectory, "sq.version")))
+        {
+            VelopackApp.Build().SetArgs(args).SetAutoApplyOnStartup(false).Run();
         }
         if (acceptance is not null)
         {
             return AcceptanceRunner.Run(acceptance);
         }
-        try
-        {
-            EditorApplication.Launch = LaunchArguments.Parse(args);
-        }
-        catch (FormatException error)
-        {
-            Console.Error.WriteLine($"wayfarer: {error.Message}");
-            return 2;
-        }
+        EditorApplication.Launch = launch;
 
         // What the JVM project host says on its error stream goes to the IDE's log, as Passenger logs its host.
         WayfarerWanderer.Jvm.JvmProjectHost.ErrorLine += (process, line) =>

@@ -54,6 +54,8 @@
     <PackageReference Include="Avalonia.Themes.Fluent" />
     <PackageReference Include="Avalonia.Headless" />
     <PackageReference Include="Velopack" />
+    <!-- The Model Context Protocol server agents drive the window through (Mcp/), as Passenger's agents drive its. -->
+    <PackageReference Include="ModelContextProtocol.Core" />
     <ProjectReference Include="../WayfarerWanderer.Jvm/WayfarerWanderer.Jvm.csproj" />
     <ProjectReference Include="../../vendor/passenger/src/Passenger.Editor/Passenger.Editor.csproj" />
     <ProjectReference Include="../../vendor/passenger/src/Passenger.Terminal/Passenger.Terminal.csproj" />

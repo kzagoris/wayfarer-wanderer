@@ -1,0 +1,221 @@
+# Wayfarer as an MCP server, as Passenger is
+
+**Status:** plan (2026-12-05). Phase 0 done.
+
+**Goal** An agent (Claude Code, Codex, OpenCode, Claude Desktop) drives the Wayfarer window the person has open, the way
+it drives Passenger today: it reads and edits code through the editor, asks JDT LS and `kotlin-lsp` about symbols,
+builds, runs, tests and debugs through the window's own controllers, and the person sees each step and is asked before
+anything changes.
+
+**Architecture** Copy Passenger's transport, admission and proxy code (`src/Passenger.App/Mcp/`) into
+`src/WayfarerWanderer.App/Mcp/` as headed copies, as the shell copies are. Write the tools fresh over
+`ProjectSession`, `EditorWindow` and `JvmLanguageClient`: Passenger's `PassengerTools*.cs` is built on Roslyn, MSBuild
+and its own `ProjectSession`, so only its shape (names, parameters, descriptions, answer records) carries over.
+
+## What Passenger has
+
+Upstream `main` (`91ab762a`, after v0.4.6) has 28 files, about 14,200 lines, in `src/Passenger.App/Mcp/`, plus
+`Settings/SettingsDialog.Mcp.cs`, the `McpServer`/`AgentFolders` settings and the flags in `LaunchOptions.cs`. It uses
+`ModelContextProtocol.Core` 2.4.0. It reaches agents three ways (`McpHost`):
+
+| Mode | What it is | Files |
+|---|---|---|
+| **Window socket** | Each window listens on a Unix socket in the user-only socket folder, with its folder written beside it. Each connection is its own MCP server over the same tools. Calls wait until the person lets the agent in. | `AgentSocket` (705), `PeerTransport`, `AgentAdmissionDialog`, `AgentToolDialog`, `AgentAnswers`, `AskedArguments`, `AgentCall` |
+| **`--mcp-attach [PID] [FOLDER]`** | The command the agent starts. It answers `initialize` and `tools/list` itself, and at the first tool call it joins the window whose folder holds the agent's folder. With none open it has the running process open the folder (`AppSocket`, `PID.open`) or starts Passenger on it. On macOS and Linux it takes its own place from an updated app (`RelayTransport`). | `McpProxy` (991), `AppSocket`, `RelayTransport` (414) |
+| **`--mcp [FOLDER]`** | A whole IDE with no window on stdin/stdout, for an agent of its own. It trusts its folder and asks nothing. | `McpHost` (417), `HeadlessPlatform` |
+
+The tools are 72 methods with `[McpServerTool]` on `PassengerTools` (`PassengerTools.cs` 4,603 lines plus 11 partials).
+Each runs on the UI thread through `OnUi`. A tool that is not `ReadOnly` asks the person before each call
+(`AgentToolDialog`: this call, or this tool until the agent disconnects; `request_full_access` covers every tool). An
+untrusted folder refuses the tools that run its code (`McpTools.Untrusted`). Answers past 40,000 characters are cut
+with a `more` hint. `AgentReach` checks every path a tool takes. The upstream tests are 52 `Mcp*Tests.cs` files in
+`tests/Passenger.Tests`.
+
+## What Wayfarer already has
+
+- `ModelContextProtocol.Core` 2.4.0 is pinned in `vendor/passenger/Directory.Packages.props`, which Wayfarer imports.
+  Only a `PackageReference` and the lock file entries are missing.
+- `IdeLog.Mcp` (`mcp.log`) and the console-to-log redirect for agents' calls came with the `IdeLog.cs` copy.
+- `SocketFolders` (Passenger.Core) is already used for Git's askpass socket (`Shell/Vcs/GitAsking.cs`).
+- Workspace Trust (`EditorWindow.Trust.cs`, `ProjectSession.IsTrusted`, Settings' Trusted Folders) maps onto
+  `McpTools.Untrusted`.
+- `Shell/Vcs/VcsController`, `Shell/Terminal`, `Shell/Settings`, `ActionRegistry` and Find/Replace in Files are
+  Passenger copies already, so the `vcs_*`, `terminal_run`, `settings*`, `ide_action*` and `*_in_files` tools port
+  with little change.
+- `SettingsDialog.cs` says the MCP page was cut, so its place is known.
+- Wayfarer is one window per process. A new window is a new process (`--new-window`). So each process has exactly one
+  window socket, and the `AppSocket` "open it in this process" path becomes "start Wayfarer on the folder".
+- The app is ReadyToRun, not trimmed, so the SDK's reflection over `[McpServerTool]` methods works as it is.
+
+## Tool map
+
+How each Passenger tool lands. **Ready** means Wayfarer has the operation and only needs the tool. **New** means
+something under it is missing. **Out** means it doesn't apply.
+
+| Group | Tools | Wayfarer backing | State |
+|---|---|---|---|
+| Workspace | `workspace`, `open`, `save_all` | `ProjectSession` (root, modules from `WorkspaceSnapshot`, `LaunchConfigurationStore` + `GradleRuns`, trust, server states), editor tabs | Ready |
+| Editor | `editor_text`, `edit` | Editor documents. Edits are one Undo step, and the agent's tab opens behind the person's | Ready |
+| Navigation | `outline`, `find_symbol`, `symbol_info`, `definition` | `textDocument/documentSymbol`, `workspace/symbol`, `hover`, `definition` (all in `JvmLanguageClient`) | Ready |
+| Navigation | `usages`, `hierarchy` | `textDocument/references`, `textDocument/implementation`, `typeHierarchy/*`: no request or UI exists yet | New (worth adding Find Usages to the UI at the same time) |
+| Problems | `diagnostics` | `JvmDiagnostics`, `ProblemsToolWindow`, plus import health (`JdtImportHealth`) in the answer | Ready |
+| Fixes | `code_actions`, `apply_code_action` | `QuickFixes`. Same limit as the UI: no multi-file edits and no `java.action.*` commands (`docs/todo.md`) | Ready (limited) |
+| Refactor | `rename`, `format` | `textDocument/rename` + `MixedMethodRename`, `Reformatting` | Ready |
+| Refactor | `refactor` | JDT LS refactorings come as code actions (extract method/variable, organize imports) | New, later |
+| Search | `find_in_files`, `replace_in_files` | `EditorWindow.FindInFiles` | Ready |
+| Build/run | `build`, `run`, `stop`, `output` | `JvmBuild.BuildAsync`/`BuildModuleAsync`, `JvmLaunch`, `RunToolWindow`, `ProgramConsole` | Ready |
+| Tests | `tests_list`, `tests_run` | `JunitTestModel`, `TestToolWindow`, `JunitResults` | Ready |
+| Debug | `breakpoint_set`, `debug_start`, `debug_step`, `debug_continue`, `debug_pause`, `debug_evaluate`, `debug_state`, `debug_input` | `JvmInteractiveDebugger` / `JvmDebugSession` (set breakpoints, step in/over/out, continue, pause, evaluate) | Ready |
+| Debug | `debug_attach` | JDWP attach exists in `JvmInteractiveDebugger` but has no UI. Check it before offering the tool | New |
+| Debug | `debug_set_next_statement` | The JVM can't move the instruction pointer | Out |
+| Reload | `hot_reload` | Compose Hot Reload (`EditorWindow.HotReload.cs`). JDWP HotSwap would be new | Ready for Compose |
+| VCS | `vcs_status`, `vcs_commit`, `vcs_log`, `vcs_checkout`, `vcs_stash`, `vcs_resolve` | `Shell/Vcs/VcsController` (a Passenger copy) | Ready |
+| IDE | `terminal_run`, `settings`, `settings_set`, `ide_actions`, `ide_action` | `Shell/Terminal`, `Shell/Settings`, `ActionRegistry` | Ready |
+| IDE window | `app_windows`, `app_tree`, `app_screenshot`, `app_click`, `app_type`, `app_key`, `app_scroll` with `app ide` | The window's own Avalonia tree. This is the in-process half of `PassengerTools.App.cs` | Ready (IDE window only) |
+| Debuggee UI | the same `app_*` on a launched Swing/JavaFX/Compose app | Needs a Java agent inspector inside the program | Out for now |
+| Local History | `local_history*` | Wayfarer has no Local History | Out |
+| .NET-only | `nuget_*`, `containers`, `container_*`, `profile`, `telemetry`, `godot_editor`, `app_binding_errors`, `app_details` | none | Out |
+| Java-only (new) | `library_search`, `library_add` (in place of `nuget_*`), `jdks`, `project_structure` | `MavenCentral`, `MavenLibraryDialog`, `JdkRegistry`/`JdkDownloads`, `ProjectStructureDialog` model | New, later |
+
+The **Untrusted** list for Wayfarer: `build`, `run`, `debug_start`, `debug_attach`, `tests_run`, `hot_reload`,
+`terminal_run` and `library_add` are refused while the folder isn't trusted. Their Maven/Gradle wrappers would run the
+repository's code. `library_search` asks only Maven Central, so it stays allowed.
+
+## Phase 0: groundwork (one commit)
+
+- [x] Add `<PackageReference Include="ModelContextProtocol.Core" />` to `WayfarerWanderer.App.csproj`, then restore and
+  update `packages.lock.json` (the README restores with `--locked-mode`).
+- [x] Extend `LaunchArguments` with `--mcp-attach [PID] [FOLDER]` and `--no-mcp`, keeping "an unknown flag is fatal".
+  Leave `--mcp` for Phase 4.
+- [x] `--mcp-attach` runs before Avalonia or Velopack's startup writes anything. Stdout belongs to JSON-RPC, so check
+  that `VelopackApp.Build().Run()` and the first-start code print nothing in that mode.
+- [x] Names: server `wayfarer` (title "Wayfarer Wanderer"), variables `WAYFARER_MCP_*` / `WAYFARER_START`, socket folder
+  `SocketFolders.For(StateStore.DefaultRoot)` (already Wayfarer's state root through `Product`).
+- [x] Decide what `[IdentifierHome]` (a Passenger.Analyzers attribute on the copied constants) becomes: keep the
+  analyzer rule or drop the attribute from the copies.
+
+### Phase 0 outcome
+
+- **Package.** `ModelContextProtocol.Core` 2.4.0 is referenced by the App, and both lock files (App and Tests) carry it
+  and `Microsoft.Extensions.AI.Abstractions` 10.11.0. Both are already in the vendored `THIRD_PARTY_NOTICES.md`, which
+  ships as `notices/Passenger/`.
+- **Flags.** `LaunchArguments` has `McpAttach`, `AttachTo` and `ListenForAgents`, and parses as Passenger's
+  `LaunchOptions` does: a PID only straight after `--mcp-attach` and only digits (`0` or past `int` is fatal), FOLDER
+  optional (null means the agent's working folder, as in Passenger) and never a file, and no other flag with
+  `--mcp-attach`. `--no-mcp` goes with a folder or `--new-window`. Passenger refuses `--new-window --no-mcp`, but in
+  Wayfarer each window is its own process, so the pair is allowed. Any flag given twice is now fatal, `--new-window`
+  included. `--mcp` stays an unknown flag. (The checklist said Phase 4. Decision 1 and Phase 5 put it in Phase 5.)
+  Nothing reads `ListenForAgents` yet. Phase 1's `AgentSocket` will.
+- **Clean stdout.** `Program.Main` now parses the command line before Velopack, right after `StateStore.NameWhole()`, and
+  `--mcp-attach` returns there. That is before Velopack, Avalonia, `IdeErrors` and the first-start questions, and before
+  anything that writes to stdout. For now it says `--mcp-attach is not served by this build yet` on stderr and exits 2.
+  Phase 1 replaces those two lines with `McpProxy`. Everything that runs before that point (git askpass/gpg,
+  `ThisCopy.Read`, `NameWhole`) writes to stderr or to nothing. Velopack only runs on Windows installs, and
+  `VelopackApp.Run()` logs to its file (`velopack.log`, with `ConsoleVelopackLogger` opt-in only). So even a window
+  start writes nothing to stdout, but attach skips it anyway. Velopack's hook starts pass only `--velo…` flags and a
+  version, which the parser leaves to Velopack, so reading the command line first doesn't stop a hook.
+- **Names.** These are in `Mcp/McpNames.cs` (Wayfarer's own file, not a copy): `Server` `wayfarer`, `Title`
+  `Program.Name`, `StartVariable` `WAYFARER_START`, `StartedForVariable` `WAYFARER_STARTED_FOR`, `ProgressVariable`
+  `WAYFARER_MCP_PROGRESS_MS`, `ServerLimitVariable` `WAYFARER_MCP_SERVER_WAIT_MS`, and `SocketFolder`
+  (`SocketFolders.For(StateStore.DefaultRoot)`). Phase 1's copies name these and don't declare their own:
+  `McpProxy.StartVariable`, `AgentCall.EveryVariable`, `PassengerTools.ServerLimitVariable`, and `McpHost.ServerInfo`
+  plus the `"passenger"` given to `StreamServerTransport`. The `--mcp`-only `PASSENGER_MCP_LANGUAGE_SERVER` and the relay's
+  `PASSENGER_RELAY_SESSION` come with Phase 5.
+- **`[IdentifierHome]`: dropped from the copies.** Wayfarer's projects don't import `vendor/passenger/Directory.Build.props`,
+  so Passenger.Analyzers (PSG0001) never runs on them. The earlier shell copies already drop the attribute (for example,
+  `Shell/Theme/SystemContrast.cs` keeps `WAYFARER_SYSTEM_CONTRAST` without it).
+- **Tests.** `tests/WayfarerWanderer.Tests/Mcp/McpLaunchTests.cs` covers parsing (PID and folder, the fatal cases, `--no-mcp`).
+  It also starts the built app host with `--mcp-attach`, with no display, and checks that stdout is empty, stderr names the
+  flag and the exit code is 2.
+- **Suite.** The full suite ran in an omabox box: 744 passed, 69 skipped and 5 failed. All 5 were Gradle imports
+  (`WorkspaceImportTests` ×2, `NewProjectTests` Gradle ×3) failing with "Unsupported class file major version 71". The box's
+  HOME is `/home/sbx`, so `JdkRegistry.Installed()` can't see the host's mise JDKs and falls back to the system's JDK 27,
+  which Gradle 9.7.1 can't run. With `JAVA_HOME` set to the host's temurin-26, the same 14 cases pass in the box. Later
+  phases should run the suite in a box with `--env JAVA_HOME=…temurin-26`.
+
+## Phase 1: the window listens, and agents attach (read-only tools)
+
+Copy, each headed `// From Passenger 91ab762a src/Passenger.App/Mcp/<file>, MIT (notices/Passenger/LICENSE).`, and
+adapt `MainWindow` to `EditorWindow`:
+
+- [ ] `McpTools` (names, Wayfarer's set only), `McpHost` (instructions rewritten for Java/Kotlin, `ServerInfo`,
+  `ToolMethods`, `Lean`, `AnswerJson`), `PeerTransport`, `AgentCall`, `AgentSocket`, `AgentAnswers`, `AskedArguments`,
+  `AgentReach` (reduced to the open folder, plus read-only JDK sources and Maven library sources that Go to Declaration
+  opens).
+- [ ] `McpProxy` without `Follow`/`RelayTransport`. Joins the process whose window folder holds FOLDER. With none, it
+  starts `WayfarerWanderer.App FOLDER` and waits for that window's socket. Following an update comes in Phase 5.
+- [ ] `WayfarerTools` (partial class, one file per group), with the read-only tools first: `workspace`, `open`,
+  `editor_text`, `outline`, `find_symbol`, `symbol_info`, `definition`, `diagnostics`, `find_in_files`, `vcs_status`,
+  `vcs_log`, `settings`, `ide_actions`, `app_windows`/`app_tree`/`app_screenshot` for `app ide`.
+- [ ] Wait for the language server and the import, as Passenger waits (`ServerLimit`, `WAYFARER_MCP_SERVER_WAIT_MS`), so a
+  tool called during the JDT LS import waits instead of answering half a workspace.
+- [ ] Tests (`tests/WayfarerWanderer.Tests/Mcp/`): an in-process MCP client over a headless window's socket on
+  `tests/fixtures/jvm/maven`, plus `--mcp-attach` started as a child with `WAYFARER_START=headless`. Port the patterns
+  from `McpAttachTests`, `McpNavigationTests`, `McpReachTests` and `McpLongAnswersTests`.
+
+**Done when** `claude mcp add wayfarer -- <path> --mcp-attach` in a Maven project lists the tools, joins the open window
+and answers `workspace`, `outline` and `definition` on a Java→Kotlin call.
+
+## Phase 2: consent and settings
+
+- [ ] Settings `McpServer` (Enable MCP Server) and `AgentFolders` (always let in), refused by `settings_set`.
+- [ ] `AgentAdmissionDialog` (let this agent into this folder: once / always / no) and `AgentToolDialog` (this call /
+  this tool until disconnect), restyled with Wayfarer's dialog pieces (`ConfirmDialog`, `DialogFooter`).
+  `request_full_access`.
+- [ ] A Settings › MCP Server page (copy of `SettingsDialog.Mcp.cs` + `AgentSetup`): the toggle, the folder list, and
+  copyable setup for Claude Code, `.mcp.json`, Codex, Claude Desktop and OpenCode.
+- [ ] **The executable path in those commands must outlive an update.** For the Linux AppImage it's `$APPIMAGE`, not the
+  mounted `Product.Program` (Program.cs clears `APPIMAGE` for children, so read it first). For Velopack installs, use
+  the stable `current` folder. For macOS, the binary inside `WayfarerWanderer.app`. Portable copies use their own path.
+- [ ] A status-bar mark while an agent is connected, which opens the list of agents and lets the person shut them out.
+
+## Phase 3: tools that change things
+
+- [ ] `edit`, `save_all`, `rename`, `format`, `code_actions`, `apply_code_action`, `replace_in_files`. Each is one Undo
+  step, and the agent's tab opens behind the person's without moving their caret.
+- [ ] `build`, `run`, `stop`, `output`, `tests_list`, `tests_run`, through `ProjectSession`, so the Build/Run/Test tool
+  windows show what the agent started. Progress goes out through `AgentCall` every 10 s so long Maven/Gradle builds don't
+  time out (OpenCode's 60 s).
+- [ ] The debugger: `breakpoint_set`, `debug_start`, `debug_step`, `debug_continue`, `debug_pause`, `debug_evaluate`,
+  `debug_state`, `debug_input`. Each waits until the program stops and answers with the place and the locals.
+- [ ] `vcs_commit`, `vcs_checkout`, `vcs_stash`, `vcs_resolve`, `terminal_run`, `settings_set`, `ide_action`, and the
+  `app_*` input tools on `app ide`.
+- [ ] Untrusted refusals (list above), tested on a fresh, untrusted copy of a fixture.
+- [ ] Tests ported from `McpBuildConfigurationTests`, `McpDebuggingTests`, `McpRefactorTests`, `McpIdeTests`.
+
+## Phase 4: missing language features and Java-only tools
+
+- [ ] `textDocument/references` and `implementation` in `JvmLanguageClient` (both servers), with Find Usages in the UI,
+  then `usages`.
+- [ ] Type hierarchy (`typeHierarchy/supertypes|subtypes`), then `hierarchy`.
+- [ ] `refactor` over JDT LS's refactoring code actions (extract method/variable/constant, organize imports).
+- [ ] `library_search` / `library_add` (Maven Central, `MavenCentral.cs`), `jdks`, and a read/write `project_structure`.
+- [ ] `debug_attach` once JDWP attach has a UI of its own.
+
+## Phase 5: optional
+
+- [ ] `--mcp [FOLDER]`: a headless `EditorWindow` on stdio for an agent's own IDE (no questions, folder trusted). The test
+  setup (`AcceptanceRunner`, the headless test session) already shows it can run without a screen.
+- [ ] Following an update (`RelayTransport`, `McpProxy.Follow`), so an attached agent keeps its session when Wayfarer
+  updates itself on Linux and macOS.
+- [ ] `app_*` on a launched Swing/JavaFX program, through a Java agent loaded into the debuggee.
+- [ ] README feature section and site copy (`wayfarer-copy` skill), plus a release note.
+
+## Order and checks
+
+Phases 0–2 ship together as the first usable release: read-only tools behind consent. Phase 3 is the release where an
+agent works in the IDE. Phase 4 items stand alone. Each phase runs the full test suite and an `--mcp-attach` check from
+Claude Code against `tests/fixtures/jvm/maven` in an isolated desktop (`run-wayfarer`).
+
+## Decisions (2026-12-05)
+
+1. **`--mcp-attach` first.** `--mcp` (no window) stays in Phase 5.
+2. **Passenger's tool names, unchanged**, so agents and skills written for Passenger work against Wayfarer. The server
+   is named `wayfarer`.
+3. **Headed copies**, as the rest of the shell: no shared library and no change upstream.
+
+## How each phase is run
+
+Each phase is implemented in its own session, then reviewed in a fresh session (Sol 6.2, high effort). Findings are
+fixed before the next phase starts. Each phase ends with an "outcome" section in this file: what was done, what
+was left, and the review's findings and how they were settled.
