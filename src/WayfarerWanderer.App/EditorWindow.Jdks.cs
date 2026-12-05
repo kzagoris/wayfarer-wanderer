@@ -135,12 +135,20 @@ public sealed partial class EditorWindow
         await ImportAgainAsync(session);
     }
 
-    private async Task ImportAgainAsync(ProjectSession session)
+    private async Task ImportAgainAsync(ProjectSession session, bool retryJava = false)
     {
+        long previousGeneration = session.Snapshot?.Generation ?? 0;
+        CancellationToken lifetime = semanticLifetime.Token;
         try
         {
             await session.ImportAsync();
             ShowToolingJvmMissing(false);
+        }
+        catch (OperationCanceledException) when (retryJava && !lifetime.IsCancellationRequested
+            && (session.IsImporting || session.Snapshot?.Generation > previousGeneration))
+        {
+            // A watched build-file edit can start a newer model import just as Retry is clicked.
+            await session.WaitForImportAsync(lifetime).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
         }
         catch (OperationCanceledException)
         {
@@ -156,14 +164,14 @@ public sealed partial class EditorWindow
             // The import banner says why, with Try Again; the model shown stays the last good one.
             return;
         }
-        if (Session != session)
+        if (Session != session || lifetime.IsCancellationRequested)
         {
             return;
         }
         Explorer.Update(session.Snapshot);
         if (!session.IsStale && session.Snapshot is { } snapshot)
         {
-            ReloadLanguageModels(snapshot);
+            ReloadLanguageModels(snapshot, restartJava: retryJava);
         }
         ShowMissingJdks();
     }

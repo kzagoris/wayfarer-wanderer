@@ -8,7 +8,7 @@ using Passenger.Core;
 namespace WayfarerWanderer.Jvm;
 
 /// <summary>One project window's stdio conversation with one language server.</summary>
-public sealed class JvmLanguageClient : IAsyncDisposable
+public sealed partial class JvmLanguageClient : IAsyncDisposable
 {
     private readonly Process process;
     private readonly Stream input;
@@ -31,7 +31,8 @@ public sealed class JvmLanguageClient : IAsyncDisposable
     private readonly string language;
     private string[] bundles = [];
 
-    private JvmLanguageClient(Process process, string state, bool ownsState, FileStream? stateLock, string root, string language, WorkspaceSnapshot? snapshot)
+    private JvmLanguageClient(Process process, string state, bool ownsState, FileStream? stateLock, string root, string language,
+        WorkspaceSnapshot? snapshot, IReadOnlyList<JavaImportProblem>? previousJavaProblems)
     {
         this.process = process;
         this.language = language;
@@ -39,6 +40,7 @@ public sealed class JvmLanguageClient : IAsyncDisposable
         this.ownsState = ownsState;
         this.stateLock = stateLock;
         this.snapshot = snapshot;
+        javaImport = language == "java" && snapshot is not null ? new(snapshot, previousJavaProblems) : null;
         folders = [new { uri = new Uri(root).AbsoluteUri, name = Path.GetFileName(root) }];
         input = process.StandardInput.BaseStream;
         output = new BufferedStream(process.StandardOutput.BaseStream);
@@ -48,7 +50,8 @@ public sealed class JvmLanguageClient : IAsyncDisposable
         reader = ReadAsync();
     }
 
-    public static async Task<JvmLanguageClient> StartAsync(string root, string language, CancellationToken cancel, WorkspaceSnapshot? snapshot = null, string? cacheRoot = null)
+    public static async Task<JvmLanguageClient> StartAsync(string root, string language, CancellationToken cancel,
+        WorkspaceSnapshot? snapshot = null, string? cacheRoot = null, IReadOnlyList<JavaImportProblem>? previousJavaProblems = null)
     {
         WorkspaceTrust.Check(root);
         cancel.ThrowIfCancellationRequested();
@@ -77,7 +80,7 @@ public sealed class JvmLanguageClient : IAsyncDisposable
             start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
             Process process = await ChildProcesses.StartAsync(start).ConfigureAwait(false);
             ChildProcesses.HoldFamily(process);
-            client = new(process, state, ownsState, stateLock, root, language, snapshot) { BundleProblem = bundleProblem, bundles = bundles };
+            client = new(process, state, ownsState, stateLock, root, language, snapshot, previousJavaProblems) { BundleProblem = bundleProblem, bundles = bundles };
             object initializationOptions = InitializationOptions(bundles, snapshot);
             JsonElement initialized = await client.RequestAsync("initialize", new
             {
@@ -238,8 +241,7 @@ public sealed class JvmLanguageClient : IAsyncDisposable
     /// project(s)", "Ready"), or null before it said anything.</summary>
     public string? Status { get; private set; }
 
-    /// <summary>Raised, on the reader's thread, when <see cref="Status"/> or <see cref="IsReady"/> changes or the connection
-    /// ends.</summary>
+    /// <summary>Raised off the UI thread when readiness, status or Java import health changes, or the connection ends.</summary>
     public event Action? StatusChanged;
 
     /// <summary>Raised, on the reader's thread, when the server says the inlay hints it gave may have changed
@@ -275,6 +277,7 @@ public sealed class JvmLanguageClient : IAsyncDisposable
     public async Task ReloadModelAsync(WorkspaceSnapshot next, CancellationToken cancel)
     {
         snapshot = next;
+        javaImport?.BeginAttempt(next);
         if (language == "kotlin")
         {
             await RequestAsync("intellij/reloadWorkspace", new { initializationOptions = InitializationOptions(bundles, next) }, cancel).ConfigureAwait(false);
@@ -398,12 +401,19 @@ public sealed class JvmLanguageClient : IAsyncDisposable
                     if (message.TryGetProperty("method", out var notice))
                     {
                         string? name = notice.GetString();
+                        if (javaImport is not null && message.TryGetProperty("params", out JsonElement importParams)
+                            && javaImport.Observe(name, importParams, starting: !IsReady))
+                            StatusChanged?.Invoke();
                         if (name == "language/status" && message.TryGetProperty("params", out var said))
                         {
-                            if (said.TryGetProperty("type", out var status) && status.GetString() is "ServiceReady" or "Started")
-                                ready.TrySetResult();
-                            if (said.TryGetProperty("message", out var words) && words.GetString() is { Length: > 0 } text)
+                            string? status = JdtImportHealth.String(said, "type");
+                            if (JdtImportHealth.String(said, "message") is { Length: > 0 } text)
                                 Status = text;
+                            if (status is "ServiceReady" or "Started")
+                            {
+                                ready.TrySetResult();
+                                CheckJavaImportRecovery();
+                            }
                             StatusChanged?.Invoke();
                         }
                         else if (name == "textDocument/publishDiagnostics" && message.TryGetProperty("params", out var diagParams)
@@ -413,6 +423,13 @@ public sealed class JvmLanguageClient : IAsyncDisposable
                                 diagnostics.TryRemove(published.Path, out _);
                             else
                                 diagnostics[published.Path] = published.Diagnostics;
+                            if (javaImport is not null)
+                            {
+                                bool changed = false;
+                                foreach (JvmDiagnostic problem in published.Diagnostics)
+                                    changed |= javaImport.Observe(problem);
+                                if (changed) StatusChanged?.Invoke();
+                            }
                             DiagnosticsChanged?.Invoke(published.Path, published.Version, published.Diagnostics);
                         }
                     }

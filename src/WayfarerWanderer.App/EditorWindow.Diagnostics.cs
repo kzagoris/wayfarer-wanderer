@@ -71,7 +71,10 @@ public sealed partial class EditorWindow
     private (string Path, int? Version, IReadOnlyList<JvmDiagnostic> List)? heldDiagnostics;
 
     private void FollowDiagnostics(JvmLanguageClient client) =>
-        client.DiagnosticsChanged += (path, version, list) => UiThread.Post(() => ApplyDiagnostics(path, list, version));
+        client.DiagnosticsChanged += (path, version, list) => UiThread.Post(() =>
+        {
+            if (languageClients.ContainsValue(client)) ApplyDiagnostics(path, list, version);
+        });
 
     /// <summary>Whether some of the shown file's diagnostics wait for typing to pause.</summary>
     public bool HoldsDiagnostics => heldDiagnostics is not null;

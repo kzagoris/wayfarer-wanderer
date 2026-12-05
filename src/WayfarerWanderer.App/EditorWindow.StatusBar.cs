@@ -75,7 +75,8 @@ public sealed partial class EditorWindow
     public string IndentShown => indentText.Text ?? string.Empty;
 
     /// <summary>The language as the status bar shows it, with its server's state ("Java · Importing…").</summary>
-    public string LanguageShown => languageText.Text ?? string.Empty;
+    public string LanguageShown => javaImportButton.IsVisible
+        ? ((TextBlock)javaImportButton.Content!).Text ?? string.Empty : languageText.Text ?? string.Empty;
 
     /// <summary>The shown file's problems summary in the status bar ("✓", "2E  1W"); empty for non-JVM files.</summary>
     public string ProblemsShown => problemsText.Text ?? string.Empty;
@@ -117,7 +118,7 @@ public sealed partial class EditorWindow
             Orientation = Orientation.Horizontal,
             Spacing = 18,
             VerticalAlignment = VerticalAlignment.Center,
-            Children = { updateButton, noticesButton, problemsButton, branchButton, caretButton, lineSeparatorButton, encodingButton, indentButton, languageText, readOnlyButton },
+            Children = { updateButton, noticesButton, problemsButton, branchButton, caretButton, lineSeparatorButton, encodingButton, indentButton, languageText, javaImportButton, readOnlyButton },
         };
         DockPanel.SetDock(widgets, Dock.Right);
         // A gap before the widgets, as between them, so neither a deep path nor what the bar says runs on against them.
@@ -141,6 +142,13 @@ public sealed partial class EditorWindow
         };
         Opened += (_, _) => RefreshUpdateButton();
         AddNoticesButton();
+        javaImportButton.Focusable = true;
+        javaImportButton.Click += (_, _) => ShowJavaImportMenu(javaImportButton);
+        statusMessage.Click += (_, _) =>
+        {
+            if (javaImportCompletionMessage is not null && StatusText == javaImportCompletionMessage)
+                ShowJavaImportMenu(statusMessage);
+        };
         updateButton.Click += (_, _) => IdeErrors.Observe(OpenUpdateNoticeAsync());
         problemsButton.Click += (_, _) => ToolDock.Activate(ToolWindowIds.Problems);
         caretButton.Click += (_, _) => Actions.TryExecute(A.GoToLine);
@@ -260,6 +268,17 @@ public sealed partial class EditorWindow
     /// the server's words on hover), or stopped.</summary>
     private void ShowLanguage()
     {
+        var problem = Editor.IsVisible && SourcePath is { } source ? JavaImportProblemFor(source) : null;
+        javaImportButton.IsVisible = problem is not null;
+        languageText.IsVisible = problem is null;
+        if (javaImportCompletionMessage is { } lastMessage && StatusText == lastMessage)
+            StatusText = javaImportCompletionMessage = problem is null ? null : $"Java import failed. {problem.Summary}";
+        if (problem is not null)
+        {
+            ((TextBlock)javaImportButton.Content!).Text = "Java · Import failed";
+            ToolTip.SetTip(javaImportButton, problem.Summary);
+            return;
+        }
         if (!Editor.IsVisible || SourcePath is not { } path)
         {
             languageText.Text = string.Empty;

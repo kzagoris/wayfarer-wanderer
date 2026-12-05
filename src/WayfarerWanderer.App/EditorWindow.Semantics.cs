@@ -24,6 +24,7 @@ public sealed partial class EditorWindow
     private bool kotlinRefreshForceCompile;
     private bool semanticBusy;
     private readonly Dictionary<string, Task<JvmLanguageClient>> startingClients = [];
+    private IReadOnlyList<JavaImportProblem> previousJavaImportProblems = [];
     private readonly SemaphoreSlim sourceSync = new(1, 1);
     private CompletionPopup? completionPopup;
     private CompletionSession? completing;
@@ -110,6 +111,7 @@ public sealed partial class EditorWindow
             UnawaitedWork.Observe(stoppedLanguageClients);
         }
         languageClients.Clear();
+        previousJavaImportProblems = [];
         sentSources.Clear();
         ForgetSentTexts(_ => true);
         kotlinClasses?.Dispose();
@@ -125,13 +127,34 @@ public sealed partial class EditorWindow
         await starting.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
     }
 
-    private void ReloadLanguageModels(WorkspaceSnapshot snapshot)
+    private void ReloadLanguageModels(WorkspaceSnapshot snapshot, bool restartJava = false)
     {
         CancellationToken token = semanticLifetime.Token;
-        foreach (JvmLanguageClient client in languageClients.Values.Where(client => !client.HasExited))
-            UnawaitedWork.Observe(client.ReloadModelAsync(snapshot, token));
+        bool reloadJava = !retryingJavaImport && !restartJava;
+        bool freshJava = restartJava || reloadJava && languageClients.TryGetValue("java", out var java) && java.JavaImportProblems.Count > 0;
+        foreach (var (language, client) in languageClients)
+            if (!client.HasExited && (language != "java" || reloadJava && !freshJava))
+                UnawaitedWork.Observe(client.ReloadModelAsync(snapshot, token));
+        if (freshJava)
+            UnawaitedWork.Observe(RestartJavaAfterImportAsync(token));
         RefreshKotlinClasses(forceCompile: true);
         StartLanguageServers();
+    }
+
+    private async Task RestartJavaAfterImportAsync(CancellationToken token)
+    {
+        try
+        {
+            await StartedClientAsync("java", restart: true);
+            if (!token.IsCancellationRequested && SourcePath is { } path && Language(path) == "java")
+                await LanguageClientAsync(path, token);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error) when (!token.IsCancellationRequested)
+        {
+            BuildTool.AppendError(error.Message);
+            StatusText = "Could not retry the Java import. See Build for details.";
+        }
     }
 
     /// <summary>Whether a trusted folder's language servers start as soon as its model is read, rather than on the first
@@ -283,9 +306,9 @@ public sealed partial class EditorWindow
 
     /// <summary>The server of a language, started on the first ask and again after it exits. Starting belongs to the
     /// session, not to the ask that began it, so a keystroke's ask given up does not stop the server coming up.</summary>
-    private Task<JvmLanguageClient> StartedClientAsync(string language)
+    private Task<JvmLanguageClient> StartedClientAsync(string language, bool restart = false)
     {
-        if (languageClients.TryGetValue(language, out var running) && !running.HasExited)
+        if (!restart && languageClients.TryGetValue(language, out var running) && !running.HasExited)
             return Task.FromResult(running);
         if (startingClients.TryGetValue(language, out var starting) && !starting.IsCompleted)
             return starting;
@@ -304,9 +327,11 @@ public sealed partial class EditorWindow
         async Task<JvmLanguageClient> StartAsync()
         {
             CancellationToken lifetime = semanticLifetime.Token;
-            if (languageClients.Remove(language, out var exited))
+            if (languageClients.Remove(language, out var ending))
             {
-                await exited.DisposeAsync();
+                if (language == "java") previousJavaImportProblems = ending.JavaImportProblems;
+                await ending.DisposeAsync();
+                lifetime.ThrowIfCancellationRequested();
                 foreach (string key in sentSources.Keys.Where(p => Language(p) == language).ToArray()) sentSources.Remove(key);
                 ForgetSentTexts(p => Language(p) == language);
             }
@@ -315,15 +340,22 @@ public sealed partial class EditorWindow
             StatusText = message;
             try
             {
-                JvmLanguageClient client = await JvmLanguageClient.StartAsync(Session!.Root, language, lifetime, Session.Snapshot, WorkspaceCacheRoot());
+                // Recovery uses a fresh JDT workspace so cached classpaths from an earlier import cannot clear a failure.
+                JvmLanguageClient client = await JvmLanguageClient.StartAsync(Session!.Root, language, lifetime, Session.Snapshot,
+                    restart || language == "java" && previousJavaImportProblems.Count > 0 ? null : WorkspaceCacheRoot(),
+                    language == "java" ? previousJavaImportProblems : null);
                 if (lifetime.IsCancellationRequested)
                 {
                     await client.DisposeAsync();
                     lifetime.ThrowIfCancellationRequested();
                 }
                 languageClients[language] = client;
+                if (language == "java") previousJavaImportProblems = [];
                 ClearMissingLanguageServer(language);
-                client.StatusChanged += () => Shell.UiThread.Post(LanguageServerChanged);
+                client.StatusChanged += () => Shell.UiThread.Post(() =>
+                {
+                    if (languageClients.GetValueOrDefault(language) == client) LanguageServerChanged();
+                });
                 FollowHints(client);
                 FollowDiagnostics(client);
                 if (language == "java") RefreshKotlinClasses();
@@ -471,14 +503,14 @@ public sealed partial class EditorWindow
                 new { textDocument = DocumentId(path), position = Point(snapshot.GetPosition(caret)), context }, token);
             token.ThrowIfCancellationRequested();
             // The answer is for the word asked about; typing that grew the same word keeps it, anything else drops it.
-            if (SourcePath != path || !ReferenceEquals(Editor.Document, document) ||
+            if (SourcePath != path || !ReferenceEquals(Editor.Document, document) || languageClients.GetValueOrDefault(Language(path)!) != client ||
                 CompletionModel.WordStart(document.Snapshot, Editor.Selections.Primary.Caret) != wordStart)
                 return;
             var choices = CompletionModel.Parse(result, out bool incomplete);
             completing = new(path, document, wordStart, client, choices, incomplete);
             NarrowCompletion();
             if (completionPopup is not { IsOpen: true } && explicitly)
-                StatusText = choices.Count == 0 ? "No suggestions here. The project may still be indexing." : "No suggestions match.";
+                StatusText = choices.Count == 0 ? EmptyCompletionMessage(client, path) : "No suggestions match.";
         }
         catch (OperationCanceledException) { }
         catch (Exception error) when (explicitly)

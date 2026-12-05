@@ -118,7 +118,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
     /// by side; the window's Cancel ends the wait.</summary>
     private async Task<WorkspaceSnapshot> SnapshotForWorkAsync(CancellationToken cancellationToken)
     {
-        await importer.WhenIdleAsync(cancellationToken);
+        await WaitForImportAsync(cancellationToken);
         return Snapshot ?? await ImportAsync(cancellationToken);
     }
 
@@ -140,6 +140,8 @@ public sealed partial class ProjectSession : IAsyncDisposable
     public bool IsRunning => operation is not null;
 
     public bool IsTrusted => WorkspaceTrust.Trusts(Root);
+
+    internal Task WaitForImportAsync(CancellationToken cancellationToken) => importer.WhenIdleAsync(cancellationToken);
 
     public async Task<WorkspaceSnapshot> ImportAsync(CancellationToken cancellationToken = default)
     {

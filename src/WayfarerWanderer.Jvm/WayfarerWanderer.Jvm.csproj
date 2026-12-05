@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <InternalsVisibleTo Include="WayfarerWanderer.Tests" />
     <None Update="Gradle/*.gradle" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Debug/*.java" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Jdtls/*" CopyToOutputDirectory="PreserveNewest" />
