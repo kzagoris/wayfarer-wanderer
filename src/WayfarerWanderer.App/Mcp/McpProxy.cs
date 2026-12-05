@@ -117,13 +117,14 @@ public sealed class McpProxy
         Task running = server.RunAsync(gone.Token);
         // The server waits out calls still going as the agent goes, so its going, or SIGTERM, is watched for here.
         TaskCompletionSource terminated = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        using System.Runtime.InteropServices.PosixSignalRegistration? signal = McpHost.EndOnSignal(() => terminated.TrySetResult());
+        // Its end within one budget: what Leave ends, then the server's own end (McpHost.EndLimit).
+        using System.Runtime.InteropServices.PosixSignalRegistration? signal = McpHost.EndOnSignal(() => terminated.TrySetResult(), LeaveLimit + McpHost.EndLimit);
         // Main's thread, which serves nothing itself and has no synchronization context, waits here until the agent goes.
         Task.WhenAny(running, transport.MessageReader.Completion, terminated.Task).GetAwaiter().GetResult();
         gone.Cancel();
         proxy.Leave();
-        // The process ends as Main returns: the server, cut short by the agent's going, has 5 s to end first.
-        Task.WhenAny(running, Task.Delay(TimeSpan.FromSeconds(5))).GetAwaiter().GetResult();
+        // The process ends as Main returns: the server, cut short by the agent's going, has EndLimit to end first.
+        Task.WhenAny(running, Task.Delay(McpHost.EndLimit)).GetAwaiter().GetResult();
         // What the agent's going cut short.
         _ = running.Exception;
         IdeLog.Flush();
@@ -497,7 +498,7 @@ public sealed class McpProxy
                 + "(--mcp-attach FOLDER), or start the agent in it.");
         }
         call.Waits($"Starting {Product.Name} on {here} and waiting for its window (at most {Durations.Said(StartLimit)})");
-        Launch();
+        await LaunchAsync(cancel);
         while (true)
         {
             if (await ConnectAsync(cancel) is { } stream)
@@ -516,7 +517,7 @@ public sealed class McpProxy
     /// <summary>Starts Wayfarer on the folder: the installed app apart from this process, which it outlives
     /// (<see cref="InstalledApp"/>); under <see cref="McpNames.StartVariable"/>, this build headless, as a child that ends
     /// with this process. Each is told it was started for an agent (<see cref="McpNames.StartedForVariable"/>).</summary>
-    private void Launch()
+    private async Task LaunchAsync(CancellationToken cancel)
     {
         Dictionary<string, string> variables = new(StringComparer.Ordinal) { [McpNames.StartedForVariable] = "agent" };
         if (StartsHeadless)
@@ -535,7 +536,7 @@ public sealed class McpProxy
         }
         try
         {
-            InstalledApp.Start(here, variables);
+            await InstalledApp.StartAsync(here, variables, cancel);
         }
         catch (Exception error) when (ChildFailures.Of(error))
         {
@@ -543,29 +544,39 @@ public sealed class McpProxy
         }
     }
 
-    /// <summary>The agent went: the window it joined sees it go.</summary>
-    /// <summary>How long the headless window has to end once its input closes: its session and language servers end as a
-    /// person's window's do, within the 10 s it gives them.</summary>
-    private static readonly TimeSpan HeadlessEndLimit = TimeSpan.FromSeconds(12);
+    /// <summary>How long the agent's going has to end what it joined and started, as one budget: the headless window ends
+    /// as a person's window does, its session and language servers within the 10 s it gives them, its socket taken away
+    /// first; the window joined is let go of meanwhile. The system's request to end (SIGTERM) waits as long.</summary>
+    internal static readonly TimeSpan LeaveLimit = TimeSpan.FromSeconds(12);
 
+    /// <summary>The agent went: the headless window it started told at once, through the end of its input, so it takes its
+    /// socket away first; the window joined sees the agent go; then the headless window waited for, within what is left of
+    /// <see cref="LeaveLimit"/>, and ended where it is still running.</summary>
     private void Leave()
     {
+        Stopwatch clock = Stopwatch.StartNew();
+        TimeSpan Left() => clock.Elapsed < LeaveLimit ? LeaveLimit - clock.Elapsed : TimeSpan.Zero;
+        Process? child = headless is { } started && DotnetProcesses.Runs(started) ? started : null;
+        if (child is not null)
+        {
+            ChildProcesses.CloseInput(child);
+        }
         if (joined is { } window)
         {
             try
             {
                 // On Main's thread as the process ends, which has nothing to go on to while the window hears it.
-                Quietly(window).WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+                Quietly(window).WaitAsync(Left() < TimeSpan.FromSeconds(5) ? Left() : TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
             }
             catch (TimeoutException)
             {
-                // The window had its 5 s.
+                // The window had its time.
             }
         }
         // The headless window ends with its input, cleanly, before the watchdog would kill it with its socket left.
-        if (headless is { } child && DotnetProcesses.Runs(child))
+        if (child is not null)
         {
-            ChildProcesses.EndThroughInputAsync(child, HeadlessEndLimit).GetAwaiter().GetResult();
+            ChildProcesses.EndThroughInputAsync(child, Left()).GetAwaiter().GetResult();
         }
     }
 

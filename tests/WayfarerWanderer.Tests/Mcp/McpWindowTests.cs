@@ -7,6 +7,7 @@ using Avalonia.LogicalTree;
 using Avalonia.Threading;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
+using Passenger.Text;
 using WayfarerWanderer.App;
 using WayfarerWanderer.App.Mcp;
 using WayfarerWanderer.App.Shell;
@@ -182,6 +183,224 @@ public class McpWindowTests
             window.Close();
             Directory.Delete(folder, recursive: true);
         }
+    }
+
+    [AvaloniaFact]
+    public async Task AnAgentsOpenNeverKeepsItInOnAFolderThePersonOpensMeanwhile()
+    {
+        string folder = Folder();
+        string asked = Folder();
+        string theirs = Folder();
+        EditorWindow window = await OpenedAsync(folder);
+        TaskCompletionSource<ProjectTrustDecision> trust = new();
+        window.TrustPromptRunner = _ => trust.Task;
+        try
+        {
+            await using McpClient agent = await LetInAsync(window);
+            Task<CallToolResult> opening = agent.CallToolAsync(McpTools.Open, new Dictionary<string, object?> { ["path"] = asked }, cancellationToken: Cancel).AsTask();
+            Answer(await QuestionAsync(window), EditorWindow.AllowAgent);
+            // The agent's open waits on the trust question while the person opens another folder.
+            await Pumped(() => window.AskingTrust is not null);
+            Assert.NotNull(window.AskingTrust);
+            await window.OpenWorkspaceAsync(theirs, Cancel);
+            await Pumped(() => window.Agents == 0);
+            Assert.Equal(0, window.Agents);
+            trust.SetResult(ProjectTrustDecision.Cancel);
+            await Pumped(() => opening.IsCompleted);
+        }
+        finally
+        {
+            window.Close();
+            Directory.Delete(folder, recursive: true);
+            Directory.Delete(asked, recursive: true);
+            Directory.Delete(theirs, recursive: true);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task AnAgentsOpenGivenUpAtTheTrustQuestionOpensNothing()
+    {
+        string folder = Folder();
+        string asked = Folder();
+        EditorWindow window = await OpenedAsync(folder);
+        TaskCompletionSource<ProjectTrustDecision> trust = new();
+        window.TrustPromptRunner = _ => trust.Task;
+        try
+        {
+            await using McpClient agent = await LetInAsync(window);
+            using CancellationTokenSource giveUp = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+            Task<CallToolResult> opening = agent.CallToolAsync(McpTools.Open, new Dictionary<string, object?> { ["path"] = asked }, cancellationToken: giveUp.Token).AsTask();
+            Answer(await QuestionAsync(window), EditorWindow.AllowAgent);
+            await Pumped(() => window.AskingTrust is not null);
+            Assert.NotNull(window.AskingTrust);
+            giveUp.Cancel();
+            await Pumped(() => opening.IsCompleted);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => opening);
+            // The question is taken away; an answer that comes later opens nothing.
+            await Pumped(() => window.AskingTrust is null, TimeSpan.FromSeconds(5));
+            trust.TrySetResult(ProjectTrustDecision.TrustProject);
+            await Pumped(() => window.Folder != folder, TimeSpan.FromSeconds(2));
+            Assert.Equal(folder, window.Folder);
+            Assert.Null(window.AskingTrust);
+            Assert.False(Passenger.Core.WorkspaceTrust.Trusts(asked));
+        }
+        finally
+        {
+            window.Close();
+            Directory.Delete(folder, recursive: true);
+            Directory.Delete(asked, recursive: true);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task AnAgentNeverOpensAnotherFolderOverUnsavedChanges()
+    {
+        string folder = Folder();
+        string asked = Folder();
+        EditorWindow window = await OpenedAsync(folder, unattended: true);
+        try
+        {
+            window.Editor.Document.Edit([new Passenger.Text.TextEdit(0, 0, "// unsaved\n")], Passenger.Text.SelectionSet.Single(0), Passenger.Text.SelectionSet.Single(11));
+            Assert.True(window.Editor.Document.IsModified);
+            await using McpClient agent = await ConnectAsync(window);
+            CallToolResult refused = await Refused(agent, McpTools.Open, new() { ["path"] = asked });
+            Assert.Contains("unsaved", Text(refused), StringComparison.Ordinal);
+            Assert.Equal(folder, window.Folder);
+            Assert.True(window.Editor.Document.IsModified);
+            Assert.StartsWith("// unsaved", window.Editor.Document.Snapshot.ToString(), StringComparison.Ordinal);
+        }
+        finally
+        {
+            window.Close();
+            Directory.Delete(folder, recursive: true);
+            Directory.Delete(asked, recursive: true);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task SymbolsOfAFolderNotTrustedAreRefusedNotMissed()
+    {
+        string folder = Folder();
+        EditorWindow window = await OpenedAsync(folder, unattended: true);
+        try
+        {
+            await using McpClient agent = await ConnectAsync(window);
+            Assert.NotEqual("trusted", Json(await CallAsync(agent, McpTools.Workspace, [])).GetProperty("trust").GetString());
+            CallToolResult symbols = await Refused(agent, McpTools.FindSymbol, new() { ["query"] = "Main" });
+            Assert.Contains("not trusted", Text(symbols), StringComparison.Ordinal);
+            CallToolResult named = await Refused(agent, McpTools.Definition, new() { ["symbol"] = "Main" });
+            Assert.Contains("not trusted", Text(named), StringComparison.Ordinal);
+        }
+        finally
+        {
+            window.Close();
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    /// <summary>An agent connected to a person's window and let in, its first call answered.</summary>
+    private static async Task<McpClient> LetInAsync(EditorWindow window)
+    {
+        McpClient agent = await ConnectAsync(window);
+        Task<CallToolResult> first = agent.CallToolAsync(McpTools.Workspace, cancellationToken: Cancel).AsTask();
+        Answer(await QuestionAsync(window), EditorWindow.AllowAgent);
+        Assert.NotEqual(true, (await Until(first)).IsError);
+        Assert.Equal(1, window.Agents);
+        return agent;
+    }
+
+    /// <summary>A search reaches only what the agent reads: a file the person opened outside the folder (the open files'
+    /// scope searches it), or one a link in the folder leads out to, is none of its matches.</summary>
+    [AvaloniaFact]
+    public async Task FindInFilesFindsNothingOutsideTheFolder()
+    {
+        string folder = Folder();
+        string elsewhere = Folder();
+        string secret = Path.Combine(elsewhere, "Secret.java");
+        File.WriteAllText(secret, "class Main { String secret; }");
+        File.CreateSymbolicLink(Path.Combine(folder, "Linked.java"), secret);
+        EditorWindow window = await OpenedAsync(folder, unattended: true);
+        try
+        {
+            window.OpenSource(secret);
+            await using McpClient agent = await ConnectAsync(window);
+            JsonElement open = Json(await CallAsync(agent, McpTools.FindInFiles, new() { ["text"] = "class Main", ["scope"] = "openFiles" }));
+            Assert.Equal(1, open.GetProperty("count").GetInt32());
+            Assert.Equal("Main.java", open.GetProperty("matches")[0].GetProperty("path").GetString());
+            JsonElement project = Json(await CallAsync(agent, McpTools.FindInFiles, new() { ["text"] = "secret" }));
+            Assert.Equal(0, project.GetProperty("count").GetInt32());
+        }
+        finally
+        {
+            window.Close();
+            Directory.Delete(folder, recursive: true);
+            Directory.Delete(elsewhere, recursive: true);
+        }
+    }
+
+    /// <summary>vcs_log reads on through the same history its first page began, every branch's, a commit on a branch beside
+    /// the one named never left out; and an answer past its room says where to read on.</summary>
+    [AvaloniaFact]
+    public async Task TheHistoryReadsOnThroughEveryBranch()
+    {
+        string folder = Folder();
+        Git(folder, "init", "-q", "-b", "main");
+        Git(folder, "add", "Main.java");
+        Git(folder, "commit", "-q", "-m", "base");
+        Git(folder, "checkout", "-q", "-b", "side");
+        Git(folder, "commit", "-q", "--allow-empty", "-m", "side");
+        Git(folder, "checkout", "-q", "main");
+        Git(folder, "commit", "-q", "--allow-empty", "-m", "main 1");
+        Git(folder, "commit", "-q", "--allow-empty", "-m", "main 2");
+        EditorWindow window = await OpenedAsync(folder, unattended: true);
+        try
+        {
+            await using McpClient agent = await ConnectAsync(window);
+            string[] all = [.. Json(await CallAsync(agent, McpTools.VcsLog, new() { ["count"] = 10 })).EnumerateArray().Select(c => c.GetProperty("subject").GetString()!)];
+            Assert.Equal(4, all.Length);
+            List<string> paged = [];
+            string? before = null;
+            for (int page = 0; page < 4; page++)
+            {
+                JsonElement one = Json(await CallAsync(agent, McpTools.VcsLog, new() { ["count"] = 1, ["before"] = before }))[0];
+                paged.Add(one.GetProperty("subject").GetString()!);
+                before = one.GetProperty("hash").GetString();
+            }
+            Assert.Equal(all, paged);
+
+            // Long subjects: more than an answer holds, so it says how to read on.
+            string subject = new('s', 2000);
+            for (int i = 0; i < 80; i++)
+            {
+                Git(folder, "commit", "-q", "--allow-empty", "-m", $"{i} {subject}");
+            }
+            CallToolResult cut = await CallAsync(agent, McpTools.VcsLog, new() { ["count"] = 80 });
+            Assert.True(Text(cut).Length <= AgentAnswers.MostCharacters, "vcs_log outgrew an answer");
+            Assert.Matches("before [0-9a-f]{40} reads on", Text(cut));
+        }
+        finally
+        {
+            window.Close();
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    /// <summary>Runs git in <paramref name="folder"/>, as a test's own author, and fails where it fails.</summary>
+    private static void Git(string folder, params string[] arguments)
+    {
+        System.Diagnostics.ProcessStartInfo start = new("git") { WorkingDirectory = folder, RedirectStandardError = true, RedirectStandardOutput = true };
+        foreach (string argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+        start.Environment["GIT_AUTHOR_NAME"] = start.Environment["GIT_COMMITTER_NAME"] = "Test";
+        start.Environment["GIT_AUTHOR_EMAIL"] = start.Environment["GIT_COMMITTER_EMAIL"] = "test@example.invalid";
+        start.Environment["GIT_CONFIG_GLOBAL"] = "/dev/null";
+        using System.Diagnostics.Process git = System.Diagnostics.Process.Start(start)!;
+        string error = git.StandardError.ReadToEnd();
+        git.StandardOutput.ReadToEnd();
+        git.WaitForExit();
+        Assert.True(git.ExitCode == 0, $"git {string.Join(' ', arguments)}: {error}");
     }
 
     /// <summary>A folder of the test's own with one Java file in it, as the window names it.</summary>

@@ -177,16 +177,25 @@ public sealed partial class EditorWindow
     /// shows.</summary>
     public bool ShowFirstStartOnce()
     {
-        if (EditorApplication.State is not { } store)
+        if (EditorApplication.State is not { } store || !AsksFirstStart(store, Mcp.McpProxy.StartedForAgent))
         {
             return false;
         }
+        ShowFirstStart();
+        return true;
+    }
+
+    /// <summary>Whether a start of <paramref name="store"/>'s state asks the first start's question: a new state's, or one
+    /// a start for an agent left it to (<see cref="StateStore.FirstStartLeft"/>, taken away as it is asked). A start for an
+    /// agent (<paramref name="forAgent"/>) asks nothing and leaves the question to the person's next start.</summary>
+    internal static bool AsksFirstStart(StateStore store, bool forAgent)
+    {
         bool left = store.FirstStartLeft;
         if (store.UsedBefore && !left)
         {
             return false;
         }
-        if (Mcp.McpProxy.StartedForAgent)
+        if (forAgent)
         {
             store.LeaveFirstStart(true);
             IdeErrors.Write("First start: started for an agent, so the theme is asked at the person's next start");
@@ -196,7 +205,6 @@ public sealed partial class EditorWindow
         {
             store.LeaveFirstStart(false);
         }
-        ShowFirstStart();
         return true;
     }
 

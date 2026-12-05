@@ -29,9 +29,6 @@ public sealed partial class EditorWindow
     private AgentSocket? agentSocket;
     private int agents;
 
-    /// <summary>The agent whose own open moves the window to another folder, while it does, which stays let in there.</summary>
-    private AgentConnection? agentOpening;
-
     /// <summary>Whether this window may let agents in at all; <c>--no-mcp</c> says never. Set before it is shown.</summary>
     public bool AgentsAllowed { get; set; } = true;
 
@@ -106,31 +103,40 @@ public sealed partial class EditorWindow
     /// <summary>The window leaves its folder for <paramref name="folder"/> (none when it closes it): every question an
     /// agent's call waits on goes, the call refused saying so (<see cref="Admission.FolderChanged"/>), so an answer only
     /// ever allows what it named where it named it; the agents let in on the folder it leaves are shut out, each asked again
-    /// at its next call, unless nobody is at the window; the agent whose own open it is stays. The socket's folder file names
-    /// the new folder.</summary>
-    private void AgentsGoTo(string? folder)
+    /// at its next call, unless nobody is at the window; the agent whose own open it is (<paramref name="opener"/>, passed
+    /// with that open alone) stays. The socket's folder file names the new folder.</summary>
+    private void AgentsGoTo(string? folder, AgentConnection? opener = null)
     {
         foreach (Window asking in agentDialogs.Where(d => d.IsVisible).ToList())
         {
             leftBehind.Add(asking);
             asking.Close();
         }
-        agentSocket?.Moving(AgentsUnattended, agentOpening);
+        agentSocket?.Moving(AgentsUnattended, opener);
         agentSocket?.Describe(folder is null ? null : PathNames.Canonical(folder));
     }
 
-    /// <summary>Opens a folder for an agent's open: the agent stays let in on it, as its own move.</summary>
+    /// <summary>Opens a folder for an agent's open: the agent stays let in on it, as its own move, and on no folder the
+    /// person opens meanwhile. Refused while a file open has unsaved changes, which leaving the folder would lose
+    /// (<see cref="UnsavedForAgent"/>), asked again where the tabs close; given up with <paramref name="cancel"/>, a trust
+    /// question it waits on taken away.</summary>
     internal async Task OpenForAgentAsync(string folder, AgentConnection? opener, CancellationToken cancel)
     {
-        agentOpening = opener;
-        try
+        if (UnsavedForAgent(folder) is { } unsaved)
         {
-            await OpenWorkspaceInteractiveAsync(folder, cancel);
+            throw new InvalidOperationException(unsaved);
         }
-        finally
-        {
-            agentOpening = null;
-        }
+        await OpenWorkspaceInteractiveAsync(folder, cancel, opener);
+    }
+
+    /// <summary>Why an agent may not open <paramref name="opening"/> in place of the folder open now, or null: a file open
+    /// here has unsaved changes, which leaving the folder closes unsaved. The person saves them, or opens it themselves.</summary>
+    internal string? UnsavedForAgent(string opening)
+    {
+        List<string> unsaved = [.. documents.Values.Where(d => d.IsModified).Select(d => Path.GetFileName(d.Path))];
+        return unsaved.Count == 0 || Session is null ? null
+            : $"{Plural.Of(unsaved.Count, "file")} open in {Folder} {(unsaved.Count == 1 ? "has" : "have")} unsaved changes ({string.Join(", ", unsaved.Take(5))}{(unsaved.Count > 5 ? ", …" : string.Empty)}), "
+                + $"which opening {opening} would close unsaved: ask the person to save them, then open again";
     }
 
     /// <summary>Asks the person whether an agent may work in the window, its calls waiting: Allow or Don't allow, or no

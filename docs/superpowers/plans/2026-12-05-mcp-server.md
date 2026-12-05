@@ -1,6 +1,6 @@
 # Wayfarer as an MCP server, as Passenger is
 
-**Status:** plan (2026-12-05). Phase 0 done and reviewed.
+**Status:** plan (2026-12-05). Phases 0 and 1 done and reviewed.
 
 **Goal** An agent (Claude Code, Codex, OpenCode, Claude Desktop) drives the Wayfarer window the person has open, the way
 it drives Passenger today: it reads and edits code through the editor, asks JDT LS and `kotlin-lsp` about symbols,
@@ -323,6 +323,92 @@ Commits: `cad16a9` (code and tests) and the plan update after it.
     while hover and the definition fallback worked. That's the bridge's existing behaviour, not Phase 1's. A box run
     that needs the language servers must bind them (`--ro-bind` and `WAYFARER_JDTLS_HOME`/`WAYFARER_KOTLIN_LSP_HOME`).
     A visible window needs `omabox up --xwayland` (Avalonia uses X11) and `DOTNET_ROOT` for the app host.
+
+### Phase 1 review
+
+Reviewed `c9bfa55..c4276c2` against Passenger `91ab762a`: eight important findings, six nits and two pre-existing.
+Each was checked against the code first, and every one was confirmed. The fixes are one commit after `c4276c2`. The new
+window and attach tests were run against the Phase 1 code (its `src` with these tests): six of eight failed there, as
+each item says. The parts tests exercise seams the fixes added (`KotlinDeclarations`, `RunConfigurationsOf`,
+`InstalledApp.BundleCommand`/`ProgramOf`, `AsksFirstStart`, `OwnJdtSources`), so they don't compile against it.
+
+1. **Several tools skipped the path boundary.** *Fixed.* `definition` canonicalizes each place a server names and reads
+   its text only where `AgentReach.Reads` allows; elsewhere it gives the place without its text. The Kotlin fallback
+   reads only reachable files of the source roots. `find_in_files` drops matches and stopped files the agent can't read
+   (Passenger's `Reached`), which covers the open files', current file's and recent files' scopes, a module folder
+   outside the open one, and a link leading out. `AgentReach` no longer reads the Maven local repository: no
+   declaration opens a file there, since JDT LS's library sources are written to the JDT cache. Outside the folder it
+   reads only `.java` files in that cache. Tests: `FindInFilesFindsNothingOutsideTheFolder` (an open file outside, and
+   a link out) and `AnAgentChangesTheFolderAndReadsTheSourcesItWasShown`.
+2. **The opener could carry over to a later open.** *Fixed* as Passenger does: the opener goes with its own open
+   (`OpenWorkspaceInteractiveAsync`, `OpenWorkspaceAsync`, `AgentsGoTo(folder, opener)`), and the `agentOpening`
+   field is gone. The trust prompt takes the open's cancellation: the dialog or `TrustPromptRunner` is let go and
+   nothing is opened or trusted. An agent's open checks its cancellation again before the session changes. Tests:
+   `AnAgentsOpenNeverKeepsItInOnAFolderThePersonOpensMeanwhile` and
+   `AnAgentsOpenGivenUpAtTheTrustQuestionOpensNothing`.
+3. **An agent's folder switch could discard unsaved tabs.** *Fixed:* it is refused while a tab is modified
+   (`UnsavedForAgent`). That is checked before the person is asked, and again in `OpenWorkspaceAsync` just before the
+   old session ends, which is the only wait before the tabs close. A save/discard flow is left for Phase 3's `save_all`.
+   Test: `AnAgentNeverOpensAnotherFolderOverUnsavedChanges`.
+4. **macOS could hand the folder to the running instance.** *Fixed:* `InstalledApp.BundleCommand` is
+   `open -n --env … -a APP --args FOLDER`. `StartAsync` waits up to 30 s for LaunchServices' exit status, as upstream
+   does, and a refusal is the call's answer. Test: `OnMacOSANewInstanceTakesTheFolderAsItsArgument` (the command's
+   shape). It hasn't been run on a Mac.
+5. **Symbol queries chose languages before the import.** *Fixed:* `AgentSessionAsync` waits for the folder and its
+   import, and refuses an untrusted or unread folder. `AgentServerAsync` and `SymbolsForAgentAsync` both go through it.
+   Test: `SymbolsOfAFolderNotTrustedAreRefusedNotMissed` (`find_symbol` and `definition` by symbol).
+6. **The Kotlin fallback picked overloads by text.** *Fixed:* `KotlinDeclarations` reads the member and its parameter
+   types from JDT's hover card, then matches the file's declarations with comments and strings masked. It counts a
+   receiver as the first parameter, maps Java to Kotlin types, keeps a facade's members to the top level, and falls
+   back from a class's own members to its companion's. Where more than one declaration fits, `definition` refuses and
+   names their lines. With no match it finds nothing, never line 1. Tests:
+   `AnOverloadIsToldByItsParametersAndADoubtIsSaidNeverGuessed` (lines and columns) and
+   `ACardNamesItsMemberAndItsParametersTypes`.
+7. **Headless shutdown had conflicting deadlines.** *Fixed:* `Leave` closes the headless child's input first, so its
+   socket goes at once. The rest fits one budget, `LeaveLimit` (12 s): the joined window gets at most 5 s of it, and the
+   child gets what is left. SIGTERM's forced exit waits `LeaveLimit + EndLimit`, and the server's own end after `Leave`
+   is `EndLimit`. Test: Passenger's EOF-then-SIGTERM case, ported as
+   `AnAttachTheSystemAsksToEndAsItsInputClosesEndsCleanlyWithTheWindowItStarted` (exit 0, child gone, no socket left).
+   It also passes on the Phase 1 code: the headless child on a one-file folder ends well within the old 3 s, so the
+   ordering bug needs a slow child to show. It stays as the regression test upstream has.
+8. **`workspace` left out Gradle runs.** *Fixed:* `RunConfigurationsOf` lists what the toolbar's menu lists: saved Gradle
+   configurations with their task, then main classes. The saved one selected is marked chosen; with Current File
+   selected, the main class Run picks is marked. The old mark compared a module id with a module name, so it could miss.
+   Test: `TheRunConfigurationsAreTheToolbarsWithItsChoiceMarked`.
+
+Nits:
+
+1. **The checked items overstated the evidence.** *Agreed.* The "Done when" gate is still open: Claude Code itself
+   attaching to a person's window already open on the Maven fixture hasn't been run. It needs a signed-in Claude Code in
+   the box. Added `ASecondAgentJoinsTheWindowOpenOnItsFolder`: a second attach in a folder inside an open window's joins
+   that window and starts no other. The rejoin after a close or folder switch stays untested.
+2. **First-start and AppImage tests exercised helpers in isolation.** *Fixed:* `AsksFirstStart` (what
+   `ShowFirstStartOnce` asks) is tested across four starts of one state folder: an agent's, the person's, the person's
+   again, then an agent's. `InstalledApp.ProgramOf` is tested with an AppImage path and without.
+3. **`vcs_log` paging changed the history.** *Fixed* as upstream: every page walks the same refs, reading `LogDepthAsync`
+   past the exact cursor (`CommitNamedAsync`). Test: `TheHistoryReadsOnThroughEveryBranch` (two branches, page by page).
+4. **`diagnostics` could be stale, and the instructions advertised `from`.** *Documented:* the tool and the server
+   instructions say it gives what the server last published, as the Problems window does, so a change made a moment
+   before may not be in it yet. `from` is no longer said for diagnostics. Waiting for the versioned publish is Phase 3's,
+   with `edit`.
+5. **Unbounded and silent answers.** *Fixed:* `definition` and `vcs_log` answer through `Held` (Passenger's): JSON within
+   the room, then how many were left out and how to read on. `vcs_log` says `before HASH reads on` and cuts subjects at
+   500 characters, so its first commit always fits. Test: the long-subject half of `TheHistoryReadsOnThroughEveryBranch`.
+6. **Two summaries on one declaration.** *Fixed* with the `Leave` rewrite.
+
+Pre-existing:
+
+1. **The JDT source cache had no ownership check.** *Fixed* (small and safe): `JdtSources` is the state's own folder in
+   the user's temporary folder (`UserTemporary.Of(…, "jdt-sources")`), made the user's alone by `UserTemporary.Own`.
+   That refuses a link or another user's folder, both before a class is written and before `AgentReach` grants reads.
+   Test: `TheJdtSourcesAreTheUsersOwnNeverAFolderPlantedInTheSharedTemporary`.
+2. **Routing could join a window that just moved.** *Not fixed here:* making the test deterministic needs a seam between
+   the two reads of the folder file. It's in `docs/todo.md` with what it needs.
+
+**Suite after the fixes.** The build had 0 warnings. The focused MCP run had no failures. The full suite in an omabox box
+(`--overlay artifacts/test-results`, `JAVA_HOME` at temurin-26) had 888 tests: 843 passed, 45 skipped, 0 failed. The
+language acceptance cases (`WAYFARER_LANGUAGE_ACCEPTANCE=1`) weren't run again: the box has no JDT LS or kotlin-lsp
+bound.
 
 ## Phase 2: consent and settings
 

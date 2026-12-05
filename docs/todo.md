@@ -25,6 +25,20 @@ To make it fail loudly instead of crashing, report to Avalonia that shaping with
 `ObjectDisposedException`, and that the teardown should run the queue before it disposes the font manager. The test
 attribute stays either way: a test's windows should end with it.
 
+## MCP: the proxy joins a window that has just left the agent's folder
+
+**Status:** found in the MCP Phase 1 review (2026-12-05, pre-existing 2); Passenger `91ab762a` has the same order.
+
+`McpProxy.JoinAsync` picks a window by the folder its socket's `.folder` file names (`Windows()`), connects, and then
+reads that file again as `joinedOn`. A window that opens another folder between the two reads is joined all the same:
+the proxy records the new folder and its first call asks to be let in there, though that folder no longer holds the
+agent's. The next call's `Moved()` check catches it, but the first call is forwarded.
+
+It needs: after the handshake, for a join by folder (no PID), check that `McpHost.Holding(joinedOn, here)` still holds
+the agent's folder; where it doesn't, let go of that connection and pick again (a bounded number of times, then the
+usual "no window" refusal). A test needs a window that moves between `Windows()` and the handshake, so the check wants
+a seam (a hook between the two reads) to be deterministic.
+
 ## New Project: Spring Boot generator wizard
 
 **Status:** bundled Spring Boot starter is offered in New Project (`StarterFamily.All`, Java or Kotlin, Gradle or Maven).

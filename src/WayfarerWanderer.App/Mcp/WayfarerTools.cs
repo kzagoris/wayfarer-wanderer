@@ -2,6 +2,7 @@
 using System.ComponentModel;
 using System.Globalization;
 using System.Text;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Passenger.Core;
 using Passenger.Text;
@@ -42,7 +43,7 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
     [McpServerTool(Name = McpTools.Open, Title = "Open a folder or file", Destructive = false), Description(
         "Opens a folder (a Maven or Gradle project, or any directory) as the workspace, or a file in the editor (its folder " +
         "first if none is open), its caret at line and column if given, before that column's character. Opening another folder " +
-        "in a person's window asks them first. Returns the workspace.")]
+        "in a person's window asks them first, and is refused while a file open has unsaved changes. Returns the workspace.")]
     public Task<Workspace> Open(string path, int? line = null, int? column = null, CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
         string full = Named(path);
@@ -83,6 +84,11 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
     /// <summary>Opens <paramref name="folder"/> in the window, in place of the one open: a person's window asks them first.</summary>
     private async Task OpenFolderAsync(string folder, CancellationToken cancel)
     {
+        // Refused before the person is asked, and asked again as the tabs close (EditorWindow.OpenWorkspaceAsync).
+        if (window.UnsavedForAgent(folder) is { } unsaved)
+        {
+            throw new InvalidOperationException(unsaved);
+        }
         if (Beside && !window.AgentsUnattended && window.Folder is { } replacing)
         {
             string agent = connection!.Agent;
@@ -105,7 +111,8 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
 
     [McpServerTool(Name = McpTools.Workspace, Title = "The workspace", ReadOnly = true), Description(
         "The open folder, its build system (Maven, Gradle or IntelliJ) and modules (each with its folder and source roots), the " +
-        "run configurations (the chosen one marked), whether the folder is trusted, the import's and the language servers' " +
+        "run configurations as the toolbar lists them (Gradle's saved ones with their task, then each module's main classes; " +
+        "the one Run starts marked chosen), whether the folder is trusted, the import's and the language servers' " +
         "state, and the open files (unsaved marked) with the active one and its caret.")]
     public Task<Workspace> GetWorkspace(CancellationToken cancel = default) => OnUi(cancel, async () => Held(await WorkspaceNowAsync(cancel)));
 
@@ -115,12 +122,7 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
         await OpenedAsync(cancel);
         ProjectSession? session = window.Session;
         WorkspaceSnapshot? snapshot = session?.Snapshot;
-        string? chosen = window.ChosenLaunch;
-        IReadOnlyList<string> runs = snapshot is null ? [] : [.. snapshot.Modules.SelectMany(m => m.MainClasses.Select(main =>
-        {
-            string name = $"{m.Name}: {main.ClassName}";
-            return name == chosen ? $"{name} (chosen)" : name;
-        }))];
+        IReadOnlyList<string> runs = window.AgentRunConfigurations();
         return new Workspace(
             window.Folder,
             snapshot?.BuildSystem.ToString(),
@@ -346,6 +348,24 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
     /// <summary>What of <see cref="AgentAnswers.MostCharacters"/> an answer's list may take: the rest is kept for what the
     /// answer says beside it (<paramref name="beside"/>'s JSON) and the words saying what it left out.</summary>
     private static int Room<T>(T beside) => AgentAnswers.MostCharacters - Size(beside) - WordsRoom;
+
+    /// <summary>A list's answer held within <see cref="AgentAnswers.MostCharacters"/>: its first entries as JSON, then words of
+    /// how many it left out (<paramref name="noun"/>) and how to read them (<paramref name="how"/>), where the size cut them
+    /// the last entry kept's words first (<paramref name="readOn"/>).</summary>
+    private static CallToolResult Held<T>(IReadOnlyList<T> entries, string noun, string how, Func<T, string>? readOn = null)
+    {
+        int kept = AgentAnswers.Fitting(entries, Size, AgentAnswers.MostCharacters - WordsRoom);
+        int left = entries.Count - kept;
+        string said = kept < entries.Count && kept > 0 && readOn is not null ? $"{readOn(entries[kept - 1])}; {how}" : how;
+        return Listed(kept == entries.Count ? entries : [.. entries.Take(kept)], left == 0 ? null : AgentAnswers.More(left, noun, said));
+    }
+
+    /// <summary>A list's answer: its entries as JSON and, after them, <paramref name="more"/>'s words where it has some.</summary>
+    private static CallToolResult Listed<T>(IReadOnlyList<T> kept, string? more)
+    {
+        TextContentBlock json = new() { Text = System.Text.Json.JsonSerializer.Serialize(kept, McpHost.AnswerJson) };
+        return new CallToolResult { Content = more is null ? [json] : [json, new TextContentBlock { Text = more }] };
+    }
 
     /// <summary>A path an agent gave, refused in the one sentence where the agent may not read it (<see cref="AgentReach"/>).</summary>
     private string Resolve(string full) => AgentReach.Reads(full, window.Folder) ? full

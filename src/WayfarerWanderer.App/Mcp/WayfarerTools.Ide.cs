@@ -59,7 +59,7 @@ public sealed partial class WayfarerTools
             throw new ArgumentException(problem);
         }
         const int most = 1000;
-        FilesFound found = await window.SearchFilesAsync(new SearchQuery(text, matchCase, wholeWords, regex), asked, cancel, most + 1);
+        FilesFound found = Reached(await window.SearchFilesAsync(new SearchQuery(text, matchCase, wholeWords, regex), asked, cancel, most + 1));
         List<Place> matches = [.. found.Matches.Select(m => new Place(Relative(m.Path), m.Line + 1, m.Column + 1, AgentAnswers.Line(m.LineText, m.Column + 1)))];
         bool capped = matches.Count > most;
         int count = Math.Min(matches.Count, most);
@@ -72,6 +72,28 @@ public sealed partial class WayfarerTools
             More = fit < count ? AgentAnswers.More(count - fit, "match", "a narrower scope, mask or text, or a larger limit, lists them") : null,
         };
     });
+
+    /// <summary>A search's matches in the files the agent may read (<see cref="AgentReach"/>), by where each file is
+    /// (canonical): one the person has open outside the folder (the open files', current file's and recent files' scopes
+    /// search those), one a module's folder outside it holds, or one a link in it leads out to, is none of the agent's.</summary>
+    private FilesFound Reached(FilesFound searched)
+    {
+        string? folder = window.Folder;
+        Dictionary<string, bool> reads = new(StringComparer.Ordinal);
+        bool Reads(string path)
+        {
+            if (!reads.TryGetValue(path, out bool may))
+            {
+                reads[path] = may = AgentReach.Reads(PathNames.Canonical(path), folder);
+            }
+            return may;
+        }
+        return searched with
+        {
+            Matches = [.. searched.Matches.Where(m => Reads(m.Path))],
+            Stopped = [.. searched.Stopped.Where(Reads)],
+        };
+    }
 
     /// <summary>A module's folder by its name, as workspace lists it.</summary>
     private static string ModuleFolder(ProjectSession session, string? module) =>
@@ -109,25 +131,39 @@ public sealed partial class WayfarerTools
     });
 
     [McpServerTool(Name = McpTools.VcsLog, Title = "The history", ReadOnly = true), Description(
-        "The newest commits (count of them, at most 500), with their branches and tags, their author and date. before, a commit " +
-        "an answer listed, reads on: the commits after it, in the same order.")]
-    public Task<IReadOnlyList<VcsCommit>> VcsLog(int count = 20, string? before = null, CancellationToken cancel = default) => OnUi(cancel, async () =>
+        "The newest commits of every branch, remote, tag and HEAD (count of them, at most 500), with their branches and tags, " +
+        "their author and date. before, a commit an answer listed, reads on: the commits after it in the same history, in the " +
+        "same order. An answer past its room says the before that reads on.")]
+    public Task<CallToolResult> VcsLog(int count = 20, string? before = null, CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
         if (count is < 1 or > 500)
         {
             throw new ArgumentException($"count {count} is outside 1 to 500");
         }
         Git repository = await RepositoryAsync(cancel);
-        IReadOnlyList<CommitInfo> commits = await repository.LogAsync(before is null ? count : count + 1, before is null ? null : [before]);
-        if (before is not null && commits.Count == 0)
+        // One walk, the first page's, read each time: with before, every commit that may come before it in that walk too,
+        // and those after it taken, so paging never leaves the history the first page began.
+        string? after = before is null ? null : await repository.CommitNamedAsync(before)
+            ?? throw new ArgumentException($"No commit {before} is in the repository: before takes the hash of a commit vcs_log listed");
+        int reading = after is null ? count
+            : await repository.LogDepthAsync(after) is int depth ? depth + count
+            : throw new ArgumentException($"{before} is no commit of the history vcs_log lists");
+        IReadOnlyList<CommitInfo> commits = await repository.LogAsync(reading);
+        IEnumerable<CommitInfo> listed = commits;
+        if (after is not null)
         {
-            throw new ArgumentException($"No commit {before} is in the repository");
+            int at = commits.ToList().FindIndex(c => c.Hash == after);
+            listed = at >= 0 ? commits.Skip(at + 1)
+                : throw new ArgumentException($"{before} is no commit of the history vcs_log lists");
         }
-        IEnumerable<CommitInfo> after = before is null ? commits : commits.Skip(1);
-        List<VcsCommit> listed = [.. after.Take(count).Select(c => new VcsCommit(c.Hash, c.Subject, c.Author,
+        // A subject past a line's room is cut, so even the first commit fits an answer.
+        List<VcsCommit> page = [.. listed.Take(count).Select(c => new VcsCommit(c.Hash, c.Subject.Length > MostSubject ? AgentAnswers.Cut(c.Subject, MostSubject) : c.Subject, c.Author,
             c.Time.ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture), c.Refs))];
-        return (IReadOnlyList<VcsCommit>)[.. listed.Take(AgentAnswers.Fitting(listed, Size, AgentAnswers.MostCharacters - WordsRoom))];
+        return Held(page, "commit", "a smaller count lists fewer at once", last => $"before {last.Hash} reads on");
     });
+
+    /// <summary>How long a commit's subject vcs_log gives.</summary>
+    private const int MostSubject = 500;
 
     /// <summary>The folder's Git repository, once its status was first read; refused where the folder is in none.</summary>
     private async Task<Git> RepositoryAsync(CancellationToken cancel)

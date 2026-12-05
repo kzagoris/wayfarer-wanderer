@@ -118,30 +118,35 @@ public sealed partial class WayfarerTools
     [McpServerTool(Name = McpTools.Definition, Title = "Go to definition", ReadOnly = true), Description(
         "Where the symbol at a position is declared, as Go to Declaration goes: in the folder's code (a Java call of a Kotlin " +
         "function or class goes to its Kotlin declaration), or a JDK or library class's source as the Java language server " +
-        "gives it, written to a file to read.")]
-    public Task<IReadOnlyList<Place>> Definition(string? path = null, int? line = null, int? column = null, string? symbol = null, CancellationToken cancel = default) => OnUi(cancel, async () =>
+        "gives it, written to a file to read. A place outside what an agent reads is given without its line's text.")]
+    public Task<CallToolResult> Definition(string? path = null, int? line = null, int? column = null, string? symbol = null, CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
         if (symbol is not null && path is null)
         {
-            return (IReadOnlyList<Place>)[.. (await AskedAtAsync(null, null, null, symbol, cancel)).Select(p => PlaceOf(p.Path, p.At, null))];
+            return Held([.. (await AskedAtAsync(null, null, null, symbol, cancel)).Select(p => PlaceOf(p.Path, p.At, null))], "declaration", "symbol with its type (Type.member) narrows them");
         }
         (string file, TextPosition at) = (await AskedAtAsync(path, line, column, symbol, cancel))[0];
         IReadOnlyList<(string Path, TextPosition At)> found = await WithServerAsync((say, within) => window.DeclarationsForAgentAsync(file, at, say, within), cancel);
         List<Place> places = [];
-        foreach ((string declared, TextPosition where) in found)
+        foreach ((string named, TextPosition where) in found)
         {
+            // Read only where the agent may read: a server's answer may name any file on the disk.
+            string declared = PathNames.Canonical(named);
             string[]? lines = null;
-            try
+            if (AgentReach.Reads(declared, window.Folder))
             {
-                lines = await LinesOfAsync(declared, cancel);
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
-            {
-                // Gone or binary since the server named it: its place is still its place, without its text.
+                try
+                {
+                    lines = await LinesOfAsync(declared, cancel);
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+                {
+                    // Gone or binary since the server named it: its place is still its place, without its text.
+                }
             }
             places.Add(PlaceOf(declared, where, lines));
         }
-        return places.Count > 0 ? places
+        return places.Count > 0 ? Held(places, "declaration", "symbol_info at the position says which it is")
             : throw new InvalidOperationException($"Its language server finds no declaration at {Relative(file)}:{at.Line + 1}:{at.Column + 1}");
     });
 
@@ -185,9 +190,10 @@ public sealed partial class WayfarerTools
     }
 
     [McpServerTool(Name = McpTools.Diagnostics, Title = "Errors and warnings", ReadOnly = true), Description(
-        "A Java or Kotlin file's errors, warnings and notes as its language server reports them. With no path, or a folder's, " +
-        "what the Problems window lists (within it), errors first, by file, at most 200 in all. severity (error, warning, " +
-        "info, hint) narrows either.")]
+        "A Java or Kotlin file's errors, warnings and notes as its language server last reported them, once it has read the " +
+        "file: the Problems window's own, which a server publishes on its own time, so a change made a moment before may not be " +
+        "in them yet (ask again). With no path, or a folder's, what the Problems window lists (within it), errors first, by " +
+        "file, at most 200 in all. severity (error, warning, info, hint) narrows either.")]
     public Task<object> Diagnostics(string? path = null, string? severity = null, CancellationToken cancel = default) => OnUi<object>(cancel, async () =>
     {
         int? most = severity is null ? null : Rank(severity) ?? throw new ArgumentException($"severity {severity} is none of error, warning, info, hint");

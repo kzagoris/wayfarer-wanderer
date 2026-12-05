@@ -49,6 +49,95 @@ public class McpAttachTests
         Directory.Delete(state, recursive: true);
     }
 
+    /// <summary>An agent's client that asks the system to end its server 20 ms after closing the server's input (OpenCode
+    /// 1's end) has it end cleanly: exit code 0, and the headless Wayfarer it started ended with it and its socket taken
+    /// away (Passenger's McpAttachTests).</summary>
+    [Fact]
+    public async Task AnAttachTheSystemAsksToEndAsItsInputClosesEndsCleanlyWithTheWindowItStarted()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no SIGTERM for an agent's client to send");
+        string folder = McpWindowTests.Folder();
+        string state = Directory.CreateTempSubdirectory("wayfarer-mcp-state-").FullName;
+        Process attach = Start(folder, state);
+        try
+        {
+            McpClient agent = await ClientAsync(attach);
+            CallToolResult answered = await agent.CallToolAsync(McpTools.Workspace, cancellationToken: Cancel);
+            Assert.True(answered.IsError != true, McpWindowTests.Text(answered));
+            string socket = Assert.Single(Sockets(state));
+            int started = int.Parse(Path.GetFileNameWithoutExtension(socket).Split('-')[0], System.Globalization.CultureInfo.InvariantCulture);
+
+            attach.StandardInput.Close();
+            await Task.Delay(20, Cancel);
+            using (Process kill = Process.Start("kill", ["-TERM", attach.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)])!)
+            {
+                await kill.WaitForExitAsync(Cancel);
+            }
+            using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+            limit.CancelAfter(TimeSpan.FromSeconds(30));
+            await attach.WaitForExitAsync(limit.Token);
+            Assert.Equal(0, attach.ExitCode);
+            await WaitAsync(() => !Runs(started), TimeSpan.FromSeconds(30));
+            Assert.False(Runs(started), "The window the agent started outlived it");
+            Assert.Empty(Sockets(state));
+        }
+        finally
+        {
+            await EndedAsync(attach);
+            Directory.Delete(folder, recursive: true);
+            Directory.Delete(state, recursive: true);
+        }
+    }
+
+    /// <summary>A second agent on a folder a window is open on already joins that window: no other starts.</summary>
+    [Fact]
+    public async Task ASecondAgentJoinsTheWindowOpenOnItsFolder()
+    {
+        string folder = McpWindowTests.Folder();
+        string inside = Directory.CreateDirectory(Path.Combine(folder, "src")).FullName;
+        string state = Directory.CreateTempSubdirectory("wayfarer-mcp-state-").FullName;
+        Process first = Start(folder, state);
+        Process? second = null;
+        try
+        {
+            await using McpClient agent = await ClientAsync(first);
+            Assert.True((await agent.CallToolAsync(McpTools.Workspace, cancellationToken: Cancel)).IsError != true);
+            string socket = Assert.Single(Sockets(state));
+
+            // Set up in a folder within the window's: it joins that window.
+            second = Start(inside, state);
+            await using McpClient other = await ClientAsync(second);
+            CallToolResult answered = await other.CallToolAsync(McpTools.Workspace, cancellationToken: Cancel);
+            Assert.True(answered.IsError != true, McpWindowTests.Text(answered));
+            Assert.Equal(folder, McpWindowTests.Json(answered).GetProperty("folder").GetString());
+            Assert.Equal(socket, Assert.Single(Sockets(state)));
+        }
+        finally
+        {
+            if (second is not null)
+            {
+                await EndedAsync(second);
+            }
+            await EndedAsync(first);
+            Directory.Delete(folder, recursive: true);
+        }
+        await WaitAsync(() => Sockets(state).Length == 0, TimeSpan.FromSeconds(30));
+        Directory.Delete(state, recursive: true);
+    }
+
+    private static bool Runs(int process)
+    {
+        try
+        {
+            using Process found = Process.GetProcessById(process);
+            return !found.HasExited;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
     [Fact(SkipUnless = nameof(KotlinClassBridgeTests.RunLanguageAcceptance), SkipType = typeof(KotlinClassBridgeTests),
         Skip = "Set WAYFARER_LANGUAGE_ACCEPTANCE=1 and install JDT LS and kotlin-lsp to have an agent read the Maven fixture.")]
     public async Task AnAgentReadsTheMavenFixtureAndGoesFromJavaToKotlin()

@@ -33,15 +33,16 @@ public static class McpHost
     internal static readonly string Instructions =
         $"{Product.Name} is an IDE for Java and Kotlin on the JVM (Maven and Gradle projects), its Java answers from Eclipse JDT LS and its Kotlin " +
         "answers from kotlin-lsp. These tools act on its open workspace as its user would. Lines and columns count from 1; relative paths are the " +
-        "open folder's; a file outside it is read only where definition leads (a JDK's or a library's class, its source or decompiled) and never " +
-        "changed. An answer that would run past 40,000 characters keeps what comes first and says how many it left out and how to ask for them, " +
-        "in its more or, after a list, in words; from, the line editor_text, outline or a file's diagnostics reads on from.\n\n" +
+        "open folder's; a file outside it is read only where definition leads (a JDK's or a library's class, its source or decompiled, as " +
+        $"{Product.Name} writes it) and never changed. An answer that would run past 40,000 characters keeps what comes first and says how many it left out and how to ask for them, " +
+        "in its more or, after a list, in words; from, the line editor_text or outline reads on from; before, the commit vcs_log reads on from.\n\n" +
         "Begin with workspace: the folder open, its build system and modules (each module's source roots), run configurations, whether the " +
         "folder is trusted, the language servers' and the import's state, and the open files (open opens another folder or a file). Find your " +
         "way by meaning rather than by text: find_symbol finds a class or member by name, outline lists a file's classes and members with their " +
         "lines, and symbol_info and definition follow the symbol at a line and column, across Java and Kotlin (a Java call of a Kotlin function " +
         "leads to the Kotlin that declares it); find_in_files searches text. editor_text reads a file with its lines numbered, unsaved changes " +
-        "included; diagnostics checks it, or with no path lists the Problems window's. A code tool waits for the language server and the " +
+        "included; diagnostics lists the problems the language servers last reported for it (as the Problems window does, so a change made a " +
+        "moment before may not be in them yet), or with no path the Problems window's. A code tool waits for the language server and the " +
         "folder's import to be done, so it never answers half a workspace. Also version control (vcs_status, vcs_log), the settings " +
         $"(settings), the IDE's actions (ide_actions) and {Product.Name}'s own window (app_windows, app_tree and app_screenshot with app ide).\n\n" +
         $"Attached to a person's {Product.Name} (--mcp-attach), the first call joins the {Product.Name} window open on the agent's folder (the " +
@@ -156,8 +157,9 @@ public static class McpHost
 
     /// <summary>Has the system's request to end the process (SIGTERM, which a client may send just after closing the
     /// input) end it as the end of its input does, <paramref name="end"/>, so what it started ends, the process going after
-    /// <see cref="EndLimit"/> at the latest. Null where the system has no such signal.</summary>
-    internal static System.Runtime.InteropServices.PosixSignalRegistration? EndOnSignal(Action end)
+    /// <paramref name="limit"/> (<see cref="EndLimit"/> unless given: the whole of what its end waits for) at the latest. Null
+    /// where the system has no such signal.</summary>
+    internal static System.Runtime.InteropServices.PosixSignalRegistration? EndOnSignal(Action end, TimeSpan? limit = null)
     {
         try
         {
@@ -165,7 +167,7 @@ public static class McpHost
             {
                 context.Cancel = true;
                 end();
-                IdeErrors.Observe(ExitOnceEndedAsync());
+                IdeErrors.Observe(ExitOnceEndedAsync(limit ?? EndLimit));
             });
         }
         catch (PlatformNotSupportedException)
@@ -174,10 +176,10 @@ public static class McpHost
         }
     }
 
-    /// <summary>The process gone, however far its end got, <see cref="EndLimit"/> after the system asked it to end.</summary>
-    private static async Task ExitOnceEndedAsync()
+    /// <summary>The process gone, however far its end got, <paramref name="limit"/> after the system asked it to end.</summary>
+    private static async Task ExitOnceEndedAsync(TimeSpan limit)
     {
-        await Task.Delay(EndLimit);
+        await Task.Delay(limit);
         Environment.Exit(143);
     }
 

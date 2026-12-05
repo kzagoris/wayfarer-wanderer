@@ -142,13 +142,27 @@ public sealed partial class EditorWindow : Window
     /// what an agent's call waits for before it answers of the folder.</summary>
     public Task WorkspaceOpened { get; private set; } = Task.CompletedTask;
 
-    public async Task OpenWorkspaceAsync(string root, CancellationToken cancellationToken = default)
+    /// <summary>Opens <paramref name="root"/> in place of the folder open. <paramref name="opener"/> is the agent whose own
+    /// open it is, which stays let in on it (the person's opens pass none): passed with this open alone, so an open the
+    /// person makes meanwhile shuts it out as any other. An agent's open is refused where a file open has unsaved changes,
+    /// which the tabs' closing would lose, and given up with <paramref name="cancellationToken"/> before anything changes.</summary>
+    public async Task OpenWorkspaceAsync(string root, CancellationToken cancellationToken = default, Mcp.AgentConnection? opener = null)
     {
+        if (opener is not null)
+        {
+            // Asked again here, where nothing stands between it and the tabs' closing but the old session's end: the
+            // person may have typed while the agent's question or the trust prompt waited.
+            cancellationToken.ThrowIfCancellationRequested();
+            if (UnsavedForAgent(root) is { } unsaved)
+            {
+                throw new InvalidOperationException(unsaved);
+            }
+        }
         TaskCompletionSource opening = new(TaskCreationOptions.RunContinuationsAsynchronously);
         WorkspaceOpened = opening.Task;
         try
         {
-            await OpenWorkspaceCoreAsync(root, cancellationToken);
+            await OpenWorkspaceCoreAsync(root, cancellationToken, opener);
         }
         finally
         {
@@ -156,7 +170,7 @@ public sealed partial class EditorWindow : Window
         }
     }
 
-    private async Task OpenWorkspaceCoreAsync(string root, CancellationToken cancellationToken)
+    private async Task OpenWorkspaceCoreAsync(string root, CancellationToken cancellationToken, Mcp.AgentConnection? opener)
     {
         int request = ++workspaceRequest;
         ResetSemanticSession();
@@ -177,7 +191,7 @@ public sealed partial class EditorWindow : Window
         debugTool?.Console.Reset();
         lastLaunchDebugs = null;
         Session = new ProjectSession(root, () => BuildTool, () => TestsTool, () => DebugTool, () => RunTool);
-        AgentsGoTo(root);
+        AgentsGoTo(root, opener);
         FollowImports(Session);
         // The folder is open at once: its name in the title and its files in the tree, while its model is imported.
         Title = $"Wayfarer Wanderer - {Path.GetFileName(Path.TrimEndingDirectorySeparator(root))}";

@@ -191,8 +191,14 @@ public sealed partial class EditorWindow
         return null;
     }
 
-    /// <summary>The folder JDK and library classes Go to Declaration reaches are written to, read-only, one folder each.</summary>
-    public static string JdtSources => Path.Combine(Path.GetTempPath(), "wayfarer-jdt-sources");
+    /// <summary>The folder JDK and library classes Go to Declaration reaches are written to, read-only, one folder each: the
+    /// state's own in the user's temporary folder (<see cref="UserTemporary.Of"/>), made the user's alone before anything is
+    /// written there (<see cref="OwnJdtSources"/>).</summary>
+    public static string JdtSources => UserTemporary.Of(Shell.State.StateStore.DefaultRoot, "jdt-sources");
+
+    /// <summary><see cref="JdtSources"/> made the user's alone and canonical, or an <see cref="IOException"/> where it is a
+    /// link or another user's (a shared /tmp), whose files are never written nor read as a class's source.</summary>
+    public static string OwnJdtSources() => PathNames.Canonical(UserTemporary.Own(JdtSources));
 
     /// <summary>Asks JDT LS for the source (from attached <c>-sources.jar</c> or JDK <c>src.zip</c>) or decompiled stub of
     /// a <c>jdt://</c> class and writes it to a read-only cache file so the editor can open and highlight it.</summary>
@@ -213,8 +219,7 @@ public sealed partial class EditorWindow
                 fileName = string.Concat(segment.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
             }
         }
-        string cacheDir = Path.Combine(JdtSources, hash);
-        Directory.CreateDirectory(cacheDir);
+        string cacheDir = UserTemporary.Own(Path.Combine(OwnJdtSources(), hash));
         string target = Path.Combine(cacheDir, fileName + ".java");
         if (File.Exists(target))
         {

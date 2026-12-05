@@ -129,8 +129,10 @@ public sealed partial class EditorWindow
             : path;
 
     /// <summary>Opens a folder chosen by the person (or the folder of a build file named in its place): asks before opening if the folder is untrusted and has not been
-    /// answered for yet. If First Start is showing, waits for it to finish before prompting.</summary>
-    public async Task<bool> OpenWorkspaceInteractiveAsync(string root, CancellationToken cancellationToken = default)
+    /// answered for yet. If First Start is showing, waits for it to finish before prompting. <paramref name="opener"/> is the
+    /// agent whose open it is (<see cref="OpenWorkspaceAsync"/>); <paramref name="cancellationToken"/> takes the trust
+    /// question away and opens nothing.</summary>
+    public async Task<bool> OpenWorkspaceInteractiveAsync(string root, CancellationToken cancellationToken = default, Mcp.AgentConnection? opener = null)
     {
         root = ProjectFolderOf(root);
         string canonical = PathNames.Canonical(root);
@@ -152,7 +154,9 @@ public sealed partial class EditorWindow
         if (!WorkspaceTrust.Trusts(canonical) && EditorApplication.State?.Trust.Value.Answered(canonical) != true)
         {
             ProjectTrustDialog dialog = ProjectTrustDialog.ForOpen(canonical);
-            ProjectTrustDecision decision = await RunTrustPromptAsync(dialog);
+            ProjectTrustDecision decision = await RunTrustPromptAsync(dialog, cancellationToken);
+            // Given up while the question showed: whatever closed it, nothing is opened or trusted.
+            cancellationToken.ThrowIfCancellationRequested();
             switch (decision)
             {
                 case ProjectTrustDecision.Cancel:
@@ -169,7 +173,7 @@ public sealed partial class EditorWindow
             }
         }
 
-        await OpenWorkspaceAsync(root, cancellationToken);
+        await OpenWorkspaceAsync(root, cancellationToken, opener);
         return true;
     }
 
@@ -204,15 +208,31 @@ public sealed partial class EditorWindow
         }
     }
 
-    private async Task<ProjectTrustDecision> RunTrustPromptAsync(ProjectTrustDialog dialog)
+    /// <summary>Puts a trust question to the person; <paramref name="cancel"/> takes it away (the dialog closed, a
+    /// <see cref="TrustPromptRunner"/> no longer waited for), which answers Cancel.</summary>
+    private async Task<ProjectTrustDecision> RunTrustPromptAsync(ProjectTrustDialog dialog, CancellationToken cancel = default)
     {
         AskingTrust?.Close();
         AskingTrust = dialog;
+        using CancellationTokenRegistration takenAway = cancel.Register(() => UiThread.Post(() =>
+        {
+            if (dialog.IsVisible)
+            {
+                dialog.Close();
+            }
+        }));
         try
         {
             if (TrustPromptRunner is { } runner)
             {
-                return await runner(dialog);
+                try
+                {
+                    return await runner(dialog).WaitAsync(cancel);
+                }
+                catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+                {
+                    return ProjectTrustDecision.Cancel;
+                }
             }
             if (!IsVisible)
             {
