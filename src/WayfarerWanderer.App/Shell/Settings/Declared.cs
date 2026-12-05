@@ -1,4 +1,4 @@
-// From Passenger 494009d7 src/Passenger.App/Settings/Declared.cs, MIT (notices/Passenger/LICENSE): the settings Wayfarer's
+// From Passenger 91ab762a src/Passenger.App/Settings/Declared.cs, MIT (notices/Passenger/LICENSE): the settings Wayfarer's
 // Settings shows, its Code Folding page XML's and JSON's two; the rest cut.
 using Passenger.Core;
 using Passenger.Vcs;
@@ -280,4 +280,10 @@ public static class Declared
         new(D.DiagnosticsPage, "Log every program started", "debug log processes programs commands git java gradle maven exit code time",
             $"Each program the IDE runs (git, the JDK's tools, the servers) is written to {IdeLog.Ide}.log with its exit code and time. "
             + "Otherwise only those that fail or take a second or more are."));
+
+    public static readonly ToggleSetting McpServer = new(s => s.McpServer, (s, v) => s with { McpServer = v },
+        new(D.McpServerPage, "Enable MCP server", D.McpWords,
+            "Agents started with --mcp-attach can use this window without asking to: read and work with files, language servers, Git, builds, runs, tests and the debugger. "
+            + "Off, the window asks before letting each agent in. Either way, the window asks before each call of a tool that changes anything beyond saving, stopping and stepping, "
+            + "unless you allowed that tool, or every tool at the agent's request, for the agent's session."));
 }

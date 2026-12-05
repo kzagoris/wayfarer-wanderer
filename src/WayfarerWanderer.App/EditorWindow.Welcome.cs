@@ -251,11 +251,15 @@ public sealed partial class EditorWindow
 
     /// <summary>Settings over the window: what it applies put in force for every window that keeps the same settings, its
     /// look previewed while it is open, its Trusted Folders page where the window keeps the person's answers.</summary>
-    public SettingsDialog ShowSettings()
+    public SettingsDialog ShowSettings(string? page = null)
     {
         SettingsStore store = SettingsKept;
         TrustAnswers? trust = EditorApplication.State is { } state ? new TrustAnswers(state.Trust.Value, ApplyTrust) : null;
-        SettingsDialog dialog = new(store.Value, Actions.Registry, store.Apply, store.BeginPreview(), trust);
+        SettingsDialog dialog = new(store.Value, Actions.Registry, store.Apply, store.BeginPreview(), trust, Mcp.AgentSetup.Here(Folder, store.Value.TerminalShell));
+        if (page is not null)
+        {
+            dialog.Page = page;
+        }
         if (IsVisible)
         {
             UnawaitedWork.Observe(dialog.ShowDialog(this));
@@ -267,10 +271,20 @@ public sealed partial class EditorWindow
         return dialog;
     }
 
-    /// <summary>A change of the settings: the window's keys follow the keymap in force.</summary>
-    private void SettingsChanged(object? sender, SettingsChange change) =>
+    /// <summary>A change of the settings: the window's keys follow the keymap in force, and agents follow Enable MCP server
+    /// and the folders agents join unasked.</summary>
+    private void SettingsChanged(object? sender, SettingsChange change)
+    {
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            FollowAgentsSettings(change.Before, change.After);
+        }
         Dispatcher.UIThread.Post(() =>
         {
+            if (!Dispatcher.UIThread.CheckAccess())
+            {
+                return;
+            }
             keys = AppActions.Keymap();
             Editor.Keymap = keys;
             TerminalSettingsChanged(change);
@@ -284,6 +298,7 @@ public sealed partial class EditorWindow
                 FollowInExplorer(force: true);
             }
         });
+    }
 
     /// <summary>The Trusted Folders page's change put in force and kept: a folder trusted anew is trusted, one whose trust
     /// was taken back is trusted no longer (the open folder's language servers ending, its trust asked again). Only what

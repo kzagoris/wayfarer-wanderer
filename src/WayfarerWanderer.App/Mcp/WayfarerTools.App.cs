@@ -19,7 +19,8 @@ namespace WayfarerWanderer.App.Mcp;
 public sealed partial class WayfarerTools
 {
     /// <summary>What app names: Wayfarer's own windows, and nothing else in this build.</summary>
-    private const string Ide = "ide";
+    internal const string OwnWindows = "ide";
+    private const string Ide = OwnWindows;
 
     [McpServerTool(Name = McpTools.AppWindows, Title = "The app's windows", ReadOnly = true), Description(
         "The windows of the app: each one's @N, type, title, size in units, pixels a unit, whether active and shown, and a " +

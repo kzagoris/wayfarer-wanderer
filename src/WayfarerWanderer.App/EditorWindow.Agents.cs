@@ -1,26 +1,29 @@
 // From Passenger 91ab762a src/Passenger.App/MainWindow.Agents.cs, MIT (notices/Passenger/LICENSE): one socket a window
-// (a Wayfarer is one window a process); an agent let in by a plain Allow or Don't allow once a connection, or unasked on a
-// window nobody is at, where Passenger also has Enable MCP Server, Always for a folder and the questions before each tool;
-// what the status bar says of agents is its line's text; the screenshot's agent and the inspector's refusals cut.
+// (a Wayfarer is one window a process); the screenshot's agent and the inspector's refusals cut; clicking the status
+// bar's agent mark when no question waits opens the list of connected agents and lets the person shut them out.
 using System.Net.Sockets;
 using Avalonia.Controls;
 using Passenger.Core;
 using WayfarerWanderer.App.Mcp;
 using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.App.Shell.Settings;
 
 namespace WayfarerWanderer.App;
 
 /// <summary>Agents in the window: its own socket, open to them from its start (<c>--no-mcp</c> aside), on which an agent
-/// works once the person's Allow lets it in when its first call comes, or at once where nobody is at the window; the
-/// person's leave before it opens another folder here; and the status line's word on who is on the window.</summary>
+/// works once let in: by Enable MCP server (turning it off shuts them out), by the folder's Always, or by the person's
+/// Allow when its first call comes; the person's leave before an agent's call of a tool that changes something, once or for
+/// the session, or for every tool at once at the agent's request, and before it opens another folder here; and the status
+/// bar's mark showing who is on the window, bringing waiting questions forward or listing agents to shut out.</summary>
 public sealed partial class EditorWindow
 {
     private readonly List<string> agentWork = [];
 
-    /// <summary>The questions agents' calls wait on, as the status line says them, while the person is asked.</summary>
+    /// <summary>The questions agents' calls wait on, as the status bar says them, while the person is asked.</summary>
     private readonly List<string> agentQuestions = [];
 
-    /// <summary>The questions' dialogs, as <see cref="agentQuestions"/> words them.</summary>
+    /// <summary>The questions' dialogs, as <see cref="agentQuestions"/> words them, which a click on the status bar's mark
+    /// brings forward.</summary>
     private readonly List<Window> agentDialogs = [];
 
     /// <summary>The questions taken away as the window left the folder they were asked in, which close answering so.</summary>
@@ -29,6 +32,9 @@ public sealed partial class EditorWindow
     private AgentSocket? agentSocket;
     private int agents;
 
+    /// <summary>Whether Enable MCP server was on when last followed, so turning it off shuts the agents out.</summary>
+    private bool agentsLetIn;
+
     /// <summary>Whether this window may let agents in at all; <c>--no-mcp</c> says never. Set before it is shown.</summary>
     public bool AgentsAllowed { get; set; } = true;
 
@@ -36,11 +42,17 @@ public sealed partial class EditorWindow
     /// tests, which lets in its agents unasked. Set before it is shown.</summary>
     public bool AgentsUnattended { get; set; }
 
-    /// <summary>Whether an agent is let in without asking: nobody is at the window.</summary>
-    public bool LetsAgentsIn => AgentsUnattended;
+    /// <summary>Whether an agent is let in without asking: Enable MCP server, the folder's Always, or nobody at the window.</summary>
+    public bool LetsAgentsIn => AgentsUnattended || SettingsKept.Value.McpServer || AlwaysLetsAgentsIn;
+
+    /// <summary>Whether the open folder lets agents in always (Always for this folder): it is among Settings' folders agents
+    /// join unasked.</summary>
+    public bool AlwaysLetsAgentsIn => Folder is { } folder && LetsIn(SettingsKept.Value, folder);
+
+    private static bool LetsIn(AppSettings with, string folder) => with.AgentFolders.Any(f => PathNames.Same(f, folder));
 
     /// <summary>How long an agent's call waits for the person to answer a question it asks (whether it may work in the
-    /// window, open a folder), after which the call says nobody answered and a later one asks again.</summary>
+    /// window, use a tool, open a folder), after which the call says nobody answered and a later one asks again.</summary>
     public TimeSpan AgentAnswerLimit { get; set; } = TimeSpan.FromMinutes(2);
 
     /// <summary>The socket agents reach this window through, else null.</summary>
@@ -51,6 +63,9 @@ public sealed partial class EditorWindow
 
     /// <summary>The questions an agent's call waits on now, for a test to answer.</summary>
     public IReadOnlyList<Window> AgentQuestions => agentDialogs;
+
+    /// <summary>The agents currently let into this window and still connected.</summary>
+    public IReadOnlyList<AgentConnection> ConnectedAgents => agentSocket?.AdmittedAgents() ?? [];
 
     /// <summary>Agents let into the window and still connected.</summary>
     public int Agents
@@ -63,12 +78,12 @@ public sealed partial class EditorWindow
         }
     }
 
-    /// <summary>What the status line says of agents on the window, or null while it says nothing of them.</summary>
-    public string? AgentStatus { get; private set; }
+    /// <summary>What the status bar says of agents on the window, or null while it says nothing of them.</summary>
+    public string? AgentStatus => AgentButton.IsVisible ? agentText.Text : null;
 
     private void AddAgents()
     {
-        Opened += (_, _) => ListenForAgents();
+        Opened += (_, _) => ListenForAgents(SettingsKept.Value.McpServer);
         Closed += (_, _) => ShutAgentsOut();
     }
 
@@ -76,35 +91,67 @@ public sealed partial class EditorWindow
     /// closes, whose session may take longer to end than its starter waits.</summary>
     internal void ShutAgentsOut()
     {
+        AgentsUnattended = false;
         agentSocket?.Dispose();
         agentSocket = null;
     }
 
-    /// <summary>Opens the window's socket to agents once it is shown, unless it lets none in.</summary>
-    private void ListenForAgents()
+    /// <summary>Disconnects every agent currently attached to this window; each asks again at its next call unless agents
+    /// join unasked.</summary>
+    public void DisconnectAgents() => agentSocket?.ShutOut();
+
+    /// <summary>Disconnects one agent currently attached to this window.</summary>
+    public void DisconnectAgent(AgentConnection connection) => agentSocket?.ShutOut(connection);
+
+    /// <summary>Follows changes to Enable MCP server and the always-allowed folders list from Settings.</summary>
+    private void FollowAgentsSettings(AppSettings before, AppSettings next)
     {
-        if (!AgentsAllowed || agentSocket is not null)
+        ListenForAgents(next.McpServer);
+        FollowAgentFolders(before, next);
+    }
+
+    /// <summary>Opens the window's socket to agents once it is shown; Enable MCP server turned off ends the connections of
+    /// the agents on it, who are asked at their next call.</summary>
+    private void ListenForAgents(bool serverOn)
+    {
+        bool wasOn = agentsLetIn;
+        agentsLetIn = serverOn;
+        if (AgentsAllowed && agentSocket is null && IsVisible)
         {
-            return;
+            try
+            {
+                agentSocket = AgentSocket.Open(this);
+                agentSocket.Describe(Folder);
+            }
+            catch (Exception error) when (error is IOException or SocketException or ArgumentException or UnauthorizedAccessException)
+            {
+                StatusText = $"Agents cannot reach this window: {error.Message}";
+                // Logged too: an agent waiting for the window learns why only from the log (a socket folder another user made first).
+                IdeErrors.Write($"Agents: the window on {Folder ?? "no folder"} cannot listen for agents: {error.Message}");
+            }
         }
-        try
+        if (wasOn && !serverOn && !AgentsUnattended)
         {
-            agentSocket = AgentSocket.Open(this);
-            agentSocket.Describe(Folder);
+            agentSocket?.ShutOut();
         }
-        catch (Exception error) when (error is IOException or SocketException or ArgumentException or UnauthorizedAccessException)
+    }
+
+    /// <summary>The window's folder taken off the folders agents join unasked (Settings' Remove) shuts out the agents on it
+    /// while Enable MCP server is off: each is asked again at its next call.</summary>
+    private void FollowAgentFolders(AppSettings before, AppSettings next)
+    {
+        if (Folder is { } folder && !next.McpServer && !AgentsUnattended && LetsIn(before, folder) && !LetsIn(next, folder))
         {
-            StatusText = $"Agents cannot reach this window: {error.Message}";
-            // Logged too: an agent waiting for the window learns why only from the log (a socket folder another user made first).
-            IdeErrors.Write($"Agents: the window on {Folder ?? "no folder"} cannot listen for agents: {error.Message}");
+            agentSocket?.ShutOut();
         }
     }
 
     /// <summary>The window leaves its folder for <paramref name="folder"/> (none when it closes it): every question an
     /// agent's call waits on goes, the call refused saying so (<see cref="Admission.FolderChanged"/>), so an answer only
     /// ever allows what it named where it named it; the agents let in on the folder it leaves are shut out, each asked again
-    /// at its next call, unless nobody is at the window; the agent whose own open it is (<paramref name="opener"/>, passed
-    /// with that open alone) stays. The socket's folder file names the new folder.</summary>
+    /// at its next call, unless the window lets agents in unasked where it goes; the agent whose own open it is
+    /// (<paramref name="opener"/>, passed with that open alone) stays. Those that stay are asked again for each tool there.
+    /// The socket's folder file names the new folder.</summary>
     private void AgentsGoTo(string? folder, AgentConnection? opener = null)
     {
         foreach (Window asking in agentDialogs.Where(d => d.IsVisible).ToList())
@@ -112,7 +159,8 @@ public sealed partial class EditorWindow
             leftBehind.Add(asking);
             asking.Close();
         }
-        agentSocket?.Moving(AgentsUnattended, opener);
+        AppSettings now = SettingsKept.Value;
+        agentSocket?.Moving(AgentsUnattended || now.McpServer || (folder is not null && LetsIn(now, folder)), opener);
         agentSocket?.Describe(folder is null ? null : PathNames.Canonical(folder));
     }
 
@@ -139,24 +187,24 @@ public sealed partial class EditorWindow
                 + $"which opening {opening} would close unsaved: ask the person to save them, then open again";
     }
 
-    /// <summary>Asks the person whether an agent may work in the window, its calls waiting: Allow or Don't allow, or no
-    /// answer within <see cref="AgentAnswerLimit"/> or before <paramref name="takenAway"/> (no call waits any more, or the
-    /// agent went), which takes the question away.</summary>
+    /// <summary>Asks the person whether an agent may work in the window, its calls waiting: Allow, with Always for this
+    /// folder kept with the folder, Don't allow, or no answer within <see cref="AgentAnswerLimit"/> or before
+    /// <paramref name="takenAway"/> (no call waits any more, or the agent went), which takes the question away.</summary>
     internal async Task<Admission> AskToLetInAsync(string agent, CancellationToken takenAway)
     {
         UiThread.Check();
         string? folder = Folder;
-        ConfirmDialog dialog = new($"Let {agent} in?",
-            $"{agent} wants to work in this window{(folder is null ? string.Empty : $" on {folder}")}: read its files, ask the language servers and use the IDE as you do. "
-            + "It asks again after it disconnects.", AllowAgent, DontAllowAgent)
-        {
-            EnterAgrees = false,
-        };
+        AgentAdmissionDialog dialog = new(agent, folder);
         IdeErrors.Write($"Agents: {agent} asks to work in the window on {folder ?? "no folder"}");
-        Admission said = await AskForAgentAsync(dialog, () => Answered(dialog.Answered), $"{agent} waits for you: let it in?", takenAway);
+        Admission said = await AskForAgentAsync(dialog, () => dialog.Answered, $"{agent} waits for you: let it in?", takenAway);
+        if (said == Admission.Allowed && dialog.Always && folder is not null && !LetsIn(SettingsKept.Value, folder))
+        {
+            // Settings' list, which every window over the folder follows and the person's settings keep.
+            SettingsKept.Update(s => LetsIn(s, folder) ? s : s with { AgentFolders = [.. s.AgentFolders, folder] });
+        }
         IdeErrors.Write($"Agents: {agent} {(said switch
         {
-            Admission.Allowed => "let in",
+            Admission.Allowed => dialog.Always ? "let in always" : "let in",
             Admission.NotAllowed => "not let in",
             Admission.FolderChanged => "not answered before the window left",
             _ => "not answered",
@@ -165,10 +213,10 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>The question's yes, which lets the agent in.</summary>
-    public const string AllowAgent = "Allow";
+    public const string AllowAgent = AgentAdmissionDialog.Allow;
 
     /// <summary>The question's no.</summary>
-    public const string DontAllowAgent = "Don't Allow";
+    public const string DontAllowAgent = AgentAdmissionDialog.DontAllow;
 
     /// <summary>Asks the person whether an agent may open another folder in the window, replacing the one open: no answer
     /// within <see cref="AgentAnswerLimit"/>, or the agent giving up on the call, takes the question away.</summary>
@@ -183,6 +231,46 @@ public sealed partial class EditorWindow
         return await AskForAgentAsync(dialog, () => Answered(dialog.Answered), $"{agent} waits for you: open {name} here?", cancel);
     }
 
+    /// <summary>Asks the person whether an agent's call of a tool that changes something may go on, showing what it asked
+    /// with (<see cref="AgentToolDialog"/>): Allow Once, Allow for This Session, or Deny; no answer within
+    /// <see cref="AgentAnswerLimit"/>, or <paramref name="cancel"/>, takes the question away.</summary>
+    internal Task<Admission> AllowAgentAsync(string agent, string tool, string title, bool ownWindows, IReadOnlyList<(string Name, string Value)> arguments, CancellationToken cancel)
+    {
+        UiThread.Check();
+        string what = title.Length > 0 ? char.ToLowerInvariant(title[0]) + title[1..] : tool;
+        return AllowAgentAsync(agent, ownWindows ? $"{tool} in {Product.Name}'s windows" : tool,
+            ownWindows ? $"{agent} waits for you: allow {tool} in {Product.Name}'s windows?" : $"{agent} waits for you: allow {tool}?",
+            new AgentToolDialog(agent, tool, what, ownWindows, arguments.Count == 0 ? null : AgentToolDialog.ScrollableCode(AskedArguments.Of(arguments))), cancel);
+    }
+
+    /// <summary>Asks the person whether an agent may use every tool that changes something, <paramref name="tools"/>, without
+    /// a question at each call for its session (<see cref="AgentToolDialog"/>): Allow for This Session or Deny; no answer
+    /// within <see cref="AgentAnswerLimit"/>, or <paramref name="cancel"/>, takes the question away.</summary>
+    internal Task<Admission> AllowAgentEveryToolAsync(string agent, IReadOnlyList<string> tools, CancellationToken cancel)
+    {
+        UiThread.Check();
+        return AllowAgentAsync(agent, "every tool", $"{agent} waits for you: allow every tool?",
+            new AgentToolDialog(agent, tools.Count == 0 ? null : AgentToolDialog.ScrollableCode(string.Join(", ", tools))), cancel);
+    }
+
+    /// <summary>Asks the person a question of an agent's use of tools, <paramref name="named"/> as the log names them,
+    /// <paramref name="waiting"/> as the status bar says the agent waits.</summary>
+    private async Task<Admission> AllowAgentAsync(string agent, string named, string waiting, AgentToolDialog dialog, CancellationToken cancel)
+    {
+        IdeErrors.Write($"Agents: {agent} asks to use {named} in the window on {Folder ?? "no folder"}");
+        string? folder = Folder;
+        Admission said = await AskForAgentAsync(dialog, () => dialog.Answered, waiting, cancel);
+        IdeErrors.Write($"Agents: {agent} {(said switch
+        {
+            Admission.Allowed => $"allowed {named} for the session",
+            Admission.AllowedOnce => $"allowed {named} once",
+            Admission.NotAllowed => $"not allowed {named}",
+            Admission.FolderChanged => $"not answered before the window left whether it may use {named}",
+            _ => $"not answered within {AgentConnection.Limit(this)} whether it may use {named}",
+        })} on {folder ?? "no folder"}");
+        return said;
+    }
+
     private static Admission? Answered(bool? said) => said switch
     {
         true => Admission.Allowed,
@@ -191,7 +279,7 @@ public sealed partial class EditorWindow
     };
 
     /// <summary>A question an agent's call waits on, put to the person: shown over the window with the keys left where they
-    /// are and the status line saying who waits on what, until they answer (<paramref name="answered"/>, read as it closes);
+    /// are and the status bar saying who waits on what, until they answer (<paramref name="answered"/>, read as it closes);
     /// closing the dialog answers no, <paramref name="cancel"/> or <see cref="AgentAnswerLimit"/> takes it away unanswered,
     /// and the window leaving its folder takes it away so.</summary>
     private async Task<Admission> AskForAgentAsync(Window dialog, Func<Admission?> answered, string waiting, CancellationToken cancel)
@@ -248,27 +336,80 @@ public sealed partial class EditorWindow
         ShowAgents();
     }
 
-    /// <summary>The status line's word on agents: a question one waits on first, which the person may not have seen, then
-    /// what one runs, then how many are on the window; said as it changes, then left to what comes after.</summary>
+    /// <summary>The status bar's mark on agents: a question one waits on first, which the person may not have seen, then
+    /// what one runs, then how many are on the window.</summary>
     private void ShowAgents()
     {
-        string? now = agentQuestions.Count > 0 ? agentQuestions[^1]
+        bool asking = agentQuestions.Count > 0;
+        AgentButton.IsVisible = agents > 0 || agentWork.Count > 0 || asking;
+        AgentButton.Classes.Set(StyleClasses.Asking, asking);
+        agentIcon.IsVisible = asking;
+        agentText.Text = asking ? agentQuestions[^1]
             : agentWork.Count > 0 ? $"Agent: {agentWork[^1]}"
-            : agents == 0 ? null
             : agents == 1 ? "Agent connected"
-            : $"{Numbers.Said(agents)} agents connected";
-        if (now == AgentStatus)
+            : agents > 1 ? $"{Numbers.Said(agents)} agents connected"
+            : string.Empty;
+        ToolTip.SetTip(AgentButton, asking
+            ? "An agent's call waits for your answer to the question this window asks: click to see it. Unanswered, the agent is told so once the time is up"
+            : $"An agent is using this window through {Product.Name}'s MCP server: click to see connected agents or shut them out");
+    }
+
+    /// <summary>The status bar's mark on agents, clicked: brings a waiting question forward, or opens the list of connected
+    /// agents so the person can shut them out.</summary>
+    private void OnAgentClicked()
+    {
+        if (agentDialogs.LastOrDefault() is { } dialog)
         {
+            dialog.Activate();
             return;
         }
-        if (AgentStatus is { } before && StatusText == before)
+        if (AgentMenuItems() is { Count: > 0 } items)
         {
-            StatusText = null;
+            ShowOver(AgentButton, items);
         }
-        AgentStatus = now;
-        if (now is not null)
+    }
+
+    /// <summary>The menu over the status bar's agent mark: every connected agent with a click to shut it out, Shut out all
+    /// agents when more than one is connected, and a shortcut to Settings › MCP Server.</summary>
+    internal IReadOnlyList<Control> AgentMenuItems()
+    {
+        IReadOnlyList<AgentConnection> connected = ConnectedAgents;
+        if (connected.Count == 0 && agentWork.Count == 0)
         {
-            StatusText = now;
+            return [];
         }
+        List<Control> items = [];
+        if (connected.Count > 0)
+        {
+            items.Add(new MenuItem
+            {
+                Header = connected.Count == 1 ? "1 agent connected" : $"{Numbers.Said(connected.Count)} agents connected",
+                IsEnabled = false,
+            });
+            foreach (AgentConnection connection in connected)
+            {
+                MenuItem shut = new() { Header = $"{connection.Agent} — Shut out" };
+                shut.Click += (_, _) => DisconnectAgent(connection);
+                items.Add(shut);
+            }
+            if (connected.Count > 1)
+            {
+                items.Add(new Separator());
+                MenuItem shutAll = new() { Header = "Shut out all agents" };
+                shutAll.Click += (_, _) => DisconnectAgents();
+                items.Add(shutAll);
+            }
+        }
+        else
+        {
+            MenuItem shutAll = new() { Header = "Shut out all agents" };
+            shutAll.Click += (_, _) => DisconnectAgents();
+            items.Add(shutAll);
+        }
+        items.Add(new Separator());
+        MenuItem openSettings = new() { Header = "MCP Server Settings…" };
+        openSettings.Click += (_, _) => ShowSettings(SettingsDialog.McpServerPage);
+        items.Add(openSettings);
+        return items;
     }
 }

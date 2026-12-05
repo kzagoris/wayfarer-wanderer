@@ -109,6 +109,18 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
         await window.OpenForAgentAsync(folder, connection, cancel);
     }
 
+    [McpServerTool(Name = McpTools.RequestFullAccess, Title = "Ask for every tool", Destructive = false), Description(
+        "On a person's window, asks them once to let every tool go on without a question at each call until the agent disconnects " +
+        "or the window opens another folder, and answers whether they did; denied, a later request is refused unasked, each tool still asking.")]
+    public Task<string> RequestFullAccess(CancellationToken cancel = default) => OnUi(cancel, async () =>
+    {
+        (string said, bool refused) = connection is null
+            ? (AgentConnection.NothingAsks, false)
+            : await connection.AllowEveryToolAsync(window, AgentCall.Current, cancel);
+        cancel.ThrowIfCancellationRequested();
+        return refused ? throw new InvalidOperationException(said) : said;
+    });
+
     [McpServerTool(Name = McpTools.Workspace, Title = "The workspace", ReadOnly = true), Description(
         "The open folder, its build system (Maven, Gradle or IntelliJ) and modules (each with its folder and source roots), the " +
         "run configurations as the toolbar lists them (Gradle's saved ones with their task, then each module's main classes; " +

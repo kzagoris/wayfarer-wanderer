@@ -121,7 +121,7 @@ public class WelcomeTests
         {
             Assert.Equal([SettingsDialog.Appearance, SettingsDialog.SystemPage, SettingsDialog.AccessibilityPage, SettingsDialog.EditorPage,
                 SettingsDialog.CodeFoldingPage, SettingsDialog.TerminalPage, SettingsDialog.VersionControlPage, SettingsDialog.KeymapPage,
-                SettingsDialog.DiagnosticsPage], dialog.Pages);
+                SettingsDialog.McpServerPage, SettingsDialog.DiagnosticsPage], dialog.Pages);
             Assert.Contains(Themes.OwnName, dialog.ThemePicker.Listed);
             Assert.DoesNotContain("Passenger", dialog.ThemePicker.Listed);
             Assert.Contains("Check for updates automatically", ShownOn(dialog, SettingsDialog.SystemPage));

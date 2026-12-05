@@ -1,5 +1,5 @@
-// From Passenger 494009d7 src/Passenger.App/Settings/AppSettings.cs, MIT (notices/Passenger/LICENSE): the .NET, web, Godot,
-// agent and Discord settings cut, with C#'s FormatOnType, WhenDebuggerStops, AskBeforeRerun and the Browser (and its
+// From Passenger 91ab762a src/Passenger.App/Settings/AppSettings.cs, MIT (notices/Passenger/LICENSE): the .NET, web, Godot,
+// and Discord settings cut, with C#'s FormatOnType, WhenDebuggerStops, AskBeforeRerun and the Browser (and its
 // former debugBrowser name) that came with 0.4.2.
 using System.Text.Json.Nodes;
 using WayfarerWanderer.App.Shell.State;
@@ -321,6 +321,16 @@ public sealed record AppSettings : IStateDocument<AppSettings>
 
 
 
+    /// <summary>Enable MCP Server: agents reaching the window through its socket (<c>--mcp-attach</c>) are
+    /// let in without asking. Off until the person turns it on, since any program running as them could then act with
+    /// the IDE's permissions; off, the window asks the person before each agent's first call goes on.</summary>
+    public bool McpServer { get; init; }
+
+    /// <summary>The folders whose window lets agents in without asking (the question's Always for this folder), whatever
+    /// <see cref="McpServer"/> says; Settings › MCP Server lists them, each taken back by Remove. The person's alone:
+    /// settings_set refuses it, as it refuses <see cref="McpServer"/>.</summary>
+    public IReadOnlyList<string> AgentFolders { get; init; } = [];
+
     /// <summary>A client's verbose protocol trace: every message to and from the C# language servers, the debugger and
     /// VSTest written to lsp.log, dap.log and vstest.log in the logs folder (<see cref="IdeLog.Traces"/>).</summary>
     public bool TraceProtocols { get; init; }
@@ -395,15 +405,23 @@ public sealed record AppSettings : IStateDocument<AppSettings>
 
     /// <summary><see cref="AgentFolders"/> and <see cref="ThemeSources"/> are sets: a folder let in always (a source added)
     /// from one window while another's Settings takes back a different one stays.</summary>
-    public static IReadOnlyList<string> Sets { get; } = [nameof(ThemeSources)];
+    public static IReadOnlyList<string> Sets { get; } = [nameof(AgentFolders), nameof(ThemeSources)];
 
-    /// <summary>The settings naming a program Passenger runs, or a package of code it loads (the terminal's shell, the Node.js
-    /// the web servers run on, the browser pages open and are debugged in, the Godot games run on, ESLint's and Prettier's
-    /// packages): the person's alone to change, which settings_set refuses an agent.</summary>
+    /// <summary>The settings naming a program the IDE runs (the terminal's shell): the person's alone to change, which
+    /// settings_set refuses an agent.</summary>
     public static IReadOnlySet<string> NamingPrograms { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
         nameof(TerminalShell),
     };
+
+    /// <summary>Why a setting (a property's name) is the person's alone to change, in Refusals' words naming it as
+    /// settings.json does (<paramref name="name"/>), which settings_set refuses an agent: whether agents are let in and
+    /// where, or a program the IDE runs (<see cref="NamingPrograms"/>); null for one an agent may change.</summary>
+    public static string? PersonsAlone(string property, string name) =>
+        property == nameof(McpServer) ? Refusals.McpServerIsThePersons
+        : property == nameof(AgentFolders) ? Refusals.AgentFoldersAreThePersons
+        : NamingPrograms.Contains(property) ? Refusals.SettingNamesProgram(name)
+        : null;
 
     /// <summary>A shortcut kept under an action's former id is kept under its id now, unless one is there already, as
     /// <see cref="Clamped"/> reads them: written so, the former id leaves the file, and an action's shortcuts reset stay so.</summary>
@@ -499,6 +517,7 @@ public sealed record AppSettings : IStateDocument<AppSettings>
             VSCodeShortcuts = Readable(VSCodeShortcuts),
             IntelliJShortcuts = Readable(IntelliJShortcuts),
             SoftWrapFiles = SoftWrapFiles ?? defaults.SoftWrapFiles,
+            AgentFolders = [.. (AgentFolders ?? []).Where(f => !string.IsNullOrWhiteSpace(f)).Distinct(Passenger.Core.PathNames.Comparer)],
             Look = Named(Look),
             ColourScheme = Named(ColourScheme),
             ThemeSources = [.. (ThemeSources ?? []).Where(s => s is not null && ThemeSource.Of(s, out _) is { Kind: ThemeSourceKind.Folder or ThemeSourceKind.GitHub or ThemeSourceKind.Web } source

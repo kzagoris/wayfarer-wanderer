@@ -168,4 +168,18 @@ public static class Refusals
 
     /// <summary>Maximize of a tool window that floats or is shown over the editors for a moment.</summary>
     public const string Unmaximized = "Only a docked tool window is maximized";
+
+    /// <summary>An agent's settings_set trying to turn Enable MCP server on or off.</summary>
+    public const string McpServerIsThePersons = "Enable MCP server is the person's to change in Settings, never an agent's";
+
+    /// <summary>An agent's settings_set trying to change the folders agents join unasked.</summary>
+    public const string AgentFoldersAreThePersons = "The folders agents join unasked are the person's to change, by the window's question and in Settings, never an agent's";
+
+    /// <summary>An agent's settings_set trying to change a setting naming a program the IDE runs.</summary>
+    public static string SettingNamesProgram(string name) => $"{name} names a program {Product.Name} runs, so only the person changes it in Settings";
+
+    /// <summary>Why a call asked about a folder the window has left did nothing.</summary>
+    public static string FolderChanged(string? left) =>
+        $"The folder changed while the person was asked: the {Product.Name} window left {left ?? "the folder it had open"} before they answered, so nothing "
+        + "was done. A later call is asked about the folder open now";
 }

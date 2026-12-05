@@ -41,6 +41,11 @@ public sealed partial class EditorWindow
         Classes = { StyleClasses.StatusItem }, Focusable = false, IsVisible = false, Margin = new Thickness(-6, 0),
     };
     private readonly TextBlock noticesText = new() { Classes = { StyleClasses.Status }, VerticalAlignment = VerticalAlignment.Center };
+    private readonly PathIcon agentIcon = new() { Width = 12, Height = 12, IsVisible = false, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock agentText = new() { Classes = { StyleClasses.Status }, VerticalAlignment = VerticalAlignment.Center };
+
+    /// <summary>The status bar's mark for connected agents, running agent work, or a waiting consent question.</summary>
+    public Button AgentButton { get; } = new() { Classes = { StyleClasses.StatusItem }, Focusable = false, IsVisible = false };
     private readonly Button problemsButton = StatusWidget();
     private readonly Button caretButton = StatusWidget();
     private readonly Button lineSeparatorButton = StatusWidget();
@@ -118,7 +123,7 @@ public sealed partial class EditorWindow
             Orientation = Orientation.Horizontal,
             Spacing = 18,
             VerticalAlignment = VerticalAlignment.Center,
-            Children = { updateButton, noticesButton, problemsButton, branchButton, caretButton, lineSeparatorButton, encodingButton, indentButton, languageText, javaImportButton, readOnlyButton },
+            Children = { updateButton, noticesButton, AgentButton, problemsButton, branchButton, caretButton, lineSeparatorButton, encodingButton, indentButton, languageText, javaImportButton, readOnlyButton },
         };
         DockPanel.SetDock(widgets, Dock.Right);
         // A gap before the widgets, as between them, so neither a deep path nor what the bar says runs on against them.
@@ -142,6 +147,9 @@ public sealed partial class EditorWindow
         };
         Opened += (_, _) => RefreshUpdateButton();
         AddNoticesButton();
+        agentIcon.Bind(PathIcon.DataProperty, agentIcon.GetResourceObservable(IconKeys.Notifications));
+        AgentButton.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Gaps.Tight, Children = { agentIcon, agentText } };
+        AgentButton.Click += (_, _) => OnAgentClicked();
         javaImportButton.Focusable = true;
         javaImportButton.Click += (_, _) => ShowJavaImportMenu(javaImportButton);
         statusMessage.Click += (_, _) =>

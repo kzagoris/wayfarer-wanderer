@@ -59,8 +59,8 @@ public class McpWindowTests
             await using (McpClient agent = await ConnectAsync(window))
             {
                 Task<CallToolResult> first = agent.CallToolAsync(McpTools.Workspace, cancellationToken: Cancel).AsTask();
-                ConfirmDialog asked = await QuestionAsync(window);
-                Assert.Equal("Let test-agent in?", asked.Title);
+                AgentAdmissionDialog asked = await AdmissionAsync(window);
+                Assert.Equal("test-agent wants to work in this window", asked.Title);
                 Answer(asked, EditorWindow.AllowAgent);
                 CallToolResult answered = await Until(first);
                 Assert.NotEqual(true, answered.IsError);
@@ -73,7 +73,7 @@ public class McpWindowTests
             // A new connection is a new question.
             await using McpClient next = await ConnectAsync(window);
             Task<CallToolResult> call = next.CallToolAsync(McpTools.Workspace, cancellationToken: Cancel).AsTask();
-            Answer(await QuestionAsync(window), EditorWindow.DontAllowAgent);
+            Answer(await AdmissionAsync(window), EditorWindow.DontAllowAgent);
             CallToolResult refused = await Until(call);
             Assert.True(refused.IsError);
             Assert.Contains("did not let test-agent work there", Text(refused), StringComparison.Ordinal);
@@ -139,13 +139,13 @@ public class McpWindowTests
             await using McpClient agent = await ConnectAsync(window);
             IList<McpClientTool> tools = await Until(agent.ListToolsAsync(cancellationToken: Cancel).AsTask());
             string[] names = [.. tools.Select(t => t.Name)];
-            foreach (string tool in new[] { McpTools.Workspace, McpTools.Open, McpTools.EditorText, McpTools.Outline, McpTools.FindSymbol, McpTools.SymbolInfo,
+            foreach (string tool in new[] { McpTools.Workspace, McpTools.Open, McpTools.RequestFullAccess, McpTools.EditorText, McpTools.Outline, McpTools.FindSymbol, McpTools.SymbolInfo,
                 McpTools.Definition, McpTools.Diagnostics, McpTools.FindInFiles, McpTools.VcsStatus, McpTools.VcsLog, McpTools.Settings, McpTools.IdeActions,
                 McpTools.AppWindows, McpTools.AppTree, McpTools.AppScreenshot })
             {
                 Assert.Contains(tool, names);
             }
-            Assert.All(tools.Where(t => t.Name != McpTools.Open), t => Assert.True(t.ProtocolTool.Annotations?.ReadOnlyHint, $"{t.Name} is not read-only"));
+            Assert.All(tools.Where(t => t.Name is not (McpTools.Open or McpTools.RequestFullAccess)), t => Assert.True(t.ProtocolTool.Annotations?.ReadOnlyHint, $"{t.Name} is not read-only"));
 
             CallToolResult text = await CallAsync(agent, McpTools.EditorText, new() { ["path"] = "Main.java" });
             Assert.Equal("     1\tclass Main {}", Text(text));
@@ -303,7 +303,7 @@ public class McpWindowTests
     {
         McpClient agent = await ConnectAsync(window);
         Task<CallToolResult> first = agent.CallToolAsync(McpTools.Workspace, cancellationToken: Cancel).AsTask();
-        Answer(await QuestionAsync(window), EditorWindow.AllowAgent);
+        Answer(await AdmissionAsync(window), EditorWindow.AllowAgent);
         Assert.NotEqual(true, (await Until(first)).IsError);
         Assert.Equal(1, window.Agents);
         return agent;
@@ -451,7 +451,14 @@ public class McpWindowTests
 
     internal static JsonElement Json(CallToolResult answer) => JsonDocument.Parse(answer.Content.OfType<TextContentBlock>().First().Text).RootElement;
 
-    /// <summary>The question the window puts to the person, once it is shown.</summary>
+    /// <summary>The admission question the window puts to the person, once it is shown.</summary>
+    internal static async Task<AgentAdmissionDialog> AdmissionAsync(EditorWindow window)
+    {
+        await Pumped(() => window.AgentQuestions.Count > 0);
+        return Assert.IsType<AgentAdmissionDialog>(Assert.Single(window.AgentQuestions));
+    }
+
+    /// <summary>The confirmation question the window puts to the person, once it is shown.</summary>
     private static async Task<ConfirmDialog> QuestionAsync(EditorWindow window)
     {
         await Pumped(() => window.AgentQuestions.Count > 0);
@@ -459,7 +466,7 @@ public class McpWindowTests
     }
 
     /// <summary>Clicks a question's button.</summary>
-    private static void Answer(ConfirmDialog dialog, string button) =>
+    internal static void Answer(Window dialog, string button) =>
         dialog.GetLogicalDescendants().OfType<Button>().First(b => b.Content as string == button).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
     /// <summary>A task waited for while the UI thread runs, for at most a minute.</summary>
@@ -472,7 +479,7 @@ public class McpWindowTests
 
     internal static async Task<T> Until<T>(ValueTask<T> task) => await Until(task.AsTask());
 
-    private static async Task Pumped(Func<bool> done, TimeSpan? limit = null)
+    internal static async Task Pumped(Func<bool> done, TimeSpan? limit = null)
     {
         System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
         while (!done() && clock.Elapsed < (limit ?? TimeSpan.FromSeconds(30)))

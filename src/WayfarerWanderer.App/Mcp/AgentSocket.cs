@@ -1,7 +1,6 @@
 // From Passenger 91ab762a src/Passenger.App/Mcp/AgentSocket.cs, MIT (notices/Passenger/LICENSE), MainWindow adapted to
-// EditorWindow: one socket a process, as each Wayfarer window is a process of its own; the agent let in by the person's
-// Allow alone, or unasked where nobody is at the window (Enable MCP Server, Always for a folder and the questions before
-// a tool that changes something come later); the window's look again for what the system dropped cut.
+// EditorWindow: one socket a process, as each Wayfarer window is a process of its own; the window's look again for what
+// the system dropped, Godot reads and the test-only line stall cut; per-connection shut-out added for the status bar's list.
 using System.Globalization;
 using System.Net.Sockets;
 using System.Text.Json;
@@ -15,7 +14,7 @@ namespace WayfarerWanderer.App.Mcp;
 /// <summary>A window's socket for agents, open while the window may let them in at all (not <c>--no-mcp</c>): in <see
 /// cref="McpNames.SocketFolder"/>, which only the person's own processes reach, named for the process and the window, with
 /// the window's folder written beside it for <c>--mcp-attach</c> to choose by. A connection is served from the start, but
-/// each of its tool calls waits until it is let in: unasked where nobody is at the window, else by the person's Allow
+/// each of its tool calls waits until it is let in: by Enable MCP server, by the folder's Always, or by the person's Allow
 /// (<see cref="AgentConnection.AdmitAsync"/>), so a process that connects learns only the build's own tool list until the
 /// person says so. Closing it ends every connection.</summary>
 public sealed class AgentSocket : IDisposable
@@ -45,6 +44,10 @@ public sealed class AgentSocket : IDisposable
 
     /// <summary>The socket's file.</summary>
     public string Path { get; }
+
+    /// <summary>The agents currently let into the window and still connected.</summary>
+    public IReadOnlyList<AgentConnection> AdmittedAgents() =>
+        [.. clients.Values.Where(s => s.Connection.Admitted).Select(s => s.Connection)];
 
     /// <summary>Listens for the window's agents, or throws saying why it cannot.</summary>
     public static AgentSocket Open(EditorWindow window)
@@ -90,9 +93,32 @@ public sealed class AgentSocket : IDisposable
         Hangup();
     }
 
+    /// <summary>Ends one agent's connection to the window; it is asked to be let in again at its next call unless agents
+    /// join unasked.</summary>
+    public void ShutOut(AgentConnection connection)
+    {
+        foreach ((Socket client, Served served) in clients)
+        {
+            if (served.Connection != connection)
+            {
+                continue;
+            }
+            try
+            {
+                served.Gone.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Its connection ended as it was shut out.
+            }
+            Hangup(client);
+        }
+    }
+
     /// <summary>The window leaves its folder for another, or none: the agents let in on the one it leaves are shut out,
     /// each asked to be let in again at its next call, unless <paramref name="staying"/> (the window lets agents in unasked
-    /// where it goes); the agent whose own open moves it (<paramref name="opener"/>) goes with it. UI thread only.</summary>
+    /// where it goes); the agent whose own open moves it (<paramref name="opener"/>) goes with it. Those kept are asked
+    /// again before their first use of each tool there. UI thread only.</summary>
     public void Moving(bool staying, AgentConnection? opener)
     {
         UiThread.Check();
@@ -100,6 +126,7 @@ public sealed class AgentSocket : IDisposable
         {
             if (staying || served.Connection == opener)
             {
+                served.Connection.Moved();
                 continue;
             }
             try
@@ -183,10 +210,14 @@ public sealed class AgentSocket : IDisposable
     private sealed record Served(AgentConnection Connection, CancellationTokenSource Gone);
 }
 
-/// <summary>What the person said to an agent's question: whether it may work in the window.</summary>
+/// <summary>What the person said to an agent's question: whether it may work in the window, use a tool, open a folder.</summary>
 public enum Admission
 {
+    /// <summary>Allowed, and for a tool for every call of it until the agent goes or the window leaves the folder.</summary>
     Allowed,
+
+    /// <summary>A tool allowed for the one call whose arguments its question showed (<see cref="AgentToolDialog.AllowOnce"/>).</summary>
+    AllowedOnce,
 
     NotAllowed,
 
@@ -198,10 +229,25 @@ public enum Admission
 }
 
 /// <summary>One agent's connection: its calls end when it does; on a person's window (attached) it is let in before its
-/// first call goes on, the question waited for at most the window's <see cref="EditorWindow.AgentAnswerLimit"/>. UI thread
-/// only, but for <see cref="Gone"/>.</summary>
+/// first call goes on, and a call of a tool that changes something waits for the person to allow it, once or for the
+/// session, or every tool at once at the agent's request, each question waited for at most the window's
+/// <see cref="EditorWindow.AgentAnswerLimit"/>. UI thread only, but for <see cref="Gone"/>.</summary>
 public sealed class AgentConnection(CancellationToken gone, bool attached)
 {
+    /// <summary>What every tool at once is asked, allowed and denied under for the session (request_full_access).</summary>
+    private const string EveryTool = McpTools.RequestFullAccess;
+
+    /// <summary>The tools the person allowed for the session, which the agent uses unasked until it goes or the window opens
+    /// another folder, as <see cref="AllowAsync"/> keys them, every tool at once among them (<see cref="EveryTool"/>).</summary>
+    private readonly HashSet<string> allowed = new(StringComparer.Ordinal);
+
+    /// <summary>Whether the person denied every tool at once, which holds as long as an allowance would: a later request
+    /// is refused unasked, each tool still asking at its call.</summary>
+    private bool everyToolDenied;
+
+    /// <summary>Each tool's question while the person is asked it, which the calls of that tool wait on.</summary>
+    private readonly Dictionary<string, Asked> allowing = new(StringComparer.Ordinal);
+
     /// <summary>The question whether the agent may work in the window, while the person is asked it, which every call waits on.</summary>
     private Asked? asking;
 
@@ -225,10 +271,11 @@ public sealed class AgentConnection(CancellationToken gone, bool attached)
     internal static string NameOf(Implementation? client) =>
         client is not null && (client.Title is { Length: > 0 } title ? title : client.Name) is { Length: > 0 } name ? name : "An agent";
 
-    /// <summary>Lets the agent into a person's window before its call goes on, or says why not: at once where nobody is at
-    /// the window; else the person is asked, once for every call waiting, for at most the window's limit, the question going
-    /// away unanswered once none waits. A no, or no answer, is the call's answer, and a later call asks again.</summary>
-    internal async Task<string?> AdmitAsync(EditorWindow window, AgentCall call, CancellationToken cancel)
+    /// <summary>Lets the agent into a person's window before its call goes on, or says why not: at once while Enable
+    /// MCP server is on, the folder's Always holds or nobody is at the window; else the person is asked, once for every
+    /// call waiting, for at most the window's limit, the question going away unanswered once none waits. A no, or no
+    /// answer, is the call's answer, and a later call asks again.</summary>
+    internal async Task<string?> AdmitAsync(EditorWindow window, AgentCall? call, CancellationToken cancel)
     {
         UiThread.Check();
         if (!Attached || Admitted)
@@ -247,7 +294,7 @@ public sealed class AgentConnection(CancellationToken gone, bool attached)
         }
         Asked asked = asking;
         asked.Waiting++;
-        call.Waits($"Waiting for the person at {Where(window)} to let {Agent} in (at most {Limit(window)})");
+        call?.Waits($"Waiting for the person at {Where(window)} to let {Agent} in (at most {Limit(window)})");
         Admission said;
         try
         {
@@ -255,7 +302,7 @@ public sealed class AgentConnection(CancellationToken gone, bool attached)
         }
         finally
         {
-            call.Waited(asked.Answer.IsCompletedSuccessfully ? asked.Answer.Result.ToString() : "given up");
+            call?.Waited(asked.Answer.IsCompletedSuccessfully ? asked.Answer.Result.ToString() : "given up");
             // The last call waiting gives the question up: it closes unanswered, and the next call asks again.
             if (--asked.Waiting == 0 && !asked.Answer.IsCompleted)
             {
@@ -286,9 +333,16 @@ public sealed class AgentConnection(CancellationToken gone, bool attached)
     internal static string Limit(EditorWindow window) => Durations.Said(window.AgentAnswerLimit);
 
     /// <summary>Why a call asked about a folder the window has left did nothing.</summary>
-    internal static string FolderChanged(string? left) =>
-        $"The folder changed while the person was asked: the {Product.Name} window left {left ?? "the folder it had open"} before they answered, so nothing "
-        + "was done. A later call is asked about the folder open now";
+    internal static string FolderChanged(string? left) => Refusals.FolderChanged(left);
+
+    /// <summary>The window opened another folder and the agent stays let in (its own open, or agents let in unasked there):
+    /// the tools allowed for the session in the one it left are asked for again, every tool at once too, allowed or denied.</summary>
+    internal void Moved()
+    {
+        UiThread.Check();
+        allowed.Clear();
+        everyToolDenied = false;
+    }
 
     /// <summary>Something of the agent's session that ends as it goes, on the UI thread.</summary>
     internal void WhenLeft(Action ending) => leaving.Add(ending);
@@ -311,6 +365,144 @@ public sealed class AgentConnection(CancellationToken gone, bool attached)
         }
     }
 
+    /// <summary>Whether the person lets this call of a tool go on, or why not: asked each time unless they allowed the tool, or
+    /// every tool, for the session, an app_ tool's input to Wayfarer's own windows apart from an app's; never where nobody
+    /// is at the window (<see cref="EditorWindow.AgentsUnattended"/>), as <see cref="AnswerAsync"/> asks.</summary>
+    internal async Task<string?> AllowAsync(EditorWindow window, Tool tool, IDictionary<string, JsonElement>? arguments, AgentCall? call, CancellationToken cancel)
+    {
+        UiThread.Check();
+        if (window.AgentsUnattended)
+        {
+            return null;
+        }
+        bool own = OnOwnWindows(arguments);
+        string key = own ? $"{tool.Name} {WayfarerTools.OwnWindows}" : tool.Name;
+        string named = own ? $"{tool.Name} in {Product.Name}'s own windows (app {WayfarerTools.OwnWindows})" : tool.Name;
+        (Admission said, string? folder) = await AnswerAsync(window, key, named, takenAway => window.AllowAgentAsync(Agent, tool.Name, tool.Title ?? tool.Name, own,
+            [.. (arguments ?? new Dictionary<string, JsonElement>()).Select(a => (a.Key, Shown(a.Value)))], takenAway), call, cancel);
+        return said switch
+        {
+            Admission.Allowed or Admission.AllowedOnce => null,
+            Admission.NotAllowed => $"The person at {Where(window)} did not allow {named}. Ask them, or do without it; a later call asks them again.",
+            Admission.FolderChanged => FolderChanged(folder),
+            _ => $"Nobody at {Where(window)} answered within {Limit(window)} whether {Agent} may use {named}. A later call asks again.",
+        };
+    }
+
+    /// <summary>What a request for every tool answers on the agent's own IDE, which asks nobody.</summary>
+    public static string NothingAsks => $"Nothing asks here: this {Product.Name} is the agent's own (--mcp), whose every tool goes on without a question.";
+
+    /// <summary>Whether the person lets every tool that changes something go on unasked for the session (request_full_access),
+    /// as if each were allowed for the session by its own question, in words for the agent, with whether they refuse: asked
+    /// once, the tools' own questions waiting then taken away as allowed; a Deny holds as an allowance would, a later request
+    /// refused unasked while each tool still asks at its call. Nothing asks on the agent's own IDE or a window nobody is at.</summary>
+    internal async Task<(string Said, bool Refused)> AllowEveryToolAsync(EditorWindow window, AgentCall? call, CancellationToken cancel)
+    {
+        UiThread.Check();
+        if (!Attached || window.AgentsUnattended)
+        {
+            return (Attached ? $"Nobody is at {Where(window)} to ask: every tool goes on without a question." : NothingAsks, false);
+        }
+        string lasts = "until the agent disconnects or the window opens another folder";
+        if (allowed.Contains(EveryTool))
+        {
+            return ($"Every tool is allowed already: calls go on without asking the person at {Where(window)} {lasts}.", false);
+        }
+        if (everyToolDenied)
+        {
+            return ($"The person at {Where(window)} denied every tool at once, so they are not asked again {lasts}; each tool still asks them at its call.", true);
+        }
+        string[] asks = [.. McpHost.Tools.Select(t => t.ProtocolTool).Where(ConnectedTool.Asks).Select(t => t.Name).Order(StringComparer.Ordinal)];
+        (Admission said, string? folder) = await AnswerAsync(window, EveryTool, "every tool", takenAway => window.AllowAgentEveryToolAsync(Agent, asks, takenAway), call, cancel);
+        switch (said)
+        {
+            case Admission.Allowed:
+                // Each tool's question still asked has its answer now: its calls go on.
+                foreach (Asked waiting in allowing.Values.ToList())
+                {
+                    waiting.TakenAway.Cancel();
+                }
+                return ($"The person at {Where(window)} allowed every tool: calls go on without asking them {lasts}. Opening another folder in "
+                    + "their window still asks.", false);
+            case Admission.NotAllowed:
+                everyToolDenied = true;
+                return ($"The person at {Where(window)} denied every tool at once: each tool still asks them at its call, and a later request is refused unasked {lasts}.", true);
+            case Admission.FolderChanged:
+                return (FolderChanged(folder), true);
+            default:
+                return ($"Nobody at {Where(window)} answered within {Limit(window)} whether {Agent} may use every tool. A later request asks again.", true);
+        }
+    }
+
+    /// <summary>The person's answer for this call to the question <paramref name="key"/> names, put through
+    /// <paramref name="ask"/> unless it, or every tool, is allowed for the session, with the folder it was asked in. The
+    /// calls of one key wait on one question, which shows the call that asked it and goes as that one gives up, the others
+    /// then asking their own; an Allow Once lets the asker alone go on, the others asking their own; one taken away as
+    /// every tool was allowed lets them all go on. Allowed for the session, the key holds until <see cref="Moved"/>.</summary>
+    private async Task<(Admission Said, string? Folder)> AnswerAsync(EditorWindow window, string key, string named, Func<CancellationToken, Task<Admission>> ask,
+        AgentCall? call, CancellationToken cancel)
+    {
+        while (!Allows(key))
+        {
+            bool asker = !allowing.TryGetValue(key, out Asked? asked);
+            if (asked is null)
+            {
+                CancellationTokenSource takenAway = CancellationTokenSource.CreateLinkedTokenSource(Gone);
+                asked = new(ask(takenAway.Token), takenAway, window.Folder);
+                allowing[key] = asked;
+            }
+            call?.Waits($"Waiting for the person at {Where(window)} to allow {Agent} to use {named} (at most {Limit(window)})");
+            Admission said;
+            try
+            {
+                said = await asked.Answer.WaitAsync(cancel);
+            }
+            finally
+            {
+                call?.Waited(asked.Answer is { IsCompletedSuccessfully: true } answer ? answer.Result.ToString() : "given up");
+                // The question shows the asker's arguments, so it goes with the asker, and the calls left ask their own.
+                if (asker && !asked.Answer.IsCompleted)
+                {
+                    asked.AskerGaveUp = true;
+                    asked.TakenAway.Cancel();
+                    Forget(key, asked);
+                }
+            }
+            Forget(key, asked);
+            switch (said)
+            {
+                case Admission.Allowed:
+                    allowed.Add(key);
+                    return (said, asked.Folder);
+                case Admission.AllowedOnce when asker:
+                    return (said, asked.Folder);
+                case Admission.AllowedOnce:
+                case Admission.Unanswered when asked.AskerGaveUp || Allows(key):
+                    continue;
+                default:
+                    return (said, asked.Folder);
+            }
+        }
+        return (Admission.Allowed, window.Folder);
+    }
+
+    /// <summary>Whether the person allowed the tool keyed so for the session, or every tool at once.</summary>
+    private bool Allows(string key) => allowed.Contains(key) || allowed.Contains(EveryTool);
+
+    /// <summary>Whether a call gives its input to Wayfarer's own windows (an app_ tool's app ide), where it does what the
+    /// person's would.</summary>
+    private static bool OnOwnWindows(IDictionary<string, JsonElement>? arguments) =>
+        arguments is not null && arguments.TryGetValue("app", out JsonElement app) && app.ValueKind == JsonValueKind.String
+        && app.GetString() == WayfarerTools.OwnWindows;
+
+    private void Forget(string tool, Asked asked)
+    {
+        if (allowing.TryGetValue(tool, out Asked? now) && now == asked)
+        {
+            allowing.Remove(tool);
+        }
+    }
+
     private void Admit(EditorWindow window)
     {
         if (Admitted || Gone.IsCancellationRequested)
@@ -320,6 +512,9 @@ public sealed class AgentConnection(CancellationToken gone, bool attached)
         Admitted = true;
         window.Agents++;
     }
+
+    private static string Shown(JsonElement value) =>
+        value.ValueKind == JsonValueKind.String ? value.GetString() ?? string.Empty : value.GetRawText();
 
     /// <summary>A question while it is asked: its answer, what takes it away unanswered, the folder it was asked in, and
     /// how many calls wait on it.</summary>
@@ -332,14 +527,16 @@ public sealed class AgentConnection(CancellationToken gone, bool attached)
         public string? Folder { get; } = folder;
 
         public int Waiting { get; set; }
+
+        /// <summary>A tool's question taken away as the call it shows gave up, which the other calls waiting ask again for.</summary>
+        public bool AskerGaveUp { get; set; }
     }
 }
 
 /// <summary>A tool as one connection reaches it: its call cancelled with the connection, and on a person's window held
-/// until the agent is let in, and named in the status bar while it runs when it is no read-only tool; told to the agent as
-/// it goes and logged (<see cref="AgentCall"/>), an exception it ends with written to the IDE's log whole, its stack and what
-/// it wrapped with it. A tool that may change something is refused until the person's leave for it is asked (a later
-/// phase): none of this build's is one.</summary>
+/// until the agent is let in, then allowed by them when it changes something (not read-only nor declared harmless),
+/// and named in the status bar while it runs; told to the agent as it goes and logged (<see cref="AgentCall"/>),
+/// an exception it ends with written to the IDE's log whole, its stack and what it wrapped with it.</summary>
 internal sealed class ConnectedTool(McpServerTool tool, EditorWindow window, AgentConnection connection, WayfarerTools tools) : DelegatingMcpServerTool(tool)
 {
     public override async ValueTask<CallToolResult> InvokeAsync(RequestContext<CallToolRequestParams> request, CancellationToken cancellationToken = default)
@@ -389,7 +586,7 @@ internal sealed class ConnectedTool(McpServerTool tool, EditorWindow window, Age
         }
         if (refused is null && Asks(shown))
         {
-            refused = $"{shown.Name} changes something, and {Product.Name} does not yet ask the person's leave for that: it is refused";
+            refused = await UiThread.InvokeAsync(() => connection.AllowAsync(window, shown, request.Params?.Arguments, told, cancel));
         }
         if (refused is not null)
         {

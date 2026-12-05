@@ -47,10 +47,13 @@ public static class McpHost
         $"(settings), the IDE's actions (ide_actions) and {Product.Name}'s own window (app_windows, app_tree and app_screenshot with app ide).\n\n" +
         $"Attached to a person's {Product.Name} (--mcp-attach), the first call joins the {Product.Name} window open on the agent's folder (the " +
         $"folder after --mcp-attach, else the agent's working folder). With none open, it starts {Product.Name} on that folder, in a window the " +
-        "person sees, and waits for it. The window asks the person to let the agent in, once a connection; a call waits for the answer 2 minutes " +
-        "at most, telling its progress meanwhile when asked to; one refused or left unanswered says so, and a later call asks again. Opening " +
-        "another folder in their window asks them too. Where the person has not trusted the folder, none of its code runs until they trust it " +
-        "(no Maven or Gradle import, no language server), and the code tools say so.";
+        "person sees, and waits for it. Unless the person has turned on Enable MCP server, or let agents into that folder always, the window asks " +
+        "them to let the agent in. The person is also asked before a call of a tool that changes something (allowing that call alone or the tool " +
+        "until the agent disconnects or the window opens another folder; reading, open, save_all, stop and stepping never ask), and before it opens " +
+        "another folder in their window. An agent about to change several things asks once with request_full_access, which the person may answer by " +
+        "allowing every tool until it disconnects. A call waits for each answer 2 minutes at most, telling its progress meanwhile when asked to; " +
+        "one refused or left unanswered says so, and a later call asks again. Where the person has not trusted the folder, none of its code runs " +
+        "until they trust it (no Maven or Gradle import, no language server), and the code tools say so.";
 
     /// <summary>The server as an agent sees it, whichever way it is reached.</summary>
     internal static Implementation ServerInfo => new()

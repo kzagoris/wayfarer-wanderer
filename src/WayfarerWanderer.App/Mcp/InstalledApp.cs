@@ -1,23 +1,72 @@
 using System.Diagnostics;
 using Passenger.Core;
+using Velopack.Locators;
 
 namespace WayfarerWanderer.App.Mcp;
 
 /// <summary>The Wayfarer the person would start, as a program outside this process starts it: what <c>--mcp-attach</c>
 /// starts a window on a folder with, and what an agent's setup command names. Inside the AppImage it is the AppImage itself
 /// (<see cref="ThisCopy.AppImage"/>, read before Main takes <c>APPIMAGE</c> out of the environment), never the program on
-/// its mount, which goes away with the process that mounted it; on macOS a new instance of the app bundle, which
-/// LaunchServices starts; elsewhere this program.</summary>
+/// its mount, which goes away with the process that mounted it; in a Windows Velopack install it is the executable in its
+/// stable <c>current</c> folder; on macOS a new instance of the app bundle (started through LaunchServices) and for setup
+/// commands the binary inside <c>WayfarerWanderer.app</c>; elsewhere this copy's own path.</summary>
 internal static class InstalledApp
 {
-    /// <summary>The program that starts Wayfarer, or null where this process cannot tell where it is installed.</summary>
-    public static string? Program => ProgramOf(ThisCopy.AppImage, Environment.ProcessPath);
+    /// <summary>The program that starts Wayfarer and outlives updates, or null where this process cannot tell where it is
+    /// installed.</summary>
+    public static string? Program => ProgramOf(
+        ThisCopy.AppImage,
+        Environment.ProcessPath,
+        OperatingSystem.IsWindows() && VelopackLocator.IsCurrentSet ? VelopackLocator.Current.AppContentDir : null,
+        Product.Program);
 
-    /// <summary>The program that starts Wayfarer from an AppImage's path, where this copy is one, and this process's own.</summary>
-    internal static string? ProgramOf(string? appImage, string? processPath) => appImage ?? processPath;
+    /// <summary>The program that starts Wayfarer from an AppImage's path, a Velopack <c>current</c> folder, this process's
+    /// executable, and the product's app host beside its assemblies (used when hosted by <c>dotnet</c>, as in tests).</summary>
+    internal static string? ProgramOf(string? appImage, string? processPath, string? velopackCurrent = null, string? productProgram = null)
+    {
+        if (!string.IsNullOrEmpty(appImage))
+        {
+            return appImage;
+        }
+        if (!string.IsNullOrEmpty(velopackCurrent))
+        {
+            string exe = $"{Product.ProgramName}.exe";
+            return velopackCurrent.Contains('\\', StringComparison.Ordinal)
+                ? $"{velopackCurrent.TrimEnd('\\')}\\{exe}"
+                : Path.Combine(velopackCurrent, exe);
+        }
+        if (!string.IsNullOrEmpty(processPath)
+            && (productProgram is null || string.Equals(Path.GetFileNameWithoutExtension(processPath), Product.ProgramName, StringComparison.OrdinalIgnoreCase)))
+        {
+            return processPath;
+        }
+        return productProgram ?? processPath;
+    }
 
     /// <summary>The app bundle the program is in on macOS, else null.</summary>
-    public static string? Bundle => OperatingSystem.IsMacOS() ? MacBundles.Of(Environment.ProcessPath) : null;
+    public static string? Bundle => OperatingSystem.IsMacOS() ? BundleOf(Environment.ProcessPath) : null;
+
+    /// <summary>The macOS <c>.app</c> bundle holding <paramref name="program"/> (either <c>Contents/MacOS/…</c> or
+    /// <c>Contents/Resources/app/…</c>), else null.</summary>
+    internal static string? BundleOf(string? program)
+    {
+        if (string.IsNullOrEmpty(program))
+        {
+            return null;
+        }
+        if (MacBundles.Of(program) is { } direct)
+        {
+            return direct;
+        }
+        for (string? at = Path.GetDirectoryName(program); !string.IsNullOrEmpty(at); at = Path.GetDirectoryName(at))
+        {
+            if (Path.GetFileName(at) == "Contents" && Path.GetDirectoryName(at) is { } bundle && MacBundles.Named(bundle))
+            {
+                return bundle;
+            }
+        }
+        return null;
+    }
 
     /// <summary>How long LaunchServices has to say whether it started the app.</summary>
     private static readonly TimeSpan LaunchLimit = TimeSpan.FromSeconds(30);
