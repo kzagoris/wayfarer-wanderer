@@ -74,16 +74,25 @@ public sealed partial class McpProxy
     /// <summary>The relay transport serving this proxy's agent, used to guard forwarding while freezing for an update.</summary>
     private RelayTransport? agentTransport;
 
-    private McpProxy(int? processId, string here)
+    /// <summary>Whether this proxy resumed from an in-place update handoff.</summary>
+    private readonly bool resumedFromUpdate;
+
+    private McpProxy(int? processId, string here, bool resumedFromUpdate = false)
     {
         this.processId = processId;
         this.here = here;
+        this.resumedFromUpdate = resumedFromUpdate;
     }
 
     /// <summary>Fails a start whose <see cref="McpNames.StartVariable"/> or <see cref="McpNames.StartedForVariable"/> is not
     /// one this build knows, as a malformed flag does; the second is read into <see cref="StartedForAgent"/> and taken out,
     /// so nothing the process runs inherits it.</summary>
-    public static void CheckVariables()
+    public static void CheckVariables() => CheckVariables(acceptRelaySession: false);
+
+    /// <summary>As <see cref="CheckVariables()"/>, and when <paramref name="acceptRelaySession"/> is true
+    /// (<c>--mcp-attach</c>), also validates and loads the PID-bound relay session file from the user-owned socket
+    /// directory.</summary>
+    public static void CheckVariables(bool acceptRelaySession)
     {
         if (Environment.GetEnvironmentVariable(McpNames.StartVariable) is { Length: > 0 } how && how != "headless")
         {
@@ -100,13 +109,37 @@ public sealed partial class McpProxy
             StartedForAgent = true;
             OwnEnvironment.Set(McpNames.StartedForVariable, null);
         }
-        if (Environment.GetEnvironmentVariable(McpNames.RelaySessionVariable) is { Length: > 0 } session)
+        if (acceptRelaySession && Environment.GetEnvironmentVariable(McpNames.RelaySessionVariable) is { Length: > 0 } session)
         {
             OwnEnvironment.Set(McpNames.RelaySessionVariable, null);
             try
             {
-                followed = RelaySession.Read(File.ReadAllText(session));
-                File.Delete(session);
+                string? sockets = McpHost.FoundSocketFolder();
+                string expected = sockets is not null ? SessionFile(sockets, Environment.ProcessId) : string.Empty;
+                if (sockets is null || !PathNames.Same(Path.GetFullPath(session), Path.GetFullPath(expected)))
+                {
+                    throw new FormatException($"{McpNames.RelaySessionVariable} must name this process's session file inside the private socket directory");
+                }
+                FileInfo info = new(expected);
+                if (!info.Exists || info.LinkTarget is not null)
+                {
+                    throw new FormatException($"{McpNames.RelaySessionVariable} is missing or is a symbolic link");
+                }
+                if (!OperatingSystem.IsWindows())
+                {
+                    UnixFileMode mode = File.GetUnixFileMode(expected);
+                    if ((mode & (UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute
+                        | UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute)) != 0)
+                    {
+                        throw new FormatException($"{McpNames.RelaySessionVariable} is readable or writable by others");
+                    }
+                }
+                if (info.Length > 1024 * 1024)
+                {
+                    throw new FormatException($"{McpNames.RelaySessionVariable} exceeds the maximum relay session size");
+                }
+                followed = RelaySession.Read(File.ReadAllText(expected));
+                File.Delete(expected);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or FormatException)
             {
@@ -124,10 +157,29 @@ public sealed partial class McpProxy
         // Standard output is the protocol's alone, and standard error the agent may never read: the console goes to the log.
         IdeLog.TakeConsole();
         string here = PathNames.Canonical(folder ?? Environment.CurrentDirectory);
+        RelaySession? carried = followed;
+        followed = null;
+        if (carried is not null && McpHost.FoundSocketFolder() is { } sockets)
+        {
+            try { File.Delete(HeldFile(sockets, Environment.ProcessId)); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
+        // Register the SIGTERM handler BEFORE publishing .relay so an updater never hits the default handler.
+        TaskCompletionSource terminated = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource following = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using PosixSignalRegistration? signal = McpHost.EndOnSignal(() => terminated.TrySetResult(), LeaveLimit + McpHost.EndLimit, kept: () =>
+        {
+            if (OperatingSystem.IsWindows() || FollowOrder() is null)
+            {
+                return false;
+            }
+            following.TrySetResult();
+            return true;
+        });
         string? announced = Announce(here);
         try
         {
-            McpProxy proxy = new(processId, here);
+            McpProxy proxy = new(processId, here, resumedFromUpdate: carried is not null);
             ToolList tools = [];
             foreach (McpServerTool tool in McpHost.Tools)
             {
@@ -141,8 +193,6 @@ public sealed partial class McpProxy
                 ToolCollection = tools,
             };
             using CancellationTokenSource gone = new();
-            RelaySession? carried = followed;
-            followed = null;
             RelayTransport transport = new(input, output, carried);
             proxy.agentTransport = transport;
             if (carried is not null && carried.Tools != ToolsListed())
@@ -158,19 +208,6 @@ public sealed partial class McpProxy
             }
             McpServer server = McpServer.Create(new PeerTransport(transport), options);
             Task running = server.RunAsync(gone.Token);
-            // The server waits out calls still going as the agent goes, so its going, or SIGTERM, is watched for here.
-            TaskCompletionSource terminated = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            TaskCompletionSource following = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            // Its end within one budget: what Leave ends, then the server's own end (McpHost.EndLimit).
-            using PosixSignalRegistration? signal = McpHost.EndOnSignal(() => terminated.TrySetResult(), LeaveLimit + McpHost.EndLimit, kept: () =>
-            {
-                if (OperatingSystem.IsWindows() || FollowOrder() is null)
-                {
-                    return false;
-                }
-                following.TrySetResult();
-                return true;
-            });
             // Main's thread, which serves nothing itself and has no synchronization context, waits here until the agent goes.
             Task.WhenAny(running, transport.MessageReader.Completion, terminated.Task, following.Task).GetAwaiter().GetResult();
             if (following.Task.IsCompleted)
@@ -351,12 +388,14 @@ public sealed partial class McpProxy
         {McpNames.RelaySessionVariable}=$session
         export {McpNames.RelaySessionVariable}
         exec "$@"
+        rm -f "$session" "$held"
+        exit 127
         """;
 
     private void Follow(McpServer server, RelayTransport agent)
     {
         RelaySession session = agent.Freeze(server.NegotiatedProtocolVersion, ToolsListed(),
-            tool => $"The connection to the {Product.Name} window ended before it answered {tool}, as {Product.Name} updated; call it again.");
+            tool => $"The connection to the {Product.Name} window ended while {tool} was in flight as {Product.Name} updated (its effect may or may not have completed); check state before calling it again.");
         string why;
         try
         {
@@ -483,12 +522,22 @@ public sealed partial class McpProxy
         }
         try
         {
-            if (agentTransport is not null && !agentTransport.Forwarding(request.JsonRpcRequest.Id))
+            Task<CallToolResult> answer;
+            if (agentTransport is not null)
             {
-                // Frozen for an update handoff; the next relay carries and answers this call.
-                return Refused($"{Product.Name} is updating; the updated relay will handle this call.");
+                if (!agentTransport.TryForward(request.JsonRpcRequest.Id,
+                    () => window.SendRequestAsync<CallToolRequestParams, CallToolResult>(RequestMethods.ToolsCall, Forwarded(request.Params!, asked), requestId: id).AsTask(),
+                    out Task<CallToolResult>? started) || started is null)
+                {
+                    // Frozen for an update handoff; the next relay carries and answers this call.
+                    return Refused($"{Product.Name} is updating; the updated relay will handle this call.");
+                }
+                answer = started;
             }
-            Task<CallToolResult> answer = window.SendRequestAsync<CallToolRequestParams, CallToolResult>(RequestMethods.ToolsCall, Forwarded(request.Params!, asked), requestId: id).AsTask();
+            else
+            {
+                answer = window.SendRequestAsync<CallToolRequestParams, CallToolResult>(RequestMethods.ToolsCall, Forwarded(request.Params!, asked), requestId: id).AsTask();
+            }
             return await answer.WaitAsync(cancel);
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested)
@@ -788,7 +837,9 @@ public sealed partial class McpProxy
     {
         if (processId is int pid)
         {
-            throw new NotJoined($"{Product.Name} {pid} has no window an agent can join. Open {here} in it, or attach without a process id to have {Product.Name} open it.");
+            throw new NotJoined(resumedFromUpdate
+                ? $"{Product.Name} process {pid} closed while installing an update and cannot be rejoined by its old PID. Reconnect --mcp-attach without a PID (or with the updated window's PID) to join the new window."
+                : $"{Product.Name} {pid} has no window an agent can join. Open {here} in it, or attach without a process id to have {Product.Name} open it.");
         }
         if (!Directory.Exists(here))
         {

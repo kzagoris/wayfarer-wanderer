@@ -203,23 +203,28 @@ the window.
 
 - **Attach to your window (`--mcp-attach [PID] [FOLDER]`):** an agent joins the Wayfarer window open on its
   working folder, or starts one if none is open. Every edit is one undo step and opens tabs behind yours without
-  moving your caret. On Linux and macOS, an attached agent keeps its session across in-place Wayfarer updates.
-- **Consent and Workspace Trust:** a person's window asks before letting an agent in (with an option to remember
-  a folder in **Settings › MCP Server**), before any tool changes files or runs code, and before opening another
-  folder. Untrusted folders stay in Safe Mode for agents too: builds, runs, tests, debugging, terminal commands,
-  and dependency edits are refused until you trust the project. Start with `--no-mcp` to disable the socket for
-  a window.
+  moving your caret. On Linux and macOS, an attached agent keeps its session across in-place Wayfarer updates
+  (sessions pinned to an explicit PID report that the updated window must be rejoined).
+- **Consent and Workspace Trust for attached sessions:** your window asks before admitting an agent (with an
+  option to remember a folder in **Settings › MCP Server**), before any tool changes files or runs code, and
+  before opening another folder. Untrusted folders stay in Safe Mode for agents too: builds, runs, tests,
+  debugging, terminal commands, and dependency edits are refused until you trust the project. Start with
+  `--no-mcp` to disable the agent socket for a window.
 - **Standalone headless IDE (`--mcp [FOLDER]`):** runs a headless Wayfarer directly on standard input and output
-  for unattended agent sessions, trusting the folder it starts on and answering without interactive prompts.
+  for unattended agent sessions. Unlike attached sessions, standalone `--mcp` trusts the workspace it starts on
+  and runs tools without interactive consent prompts.
 - **JVM and UI tools:** agents get semantic Java and Kotlin navigation (`definition`, `usages`, `hierarchy`,
   `find_symbol`, `outline`, `symbol_info`, `diagnostics`), refactoring (`rename`, `refactor`, `format`,
-  `code_actions`), Maven/Gradle builds, JUnit runs, JDWP debugging (both launching and attaching to an existing
-  JVM), Compose Hot Reload, Maven Central search and dependency edits, JDK and Project Structure management,
-  Git, terminal commands, and UI inspection (`app_*`) for both Wayfarer's windows (`app: "ide"`) and launched
-  Swing or JavaFX applications (`app: "run"` / `app: "debug"`).
+  `code_actions`), Maven/Gradle builds, JUnit runs, JDWP debugging (launching via `debug_start` or attaching to
+  an existing JVM via `debug_attach`), Compose Hot Reload, Maven Central search and dependency edits, JDK and
+  Project Structure management, Git, terminal commands, and UI inspection (`app_*`) for Wayfarer's own windows
+  (`app: "ide"`) and launched Java 17+ Swing or JavaFX applications (`app: "run"` for direct and default Gradle
+  runs without a custom build task, and `app: "debug"` for debugger launches started by Wayfarer; external JDWP
+  attaches do not inject the UI agent).
 
 Open **Settings › MCP Server** for ready-to-copy configuration snippets for Claude Code, Codex, Claude Desktop,
-and OpenCode pointing at your installed copy of Wayfarer.
+and OpenCode pointing at your installed copy of Wayfarer (for example `wayfarer-wanderer` from the Linux
+archive installer, `./WayfarerWanderer-linux-x64.AppImage`, or `WayfarerWanderer.App`).
 
 ### Themes and accessibility
 

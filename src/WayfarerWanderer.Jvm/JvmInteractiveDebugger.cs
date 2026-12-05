@@ -129,7 +129,7 @@ public sealed class JvmInteractiveDebugger : IAsyncDisposable
             int port = listening.GetProperty("port").GetInt32();
 
             launch.ArgumentList.Insert(0, $"-agentlib:jdwp=transport=dt_socket,server=n,suspend=y,address=127.0.0.1:{port}");
-            if (!string.IsNullOrWhiteSpace(uiInspectorAgent))
+            if (!string.IsNullOrWhiteSpace(uiInspectorAgent) && JvmUiInspector.SupportsJavaExecutable(launch.FileName))
             {
                 launch.ArgumentList.Insert(1, uiInspectorAgent);
             }

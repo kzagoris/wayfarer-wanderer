@@ -868,6 +868,64 @@ Pre-existing issues exposed by Phase 4:
   Build: 0 warnings, 0 errors. Suite (`McpPhase5Tests`, `McpLaunchTests`, `McpAttachTests`, `McpWindowTests`,
   `McpConsentTests`, `NoPassengerInUiTests`): 90 passed, 0 failed (2 platform/acceptance skipped). Hugo build passed.
 
+### Phase 5 review
+
+Reviewed `41e3b8b..72355fe` with GPT-6.2 Sol (`high` effort). Found 5 P1s, 10 P2s, and nits — all fixed:
+
+1. **P1 — Restart to Update blocked on MCP relays.** *Fixed.* Added `Updater.BlockingProcesses()` (filtering relays
+   out on Linux/macOS) and `Updater.HoldRelays()`, called `HoldRelays()` in `EditorWindow.RestartToUpdateAsync` before
+   `Quit()`, and released orders via `LetRelaysGo()` if restart is cancelled.
+2. **P1 — Launched-app consent could be reused for IDE input via blank `app`.** *Fixed.* Added one shared
+   `WayfarerTools.TryParseAppTarget` parser used by both `AgentConnection.OnOwnWindows` and
+   `WayfarerTools.ResolveInspectorAsync`, and rejected invalid/blank `app` targets in `ConnectedTool` before prompting.
+3. **P1 — Password fields exposed by read-only tree inspection.** *Fixed.* `WayfarerUiInspector.java` now redacts
+   Swing `JPasswordField` and JavaFX `PasswordField` before tree descriptions, filtering, selector matching, and input
+   descriptions.
+4. **P1 — JVM inspector input protocol mismatched MCP tool schema and JavaFX key/scroll/coordinate clicks were stubs.**
+   *Fixed.* Aligned `WayfarerUiInspector.java` with `WayfarerTools.App.cs` (`button`, `count`, `modifiers`, `replace`,
+   `keys`, `dy`, `dx`), validated all options explicitly, and implemented real Swing & JavaFX `MouseEvent`, `KeyEvent`,
+   `ScrollEvent`, coordinate hit-testing, and chord handling.
+5. **P1 — Effective JDK version check could inject Java 17 agent into Java 11 launches.** *Fixed.*
+   `JvmUiInspector.SupportsTarget` now resolves the effective JDK via `LaunchJdks.Home` / toolchain homes and returns
+   `false` when the version is `< 17` or cannot be established; `JvmInteractiveDebugger.StartAsync` also checks
+   `SupportsJavaExecutable(launch.FileName)` after launch resolution.
+
+P2s & nits settled:
+- **PID-pinned attach after update:** `McpProxy.StartAsync` now reports a clear reconnect error when a PID-pinned
+  window closed during an update instead of silently looping on the dead PID.
+- **`WAYFARER_RELAY_SESSION` safety & `.held` cleanup:** Restricted consumption to `--mcp-attach`
+  (`CheckVariables(acceptRelaySession: launch.McpAttach)`), verified exact PID-bound path in the private socket folder
+  (no symlinks, user-only mode, bounded size), validated Base64 `begun` and bounds before deletion, cleared `.held` on
+  takeover, and cleaned up session files on `exec` failure in `WaitingShell`.
+- **Atomic freeze-vs-forwarding boundary & `initialize` tracking:** Added `RelayTransport.TryForward` to mark and
+  enqueue atomically under the transport gate, tracked `initializeAnswered` so pending real `initialize` requests are
+  never duplicated by a synthetic one, and clarified uncertain in-flight outcomes in the update refusal message.
+- **Updater signal & scope hardening:** Checked `ESRCH` vs other `kill(SIGTERM)` failures in `FollowRelays`, moved
+  `FollowRelays` inside `InPlaceUpdater.Install`'s `try/finally`, and registered `McpProxy`'s `SIGTERM` handler before
+  publishing `.relay`.
+- **JavaFX public API reflection & coordinate parity:** Resolved `PixelReader.getArgb`, `Image`, `Scene`, `Node`,
+  `Bounds`, `Labeled`, `TextInputControl`, and `ButtonBase` via public exported API types, and computed scene-space
+  bounds (`localToScene`) matching `click`/`scroll`/`screenshot`.
+- **Window scoping, EDT safety & weak IDs:** Replaced strong ID maps with `WeakIdentityKey`/`WeakIdRef` +
+  `ReferenceQueue`, verified descendant membership on `@id` lookups, scoped untargeted focus strictly to the chosen
+  window, validated visibility/enabled state, and moved Swing title/name lookups onto the EDT.
+- **Mutual HMAC auth & bounded loopback resources:** Replaced raw bearer token over TCP with a two-step mutual
+  HMAC-SHA256 challenge-response (authenticating peer before sending request), capped concurrency (`Semaphore(4)`),
+  bounded line reads (64 KiB), hardened `Json` parser (depth limit, strict literals/escapes, no trailing tokens), added
+  expiry-guarded 15 s EDT/FX timeouts, and bound C# requests to launch lifetime.
+- **Inspector cleanup & `BuildGate` safety:** Moved temp-dir creation inside `BuildGate`'s `try`, made `Dispose()`
+  catch `UnauthorizedAccessException`, and wrapped `ProjectSession` inspector cleanup in inner `try/catch`.
+- **Standalone `--mcp` error propagation & native fd 1 isolation:** Isolated native fd 1 via `Libc.Duplicate(1)` +
+  `Libc.DuplicateTo(2, 1)` on Unix so native libraries cannot corrupt JSON-RPC stdout, propagated startup exceptions
+  to `ready`, and returned exit code `1` on server fault or close timeout.
+- **Docs & comments:** Aligned CLI examples with packaged names (`wayfarer-wanderer`, AppImage, Settings › MCP Server),
+  separated attached vs standalone trust/consent, documented Java 17+ / Run / Debug vs JDWP attach coverage, and
+  cleaned up outdated Phase 0/1 comments in `LaunchArguments.cs`, `McpHost.cs`, and `SettingsDialog.Mcp.cs`.
+
+**Final Phase 5 verification:** Build: 0 warnings, 0 errors. Hugo site build (`hugo --gc`): passed. Full MCP & Phase 5
+regression suite (`McpPhase5Tests`, `McpLaunchTests`, `McpAttachTests`, `McpWindowTests`, `McpConsentTests`,
+`McpPhase4Tests`, `McpPartsTests`, `NoPassengerInUiTests`): **123 passed, 0 failed** (2 platform/acceptance skipped).
+
 ## Order and checks
 
 Phases 0–2 ship together as the first usable release: read-only tools behind consent. Phase 3 is the release where an

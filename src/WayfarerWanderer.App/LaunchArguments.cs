@@ -3,17 +3,15 @@ using Passenger.Core;
 
 namespace WayfarerWanderer.App;
 
-/// <summary>The desktop app's command line: <c>WayfarerWanderer.App [FOLDER] [--new-window] [--no-mcp]</c>, or an agent's
-/// server, <c>WayfarerWanderer.App --mcp-attach [PID] [FOLDER]</c>, or a window nobody is at, <c>--headless [FOLDER]</c>. FOLDER opens in the window in place of the folder open
-/// as Wayfarer last quit, as a recent folder of the taskbar's jump list, the Dock's menu or the desktop's recently used list
-/// starts it; <c>--new-window</c> is a window with nothing open, the jump list's New Window; <c>--no-mcp</c> is a window that
-/// never lets agents in. <c>--mcp-attach</c> is what an agent starts as its Model Context Protocol server, on standard input
-/// and output, joining at its first tool call the window whose folder holds FOLDER (else the agent's working folder), of the
-/// running Wayfarer PID names where one is named; it takes no other flag, and its FOLDER is one there. An empty argument
-/// names nothing, as Passenger reads it; anything else that begins with <c>-</c> is a flag. A flag it does not know
-/// (<c>--mcp</c>, an agent's own IDE with no window, and Velopack's hooks outside an install among them), a flag given twice,
-/// a PID it cannot read, a path it cannot read, or a second folder is fatal, never ignored. Velopack's hooks on an install
-/// are Velopack's, before this reads anything (<see cref="IsInstallerHook"/>).</summary>
+/// <summary>The desktop app's command line: <c>WayfarerWanderer.App [FOLDER] [--new-window] [--no-mcp]</c>, an agent's
+/// attached server <c>WayfarerWanderer.App --mcp-attach [PID] [FOLDER]</c>, an agent's own headless stdio IDE
+/// <c>WayfarerWanderer.App --mcp [FOLDER]</c>, or a window nobody is at, <c>--headless [FOLDER]</c>. FOLDER opens in the
+/// window in place of the folder open as Wayfarer last quit; <c>--new-window</c> opens a window with nothing open;
+/// <c>--no-mcp</c> disables the agent socket for that window. <c>--mcp-attach</c> and <c>--mcp</c> serve Model Context
+/// Protocol over standard input and output, take no other flag, and require any given FOLDER to exist. An empty argument
+/// names nothing, as Passenger reads it; anything else that begins with <c>-</c> is a flag. Unknown flags (including
+/// Velopack hooks outside an install), duplicate flags, unreadable PIDs or paths, or a second folder are fatal. Velopack's
+/// hooks on an install are handled before this runs (<see cref="IsInstallerHook"/>).</summary>
 public sealed record LaunchArguments(string? Folder, bool NewWindow)
 {
     public const string NewWindowFlag = "--new-window";

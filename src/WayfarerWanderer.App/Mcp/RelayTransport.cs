@@ -34,6 +34,8 @@ internal sealed partial class RelayTransport : ITransport
     private byte[] begun = [];
 
     private JsonObject? initialize;
+    private RequestId? initializeId;
+    private bool initializeAnswered;
     private bool frozen;
 
     /// <summary>A line of the agent's carried over from the relay before, or one it sent its own server for the agent,
@@ -103,6 +105,10 @@ internal sealed partial class RelayTransport : ITransport
                 if (message is JsonRpcResponse or JsonRpcError && message is JsonRpcMessageWithId { Id: var id })
                 {
                     unanswered.Remove(id);
+                    if (initializeId is { } initId && id.Equals(initId))
+                    {
+                        initializeAnswered = true;
+                    }
                 }
             }
         }
@@ -127,6 +133,26 @@ internal sealed partial class RelayTransport : ITransport
             {
                 unanswered[id] = request with { Forwarded = true };
             }
+            return true;
+        }
+    }
+
+    /// <summary>Atomically marks <paramref name="id"/> as forwarded and invokes <paramref name="start"/> under the
+    /// transport gate so <see cref="Freeze"/> can never race between marking and enqueueing the window request.</summary>
+    public bool TryForward<T>(RequestId id, Func<T> start, out T? started)
+    {
+        lock (gate)
+        {
+            if (frozen)
+            {
+                started = default;
+                return false;
+            }
+            if (unanswered.TryGetValue(id, out Unanswered? request))
+            {
+                unanswered[id] = request with { Forwarded = true };
+            }
+            started = start();
             return true;
         }
     }
@@ -164,7 +190,9 @@ internal sealed partial class RelayTransport : ITransport
                 }
             }
             frozen = true;
-            JsonObject? asked = initialize?.DeepClone().AsObject();
+            // Only synthesize initialize on resume when the agent actually received our initialize reply; if a real
+            // initialize request is still unanswered, it is already carried verbatim in carried.
+            JsonObject? asked = initializeAnswered ? initialize?.DeepClone().AsObject() : null;
             if (asked is not null && protocol is not null)
             {
                 asked["protocolVersion"] = protocol;
@@ -294,6 +322,8 @@ internal sealed partial class RelayTransport : ITransport
                 if (request.Method == RequestMethods.Initialize && request.Params is JsonObject asked)
                 {
                     initialize = asked.DeepClone().AsObject();
+                    initializeId = request.Id;
+                    initializeAnswered = false;
                 }
                 break;
             case JsonRpcNotification { Method: NotificationMethods.CancelledNotification, Params: JsonObject cancelled } when cancelled["requestId"] is { } given:
@@ -390,14 +420,30 @@ internal sealed record RelaySession(JsonObject? Initialize, string Tools, IReadO
         ["begun"] = Begun,
     }.ToJsonString());
 
+    private const int MaxSessionBytes = 1024 * 1024;
+    private const int MaxCarriedCount = 1024;
+    private const int MaxBegunBase64Chars = 96 * 1024;
+
     /// <summary>A session as <see cref="Written"/> wrote it; a <see cref="FormatException"/> for anything else.</summary>
     public static RelaySession Read(string text)
     {
+        if (Encoding.UTF8.GetByteCount(text) > MaxSessionBytes)
+        {
+            throw new FormatException("the relay session is too large");
+        }
         try
         {
             if (JsonNode.Parse(text) is JsonObject read && read["tools"]?.GetValue<string>() is { } tools && read["carried"] is JsonArray carried
                 && read["begun"]?.GetValue<string>() is { } begun)
             {
+                if (carried.Count > MaxCarriedCount)
+                {
+                    throw new FormatException("the relay session carries too many requests");
+                }
+                if (begun.Length > MaxBegunBase64Chars || !Convert.TryFromBase64String(begun, new byte[begun.Length], out _))
+                {
+                    throw new FormatException("the relay session has invalid partial-line data");
+                }
                 return new RelaySession((read["initialize"] as JsonObject)?.DeepClone().AsObject(), tools,
                     [.. carried.Select(line => line?.GetValue<string>() ?? throw new FormatException("a carried line is null"))], begun);
             }

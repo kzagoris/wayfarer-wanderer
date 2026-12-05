@@ -566,20 +566,47 @@ public sealed class AgentConnection(CancellationToken gone, bool attached)
     /// <summary>Whether the person allowed the tool keyed so for the session, or every tool at once.</summary>
     private bool Allows(string key) => allowed.Contains(key) || allowed.Contains(EveryTool);
 
-    /// <summary>Whether a call gives its input to Wayfarer's own windows (an app_ input tool whose app is omitted or ide),
-    /// where it does what the person's would.</summary>
-    private static bool OnOwnWindows(string toolName, IDictionary<string, JsonElement>? arguments)
+    /// <summary>Whether a call gives its input to Wayfarer's own windows (an app_ input tool whose app is omitted, ide,
+    /// or unrecognized — never downgrading invalid or blank values to external-app consent), where it does what the
+    /// person's would.</summary>
+    internal static bool OnOwnWindows(string toolName, IDictionary<string, JsonElement>? arguments)
     {
+        string? rawApp = null;
+        if (arguments is not null && arguments.TryGetValue("app", out JsonElement app))
+        {
+            if (app.ValueKind == JsonValueKind.String)
+            {
+                rawApp = app.GetString();
+            }
+            else if (app.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
+            {
+                return true;
+            }
+        }
+        bool parsed = WayfarerTools.TryParseAppTarget(rawApp, out WayfarerTools.AppTarget target);
         if (toolName is not (McpTools.AppClick or McpTools.AppType or McpTools.AppKey or McpTools.AppScroll))
         {
-            return arguments is not null && arguments.TryGetValue("app", out JsonElement other) && other.ValueKind == JsonValueKind.String
-                && string.Equals(other.GetString(), WayfarerTools.OwnWindows, StringComparison.OrdinalIgnoreCase);
+            return rawApp is not null && parsed && target == WayfarerTools.AppTarget.Ide;
         }
-        if (arguments is null || !arguments.TryGetValue("app", out JsonElement app) || app.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+        return !parsed || target == WayfarerTools.AppTarget.Ide;
+    }
+
+    internal static string? InvalidAppTarget(string toolName, IDictionary<string, JsonElement>? arguments)
+    {
+        if (toolName is not (McpTools.AppWindows or McpTools.AppTree or McpTools.AppScreenshot
+            or McpTools.AppClick or McpTools.AppType or McpTools.AppKey or McpTools.AppScroll))
         {
-            return true;
+            return null;
         }
-        return app.ValueKind == JsonValueKind.String && string.Equals(app.GetString(), WayfarerTools.OwnWindows, StringComparison.OrdinalIgnoreCase);
+        if (arguments is not null && arguments.TryGetValue("app", out JsonElement app) && app.ValueKind == JsonValueKind.String)
+        {
+            string? raw = app.GetString();
+            if (!WayfarerTools.TryParseAppTarget(raw, out _))
+            {
+                return WayfarerTools.InvalidAppMessage(raw);
+            }
+        }
+        return null;
     }
 
     private void Forget(string tool, Asked asked)
@@ -735,6 +762,11 @@ internal sealed class ConnectedTool(McpServerTool tool, EditorWindow window, Age
                 if (McpTools.Untrusted.TryGetValue(shown.Name, out string? untrusted) && window.Session is { IsTrusted: false })
                 {
                     return untrusted;
+                }
+                // Reject invalid app targets before prompting for consent.
+                if (AgentConnection.InvalidAppTarget(shown.Name, request.Params?.Arguments) is { } invalidApp)
+                {
+                    return invalidApp;
                 }
                 if (Asks(shown))
                 {

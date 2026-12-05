@@ -1,6 +1,6 @@
 // From Passenger 91ab762a src/Passenger.App/Mcp/McpHost.cs, MIT (notices/Passenger/LICENSE), MainWindow adapted to
 // EditorWindow: the instructions are Java's and Kotlin's and say what this build's tools do; the names are Wayfarer's
-// (McpNames); --mcp (the agent's own IDE, Phase 5) and the devices' end cut; --headless runs Wayfarer's EditorWindow.
+// (McpNames); supports --mcp-attach, --mcp [FOLDER] (standalone headless stdio IDE), and --headless [FOLDER].
 using System.Reflection;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -231,12 +231,27 @@ public static class McpHost
 
     /// <summary><c>--mcp [FOLDER]</c>: an agent's own headless IDE on standard input and output, trusting its folder and
     /// asking no consent questions. Its MCP server starts immediately so <c>initialize</c> and <c>tools/list</c> answer
-    /// while Avalonia initializes; tool calls wait until the headless window is ready.</summary>
+    /// while Avalonia initializes; tool calls wait until the headless window exists and workspace opening has begun
+    /// (individual workspace and code tools then wait on <see cref="EditorWindow.WorkspaceOpened"/>). Native fd 1 is
+    /// isolated on Unix so native library output cannot corrupt JSON-RPC framing.</summary>
     public static int RunStdio(LaunchArguments launch)
     {
         Stream input = Console.OpenStandardInput();
-        Stream output = Console.OpenStandardOutput();
-        IdeLog.TakeConsole();
+        Stream output;
+        if (!OperatingSystem.IsWindows() && Libc.Duplicate(1) is int protocolFd && protocolFd >= 0)
+        {
+            Libc.CloseOnExec(protocolFd);
+            output = new FileStream(new Microsoft.Win32.SafeHandles.SafeFileHandle((IntPtr)protocolFd, ownsHandle: true), FileAccess.Write, bufferSize: 4096);
+            IdeLog.TakeConsole();
+            // Redirect native fd 1 into fd 2 (which IdeLog.TakeConsole pipes into the log).
+            Libc.DuplicateTo(2, 1);
+        }
+        else
+        {
+            output = Console.OpenStandardOutput();
+            IdeLog.TakeConsole();
+        }
+
         bool startServers = StartsLanguageServer;
         WorkspaceTrust.TrustEverything();
 
@@ -244,16 +259,23 @@ public static class McpHost
         TaskCompletionSource<(EditorWindow Window, WayfarerTools Tools)> ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
         AgentConnection connection = new(done.Token, attached: false);
+        Exception? serverFault = null;
 
         IdeErrors.Observe(BackgroundWork.Unheld(async () =>
         {
             try
             {
-                McpServer server = McpServer.Create(new PeerTransport(new StreamServerTransport(input, output, McpNames.Server)), Options(ready.Task, connection));
+                await using Stream protocolOut = output;
+                McpServer server = McpServer.Create(new PeerTransport(new StreamServerTransport(input, protocolOut, McpNames.Server)), Options(ready.Task, connection));
                 await server.RunAsync(done.Token);
             }
             catch (OperationCanceledException) when (done.IsCancellationRequested)
             {
+            }
+            catch (Exception error)
+            {
+                serverFault = error;
+                IdeErrors.Write($"Agents: standalone --mcp server failed: {error}");
             }
             finally
             {
@@ -263,39 +285,60 @@ public static class McpHost
 
         using System.Runtime.InteropServices.PosixSignalRegistration? terminated = EndOnSignal(() => ended.TrySetResult());
 
-        Program.BuildAvaloniaApp()
-            .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
-            .SetupWithoutStarting();
-        UiThread.Own();
-        BackgroundWork.Install(work => Dispatcher.UIThread.Post(work));
+        EditorWindow? window = null;
+        try
+        {
+            Program.BuildAvaloniaApp()
+                .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
+                .SetupWithoutStarting();
+            UiThread.Own();
+            BackgroundWork.Install(work => Dispatcher.UIThread.Post(work));
 
-        EditorWindow.StartsLanguageServersOnOpen = startServers;
-        EditorWindow window = new(null)
+            EditorWindow.StartsLanguageServersOnOpen = startServers;
+            window = new(null)
+            {
+                Width = 1600,
+                Height = 1000,
+                AgentsUnattended = true,
+                AgentsAllowed = false,
+            };
+            window.Show();
+            if (launch.Folder is { } folder)
+            {
+                IdeErrors.Observe(window.OpenWorkspaceAsync(folder));
+            }
+            ready.TrySetResult((window, new WayfarerTools(window, connection)));
+        }
+        catch (Exception startupError)
         {
-            Width = 1600,
-            Height = 1000,
-            AgentsUnattended = true,
-            AgentsAllowed = false,
-        };
-        window.Show();
-        if (launch.Folder is { } folder)
-        {
-            IdeErrors.Observe(window.OpenWorkspaceAsync(folder));
+            ready.TrySetException(startupError);
+            IdeErrors.Write($"Agents: standalone --mcp failed to start headless IDE: {startupError}");
+            done.Cancel();
+            IdeLog.Flush();
+            return 1;
         }
 
-        ready.TrySetResult((window, new WayfarerTools(window, connection)));
         IdeErrors.Observe(ended.Task.ContinueWith(_ => UiThread.Post(done.Cancel), TaskScheduler.Default));
         Dispatcher.UIThread.MainLoop(done.Token);
 
+        bool closedCleanly = false;
         using CancellationTokenSource closed = new(TimeSpan.FromSeconds(10));
-        window.Closed += (_, _) => closed.Cancel();
+        window.Closed += (_, _) =>
+        {
+            closedCleanly = true;
+            closed.Cancel();
+        };
         window.Close();
         if (!closed.IsCancellationRequested)
         {
             Dispatcher.UIThread.MainLoop(closed.Token);
         }
+        if (!closedCleanly)
+        {
+            IdeErrors.Write("Agents: standalone --mcp headless window did not finish closing within 10 s");
+        }
         IdeLog.Flush();
-        return 0;
+        return serverFault is not null || !closedCleanly ? 1 : 0;
     }
 
     private sealed class DeferredTool : DelegatingMcpServerTool

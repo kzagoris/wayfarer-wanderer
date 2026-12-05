@@ -210,11 +210,17 @@ public sealed partial class ProjectSession
         }
         finally
         {
-            if (ReferenceEquals(ActiveDebugInspector, inspector))
+            try
             {
-                ActiveDebugInspector = null;
+                if (ReferenceEquals(ActiveDebugInspector, inspector))
+                {
+                    ActiveDebugInspector = null;
+                }
+                inspector?.Dispose();
             }
-            inspector?.Dispose();
+            catch (Exception)
+            {
+            }
             ready = false;
             debugger = null;
             IsPaused = false;

@@ -195,7 +195,7 @@ internal static class Program
             acceptance = AcceptanceOptions.Parse(args);
             launch = acceptance is null ? LaunchArguments.Parse(args) : LaunchArguments.None;
             // What an agent's --mcp-attach told a Wayfarer it started, taken out of the environment, so nothing it runs inherits it.
-            Mcp.McpProxy.CheckVariables();
+            Mcp.McpProxy.CheckVariables(acceptRelaySession: launch.McpAttach);
             _ = Mcp.McpHost.StartsLanguageServer;
         }
         catch (FormatException error)

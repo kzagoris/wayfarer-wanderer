@@ -10,22 +10,23 @@ namespace WayfarerWanderer.Jvm;
 
 /// <summary>Builds and connects to <c>WayfarerUiInspector</c>, the Java agent loaded into Swing and JavaFX programs
 /// launched by Wayfarer's Run or Debug so MCP <c>app_*</c> tools can inspect windows, visual trees, screenshots and
-/// dispatch UI input over an authenticated loopback socket.</summary>
+/// dispatch UI input over a mutually authenticated loopback socket.</summary>
 public sealed class JvmUiInspector : IDisposable
 {
     private static readonly SemaphoreSlim BuildGate = new(1);
 
     private readonly string endpointFile;
     private readonly string portFile;
-    private readonly string token;
+    private readonly byte[] tokenBytes;
+    private readonly CancellationTokenSource lifetime = new();
     private int? port;
-    private bool disposed;
+    private volatile bool disposed;
 
     private JvmUiInspector(string endpointFile, string token)
     {
         this.endpointFile = endpointFile;
         portFile = endpointFile + ".port";
-        this.token = token;
+        tokenBytes = Encoding.UTF8.GetBytes(token);
     }
 
     /// <summary>The loopback port the Java agent is listening on, once discovered.</summary>
@@ -34,33 +35,58 @@ public sealed class JvmUiInspector : IDisposable
     /// <summary>The <c>-javaagent:…</c> JVM argument to prepend to a launched JVM's arguments.</summary>
     public string AgentArgument(string jarPath) => $"-javaagent:{jarPath}={endpointFile}";
 
-    /// <summary>Returns false when the launch configuration explicitly targets a JDK older than Java 17 (which cannot
-    /// load the Java 17 inspector agent).</summary>
+    /// <summary>Returns true only when the launch configuration's effective JDK can be established as Java 17 or newer.
+    /// Returns false when the target is older than Java 17 or its version cannot be determined, so attaching the Java 17
+    /// inspector agent can never break an otherwise valid launch.</summary>
     public static bool SupportsTarget(WorkspaceSnapshot snapshot, JvmLaunchConfiguration configuration)
     {
         JvmModule? module = snapshot.Module(configuration.Module);
         if (module is null) return false;
-        int? release = null;
+        string? javaHome = null;
         if (configuration.Jdk.Length > 0)
         {
-            Jdk? chosen = JdkRegistry.Current.All().FirstOrDefault(j => string.Equals(j.Name, configuration.Jdk, StringComparison.Ordinal));
-            release = chosen?.Feature;
+            try
+            {
+                javaHome = LaunchJdks.Home(module, configuration, JdkRegistry.Current);
+            }
+            catch (Exception error) when (error is LaunchJdkMissingException or InvalidDataException)
+            {
+                return false;
+            }
         }
-        if (release is null && configuration.JavaHome.Length > 0 && ToolingJvms.At(configuration.JavaHome) is { } explicitJvm)
+        else
         {
-            release = explicitJvm.Feature;
+            javaHome = FirstNotEmpty(
+                configuration.JavaHome,
+                module.RuntimeToolchain.Home,
+                module.CompileToolchain.Home,
+                module.ImportToolchain.Home);
         }
-        if (release is null && module.RuntimeToolchain.Home is { Length: > 0 } runtimeHome && ToolingJvms.At(runtimeHome) is { } runtimeJvm)
-        {
-            release = runtimeJvm.Feature;
-        }
-        release ??= module.RuntimeToolchain.LanguageVersion ?? module.CompileToolchain.LanguageVersion ?? module.ImportToolchain.LanguageVersion;
-        if (release is int version && version < 17)
+        if (string.IsNullOrWhiteSpace(javaHome))
         {
             return false;
         }
-        return true;
+        return ToolingJvms.At(javaHome) is { Feature: >= 17 };
     }
+
+    /// <summary>Returns true only when the resolved <c>java</c> executable belongs to a JDK of Java 17 or newer.</summary>
+    public static bool SupportsJavaExecutable(string? javaExecutable)
+    {
+        if (string.IsNullOrWhiteSpace(javaExecutable)) return false;
+        try
+        {
+            string? bin = Path.GetDirectoryName(Path.GetFullPath(javaExecutable));
+            string? home = bin is not null ? Path.GetDirectoryName(bin) : null;
+            return !string.IsNullOrWhiteSpace(home) && ToolingJvms.At(home) is { Feature: >= 17 };
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    private static string? FirstNotEmpty(params string?[] values) =>
+        values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
 
     /// <summary>Prepares a per-launch user-only endpoint file with a fresh 256-bit random token.</summary>
     public static JvmUiInspector Create(string stateRoot)
@@ -90,13 +116,14 @@ public sealed class JvmUiInspector : IDisposable
             return jar;
         }
         await BuildGate.WaitAsync(cancel).ConfigureAwait(false);
-        string work = Directory.CreateTempSubdirectory("wayfarer-inspector-").FullName;
+        string? work = null;
         try
         {
             if (File.Exists(jar))
             {
                 return jar;
             }
+            work = Directory.CreateTempSubdirectory("wayfarer-inspector-").FullName;
             string classes = Path.Combine(work, "classes");
             Directory.CreateDirectory(classes);
             string javac = ResolveJavac(toolingHome);
@@ -130,7 +157,7 @@ public sealed class JvmUiInspector : IDisposable
             {
                 if (File.Exists(staged))
                 {
-                    try { File.Delete(staged); } catch (IOException) { }
+                    try { File.Delete(staged); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
                 }
             }
             return jar;
@@ -138,28 +165,62 @@ public sealed class JvmUiInspector : IDisposable
         finally
         {
             BuildGate.Release();
-            try { Directory.Delete(work, recursive: true); } catch (IOException) { }
+            if (work is not null)
+            {
+                try { Directory.Delete(work, recursive: true); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            }
         }
     }
 
-    /// <summary>Sends a command to the running Java agent and returns its JSON <c>result</c> payload.</summary>
+    /// <summary>Sends a mutually authenticated command to the running Java agent and returns its JSON <c>result</c> payload.</summary>
     public async Task<JsonElement> RequestAsync(string command, Dictionary<string, object?>? arguments, CancellationToken cancel)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
-        int targetPort = await WaitForPortAsync(cancel).ConfigureAwait(false);
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancel, lifetime.Token);
+        CancellationToken effective = linked.Token;
+
+        int targetPort = await WaitForPortAsync(effective).ConfigureAwait(false);
         Dictionary<string, object?> payload = arguments is null ? [] : new Dictionary<string, object?>(arguments);
-        payload["token"] = token;
         payload["command"] = command;
-        string line = JsonSerializer.Serialize(payload) + "\n";
+        string body = JsonSerializer.Serialize(payload);
+        string nonce = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
 
         using TcpClient client = new();
-        await client.ConnectAsync("127.0.0.1", targetPort, cancel).ConfigureAwait(false);
+        await client.ConnectAsync("127.0.0.1", targetPort, effective).ConfigureAwait(false);
         await using NetworkStream stream = client.GetStream();
-        byte[] bytes = Encoding.UTF8.GetBytes(line);
-        await stream.WriteAsync(bytes, cancel).ConfigureAwait(false);
-        await stream.FlushAsync(cancel).ConfigureAwait(false);
         using StreamReader reader = new(stream, Encoding.UTF8, leaveOpen: true);
-        string? reply = await reader.ReadLineAsync(cancel).ConfigureAwait(false);
+
+        // Step 1: Send random nonce; authenticate peer before sending the request.
+        byte[] helloBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new Dictionary<string, string> { ["nonce"] = nonce }) + "\n");
+        await stream.WriteAsync(helloBytes, effective).ConfigureAwait(false);
+        await stream.FlushAsync(effective).ConfigureAwait(false);
+
+        string? proofLine = await reader.ReadLineAsync(effective).ConfigureAwait(false);
+        if (string.IsNullOrEmpty(proofLine))
+        {
+            throw new IOException("The launched JVM's UI inspector closed the connection before authenticating.");
+        }
+        using (JsonDocument proofDoc = JsonDocument.Parse(proofLine))
+        {
+            string? proof = proofDoc.RootElement.TryGetProperty("proof", out JsonElement p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
+            string expectedProof = HmacHex("server:" + nonce);
+            if (proof is null || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(proof), Encoding.UTF8.GetBytes(expectedProof)))
+            {
+                throw new InvalidOperationException("The process listening on the UI inspector port failed authentication.");
+            }
+        }
+
+        // Step 2: Send authenticated envelope with HMAC over nonce + body (raw token never crosses the wire).
+        string auth = HmacHex($"client:{nonce}:{body}");
+        byte[] reqBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new Dictionary<string, string>
+        {
+            ["auth"] = auth,
+            ["body"] = body,
+        }) + "\n");
+        await stream.WriteAsync(reqBytes, effective).ConfigureAwait(false);
+        await stream.FlushAsync(effective).ConfigureAwait(false);
+
+        string? reply = await reader.ReadLineAsync(effective).ConfigureAwait(false);
         if (string.IsNullOrEmpty(reply))
         {
             throw new IOException("The launched JVM's UI inspector closed the connection without answering.");
@@ -175,6 +236,9 @@ public sealed class JvmUiInspector : IDisposable
             : "The launched JVM's UI inspector rejected the request.";
         throw new InvalidOperationException(err);
     }
+
+    private string HmacHex(string message) =>
+        Convert.ToHexStringLower(HMACSHA256.HashData(tokenBytes, Encoding.UTF8.GetBytes(message)));
 
     private async Task<int> WaitForPortAsync(CancellationToken cancel)
     {
@@ -197,7 +261,7 @@ public sealed class JvmUiInspector : IDisposable
                         return parsed;
                     }
                 }
-                catch (IOException)
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
                 {
                 }
             }
@@ -234,8 +298,16 @@ public sealed class JvmUiInspector : IDisposable
     {
         if (disposed) return;
         disposed = true;
-        try { File.Delete(endpointFile); } catch (IOException) { }
-        try { File.Delete(portFile); } catch (IOException) { }
-        try { File.Delete(portFile + ".tmp"); } catch (IOException) { }
+        try { lifetime.Cancel(); } catch (ObjectDisposedException) { }
+        lifetime.Dispose();
+        TryDelete(endpointFile);
+        TryDelete(portFile);
+        TryDelete(portFile + ".tmp");
+    }
+
+    private static void TryDelete(string path)
+    {
+        try { File.Delete(path); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 }

@@ -45,9 +45,9 @@ public abstract class InPlaceUpdater(Func<string, Task> start) : Updater
             IdeErrors.Write($"Updates: Wayfarer Wanderer {version} was not installed: {NotInstalled}");
             return;
         }
-        IReadOnlyList<int> others = FollowRelays(Others(), version);
         try
         {
+            IReadOnlyList<int> others = FollowRelays(Others(), version);
             if (HeldBack(others, version, Installed))
             {
                 return;

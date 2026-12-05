@@ -237,7 +237,7 @@ public sealed partial class EditorWindow
         confirmingRestart = true;
         try
         {
-            IReadOnlyList<int> others = await Task.Run(installer.OtherProcesses);
+            IReadOnlyList<int> others = await Task.Run(installer.BlockingProcesses);
             if (others.Count != 0)
             {
                 StatusText = $"Close the other Wayfarer processes before restarting ({string.Join(", ", others)}).";
@@ -246,8 +246,13 @@ public sealed partial class EditorWindow
             if (ConfirmsQuit && !await ConfirmedAsync(quits: true)) return;
             if (installer.Ready != version) return;
             restart = true;
+            installer.HoldRelays();
             Quit();
-            if (Windows.Any(window => window.IsVisible && !window.closing)) restart = false;
+            if (Windows.Any(window => window.IsVisible && !window.closing))
+            {
+                restart = false;
+                installer.LetRelaysGo();
+            }
         }
         finally { confirmingRestart = false; }
     }

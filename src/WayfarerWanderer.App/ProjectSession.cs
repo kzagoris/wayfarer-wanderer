@@ -371,12 +371,21 @@ public sealed partial class ProjectSession : IAsyncDisposable
         }
         finally
         {
-            if (ReferenceEquals(ActiveRunInspector, inspector))
+            try
             {
-                ActiveRunInspector = null;
+                if (ReferenceEquals(ActiveRunInspector, inspector))
+                {
+                    ActiveRunInspector = null;
+                }
+                inspector?.Dispose();
             }
-            inspector?.Dispose();
-            EndOperation(running);
+            catch (Exception)
+            {
+            }
+            finally
+            {
+                EndOperation(running);
+            }
         }
     }
 

@@ -1,5 +1,5 @@
 // From Passenger ad005598 src/Passenger.App/Settings/SettingsDialog.Mcp.cs, MIT (notices/Passenger/LICENSE): page titled
-// MCP Server; standalone --mcp note left for Phase 5; local .mcp.json note and Codex tool_timeout_sec added.
+// MCP Server; local .mcp.json note, Codex tool_timeout_sec, and standalone --mcp note included.
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;

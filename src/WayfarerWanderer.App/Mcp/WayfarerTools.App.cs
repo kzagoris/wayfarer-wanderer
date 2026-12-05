@@ -568,25 +568,56 @@ public sealed partial class WayfarerTools
         }
     }
 
+    internal enum AppTarget
+    {
+        Ide,
+        Run,
+        Debug,
+    }
+
+    /// <summary>Single parser shared by consent (<see cref="AgentConnection.OnOwnWindows"/>) and execution so blank or
+    /// invalid <c>app</c> values can never be classified differently between prompting and dispatch.</summary>
+    internal static bool TryParseAppTarget(string? app, out AppTarget target)
+    {
+        if (app is null || app.Equals(Ide, StringComparison.OrdinalIgnoreCase))
+        {
+            target = AppTarget.Ide;
+            return true;
+        }
+        if (app.Equals(RunApp, StringComparison.OrdinalIgnoreCase))
+        {
+            target = AppTarget.Run;
+            return true;
+        }
+        if (app.Equals(DebugApp, StringComparison.OrdinalIgnoreCase))
+        {
+            target = AppTarget.Debug;
+            return true;
+        }
+        target = AppTarget.Ide;
+        return false;
+    }
+
+    internal static string InvalidAppMessage(string? app) =>
+        $"app '{app}' is not one {Product.Name} looks at: use ide, run or debug";
+
     /// <summary>Resolves an <c>app</c> parameter to a launched JVM's UI inspector (<c>run</c> or <c>debug</c>), or null
     /// for Wayfarer's own windows (<c>ide</c>, or omitted).</summary>
     private Task<JvmUiInspector?> ResolveInspectorAsync(string? app, CancellationToken cancel) => OnUi(cancel, () =>
     {
-        if (string.IsNullOrWhiteSpace(app) || app.Equals(Ide, StringComparison.OrdinalIgnoreCase))
+        if (!TryParseAppTarget(app, out AppTarget target))
         {
-            return Task.FromResult<JvmUiInspector?>(null);
+            throw new InvalidOperationException(InvalidAppMessage(app));
         }
-        if (app.Equals(RunApp, StringComparison.OrdinalIgnoreCase))
+        return target switch
         {
-            return Task.FromResult<JvmUiInspector?>(window.Session?.ActiveRunInspector
-                ?? throw new InvalidOperationException("No inspected Swing or JavaFX program is running under Run; start one with run first, or use app ide"));
-        }
-        if (app.Equals(DebugApp, StringComparison.OrdinalIgnoreCase))
-        {
-            return Task.FromResult<JvmUiInspector?>(window.Session?.ActiveDebugInspector
-                ?? throw new InvalidOperationException("No inspected Swing or JavaFX program is running under Debug; start one with debug_start first, or use app ide"));
-        }
-        throw new InvalidOperationException($"app {app} is not one {Product.Name} looks at: use ide, run or debug");
+            AppTarget.Ide => Task.FromResult<JvmUiInspector?>(null),
+            AppTarget.Run => Task.FromResult<JvmUiInspector?>(window.Session?.ActiveRunInspector
+                ?? throw new InvalidOperationException("No inspected Swing or JavaFX program is running under Run; start one with run first, or use app ide")),
+            AppTarget.Debug => Task.FromResult<JvmUiInspector?>(window.Session?.ActiveDebugInspector
+                ?? throw new InvalidOperationException("No inspected Swing or JavaFX program is running under Debug; start one with debug_start first, or use app ide")),
+            _ => throw new InvalidOperationException(InvalidAppMessage(app)),
+        };
     });
 
     private static double JsonDouble(JsonElement item, string name, double fallback) =>

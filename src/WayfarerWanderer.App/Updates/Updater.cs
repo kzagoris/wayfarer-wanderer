@@ -1,6 +1,7 @@
 // From Passenger 494009d7 src/Passenger.App/Updates/Updater.cs, MIT (notices/Passenger/LICENSE): cut to the updaters
 // Wayfarer ships.
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Passenger.Core;
 using Velopack.Locators;
 
@@ -152,6 +153,38 @@ public abstract class Updater
     public IReadOnlyList<OtherCopy> Others() =>
         [.. OtherProcesses().Select(id => new OtherCopy(id, Mcp.McpProxy.RelayAt(id)))];
 
+    /// <summary>Other processes running from this install that must close before an update can proceed. On Linux and
+    /// macOS, <c>--mcp-attach</c> relays follow the update rather than blocking it.</summary>
+    public IReadOnlyList<int> BlockingProcesses() =>
+        OperatingSystem.IsWindows()
+            ? OtherProcesses()
+            : [.. Others().Where(o => !o.Relay).Select(o => o.ProcessId)];
+
+    /// <summary>Orders every <c>--mcp-attach</c> relay running from this install to hold before the last window closes
+    /// for an in-place update on Linux or macOS, so incoming calls wait rather than starting another copy of the old
+    /// app. Taken back by <see cref="LetRelaysGo"/> if the restart is cancelled or after the update finishes.</summary>
+    public void HoldRelays()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        foreach (OtherCopy relay in Others().Where(o => o.Relay))
+        {
+            try
+            {
+                Mcp.McpProxy.OrderFollowing(relay.ProcessId);
+                lock (orderedRelays) { orderedRelays.Add(relay.ProcessId); }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                IdeErrors.Write($"Updates: the agent's relay (process {relay.ProcessId}) could not be held before restart: {error.Message}");
+            }
+        }
+    }
+
+    private const int NoSuchProcess = 3; // ESRCH on Linux and macOS
+
     /// <summary>Orders every MCP relay running from this install to follow an in-place update on macOS and Linux,
     /// waiting briefly for each relay to hand off into its waiting shell.</summary>
     protected IReadOnlyList<int> FollowRelays(IReadOnlyList<OtherCopy> others, string version)
@@ -172,6 +205,12 @@ public abstract class Updater
                 {
                     told.Add(relay);
                 }
+                else if (Marshal.GetLastPInvokeError() != NoSuchProcess)
+                {
+                    int errno = Marshal.GetLastPInvokeError();
+                    IdeErrors.Write($"Updates: the agent's relay (process {relay.ProcessId}) could not be signalled to follow Wayfarer {version} (errno {errno})");
+                    blockers.Add(relay.ProcessId);
+                }
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
@@ -183,14 +222,18 @@ public abstract class Updater
         foreach (OtherCopy relay in told)
         {
             TimeSpan left = RelayEnding - waited.Elapsed;
-            if (SpinWait.SpinUntil(() => Mcp.McpProxy.LetGo(relay.ProcessId) || Libc.Signal(relay.ProcessId, 0) != 0,
+            if (SpinWait.SpinUntil(() => Mcp.McpProxy.LetGo(relay.ProcessId) || (Libc.Signal(relay.ProcessId, 0) != 0 && Marshal.GetLastPInvokeError() == NoSuchProcess),
                 left > TimeSpan.Zero ? left : TimeSpan.Zero) && Mcp.McpProxy.LetGo(relay.ProcessId))
             {
                 IdeErrors.Write($"Updates: the agent's relay on {relay.Folder} (process {relay.ProcessId}) let go of the app for Wayfarer {version}");
             }
-            else if (Libc.Signal(relay.ProcessId, 0) == 0)
+            else if (Libc.Signal(relay.ProcessId, 0) == 0 || Marshal.GetLastPInvokeError() != NoSuchProcess)
             {
-                Mcp.McpProxy.Unordered(relay.ProcessId);
+                try { Mcp.McpProxy.Unordered(relay.ProcessId); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    IdeErrors.Write($"Updates: relay {relay.ProcessId} order could not be removed after timeout: {error.Message}");
+                }
                 lock (orderedRelays) { orderedRelays.Remove(relay.ProcessId); }
                 blockers.Add(relay.ProcessId);
             }
