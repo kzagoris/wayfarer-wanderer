@@ -1,6 +1,6 @@
 # Wayfarer as an MCP server, as Passenger is
 
-**Status:** plan (2026-12-05). Phases 0 and 1 done and reviewed.
+**Status:** plan (2026-12-05). Phases 0 and 1 done and reviewed; Phase 2 done (pending review).
 
 **Goal** An agent (Claude Code, Codex, OpenCode, Claude Desktop) drives the Wayfarer window the person has open, the way
 it drives Passenger today: it reads and edits code through the editor, asks JDT LS and `kotlin-lsp` about symbols,
@@ -412,18 +412,77 @@ bound.
 
 ## Phase 2: consent and settings
 
-- [ ] Settings `McpServer` (Enable MCP Server) and `AgentFolders` (always let in), refused by `settings_set`.
-- [ ] `AgentAdmissionDialog` (let this agent into this folder: once / always / no) in place of Phase 1's plain
+- [x] Settings `McpServer` (Enable MCP Server) and `AgentFolders` (always let in), refused by `settings_set`.
+- [x] `AgentAdmissionDialog` (let this agent into this folder: once / always / no) in place of Phase 1's plain
   question, with Always kept in `AgentFolders`. `LetsAgentsIn` gains `McpServer` and Always, as in Passenger. Then
   `AgentToolDialog` (this call / this tool until disconnect), restyled with Wayfarer's dialog pieces (`ConfirmDialog`,
   `DialogFooter`). `request_full_access`.
-- [ ] A Settings › MCP Server page (copy of `SettingsDialog.Mcp.cs` + `AgentSetup`): the toggle, the folder list, and
+- [x] A Settings › MCP Server page (copy of `SettingsDialog.Mcp.cs` + `AgentSetup`): the toggle, the folder list, and
   copyable setup for Claude Code, `.mcp.json`, Codex, Claude Desktop and OpenCode.
-- [ ] **The executable path in those commands must outlive an update.** For the Linux AppImage it's `$APPIMAGE`, not the
+- [x] **The executable path in those commands must outlive an update.** For the Linux AppImage it's `$APPIMAGE`, not the
   mounted `Product.Program` (Program.cs clears `APPIMAGE` for children, so read it first). For Velopack installs, use
   the stable `current` folder. For macOS, the binary inside `WayfarerWanderer.app`. Portable copies use their own path.
   Use the helper Phase 1's proxy launch uses.
-- [ ] A status-bar mark while an agent is connected, which opens the list of agents and lets the person shut them out.
+- [x] A status-bar mark while an agent is connected, which opens the list of agents and lets the person shut them out.
+
+### Phase 2 outcome
+
+Commits: `52742cc` (code and tests) and this plan update.
+
+- **What was done.**
+  - **Settings & refusals.** `AppSettings` now declares `McpServer` (`bool`, off by default) and `AgentFolders`
+    (`IReadOnlyList<string>`, clamped and listed in `AppSettings.Sets` so concurrent window edits merge as a set).
+    `AppSettings.PersonsAlone` refuses `McpServer`, `AgentFolders` and `NamingPrograms` (`TerminalShell`) with messages in
+    `Refusals` for Phase 3's `settings_set`. `Declared.McpServer` adds the toggle on `SettingsDialog.McpServerPage`.
+  - **Consent dialogs and `request_full_access`.** Added headed copies `Mcp/AgentAdmissionDialog.cs` (Allow / Don't allow
+    with "Always for this folder" saved into `AgentFolders`) and `Mcp/AgentToolDialog.cs` (Allow Once / Allow for This
+    Session / Deny with scrollable framed arguments, separate own-windows warning for `app: "ide"`, and the every-tool
+    prompt for `request_full_access`), both using `IdeWindow`, `DialogFooter` and `StyleClasses.Code` with Enter never
+    answering Allow and Escape denying. `AgentSocket` / `AgentConnection` now implement `AllowedOnce`, `AllowAsync`,
+    `AllowEveryToolAsync`, `Moved` (resetting session allowances and full-access denials on folder switch), `AdmittedAgents`
+    and per-connection `ShutOut(AgentConnection)`. `ConnectedTool.ServeAsync` routes tools where `Asks(shown)` is true
+    through `AgentConnection.AllowAsync` instead of Phase 1's refusal stub. `WayfarerTools.RequestFullAccess` registers
+    `request_full_access` (`Destructive = false`), and `McpHost.Instructions` documents the consent flow.
+  - **Settings › MCP Server page & update-safe executable path.** Added headed copies `Shell/Settings/ListTable.cs`,
+    `Shell/Settings/SettingsDialog.Mcp.cs` and `Mcp/AgentSetup.cs` (server named `wayfarer`, shell-quoted CLI commands
+    for Claude Code and Codex, JSON/TOML snippets for `.mcp.json`, Codex `config.toml`, Claude Desktop, OpenCode 1 and
+    OpenCode 2, each with a shared `CopyButton`). `InstalledApp.Program` / `ProgramOf` resolves Linux AppImage via
+    `ThisCopy.AppImage`, Windows Velopack via `VelopackLocator.Current.AppContentDir`, macOS bundle via `BundleOf`
+    (supporting both `Contents/Resources/app/…` and `Contents/MacOS/…`), portable/archive copies via their own path, and
+    `Product.Program` when hosted by `dotnet` or the test runner.
+  - **Status-bar mark.** Added `EditorWindow.AgentButton` in `EditorWindow.StatusBar.cs` with the notification bell and
+    `StyleClasses.Asking` accent pill while a consent dialog waits (clicking activates the dialog). When agents are
+    connected with no question waiting, clicking opens a `MenuFlyout` over `AgentButton` listing each connected agent
+    with a per-agent shut-out item, "Shut out all agents" when 2+ are connected, and "MCP Server Settings…".
+- **Changed from the plan.**
+  - Omitted Passenger's standalone `--mcp` note from the Settings › MCP Server intro copy because `--mcp` is Phase 5.
+  - Until Phase 3 adds tools where `ConnectedTool.Asks` is true, `AgentToolDialog`'s every-tool constructor omits the
+    empty code box and words the prompt without "below" when the mutating-tool list is empty; once Phase 3 adds mutating
+    tools, the comma-separated tool list appears automatically in the scrollable code block.
+  - `AgentAdmissionDialog` omits the "Always for this folder" checkbox when the window has no open folder (where ticking
+    it would be a no-op).
+- **Visual check & tests.**
+  - Rendered headless PNGs inside `omabox` (`artifacts/test-results/mcp-settings.png`, `mcp-admission-dialog.png`,
+    `mcp-tool-dialog.png`, `mcp-full-access-dialog.png`) and verified typography, alignment, framing and Trail Amber
+    primary buttons.
+  - Added `tests/WayfarerWanderer.Tests/Mcp/McpConsentTests.cs` and `tests/WayfarerWanderer.Tests/Mcp/AgentSetupTests.cs`,
+    and updated `McpWindowTests.cs` and `WelcomeTests.cs`.
+  - Build: `dotnet build WayfarerWanderer.slnx -c Debug --no-restore` — 0 warnings, 0 errors.
+  - Focused run (`Mcp*`, `AgentSetupTests`, `NoPassengerInUiTests`, `WelcomeTests`) in `omabox`: 108 passed, 0 failed,
+    3 skipped.
+  - Full suite in `omabox` (`--overlay artifacts/test-results`, `JAVA_HOME` at `temurin-26.0.2+101`): 900 total, 855
+    passed, 45 skipped, 0 failed.
+- **What Phase 3 must know.**
+  - `ConnectedTool.ServeAsync` already enforces `AgentConnection.AllowAsync` for every tool that is neither
+    `ReadOnly = true` nor `Destructive = false`, and `AgentConnection.AllowEveryToolAsync` dynamically lists all
+    registered tools matching `ConnectedTool.Asks`. Phase 3 tools only need accurate `[McpServerTool]` annotations.
+  - `settings_set` should call `AppSettings.PersonsAlone(property, jsonName)` to refuse `McpServer`, `AgentFolders` and
+    `TerminalShell`.
+  - Phase 3's `app_*` input tools on `app ide` will need Passenger's `KeptFromAgents` guard (`SettingsDialog`,
+    `ProjectTrustDialog`, `ConfirmDialog`, and active `agentDialogs`) so an agent cannot click its own consent or
+    Settings dialogs.
+  - Live Claude Code `--mcp-attach` end-to-end check and Windows/macOS native executable path checks remain untested in
+    this Linux box (unit-tested via `InstalledApp.ProgramOf` / `BundleOf`).
 
 ## Phase 3: tools that change things
 
