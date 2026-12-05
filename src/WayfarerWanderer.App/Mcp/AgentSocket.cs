@@ -234,6 +234,9 @@ public enum Admission
 /// <see cref="EditorWindow.AgentAnswerLimit"/>. UI thread only, but for <see cref="Gone"/>.</summary>
 public sealed class AgentConnection(CancellationToken gone, bool attached)
 {
+    /// <summary>A snapshot of the workspace generation a call or question was bound to, so a folder switch invalidates it.</summary>
+    internal readonly record struct WorkspaceMark(long Window, long Connection, string? Folder);
+
     /// <summary>What every tool at once is asked, allowed and denied under for the session (request_full_access).</summary>
     private const string EveryTool = McpTools.RequestFullAccess;
 
@@ -245,11 +248,49 @@ public sealed class AgentConnection(CancellationToken gone, bool attached)
     /// is refused unasked, each tool still asking at its call.</summary>
     private bool everyToolDenied;
 
+    /// <summary>Increases on every <see cref="Moved"/>, invalidating calls and queued answers from the previous folder.</summary>
+    private long generation;
+
+    /// <summary>Per-call cancellation sources for non-open calls bound to the current folder, cancelled by <see cref="Moved"/>.</summary>
+    private readonly HashSet<CancellationTokenSource> inFlight = [];
+
     /// <summary>Each tool's question while the person is asked it, which the calls of that tool wait on.</summary>
     private readonly Dictionary<string, Asked> allowing = new(StringComparer.Ordinal);
 
     /// <summary>The question whether the agent may work in the window, while the person is asked it, which every call waits on.</summary>
     private Asked? asking;
+
+    /// <summary>Records the current workspace generation on the UI thread.</summary>
+    internal WorkspaceMark Mark(EditorWindow window)
+    {
+        UiThread.Check();
+        return new(window.WorkspaceGeneration, generation, window.Folder);
+    }
+
+    /// <summary>Whether the window and connection are still at <paramref name="mark"/>.</summary>
+    internal bool StillAt(EditorWindow window, WorkspaceMark mark)
+    {
+        UiThread.Check();
+        return window.WorkspaceGeneration == mark.Window && generation == mark.Connection;
+    }
+
+    /// <summary>Creates a cancellation source linked to <paramref name="cancel"/> that <see cref="Moved"/> cancels when the
+    /// window leaves the current folder.</summary>
+    internal CancellationTokenSource BeginFolderCall(CancellationToken cancel)
+    {
+        UiThread.Check();
+        CancellationTokenSource scoped = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        inFlight.Add(scoped);
+        return scoped;
+    }
+
+    /// <summary>Removes and disposes a folder-scoped cancellation source once its call finishes.</summary>
+    internal void EndFolderCall(CancellationTokenSource scoped)
+    {
+        UiThread.Check();
+        inFlight.Remove(scoped);
+        scoped.Dispose();
+    }
 
     /// <summary>Cancelled when the agent goes, or the window stops letting agents in.</summary>
     public CancellationToken Gone { get; } = gone;
@@ -289,8 +330,9 @@ public sealed class AgentConnection(CancellationToken gone, bool attached)
         }
         if (asking is null)
         {
+            WorkspaceMark mark = Mark(window);
             CancellationTokenSource takenAway = CancellationTokenSource.CreateLinkedTokenSource(Gone);
-            asking = new(window.AskToLetInAsync(Agent, takenAway.Token), takenAway, window.Folder);
+            asking = new(window.AskToLetInAsync(Agent, takenAway.Token), takenAway, mark);
         }
         Asked asked = asking;
         asked.Waiting++;
@@ -304,14 +346,19 @@ public sealed class AgentConnection(CancellationToken gone, bool attached)
         {
             call?.Waited(asked.Answer.IsCompletedSuccessfully ? asked.Answer.Result.ToString() : "given up");
             // The last call waiting gives the question up: it closes unanswered, and the next call asks again.
-            if (--asked.Waiting == 0 && !asked.Answer.IsCompleted)
+            if (asked.Waiting == 1 && !asked.Answer.IsCompleted)
             {
-                asked.TakenAway.Cancel();
+                asked.Cancel();
             }
-            if (asking == asked && (asked.Waiting == 0 || asked.Answer.IsCompleted))
+            if (asking == asked && (asked.Waiting == 1 || asked.Answer.IsCompleted))
             {
                 asking = null;
             }
+            asked.WaiterLeft();
+        }
+        if (!StillAt(window, asked.Mark))
+        {
+            return FolderChanged(asked.Folder);
         }
         if (said == Admission.Allowed)
         {
@@ -340,8 +387,18 @@ public sealed class AgentConnection(CancellationToken gone, bool attached)
     internal void Moved()
     {
         UiThread.Check();
+        generation++;
         allowed.Clear();
         everyToolDenied = false;
+        foreach (CancellationTokenSource scoped in inFlight.ToList())
+        {
+            scoped.Cancel();
+        }
+        asking?.Cancel();
+        foreach (Asked waiting in allowing.Values.ToList())
+        {
+            waiting.Cancel();
+        }
     }
 
     /// <summary>Something of the agent's session that ends as it goes, on the UI thread.</summary>
@@ -396,12 +453,22 @@ public sealed class AgentConnection(CancellationToken gone, bool attached)
     /// as if each were allowed for the session by its own question, in words for the agent, with whether they refuse: asked
     /// once, the tools' own questions waiting then taken away as allowed; a Deny holds as an allowance would, a later request
     /// refused unasked while each tool still asks at its call. Nothing asks on the agent's own IDE or a window nobody is at.</summary>
-    internal async Task<(string Said, bool Refused)> AllowEveryToolAsync(EditorWindow window, AgentCall? call, CancellationToken cancel)
+    internal Task<(string Said, bool Refused)> AllowEveryToolAsync(EditorWindow window, AgentCall? call, CancellationToken cancel) =>
+        AllowEveryToolAsync(window, [.. McpHost.Tools.Select(t => t.ProtocolTool).Where(ConnectedTool.Asks).Select(t => t.Name).Order(StringComparer.Ordinal)], call, cancel);
+
+    /// <summary>As <see cref="AllowEveryToolAsync(EditorWindow, AgentCall?, CancellationToken)"/> for a given list of tools
+    /// that ask per call. When <paramref name="asks"/> is empty, answers without asking that no tool in this build requires
+    /// further permission.</summary>
+    internal async Task<(string Said, bool Refused)> AllowEveryToolAsync(EditorWindow window, IReadOnlyList<string> asks, AgentCall? call, CancellationToken cancel)
     {
         UiThread.Check();
         if (!Attached || window.AgentsUnattended)
         {
             return (Attached ? $"Nobody is at {Where(window)} to ask: every tool goes on without a question." : NothingAsks, false);
+        }
+        if (asks.Count == 0)
+        {
+            return ($"No tool in this build of {Product.Name} requires further permission beyond being let into the window (opening another folder in their window still asks).", false);
         }
         string lasts = "until the agent disconnects or the window opens another folder";
         if (allowed.Contains(EveryTool))
@@ -412,7 +479,6 @@ public sealed class AgentConnection(CancellationToken gone, bool attached)
         {
             return ($"The person at {Where(window)} denied every tool at once, so they are not asked again {lasts}; each tool still asks them at its call.", true);
         }
-        string[] asks = [.. McpHost.Tools.Select(t => t.ProtocolTool).Where(ConnectedTool.Asks).Select(t => t.Name).Order(StringComparer.Ordinal)];
         (Admission said, string? folder) = await AnswerAsync(window, EveryTool, "every tool", takenAway => window.AllowAgentEveryToolAsync(Agent, asks, takenAway), call, cancel);
         switch (said)
         {
@@ -420,7 +486,7 @@ public sealed class AgentConnection(CancellationToken gone, bool attached)
                 // Each tool's question still asked has its answer now: its calls go on.
                 foreach (Asked waiting in allowing.Values.ToList())
                 {
-                    waiting.TakenAway.Cancel();
+                    waiting.Cancel();
                 }
                 return ($"The person at {Where(window)} allowed every tool: calls go on without asking them {lasts}. Opening another folder in "
                     + "their window still asks.", false);
@@ -442,15 +508,21 @@ public sealed class AgentConnection(CancellationToken gone, bool attached)
     private async Task<(Admission Said, string? Folder)> AnswerAsync(EditorWindow window, string key, string named, Func<CancellationToken, Task<Admission>> ask,
         AgentCall? call, CancellationToken cancel)
     {
+        WorkspaceMark started = Mark(window);
         while (!Allows(key))
         {
+            if (!StillAt(window, started))
+            {
+                return (Admission.FolderChanged, started.Folder);
+            }
             bool asker = !allowing.TryGetValue(key, out Asked? asked);
             if (asked is null)
             {
                 CancellationTokenSource takenAway = CancellationTokenSource.CreateLinkedTokenSource(Gone);
-                asked = new(ask(takenAway.Token), takenAway, window.Folder);
+                asked = new(ask(takenAway.Token), takenAway, started);
                 allowing[key] = asked;
             }
+            asked.Waiting++;
             call?.Waits($"Waiting for the person at {Where(window)} to allow {Agent} to use {named} (at most {Limit(window)})");
             Admission said;
             try
@@ -464,11 +536,16 @@ public sealed class AgentConnection(CancellationToken gone, bool attached)
                 if (asker && !asked.Answer.IsCompleted)
                 {
                     asked.AskerGaveUp = true;
-                    asked.TakenAway.Cancel();
+                    asked.Cancel();
                     Forget(key, asked);
                 }
+                asked.WaiterLeft();
             }
             Forget(key, asked);
+            if (!StillAt(window, asked.Mark))
+            {
+                return (Admission.FolderChanged, asked.Folder);
+            }
             switch (said)
             {
                 case Admission.Allowed:
@@ -483,7 +560,7 @@ public sealed class AgentConnection(CancellationToken gone, bool attached)
                     return (said, asked.Folder);
             }
         }
-        return (Admission.Allowed, window.Folder);
+        return StillAt(window, started) ? (Admission.Allowed, window.Folder) : (Admission.FolderChanged, started.Folder);
     }
 
     /// <summary>Whether the person allowed the tool keyed so for the session, or every tool at once.</summary>
@@ -516,20 +593,63 @@ public sealed class AgentConnection(CancellationToken gone, bool attached)
     private static string Shown(JsonElement value) =>
         value.ValueKind == JsonValueKind.String ? value.GetString() ?? string.Empty : value.GetRawText();
 
-    /// <summary>A question while it is asked: its answer, what takes it away unanswered, the folder it was asked in, and
-    /// how many calls wait on it.</summary>
-    private sealed class Asked(Task<Admission> answer, CancellationTokenSource takenAway, string? folder)
+    /// <summary>A question while it is asked: its answer, what takes it away unanswered (disposed once settled and all
+    /// waiters have left, so no cancellation registration leaks on <see cref="Gone"/>), the workspace generation it was
+    /// asked in, and how many calls wait on it.</summary>
+    private sealed class Asked
     {
-        public Task<Admission> Answer { get; } = answer;
+        private bool settled;
+        private bool disposed;
 
-        public CancellationTokenSource TakenAway { get; } = takenAway;
+        public Asked(Task<Admission> answer, CancellationTokenSource takenAway, WorkspaceMark mark)
+        {
+            Answer = answer;
+            TakenAway = takenAway;
+            Mark = mark;
+            _ = answer.ContinueWith(_ => UiThread.Post(MarkSettled), TaskScheduler.Default);
+        }
 
-        public string? Folder { get; } = folder;
+        public Task<Admission> Answer { get; }
+
+        public CancellationTokenSource TakenAway { get; }
+
+        public WorkspaceMark Mark { get; }
+
+        public string? Folder => Mark.Folder;
 
         public int Waiting { get; set; }
 
         /// <summary>A tool's question taken away as the call it shows gave up, which the other calls waiting ask again for.</summary>
         public bool AskerGaveUp { get; set; }
+
+        public void Cancel()
+        {
+            if (!disposed)
+            {
+                TakenAway.Cancel();
+            }
+        }
+
+        public void WaiterLeft()
+        {
+            Waiting--;
+            TryDispose();
+        }
+
+        private void MarkSettled()
+        {
+            settled = true;
+            TryDispose();
+        }
+
+        private void TryDispose()
+        {
+            if (!disposed && settled && Waiting == 0)
+            {
+                disposed = true;
+                TakenAway.Dispose();
+            }
+        }
     }
 }
 
@@ -570,45 +690,96 @@ internal sealed class ConnectedTool(McpServerTool tool, EditorWindow window, Age
         }
     }
 
+    /// <summary>A call's workspace binding and tool name, checked again at execution in <see cref="WayfarerTools"/>.</summary>
+    internal sealed record ActiveCall(AgentConnection Connection, AgentConnection.WorkspaceMark Mark, string ToolName, bool ExplicitTransition);
+
     private async Task<CallToolResult> ServeAsync(RequestContext<CallToolRequestParams> request, Tool shown, AgentCall told, CancellationToken cancel)
     {
-        // Read-only or not, no call goes on before the agent is let into the window.
-        string? refused = await UiThread.InvokeAsync(() =>
+        bool explicitTransition = shown.Name == McpTools.Open;
+        (AgentConnection.WorkspaceMark mark, CancellationTokenSource? folderCall) = await UiThread.InvokeAsync(async () =>
         {
-            connection.Named(request.Server.ClientInfo);
-            return connection.AdmitAsync(window, told, cancel);
-        });
-        // A folder not trusted runs none of its code for any agent: the person trusts it first.
-        if (refused is null && McpTools.Untrusted.TryGetValue(shown.Name, out string? untrusted)
-            && await UiThread.InvokeAsync(() => window.Session is { IsTrusted: false }))
-        {
-            refused = untrusted;
-        }
-        if (refused is null && Asks(shown))
-        {
-            refused = await UiThread.InvokeAsync(() => connection.AllowAsync(window, shown, request.Params?.Arguments, told, cancel));
-        }
-        if (refused is not null)
-        {
+            await window.RefreshAgentSettingsAsync(cancel);
             cancel.ThrowIfCancellationRequested();
-            return Refused(refused);
-        }
-        told.Logged("working");
-        // The tools are every connection's (McpHost.Tools): the call reaches this one's.
-        McpHost.Serving.Value = tools;
-        if (shown.Annotations is { ReadOnlyHint: true })
-        {
-            return await base.InvokeAsync(request, cancel);
-        }
-        string title = shown.Title ?? shown.Name;
-        UiThread.Post(() => window.AgentWorkStarted(title));
+            AgentConnection.WorkspaceMark current = connection.Mark(window);
+            return (current, explicitTransition ? null : connection.BeginFolderCall(cancel));
+        });
+        CancellationToken stepCancel = folderCall?.Token ?? cancel;
         try
         {
-            return await base.InvokeAsync(request, cancel);
+            // Read-only or not, no call goes on before the agent is let into the window, and every step checks that
+            // settings, workspace generation and trust still hold.
+            string? refused = await UiThread.InvokeAsync(async () =>
+            {
+                connection.Named(request.Server.ClientInfo);
+                if (await connection.AdmitAsync(window, told, stepCancel) is { } notAdmitted)
+                {
+                    return notAdmitted;
+                }
+                await window.RefreshAgentSettingsAsync(stepCancel);
+                stepCancel.ThrowIfCancellationRequested();
+                if (!connection.StillAt(window, mark))
+                {
+                    return AgentConnection.FolderChanged(mark.Folder);
+                }
+                // A folder not trusted runs none of its code for any agent: the person trusts it first.
+                if (McpTools.Untrusted.TryGetValue(shown.Name, out string? untrusted) && window.Session is { IsTrusted: false })
+                {
+                    return untrusted;
+                }
+                if (Asks(shown))
+                {
+                    if (await connection.AllowAsync(window, shown, request.Params?.Arguments, told, stepCancel) is { } notAllowed)
+                    {
+                        return notAllowed;
+                    }
+                    await window.RefreshAgentSettingsAsync(stepCancel);
+                    stepCancel.ThrowIfCancellationRequested();
+                    if (!connection.StillAt(window, mark))
+                    {
+                        return AgentConnection.FolderChanged(mark.Folder);
+                    }
+                    if (McpTools.Untrusted.TryGetValue(shown.Name, out string? untrustedAfter) && window.Session is { IsTrusted: false })
+                    {
+                        return untrustedAfter;
+                    }
+                }
+                return null;
+            });
+            if (refused is not null)
+            {
+                stepCancel.ThrowIfCancellationRequested();
+                return Refused(refused);
+            }
+            told.Logged("working");
+            // The tools are every connection's (McpHost.Tools): the call reaches this one's.
+            McpHost.Serving.Value = tools;
+            McpHost.CurrentCall.Value = new ActiveCall(connection, mark, shown.Name, explicitTransition);
+            if (shown.Annotations is { ReadOnlyHint: true })
+            {
+                return await base.InvokeAsync(request, stepCancel);
+            }
+            string title = shown.Title ?? shown.Name;
+            UiThread.Post(() => window.AgentWorkStarted(title));
+            try
+            {
+                return await base.InvokeAsync(request, stepCancel);
+            }
+            finally
+            {
+                UiThread.Post(() => window.AgentWorkEnded(title));
+            }
+        }
+        catch (OperationCanceledException) when (folderCall is { IsCancellationRequested: true } && !cancel.IsCancellationRequested)
+        {
+            return Refused(AgentConnection.FolderChanged(mark.Folder));
         }
         finally
         {
-            UiThread.Post(() => window.AgentWorkEnded(title));
+            McpHost.CurrentCall.Value = null;
+            if (folderCall is not null)
+            {
+                UiThread.Post(() => connection.EndFolderCall(folderCall));
+            }
         }
     }
 

@@ -1,4 +1,4 @@
-// From Passenger 91ab762a src/Passenger.App/Settings/ListTable.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger ad005598 src/Passenger.App/Settings/ListTable.cs, MIT (notices/Passenger/LICENSE).
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;

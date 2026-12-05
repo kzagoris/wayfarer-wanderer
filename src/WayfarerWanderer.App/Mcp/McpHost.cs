@@ -49,11 +49,11 @@ public static class McpHost
         $"folder after --mcp-attach, else the agent's working folder). With none open, it starts {Product.Name} on that folder, in a window the " +
         "person sees, and waits for it. Unless the person has turned on Enable MCP server, or let agents into that folder always, the window asks " +
         "them to let the agent in. The person is also asked before a call of a tool that changes something (allowing that call alone or the tool " +
-        "until the agent disconnects or the window opens another folder; reading, open, save_all, stop and stepping never ask), and before it opens " +
-        "another folder in their window. An agent about to change several things asks once with request_full_access, which the person may answer by " +
-        "allowing every tool until it disconnects. A call waits for each answer 2 minutes at most, telling its progress meanwhile when asked to; " +
-        "one refused or left unanswered says so, and a later call asks again. Where the person has not trusted the folder, none of its code runs " +
-        "until they trust it (no Maven or Gradle import, no language server), and the code tools say so.";
+        "until the agent disconnects or the window opens another folder; reading and open never ask for tool permission), and before it opens " +
+        "another folder in their window. When a build registers tools that ask per call, an agent about to change several things can ask once with " +
+        "request_full_access, which the person may answer by allowing every such tool until it disconnects. A call waits for each answer 2 minutes " +
+        "at most, telling its progress meanwhile when asked to; one refused or left unanswered says so, and a later call asks again. Where the " +
+        "person has not trusted the folder, none of its code runs until they trust it (no Maven or Gradle import, no language server), and the code tools say so.";
 
     /// <summary>The server as an agent sees it, whichever way it is reached.</summary>
     internal static Implementation ServerInfo => new()
@@ -127,6 +127,10 @@ public static class McpHost
     /// <summary>The <see cref="WayfarerTools"/> a call reaches: its connection's, which <see cref="ConnectedTool"/> gives the
     /// call it serves.</summary>
     internal static readonly AsyncLocal<WayfarerTools?> Serving = new();
+
+    /// <summary>The active call's workspace binding and tool name, which <see cref="WayfarerTools"/> re-checks right at UI
+    /// execution so a folder switch or trust/consent revocation between authorization and execution cannot slip through.</summary>
+    internal static readonly AsyncLocal<ConnectedTool.ActiveCall?> CurrentCall = new();
 
     /// <summary>The build's tools, each made once a process (its schema read by reflection and trimmed, <see cref="Lean"/>),
     /// on whichever thread first asks, never the UI thread: every connection shares them, each call reaching its own

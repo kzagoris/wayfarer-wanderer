@@ -31,6 +31,15 @@ public sealed partial class EditorWindow
 
     private AgentSocket? agentSocket;
     private int agents;
+    private long workspaceGeneration;
+
+    /// <summary>Increases each time the window leaves its folder for another or none, so a call or answer bound to an
+    /// earlier folder never acts in the next.</summary>
+    internal long WorkspaceGeneration => workspaceGeneration;
+
+    /// <summary>Checks whether settings.json changed on disk (catching missed watcher events from another window) before
+    /// an agent call admits or uses an existing grant.</summary>
+    internal Task RefreshAgentSettingsAsync(CancellationToken cancel) => SettingsKept.LookAgainAsync(cancel);
 
     /// <summary>Whether Enable MCP server was on when last followed, so turning it off shuts the agents out.</summary>
     private bool agentsLetIn;
@@ -154,6 +163,7 @@ public sealed partial class EditorWindow
     /// The socket's folder file names the new folder.</summary>
     private void AgentsGoTo(string? folder, AgentConnection? opener = null)
     {
+        workspaceGeneration++;
         foreach (Window asking in agentDialogs.Where(d => d.IsVisible).ToList())
         {
             leftBehind.Add(asking);
@@ -250,7 +260,7 @@ public sealed partial class EditorWindow
     {
         UiThread.Check();
         return AllowAgentAsync(agent, "every tool", $"{agent} waits for you: allow every tool?",
-            new AgentToolDialog(agent, tools.Count == 0 ? null : AgentToolDialog.ScrollableCode(string.Join(", ", tools))), cancel);
+            new AgentToolDialog(agent, AgentToolDialog.ScrollableCode(string.Join(", ", tools))), cancel);
     }
 
     /// <summary>Asks the person a question of an agent's use of tools, <paramref name="named"/> as the log names them,
@@ -285,6 +295,7 @@ public sealed partial class EditorWindow
     private async Task<Admission> AskForAgentAsync(Window dialog, Func<Admission?> answered, string waiting, CancellationToken cancel)
     {
         UiThread.Check();
+        long startedGeneration = workspaceGeneration;
         bool takenAway = false;
         using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         limit.CancelAfter(AgentAnswerLimit);
@@ -310,7 +321,8 @@ public sealed partial class EditorWindow
         try
         {
             await closed.Task;
-            return leftBehind.Remove(dialog) ? Admission.FolderChanged : takenAway ? Admission.Unanswered : answered() ?? Admission.NotAllowed;
+            bool left = leftBehind.Remove(dialog) || workspaceGeneration != startedGeneration;
+            return left ? Admission.FolderChanged : takenAway ? Admission.Unanswered : answered() ?? Admission.NotAllowed;
         }
         finally
         {
@@ -349,18 +361,21 @@ public sealed partial class EditorWindow
             : agents == 1 ? "Agent connected"
             : agents > 1 ? $"{Numbers.Said(agents)} agents connected"
             : string.Empty;
-        ToolTip.SetTip(AgentButton, asking
-            ? "An agent's call waits for your answer to the question this window asks: click to see it. Unanswered, the agent is told so once the time is up"
-            : $"An agent is using this window through {Product.Name}'s MCP server: click to see connected agents or shut them out");
+        ToolTip.SetTip(AgentButton, asking && agents > 0
+            ? "An agent's call waits for your answer: click to see the question or manage connected agents. Unanswered, the agent is told so once the time is up"
+            : asking
+                ? "An agent's call waits for your answer to the question this window asks: click to see it. Unanswered, the agent is told so once the time is up"
+                : $"An agent is using this window through {Product.Name}'s MCP server: click to see connected agents or shut them out");
     }
 
-    /// <summary>The status bar's mark on agents, clicked: brings a waiting question forward, or opens the list of connected
-    /// agents so the person can shut them out.</summary>
+    /// <summary>The status bar's mark on agents, clicked: when only a single question is waiting with no agents connected,
+    /// brings it forward directly; otherwise opens the menu listing waiting questions alongside connected agents so any
+    /// agent can be shut out even while another waits on a question.</summary>
     private void OnAgentClicked()
     {
-        if (agentDialogs.LastOrDefault() is { } dialog)
+        if (agentDialogs.Count == 1 && ConnectedAgents.Count == 0 && agentWork.Count == 0)
         {
-            dialog.Activate();
+            agentDialogs[0].Activate();
             return;
         }
         if (AgentMenuItems() is { Count: > 0 } items)
@@ -369,16 +384,37 @@ public sealed partial class EditorWindow
         }
     }
 
-    /// <summary>The menu over the status bar's agent mark: every connected agent with a click to shut it out, Shut out all
-    /// agents when more than one is connected, and a shortcut to Settings › MCP Server.</summary>
+    /// <summary>The menu over the status bar's agent mark: waiting questions to bring forward, every connected agent with a
+    /// click to shut it out, Shut out all agents when more than one is connected, and a shortcut to Settings › MCP Server.</summary>
     internal IReadOnlyList<Control> AgentMenuItems()
     {
         IReadOnlyList<AgentConnection> connected = ConnectedAgents;
-        if (connected.Count == 0 && agentWork.Count == 0)
+        if (agentDialogs.Count == 0 && connected.Count == 0 && agentWork.Count == 0)
         {
             return [];
         }
         List<Control> items = [];
+        if (agentDialogs.Count > 0)
+        {
+            for (int i = agentDialogs.Count - 1; i >= 0; i--)
+            {
+                Window dialog = agentDialogs[i];
+                string label = i < agentQuestions.Count ? agentQuestions[i] : dialog.Title ?? "Show agent question";
+                MenuItem show = new() { Header = $"Show question: {label}" };
+                show.Click += (_, _) =>
+                {
+                    if (dialog.IsVisible)
+                    {
+                        dialog.Activate();
+                    }
+                };
+                items.Add(show);
+            }
+            if (connected.Count > 0 || agentWork.Count > 0)
+            {
+                items.Add(new Separator());
+            }
+        }
         if (connected.Count > 0)
         {
             items.Add(new MenuItem
@@ -400,7 +436,7 @@ public sealed partial class EditorWindow
                 items.Add(shutAll);
             }
         }
-        else
+        else if (agentWork.Count > 0)
         {
             MenuItem shutAll = new() { Header = "Shut out all agents" };
             shutAll.Click += (_, _) => DisconnectAgents();

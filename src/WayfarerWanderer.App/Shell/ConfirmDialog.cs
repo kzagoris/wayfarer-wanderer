@@ -1,6 +1,8 @@
 // From Passenger 8a1df7e4 src/Passenger.App/ConfirmDialog.cs, MIT (notices/Passenger/LICENSE): the agents' input cut.
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 
 namespace WayfarerWanderer.App.Shell;
 
@@ -16,6 +18,13 @@ public sealed class ConfirmDialog : IdeWindow
     public ConfirmDialog(string title, string text, string yes, string no = "Cancel", Control? detail = null, bool offersNotAgain = false)
     {
         confirm = DialogFooter.Default(yes);
+        confirm.AddHandler(InputElement.KeyDownEvent, (_, e) =>
+        {
+            if (!EnterAgrees && e.Key == Key.Enter)
+            {
+                e.Handled = true;
+            }
+        }, RoutingStrategies.Tunnel);
         confirm.Click += (_, _) => Answer(true);
         notAgain = offersNotAgain ? DialogFooter.DontAskAgain() : null;
         TextBlock words = DialogFooter.Paragraph(text);

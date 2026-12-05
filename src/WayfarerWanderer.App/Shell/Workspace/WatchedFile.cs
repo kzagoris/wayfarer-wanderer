@@ -145,6 +145,21 @@ public sealed class WatchedFile : IDisposable
         }
     }
 
+    /// <summary>Whether the file moved since it was last seen, without advancing what was seen (the caller reads it and
+    /// calls <see cref="Saw"/>).</summary>
+    public bool HasMoved()
+    {
+        if (disposed)
+        {
+            return false;
+        }
+        FileStamp? now = FileStamp.Of(Path);
+        lock (stamped)
+        {
+            return !looked || now != seen;
+        }
+    }
+
     /// <summary>Looks off the UI thread whether the file moved since it was last seen.</summary>
     public void LookAgain()
     {

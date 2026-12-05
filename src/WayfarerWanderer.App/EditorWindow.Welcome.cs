@@ -32,7 +32,7 @@ public sealed partial class EditorWindow
     public FirstStartView? FirstStart { get; private set; }
 
     /// <summary>The settings the window follows: the person's state folder's where the desktop app keeps them, else its own.</summary>
-    public SettingsStore SettingsKept => EditorApplication.State?.Settings ?? (ownSettings ??= SettingsStore.Unkept());
+    public SettingsStore SettingsKept => ownSettings ?? EditorApplication.State?.Settings ?? (ownSettings ??= SettingsStore.Unkept());
 
     /// <summary>The recent folders, newest first, each marked when it is gone from disk; none where no state is kept.</summary>
     public IReadOnlyList<RecentRow> RecentFolders => EditorApplication.State is { } state
@@ -60,6 +60,7 @@ public sealed partial class EditorWindow
         ShowWelcomeWhenEmpty();
         Actions.Add(new EditorAction(AppActions.ShowSettings, "Settings…", () => true, () => ShowSettings()));
         SettingsKept.Changed += SettingsChanged;
+        Activated += (_, _) => SettingsKept.LookAgain();
         Closed += (_, _) => SettingsKept.Changed -= SettingsChanged;
         Opened += (_, _) =>
         {

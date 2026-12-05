@@ -154,6 +154,23 @@ public sealed class SettingsStore : IDisposable
         }
     }
 
+    /// <summary>Checks off the UI thread whether settings.json moved since this process last read or wrote it, and reads
+    /// it again on the UI thread before returning if it did, so a caller (an agent's tool call) sees revocations even
+    /// when the system's watcher missed the write.</summary>
+    public async Task LookAgainAsync(CancellationToken cancel = default)
+    {
+        UiThread.Check();
+        if (disposed || document is null)
+        {
+            return;
+        }
+        bool moved = await BackgroundWork.Run(() => watched?.HasMoved() ?? true).WaitAsync(cancel);
+        if (moved && !disposed)
+        {
+            ReadAgain();
+        }
+    }
+
     public void Dispose()
     {
         disposed = true;

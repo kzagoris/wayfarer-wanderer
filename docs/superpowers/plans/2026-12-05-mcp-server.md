@@ -1,6 +1,6 @@
 # Wayfarer as an MCP server, as Passenger is
 
-**Status:** plan (2026-12-05). Phases 0 and 1 done and reviewed; Phase 2 done (pending review).
+**Status:** plan (2026-12-05). Phases 0–2 done and reviewed.
 
 **Goal** An agent (Claude Code, Codex, OpenCode, Claude Desktop) drives the Wayfarer window the person has open, the way
 it drives Passenger today: it reads and edits code through the editor, asks JDT LS and `kotlin-lsp` about symbols,
@@ -412,7 +412,8 @@ bound.
 
 ## Phase 2: consent and settings
 
-- [x] Settings `McpServer` (Enable MCP Server) and `AgentFolders` (always let in), refused by `settings_set`.
+- [x] Settings `McpServer` (Enable MCP Server) and `AgentFolders` (always let in), with `AppSettings.PersonsAlone`
+  refusal helper ready for Phase 3's `settings_set`.
 - [x] `AgentAdmissionDialog` (let this agent into this folder: once / always / no) in place of Phase 1's plain
   question, with Always kept in `AgentFolders`. `LetsAgentsIn` gains `McpServer` and Always, as in Passenger. Then
   `AgentToolDialog` (this call / this tool until disconnect), restyled with Wayfarer's dialog pieces (`ConfirmDialog`,
@@ -479,10 +480,109 @@ Commits: `52742cc` (code and tests) and this plan update.
   - `settings_set` should call `AppSettings.PersonsAlone(property, jsonName)` to refuse `McpServer`, `AgentFolders` and
     `TerminalShell`.
   - Phase 3's `app_*` input tools on `app ide` will need Passenger's `KeptFromAgents` guard (`SettingsDialog`,
-    `ProjectTrustDialog`, `ConfirmDialog`, and active `agentDialogs`) so an agent cannot click its own consent or
-    Settings dialogs.
+    `ProjectTrustDialog`, `ConfirmDialog`, and active `agentDialogs`, plus their owned popups) so an agent cannot click
+    its own consent or Settings dialogs.
+  - When Phase 3 registers tools that ask per call (`ConnectedTool.Asks`), expand the Phase 2 consent copy in
+    `AgentAdmissionDialog`, `Declared.McpServer`, `SettingsDialog.Mcp` and `McpHost.Instructions` to describe those
+    capabilities (`request_full_access` will automatically start prompting once `McpHost.Tools` includes asking tools).
   - Live Claude Code `--mcp-attach` end-to-end check and Windows/macOS native executable path checks remain untested in
     this Linux box (unit-tested via `InstalledApp.ProgramOf` / `BundleOf`).
+
+### Phase 2 review
+
+Reviewed `0eb28df..c900bcb` against the plan, repo conventions and Passenger `91ab762a`: five important findings, eight
+nits and one pre-existing. Each was verified against the code first; all 9 new bug tests were run against the Phase 2
+code before the fixes and failed there (9 failed, 0 passed).
+
+1. **Folder switches could leave in-flight calls authorized against the old session.** *Fixed.* Added
+   `EditorWindow.WorkspaceGeneration` (incremented in `AgentsGoTo`) and `AgentConnection.WorkspaceMark` / `Generation`
+   plus per-call folder-scoped cancellation sources (`BeginFolderCall`/`EndFolderCall`) cancelled by `Moved()`.
+   `AskForAgentAsync` returns `Admission.FolderChanged` whenever `WorkspaceGeneration` changed before the closed
+   continuation resumes (catching dialogs already closed when `AgentsGoTo` ran). `AdmitAsync` and `AnswerAsync` verify
+   `StillAt` before admitting or calling `allowed.Add`. `ConnectedTool.ServeAsync` binds non-`open` calls to a
+   folder-scoped token, checks `StillAt` and `McpTools.Untrusted` after every wait, and `WayfarerTools.OnUi` re-checks
+   workspace generation and trust right at UI execution (`McpHost.CurrentCall`), while keeping `open`'s own transition
+   explicit (`OpenFolderAsync` checks `StillAt` after `AllowAgentOpenAsync` before calling `OpenForAgentAsync`). Tests:
+   `QueuedDialogAnswerNeverAuthorizesReplacementFolder` and
+   `InFlightCallAdmittedOnOldFolderNeverExecutesOnReplacementFolder`.
+2. **Enter could approve a focused consent button.** *Fixed.* Added `AgentToolDialog.IgnoreEnter` (a `Tunnel` `KeyDown`
+   handler that swallows `Key.Enter` before `Button.OnKeyDown` runs, while leaving `Key.Space` intact) on `Allow` in
+   `AgentAdmissionDialog`, `Allow Once` and `Allow for This Session` in `AgentToolDialog`, and `confirm` in
+   `ConfirmDialog` when `EnterAgrees` is false. Test:
+   `FocusedAcceptButtonNeverApprovesOnEnterButSpaceWorksAcrossConsentDialogs` (all four consent dialogs, both Enter
+   ignored and Space activating).
+3. **A window that missed a settings notification could keep admitting agents after revocation.** *Fixed.* Restored
+   `Activated += (_, _) => SettingsKept.LookAgain()` in `EditorWindow.Welcome.cs`, added `WatchedFile.HasMoved()` and
+   `SettingsStore.LookAgainAsync()` (`EditorWindow.RefreshAgentSettingsAsync`), and called it in
+   `ConnectedTool.ServeAsync` and `WayfarerTools.OnUi` before admission, existing-grant use and execution so a missed
+   `FileSystemWatcher` write from another window process still triggers `FollowAgentsSettings` / `ShutOut()`. Test:
+   `MissedSettingsNotificationStillRevokesAccessOnAgentCallAndWindowActivation` (two `SettingsStore` instances on one
+   `settings.json` with `Watched.Deaf()`, covering both `McpServer` revocation on an agent call and `AgentFolders`
+   revocation on window activation).
+4. **The advertised Codex setup could time out before Wayfarer's question did.** *Fixed.* Added
+   `AgentSetup.CodexTimeout = 600` (10 minutes, past two 2-minute consent questions and the operation), emitted
+   `tool_timeout_sec = 600` in `AgentSetup.CodexToml`, and updated the Codex CLI and `config.toml` notes in
+   `SettingsDialog.Mcp.cs` to instruct CLI users to add the same override. Tests:
+   `CodexSetupIncludesToolTimeoutPastConsentQuestions`, `ConfigSnippetsAreValidJsonAndTomlNamingWayfarer`, and
+   `SettingsMcpServerPageShowsSetupsCopiesAndPersistsToggle`.
+5. **The Codex TOML was invalid for executable paths with supplementary Unicode characters.** *Fixed.* Replaced JSON
+   serialization in `AgentSetup.CodexToml` with TOML-specific `TomlQuoted`, escaping quotes, backslashes and control
+   characters while emitting supplementary Unicode characters (such as `🧭`) as valid TOML scalar values rather than
+   UTF-16 surrogate escapes. Test: `CodexTomlRoundTripsSupplementaryUnicodeExecutablePath` (parsed via Python 3's
+   `tomllib`).
+
+Nits:
+
+1. **Repository-wide `.mcp.json` contained a machine-local path.** *Fixed:* renamed the Settings block to "A local
+   `.mcp.json`" and clarified that it holds this machine's install path (keep untracked, or substitute an environment
+   variable such as `${WAYFARER_EXECUTABLE}` before sharing in Git).
+2. **A renamed portable host fell back to the original filename.** *Fixed:* `InstalledApp.ProgramOf` now falls back to
+   `productProgram` only for recognized generic hosts (`dotnet`, `testhost`, `*.Tests`, handling both `/` and `\`),
+   preserving standard and renamed portable executables. Tests:
+   `InstalledAppKeepsRenamedPortableHostEvenWhenProductProgramIsSupplied` and updated
+   `InstalledAppPathOutlivesUpdatesAcrossPlatforms` supplying the live `productProgram` argument on every case.
+3. **The status-bar menu was unavailable while a question was pending.** *Fixed:* `AgentMenuItems()` lists pending
+   questions (`Show question: …`) at the top alongside connected agents and "MCP Server Settings…"; `OnAgentClicked()`
+   opens that menu whenever any agent is connected (or multiple questions wait), keeping direct 1-click dialog activation
+   when only a single question waits with no agents connected. Test:
+   `StatusBarMenuStaysAvailableWithPendingQuestionAlongsideConnectedAgent`.
+4. **Setup tests dropped upstream cmd quoting and clipboard payload checks.** *Fixed:* restored `CmdReads` +
+   `SplitWindowsCommandLine` from Passenger in `AgentSetupTests` and added `FishReads`, `NushellReads` and live
+   `fish`/`nu` round-trip checks when those shells are on `PATH`; restored `ClipboardExtensions.TryGetTextAsync` payload
+   assertions in `SettingsMcpServerPageShowsSetupsCopiesAndPersistsToggle`.
+5. **Checklist marked tool-level `settings_set` refusal complete before the tool existed.** *Fixed:* updated the Phase 2
+   checklist to note the `AppSettings.PersonsAlone` helper, renamed its test accordingly, and added explicit Phase 3 items
+   for tool-level `settings_set` refusal tests and `KeptFromAgents` (including owned popups) on `app_*` input tools.
+6. **Consent text described tools absent from Phase 2.** *Fixed:* updated `AgentAdmissionDialog`, `Declared.McpServer`,
+   `SettingsDialog.Mcp.cs`, `McpHost.Instructions` and `AgentToolDialog`'s full-access copy to accurately describe the
+   capabilities installed in Phase 2, and made `AgentConnection.AllowEveryToolAsync` answer without opening a dialog when
+   no registered tool matches `ConnectedTool.Asks` (with an internal overload taking the asking-tool list for tests).
+   Re-rendered and checked `artifacts/test-results/mcp-*.png`. Test:
+   `RequestFullAccessReportsNoAskingToolsWhenEmptyAndAllowsEveryToolWhenPresent`.
+7. **`ListTable.cs` header pointed to `91ab762a`, where the file did not exist.** *Fixed:* updated the provenance stamps
+   in `ListTable.cs` and `SettingsDialog.Mcp.cs` to Passenger `ad005598` (the commit that introduced `ListTable.cs` and
+   switched `SettingsDialog.Mcp.cs` to it).
+8. **Completed admission and tool questions retained cancellation registrations on `Gone`.** *Fixed:* `AgentConnection.Asked`
+   now disposes its linked `TakenAway` `CancellationTokenSource` once its answer task has settled and all waiters have
+   left (for both `AdmitAsync` and `AnswerAsync`). Test:
+   `CompletedAdmissionAndToolQuestionsDisposeTheirCancellationSources`.
+
+Pre-existing:
+
+1. **An approved folder open could finish after revocation during old-session shutdown.** *Fixed* (small and safe):
+   `EditorWindow.OpenWorkspaceCoreAsync` now commits the workspace move synchronously right after the `cancellationToken`
+   and `UnsavedForAgent` guards (closing tabs, installing the new `ProjectSession`, and calling `AgentsGoTo`, matching
+   `CloseProjectAsync`'s order) before awaiting `previous.DisposeAsync()` and starting Git/import, and `OpenWorkspaceAsync`
+   awaits the committed move with `.WaitAsync(cancellationToken)` for an agent `opener` so disconnecting after commit
+   cancels the agent's wait without leaving the window half-opened. Test:
+   `OpenWorkspaceCommitsAtomicallyWithGuardsAndStaysCoherentOnAgentCancel`.
+
+**Suite after the fixes.**
+- Build: `dotnet build WayfarerWanderer.slnx -c Debug --no-restore` — 0 warnings, 0 errors.
+- Focused run (`Mcp*`, `AgentSetupTests`, `NoPassengerInUiTests`, `WelcomeTests`) in `omabox`: 118 passed, 0 failed, 3
+  skipped.
+- Full suite in `omabox` (`--overlay artifacts/test-results`, `JAVA_HOME` at `temurin-26.0.2+101`): 910 total, 865
+  passed, 45 skipped, 0 failed.
 
 ## Phase 3: tools that change things
 
@@ -493,8 +593,10 @@ Commits: `52742cc` (code and tests) and this plan update.
   time out (OpenCode's 60 s).
 - [ ] The debugger: `breakpoint_set`, `debug_start`, `debug_step`, `debug_continue`, `debug_pause`, `debug_evaluate`,
   `debug_state`, `debug_input`. Each waits until the program stops and answers with the place and the locals.
-- [ ] `vcs_commit`, `vcs_checkout`, `vcs_stash`, `vcs_resolve`, `terminal_run`, `settings_set`, `ide_action`, and the
-  `app_*` input tools on `app ide`.
+- [ ] `vcs_commit`, `vcs_checkout`, `vcs_stash`, `vcs_resolve`, `terminal_run`, `settings_set` (enforcing
+  `AppSettings.PersonsAlone` with tool-level refusal tests for `mcpServer`, `agentFolders` and `terminalShell`),
+  `ide_action`, and the `app_*` input tools on `app ide` (with Passenger's `KeptFromAgents` guard covering protected
+  dialogs and their owned popups).
 - [ ] Untrusted refusals (list above), tested on a fresh, untrusted copy of a fixture.
 - [ ] Tests ported from `McpBuildConfigurationTests`, `McpDebuggingTests`, `McpRefactorTests`, `McpIdeTests`.
 

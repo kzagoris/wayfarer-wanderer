@@ -91,11 +91,16 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
         }
         if (Beside && !window.AgentsUnattended && window.Folder is { } replacing)
         {
-            string agent = connection!.Agent;
+            AgentConnection.WorkspaceMark started = connection!.Mark(window);
+            string agent = connection.Agent;
             AgentCall.Current?.Waits($"Waiting for the person at {AgentConnection.Where(window)} to let {agent} open {folder} (at most {AgentConnection.Limit(window)})");
             Admission said = await window.AllowAgentOpenAsync(agent, folder, replacing, cancel);
             AgentCall.Current?.Waited(said.ToString());
             cancel.ThrowIfCancellationRequested();
+            if (!connection.StillAt(window, started))
+            {
+                throw new InvalidOperationException(AgentConnection.FolderChanged(replacing));
+            }
             if (said != Admission.Allowed)
             {
                 throw new InvalidOperationException(said switch
@@ -305,6 +310,19 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
             {
                 // Ended while it waited its turn (its agent shut out as the window left the folder): it does nothing in the next.
                 cancel.ThrowIfCancellationRequested();
+                if (McpHost.CurrentCall.Value is { } active)
+                {
+                    await window.RefreshAgentSettingsAsync(cancel);
+                    cancel.ThrowIfCancellationRequested();
+                    if (!active.Connection.StillAt(window, active.Mark))
+                    {
+                        throw new InvalidOperationException(AgentConnection.FolderChanged(active.Mark.Folder));
+                    }
+                    if (McpTools.Untrusted.TryGetValue(active.ToolName, out string? untrusted) && window.Session is { IsTrusted: false })
+                    {
+                        throw new InvalidOperationException(untrusted);
+                    }
+                }
                 return await work();
             });
         }

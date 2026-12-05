@@ -41,8 +41,13 @@ public sealed partial class EditorWindow : Window
     /// failed import.</summary>
     public NoticeStack Notices { get; } = new();
 
-    public EditorWindow(TextDocument? document)
+    public EditorWindow(TextDocument? document) : this(document, null)
     {
+    }
+
+    internal EditorWindow(TextDocument? document, Shell.Settings.SettingsStore? settings)
+    {
+        ownSettings = settings;
         Title = "Wayfarer Wanderer";
         Width = 860;
         Height = 540;
@@ -150,8 +155,8 @@ public sealed partial class EditorWindow : Window
     {
         if (opener is not null)
         {
-            // Asked again here, where nothing stands between it and the tabs' closing but the old session's end: the
-            // person may have typed while the agent's question or the trust prompt waited.
+            // Checked right where the move commits synchronously below: no await stands between these guards and
+            // ResetOpenDocuments or installing the new session.
             cancellationToken.ThrowIfCancellationRequested();
             if (UnsavedForAgent(root) is { } unsaved)
             {
@@ -160,53 +165,57 @@ public sealed partial class EditorWindow : Window
         }
         TaskCompletionSource opening = new(TaskCreationOptions.RunContinuationsAsynchronously);
         WorkspaceOpened = opening.Task;
-        try
+        async Task RunAsync()
         {
-            await OpenWorkspaceCoreAsync(root, cancellationToken, opener);
+            try
+            {
+                await OpenWorkspaceCoreAsync(root, cancellationToken, opener);
+            }
+            finally
+            {
+                opening.TrySetResult();
+            }
         }
-        finally
+        Task openingWork = RunAsync();
+        if (opener is not null)
         {
-            opening.TrySetResult();
+            // Once committed synchronously in OpenWorkspaceCoreAsync, disconnecting the agent cancels its wait without
+            // leaving the person's window half-opened.
+            Shell.IdeErrors.Observe(openingWork);
+            await openingWork.WaitAsync(cancellationToken);
+            return;
         }
+        await openingWork;
     }
 
     private async Task OpenWorkspaceCoreAsync(string root, CancellationToken cancellationToken, Mcp.AgentConnection? opener)
     {
         int request = ++workspaceRequest;
+        ProjectSession? previous = Session;
         ResetSemanticSession();
-        if (Session is not null)
-        {
-            await Session.DisposeAsync();
-        }
-        if (request != workspaceRequest || closing) return;
         Breakpoints.Reset();
         ForgetPlaces();
         ResetOpenDocuments();
         FxmlPreviews.Restart();
         ComposePreviewer.Restart();
-        debugTool?.Reset();
         findTool?.Reset();
         CloseInlineDiff();
-        runTool?.Console.Reset();
-        debugTool?.Console.Reset();
         lastLaunchDebugs = null;
-        Session = new ProjectSession(root, () => BuildTool, () => TestsTool, () => DebugTool, () => RunTool);
+        ProjectSession opened = new(root, () => BuildTool, () => TestsTool, () => DebugTool, () => RunTool);
+        Session = opened;
         AgentsGoTo(root, opener);
-        FollowImports(Session);
+        FollowImports(opened);
         // The folder is open at once: its name in the title and its files in the tree, while its model is imported.
         Title = $"Wayfarer Wanderer - {Path.GetFileName(Path.TrimEndingDirectorySeparator(root))}";
         UpdateToolbar();
         Remember(root);
         ShowWelcomeWhenEmpty();
         followed = null;
-        Explorer.Load(root, Session.Snapshot);
+        Explorer.Load(root, opened.Snapshot);
         FollowInExplorer();
-        // Git reads the folder while it is imported; the folder is open once both are done.
-        Task git = OpenVcsAsync(root);
-        FollowDebugSession(Session);
-        BindSoundCues(Session);
-        FollowFxmlBuilds(Session);
-        ProjectSession opened = Session;
+        FollowDebugSession(opened);
+        BindSoundCues(opened);
+        FollowFxmlBuilds(opened);
         // A build file changed and the folder was imported again: the tree shows the new model, or the kept one stale.
         opened.SnapshotChanged += () =>
         {
@@ -216,22 +225,32 @@ public sealed partial class EditorWindow : Window
             // The running language servers learn the new model; a failed import leaves them on the last good one.
             if (!opened.IsStale && opened.Snapshot is { } snapshot) ReloadLanguageModels(snapshot);
         };
-        sessionWasTrusted = Session.IsTrusted;
+        sessionWasTrusted = opened.IsTrusted;
         trustTransition = null;
         UpdateTrustBanner();
         ShowMissingJdks();
-        if (Session.IsTrusted)
+        if (previous is not null)
+        {
+            await previous.DisposeAsync();
+        }
+        if (request != workspaceRequest || closing) return;
+        debugTool?.Reset();
+        runTool?.Console.Reset();
+        debugTool?.Console.Reset();
+        // Git reads the folder while it is imported; the folder is open once both are done.
+        Task git = OpenVcsAsync(root);
+        if (opened.IsTrusted)
         {
             try
             {
-                await Session.OpenAsync(cancellationToken);
+                await opened.OpenAsync(opener is null ? cancellationToken : CancellationToken.None);
                 ShowToolingJvmMissing(false);
                 if (request == workspaceRequest && !closing) StartLanguageServers();
                 if (request == workspaceRequest && !closing) RedrawFxmlPreview();
             }
             catch (OperationCanceledException) when (request != workspaceRequest || closing)
             {
-                IdeErrors.Observe(git);
+                Shell.IdeErrors.Observe(git);
                 return;
             }
             catch (Exception failure) when (ToolingJvmMissing(failure))
@@ -246,7 +265,7 @@ public sealed partial class EditorWindow : Window
         }
         await git;
         if (request != workspaceRequest || closing) return;
-        Explorer.Update(Session.Snapshot);
+        Explorer.Update(opened.Snapshot);
         ShowMissingJdks();
         // A first start shows Build as the folder opens, unless a bottom window already is; after that the layout kept says
         // what is open.

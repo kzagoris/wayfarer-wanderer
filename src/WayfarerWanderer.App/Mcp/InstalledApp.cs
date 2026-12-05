@@ -35,12 +35,27 @@ internal static class InstalledApp
                 ? $"{velopackCurrent.TrimEnd('\\')}\\{exe}"
                 : Path.Combine(velopackCurrent, exe);
         }
-        if (!string.IsNullOrEmpty(processPath)
-            && (productProgram is null || string.Equals(Path.GetFileNameWithoutExtension(processPath), Product.ProgramName, StringComparison.OrdinalIgnoreCase)))
+        if (!string.IsNullOrEmpty(processPath))
         {
-            return processPath;
+            return productProgram is not null && IsGenericHost(processPath) ? productProgram : processPath;
         }
-        return productProgram ?? processPath;
+        return productProgram;
+    }
+
+    /// <summary>Whether <paramref name="processPath"/> is a generic runtime or test runner (<c>dotnet</c>, <c>testhost</c>,
+    /// <c>*.Tests</c>) rather than Wayfarer's own executable (including a renamed portable copy).</summary>
+    private static bool IsGenericHost(string processPath)
+    {
+        int slash = processPath.LastIndexOfAny(['/', '\\']);
+        string file = slash >= 0 ? processPath[(slash + 1)..] : processPath;
+        if (file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            file = file[..^4];
+        }
+        return file.Equals("dotnet", StringComparison.OrdinalIgnoreCase)
+            || file.Equals("testhost", StringComparison.OrdinalIgnoreCase)
+            || file.StartsWith("testhost.", StringComparison.OrdinalIgnoreCase)
+            || file.EndsWith(".Tests", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>The app bundle the program is in on macOS, else null.</summary>

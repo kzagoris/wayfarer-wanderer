@@ -1,6 +1,8 @@
 // From Passenger 91ab762a src/Passenger.App/Mcp/AgentSetup.cs, MIT (notices/Passenger/LICENSE): server named wayfarer
-// (McpNames.Server) and executable resolved through InstalledApp so AppImage, Velopack, macOS bundle and portable paths
-// outlive updates.
+// (McpNames.Server), executable resolved through InstalledApp so AppImage, Velopack, macOS bundle and portable paths
+// outlive updates, Codex tool_timeout_sec included, and TOML basic strings escaped with scalar Unicode values.
+using System.Globalization;
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Passenger.Core;
@@ -18,6 +20,10 @@ public sealed record AgentSetup(string Executable, string? Folder, ShellKind She
 {
     /// <summary>What Claude Desktop's configuration names when no folder is open: the person's to fill in.</summary>
     public const string FolderPlaceholder = "FOLDER";
+
+    /// <summary>Codex's per-tool timeout in seconds: past two 2-minute consent questions and the operation itself, where
+    /// Codex's 60-second default would time out before the person answers.</summary>
+    public const int CodexTimeout = 600;
 
     private static readonly JsonSerializerOptions Strings = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -45,14 +51,15 @@ public sealed record AgentSetup(string Executable, string? Folder, ShellKind She
     /// <summary>Claude Code's command, run in a terminal's <see cref="Shell"/>.</summary>
     public string ClaudeCode => $"claude mcp add {McpNames.Server} -- {ShellWords.Quoted(Executable, Shell)} --mcp-attach";
 
-    /// <summary>A repository's .mcp.json, which Claude Code reads for everyone working there.</summary>
+    /// <summary>A local .mcp.json entry for Claude Code on this machine (uses this machine's executable path).</summary>
     public string McpJson => Json(["--mcp-attach"]);
 
     /// <summary>Codex's command, run in a terminal's <see cref="Shell"/>.</summary>
     public string Codex => $"codex mcp add {McpNames.Server} -- {ShellWords.Quoted(Executable, Shell)} --mcp-attach";
 
-    /// <summary>Codex's ~/.codex/config.toml entry, which the Codex app shares.</summary>
-    public string CodexToml => $"[mcp_servers.{McpNames.Server}]\ncommand = {Quoted(Executable)}\nargs = [\"--mcp-attach\"]";
+    /// <summary>Codex's ~/.codex/config.toml entry, which the Codex app shares, with <see cref="CodexTimeout"/> so
+    /// Codex's 60-second default does not time out while the person answers a question.</summary>
+    public string CodexToml => $"[mcp_servers.{McpNames.Server}]\ncommand = {TomlQuoted(Executable)}\nargs = [\"--mcp-attach\"]\ntool_timeout_sec = {CodexTimeout}";
 
     /// <summary>Claude Desktop's claude_desktop_config.json entry, with the folder to work in.</summary>
     public string ClaudeDesktop => Json(["--mcp-attach", Folder ?? FolderPlaceholder]);
@@ -90,6 +97,35 @@ public sealed record AgentSetup(string Executable, string? Folder, ShellKind She
         $"      \"args\": [{string.Join(", ", arguments.Select(Quoted))}]\n" +
         "    }\n  }\n}";
 
-    /// <summary>A string as JSON and TOML both write one: in double quotes, a backslash or quote escaped.</summary>
+    /// <summary>A string as JSON writes one: in double quotes, a backslash or quote escaped.</summary>
     private static string Quoted(string text) => JsonSerializer.Serialize(text, Strings);
+
+    /// <summary>A string as a TOML basic string writes one: quotes, backslashes and control characters escaped, and
+    /// supplementary Unicode characters kept as scalar values (never JSON's UTF-16 surrogate pairs, which TOML rejects).</summary>
+    private static string TomlQuoted(string text)
+    {
+        StringBuilder quoted = new(text.Length + 2);
+        quoted.Append('"');
+        foreach (Rune rune in text.EnumerateRunes())
+        {
+            switch (rune.Value)
+            {
+                case '"': quoted.Append("\\\""); break;
+                case '\\': quoted.Append("\\\\"); break;
+                case '\b': quoted.Append("\\b"); break;
+                case '\t': quoted.Append("\\t"); break;
+                case '\n': quoted.Append("\\n"); break;
+                case '\f': quoted.Append("\\f"); break;
+                case '\r': quoted.Append("\\r"); break;
+                case < 0x20 or 0x7F:
+                    quoted.Append(CultureInfo.InvariantCulture, $"\\u{rune.Value:X4}");
+                    break;
+                default:
+                    quoted.Append(rune);
+                    break;
+            }
+        }
+        quoted.Append('"');
+        return quoted.ToString();
+    }
 }

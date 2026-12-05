@@ -1,5 +1,5 @@
-// From Passenger 91ab762a src/Passenger.App/Settings/SettingsDialog.Mcp.cs, MIT (notices/Passenger/LICENSE): page titled
-// MCP Server; standalone --mcp note left for Phase 5.
+// From Passenger ad005598 src/Passenger.App/Settings/SettingsDialog.Mcp.cs, MIT (notices/Passenger/LICENSE): page titled
+// MCP Server; standalone --mcp note left for Phase 5; local .mcp.json note and Codex tool_timeout_sec added.
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -58,7 +58,7 @@ public sealed partial class SettingsDialog
                 new TextBlock { Classes = { StyleClasses.PaneTitle }, Text = "Set up an agent" },
                 Muted($"Each runs this copy of {Product.Name}, by its own path, with --mcp-attach. An agent has {Product.Name}'s tools from its start; "
                     + $"its first call joins the window open on the folder it works in, or starts {Product.Name} on that folder, in a window you see. "
-                    + "That window asks you before it lets the agent in and before the agent first makes each kind of change, saving, stopping and stepping aside, "
+                    + "That window asks you before it lets the agent in and before it opens another folder here, "
                     + "and a call waits 2 minutes at most for each answer, telling the agent so."),
             },
         });
@@ -75,15 +75,17 @@ public sealed partial class SettingsDialog
         Setup("Claude Code", setup.ClaudeCode,
             $"Run it in {runIn} in your project's folder (with --scope user after add, for every project).",
             "terminal cli");
-        Setup("A repository's .mcp.json", setup.McpJson,
-            "For everyone who works in the repository with Claude Code, in .mcp.json at its root.",
-            "repository project team shared");
+        Setup("A local .mcp.json", setup.McpJson,
+            "In .mcp.json at a project's root for Claude Code on this machine. This snippet names your local install path: keep it untracked, "
+            + "or replace command with a per-machine environment variable such as ${WAYFARER_EXECUTABLE} before sharing in Git.",
+            "repository project local shared env");
         Setup("Codex", setup.Codex,
-            $"Run it in {runIn}. The Codex app shares the CLI's settings.",
-            "terminal cli openai");
+            $"Run it in {runIn}, then add tool_timeout_sec = {AgentSetup.CodexTimeout} under [mcp_servers.{McpNames.Server}] in ~/.codex/config.toml "
+            + "so Codex's 60-second default does not time out while you answer a question or a call runs. The Codex app shares the CLI's settings.",
+            "terminal cli openai timeout");
         Setup("Codex's config.toml", setup.CodexToml,
-            "Or in ~/.codex/config.toml.",
-            "toml file openai");
+            $"Or in ~/.codex/config.toml. tool_timeout_sec gives a call {AgentSetup.CodexTimeout / 60} minutes, past Codex's 60-second default so questions and slower calls do not time out.",
+            "toml file openai timeout");
         Setup("Claude Desktop", setup.ClaudeDesktop,
             setup.Folder is null
                 ? $"In Claude's Settings, Developer, Edit Config, then restart Claude. It starts its servers in no folder of yours, so put the folder to work in where {AgentSetup.FolderPlaceholder} is."

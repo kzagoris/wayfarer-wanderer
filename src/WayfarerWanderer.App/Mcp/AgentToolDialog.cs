@@ -2,6 +2,8 @@
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Media;
 using Passenger.Core;
 using WayfarerWanderer.App.Shell;
@@ -12,8 +14,8 @@ namespace WayfarerWanderer.App.Mcp;
 /// tool would do and what the call asked with, Allow Once for that call alone, Allow for This Session for every call of the
 /// tool until the agent goes or the window leaves the folder, or Deny; or, at the agent's request, Allow for This Session
 /// or Deny for every such tool at once. Allow Once, the safer answer, wears the accent where it is offered, Allow for This
-/// Session where it is the one Allow, but the question comes on its own, so no key answers either Allow: Enter is no
-/// answer, and Escape and closing answer Deny.</summary>
+/// Session where it is the one Allow, but the question comes on its own, so Enter never answers either Allow (even when
+/// focused; Space still activates it intentionally), and Escape and closing answer Deny.</summary>
 public sealed class AgentToolDialog : IdeWindow
 {
     /// <summary>The answer letting this one call alone go on.</summary>
@@ -34,6 +36,8 @@ public sealed class AgentToolDialog : IdeWindow
     {
         Button once = new() { Content = AllowOnce, Classes = { StyleClasses.Primary } };
         Button session = new() { Content = AllowForSession };
+        IgnoreEnter(once);
+        IgnoreEnter(session);
         once.Click += (_, _) => Answer(Admission.AllowedOnce);
         session.Click += (_, _) => Answer(Admission.Allowed);
 
@@ -50,20 +54,32 @@ public sealed class AgentToolDialog : IdeWindow
     }
 
     /// <summary>The question for every tool that changes something at once (the agent's request_full_access), naming what
-    /// they do in the person's words over <paramref name="tools"/>, the list of them (null where none are registered yet).</summary>
-    public AgentToolDialog(string agent, Control? tools)
+    /// they do in the person's words over <paramref name="tools"/>, the list of them.</summary>
+    public AgentToolDialog(string agent, Control tools)
     {
         Button session = new() { Content = AllowForSession, Classes = { StyleClasses.Primary } };
+        IgnoreEnter(session);
         session.Click += (_, _) => Answer(Admission.Allowed);
         DialogFooter.Question(this, AllowEveryTool,
         [
-            DialogFooter.Paragraph(tools is not null
-                ? $"{agent}, connected through {Product.Name}'s MCP server, asks to use the tools below without your leave at each call: to edit and refactor files, build, run, debug and evaluate code, commit, run commands, and click or type in {Product.Name}'s own windows, where its input does what yours would."
-                : $"{agent}, connected through {Product.Name}'s MCP server, asks to use every tool that changes something without your leave at each call: to edit and refactor files, build, run, debug and evaluate code, commit, run commands, and click or type in {Product.Name}'s own windows, where its input does what yours would."),
+            DialogFooter.Paragraph(
+                $"{agent}, connected through {Product.Name}'s MCP server, asks to use the tools below without your leave at each call, "
+                + $"including any that change files, run commands or interact with {Product.Name}'s own windows."),
             DialogFooter.Paragraph("Allow for This Session lets it use them all in this folder until it disconnects. Deny keeps each asking at its call, and refuses the agent's later requests for every tool until then."),
-            .. tools is null ? [] : new[] { tools },
+            tools,
         ], DialogFooter.Answers(session, Denial()));
     }
+
+    /// <summary>Prevents Enter from clicking a consent button even when keyboard focus reaches it; Space still activates it
+    /// intentionally.</summary>
+    internal static void IgnoreEnter(Button button) =>
+        button.AddHandler(InputElement.KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Key.Enter)
+            {
+                e.Handled = true;
+            }
+        }, RoutingStrategies.Tunnel);
 
     /// <summary>The person's answer, once they gave one: what the window, which shows the question without waiting on it,
     /// reads as it closes.</summary>
