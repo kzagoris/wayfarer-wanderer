@@ -8,11 +8,14 @@ using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App;
 
+/// <summary>One file modified by an agent's <c>refactor</c> call, matching Passenger's <c>RefactorFile</c> shape.</summary>
+public sealed record AgentRefactorFile(string Path, string Change, IReadOnlyList<int> Lines);
+
 /// <summary>Result of an agent's <c>refactor</c> tool call.</summary>
 public sealed record AgentRefactorOutcome(
     string Kind,
     string? Action,
-    IReadOnlyList<string> ChangedFiles,
+    IReadOnlyList<AgentRefactorFile> ChangedFiles,
     IReadOnlyList<string> AvailableActions,
     string Message);
 
@@ -23,6 +26,10 @@ public sealed partial class EditorWindow
     /// <summary>Supplies <c>textDocument/codeAction</c> answers for <see cref="RefactorForAgentAsync"/> in place of the
     /// language servers: for tests.</summary>
     public Func<string, TextRange, string[], CancellationToken, Task<JsonElement>>? RefactorProvider { get; set; }
+
+    /// <summary>Supplies <c>workspace/executeCommand</c> execution for <see cref="RefactorForAgentAsync"/> in place of a
+    /// live language server: for tests.</summary>
+    public Func<string, JsonElement?, Func<JsonElement, Task<bool>>, CancellationToken, Task<JsonElement>>? RefactorCommandRunner { get; set; }
 
     /// <summary>Finds all references (declaration included) to the symbol at <paramref name="at"/> in
     /// <paramref name="path"/>.</summary>
@@ -37,8 +44,15 @@ public sealed partial class EditorWindow
         }
         else
         {
-            raw = await AskServerForAgentAsync(path,
-                client => client.ReferencesAsync(path, at.Line, at.Column, includeDeclaration: true, cancel), say, cancel);
+            string language = Language(path) ?? throw new InvalidOperationException($"{Path.GetFileName(path)} is neither Java nor Kotlin: no language server reads it");
+            raw = await AskServerForAgentAsync(path, client =>
+            {
+                if (!client.HasReferences)
+                {
+                    throw new InvalidOperationException($"The {(language == "kotlin" ? "Kotlin" : "Java")} language server does not offer references");
+                }
+                return client.ReferencesAsync(path, at.Line, at.Column, includeDeclaration: true, cancel);
+            }, say, cancel);
         }
         return await ResolveJvmLocationsForAgentAsync(raw, say, cancel);
     }
@@ -58,27 +72,35 @@ public sealed partial class EditorWindow
         {
             return await provider(path, at, normalized, cancel);
         }
+        string language = Language(path) ?? throw new InvalidOperationException($"{Path.GetFileName(path)} is neither Java nor Kotlin: no language server reads it");
+        string langLabel = language == "kotlin" ? "Kotlin" : "Java";
         if (normalized == "implementations")
         {
             IReadOnlyList<JvmLocation> impls = ImplementationFinder is { } finder
                 ? await finder(path, at, cancel)
-                : await AskServerForAgentAsync(path, client => client.ImplementationAsync(path, at.Line, at.Column, cancel), say, cancel);
+                : await AskServerForAgentAsync(path, client =>
+                {
+                    if (!client.HasImplementation)
+                    {
+                        throw new InvalidOperationException($"The {langLabel} language server does not offer implementations");
+                    }
+                    return client.ImplementationAsync(path, at.Line, at.Column, cancel);
+                }, say, cancel);
             IReadOnlyList<(string Path, TextPosition At)> resolved = await ResolveJvmLocationsForAgentAsync(impls, say, cancel);
             return [.. resolved.Select(r => new AgentHierarchyNode(Path.GetFileNameWithoutExtension(r.Path), "implementation", null, r.Path, r.At))];
         }
 
-        string language = Language(path) ?? throw new InvalidOperationException($"{Path.GetFileName(path)} is neither Java nor Kotlin: no language server reads it");
         if (normalized is "supertypes" or "subtypes")
         {
             IReadOnlyList<JvmHierarchyItem> items = await AskServerForAgentAsync(path, async client =>
             {
+                if (!client.HasTypeHierarchy)
+                {
+                    throw new InvalidOperationException($"The {langLabel} language server does not offer type hierarchy");
+                }
                 IReadOnlyList<JvmHierarchyItem> roots = await client.PrepareTypeHierarchyAsync(path, at.Line, at.Column, cancel);
                 if (roots.Count == 0)
                 {
-                    if (!client.HasTypeHierarchy)
-                    {
-                        throw new InvalidOperationException($"The {(language == "kotlin" ? "Kotlin" : "Java")} language server does not offer type hierarchy");
-                    }
                     return [];
                 }
                 List<JvmHierarchyItem> related = [];
@@ -98,13 +120,13 @@ public sealed partial class EditorWindow
         bool incoming = normalized == "callers";
         IReadOnlyList<JvmCallItem> calls = await AskServerForAgentAsync(path, async client =>
         {
+            if (!client.HasCallHierarchy)
+            {
+                throw new InvalidOperationException($"The {langLabel} language server does not offer call hierarchy");
+            }
             IReadOnlyList<JvmHierarchyItem> roots = await client.PrepareCallHierarchyAsync(path, at.Line, at.Column, cancel);
             if (roots.Count == 0)
             {
-                if (!client.HasCallHierarchy)
-                {
-                    throw new InvalidOperationException($"The {(language == "kotlin" ? "Kotlin" : "Java")} language server does not offer call hierarchy");
-                }
                 return [];
             }
             List<JvmCallItem> found = [];
@@ -213,7 +235,12 @@ public sealed partial class EditorWindow
         int startColumn = normalized == "optimize_imports" ? column ?? 1
             : column ?? throw new ArgumentException($"{normalized} needs the place it works on: path, line and column", nameof(column));
 
-        string full = Path.GetFullPath(path);
+        ProjectSession? expectedSession = Session;
+        long expectedGeneration = WorkspaceGeneration;
+        string expectedRoot = Session?.Root ?? Folder ?? throw new InvalidOperationException(Refusals.NoFolder);
+        bool liveServer = RefactorProvider is null && QuickFixProvider is null;
+
+        string full = PathNames.Canonical(Path.GetFullPath(path));
         OpenDocument? open = describe
             ? documents.GetValueOrDefault(full)
             : OpenDocumentBehind(full);
@@ -230,6 +257,23 @@ public sealed partial class EditorWindow
         {
             FileText disk = FileText.Load(full) ?? throw new InvalidDataException($"Cannot open binary file '{full}'.");
             snapshotBefore = new TextDocument(disk.Text).Snapshot;
+        }
+
+        void EnsureStillValid(string actionTitle, bool checkOriginalSnapshot = true)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if (WorkspaceGeneration != expectedGeneration || !ReferenceEquals(Session, expectedSession))
+            {
+                throw new InvalidOperationException($"'{actionTitle}' was not applied: the open folder changed meanwhile");
+            }
+            if (expectedSession is not null && !expectedSession.IsTrusted)
+            {
+                throw new InvalidOperationException(Refusals.Untrusted);
+            }
+            if (checkOriginalSnapshot && open is not null && !ReferenceEquals(open.Text.Snapshot, snapshotBefore))
+            {
+                throw new InvalidOperationException($"'{actionTitle}' was not applied: {open.Name} changed meanwhile");
+            }
         }
 
         TextRange range = AgentRange(snapshotBefore, full, startLine, startColumn, endLine, endColumn);
@@ -260,6 +304,8 @@ public sealed partial class EditorWindow
             }, say, cancel);
         }
 
+        EnsureStillValid(normalized, checkOriginalSnapshot: !describe);
+
         List<RefactorCandidate> candidates = ParseRefactorCandidates(rawActions, normalized);
         IReadOnlyList<string> available = [.. candidates.Select(c => c.Shown)];
         if (describe)
@@ -281,10 +327,7 @@ public sealed partial class EditorWindow
               ?? throw new InvalidOperationException($"No {normalized} action '{wanted}' here; offered: {string.Join("; ", available)}")
             : candidates[0];
 
-        if (!ReferenceEquals(open!.Text.Snapshot, snapshotBefore))
-        {
-            throw new InvalidOperationException($"'{chosen.Title}' was not applied: {open.Name} changed meanwhile");
-        }
+        EnsureStillValid(chosen.Title);
 
         JsonElement? workspaceEdit = chosen.Edit;
         (string Command, JsonElement? Arguments)? command = chosen.Command;
@@ -292,78 +335,117 @@ public sealed partial class EditorWindow
         if (workspaceEdit is null && command is null && chosen.Unresolved is { } unresolved)
         {
             JsonElement resolved = await ResolveQuickFixAsync(full, unresolved, cancel);
-            if (!ReferenceEquals(open.Text.Snapshot, snapshotBefore))
-            {
-                throw new InvalidOperationException($"'{chosen.Title}' was not applied: {open.Name} changed meanwhile");
-            }
+            EnsureStillValid(chosen.Title);
             workspaceEdit = ExtractWorkspaceEdit(resolved);
             command = ExtractServerCommand(resolved);
         }
 
-        if (workspaceEdit is { } edit)
+        if (workspaceEdit is null && command is null)
         {
-            IReadOnlyList<string> changed = ApplyAgentWorkspaceEdit(edit, chosen.Title);
-            string msg = changed.Count == 0
-                ? $"'{chosen.Title}' made no changes"
-                : $"Applied '{chosen.Title}' to {Plural.Of(changed.Count, "file")}";
-            return new AgentRefactorOutcome(normalized, chosen.Title, changed, available, msg);
+            throw new InvalidOperationException($"'{chosen.Title}' cannot be applied automatically: its language server did not supply an edit");
         }
 
-        if (command is { } serverCommand && activeClient is not null)
+        List<AgentRefactorFile> changedAll = [];
+        if (workspaceEdit is { } directEdit)
         {
-            List<string> changedViaCommand = [];
-            string? editError = null;
-            await activeClient.ExecuteCommandAsync(serverCommand.Command, serverCommand.Arguments, async incomingEdit =>
+            changedAll.AddRange(ApplyAgentWorkspaceEdit(directEdit, chosen.Title, expectedRoot, verifySentSnapshots: liveServer));
+        }
+
+        if (command is { } serverCommand)
+        {
+            Func<string, JsonElement?, Func<JsonElement, Task<bool>>, CancellationToken, Task<JsonElement>>? runner =
+                RefactorCommandRunner is not null
+                    ? RefactorCommandRunner
+                    : activeClient is not null
+                        ? activeClient.ExecuteCommandAsync
+                        : null;
+            if (runner is null)
             {
-                await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+                if (workspaceEdit is null)
                 {
-                    try
-                    {
-                        IReadOnlyList<string> applied = ApplyAgentWorkspaceEdit(incomingEdit, chosen.Title);
-                        changedViaCommand.AddRange(applied);
-                    }
-                    catch (Exception error)
-                    {
-                        editError = error.Message;
-                    }
-                });
-                return editError is null;
-            }, cancel);
-            if (editError is not null)
-            {
-                throw new InvalidOperationException(editError);
+                    throw new InvalidOperationException($"'{chosen.Title}' requires language server command '{serverCommand.Command}', which is not running");
+                }
             }
-            IReadOnlyList<string> distinctChanged = [.. changedViaCommand.Distinct(PathNames.Comparer)];
-            string msg = distinctChanged.Count == 0
-                ? $"'{chosen.Title}' made no changes"
-                : $"Applied '{chosen.Title}' to {Plural.Of(distinctChanged.Count, "file")}";
-            return new AgentRefactorOutcome(normalized, chosen.Title, distinctChanged, available, msg);
+            else
+            {
+                string? editError = null;
+                JsonElement commandResult = await runner(serverCommand.Command, serverCommand.Arguments, async incomingEdit =>
+                {
+                    bool ok = false;
+                    await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+                    {
+                        try
+                        {
+                            EnsureStillValid(chosen.Title, checkOriginalSnapshot: false);
+                            IReadOnlyList<AgentRefactorFile> applied = ApplyAgentWorkspaceEdit(incomingEdit, chosen.Title, expectedRoot, verifySentSnapshots: liveServer);
+                            changedAll.AddRange(applied);
+                            ok = true;
+                        }
+                        catch (Exception error)
+                        {
+                            editError = error.Message;
+                            ok = false;
+                        }
+                    });
+                    return ok;
+                }, cancel);
+                if (editError is not null)
+                {
+                    throw new InvalidOperationException(editError);
+                }
+                EnsureStillValid(chosen.Title, checkOriginalSnapshot: false);
+                if (LooksLikeWorkspaceEdit(commandResult))
+                {
+                    changedAll.AddRange(ApplyAgentWorkspaceEdit(commandResult, chosen.Title, expectedRoot, verifySentSnapshots: liveServer));
+                }
+            }
         }
 
-        throw new InvalidOperationException($"'{chosen.Title}' cannot be applied automatically: its language server did not supply an edit");
+        IReadOnlyList<AgentRefactorFile> merged = MergeRefactorFiles(changedAll);
+        string msg = merged.Count == 0
+            ? $"'{chosen.Title}' made no changes"
+            : $"Applied '{chosen.Title}' to {Plural.Of(merged.Count, "file")}";
+        return new AgentRefactorOutcome(normalized, chosen.Title, merged, available, msg);
     }
 
+    private static bool LooksLikeWorkspaceEdit(JsonElement element) =>
+        element.ValueKind == JsonValueKind.Object
+        && ((element.TryGetProperty("changes", out JsonElement c) && c.ValueKind == JsonValueKind.Object)
+            || (element.TryGetProperty("documentChanges", out JsonElement dc) && dc.ValueKind == JsonValueKind.Array));
+
+    private static IReadOnlyList<AgentRefactorFile> MergeRefactorFiles(IReadOnlyList<AgentRefactorFile> items) =>
+        [.. items.GroupBy(f => f.Path, PathNames.Comparer)
+            .Select(g => new AgentRefactorFile(g.Key, "changed", [.. g.SelectMany(f => f.Lines).Distinct().Order()]))];
+
     /// <summary>Validates and applies an LSP <c>WorkspaceEdit</c> for an agent, ensuring every target file is inside
-    /// <see cref="Mcp.AgentReach.Changes"/> and writable before modifying any file, applying each file as one Undo step
-    /// behind the person's tab, and saving every changed file.</summary>
-    private IReadOnlyList<string> ApplyAgentWorkspaceEdit(JsonElement workspaceEdit, string label)
+    /// <see cref="Mcp.AgentReach.Changes"/>, matches the snapshot the server saw (for live servers), and is writable on
+    /// disk before modifying or saving any file; applies each file as one Undo step behind the person's tab.</summary>
+    private IReadOnlyList<AgentRefactorFile> ApplyAgentWorkspaceEdit(JsonElement workspaceEdit, string label, string expectedRoot, bool verifySentSnapshots)
     {
         UiThread.Check();
-        string root = Session?.Root ?? Folder ?? throw new InvalidOperationException(Refusals.NoFolder);
-        Dictionary<string, JsonElement> files = JvmSemanticEdits.Documents(workspaceEdit, root,
+        Dictionary<string, JsonElement> files = JvmSemanticEdits.Documents(workspaceEdit, expectedRoot,
             p => sentSources.TryGetValue(p, out (int Version, TextSnapshot Text) v) ? v.Version : null);
-        List<(OpenDocument Document, TextEdit[] Edits)> planned = [];
+        List<(OpenDocument Document, TextEdit[] Edits, int[] Lines)> planned = [];
         foreach ((string target, JsonElement editsElement) in files)
         {
             string canonical = PathNames.Canonical(target);
-            if (!Mcp.AgentReach.Changes(canonical, Folder))
+            if (!Mcp.AgentReach.Changes(canonical, expectedRoot))
             {
-                throw new InvalidOperationException($"'{label}' was not applied: {canonical} is outside {Folder}");
+                throw new InvalidOperationException($"'{label}' was not applied: {canonical} is outside {expectedRoot}");
+            }
+            if (File.Exists(canonical) && (File.GetAttributes(canonical) & FileAttributes.ReadOnly) != 0)
+            {
+                throw new InvalidOperationException($"'{label}' was not applied: {Path.GetFileName(canonical)} is read-only");
             }
             OpenDocument doc = OpenDocumentBehind(canonical);
-            if (doc.Text.IsReadOnly)
+            if (AgentSaveRefusal(doc) is { } refusal)
             {
-                throw new InvalidOperationException($"'{label}' was not applied: {doc.Name} is read-only");
+                throw new InvalidOperationException($"'{label}' was not applied: {doc.Name} ({refusal})");
+            }
+            if (verifySentSnapshots && sentSources.TryGetValue(canonical, out (int Version, TextSnapshot Text) sent)
+                && !ReferenceEquals(doc.Text.Snapshot, sent.Text))
+            {
+                throw new InvalidOperationException($"'{label}' was not applied: {doc.Name} changed since the language server last saw it");
             }
             TextSnapshot source = doc.Text.Snapshot;
             TextEdit[] edits = [.. editsElement.EnumerateArray()
@@ -380,11 +462,12 @@ public sealed partial class EditorWindow
             }
             if (edits.Length > 0)
             {
-                planned.Add((doc, edits));
+                int[] lines = [.. edits.Select(e => source.GetPosition(e.Start).Line + 1).Distinct().Order()];
+                planned.Add((doc, edits, lines));
             }
         }
-        List<string> changed = [];
-        foreach ((OpenDocument doc, TextEdit[] edits) in planned)
+        List<AgentRefactorFile> changed = [];
+        foreach ((OpenDocument doc, TextEdit[] edits, int[] lines) in planned)
         {
             ApplyEditsAsOneUndo(doc, edits);
             (string? refused, _) = SaveDocumentForAgent(doc);
@@ -392,7 +475,7 @@ public sealed partial class EditorWindow
             {
                 throw new InvalidOperationException($"Applied '{label}' to {doc.Name}, but could not save it: {refused}");
             }
-            changed.Add(doc.Path);
+            changed.Add(new AgentRefactorFile(doc.Path, "changed", lines));
         }
         return changed;
     }
@@ -453,7 +536,7 @@ public sealed partial class EditorWindow
             }
             bool preferred = item.TryGetProperty("isPreferred", out JsonElement p) && p.ValueKind == JsonValueKind.True;
             JsonElement? edit = ExtractWorkspaceEdit(item);
-            (string Command, JsonElement? Arguments)? cmd = edit is null ? ExtractServerCommand(item) : null;
+            (string Command, JsonElement? Arguments)? cmd = ExtractServerCommand(item);
             JsonElement? unresolved = edit is null && cmd is null && item.TryGetProperty("data", out JsonElement data)
                 && data.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined)
                 ? item.Clone()

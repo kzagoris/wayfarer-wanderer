@@ -111,15 +111,46 @@ public sealed class McpPhase4Tests
         Assert.Contains("<dependencies>", createdDeps, StringComparison.Ordinal);
         Assert.Contains("<artifactId>guava</artifactId>", createdDeps, StringComparison.Ordinal);
 
-        string kts = "plugins { java }\n\ndependencies {\n    implementation(\"org.slf4j:slf4j-api:2.0.16\")\n}\n";
-        string updatedKts = BuildDependencyEdits.AddToGradle(kts, kotlinDsl: true, guava, "COMPILE");
-        Assert.Contains("implementation(\"com.google.guava:guava:33.3.1-jre\")", updatedKts, StringComparison.Ordinal);
+        // Inline <dependencies></dependencies>, self-closing <dependencies/> and transitive=false produce valid XML.
+        string inlinePom = "<project><dependencies></dependencies></project>";
+        string updatedInlinePom = BuildDependencyEdits.AddToPom(inlinePom, guava, transitive: false);
+        Assert.Contains("<exclusions>", updatedInlinePom, StringComparison.Ordinal);
+        Assert.Contains("<artifactId>*</artifactId>", updatedInlinePom, StringComparison.Ordinal);
+        Assert.True(updatedInlinePom.IndexOf("<dependency>", StringComparison.Ordinal) > updatedInlinePom.IndexOf("<dependencies>", StringComparison.Ordinal));
+        Assert.True(updatedInlinePom.IndexOf("</dependency>", StringComparison.Ordinal) < updatedInlinePom.IndexOf("</dependencies>", StringComparison.Ordinal));
+
+        string selfClosingPom = "<project>\n  <dependencies/>\n</project>\n";
+        string updatedSelfClosingPom = BuildDependencyEdits.AddToPom(selfClosingPom, guava);
+        Assert.DoesNotContain("<dependencies/>", updatedSelfClosingPom, StringComparison.Ordinal);
+        Assert.Contains("<artifactId>guava</artifactId>", updatedSelfClosingPom, StringComparison.Ordinal);
+
+        // Gradle: skips buildscript { dependencies { } } and commented blocks; handles inline dependencies { } and transitive=false.
+        string ktsWithBuildscript = """
+            buildscript {
+                dependencies {
+                    classpath("com.example:plugin:1.0")
+                }
+            }
+            // dependencies {
+            // }
+            dependencies {
+                implementation("org.slf4j:slf4j-api:2.0.16")
+            }
+            """;
+        string updatedKts = BuildDependencyEdits.AddToGradle(ktsWithBuildscript, kotlinDsl: true, guava, "COMPILE", transitive: false);
+        Assert.Contains("implementation(\"com.google.guava:guava:33.3.1-jre\") { isTransitive = false }", updatedKts, StringComparison.Ordinal);
+        Assert.True(updatedKts.IndexOf("com.google.guava", StringComparison.Ordinal) > updatedKts.IndexOf("slf4j-api", StringComparison.Ordinal));
         Assert.Throws<InvalidOperationException>(() => BuildDependencyEdits.AddToGradle(updatedKts, kotlinDsl: true, guava));
 
-        string groovy = "plugins { id 'java' }\n";
-        string updatedGroovy = BuildDependencyEdits.AddToGradle(groovy, kotlinDsl: false, guava, "TEST");
-        Assert.Contains("dependencies {", updatedGroovy, StringComparison.Ordinal);
-        Assert.Contains("testImplementation 'com.google.guava:guava:33.3.1-jre'", updatedGroovy, StringComparison.Ordinal);
+        string inlineGradle = "plugins { id 'java' }\ndependencies { }\n";
+        string updatedInlineGradle = BuildDependencyEdits.AddToGradle(inlineGradle, kotlinDsl: false, guava, "TEST", transitive: false);
+        Assert.Contains("testImplementation('com.google.guava:guava:33.3.1-jre') { transitive = false }", updatedInlineGradle, StringComparison.Ordinal);
+        Assert.True(updatedInlineGradle.IndexOf("com.google.guava", StringComparison.Ordinal) < updatedInlineGradle.LastIndexOf('}'));
+
+        // Path traversal coordinates are rejected.
+        Assert.Throws<ArgumentException>(() => BuildDependencyEdits.ParseCoordinates("../evil:artifact:1.0"));
+        Assert.Throws<ArgumentException>(() => BuildDependencyEdits.ParseCoordinates("com.example:../evil:1.0"));
+        Assert.Throws<ArgumentException>(() => BuildDependencyEdits.ParseCoordinates("com.example:a/b:1.0"));
     }
 
     [AvaloniaFact]
@@ -342,6 +373,7 @@ public sealed class McpPhase4Tests
             });
             JsonElement descJson = McpWindowTests.Json(described);
             Assert.Empty(descJson.GetProperty("files").EnumerateArray());
+            Assert.Null(window.FindOpenDocument(targetFile));
             Assert.Contains("Organize imports [source.organizeImports]", McpWindowTests.Text(described), StringComparison.Ordinal);
             Assert.Contains("import java.util.List;", File.ReadAllText(targetFile), StringComparison.Ordinal);
 
@@ -353,9 +385,16 @@ public sealed class McpPhase4Tests
             });
             JsonElement orgJson = McpWindowTests.Json(organized);
             Assert.Equal("Organize imports", orgJson.GetProperty("action").GetString());
+            Assert.Equal("Calc.java", orgJson.GetProperty("files")[0].GetProperty("path").GetString());
+            Assert.Equal("changed", orgJson.GetProperty("files")[0].GetProperty("change").GetString());
             Assert.Equal(personFile, window.SourcePath);
             Assert.Equal(personCaret, window.Editor.CaretPosition);
             Assert.DoesNotContain("import java.util.List;", File.ReadAllText(targetFile), StringComparison.Ordinal);
+            // Single Undo step restores the removed imports.
+            TextDocument calcDoc = window.FindOpenDocument(targetFile)!;
+            calcDoc.Undo();
+            Assert.Contains("import java.util.List;", calcDoc.Snapshot.ToString(), StringComparison.Ordinal);
+            calcDoc.Redo();
 
             // Apply extract_variable on line 2 (after imports removed).
             CallToolResult extracted = await McpWindowTests.CallAsync(agent, McpTools.Refactor, new()
@@ -369,6 +408,90 @@ public sealed class McpPhase4Tests
             });
             Assert.Contains("Extract to local variable", McpWindowTests.Text(extracted), StringComparison.Ordinal);
             Assert.Contains("int result = a + b;", File.ReadAllText(targetFile), StringComparison.Ordinal);
+
+            // Preflight refuses multi-file edit when second file is read-only, leaving the first file untouched.
+            string readOnlySecond = Path.Combine(folder, "Locked.java");
+            File.WriteAllText(readOnlySecond, "class Locked {}\n");
+            File.SetAttributes(readOnlySecond, FileAttributes.ReadOnly);
+            try
+            {
+                string lockedUri = new Uri(readOnlySecond).AbsoluteUri;
+                string beforeCalc = File.ReadAllText(targetFile);
+                window.RefactorProvider = (_, _, _, _) =>
+                {
+                    using JsonDocument doc = JsonDocument.Parse($$"""
+                        [
+                          {
+                            "title": "Inline helper",
+                            "kind": "refactor.inline",
+                            "edit": {
+                              "changes": {
+                                "{{targetUri}}": [
+                                  { "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 5 } }, "newText": "final class" }
+                                ],
+                                "{{lockedUri}}": [
+                                  { "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 5 } }, "newText": "final class" }
+                                ]
+                              }
+                            }
+                          }
+                        ]
+                        """);
+                    return Task.FromResult(doc.RootElement.Clone());
+                };
+                await McpWindowTests.Refused(agent, McpTools.Refactor, new()
+                {
+                    ["kind"] = "inline",
+                    ["path"] = "Calc.java",
+                    ["line"] = 1,
+                    ["column"] = 1,
+                });
+                Assert.Equal(beforeCalc, File.ReadAllText(targetFile));
+            }
+            finally
+            {
+                File.SetAttributes(readOnlySecond, FileAttributes.Normal);
+            }
+
+            // Cancelled command callback never applies an edit after cancellation.
+            string beforeCancel = File.ReadAllText(targetFile);
+            window.RefactorProvider = (_, _, _, _) =>
+            {
+                using JsonDocument doc = JsonDocument.Parse("""
+                    [
+                      {
+                        "title": "Organize imports",
+                        "kind": "source.organizeImports",
+                        "command": { "command": "java.action.organizeImports", "arguments": [] }
+                      }
+                    ]
+                    """);
+                return Task.FromResult(doc.RootElement.Clone());
+            };
+            using CancellationTokenSource cancelCall = new();
+            window.RefactorCommandRunner = async (_, _, applyEdit, _) =>
+            {
+                cancelCall.Cancel();
+                using JsonDocument editDoc = JsonDocument.Parse($$"""
+                    {
+                      "changes": {
+                        "{{targetUri}}": [
+                          { "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 5 } }, "newText": "BROKEN" }
+                        ]
+                      }
+                    }
+                    """);
+                bool accepted = await applyEdit(editDoc.RootElement.Clone());
+                Assert.False(accepted);
+                using JsonDocument empty = JsonDocument.Parse("null");
+                return empty.RootElement.Clone();
+            };
+            await Assert.ThrowsAnyAsync<Exception>(() => McpWindowTests.Until(agent.CallToolAsync(McpTools.Refactor, new Dictionary<string, object?>
+            {
+                ["kind"] = "optimize_imports",
+                ["path"] = "Calc.java",
+            }, cancellationToken: cancelCall.Token).AsTask()));
+            Assert.Equal(beforeCancel, File.ReadAllText(targetFile));
 
             // Unknown refactoring kind is refused.
             await McpWindowTests.Refused(agent, McpTools.Refactor, new()
@@ -544,11 +667,62 @@ public sealed class McpPhase4Tests
 
             CallToolResult refusedAction = await McpWindowTests.Refused(agent, McpTools.IdeAction, new() { ["action"] = EditorActions.DebugAttach });
             Assert.Contains("trust", McpWindowTests.Text(refusedAction), StringComparison.OrdinalIgnoreCase);
+
+            // Safe Mode allows project_structure(read) but refuses write actions!
+            CallToolResult allowedStructRead = await McpWindowTests.CallAsync(agent, McpTools.ProjectStructure, []);
+            Assert.Contains("untrusted4", McpWindowTests.Text(allowedStructRead), StringComparison.OrdinalIgnoreCase);
+
+            string firstJdk = JdkRegistry.Current.All().First().Name;
+            CallToolResult refusedStructWrite = await McpWindowTests.Refused(agent, McpTools.ProjectStructure, new()
+            {
+                ["action"] = "set_project_jdk",
+                ["jdk"] = firstJdk,
+            });
+            Assert.Contains("trust", McpWindowTests.Text(refusedStructWrite), StringComparison.OrdinalIgnoreCase);
         }
         finally
         {
             untrustedWindow.Close();
             Directory.Delete(untrusted, recursive: true);
+        }
+
+        // 4. Symlinked .idea/libraries pointing outside workspace is refused on library_add and project_structure(remove_library).
+        string linkedIdea = CreateIdeaProject();
+        string outsideLibs = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-outside-libs-").FullName);
+        File.WriteAllText(Path.Combine(outsideLibs, "secret.xml"), """
+            <component name="libraryTable">
+              <library name="secret-lib" type="repository">
+                <properties maven-id="com.secret:lib:1.0" />
+                <CLASSES><root url="jar://$MAVEN_REPOSITORY$/com/secret/lib/1.0/lib-1.0.jar!/" /></CLASSES>
+              </library>
+            </component>
+            """);
+        Directory.CreateSymbolicLink(Path.Combine(linkedIdea, ".idea", "libraries"), outsideLibs);
+        WorkspaceTrust.Trust(linkedIdea);
+        EditorWindow linkedWindow = await OpenedAsync(linkedIdea, null);
+        try
+        {
+            await using McpClient agent = await McpWindowTests.ConnectAsync(linkedWindow);
+            CallToolResult readLinked = await McpWindowTests.CallAsync(agent, McpTools.ProjectStructure, []);
+            Assert.Empty(McpWindowTests.Json(readLinked).GetProperty("libraries").EnumerateArray());
+            await McpWindowTests.Refused(agent, McpTools.LibraryAdd, new()
+            {
+                ["coordinates"] = "com.google.code.gson:gson:2.11.0",
+                ["sources"] = false,
+            });
+            await McpWindowTests.Refused(agent, McpTools.ProjectStructure, new()
+            {
+                ["action"] = "remove_library",
+                ["library"] = "secret-lib",
+            });
+            Assert.True(File.Exists(Path.Combine(outsideLibs, "secret.xml")));
+        }
+        finally
+        {
+            linkedWindow.Close();
+            WorkspaceTrust.TakeBack(linkedIdea);
+            Directory.Delete(linkedIdea, recursive: true);
+            Directory.Delete(outsideLibs, recursive: true);
         }
     }
 
@@ -651,11 +825,62 @@ public sealed class McpPhase4Tests
             string output;
             lock (stdoutBuf) output = stdoutBuf.ToString();
             Assert.Contains("RESULT=42", output, StringComparison.Ordinal);
+
+            // Second live JDWP attach: let the remote JVM exit on its own via debug_continue and verify IDE returns to idle!
+            int exitPort = FreeLoopbackPort();
+            ProcessStartInfo exitStart = new(java,
+            [
+                $"-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=127.0.0.1:{exitPort}",
+                "-cp", outDir, "Main",
+            ])
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            using Process exitJvm = Process.Start(exitStart)!;
+            TaskCompletionSource exitReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            exitJvm.OutputDataReceived += (_, e) =>
+            {
+                if (e.Data is not null && e.Data.Contains("Listening for transport dt_socket", StringComparison.Ordinal))
+                    exitReady.TrySetResult();
+            };
+            exitJvm.ErrorDataReceived += (_, e) =>
+            {
+                if (e.Data is not null && e.Data.Contains("Listening for transport dt_socket", StringComparison.Ordinal))
+                    exitReady.TrySetResult();
+            };
+            exitJvm.BeginOutputReadLine();
+            exitJvm.BeginErrorReadLine();
+            try
+            {
+                await exitReady.Task.WaitAsync(TimeSpan.FromSeconds(15), Cancel);
+                CallToolResult attached2 = await McpWindowTests.CallAsync(agent, McpTools.DebugAttach, new()
+                {
+                    ["host"] = "127.0.0.1",
+                    ["port"] = exitPort,
+                    ["waitSeconds"] = 20,
+                });
+                Assert.Equal("paused", McpWindowTests.Json(attached2).GetProperty("state").GetString());
+
+                // Continue -> JVM exits on its own -> IDE transitions to idle automatically without calling stop!
+                CallToolResult continued = await McpWindowTests.CallAsync(agent, McpTools.DebugContinue, new() { ["waitSeconds"] = 15 });
+                Assert.Equal("idle", McpWindowTests.Json(continued).GetProperty("state").GetString());
+                await McpWindowTests.Pumped(() => window.Session?.IsDebugging == false, TimeSpan.FromSeconds(10));
+                Assert.False(window.Session!.IsDebugging);
+                await exitJvm.WaitForExitAsync(Cancel).WaitAsync(TimeSpan.FromSeconds(10), Cancel);
+                Assert.Equal(0, exitJvm.ExitCode);
+            }
+            finally
+            {
+                try { if (!exitJvm.HasExited) exitJvm.Kill(entireProcessTree: true); } catch { }
+            }
         }
         finally
         {
             try { if (!liveJvm.HasExited) liveJvm.Kill(entireProcessTree: true); } catch { }
             window.Close();
+            WorkspaceTrust.TakeBack(folder);
             Directory.Delete(folder, recursive: true);
         }
     }

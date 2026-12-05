@@ -1,6 +1,6 @@
 # Wayfarer as an MCP server, as Passenger is
 
-**Status:** plan (2026-12-05). Phases 0–3 done and reviewed; Phase 4 implemented, pending review.
+**Status:** plan (2026-12-05). Phases 0–4 done and reviewed.
 
 **Goal** An agent (Claude Code, Codex, OpenCode, Claude Desktop) drives the Wayfarer window the person has open, the way
 it drives Passenger today: it reads and edits code through the editor, asks JDT LS and `kotlin-lsp` about symbols,
@@ -761,6 +761,67 @@ passed 1/1. The full suite passed 885 tests with 45 skipped and 0 failed (930 to
     failed (including live JDWP `debug_attach` hitting a breakpoint, evaluating an expression, and detaching cleanly).
   - Full suite (`JAVA_HOME` at `temurin-26.0.2+101`): 937 total, 891 passed, 44 skipped, 2 failed prior to updating
     `NavigationTests.NavigateMenuListsThePopups` (fixed, 39/39) and `FxmlControllerSyncTests` load flake (re-ran 11/11).
+
+### Phase 4 review
+
+Reviewed `80d0c26..1b02fb7` with GPT-6.2 Sol (high effort): ten important findings, three nits and two exposed
+pre-existing issues. Every finding was verified against the code and settled:
+
+1. **IntelliJ project tools could read, write or delete outside the workspace.** *Fixed.* Added `ValidateIdeaPath`,
+   `IsIdeaPathReadable` and `SafeIdeaLibraries` in `WayfarerTools.Project.cs` checking canonical paths and existing
+   ancestors against `AgentReach.Reads`/`Changes` before every `.idea/misc.xml`, `.idea/libraries`, library XML and
+   `.iml` read, write or delete. Tested with a symlinked `.idea/libraries` pointing outside the folder.
+2. **Safe Mode still permitted `project_structure` writes.** *Fixed.* Kept `project_structure(read)` available in Safe
+   Mode, revalidated `EnsureCurrent` after waiting for import, and refused every mutating action with `Refusals.Untrusted`
+   while `!session.IsTrusted`. Tested in `McpPhase4Tests`.
+3. **Refactors could apply after cancellation or to text the server never saw.** *Fixed.* `RefactorForAgentAsync`
+   captures `Session`, `WorkspaceGeneration` and root, revalidates them (plus trust and cancellation) at every commit
+   point including inside `workspace/executeCommand`'s UI callback, checks open documents against `sentSources` snapshots
+   on live servers, and preflights `AgentReach.Changes`, read-only attributes and `AgentSaveRefusal` across all targets
+   before mutating any file. Tested with read-only second file and cancelled command callback.
+4. **Maven classifier downloads lacked a repository boundary.** *Fixed.* `BuildDependencyEdits.ParseCoordinates` and
+   `ValidateClassifier` reject path separators, `..` and unsafe characters; `MavenCentral.FetchAsync` checks canonical
+   containment under the local repository and stages downloads in unique exclusively created sibling `.part` files.
+5. **`library_add` could save a broken build file or ignore `transitive: false`.** *Fixed.* `BuildDependencyEdits` now
+   finds `<dependencies>` structurally (handling `<dependencies/>` and inline `<dependencies></dependencies>`), validates
+   resulting XML with `XmlReader`, scans Gradle with a comment/string-aware top-level brace scanner (skipping
+   `buildscript { dependencies { } }` and comments, handling inline `dependencies { }`), and honors `transitive: false`
+   in both Maven (`<exclusions>`) and Gradle (`isTransitive = false` / `transitive = false`).
+6. **Cancelling `debug_attach` could leave a debugger running.** *Fixed.* `ProjectSession.AttachDebugAsync` now takes a
+   startup-only `CancellationToken` and `onStartupSettled` signal; `WayfarerTools.DebugAttach` uses a single deadline,
+   cancels and awaits only that attach on timeout or caller disconnect (without touching imports), and revalidates
+   `EnsureCurrent` before returning.
+7. **A remote JVM that exited left the IDE busy.** *Fixed.* `JvmInteractiveDebugger.AttachAsync` subscribes to DAP
+   `terminated` so `ObserveAttachedEndAsync` converges `terminated` and EOF into idempotent `StopAsync()`, skipping the
+   2s `disconnect` wait when `remoteTerminated` is already true. Tested with a live JDWP JVM exiting via `debug_continue`.
+8. **Refactor command handling could omit work or leak across commands.** *Fixed.* `RefactorCandidate` keeps both `edit`
+   and `command` (applying `edit` then executing `command` and applying any returned `WorkspaceEdit`), and
+   `JvmLanguageClient.ExecuteCommandAsync` scopes `commandEdits` to a per-command cancellation token so late callbacks
+   from a cancelled command are rejected.
+9. **UI navigation could publish stale results and dropped `jdt://` usages.** *Fixed.* `EditorWindow.Usages.cs` captures
+   `WorkspaceGeneration` and `TextSnapshot`, resolves `jdt://` locations in Find Usages too, and revalidates before
+   updating `FindTool` or navigating. `WayfarerTools.Code.cs` revalidates `EnsureCurrentCall` after snippet enrichment.
+10. **Tests missed failure paths and exact tool sets.** *Fixed.* Added regression tests for symlinked `.idea/libraries`,
+    Safe Mode `project_structure` writes, single-Undo and no-tab `describe`, read-only multi-file preflight, cancelled
+    command callback, POM/Gradle edge cases, coordinate traversal, remote JVM exit, and exact set + `ConnectedTool.Asks`
+    assertions in `McpWindowTests`.
+
+Nits:
+- **Capability gating and negative coordinates.** *Fixed:* `HasReferences`, `HasImplementation`, `HasTypeHierarchy` and
+  `HasCallHierarchy` now gate before requests; `JvmNavigation.TryReadRange` rejects negative coordinates.
+- **Usage paging loop and `within` pre-filtering.** *Fixed:* `Usages` filters by canonical `within` and `from` before
+  reading snippets, and `FitSingleFileUsages` advances past a single oversized line instead of repeating `from`.
+- **Passenger response compatibility.** *Fixed:* `HierarchyEntry` includes `Detail` alongside `Kind`/`Container`, and
+  `RefactorAnswer.Files` emits structured `RefactorFile(Path, Change, Lines)` entries.
+
+Pre-existing issues exposed by Phase 4:
+- **Debugger source path containment.** *Fixed:* `WayfarerDebugAdapter.java` now rejects absolute source paths and
+  verifies `toRealPath().startsWith(canonicalRoot)` under each source root.
+- **Trust revocation leaving active operations running.** *Fixed:* `EditorWindow.Trust.cs` cancels active session
+  operations (`session.CancelAsync()`) when workspace trust is revoked.
+
+**Review suite.** Build: 0 warnings, 0 errors. Focused MCP & review suite (`McpPhase4Tests`, `McpWindowTests`,
+`McpConsentTests`, `McpRefactorTests`, `McpIdeTests`): 45 passed, 0 failed.
 
 ## Phase 5: optional
 

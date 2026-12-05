@@ -42,12 +42,17 @@ public sealed partial class EditorWindow
         {
             return;
         }
+        long generation = WorkspaceGeneration;
         TextDocument text = Editor.Document;
+        TextSnapshot snapshot = text.Snapshot;
         int offset = Editor.Selections.Primary.Caret;
         TextPosition at = Editor.CaretPosition;
-        string symbolLabel = SymbolWordAt(text.Snapshot, offset) ?? $"{Path.GetFileName(path)}:{at.Line + 1}:{at.Column + 1}";
+        string symbolLabel = SymbolWordAt(snapshot, offset) ?? $"{Path.GetFileName(path)}:{at.Line + 1}:{at.Column + 1}";
+        bool StillSame() => WorkspaceGeneration == generation && SourcePath == path && ReferenceEquals(Editor.Document, text)
+            && ReferenceEquals(text.Snapshot, snapshot) && Editor.Selections.Primary.Caret == offset;
+
         IReadOnlyList<JvmLocation>? found = await ReferencesAsync(path, at, includeDeclaration: true, semanticLifetime.Token);
-        if (SourcePath != path || !ReferenceEquals(Editor.Document, text) || Editor.Selections.Primary.Caret != offset)
+        if (!StillSame())
         {
             return;
         }
@@ -58,7 +63,16 @@ public sealed partial class EditorWindow
                 : "Usages are found once the folder is trusted and its project read";
             return;
         }
-        List<SearchMatch> rows = await ToSearchMatchesAsync(found, semanticLifetime.Token);
+        List<(string Path, TextPosition At, int EndLine, int EndColumn)> resolved = await ResolveLocationsForUiAsync(found, semanticLifetime.Token);
+        if (!StillSame())
+        {
+            return;
+        }
+        List<SearchMatch> rows = await ToSearchMatchesAsync(resolved, semanticLifetime.Token);
+        if (!StillSame())
+        {
+            return;
+        }
         FindTool.ShowUsages($"'{symbolLabel}'", rows, Session?.Root);
         ToolDock.Show(ToolWindowIds.Find);
         StatusText = rows.Count == 0
@@ -74,12 +88,17 @@ public sealed partial class EditorWindow
         {
             return;
         }
+        long generation = WorkspaceGeneration;
         TextDocument text = Editor.Document;
+        TextSnapshot snapshot = text.Snapshot;
         int offset = Editor.Selections.Primary.Caret;
         TextPosition at = Editor.CaretPosition;
-        string symbolLabel = SymbolWordAt(text.Snapshot, offset) ?? $"{Path.GetFileName(path)}:{at.Line + 1}:{at.Column + 1}";
+        string symbolLabel = SymbolWordAt(snapshot, offset) ?? $"{Path.GetFileName(path)}:{at.Line + 1}:{at.Column + 1}";
+        bool StillSame() => WorkspaceGeneration == generation && SourcePath == path && ReferenceEquals(Editor.Document, text)
+            && ReferenceEquals(text.Snapshot, snapshot) && Editor.Selections.Primary.Caret == offset;
+
         IReadOnlyList<JvmLocation>? found = await ImplementationsAsync(path, at, semanticLifetime.Token);
-        if (SourcePath != path || !ReferenceEquals(Editor.Document, text) || Editor.Selections.Primary.Caret != offset)
+        if (!StillSame())
         {
             return;
         }
@@ -90,7 +109,11 @@ public sealed partial class EditorWindow
                 : "Implementations are found once the folder is trusted and its project read";
             return;
         }
-        List<(string Path, TextPosition At)> resolved = await ResolveLocationsForUiAsync(found, semanticLifetime.Token);
+        List<(string Path, TextPosition At, int EndLine, int EndColumn)> resolved = await ResolveLocationsForUiAsync(found, semanticLifetime.Token);
+        if (!StillSame())
+        {
+            return;
+        }
         if (resolved.Count == 0)
         {
             StatusText = "No implementations found at the caret";
@@ -101,9 +124,11 @@ public sealed partial class EditorWindow
             NavigateTo(resolved[0].Path, resolved[0].At);
             return;
         }
-        List<SearchMatch> rows = await ToSearchMatchesAsync(
-            [.. resolved.Select(r => new JvmLocation(new Uri(r.Path).AbsoluteUri, r.Path, r.At.Line, r.At.Column, r.At.Line, r.At.Column))],
-            semanticLifetime.Token);
+        List<SearchMatch> rows = await ToSearchMatchesAsync(resolved, semanticLifetime.Token);
+        if (!StillSame())
+        {
+            return;
+        }
         FindTool.ShowUsages($"implementations of '{symbolLabel}'", rows, Session?.Root);
         ToolDock.Show(ToolWindowIds.Find);
         NavigateTo(resolved[0].Path, resolved[0].At);
@@ -123,6 +148,10 @@ public sealed partial class EditorWindow
         try
         {
             JvmLanguageClient client = await LanguageClientAsync(path, cancel);
+            if (!client.HasReferences)
+            {
+                return null;
+            }
             return await client.ReferencesAsync(path, at.Line, at.Column, includeDeclaration, cancel);
         }
         catch (Exception error) when (error is IOException or InvalidOperationException or JsonException or KeyNotFoundException)
@@ -144,6 +173,10 @@ public sealed partial class EditorWindow
         try
         {
             JvmLanguageClient client = await LanguageClientAsync(path, cancel);
+            if (!client.HasImplementation)
+            {
+                return null;
+            }
             return await client.ImplementationAsync(path, at.Line, at.Column, cancel);
         }
         catch (Exception error) when (error is IOException or InvalidOperationException or JsonException or KeyNotFoundException)
@@ -152,33 +185,33 @@ public sealed partial class EditorWindow
         }
     }
 
-    private async Task<List<(string Path, TextPosition At)>> ResolveLocationsForUiAsync(IReadOnlyList<JvmLocation> locations, CancellationToken cancel)
+    private async Task<List<(string Path, TextPosition At, int EndLine, int EndColumn)>> ResolveLocationsForUiAsync(IReadOnlyList<JvmLocation> locations, CancellationToken cancel)
     {
-        List<(string Path, TextPosition At)> targets = [];
+        List<(string Path, TextPosition At, int EndLine, int EndColumn)> targets = [];
         foreach (JvmLocation loc in locations)
         {
             if (loc.LocalPath is { } local && File.Exists(local))
             {
-                targets.Add((local, new TextPosition(loc.Line, loc.Column)));
+                targets.Add((local, new TextPosition(loc.Line, loc.Column), loc.EndLine, loc.EndColumn));
             }
             else if (loc.Uri.StartsWith("jdt://", StringComparison.OrdinalIgnoreCase) && RunningServerFor("java") is { } javaClient)
             {
                 if (await MaterializeJdtClassAsync(javaClient, loc.Uri, cancel) is { } materialized)
                 {
-                    targets.Add((materialized, new TextPosition(loc.Line, loc.Column)));
+                    targets.Add((materialized, new TextPosition(loc.Line, loc.Column), loc.EndLine, loc.EndColumn));
                 }
             }
         }
         return targets;
     }
 
-    private async Task<List<SearchMatch>> ToSearchMatchesAsync(IReadOnlyList<JvmLocation> locations, CancellationToken cancel)
+    private async Task<List<SearchMatch>> ToSearchMatchesAsync(IReadOnlyList<(string Path, TextPosition At, int EndLine, int EndColumn)> locations, CancellationToken cancel)
     {
         Dictionary<string, string[]> cache = new(PathNames.Comparer);
         List<SearchMatch> rows = [];
-        foreach (JvmLocation loc in locations)
+        foreach ((string local, TextPosition at, int endLine, int endCol) in locations)
         {
-            if (loc.LocalPath is not { } local || !File.Exists(local))
+            if (!File.Exists(local))
             {
                 continue;
             }
@@ -188,9 +221,9 @@ public sealed partial class EditorWindow
                 lines = content.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n');
                 cache[local] = lines;
             }
-            string lineText = loc.Line >= 0 && loc.Line < lines.Length ? lines[loc.Line] : string.Empty;
-            int length = loc.EndLine == loc.Line && loc.EndColumn > loc.Column ? loc.EndColumn - loc.Column : 1;
-            rows.Add(new SearchMatch(local, loc.Line, loc.Column, length, lineText));
+            string lineText = at.Line >= 0 && at.Line < lines.Length ? lines[at.Line] : string.Empty;
+            int length = endLine == at.Line && endCol > at.Column ? endCol - at.Column : 1;
+            rows.Add(new SearchMatch(local, at.Line, at.Column, length, lineText));
         }
         return rows;
     }

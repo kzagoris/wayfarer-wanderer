@@ -128,34 +128,49 @@ public sealed partial class WayfarerTools
         }
         int beforeStops = session.DebugStopCount;
         int clampedWait = Math.Clamp(waitSeconds, 1, 600);
+        DateTimeOffset deadline = DateTimeOffset.UtcNow.AddSeconds(clampedWait);
         int timeoutMs = Math.Clamp(clampedWait * 1000, 1000, 60000);
         string targetHost = host.Trim();
         AgentCall.Say($"Attaching debugger to {targetHost}:{port}");
+        using CancellationTokenSource startupCts = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        startupCts.CancelAfter(TimeSpan.FromMilliseconds(timeoutMs));
+        TaskCompletionSource<bool> startupSettled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task? attachTask = null;
         try
         {
-            Task attachTask = window.StartAttachDebugForAgentAsync(session, targetHost, port, timeoutMs);
+            attachTask = window.StartAttachDebugForAgentAsync(session, targetHost, port, timeoutMs, startupCts.Token, startupSettled);
             Shell.IdeErrors.Observe(attachTask);
-            // Wait until the JDWP attach either becomes ready, hits an immediate stop, or fails/ends.
-            DateTimeOffset readyDeadline = DateTimeOffset.UtcNow.AddMilliseconds(timeoutMs);
-            while (session.IsDebugging && !session.IsDebugReady && session.DebugStopCount == beforeStops
-                && DateTimeOffset.UtcNow < readyDeadline)
+            bool attached;
+            try
             {
-                await Task.Delay(50, cancel);
+                attached = await startupSettled.Task.WaitAsync(startupCts.Token);
             }
-            if (!session.IsDebugging && session.LastDebugError is { Length: > 0 } error)
+            catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
             {
-                throw new InvalidOperationException(error);
-            }
-            if (session.IsDebugging && !session.IsDebugReady && session.DebugStopCount == beforeStops)
-            {
-                await session.CancelAsync();
+                startupCts.Cancel();
+                await attachTask.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
                 throw new InvalidOperationException($"Timed out attaching debugger to {targetHost}:{port}");
             }
-            if (session.IsDebugging && session.DebugStopCount == beforeStops)
+            catch (OperationCanceledException)
             {
-                TimeSpan remaining = TimeSpan.FromSeconds(Math.Min(clampedWait, 2));
-                await WaitForDebugStopOrEndAsync(session, beforeStops, remaining, cancel);
+                startupCts.Cancel();
+                await attachTask.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
+                throw;
             }
+            if (!attached)
+            {
+                await attachTask.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
+                string message = session.LastDebugError is { Length: > 0 } err ? err : $"Failed to attach debugger to {targetHost}:{port}";
+                throw new InvalidOperationException(message);
+            }
+            EnsureCurrent(session, cancel);
+            TimeSpan remaining = deadline - DateTimeOffset.UtcNow;
+            if (session.IsDebugging && session.DebugStopCount == beforeStops && remaining > TimeSpan.Zero)
+            {
+                TimeSpan stopWait = remaining < TimeSpan.FromSeconds(2) ? remaining : TimeSpan.FromSeconds(2);
+                await WaitForDebugStopOrEndAsync(session, beforeStops, stopWait, cancel);
+            }
+            EnsureCurrent(session, cancel);
             if (!session.IsDebugging && session.LastDebugError is { Length: > 0 } afterError)
             {
                 throw new InvalidOperationException(afterError);

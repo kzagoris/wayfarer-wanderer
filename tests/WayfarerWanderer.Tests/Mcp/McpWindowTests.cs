@@ -154,13 +154,14 @@ public class McpWindowTests
                 McpTools.VcsCommit, McpTools.VcsCheckout, McpTools.VcsStash, McpTools.VcsResolve,
                 McpTools.TerminalRun, McpTools.SettingsSet, McpTools.IdeAction,
                 McpTools.AppClick, McpTools.AppType, McpTools.AppKey, McpTools.AppScroll];
-            foreach (string tool in readOnly.Concat(unaskedChanging).Concat(asking))
-            {
-                Assert.Contains(tool, names);
-            }
+            string[] expectedAll = [.. readOnly.Concat(unaskedChanging).Concat(asking).OrderBy(n => n, StringComparer.Ordinal)];
+            string[] actualAll = [.. names.OrderBy(n => n, StringComparer.Ordinal)];
+            Assert.Equal(expectedAll, actualAll);
             Assert.All(tools.Where(t => readOnly.Contains(t.Name)), t => Assert.True(t.ProtocolTool.Annotations?.ReadOnlyHint, $"{t.Name} is not read-only"));
             Assert.All(tools.Where(t => unaskedChanging.Contains(t.Name)), t => Assert.False(t.ProtocolTool.Annotations?.DestructiveHint, $"{t.Name} should not ask per call"));
             Assert.All(tools.Where(t => asking.Contains(t.Name)), t => Assert.True(t.ProtocolTool.Annotations?.DestructiveHint, $"{t.Name} should ask per call"));
+            string[] actualAsking = [.. tools.Where(t => ConnectedTool.Asks(t.ProtocolTool)).Select(t => t.Name).OrderBy(n => n, StringComparer.Ordinal)];
+            Assert.Equal([.. asking.OrderBy(n => n, StringComparer.Ordinal)], actualAsking);
 
             AssertHasParameters(tools, McpTools.ReplaceInFiles, "project");
             AssertHasParameters(tools, McpTools.Rename, "renameFiles", "force");

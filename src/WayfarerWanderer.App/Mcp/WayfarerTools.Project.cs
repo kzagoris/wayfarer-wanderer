@@ -102,6 +102,8 @@ public sealed partial class WayfarerTools
                 ResolveChange(iml);
                 imls.Add(iml);
             }
+            ValidateIdeaPath(Path.Combine(root, ".idea"), forWrite: true);
+            ValidateIdeaPath(Path.Combine(root, ".idea", "libraries"), forWrite: true);
             List<string> notes = [];
             if (sources || javadoc)
             {
@@ -119,6 +121,12 @@ public sealed partial class WayfarerTools
                 }
             }
             EnsureCurrent(session, cancel);
+            ValidateIdeaPath(Path.Combine(root, ".idea"), forWrite: true);
+            ValidateIdeaPath(Path.Combine(root, ".idea", "libraries"), forWrite: true);
+            foreach (IdeaProjectLibrary existing in SafeIdeaLibraries(root))
+            {
+                ValidateIdeaPath(existing.File, forWrite: true);
+            }
             IdeaProjectLibrary library = IdeaProjectWriter.AddMavenLibrary(root, coords.Full, transitive, sources, javadoc);
             foreach (string iml in imls)
             {
@@ -145,7 +153,7 @@ public sealed partial class WayfarerTools
                 throw new InvalidOperationException($"{Relative(pom)} is read-only");
             }
             string before = open.Text.Snapshot.ToString();
-            string after = BuildDependencyEdits.AddToPom(before, coords, scope);
+            string after = BuildDependencyEdits.AddToPom(before, coords, scope, transitive);
             window.ApplyEditsAsOneUndo(open, [new TextEdit(0, before.Length, after)]);
             (string? refused, _) = window.SaveDocumentForAgent(open);
             if (refused is not null)
@@ -175,7 +183,7 @@ public sealed partial class WayfarerTools
                 throw new InvalidOperationException($"{Relative(buildFile)} is read-only");
             }
             string before = open.Text.Snapshot.ToString();
-            string after = BuildDependencyEdits.AddToGradle(before, kotlinDsl, coords, scope);
+            string after = BuildDependencyEdits.AddToGradle(before, kotlinDsl, coords, scope, transitive);
             window.ApplyEditsAsOneUndo(open, [new TextEdit(0, before.Length, after)]);
             (string? refused, _) = window.SaveDocumentForAgent(open);
             if (refused is not null)
@@ -266,6 +274,7 @@ public sealed partial class WayfarerTools
         {
             await session.WaitForImportAsync(cancel);
         }
+        EnsureCurrent(session, cancel);
         string root = session.Root;
         WorkspaceSnapshot? snapshot = session.Snapshot;
         bool isIdea = snapshot?.BuildSystem == JvmBuildSystem.Idea || (snapshot is null && Directory.Exists(Path.Combine(root, ".idea")));
@@ -276,6 +285,11 @@ public sealed partial class WayfarerTools
         if (normalized == "read")
         {
             return BuildProjectStructureInfo(root, snapshot, isIdea);
+        }
+
+        if (!session.IsTrusted)
+        {
+            throw new InvalidOperationException(Refusals.Untrusted);
         }
 
         switch (normalized)
@@ -289,6 +303,7 @@ public sealed partial class WayfarerTools
                     {
                         throw new ArgumentException($"languageLevel {lvl} is invalid; give 8 or higher", nameof(languageLevel));
                     }
+                    ValidateIdeaPath(Path.Combine(root, ".idea", "misc.xml"), forWrite: true);
                     IdeaProjectWriter.SetProjectJdk(root, chosenJdk, languageLevel);
                 }
                 else
@@ -309,6 +324,7 @@ public sealed partial class WayfarerTools
                 {
                     throw new ArgumentException($"languageLevel {level} is invalid; give 8 or higher", nameof(languageLevel));
                 }
+                ValidateIdeaPath(Path.Combine(root, ".idea", "misc.xml"), forWrite: true);
                 string currentJdk = CurrentProjectJdkName(root, snapshot)
                     ?? throw new InvalidOperationException("No project JDK is set; set_project_jdk first");
                 IdeaProjectWriter.SetProjectJdk(root, currentJdk, level);
@@ -321,6 +337,7 @@ public sealed partial class WayfarerTools
                 {
                     throw new ArgumentException("set_compiler_output requires path", nameof(path));
                 }
+                ValidateIdeaPath(Path.Combine(root, ".idea", "misc.xml"), forWrite: true);
                 string full = PathNames.Canonical(Named(path));
                 ResolveChange(full);
                 IdeaProjectWriter.SetOutput(root, full);
@@ -361,7 +378,7 @@ public sealed partial class WayfarerTools
                 {
                     throw new ArgumentException("add_dependency requires library", nameof(library));
                 }
-                if (!IdeaProjectWriter.Libraries(root).Any(l => l.Name == library))
+                if (!SafeIdeaLibraries(root).Any(l => l.Name == library))
                 {
                     throw new ArgumentException($"No project library named '{library}' exists; library_add adds one", nameof(library));
                 }
@@ -404,14 +421,21 @@ public sealed partial class WayfarerTools
                 {
                     throw new ArgumentException("remove_library requires library", nameof(library));
                 }
-                if (!IdeaProjectWriter.Libraries(root).Any(l => l.Name == library))
+                ValidateIdeaPath(Path.Combine(root, ".idea"), forWrite: true);
+                ValidateIdeaPath(Path.Combine(root, ".idea", "libraries"), forWrite: true);
+                List<IdeaProjectLibrary> matching = [.. SafeIdeaLibraries(root).Where(l => l.Name == library)];
+                if (matching.Count == 0)
                 {
                     throw new ArgumentException($"No project library named '{library}' exists", nameof(library));
+                }
+                foreach (IdeaProjectLibrary lib in matching)
+                {
+                    ValidateIdeaPath(lib.File, forWrite: true);
                 }
                 string[] imls = [.. (snapshot?.Modules ?? []).Select(ProjectStructureDialog.ImlOf).Where(File.Exists).Distinct(PathNames.Comparer)];
                 foreach (string iml in imls)
                 {
-                    ResolveChange(iml);
+                    ValidateIdeaPath(iml, forWrite: true);
                 }
                 IdeaProjectWriter.RemoveLibrary(root, library, imls);
                 break;
@@ -437,7 +461,7 @@ public sealed partial class WayfarerTools
         foreach (JvmModule m in snapshot?.Modules ?? [])
         {
             string iml = ProjectStructureDialog.ImlOf(m);
-            bool hasIml = isIdea && File.Exists(iml);
+            bool hasIml = isIdea && File.Exists(iml) && IsIdeaPathReadable(iml);
             string? ownJdk = hasIml ? IdeaProjectWriter.ModuleJdk(iml) : null;
             bool inheritsJdk = hasIml && ownJdk is null;
             string? jdkLabel = inheritsJdk ? projectJdk : ownJdk ?? m.CompileToolchain.Home;
@@ -460,7 +484,7 @@ public sealed partial class WayfarerTools
         }
 
         List<ProjectLibraryInfo> libraries = isIdea
-            ? [.. IdeaProjectWriter.Libraries(root).Select(l => new ProjectLibraryInfo(l.Name, l.MavenId, [.. l.Classes.Select(ProjectStructureDialog.RootName)]))]
+            ? [.. SafeIdeaLibraries(root).Select(l => new ProjectLibraryInfo(l.Name, l.MavenId, [.. l.Classes.Select(ProjectStructureDialog.RootName)]))]
             : [];
 
         List<string> allProblems = [.. modules.SelectMany(m => m.Problems.Select(p => $"{m.Name}: {p}"))];
@@ -558,13 +582,13 @@ public sealed partial class WayfarerTools
             : throw new ArgumentException($"scope '{scope}' is none of {string.Join(", ", IdeaProjectWriter.Scopes)}", nameof(scope));
     }
 
-    private static string? CurrentProjectJdkName(string root, WorkspaceSnapshot? snapshot)
+    private string? CurrentProjectJdkName(string root, WorkspaceSnapshot? snapshot)
     {
         bool isIdea = snapshot?.BuildSystem == JvmBuildSystem.Idea || (snapshot is null && Directory.Exists(Path.Combine(root, ".idea")));
         if (isIdea)
         {
             string misc = Path.Combine(root, ".idea", "misc.xml");
-            if (!File.Exists(misc))
+            if (!File.Exists(misc) || !IsIdeaPathReadable(misc))
             {
                 return null;
             }
@@ -584,6 +608,52 @@ public sealed partial class WayfarerTools
             }
         }
         return ProjectJdkChoices.Current.Chosen(root) ?? ProjectJdk.Requirement(root)?.Name ?? ProjectJdk.Resolve(root)?.Name;
+    }
+
+    private bool IsIdeaPathReadable(string path)
+    {
+        string check = File.Exists(path) || Directory.Exists(path) ? PathNames.Canonical(path) : ExistingAncestorCanonical(path);
+        return AgentReach.Reads(check, window.Folder);
+    }
+
+    private void ValidateIdeaPath(string path, bool forWrite)
+    {
+        string? folder = window.Folder;
+        string check = File.Exists(path) || Directory.Exists(path) ? PathNames.Canonical(path) : ExistingAncestorCanonical(path);
+        bool allowed = forWrite ? AgentReach.Changes(check, folder) : AgentReach.Reads(check, folder);
+        if (!allowed)
+        {
+            throw new InvalidOperationException($"{path} resolves outside {folder ?? "the open folder"}, which is all an agent may {(forWrite ? "change" : "read")}");
+        }
+        if (forWrite)
+        {
+            string parent = ExistingAncestorCanonical(Path.GetDirectoryName(Path.GetFullPath(path)) ?? path);
+            if (!AgentReach.Changes(parent, folder))
+            {
+                throw new InvalidOperationException($"{path}'s folder resolves outside {folder ?? "the open folder"}, which is all an agent may change");
+            }
+        }
+    }
+
+    private IReadOnlyList<IdeaProjectLibrary> SafeIdeaLibraries(string root)
+    {
+        string ideaDir = Path.Combine(root, ".idea");
+        string librariesDir = Path.Combine(ideaDir, "libraries");
+        if (!Directory.Exists(librariesDir) || !IsIdeaPathReadable(ideaDir) || !IsIdeaPathReadable(librariesDir))
+        {
+            return [];
+        }
+        return [.. IdeaProjectWriter.Libraries(root).Where(l => IsIdeaPathReadable(l.File))];
+    }
+
+    private static string ExistingAncestorCanonical(string path)
+    {
+        string? current = Path.GetFullPath(path);
+        while (current is not null && !File.Exists(current) && !Directory.Exists(current))
+        {
+            current = Path.GetDirectoryName(current);
+        }
+        return current is null ? Path.GetFullPath(path) : PathNames.Canonical(current);
     }
 }
 

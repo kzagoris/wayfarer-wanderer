@@ -287,12 +287,13 @@ public sealed partial class EditorWindow
         await session.AttachDebugAsync(target.Host, target.Port, Breakpoints.Snapshot());
     }
 
-    internal Task StartAttachDebugForAgentAsync(ProjectSession session, string host, int port, int timeoutMs = 15000)
+    internal Task StartAttachDebugForAgentAsync(ProjectSession session, string host, int port, int timeoutMs = 15000,
+        CancellationToken startupCancel = default, TaskCompletionSource<bool>? onStartupSettled = null)
     {
         Shell.UiThread.Check();
         ToolDock.ShowBehind(Shell.ToolWindowIds.Debug);
         DebugTool.Console.Reset();
-        return session.AttachDebugAsync(host, port, Breakpoints.Snapshot(), timeoutMs);
+        return session.AttachDebugAsync(host, port, Breakpoints.Snapshot(), timeoutMs, startupCancel, onStartupSettled);
     }
 
     private void DebugCurrent()

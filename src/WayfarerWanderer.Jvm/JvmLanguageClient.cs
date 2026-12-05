@@ -335,15 +335,17 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         SendAsync(new { jsonrpc = "2.0", method, @params = parameters }, cancel);
 
     private readonly SemaphoreSlim commands = new(1);
-    private Func<JsonElement, Task<bool>>? commandEdits;
+    private volatile Func<JsonElement, Task<bool>>? commandEdits;
 
     /// <summary>Runs a server's command (<c>workspace/executeCommand</c>) whose edits come back as <c>workspace/applyEdit</c>
     /// while it runs, as kotlin-lsp's completion does: each edit asked for then is handed to <paramref name="applyEdit"/>,
-    /// which says whether it was applied. An edit asked for at any other time is still refused.</summary>
+    /// which says whether it was applied. An edit asked for at any other time or after cancellation is refused.</summary>
     public async Task<JsonElement> ExecuteCommandAsync(string command, JsonElement? arguments, Func<JsonElement, Task<bool>> applyEdit, CancellationToken cancel)
     {
         await commands.WaitAsync(cancel).ConfigureAwait(false);
-        commandEdits = applyEdit;
+        using CancellationTokenSource active = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        Func<JsonElement, Task<bool>> scoped = edit => active.IsCancellationRequested ? Task.FromResult(false) : applyEdit(edit);
+        commandEdits = scoped;
         try
         {
             return await RequestAsync("workspace/executeCommand", arguments is { ValueKind: JsonValueKind.Array } given
@@ -351,7 +353,11 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         }
         finally
         {
-            commandEdits = null;
+            active.Cancel();
+            if (ReferenceEquals(commandEdits, scoped))
+            {
+                commandEdits = null;
+            }
             commands.Release();
         }
     }

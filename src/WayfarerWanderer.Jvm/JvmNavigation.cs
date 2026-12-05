@@ -170,14 +170,14 @@ public static class JvmNavigation
         line = col = endLine = endCol = 0;
         if (range.ValueKind != JsonValueKind.Object
             || !range.TryGetProperty("start", out JsonElement start) || start.ValueKind != JsonValueKind.Object
-            || !start.TryGetProperty("line", out JsonElement sl) || !sl.TryGetInt32(out line)
-            || !start.TryGetProperty("character", out JsonElement sc) || !sc.TryGetInt32(out col))
+            || !start.TryGetProperty("line", out JsonElement sl) || !sl.TryGetInt32(out line) || line < 0
+            || !start.TryGetProperty("character", out JsonElement sc) || !sc.TryGetInt32(out col) || col < 0)
         {
             return false;
         }
         if (range.TryGetProperty("end", out JsonElement end) && end.ValueKind == JsonValueKind.Object
-            && end.TryGetProperty("line", out JsonElement el) && el.TryGetInt32(out endLine)
-            && end.TryGetProperty("character", out JsonElement ec) && ec.TryGetInt32(out endCol))
+            && end.TryGetProperty("line", out JsonElement el) && el.TryGetInt32(out endLine) && endLine >= 0
+            && end.TryGetProperty("character", out JsonElement ec) && ec.TryGetInt32(out endCol) && endCol >= 0)
         {
             return true;
         }

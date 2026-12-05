@@ -358,6 +358,14 @@ public sealed partial class WayfarerTools
         foreach ((string named, TextPosition where) in raw)
         {
             string canonical = PathNames.Canonical(named);
+            if (inside is not null && !PathNames.Within(canonical, inside))
+            {
+                continue;
+            }
+            if (from is int fromLine && where.Line + 1 < fromLine)
+            {
+                continue;
+            }
             if (!lineCache.TryGetValue(canonical, out string[]? lines))
             {
                 lines = await TryReadAllowedLinesAsync(canonical, cancel);
@@ -365,6 +373,7 @@ public sealed partial class WayfarerTools
             }
             places.Add(PlaceOf(canonical, where, lines));
         }
+        EnsureCurrentCall(cancel);
         return GroupUsagesByFile(inside, from, symbol, places);
     });
 
@@ -407,8 +416,10 @@ public sealed partial class WayfarerTools
             string text = lines is not null && node.At.Line >= 0 && node.At.Line < lines.Length
                 ? AgentAnswers.Line(lines[node.At.Line], node.At.Column + 1)
                 : string.Empty;
-            entries.Add(new HierarchyEntry(node.Name, node.Kind, node.Container, Relative(canonical), node.At.Line + 1, node.At.Column + 1, text));
+            string? detail = node.Container is { Length: > 0 } container ? $"{node.Kind} · {container}" : node.Kind;
+            entries.Add(new HierarchyEntry(node.Name, node.Kind, detail, node.Container, Relative(canonical), node.At.Line + 1, node.At.Column + 1, text));
         }
+        EnsureCurrentCall(cancel);
         string noun = normalized.EndsWith('s') ? normalized[..^1] : normalized;
         return Held(entries, noun, "within, a folder or file, lists those there");
     });
@@ -446,8 +457,22 @@ public sealed partial class WayfarerTools
         }
         AgentRefactorOutcome outcome = await WithServerAsync(
             (say, withinLimit) => window.RefactorForAgentAsync(kind, file, line, column, endLine, endColumn, actionChoice, describe, say, withinLimit), cancel);
-        return new RefactorAnswer(outcome.Kind, outcome.Action, [.. outcome.ChangedFiles.Select(Relative)], outcome.AvailableActions, outcome.Message);
+        return new RefactorAnswer(
+            outcome.Kind,
+            outcome.Action,
+            [.. outcome.ChangedFiles.Select(f => new RefactorFile(Relative(f.Path), f.Change, f.Lines))],
+            outcome.AvailableActions,
+            outcome.Message);
     });
+
+    private void EnsureCurrentCall(CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if (McpHost.CurrentCall.Value is { } active && !active.Connection.StillAt(window, active.Mark))
+        {
+            throw new InvalidOperationException(AgentConnection.FolderChanged(active.Mark.Folder));
+        }
+    }
 
     private string? WithinPath(string? within)
     {
@@ -533,10 +558,22 @@ public sealed partial class WayfarerTools
         {
             kept--;
         }
+        string hint;
+        if (next > places[0].Line)
+        {
+            hint = string.Create(CultureInfo.InvariantCulture, $"from {next} with within {file.Path} lists those from that line on");
+        }
+        else
+        {
+            int? laterLine = places.Skip(kept).Select(p => (int?)p.Line).FirstOrDefault(l => l > places[0].Line);
+            hint = laterLine is int after
+                ? string.Create(CultureInfo.InvariantCulture, $"line {places[0].Line} had too many places for one answer; from {after} with within {file.Path} reads on after it")
+                : string.Create(CultureInfo.InvariantCulture, $"all remaining places are on line {places[0].Line}");
+        }
         return found with
         {
             Files = [file with { Places = [.. file.Places!.Take(kept)] }],
-            More = AgentAnswers.More(places.Count - kept, "place", string.Create(CultureInfo.InvariantCulture, $"from {next} with within {file.Path} lists those from that line on")),
+            More = AgentAnswers.More(places.Count - kept, "place", hint),
         };
     }
 
@@ -566,6 +603,8 @@ public sealed record FilePlaces(string Path, IReadOnlyList<string>? Places, int?
 
 public sealed record UsagesFound(string? Symbol, int Count, IReadOnlyList<FilePlaces> Files, string? Note = null, string? More = null);
 
-public sealed record HierarchyEntry(string Name, string Kind, string? Container, string Path, int Line, int Column, string Text);
+public sealed record HierarchyEntry(string Name, string Kind, string? Detail, string? Container, string Path, int Line, int Column, string Text);
 
-public sealed record RefactorAnswer(string Kind, string? Action, IReadOnlyList<string> Files, IReadOnlyList<string> Available, string Message);
+public sealed record RefactorFile(string Path, string Change, IReadOnlyList<int> Lines);
+
+public sealed record RefactorAnswer(string Kind, string? Action, IReadOnlyList<RefactorFile> Files, IReadOnlyList<string> Available, string Message);

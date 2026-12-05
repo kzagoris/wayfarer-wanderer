@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Passenger.Core;
 
 namespace WayfarerWanderer.Jvm;
 
@@ -63,39 +64,71 @@ public sealed partial class MavenCentral(HttpClient http, string search = MavenC
     /// layout), unless it is there already; its path. Throws <see cref="MavenSearchFailed"/> when Maven Central has none.</summary>
     public async Task<string> FetchAsync(string coordinates, string classifier, string local, CancellationToken cancellation = default)
     {
-        string[] parts = coordinates.Split(':');
-        if (parts.Length < 3)
-        {
-            throw new ArgumentException($"{coordinates} is not group:artifact:version.", nameof(coordinates));
-        }
-        (string group, string artifact, string version) = (parts[0], parts[1], parts[^1]);
-        string relative = $"{group.Replace('.', '/')}/{artifact}/{version}/{artifact}-{version}-{classifier}.jar";
-        string file = Path.Combine(local, relative.Replace('/', Path.DirectorySeparatorChar));
+        BuildDependencyEdits.Coordinates parsed = BuildDependencyEdits.ParseCoordinates(coordinates);
+        string safeClassifier = BuildDependencyEdits.ValidateClassifier(classifier);
+        string relative = $"{parsed.Group.Replace('.', '/')}/{parsed.Artifact}/{parsed.Version}/{parsed.Artifact}-{parsed.Version}-{safeClassifier}.jar";
+        string canonicalLocal = PathNames.Canonical(local);
+        string file = Path.GetFullPath(Path.Combine(canonicalLocal, relative.Replace('/', Path.DirectorySeparatorChar)));
+        EnsureWithinRepository(file, canonicalLocal);
         if (File.Exists(file))
         {
+            EnsureWithinRepository(PathNames.Canonical(file), canonicalLocal);
             return file;
         }
+        string? part = null;
         try
         {
             using HttpResponseMessage response = await http.GetAsync(repository + relative, HttpCompletionOption.ResponseHeadersRead, cancellation);
             if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
             {
-                throw new MavenSearchFailed($"{coordinates} has no {classifier} jar on Maven Central.");
+                throw new MavenSearchFailed($"{coordinates} has no {safeClassifier} jar on Maven Central.");
             }
             response.EnsureSuccessStatusCode();
-            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-            string part = file + ".part";
-            await using (FileStream output = File.Create(part))
+            string directory = Path.GetDirectoryName(file)!;
+            Directory.CreateDirectory(directory);
+            string canonicalDir = PathNames.Canonical(directory);
+            EnsureWithinRepository(canonicalDir, canonicalLocal);
+            string canonicalTarget = Path.Combine(canonicalDir, Path.GetFileName(file));
+            EnsureWithinRepository(canonicalTarget, canonicalLocal);
+            part = Path.Combine(canonicalDir, $"{Path.GetFileName(file)}.{Guid.NewGuid():N}.part");
+            await using (FileStream output = new(part, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 await response.Content.CopyToAsync(output, cancellation);
             }
-            File.Move(part, file, overwrite: true);
-            return file;
+            File.Move(part, canonicalTarget, overwrite: true);
+            part = null;
+            return canonicalTarget;
         }
         catch (HttpRequestException unreachable)
         {
             throw new MavenSearchFailed($"Maven Central could not be reached: {unreachable.Message}", unreachable);
         }
+        finally
+        {
+            if (part is not null)
+            {
+                try { File.Delete(part); } catch (IOException) { }
+            }
+        }
+    }
+
+    private static void EnsureWithinRepository(string path, string canonicalLocal)
+    {
+        string check = File.Exists(path) || Directory.Exists(path) ? PathNames.Canonical(path) : ExistingAncestorCanonical(path);
+        if (!PathNames.Within(check, canonicalLocal))
+        {
+            throw new InvalidOperationException($"Refusing Maven cache path '{path}' outside '{canonicalLocal}'.");
+        }
+    }
+
+    private static string ExistingAncestorCanonical(string path)
+    {
+        string? current = Path.GetFullPath(path);
+        while (current is not null && !File.Exists(current) && !Directory.Exists(current))
+        {
+            current = Path.GetDirectoryName(current);
+        }
+        return current is null ? Path.GetFullPath(path) : PathNames.Canonical(current);
     }
 
     /// <summary>This machine's local Maven repository: <c>localRepository</c> in <c>~/.m2/settings.xml</c>, else

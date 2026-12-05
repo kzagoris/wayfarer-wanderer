@@ -12,7 +12,8 @@ public static partial class BuildDependencyEdits
         public string Full => $"{Group}:{Artifact}:{Version}";
     }
 
-    /// <summary>Validates and parses <c>group:artifact:version</c> coordinates.</summary>
+    /// <summary>Validates and parses <c>group:artifact:version</c> coordinates, rejecting path separators, traversal
+    /// segments, whitespace and markup characters.</summary>
     public static Coordinates ParseCoordinates(string coordinates)
     {
         if (string.IsNullOrWhiteSpace(coordinates))
@@ -20,15 +21,30 @@ public static partial class BuildDependencyEdits
             throw new ArgumentException("coordinates must be group:artifact:version", nameof(coordinates));
         }
         string[] parts = coordinates.Trim().Split(':');
-        if (parts.Length != 3 || parts.Any(p => string.IsNullOrWhiteSpace(p) || p.Any(char.IsWhiteSpace)))
+        if (parts.Length != 3)
         {
             throw new ArgumentException($"'{coordinates}' is not valid group:artifact:version coordinates", nameof(coordinates));
         }
-        if (parts.Any(p => p.Contains('<') || p.Contains('>') || p.Contains('"') || p.Contains('\'') || p.Contains('&') || p.Contains('$')))
+        foreach (string part in parts)
         {
-            throw new ArgumentException($"'{coordinates}' contains characters not allowed in Maven coordinates", nameof(coordinates));
+            if (part.Length == 0 || part is "." or ".." || part.StartsWith('.') || part.EndsWith('.')
+                || part.Contains("..", StringComparison.Ordinal) || !SafeCoordinateSegment().IsMatch(part))
+            {
+                throw new ArgumentException($"'{coordinates}' contains invalid Maven coordinate characters or path segments", nameof(coordinates));
+            }
         }
         return new Coordinates(parts[0], parts[1], parts[2]);
+    }
+
+    /// <summary>Validates a Maven artifact classifier (such as <c>sources</c> or <c>javadoc</c>).</summary>
+    public static string ValidateClassifier(string classifier)
+    {
+        string trimmed = classifier?.Trim() ?? string.Empty;
+        if (trimmed.Length == 0 || trimmed is "." or ".." || trimmed.Contains("..", StringComparison.Ordinal) || !SafeCoordinateSegment().IsMatch(trimmed))
+        {
+            throw new ArgumentException($"'{classifier}' is not a valid Maven classifier", nameof(classifier));
+        }
+        return trimmed;
     }
 
     /// <summary>Maps a Wayfarer/IntelliJ dependency scope (<c>COMPILE</c>, <c>TEST</c>, <c>RUNTIME</c>, <c>PROVIDED</c>)
@@ -56,16 +72,111 @@ public static partial class BuildDependencyEdits
 
     /// <summary>Adds <paramref name="coords"/> to a Maven <c>pom.xml</c>'s text, returning the updated text.
     /// Throws <see cref="InvalidOperationException"/> if the same <c>groupId:artifactId</c> is already declared.</summary>
-    public static string AddToPom(string pomText, Coordinates coords, string? scope = null)
+    public static string AddToPom(string pomText, Coordinates coords, string? scope = null, bool transitive = true)
     {
         string? mavenScope = MavenScope(scope);
-        // Validate XML structure and check whether the dependency already exists.
-        XmlDocument doc = new() { XmlResolver = null };
-        using (StringReader sr = new(pomText))
-        using (XmlReader reader = XmlReader.Create(sr, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null }))
+        ValidatePomXml(pomText, coords);
+
+        string nl = pomText.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        string indent = DetectIndent(pomText);
+        string scopeLine = mavenScope is null ? string.Empty : $"{nl}{indent}{indent}{indent}<scope>{mavenScope}</scope>";
+        string exclusionsBlock = transitive ? string.Empty
+            : $"{nl}{indent}{indent}{indent}<exclusions>"
+            + $"{nl}{indent}{indent}{indent}{indent}<exclusion>"
+            + $"{nl}{indent}{indent}{indent}{indent}{indent}<groupId>*</groupId>"
+            + $"{nl}{indent}{indent}{indent}{indent}{indent}<artifactId>*</artifactId>"
+            + $"{nl}{indent}{indent}{indent}{indent}</exclusion>"
+            + $"{nl}{indent}{indent}{indent}</exclusions>";
+
+        string dependencyElement =
+            $"{indent}{indent}<dependency>{nl}"
+            + $"{indent}{indent}{indent}<groupId>{coords.Group}</groupId>{nl}"
+            + $"{indent}{indent}{indent}<artifactId>{coords.Artifact}</artifactId>{nl}"
+            + $"{indent}{indent}{indent}<version>{coords.Version}</version>{scopeLine}{exclusionsBlock}{nl}"
+            + $"{indent}{indent}</dependency>";
+
+        string result;
+        (int Kind, int Start, int End) location = FindTopLevelDependenciesElement(pomText);
+        if (location.Kind == 1)
         {
-            doc.Load(reader);
+            // Self-closing <dependencies/> -> expand into a full element.
+            string expanded = $"<dependencies>{nl}{dependencyElement}{nl}{indent}</dependencies>";
+            result = pomText[..location.Start] + expanded + pomText[location.End..];
         }
+        else if (location.Kind == 2)
+        {
+            // Matched closing </dependencies> tag at location.Start.
+            int lineStart = LineStartOf(pomText, location.Start);
+            bool aloneOnLine = pomText[lineStart..location.Start].All(c => c is ' ' or '\t');
+            result = aloneOnLine
+                ? pomText.Insert(lineStart, $"{dependencyElement}{nl}")
+                : pomText.Insert(location.Start, $"{nl}{dependencyElement}{nl}{indent}");
+        }
+        else
+        {
+            int closeProject = pomText.LastIndexOf("</project>", StringComparison.Ordinal);
+            if (closeProject < 0)
+            {
+                throw new InvalidDataException("pom.xml has no closing </project> tag");
+            }
+            string block = $"{indent}<dependencies>{nl}{dependencyElement}{nl}{indent}</dependencies>{nl}";
+            int projectLineStart = LineStartOf(pomText, closeProject);
+            bool aloneOnLine = pomText[projectLineStart..closeProject].All(c => c is ' ' or '\t');
+            result = aloneOnLine
+                ? pomText.Insert(projectLineStart, block)
+                : pomText.Insert(closeProject, $"{nl}{block}");
+        }
+
+        // Verify the resulting POM is well-formed XML before returning it.
+        ValidateWellFormedXml(result);
+        return result;
+    }
+
+    /// <summary>Adds <paramref name="coords"/> to a Gradle <c>build.gradle</c> or <c>build.gradle.kts</c> file's text.
+    /// Throws <see cref="InvalidOperationException"/> if the same <c>group:artifact</c> is already present.</summary>
+    public static string AddToGradle(string gradleText, bool kotlinDsl, Coordinates coords, string? scope = null, bool transitive = true)
+    {
+        string config = GradleConfiguration(scope);
+        string needle = $"{coords.Group}:{coords.Artifact}:";
+        if (gradleText.Contains(needle, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"{coords.Group}:{coords.Artifact} is already declared in the Gradle build file");
+        }
+
+        string nl = gradleText.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        string indent = DetectIndent(gradleText);
+        string statement = (kotlinDsl, transitive) switch
+        {
+            (true, true) => $"{config}(\"{coords.Full}\")",
+            (true, false) => $"{config}(\"{coords.Full}\") {{ isTransitive = false }}",
+            (false, true) => $"{config} '{coords.Full}'",
+            (false, false) => $"{config}('{coords.Full}') {{ transitive = false }}",
+        };
+
+        (int OpenBrace, int CloseBrace) block = FindTopLevelGradleDependenciesBlock(gradleText);
+        if (block.OpenBrace >= 0 && block.CloseBrace > block.OpenBrace)
+        {
+            int closeLineStart = LineStartOf(gradleText, block.CloseBrace);
+            bool closeAloneOnLine = gradleText[closeLineStart..block.CloseBrace].All(c => c is ' ' or '\t');
+            if (closeAloneOnLine)
+            {
+                return gradleText.Insert(closeLineStart, $"{indent}{statement}{nl}");
+            }
+            // Inline `dependencies { }` or `dependencies { implementation(...) }`: preserve existing content cleanly.
+            string inner = gradleText[(block.OpenBrace + 1)..block.CloseBrace].Trim();
+            string body = inner.Length == 0
+                ? $"{nl}{indent}{statement}{nl}"
+                : $"{nl}{indent}{inner}{nl}{indent}{statement}{nl}";
+            return gradleText[..(block.OpenBrace + 1)] + body + gradleText[block.CloseBrace..];
+        }
+
+        string separator = gradleText.Length == 0 || gradleText.EndsWith('\n') ? string.Empty : nl;
+        return $"{gradleText}{separator}{nl}dependencies {{{nl}{indent}{statement}{nl}}}{nl}";
+    }
+
+    private static void ValidatePomXml(string pomText, Coordinates coords)
+    {
+        XmlDocument doc = ValidateWellFormedXml(pomText);
         XmlElement root = doc.DocumentElement ?? throw new InvalidDataException("pom.xml has no root element");
         foreach (XmlElement deps in root.ChildNodes.OfType<XmlElement>().Where(e => e.LocalName == "dependencies"))
         {
@@ -79,148 +190,192 @@ public static partial class BuildDependencyEdits
                 }
             }
         }
-
-        string nl = pomText.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
-        string indent = DetectIndent(pomText);
-        string scopeLine = mavenScope is null ? string.Empty : $"{nl}{indent}{indent}{indent}<scope>{mavenScope}</scope>";
-
-        // Find top-level </dependencies> outside <dependencyManagement>.
-        int insertBeforeClose = FindTopLevelDependenciesClose(pomText);
-        if (insertBeforeClose >= 0)
-        {
-            string entry =
-                $"{indent}{indent}<dependency>{nl}"
-                + $"{indent}{indent}{indent}<groupId>{coords.Group}</groupId>{nl}"
-                + $"{indent}{indent}{indent}<artifactId>{coords.Artifact}</artifactId>{nl}"
-                + $"{indent}{indent}{indent}<version>{coords.Version}</version>{scopeLine}{nl}"
-                + $"{indent}{indent}</dependency>{nl}";
-            int lineStart = LineStartOf(pomText, insertBeforeClose);
-            return pomText.Insert(lineStart, entry);
-        }
-
-        int closeProject = pomText.LastIndexOf("</project>", StringComparison.Ordinal);
-        if (closeProject < 0)
-        {
-            throw new InvalidDataException("pom.xml has no closing </project> tag");
-        }
-        string block =
-            $"{indent}<dependencies>{nl}"
-            + $"{indent}{indent}<dependency>{nl}"
-            + $"{indent}{indent}{indent}<groupId>{coords.Group}</groupId>{nl}"
-            + $"{indent}{indent}{indent}<artifactId>{coords.Artifact}</artifactId>{nl}"
-            + $"{indent}{indent}{indent}<version>{coords.Version}</version>{scopeLine}{nl}"
-            + $"{indent}{indent}</dependency>{nl}"
-            + $"{indent}</dependencies>{nl}";
-        int projectLineStart = LineStartOf(pomText, closeProject);
-        return pomText.Insert(projectLineStart, block);
     }
 
-    /// <summary>Adds <paramref name="coords"/> to a Gradle <c>build.gradle</c> or <c>build.gradle.kts</c> file's text.
-    /// Throws <see cref="InvalidOperationException"/> if the same <c>group:artifact</c> is already present.</summary>
-    public static string AddToGradle(string gradleText, bool kotlinDsl, Coordinates coords, string? scope = null)
+    private static XmlDocument ValidateWellFormedXml(string xml)
     {
-        string config = GradleConfiguration(scope);
-        string needle = $"{coords.Group}:{coords.Artifact}:";
-        if (gradleText.Contains(needle, StringComparison.Ordinal))
-        {
-            throw new InvalidOperationException($"{coords.Group}:{coords.Artifact} is already declared in the Gradle build file");
-        }
-
-        string nl = gradleText.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
-        string indent = DetectIndent(gradleText);
-        string statement = kotlinDsl
-            ? $"{config}(\"{coords.Full}\")"
-            : $"{config} '{coords.Full}'";
-
-        // Locate top-level `dependencies { ... }` block.
-        int blockEnd = FindDependenciesBlockClose(gradleText);
-        if (blockEnd >= 0)
-        {
-            int lineStart = LineStartOf(gradleText, blockEnd);
-            return gradleText.Insert(lineStart, $"{indent}{statement}{nl}");
-        }
-
-        string separator = gradleText.Length == 0 || gradleText.EndsWith('\n') ? string.Empty : nl;
-        return $"{gradleText}{separator}{nl}dependencies {{{nl}{indent}{statement}{nl}}}{nl}";
+        XmlDocument doc = new() { XmlResolver = null };
+        using StringReader sr = new(xml);
+        using XmlReader reader = XmlReader.Create(sr, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+        doc.Load(reader);
+        return doc;
     }
 
-    private static int FindTopLevelDependenciesClose(string text)
+    /// <summary>Finds a direct child <c>&lt;dependencies&gt;</c> element of <c>&lt;project&gt;</c> (outside comments,
+    /// CDATA, and <c>&lt;dependencyManagement&gt;</c>): Kind 1 = self-closing <c>[Start, End)</c>, Kind 2 = closing
+    /// <c>&lt;/dependencies&gt;</c> tag at <c>Start</c>, Kind 0 = none.</summary>
+    private static (int Kind, int Start, int End) FindTopLevelDependenciesElement(string xml)
     {
-        // Strip ranges inside <dependencyManagement>...</dependencyManagement> so we never insert there.
-        List<(int Start, int End)> excluded = [];
-        foreach (Match dm in DependencyManagementRegex().Matches(text))
+        int i = 0;
+        int depth = 0;
+        int inProjectDependenciesDepth = -1;
+        while (i < xml.Length)
         {
-            excluded.Add((dm.Index, dm.Index + dm.Length));
-        }
-        int searchFrom = 0;
-        while (searchFrom < text.Length)
-        {
-            int close = text.IndexOf("</dependencies>", searchFrom, StringComparison.Ordinal);
-            if (close < 0)
+            if (xml[i] != '<')
             {
-                return -1;
+                i++;
+                continue;
             }
-            if (!excluded.Any(r => close >= r.Start && close < r.End))
+            if (StartsWithAt(xml, i, "<!--"))
             {
-                return close;
+                int end = xml.IndexOf("-->", i + 4, StringComparison.Ordinal);
+                i = end < 0 ? xml.Length : end + 3;
+                continue;
             }
-            searchFrom = close + "</dependencies>".Length;
-        }
-        return -1;
-    }
-
-    private static int FindDependenciesBlockClose(string text)
-    {
-        foreach (Match match in DependenciesBlockRegex().Matches(text))
-        {
-            int openBrace = match.Index + match.Length - 1;
-            int depth = 1;
-            bool inSingle = false;
-            bool inDouble = false;
-            bool inLineComment = false;
-            bool inBlockComment = false;
-            for (int i = openBrace + 1; i < text.Length; i++)
+            if (StartsWithAt(xml, i, "<![CDATA["))
             {
-                char c = text[i];
-                char next = i + 1 < text.Length ? text[i + 1] : '\0';
-                if (inLineComment)
+                int end = xml.IndexOf("]]>", i + 9, StringComparison.Ordinal);
+                i = end < 0 ? xml.Length : end + 3;
+                continue;
+            }
+            if (StartsWithAt(xml, i, "<?") || StartsWithAt(xml, i, "<!"))
+            {
+                int end = xml.IndexOf('>', i + 2);
+                i = end < 0 ? xml.Length : end + 1;
+                continue;
+            }
+            int tagEnd = FindXmlTagEnd(xml, i + 1);
+            if (tagEnd < 0)
+            {
+                break;
+            }
+            string rawTag = xml[(i + 1)..tagEnd].Trim();
+            if (rawTag.StartsWith('/'))
+            {
+                string name = LocalTagName(rawTag[1..]);
+                if (inProjectDependenciesDepth == depth && name == "dependencies")
                 {
-                    if (c == '\n') inLineComment = false;
-                    continue;
+                    return (2, i, tagEnd + 1);
                 }
-                if (inBlockComment)
+                depth = Math.Max(0, depth - 1);
+            }
+            else
+            {
+                bool selfClosing = rawTag.EndsWith('/');
+                string name = LocalTagName(selfClosing ? rawTag[..^1] : rawTag);
+                if (!selfClosing)
                 {
-                    if (c == '*' && next == '/') { inBlockComment = false; i++; }
-                    continue;
-                }
-                if (inSingle)
-                {
-                    if (c == '\\') { i++; continue; }
-                    if (c == '\'') inSingle = false;
-                    continue;
-                }
-                if (inDouble)
-                {
-                    if (c == '\\') { i++; continue; }
-                    if (c == '"') inDouble = false;
-                    continue;
-                }
-                if (c == '/' && next == '/') { inLineComment = true; i++; continue; }
-                if (c == '/' && next == '*') { inBlockComment = true; i++; continue; }
-                if (c == '\'') { inSingle = true; continue; }
-                if (c == '"') { inDouble = true; continue; }
-                if (c == '{') depth++;
-                else if (c == '}')
-                {
-                    depth--;
-                    if (depth == 0)
+                    depth++;
+                    if (depth == 2 && name == "dependencies")
                     {
-                        return i;
+                        inProjectDependenciesDepth = depth;
                     }
                 }
+                else if (depth == 1 && name == "dependencies")
+                {
+                    return (1, i, tagEnd + 1);
+                }
             }
+            i = tagEnd + 1;
+        }
+        return (0, -1, -1);
+    }
+
+    private static int FindXmlTagEnd(string xml, int start)
+    {
+        char quote = '\0';
+        for (int i = start; i < xml.Length; i++)
+        {
+            char c = xml[i];
+            if (quote != '\0')
+            {
+                if (c == quote) quote = '\0';
+                continue;
+            }
+            if (c is '"' or '\'') { quote = c; continue; }
+            if (c == '>') return i;
         }
         return -1;
+    }
+
+    private static string LocalTagName(string inner)
+    {
+        int end = 0;
+        while (end < inner.Length && !char.IsWhiteSpace(inner[end]) && inner[end] != '/')
+        {
+            end++;
+        }
+        string full = inner[..end];
+        int colon = full.IndexOf(':');
+        return colon >= 0 ? full[(colon + 1)..] : full;
+    }
+
+    private static bool StartsWithAt(string text, int index, string prefix) =>
+        index + prefix.Length <= text.Length && text.AsSpan(index, prefix.Length).SequenceEqual(prefix);
+
+    /// <summary>Scans a Gradle build script with comment/string awareness and locates the top-level (brace depth 0)
+    /// <c>dependencies { ... }</c> block, skipping <c>buildscript { dependencies { ... } }</c> and comments.</summary>
+    private static (int OpenBrace, int CloseBrace) FindTopLevelGradleDependenciesBlock(string text)
+    {
+        int depth = 0;
+        int targetDepth = -1;
+        int targetOpen = -1;
+        int i = 0;
+        while (i < text.Length)
+        {
+            char c = text[i];
+            char next = i + 1 < text.Length ? text[i + 1] : '\0';
+            if (c == '/' && next == '/')
+            {
+                int nl = text.IndexOf('\n', i + 2);
+                i = nl < 0 ? text.Length : nl + 1;
+                continue;
+            }
+            if (c == '/' && next == '*')
+            {
+                int end = text.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                i = end < 0 ? text.Length : end + 2;
+                continue;
+            }
+            if (StartsWithAt(text, i, "\"\"\"") || StartsWithAt(text, i, "'''"))
+            {
+                string delim = text.Substring(i, 3);
+                int end = text.IndexOf(delim, i + 3, StringComparison.Ordinal);
+                i = end < 0 ? text.Length : end + 3;
+                continue;
+            }
+            if (c is '"' or '\'')
+            {
+                char q = c;
+                i++;
+                while (i < text.Length && text[i] != q)
+                {
+                    if (text[i] == '\\') i++;
+                    i++;
+                }
+                i++;
+                continue;
+            }
+            if (depth == 0 && targetOpen < 0 && StartsWithAt(text, i, "dependencies")
+                && (i == 0 || (!char.IsLetterOrDigit(text[i - 1]) && text[i - 1] != '_' && text[i - 1] != '.'))
+                && (i + 12 >= text.Length || (!char.IsLetterOrDigit(text[i + 12]) && text[i + 12] != '_')))
+            {
+                int j = i + 12;
+                while (j < text.Length && char.IsWhiteSpace(text[j])) j++;
+                if (j < text.Length && text[j] == '{')
+                {
+                    targetOpen = j;
+                    targetDepth = 1;
+                    depth = 1;
+                    i = j + 1;
+                    continue;
+                }
+            }
+            if (c == '{')
+            {
+                depth++;
+            }
+            else if (c == '}')
+            {
+                if (targetOpen >= 0 && depth == targetDepth)
+                {
+                    return (targetOpen, i);
+                }
+                depth = Math.Max(0, depth - 1);
+            }
+            i++;
+        }
+        return (-1, -1);
     }
 
     private static int LineStartOf(string text, int index)
@@ -240,9 +395,6 @@ public static partial class BuildDependencyEdits
         return "    ";
     }
 
-    [GeneratedRegex(@"<dependencyManagement\b[^>]*>.*?</dependencyManagement>", RegexOptions.Singleline)]
-    private static partial Regex DependencyManagementRegex();
-
-    [GeneratedRegex(@"(?m)^[ \t]*dependencies\s*\{")]
-    private static partial Regex DependenciesBlockRegex();
+    [GeneratedRegex(@"^[A-Za-z0-9._-]+$")]
+    private static partial Regex SafeCoordinateSegment();
 }

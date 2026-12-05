@@ -55,14 +55,16 @@ public sealed partial class ProjectSession
     }
 
     /// <summary>Attaches the interactive debugger to an external JVM listening for JDWP at <paramref name="host"/>:<paramref name="port"/>.</summary>
-    public Task AttachDebugAsync(string host, int port, IReadOnlyDictionary<string, int[]> breakpoints, int timeoutMs = 15000)
+    public Task AttachDebugAsync(string host, int port, IReadOnlyDictionary<string, int[]> breakpoints, int timeoutMs = 15000,
+        CancellationToken startupCancel = default, TaskCompletionSource<bool>? onStartupSettled = null)
     {
         WorkspaceTrust.Check(Root);
         if (IsRunning) throw new InvalidOperationException("Another workspace command is running.");
-        return debugWork = DebugAttachLoopAsync(host, port, breakpoints, timeoutMs);
+        return debugWork = DebugAttachLoopAsync(host, port, breakpoints, timeoutMs, startupCancel, onStartupSettled);
     }
 
-    private async Task DebugAttachLoopAsync(string host, int port, IReadOnlyDictionary<string, int[]> breakpoints, int timeoutMs)
+    private async Task DebugAttachLoopAsync(string host, int port, IReadOnlyDictionary<string, int[]> breakpoints, int timeoutMs,
+        CancellationToken startupCancel, TaskCompletionSource<bool>? onStartupSettled)
     {
         CancellationTokenSource running = BeginOperation(default);
         TaskCompletionSource ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -92,13 +94,21 @@ public sealed partial class ProjectSession
         string status = $"Detached from {host}:{port}";
         try
         {
-            WorkspaceSnapshot snapshot = Snapshot ?? await ImportAsync(running.Token);
-            await active.AttachAsync(snapshot, host, port, breakpoints, timeoutMs, running.Token);
+            using CancellationTokenSource startup = CancellationTokenSource.CreateLinkedTokenSource(running.Token, startupCancel);
+            WorkspaceSnapshot snapshot = Snapshot ?? await ImportAsync(startup.Token);
+            await active.AttachAsync(snapshot, host, port, breakpoints, timeoutMs, startup.Token);
+            startupCancel.ThrowIfCancellationRequested();
             ready = true;
+            onStartupSettled?.TrySetResult(true);
             if (!IsPaused) DebugWindow.Status = $"Attached to {host}:{port}";
             foreach (var (path, lines) in pendingBreakpoints.ToArray())
                 await active.SetBreakpointsAsync(path, lines);
             await ended.Task.WaitAsync(running.Token);
+        }
+        catch (OperationCanceledException) when (startupCancel.IsCancellationRequested && !ready)
+        {
+            status = $"Attach to {host}:{port} cancelled";
+            LastDebugError = status;
         }
         catch (OperationCanceledException) when (running.IsCancellationRequested)
         {
@@ -112,6 +122,7 @@ public sealed partial class ProjectSession
         }
         finally
         {
+            onStartupSettled?.TrySetResult(false);
             ready = false;
             debugger = null;
             IsPaused = false;

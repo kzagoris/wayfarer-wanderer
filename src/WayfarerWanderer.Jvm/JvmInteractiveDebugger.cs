@@ -66,6 +66,7 @@ public sealed class JvmInteractiveDebugger : IAsyncDisposable
     private long thread;
     private int ended;
     private int started;
+    private volatile bool remoteTerminated;
     private Task adapterErrors = Task.CompletedTask;
 
     /// <param name="host">Where the target runs; its output goes to <see cref="Output"/> through pipes when none is given.</param>
@@ -182,7 +183,13 @@ public sealed class JvmInteractiveDebugger : IAsyncDisposable
             adapterErrors = ReadAdapterErrorsAsync(adapter.StandardError);
             var dap = new DapConnection(adapter.StandardOutput.BaseStream, adapter.StandardInput.BaseStream, line => Output?.Invoke(line));
             connection = dap;
+            TaskCompletionSource terminated = new(TaskCreationOptions.RunContinuationsAsynchronously);
             dap.OnEvent<JsonElement>("stopped", body => _ = InspectAsync(dap, body));
+            dap.OnEvent<JsonElement>("terminated", _ =>
+            {
+                remoteTerminated = true;
+                terminated.TrySetResult();
+            });
             dap.Start();
             await dap.RequestAsync("initialize", new { adapterID = "wayfarer-jdi", linesStartAt1 = true, pathFormat = "path" }, cancel).ConfigureAwait(false);
 
@@ -192,7 +199,7 @@ public sealed class JvmInteractiveDebugger : IAsyncDisposable
             foreach (var (path, lines) in breakpoints)
                 await SetBreakpointsAsync(dap, path, lines, cancel).ConfigureAwait(false);
             await dap.RequestAsync("configurationDone", new { }, cancel).ConfigureAwait(false);
-            _ = ObserveAttachedEndAsync(dap.Completion);
+            _ = ObserveAttachedEndAsync(terminated.Task, dap.Completion);
         }
         catch
         {
@@ -330,9 +337,9 @@ public sealed class JvmInteractiveDebugger : IAsyncDisposable
         await StopAsync().ConfigureAwait(false);
     }
 
-    private async Task ObserveAttachedEndAsync(Task adapterExit)
+    private async Task ObserveAttachedEndAsync(Task terminated, Task adapterExit)
     {
-        await adapterExit.ConfigureAwait(false);
+        await Task.WhenAny(terminated, adapterExit).ConfigureAwait(false);
         await StopAsync().ConfigureAwait(false);
     }
 
@@ -347,7 +354,7 @@ public sealed class JvmInteractiveDebugger : IAsyncDisposable
 
     private async Task CleanupAsync()
     {
-        if (IsAttached && connection is { } attachedConnection)
+        if (IsAttached && !remoteTerminated && connection is { } attachedConnection)
         {
             try
             {

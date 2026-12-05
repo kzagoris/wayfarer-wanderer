@@ -287,6 +287,7 @@ public sealed partial class EditorWindow
         if (!trusted)
         {
             ResetSemanticSession();
+            IdeErrors.Observe(session.CancelAsync());
             IdeErrors.Observe(WayfarerWanderer.Jvm.ProjectHosts.EndServingAsync(session.Root, "trust in the folder was taken back"));
             StopPreviewsForUntrustedFolder();
             RedrawFxmlPreview();

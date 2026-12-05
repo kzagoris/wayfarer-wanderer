@@ -2695,9 +2695,16 @@ class WayfarerDebugAdapter {
     private Path source(Location location) {
         try {
             String relative = location.sourcePath().replace('\\', '/');
-            for (Path root : roots) {
-                Path path = root.resolve(relative).normalize();
-                if (Files.isRegularFile(path)) return path;
+            Path relPath = Path.of(relative);
+            if (!relPath.isAbsolute()) {
+                for (Path root : roots) {
+                    Path canonicalRoot = root.toRealPath();
+                    Path candidate = canonicalRoot.resolve(relPath).normalize();
+                    if (Files.isRegularFile(candidate)) {
+                        Path canonicalCandidate = candidate.toRealPath();
+                        if (canonicalCandidate.startsWith(canonicalRoot)) return canonicalCandidate;
+                    }
+                }
             }
             // Kotlin permits directory layouts independent of the package declaration.
             String name = location.sourceName();
@@ -2710,7 +2717,7 @@ class WayfarerDebugAdapter {
                                 .matcher(Files.readString(path));
                 if ((declaration.find() ? declaration.group(1) : "").equals(pkg)) return path;
             }
-        } catch (AbsentInformationException | IOException ignored) {
+        } catch (AbsentInformationException | IOException | InvalidPathException ignored) {
         }
         return null;
     }
