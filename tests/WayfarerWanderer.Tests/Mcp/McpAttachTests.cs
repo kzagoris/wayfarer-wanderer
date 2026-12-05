@@ -125,6 +125,98 @@ public class McpAttachTests
         Directory.Delete(state, recursive: true);
     }
 
+    /// <summary>Phase 3 end-to-end check over <c>--mcp-attach</c> against a copy of <c>tests/fixtures/jvm/maven</c>:
+    /// edit a file, build, run <c>tests_run</c>, set a breakpoint, then <c>debug_start</c> → <c>debug_step</c> →
+    /// <c>debug_evaluate</c> → <c>debug_continue</c>.</summary>
+    [Fact]
+    public async Task AnAgentEditsBuildsTestsAndDebugsTheMavenFixtureOverAttach()
+    {
+        string root = PathNames.Canonical(WorkspaceImportTests.Copy("maven"));
+        if (!OperatingSystem.IsWindows() && File.Exists(Path.Combine(root, "mvnw")))
+        {
+            File.SetUnixFileMode(Path.Combine(root, "mvnw"),
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
+                UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+        }
+        string state = Directory.CreateTempSubdirectory("wayfarer-mcp-state-").FullName;
+        Process attach = Start(root, state);
+        try
+        {
+            await using McpClient agent = await ClientAsync(attach);
+            string main = "app/src/main/java/example/Main.java";
+
+            // 1. Edit Main.java.
+            CallToolResult edited = await agent.CallToolAsync(McpTools.Edit, new Dictionary<string, object?>
+            {
+                ["path"] = main,
+                ["oldText"] = "        System.out.println(GreetingKt.message(\"Wayfarer\"));",
+                ["newText"] = "        String greeting = GreetingKt.message(\"Wayfarer\");\n        int count = 3;\n        System.out.println(greeting + \" #\" + count);",
+            }, cancellationToken: Cancel);
+            Assert.True(edited.IsError != true, McpWindowTests.Text(edited));
+
+            // 2. Build the edited Maven workspace.
+            CallToolResult built = await agent.CallToolAsync(McpTools.Build, new Dictionary<string, object?>(), cancellationToken: Cancel);
+            Assert.True(built.IsError != true, McpWindowTests.Text(built));
+            Assert.True(McpWindowTests.Json(built).GetProperty("succeeded").GetBoolean(), McpWindowTests.Text(built));
+
+            // 3. Run tests_run on the Maven copy.
+            CallToolResult tested = await agent.CallToolAsync(McpTools.TestsRun, new Dictionary<string, object?>(), cancellationToken: Cancel);
+            Assert.True(tested.IsError != true, McpWindowTests.Text(tested));
+            Assert.Equal(0, McpWindowTests.Json(tested).GetProperty("failed").GetInt32());
+
+            // 4. Set a breakpoint on line 6 ("int count = 3;") and debug_start → debug_step → debug_evaluate → debug_continue.
+            CallToolResult bp = await agent.CallToolAsync(McpTools.BreakpointSet, new Dictionary<string, object?>
+            {
+                ["path"] = main,
+                ["line"] = 6,
+            }, cancellationToken: Cancel);
+            Assert.True(bp.IsError != true, McpWindowTests.Text(bp));
+
+            CallToolResult started = await agent.CallToolAsync(McpTools.DebugStart, new Dictionary<string, object?>
+            {
+                ["configuration"] = "example.Main",
+                ["waitSeconds"] = 90,
+            }, cancellationToken: Cancel);
+            Assert.True(started.IsError != true, McpWindowTests.Text(started));
+            JsonElement startJson = McpWindowTests.Json(started);
+            Assert.Equal("paused", startJson.GetProperty("state").GetString());
+            Assert.Contains("Main.java:6", startJson.GetProperty("location").GetString() ?? string.Empty, StringComparison.Ordinal);
+
+            CallToolResult stepped = await agent.CallToolAsync(McpTools.DebugStep, new Dictionary<string, object?>
+            {
+                ["kind"] = "over",
+                ["waitSeconds"] = 30,
+            }, cancellationToken: Cancel);
+            Assert.True(stepped.IsError != true, McpWindowTests.Text(stepped));
+            JsonElement stepJson = McpWindowTests.Json(stepped);
+            Assert.Equal("paused", stepJson.GetProperty("state").GetString());
+            Assert.Contains("Main.java:7", stepJson.GetProperty("location").GetString() ?? string.Empty, StringComparison.Ordinal);
+
+            CallToolResult evaluated = await agent.CallToolAsync(McpTools.DebugEvaluate, new Dictionary<string, object?>
+            {
+                ["expression"] = "count",
+            }, cancellationToken: Cancel);
+            Assert.True(evaluated.IsError != true, McpWindowTests.Text(evaluated));
+            Assert.Equal("3", McpWindowTests.Json(evaluated).GetProperty("value").GetString());
+
+            CallToolResult continued = await agent.CallToolAsync(McpTools.DebugContinue, new Dictionary<string, object?>
+            {
+                ["waitSeconds"] = 30,
+            }, cancellationToken: Cancel);
+            Assert.True(continued.IsError != true, McpWindowTests.Text(continued));
+            Assert.Equal("idle", McpWindowTests.Json(continued).GetProperty("state").GetString());
+            Assert.Equal(0, McpWindowTests.Json(continued).GetProperty("exitCode").GetInt32());
+        }
+        finally
+        {
+            await EndedAsync(attach);
+            Directory.Delete(root, recursive: true);
+        }
+        await WaitAsync(() => Sockets(state).Length == 0, TimeSpan.FromSeconds(30));
+        Directory.Delete(state, recursive: true);
+    }
+
     private static bool Runs(int process)
     {
         try

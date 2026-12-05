@@ -251,14 +251,38 @@ public class McpConsentTests
         EditorWindow window = await OpenedAsync(folder);
         try
         {
-            // Phase 2 registers no tools matching ConnectedTool.Asks, so request_full_access over the socket reports that
-            // no tool requires further permission without opening a dialog.
+            // Phase 3 registers asking tools, so request_full_access over the socket opens Allow every tool? and lets a
+            // real mutating call (edit) go on unasked once allowed.
             window.SettingsKept.Update(s => s with { McpServer = true });
             await using (McpClient agent = await ConnectNamedAsync(window, "full-agent"))
             {
-                CallToolResult noneAsking = await McpWindowTests.Until(agent.CallToolAsync(McpTools.RequestFullAccess, cancellationToken: Cancel));
-                Assert.NotEqual(true, noneAsking.IsError);
-                Assert.Contains("No tool in this build", McpWindowTests.Text(noneAsking), StringComparison.Ordinal);
+                Task<CallToolResult> askingFull = agent.CallToolAsync(McpTools.RequestFullAccess, cancellationToken: Cancel).AsTask();
+                AgentToolDialog fullDialog = await ToolDialogAsync(window);
+                Assert.Equal(AgentToolDialog.AllowEveryTool, fullDialog.Title);
+                McpWindowTests.Answer(fullDialog, AgentToolDialog.AllowForSession);
+                CallToolResult granted = await McpWindowTests.Until(askingFull);
+                Assert.NotEqual(true, granted.IsError);
+                Assert.Contains("allowed every tool", McpWindowTests.Text(granted), StringComparison.Ordinal);
+
+                // With full access granted, edit proceeds without another prompt.
+                CallToolResult edited = await McpWindowTests.CallAsync(agent, McpTools.Edit, new()
+                {
+                    ["path"] = "Main.java",
+                    ["oldText"] = "class Main {}",
+                    ["newText"] = "class Main { int x; }",
+                });
+                Assert.NotEqual(true, edited.IsError);
+                Assert.Empty(window.AgentQuestions);
+            }
+
+            // When no asking tools are passed, AllowEveryToolAsync reports that directly without opening a dialog.
+            using (CancellationTokenSource emptyGone = new())
+            {
+                AgentConnection emptyConn = new(emptyGone.Token, attached: true);
+                emptyConn.Named(new Implementation { Name = "empty-agent", Version = "1.0" });
+                (string noneSaid, bool noneRefused) = await McpWindowTests.Until(emptyConn.AllowEveryToolAsync(window, [], null, Cancel));
+                Assert.False(noneRefused);
+                Assert.Contains("No tool in this build", noneSaid, StringComparison.Ordinal);
                 Assert.Empty(window.AgentQuestions);
             }
 

@@ -139,13 +139,25 @@ public class McpWindowTests
             await using McpClient agent = await ConnectAsync(window);
             IList<McpClientTool> tools = await Until(agent.ListToolsAsync(cancellationToken: Cancel).AsTask());
             string[] names = [.. tools.Select(t => t.Name)];
-            foreach (string tool in new[] { McpTools.Workspace, McpTools.Open, McpTools.RequestFullAccess, McpTools.EditorText, McpTools.Outline, McpTools.FindSymbol, McpTools.SymbolInfo,
-                McpTools.Definition, McpTools.Diagnostics, McpTools.FindInFiles, McpTools.VcsStatus, McpTools.VcsLog, McpTools.Settings, McpTools.IdeActions,
-                McpTools.AppWindows, McpTools.AppTree, McpTools.AppScreenshot })
+            string[] readOnly = [McpTools.Workspace, McpTools.EditorText, McpTools.Outline, McpTools.FindSymbol, McpTools.SymbolInfo,
+                McpTools.Definition, McpTools.Diagnostics, McpTools.CodeActions, McpTools.FindInFiles, McpTools.Output, McpTools.TestsList,
+                McpTools.DebugState, McpTools.VcsStatus, McpTools.VcsLog, McpTools.Settings, McpTools.IdeActions,
+                McpTools.AppWindows, McpTools.AppTree, McpTools.AppScreenshot];
+            string[] unaskedChanging = [McpTools.Open, McpTools.RequestFullAccess, McpTools.SaveAll, McpTools.Stop,
+                McpTools.DebugStep, McpTools.DebugContinue, McpTools.DebugPause];
+            string[] asking = [McpTools.Edit, McpTools.Rename, McpTools.Format, McpTools.ApplyCodeAction, McpTools.ReplaceInFiles,
+                McpTools.Build, McpTools.Run, McpTools.TestsRun, McpTools.HotReload,
+                McpTools.BreakpointSet, McpTools.DebugStart, McpTools.DebugEvaluate, McpTools.DebugInput,
+                McpTools.VcsCommit, McpTools.VcsCheckout, McpTools.VcsStash, McpTools.VcsResolve,
+                McpTools.TerminalRun, McpTools.SettingsSet, McpTools.IdeAction,
+                McpTools.AppClick, McpTools.AppType, McpTools.AppKey, McpTools.AppScroll];
+            foreach (string tool in readOnly.Concat(unaskedChanging).Concat(asking))
             {
                 Assert.Contains(tool, names);
             }
-            Assert.All(tools.Where(t => t.Name is not (McpTools.Open or McpTools.RequestFullAccess)), t => Assert.True(t.ProtocolTool.Annotations?.ReadOnlyHint, $"{t.Name} is not read-only"));
+            Assert.All(tools.Where(t => readOnly.Contains(t.Name)), t => Assert.True(t.ProtocolTool.Annotations?.ReadOnlyHint, $"{t.Name} is not read-only"));
+            Assert.All(tools.Where(t => unaskedChanging.Contains(t.Name)), t => Assert.False(t.ProtocolTool.Annotations?.DestructiveHint, $"{t.Name} should not ask per call"));
+            Assert.All(tools.Where(t => asking.Contains(t.Name)), t => Assert.True(t.ProtocolTool.Annotations?.DestructiveHint, $"{t.Name} should ask per call"));
 
             CallToolResult text = await CallAsync(agent, McpTools.EditorText, new() { ["path"] = "Main.java" });
             Assert.Equal("     1\tclass Main {}", Text(text));
@@ -386,7 +398,7 @@ public class McpWindowTests
     }
 
     /// <summary>Runs git in <paramref name="folder"/>, as a test's own author, and fails where it fails.</summary>
-    private static void Git(string folder, params string[] arguments)
+    internal static void Git(string folder, params string[] arguments)
     {
         System.Diagnostics.ProcessStartInfo start = new("git") { WorkingDirectory = folder, RedirectStandardError = true, RedirectStandardOutput = true };
         foreach (string argument in arguments)
@@ -436,13 +448,15 @@ public class McpWindowTests
             new McpClientOptions { ClientInfo = new Implementation { Name = "test-agent", Version = "1.0" } }, cancellationToken: Cancel));
     }
 
-    private static Task<CallToolResult> CallAsync(McpClient agent, string tool, Dictionary<string, object?> arguments) => Answered(agent, tool, arguments, error: false);
+    internal static Task<CallToolResult> CallAsync(McpClient agent, string tool, Dictionary<string, object?> arguments, TimeSpan? limit = null) =>
+        Answered(agent, tool, arguments, error: false, limit);
 
-    private static Task<CallToolResult> Refused(McpClient agent, string tool, Dictionary<string, object?> arguments) => Answered(agent, tool, arguments, error: true);
+    internal static Task<CallToolResult> Refused(McpClient agent, string tool, Dictionary<string, object?> arguments, TimeSpan? limit = null) =>
+        Answered(agent, tool, arguments, error: true, limit);
 
-    private static async Task<CallToolResult> Answered(McpClient agent, string tool, Dictionary<string, object?> arguments, bool error)
+    private static async Task<CallToolResult> Answered(McpClient agent, string tool, Dictionary<string, object?> arguments, bool error, TimeSpan? limit = null)
     {
-        CallToolResult answer = await Until(agent.CallToolAsync(tool, arguments, cancellationToken: Cancel).AsTask());
+        CallToolResult answer = await Until(agent.CallToolAsync(tool, arguments, cancellationToken: Cancel).AsTask(), limit);
         Assert.True((answer.IsError == true) == error, $"{tool} answered {(answer.IsError == true ? "an error" : "")}: {Text(answer)}");
         return answer;
     }
@@ -470,10 +484,11 @@ public class McpWindowTests
         dialog.GetLogicalDescendants().OfType<Button>().First(b => b.Content as string == button).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
     /// <summary>A task waited for while the UI thread runs, for at most a minute.</summary>
-    internal static async Task<T> Until<T>(Task<T> task)
+    internal static async Task<T> Until<T>(Task<T> task, TimeSpan? limit = null)
     {
-        await Pumped(() => task.IsCompleted, TimeSpan.FromMinutes(1));
-        Assert.True(task.IsCompleted, "Nothing answered within a minute");
+        TimeSpan wait = limit ?? TimeSpan.FromMinutes(1);
+        await Pumped(() => task.IsCompleted, wait);
+        Assert.True(task.IsCompleted, $"Nothing answered within {wait.TotalSeconds:0} seconds");
         return await task;
     }
 
