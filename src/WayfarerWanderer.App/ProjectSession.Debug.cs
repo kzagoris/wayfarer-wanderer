@@ -15,6 +15,12 @@ public sealed partial class ProjectSession
     /// <summary>Whether a debug session runs now (paused or not), as against a build, test or run.</summary>
     public bool IsDebugging => debugger is not null;
 
+    /// <summary>Whether the active debug session is attached to a remote/external JVM over JDWP.</summary>
+    public bool IsAttachedDebug => debugger?.IsAttached == true;
+
+    /// <summary>Whether the active debug session has completed startup/attach and is ready.</summary>
+    internal bool IsDebugReady => ready;
+
     /// <summary>The active interactive debugger while a debug session runs.</summary>
     internal JvmInteractiveDebugger? Debugger => debugger;
 
@@ -46,6 +52,85 @@ public sealed partial class ProjectSession
         WorkspaceTrust.Check(Root);
         if (IsRunning) throw new InvalidOperationException("Another workspace command is running.");
         return debugWork = DebugLoopAsync(configuration, breakpoints, useGiven);
+    }
+
+    /// <summary>Attaches the interactive debugger to an external JVM listening for JDWP at <paramref name="host"/>:<paramref name="port"/>.</summary>
+    public Task AttachDebugAsync(string host, int port, IReadOnlyDictionary<string, int[]> breakpoints, int timeoutMs = 15000)
+    {
+        WorkspaceTrust.Check(Root);
+        if (IsRunning) throw new InvalidOperationException("Another workspace command is running.");
+        return debugWork = DebugAttachLoopAsync(host, port, breakpoints, timeoutMs);
+    }
+
+    private async Task DebugAttachLoopAsync(string host, int port, IReadOnlyDictionary<string, int[]> breakpoints, int timeoutMs)
+    {
+        CancellationTokenSource running = BeginOperation(default);
+        TaskCompletionSource ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var active = new JvmInteractiveDebugger(DebugWindow.Console);
+        debugger = active;
+        LastPause = null;
+        LastDebugExitCode = null;
+        LastDebugError = null;
+        DebugWindow.Attach(active);
+        void IfCurrent(Action update) => OnUi(() =>
+        {
+            if (debugger == active && !running.IsCancellationRequested) update();
+        });
+        active.Output += line => IfCurrent(() => BuildWindow.Append(line));
+        active.Ended += () => ended.TrySetResult();
+        active.Paused += pause => IfCurrent(() =>
+        {
+            IsPaused = true;
+            LastPause = pause;
+            DebugStopCount++;
+            DebugWindow.ShowPause(pause);
+            if (pause.Frames.FirstOrDefault(frame => frame.Path is not null) is { } top) PausedAt?.Invoke(top);
+            Paused?.Invoke(pause);
+        });
+        DebugWindow.Status = $"Attaching to {host}:{port}…";
+        BuildWindow.Reset();
+        string status = $"Detached from {host}:{port}";
+        try
+        {
+            WorkspaceSnapshot snapshot = Snapshot ?? await ImportAsync(running.Token);
+            await active.AttachAsync(snapshot, host, port, breakpoints, timeoutMs, running.Token);
+            ready = true;
+            if (!IsPaused) DebugWindow.Status = $"Attached to {host}:{port}";
+            foreach (var (path, lines) in pendingBreakpoints.ToArray())
+                await active.SetBreakpointsAsync(path, lines);
+            await ended.Task.WaitAsync(running.Token);
+        }
+        catch (OperationCanceledException) when (running.IsCancellationRequested)
+        {
+            status = $"Detached from {host}:{port}";
+        }
+        catch (Exception error)
+        {
+            status = error.Message;
+            LastDebugError = error.Message;
+            BuildWindow.AppendError(error.Message);
+        }
+        finally
+        {
+            ready = false;
+            debugger = null;
+            IsPaused = false;
+            LastPause = null;
+            pendingBreakpoints.Clear();
+            try { await active.DisposeAsync(); }
+            finally
+            {
+                DebugWindow.Detach(active);
+                LastDebugExitCode = active.ExitCode;
+                DebugWindow.Status = status;
+                EndOperation(running);
+                OnUi(() =>
+                {
+                    Resumed?.Invoke();
+                    DebugEnded?.Invoke();
+                });
+            }
+        }
     }
 
     private async Task DebugLoopAsync(JvmLaunchConfiguration configuration, IReadOnlyDictionary<string, int[]> breakpoints, bool useGiven)

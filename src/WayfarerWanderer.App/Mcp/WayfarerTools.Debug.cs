@@ -101,6 +101,73 @@ public sealed partial class WayfarerTools
         }
     });
 
+    [McpServerTool(Name = McpTools.DebugAttach, Title = "Attach to a running JVM", Destructive = true), Description(
+        "Attaches the JVM debugger over JDWP to an already-running Java or Kotlin process listening on host:port " +
+        "(started with -agentlib:jdwp=transport=dt_socket,server=y,suspend=n|y,address=*:5005), installs current " +
+        "breakpoints, and waits up to waitSeconds for attach completion and any initial stop. Calling stop detaches " +
+        "cleanly without killing the remote JVM. Refused while the folder is untrusted.")]
+    public Task<DebugSnapshot> DebugAttach(
+        int port = 5005,
+        string host = "127.0.0.1",
+        int waitSeconds = 10,
+        CancellationToken cancel = default) => OnUi(cancel, async () =>
+    {
+        if (string.IsNullOrWhiteSpace(host))
+        {
+            throw new ArgumentException("host names the JDWP host to attach to (e.g. 127.0.0.1)", nameof(host));
+        }
+        if (port is < 1 or > 65535)
+        {
+            throw new ArgumentException($"port {port} is invalid: give an integer between 1 and 65535", nameof(port));
+        }
+        ProjectSession session = await WithServerAsync((say, withinLimit) => window.AgentSessionAsync(say, withinLimit), cancel);
+        EnsureCurrent(session, cancel);
+        if (session.IsRunning)
+        {
+            throw new InvalidOperationException("A build, run or debug session is already under way: stop ends it");
+        }
+        int beforeStops = session.DebugStopCount;
+        int clampedWait = Math.Clamp(waitSeconds, 1, 600);
+        int timeoutMs = Math.Clamp(clampedWait * 1000, 1000, 60000);
+        string targetHost = host.Trim();
+        AgentCall.Say($"Attaching debugger to {targetHost}:{port}");
+        try
+        {
+            Task attachTask = window.StartAttachDebugForAgentAsync(session, targetHost, port, timeoutMs);
+            Shell.IdeErrors.Observe(attachTask);
+            // Wait until the JDWP attach either becomes ready, hits an immediate stop, or fails/ends.
+            DateTimeOffset readyDeadline = DateTimeOffset.UtcNow.AddMilliseconds(timeoutMs);
+            while (session.IsDebugging && !session.IsDebugReady && session.DebugStopCount == beforeStops
+                && DateTimeOffset.UtcNow < readyDeadline)
+            {
+                await Task.Delay(50, cancel);
+            }
+            if (!session.IsDebugging && session.LastDebugError is { Length: > 0 } error)
+            {
+                throw new InvalidOperationException(error);
+            }
+            if (session.IsDebugging && !session.IsDebugReady && session.DebugStopCount == beforeStops)
+            {
+                await session.CancelAsync();
+                throw new InvalidOperationException($"Timed out attaching debugger to {targetHost}:{port}");
+            }
+            if (session.IsDebugging && session.DebugStopCount == beforeStops)
+            {
+                TimeSpan remaining = TimeSpan.FromSeconds(Math.Min(clampedWait, 2));
+                await WaitForDebugStopOrEndAsync(session, beforeStops, remaining, cancel);
+            }
+            if (!session.IsDebugging && session.LastDebugError is { Length: > 0 } afterError)
+            {
+                throw new InvalidOperationException(afterError);
+            }
+            return BuildDebugSnapshot(session);
+        }
+        finally
+        {
+            AgentCall.Say(null);
+        }
+    });
+
     [McpServerTool(Name = McpTools.DebugState, Title = "Where the debugger is", ReadOnly = true), Description(
         "The debugger's state and, while paused, the stop: reason, thread, frames and top frame's variables. With reference " +
         "(a variable's or debug_evaluate's reference > 0), expands that object's fields or array elements. With of breakpoints, " +

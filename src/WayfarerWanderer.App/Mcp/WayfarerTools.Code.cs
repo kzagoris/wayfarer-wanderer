@@ -1,5 +1,7 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Passenger.Core;
@@ -330,4 +332,240 @@ public sealed partial class WayfarerTools
         "typeparameter" => "type parameter",
         var named => named,
     };
+
+    [McpServerTool(Name = McpTools.Usages, Title = "Find usages", ReadOnly = true), Description(
+        "Every place the Java or Kotlin symbol at a position (or named by symbol) is used, its declaration included, as Find " +
+        "Usages finds them, grouped by file, each as line:column and its line's text. within narrows to a folder or file; " +
+        "from reads on from a line in that file.")]
+    public Task<UsagesFound> Usages(
+        string? path = null,
+        int? line = null,
+        int? column = null,
+        string? symbol = null,
+        string? within = null,
+        int? from = null,
+        CancellationToken cancel = default) => OnUi(cancel, async () =>
+    {
+        string? inside = WithinPath(within);
+        if (from is not null && (inside is null || !File.Exists(inside)))
+        {
+            throw new ArgumentException("from reads on a file's places: within names that file", nameof(from));
+        }
+        (string file, TextPosition at) = (await AskedAtAsync(path, line, column, symbol, cancel))[0];
+        IReadOnlyList<(string Path, TextPosition At)> raw = await WithServerAsync((say, withinLimit) => window.ReferencesForAgentAsync(file, at, say, withinLimit), cancel);
+        List<Place> places = [];
+        Dictionary<string, string[]?> lineCache = new(PathNames.Comparer);
+        foreach ((string named, TextPosition where) in raw)
+        {
+            string canonical = PathNames.Canonical(named);
+            if (!lineCache.TryGetValue(canonical, out string[]? lines))
+            {
+                lines = await TryReadAllowedLinesAsync(canonical, cancel);
+                lineCache[canonical] = lines;
+            }
+            places.Add(PlaceOf(canonical, where, lines));
+        }
+        return GroupUsagesByFile(inside, from, symbol, places);
+    });
+
+    [McpServerTool(Name = McpTools.Hierarchy, Title = "Call or type hierarchy", ReadOnly = true), Description(
+        "One level of the hierarchy of the Java or Kotlin symbol at a position (or named by symbol): direction callers (each " +
+        "at its call), callees, supertypes, subtypes, or implementations (Go to Implementation's). within narrows to a folder " +
+        "or file.")]
+    public Task<CallToolResult> Hierarchy(
+        string? path = null,
+        int? line = null,
+        int? column = null,
+        string direction = "callers",
+        string? symbol = null,
+        string? within = null,
+        CancellationToken cancel = default) => OnUi(cancel, async () =>
+    {
+        string? inside = WithinPath(within);
+        string normalized = direction.Trim().ToLowerInvariant();
+        if (normalized is not ("callers" or "callees" or "supertypes" or "subtypes" or "implementations"))
+        {
+            throw new ArgumentException($"direction '{direction}' is none of callers, callees, supertypes, subtypes, implementations", nameof(direction));
+        }
+        (string file, TextPosition at) = (await AskedAtAsync(path, line, column, symbol, cancel))[0];
+        IReadOnlyList<AgentHierarchyNode> nodes = await WithServerAsync(
+            (say, withinLimit) => window.HierarchyForAgentAsync(file, at, normalized, say, withinLimit), cancel);
+        Dictionary<string, string[]?> lineCache = new(PathNames.Comparer);
+        List<HierarchyEntry> entries = [];
+        foreach (AgentHierarchyNode node in nodes)
+        {
+            string canonical = PathNames.Canonical(node.Path);
+            if (inside is not null && !PathNames.Within(canonical, inside))
+            {
+                continue;
+            }
+            if (!lineCache.TryGetValue(canonical, out string[]? lines))
+            {
+                lines = await TryReadAllowedLinesAsync(canonical, cancel);
+                lineCache[canonical] = lines;
+            }
+            string text = lines is not null && node.At.Line >= 0 && node.At.Line < lines.Length
+                ? AgentAnswers.Line(lines[node.At.Line], node.At.Column + 1)
+                : string.Empty;
+            entries.Add(new HierarchyEntry(node.Name, node.Kind, node.Container, Relative(canonical), node.At.Line + 1, node.At.Column + 1, text));
+        }
+        string noun = normalized.EndsWith('s') ? normalized[..^1] : normalized;
+        return Held(entries, noun, "within, a folder or file, lists those there");
+    });
+
+    [McpServerTool(Name = McpTools.Refactor, Title = "Refactor Java or Kotlin code", Destructive = true), Description(
+        "Runs a language-server refactoring code action (kind: optimize_imports, extract_method, extract_variable, " +
+        "extract_constant, inline) at path, line, column (with an optional selection to endLine:endColumn; optimize_imports " +
+        "acts on the whole file without needing line/column). options is an optional JSON object: {action: \"...\"} picks one " +
+        "when several actions are offered. describe true lists offered actions without changing files. Edits open behind the " +
+        "person's active tab as one Undo step per file and are saved.")]
+    public Task<RefactorAnswer> Refactor(
+        string kind,
+        string? path = null,
+        int? line = null,
+        int? column = null,
+        int? endLine = null,
+        int? endColumn = null,
+        JsonElement? options = null,
+        bool describe = false,
+        CancellationToken cancel = default) => OnUi(cancel, async () =>
+    {
+        if (string.IsNullOrWhiteSpace(kind))
+        {
+            throw new ArgumentException("kind names the refactoring (optimize_imports, extract_method, extract_variable, extract_constant, inline)", nameof(kind));
+        }
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            throw new ArgumentException("path names the Java or Kotlin file to refactor", nameof(path));
+        }
+        string? actionChoice = ReadActionOption(options);
+        string file = CodeFile(path);
+        if (!describe)
+        {
+            ResolveChange(file);
+        }
+        AgentRefactorOutcome outcome = await WithServerAsync(
+            (say, withinLimit) => window.RefactorForAgentAsync(kind, file, line, column, endLine, endColumn, actionChoice, describe, say, withinLimit), cancel);
+        return new RefactorAnswer(outcome.Kind, outcome.Action, [.. outcome.ChangedFiles.Select(Relative)], outcome.AvailableActions, outcome.Message);
+    });
+
+    private string? WithinPath(string? within)
+    {
+        if (within is null)
+        {
+            return null;
+        }
+        string full = Resolve(Named(within));
+        return Directory.Exists(full) || File.Exists(full)
+            ? full
+            : throw new ArgumentException($"within names {within}, which is no folder or file here", nameof(within));
+    }
+
+    private async Task<string[]?> TryReadAllowedLinesAsync(string canonical, CancellationToken cancel)
+    {
+        if (!AgentReach.Reads(canonical, window.Folder))
+        {
+            return null;
+        }
+        try
+        {
+            return await LinesOfAsync(canonical, cancel);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    private UsagesFound GroupUsagesByFile(string? within, int? from, string? symbol, IReadOnlyList<Place> places)
+    {
+        List<Place> filtered = [.. places
+            .Where(p => (within is null || IsInsideShown(p.Path, within)) && (from is null || p.Line >= from))
+            .OrderBy(p => p.Path, StringComparer.Ordinal)
+            .ThenBy(p => p.Line)
+            .ThenBy(p => p.Column)];
+        List<FilePlaces> files = [.. filtered
+            .GroupBy(p => p.Path, StringComparer.Ordinal)
+            .Select(g => new FilePlaces(g.Key, [.. g.Select(FormatUsagePlace)]))];
+        UsagesFound found = new(symbol, filtered.Count, files, filtered.Count == 0 ? "No usages found" : null);
+        (int whole, int named) = AgentAnswers.Grouped(files, Size, f => Size(Counted(f)), Room(found with { Files = [] }));
+        if (whole == files.Count)
+        {
+            return found;
+        }
+        if (files is [{ } only])
+        {
+            return FitSingleFileUsages(found, only, filtered);
+        }
+        string[] said = [.. new[]
+        {
+            Said(files.Skip(whole).Take(named), "counted, not listed"),
+            Said(files.Skip(whole + named), "left out"),
+        }.OfType<string>()];
+        return found with
+        {
+            Files = [.. files.Take(whole), .. files.Skip(whole).Take(named).Select(Counted)],
+            More = $"{Plural.Listed(said)}: within, a folder or file, lists their places",
+        };
+
+        static string? Said(IEnumerable<FilePlaces> those, string what) =>
+            those.Sum(f => f.Places!.Count) is int count && count == 0
+                ? null
+                : string.Create(CultureInfo.InvariantCulture, $"{count:N0} {Plural.Noun(count, "place")} in {those.Count():N0} {Plural.Noun(those.Count(), "file")} {what}");
+
+        static FilePlaces Counted(FilePlaces file) => file with { Places = null, Count = file.Places!.Count };
+    }
+
+    private static string FormatUsagePlace(Place place) =>
+        place.Text.Length == 0
+            ? string.Create(CultureInfo.InvariantCulture, $"{place.Line}:{place.Column}")
+            : string.Create(CultureInfo.InvariantCulture, $"{place.Line}:{place.Column} {place.Text}");
+
+    private UsagesFound FitSingleFileUsages(UsagesFound found, FilePlaces file, IReadOnlyList<Place> places)
+    {
+        int kept = AgentAnswers.Fitting(file.Places!, Size, Room(found with { Files = [file with { Places = [] }] }));
+        if (kept == places.Count)
+        {
+            return found;
+        }
+        int next = places[kept].Line;
+        while (kept > 0 && places[kept - 1].Line == next && places[0].Line != next)
+        {
+            kept--;
+        }
+        return found with
+        {
+            Files = [file with { Places = [.. file.Places!.Take(kept)] }],
+            More = AgentAnswers.More(places.Count - kept, "place", string.Create(CultureInfo.InvariantCulture, $"from {next} with within {file.Path} lists those from that line on")),
+        };
+    }
+
+    private bool IsInsideShown(string shown, string within) =>
+        PathNames.Within(Path.IsPathRooted(shown) || window.Folder is not { } folder ? shown : Path.Join(folder, shown), within);
+
+    private static string? ReadActionOption(JsonElement? options)
+    {
+        if (options is not { } raw || raw.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+        {
+            return null;
+        }
+        if (raw.ValueKind != JsonValueKind.Object)
+        {
+            throw new ArgumentException("options must be a JSON object", nameof(options));
+        }
+        if (raw.TryGetProperty("action", out JsonElement action))
+        {
+            return action.ValueKind == JsonValueKind.String ? action.GetString()
+                : throw new ArgumentException("options.action must be a string", nameof(options));
+        }
+        return null;
+    }
 }
+
+public sealed record FilePlaces(string Path, IReadOnlyList<string>? Places, int? Count = null);
+
+public sealed record UsagesFound(string? Symbol, int Count, IReadOnlyList<FilePlaces> Files, string? Note = null, string? More = null);
+
+public sealed record HierarchyEntry(string Name, string Kind, string? Container, string Path, int Line, int Column, string Text);
+
+public sealed record RefactorAnswer(string Kind, string? Action, IReadOnlyList<string> Files, IReadOnlyList<string> Available, string Message);

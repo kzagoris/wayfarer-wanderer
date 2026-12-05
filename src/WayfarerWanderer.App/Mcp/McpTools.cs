@@ -38,11 +38,13 @@ public static class McpTools
     public const string HotReload = "hot_reload";
     public const string IdeAction = "ide_action";
     public const string IdeActions = "ide_actions";
+    public const string Jdks = "jdks";
     public const string LibraryAdd = "library_add";
     public const string LibrarySearch = "library_search";
     public const string Open = "open";
     public const string Outline = "outline";
     public const string Output = "output";
+    public const string ProjectStructure = "project_structure";
     public const string Refactor = "refactor";
     public const string Rename = "rename";
     public const string ReplaceInFiles = "replace_in_files";

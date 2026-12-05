@@ -51,6 +51,7 @@ public sealed class EditorActions
     public const string RunTests = AppActions.RunTests;
     public const string Run = AppActions.RunProgram;
     public const string Debug = AppActions.Debug;
+    public const string DebugAttach = AppActions.AttachToProcess;
     public const string Continue = AppActions.Resume;
     public const string StepInto = AppActions.StepInto;
     public const string StepOver = AppActions.StepOver;

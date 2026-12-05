@@ -113,15 +113,32 @@ class WayfarerDebugAdapter {
                 return Map.of(
                         "port", Integer.parseInt(address.substring(address.lastIndexOf(':') + 1)));
             case "attach":
-                if (listener == null) throw new IllegalStateException("Send listen before attach");
                 for (Object root : (List<?>) args.get("sourcePaths"))
                     roots.add(Path.of((String) root));
-                try {
-                    vm = listener.accept(listening);
-                } finally {
-                    // One connection only: whoever comes second is refused.
-                    listener.stopListening(listening);
-                    listener = null;
+                if (args.get("port") instanceof Number portNum) {
+                    AttachingConnector connector =
+                            Bootstrap.virtualMachineManager().attachingConnectors().stream()
+                                    .filter(c -> c.name().equals("com.sun.jdi.SocketAttach"))
+                                    .findFirst()
+                                    .orElseThrow();
+                    Map<String, Connector.Argument> attachArgs = connector.defaultArguments();
+                    Object hostObj = args.get("host");
+                    String hostname =
+                            hostObj instanceof String h && !h.isBlank() ? h.trim() : "127.0.0.1";
+                    attachArgs.get("hostname").setValue(hostname);
+                    attachArgs.get("port").setValue(String.valueOf(portNum.intValue()));
+                    if (attachArgs.containsKey("timeout") && args.get("timeout") instanceof Number t)
+                        attachArgs.get("timeout").setValue(String.valueOf(t.intValue()));
+                    vm = connector.attach(attachArgs);
+                } else {
+                    if (listener == null) throw new IllegalStateException("Send listen before attach");
+                    try {
+                        vm = listener.accept(listening);
+                    } finally {
+                        // One connection only: whoever comes second is refused.
+                        listener.stopListening(listening);
+                        listener = null;
+                    }
                 }
                 break;
             case "setBreakpoints":
@@ -165,7 +182,23 @@ class WayfarerDebugAdapter {
                 resume(command, args);
                 break;
             case "disconnect":
-                if (vm != null) vm.dispose();
+                if (vm != null) {
+                    try {
+                        vm.eventRequestManager().deleteAllBreakpoints();
+                        vm.eventRequestManager().deleteEventRequests(
+                                List.copyOf(vm.eventRequestManager().stepRequests()));
+                        if (suspended != null) {
+                            suspended.resume();
+                            suspended = null;
+                        }
+                        if (paused) {
+                            paused = false;
+                            vm.resume();
+                        }
+                        vm.dispose();
+                    } catch (VMDisconnectedException ignored) {
+                    }
+                }
                 break;
             default:
                 throw new UnsupportedOperationException(command);

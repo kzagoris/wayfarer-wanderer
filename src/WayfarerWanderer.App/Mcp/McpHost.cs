@@ -39,18 +39,21 @@ public static class McpHost
         "Begin with workspace: the folder open, its build system and modules (each module's source roots), run configurations, whether the " +
         "folder is trusted, the language servers' and the import's state, and the open files (open opens another folder or a file). Find your " +
         "way by meaning rather than by text: find_symbol finds a class or member by name, outline lists a file's classes and members with their " +
-        "lines, and symbol_info and definition follow the symbol at a line and column, across Java and Kotlin (a Java call of a Kotlin function " +
-        "leads to the Kotlin that declares it); find_in_files searches text. editor_text reads a file with its lines numbered, unsaved changes " +
+        "lines, symbol_info and definition follow the symbol at a line and column across Java and Kotlin (a Java call of a Kotlin function " +
+        "leads to the Kotlin that declares it), usages finds every reference across the workspace, and hierarchy inspects callers, callees, " +
+        "supertypes, subtypes and implementations; find_in_files searches text. editor_text reads a file with its lines numbered, unsaved changes " +
         "included; edit replaces text, save_all saves every dirty file, replace_in_files replaces across files, format formats a file, rename " +
-        "renames a symbol across Java and Kotlin, and code_actions / apply_code_action list and apply quick fixes and refactorings (every edit " +
+        "renames a symbol across Java and Kotlin, refactor runs language-server refactorings (optimize_imports, extract_method, extract_variable, " +
+        "extract_constant, inline), and code_actions / apply_code_action list and apply quick fixes and refactorings (every edit " +
         "is one Undo step, opening tabs behind the person's without moving their caret). diagnostics waits briefly for fresh problems after an " +
         "edit and lists the problems for a file or the whole workspace. A code tool waits for the language server and the folder's import to be " +
         "done, so it never answers half a workspace.\n\n" +
         "Build, run, test and debug through the IDE: build compiles with Maven or Gradle and reports diagnostics, run launches a main class or " +
-        "Gradle task, stop stops running or debugged programs, output reads Build / Run / Debug / Terminal output, tests_list and tests_run " +
+        "Gradle task, stop stops running or debugged programs (detaching cleanly from an attached JVM), output reads Build / Run / Debug / Terminal output, tests_list and tests_run " +
         "discover and run JUnit tests, and hot_reload saves and reloads the changed code of a Compose for Desktop program that a Gradle module " +
         "runs under Run with Compose Hot Reload (Compose Hot Reload, not JDWP HotSwap: a debug session's classes are not swapped). Debug with breakpoint_set, " +
-        "debug_start, debug_state, debug_step, debug_continue, debug_pause, debug_evaluate (reading or setting variables) and debug_input. " +
+        "debug_start, debug_attach (JDWP host:port), debug_state, debug_step, debug_continue, debug_pause, debug_evaluate (reading or setting variables) and debug_input. " +
+        "Manage dependencies, JDKs and project structure with library_search (Maven Central), library_add (IntelliJ, Maven and Gradle), jdks, and project_structure. " +
         "Also version control (vcs_status, vcs_log including file/line history, vcs_commit, vcs_checkout, vcs_stash, vcs_resolve), the terminal " +
         $"(terminal_run), settings (settings, settings_set — refusing mcpServer, agentFolders and terminalShell), IDE actions (ide_actions, " +
         $"ide_action), and {Product.Name}'s own windows (app_windows, app_tree, app_screenshot, app_click, app_type, app_key, app_scroll with app ide).\n\n" +
@@ -64,7 +67,7 @@ public static class McpHost
         "can ask once with request_full_access, which the person may answer by allowing every asking tool until it disconnects. A call waits for " +
         "each answer 2 minutes at most, telling its progress meanwhile when asked to; one refused or left unanswered says so, and a later call asks " +
         "again. Where the person has not trusted the folder, none of its code runs until they trust it (no Maven or Gradle import, no language " +
-        "server, and build, run, tests_run, debug_start, hot_reload and terminal_run refuse until trusted).";
+        "server, and build, run, tests_run, debug_start, debug_attach, hot_reload, terminal_run and library_add refuse until trusted).";
 
     /// <summary>The server as an agent sees it, whichever way it is reached.</summary>
     internal static Implementation ServerInfo => new()

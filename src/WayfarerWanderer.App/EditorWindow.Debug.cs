@@ -133,6 +133,13 @@ public sealed partial class EditorWindow
         AddStep(EditorActions.StepOver, "Step Over", debug => debug.StepOverAsync());
         AddStep(EditorActions.StepOut, "Step Out", debug => debug.StepOutAsync());
         AddDebugValueActions();
+        Actions.Add(new EditorAction(EditorActions.DebugAttach, "Attach to JVM…",
+            () => Session is { IsRunning: false },
+            () => UnawaitedWork.Observe(AttachDebuggerInteractiveAsync()))
+        {
+            WhyNot = () => Session is null ? Shell.Refusals.NoFolder : Session.IsRunning ? "Another workspace command is running" : null,
+            Words = ["Attach", "JDWP", "Remote Debug", "Attach to Process"],
+        });
         // Open…, as IntelliJ IDEA's: a project's folder, or its build file (pom.xml, build.gradle) by its path.
         Actions.Add(new EditorAction(EditorActions.OpenWorkspace, "Open…", () => true,
             () => UnawaitedWork.Observe(PickWorkspaceAsync())) { KeepsMenuOrder = true, Words = ["Open Folder", "Open Project"] });
@@ -252,6 +259,40 @@ public sealed partial class EditorWindow
         }
         IReadOnlyList<JvmLaunchConfiguration> saved = await session.Launches.ListAsync(cancel);
         return saved.FirstOrDefault(item => item.MainClass == current.MainClass && item.Module == current.Module) ?? current;
+    }
+
+    /// <summary>Asks the person for a JDWP host and port to attach to; a test may replace this.</summary>
+    public Func<Task<JdwpAttachTarget?>>? AttachPrompt { get; set; }
+
+    private async Task AttachDebuggerInteractiveAsync()
+    {
+        if (Session is { IsTrusted: false })
+        {
+            await EnsureTrustedAndRunAsync("debug", "Attach to JVM", () => UnawaitedWork.Observe(AttachDebuggerInteractiveAsync()));
+            return;
+        }
+        if (Session is not { IsRunning: false } session)
+        {
+            return;
+        }
+        JdwpAttachTarget? target = AttachPrompt is not null
+            ? await AttachPrompt()
+            : await new AttachDebuggerDialog().ShowDialog<JdwpAttachTarget?>(this);
+        if (target is null || Session != session || session.IsRunning)
+        {
+            return;
+        }
+        ToolDock.ShowBehind(Shell.ToolWindowIds.Debug);
+        DebugTool.Console.Reset();
+        await session.AttachDebugAsync(target.Host, target.Port, Breakpoints.Snapshot());
+    }
+
+    internal Task StartAttachDebugForAgentAsync(ProjectSession session, string host, int port, int timeoutMs = 15000)
+    {
+        Shell.UiThread.Check();
+        ToolDock.ShowBehind(Shell.ToolWindowIds.Debug);
+        DebugTool.Console.Reset();
+        return session.AttachDebugAsync(host, port, Breakpoints.Snapshot(), timeoutMs);
     }
 
     private void DebugCurrent()

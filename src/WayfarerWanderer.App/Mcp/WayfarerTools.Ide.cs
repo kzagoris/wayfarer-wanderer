@@ -890,6 +890,7 @@ public sealed partial class WayfarerTools
         EditorActions.RunTests,
         EditorActions.Run,
         EditorActions.Debug,
+        EditorActions.DebugAttach,
         EditorActions.Rerun,
         EditorActions.RunWithHotReload,
         AppActions.NewTerminalSession,

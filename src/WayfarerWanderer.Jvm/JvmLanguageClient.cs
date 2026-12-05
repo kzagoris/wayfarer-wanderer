@@ -93,6 +93,10 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
                         publishDiagnostics = new { relatedInformation = true, versionSupport = true },
                         hover = new { dynamicRegistration = false, contentFormat = new[] { "markdown", "plaintext" } },
                         documentSymbol = new { hierarchicalDocumentSymbolSupport = true },
+                        references = new { dynamicRegistration = false },
+                        implementation = new { dynamicRegistration = false, linkSupport = true },
+                        typeHierarchy = new { dynamicRegistration = false },
+                        callHierarchy = new { dynamicRegistration = false },
                         // Reformat Code: the whole file, or the selected lines where the server formats a range.
                         formatting = new { dynamicRegistration = false },
                         rangeFormatting = new { dynamicRegistration = false },
@@ -101,13 +105,17 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
                         // off in every project's settings: the file's warnings go, unasked.
                         codeAction = new { dynamicRegistration = false, isPreferredSupport = true, dataSupport = true,
                             resolveSupport = new { properties = new[] { "edit" } },
-                            codeActionLiteralSupport = new { codeActionKind = new { valueSet = new[] { "quickfix", "refactor", "refactor.extract", "refactor.inline", "refactor.rewrite", "source" } } } },
+                            codeActionLiteralSupport = new { codeActionKind = new { valueSet = new[] { "quickfix", "refactor", "refactor.extract", "refactor.extract.function", "refactor.extract.variable", "refactor.extract.constant", "refactor.inline", "refactor.rewrite", "source", "source.organizeImports" } } } },
                         inlayHint = new { dynamicRegistration = false, resolveSupport = new { properties = new[] { "tooltip", "label.tooltip", "label.location" } } } } }
             }, cancel).ConfigureAwait(false);
             JsonElement capabilities = initialized.ValueKind == JsonValueKind.Object && initialized.TryGetProperty("capabilities", out JsonElement caps) ? caps : default;
             JsonElement hints = capabilities.ValueKind == JsonValueKind.Object && capabilities.TryGetProperty("inlayHintProvider", out JsonElement provider) ? provider : default;
             JsonElement hover = capabilities.ValueKind == JsonValueKind.Object && capabilities.TryGetProperty("hoverProvider", out JsonElement hoverProvider) ? hoverProvider : default;
             client.HasHover = hover.ValueKind is JsonValueKind.True or JsonValueKind.Object;
+            client.HasReferences = Offered(capabilities, "referencesProvider");
+            client.HasImplementation = Offered(capabilities, "implementationProvider");
+            client.HasTypeHierarchy = Offered(capabilities, "typeHierarchyProvider");
+            client.HasCallHierarchy = Offered(capabilities, "callHierarchyProvider");
             client.Formats = Offered(capabilities, "documentFormattingProvider");
             client.FormatsRanges = Offered(capabilities, "documentRangeFormattingProvider");
             if (capabilities.ValueKind == JsonValueKind.Object && capabilities.TryGetProperty("executeCommandProvider", out JsonElement runs)
@@ -187,6 +195,18 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     /// <summary>Whether the server said it gives hover documentation (<c>textDocument/hover</c>).</summary>
     public bool HasHover { get; private set; }
 
+    /// <summary>Whether the server finds symbol references (<c>textDocument/references</c>).</summary>
+    public bool HasReferences { get; private set; }
+
+    /// <summary>Whether the server finds implementations (<c>textDocument/implementation</c>).</summary>
+    public bool HasImplementation { get; private set; }
+
+    /// <summary>Whether the server supports type hierarchy (<c>textDocument/prepareTypeHierarchy</c>).</summary>
+    public bool HasTypeHierarchy { get; private set; }
+
+    /// <summary>Whether the server supports call hierarchy (<c>textDocument/prepareCallHierarchy</c>).</summary>
+    public bool HasCallHierarchy { get; private set; }
+
     /// <summary>Whether the server formats a file (<c>textDocument/formatting</c>), as it said when it started or
     /// registered since.</summary>
     public bool Formats { get; private set; }
@@ -218,6 +238,10 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
                 continue;
             if (method.ValueEquals("textDocument/formatting")) Formats = on;
             else if (method.ValueEquals("textDocument/rangeFormatting")) FormatsRanges = on;
+            else if (method.ValueEquals("textDocument/references")) HasReferences = on;
+            else if (method.ValueEquals("textDocument/implementation")) HasImplementation = on;
+            else if (method.ValueEquals("textDocument/prepareTypeHierarchy")) HasTypeHierarchy = on;
+            else if (method.ValueEquals("textDocument/prepareCallHierarchy")) HasCallHierarchy = on;
         }
     }
 
@@ -344,6 +368,79 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             return await answer.Task.WaitAsync(TimeSpan.FromMinutes(3), cancel).ConfigureAwait(false);
         }
         finally { pending.TryRemove(id, out _); }
+    }
+
+    /// <summary>Finds every reference to the symbol at 0-based <paramref name="line"/>:<paramref name="column"/>.</summary>
+    public async Task<IReadOnlyList<JvmLocation>> ReferencesAsync(string path, int line, int column, bool includeDeclaration, CancellationToken cancel)
+    {
+        JsonElement answer = await RequestAsync("textDocument/references", new
+        {
+            textDocument = new { uri = new Uri(path).AbsoluteUri },
+            position = new { line, character = column },
+            context = new { includeDeclaration },
+        }, cancel).ConfigureAwait(false);
+        return JvmNavigation.ParseLocations(answer);
+    }
+
+    /// <summary>Finds implementations of the type or method at 0-based <paramref name="line"/>:<paramref name="column"/>.</summary>
+    public async Task<IReadOnlyList<JvmLocation>> ImplementationAsync(string path, int line, int column, CancellationToken cancel)
+    {
+        JsonElement answer = await RequestAsync("textDocument/implementation", new
+        {
+            textDocument = new { uri = new Uri(path).AbsoluteUri },
+            position = new { line, character = column },
+        }, cancel).ConfigureAwait(false);
+        return JvmNavigation.ParseLocations(answer);
+    }
+
+    /// <summary>Prepares the type hierarchy root items at 0-based <paramref name="line"/>:<paramref name="column"/>.</summary>
+    public async Task<IReadOnlyList<JvmHierarchyItem>> PrepareTypeHierarchyAsync(string path, int line, int column, CancellationToken cancel)
+    {
+        JsonElement answer = await RequestAsync("textDocument/prepareTypeHierarchy", new
+        {
+            textDocument = new { uri = new Uri(path).AbsoluteUri },
+            position = new { line, character = column },
+        }, cancel).ConfigureAwait(false);
+        return JvmNavigation.ParseHierarchyItems(answer);
+    }
+
+    /// <summary>Finds direct supertypes of <paramref name="item"/>.</summary>
+    public async Task<IReadOnlyList<JvmHierarchyItem>> SupertypesAsync(JvmHierarchyItem item, CancellationToken cancel)
+    {
+        JsonElement answer = await RequestAsync("typeHierarchy/supertypes", new { item = item.Raw }, cancel).ConfigureAwait(false);
+        return JvmNavigation.ParseHierarchyItems(answer);
+    }
+
+    /// <summary>Finds direct subtypes of <paramref name="item"/>.</summary>
+    public async Task<IReadOnlyList<JvmHierarchyItem>> SubtypesAsync(JvmHierarchyItem item, CancellationToken cancel)
+    {
+        JsonElement answer = await RequestAsync("typeHierarchy/subtypes", new { item = item.Raw }, cancel).ConfigureAwait(false);
+        return JvmNavigation.ParseHierarchyItems(answer);
+    }
+
+    /// <summary>Prepares the call hierarchy root items at 0-based <paramref name="line"/>:<paramref name="column"/>.</summary>
+    public async Task<IReadOnlyList<JvmHierarchyItem>> PrepareCallHierarchyAsync(string path, int line, int column, CancellationToken cancel)
+    {
+        JsonElement answer = await RequestAsync("textDocument/prepareCallHierarchy", new
+        {
+            textDocument = new { uri = new Uri(path).AbsoluteUri },
+            position = new { line, character = column },
+        }, cancel).ConfigureAwait(false);
+        return JvmNavigation.ParseHierarchyItems(answer);
+    }
+
+    /// <summary>Finds incoming callers of <paramref name="item"/>.</summary>
+    public async Task<IReadOnlyList<JvmCallItem>> IncomingCallsAsync(JvmHierarchyItem item, CancellationToken cancel)
+    {
+        JsonElement answer = await RequestAsync("callHierarchy/incomingCalls", new { item = item.Raw }, cancel).ConfigureAwait(false);
+        return JvmNavigation.ParseCallItems(answer, incoming: true);
+    }
+
+    /// <summary>Finds outgoing callees of <paramref name="item"/>.</summary>
+    public async Task<IReadOnlyList<JvmCallItem>> OutgoingCallsAsync(JvmHierarchyItem item, CancellationToken cancel)
+    {
+        JsonElement answer = await RequestAsync("callHierarchy/outgoingCalls", new { item = item.Raw }, cancel).ConfigureAwait(false);
+        return JvmNavigation.ParseCallItems(answer, incoming: false);
     }
 
     private async Task SendAsync(object message, CancellationToken cancel)

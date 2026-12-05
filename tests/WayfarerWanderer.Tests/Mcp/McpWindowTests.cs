@@ -141,14 +141,16 @@ public class McpWindowTests
             Assert.Contains("Compose Hot Reload, not JDWP HotSwap", McpHost.Instructions, StringComparison.Ordinal);
             string[] names = [.. tools.Select(t => t.Name)];
             string[] readOnly = [McpTools.Workspace, McpTools.EditorText, McpTools.Outline, McpTools.FindSymbol, McpTools.SymbolInfo,
-                McpTools.Definition, McpTools.Diagnostics, McpTools.CodeActions, McpTools.FindInFiles, McpTools.Output, McpTools.TestsList,
-                McpTools.DebugState, McpTools.VcsStatus, McpTools.VcsLog, McpTools.Settings, McpTools.IdeActions,
+                McpTools.Definition, McpTools.Usages, McpTools.Hierarchy, McpTools.Diagnostics, McpTools.CodeActions, McpTools.FindInFiles,
+                McpTools.Output, McpTools.TestsList, McpTools.DebugState, McpTools.LibrarySearch, McpTools.Jdks,
+                McpTools.VcsStatus, McpTools.VcsLog, McpTools.Settings, McpTools.IdeActions,
                 McpTools.AppWindows, McpTools.AppTree, McpTools.AppScreenshot];
             string[] unaskedChanging = [McpTools.Open, McpTools.RequestFullAccess];
             string[] asking = [McpTools.SaveAll, McpTools.Stop, McpTools.DebugStep, McpTools.DebugContinue, McpTools.DebugPause,
-                McpTools.Edit, McpTools.Rename, McpTools.Format, McpTools.ApplyCodeAction, McpTools.ReplaceInFiles,
+                McpTools.Edit, McpTools.Rename, McpTools.Format, McpTools.ApplyCodeAction, McpTools.Refactor, McpTools.ReplaceInFiles,
                 McpTools.Build, McpTools.Run, McpTools.TestsRun, McpTools.HotReload,
-                McpTools.BreakpointSet, McpTools.DebugStart, McpTools.DebugEvaluate, McpTools.DebugInput,
+                McpTools.BreakpointSet, McpTools.DebugStart, McpTools.DebugAttach, McpTools.DebugEvaluate, McpTools.DebugInput,
+                McpTools.LibraryAdd, McpTools.ProjectStructure,
                 McpTools.VcsCommit, McpTools.VcsCheckout, McpTools.VcsStash, McpTools.VcsResolve,
                 McpTools.TerminalRun, McpTools.SettingsSet, McpTools.IdeAction,
                 McpTools.AppClick, McpTools.AppType, McpTools.AppKey, McpTools.AppScroll];
@@ -178,6 +180,13 @@ public class McpWindowTests
             AssertHasParameters(tools, McpTools.DebugInput, "session");
             AssertHasParameters(tools, McpTools.TestsRun, "debug");
             AssertHasParameters(tools, McpTools.HotReload, "restart", "waitSeconds");
+            AssertHasParameters(tools, McpTools.Usages, "path", "line", "column", "symbol", "within", "from");
+            AssertHasParameters(tools, McpTools.Hierarchy, "path", "line", "column", "direction", "symbol", "within");
+            AssertHasParameters(tools, McpTools.Refactor, "kind", "path", "line", "column", "endLine", "endColumn", "options", "describe");
+            AssertHasParameters(tools, McpTools.LibrarySearch, "query", "limit", "versions");
+            AssertHasParameters(tools, McpTools.LibraryAdd, "coordinates", "module", "scope", "transitive", "sources", "javadoc");
+            AssertHasParameters(tools, McpTools.ProjectStructure, "action", "jdk", "languageLevel", "path", "module", "kind", "library", "scope");
+            AssertHasParameters(tools, McpTools.DebugAttach, "port", "host", "waitSeconds");
 
             CallToolResult text = await CallAsync(agent, McpTools.EditorText, new() { ["path"] = "Main.java" });
             Assert.Equal("     1\tclass Main {}", Text(text));

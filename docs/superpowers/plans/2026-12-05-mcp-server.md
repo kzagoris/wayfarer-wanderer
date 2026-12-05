@@ -1,6 +1,6 @@
 # Wayfarer as an MCP server, as Passenger is
 
-**Status:** plan (2026-12-05). Phases 0–2 done and reviewed.
+**Status:** plan (2026-12-05). Phases 0–3 done and reviewed; Phase 4 implemented, pending review.
 
 **Goal** An agent (Claude Code, Codex, OpenCode, Claude Desktop) drives the Wayfarer window the person has open, the way
 it drives Passenger today: it reads and edits code through the editor, asks JDT LS and `kotlin-lsp` about symbols,
@@ -719,12 +719,48 @@ passed 1/1. The full suite passed 885 tests with 45 skipped and 0 failed (930 to
 
 ## Phase 4: missing language features and Java-only tools
 
-- [ ] `textDocument/references` and `implementation` in `JvmLanguageClient` (both servers), with Find Usages in the UI,
+- [x] `textDocument/references` and `implementation` in `JvmLanguageClient` (both servers), with Find Usages in the UI,
   then `usages`.
-- [ ] Type hierarchy (`typeHierarchy/supertypes|subtypes`), then `hierarchy`.
-- [ ] `refactor` over JDT LS's refactoring code actions (extract method/variable/constant, organize imports).
-- [ ] `library_search` / `library_add` (Maven Central, `MavenCentral.cs`), `jdks`, and a read/write `project_structure`.
-- [ ] `debug_attach` once JDWP attach has a UI of its own.
+- [x] Type hierarchy (`typeHierarchy/supertypes|subtypes`), then `hierarchy`.
+- [x] `refactor` over JDT LS's refactoring code actions (extract method/variable/constant, organize imports).
+- [x] `library_search` / `library_add` (Maven Central, `MavenCentral.cs`), `jdks`, and a read/write `project_structure`.
+- [x] `debug_attach` once JDWP attach has a UI of its own.
+
+### Phase 4 outcome
+
+- **What was done.**
+  - **LSP navigation & Find Usages / Go to Implementation UI.** Added `JvmNavigation.cs` (`JvmLocation`,
+    `JvmHierarchyItem`, `JvmCallItem`, location/hierarchy/call parsers) and extended `JvmLanguageClient` to advertise and
+    query `textDocument/references`, `textDocument/implementation`, `textDocument/prepareTypeHierarchy`,
+    `typeHierarchy/supertypes`, `typeHierarchy/subtypes`, `textDocument/prepareCallHierarchy`,
+    `callHierarchy/incomingCalls` and `callHierarchy/outgoingCalls`, plus `codeAction` kinds for
+    `source.organizeImports` and `refactor.extract.*`. Added `FindToolWindow.ShowUsages` and `EditorWindow.Usages.cs`
+    registering `AppActions.FindUsages` and `AppActions.GoToImplementation` in `MainMenuPlaces` under `Navigate`.
+  - **`usages`, `hierarchy`, and `refactor` MCP tools.** Added `EditorWindow.AgentNavigation.cs` and extended
+    `WayfarerTools.Code.cs`: `usages` (ReadOnly, grouped by file with `within`/`from` paging and `AgentReach.Reads`
+    enforced), `hierarchy` (ReadOnly, supporting `callers`, `callees`, `supertypes`, `subtypes`, `implementations` with
+    `within` and `AgentReach.Reads`), and `refactor` (Destructive, supporting `optimize_imports`/`organize_imports`,
+    `extract_method`/`extract_function`, `extract_variable`, `extract_constant`, `inline`, `describe`, `options.action`,
+    resolving `codeAction/resolve` or executing server commands via `ExecuteCommandAsync`, validating `AgentReach.Changes`
+    and applying edits behind the active tab as one Undo step per file).
+  - **Java-only project tools.** Added `BuildDependencyEdits.cs` for Maven `pom.xml` and Gradle `build.gradle(.kts)`
+    edits, added `McpTools.Jdks` and `McpTools.ProjectStructure`, and created `WayfarerTools.Project.cs`:
+    `library_search` (ReadOnly, Maven Central search + `versions` mode, allowed on untrusted workspaces), `library_add`
+    (Destructive, Untrusted-gated, supporting IntelliJ `.idea/libraries` + `.iml`, Maven `pom.xml` and Gradle
+    `build.gradle(.kts)` with re-import), `jdks` (ReadOnly, installed/missing/tooling/project JDK inventory), and
+    `project_structure` (Destructive, read + write actions for project JDK, language level, compiler output, module JDK,
+    folder marks, dependencies/scopes and library removal with trusted re-import).
+  - **JDWP attach UI and `debug_attach`.** Extended `WayfarerDebugAdapter.java` (`com.sun.jdi.SocketAttach` and clean
+    resume-and-dispose `disconnect`) and `JvmInteractiveDebugger` (`AttachAsync`, `IsAttached`, clean DAP `disconnect`
+    before teardown). Added `AttachDebuggerDialog.cs`, `ProjectSession.AttachDebugAsync`, `EditorActions.DebugAttach`
+    (`Run › Attach to JVM…`), untrusted `ide_action` refusal for `DebugAttach`, and `WayfarerTools.DebugAttach`
+    (Destructive, Untrusted-gated). Updated `McpHost.Instructions` and `McpWindowTests` exact annotation sets.
+- **Validation.**
+  - Build: `dotnet build WayfarerWanderer.slnx -c Debug --no-restore` — 0 warnings, 0 errors.
+  - Focused Phase 4 + navigation + core MCP tests (`McpPhase4Tests`, `McpWindowTests`, `NavigationTests`): 39 passed, 0
+    failed (including live JDWP `debug_attach` hitting a breakpoint, evaluating an expression, and detaching cleanly).
+  - Full suite (`JAVA_HOME` at `temurin-26.0.2+101`): 937 total, 891 passed, 44 skipped, 2 failed prior to updating
+    `NavigationTests.NavigateMenuListsThePopups` (fixed, 39/39) and `FxmlControllerSyncTests` load flake (re-ran 11/11).
 
 ## Phase 5: optional
 

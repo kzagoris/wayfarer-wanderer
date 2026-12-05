@@ -81,6 +81,9 @@ public sealed class JvmInteractiveDebugger : IAsyncDisposable
     /// <summary>The target's exit code, once it has ended on its own.</summary>
     public int? ExitCode { get; private set; }
 
+    /// <summary>Whether this session attached to an already-running JVM over JDWP rather than launching one.</summary>
+    public bool IsAttached { get; private set; }
+
     /// <summary>The thread steps and Continue act on: the one that stopped, or the one chosen since.</summary>
     public long CurrentThread
     {
@@ -140,6 +143,56 @@ public sealed class JvmInteractiveDebugger : IAsyncDisposable
                 await SetBreakpointsAsync(dap, path, lines, cancel).ConfigureAwait(false);
             await dap.RequestAsync("configurationDone", new { }, cancel).ConfigureAwait(false);
             _ = ObserveEndAsync(target.Exited, dap.Completion);
+        }
+        catch
+        {
+            await CleanupAsync().ConfigureAwait(false);
+            throw;
+        }
+        finally { lifecycle.Release(); }
+    }
+
+    /// <summary>Attaches to an already-running JVM listening for JDWP connections at
+    /// <paramref name="host"/>:<paramref name="port"/> (e.g. <c>-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005</c>).</summary>
+    public async Task AttachAsync(WorkspaceSnapshot snapshot, string host, int port,
+        IReadOnlyDictionary<string, int[]> breakpoints, int timeoutMs = 15000, CancellationToken cancellationToken = default)
+    {
+        WorkspaceTrust.Check(snapshot.Root);
+        if (string.IsNullOrWhiteSpace(host))
+            throw new ArgumentException("Host must not be empty.", nameof(host));
+        if (port is < 1 or > 65535)
+            throw new ArgumentOutOfRangeException(nameof(port), port, "Port must be between 1 and 65535.");
+        if (Interlocked.Exchange(ref started, 1) != 0)
+            throw new InvalidOperationException("Create a new debugger for each launch.");
+        IsAttached = true;
+        using var startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, stopping.Token);
+        CancellationToken cancel = startup.Token;
+        await lifecycle.WaitAsync(cancel).ConfigureAwait(false);
+        try
+        {
+            string source = Path.Combine(AppContext.BaseDirectory, "Debug", "WayfarerDebugAdapter.java");
+            string? toolingHome = snapshot.ToolingToolchain.Home;
+            if (string.IsNullOrWhiteSpace(toolingHome))
+                toolingHome = ToolingJvms.Find().Home;
+            string toolingJava = Path.Combine(toolingHome, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java");
+            ProcessStartInfo startAdapter = ChildProcesses.Command(toolingJava, ["--add-modules", "jdk.jdi", source], AppContext.BaseDirectory);
+            startAdapter.RedirectStandardInput = startAdapter.RedirectStandardOutput = startAdapter.RedirectStandardError = true;
+            adapter = await ChildProcesses.StartAsync(startAdapter).ConfigureAwait(false);
+            ChildProcesses.HoldFamily(adapter);
+            adapterErrors = ReadAdapterErrorsAsync(adapter.StandardError);
+            var dap = new DapConnection(adapter.StandardOutput.BaseStream, adapter.StandardInput.BaseStream, line => Output?.Invoke(line));
+            connection = dap;
+            dap.OnEvent<JsonElement>("stopped", body => _ = InspectAsync(dap, body));
+            dap.Start();
+            await dap.RequestAsync("initialize", new { adapterID = "wayfarer-jdi", linesStartAt1 = true, pathFormat = "path" }, cancel).ConfigureAwait(false);
+
+            string[] roots = [.. snapshot.Modules.SelectMany(m => m.SourceRoots).Select(r => r.Path).Distinct(PathNames.Comparer)];
+            int clampedTimeout = Math.Clamp(timeoutMs, 1000, 60000);
+            await dap.RequestAsync("attach", new { host = host.Trim(), port, timeout = clampedTimeout, sourcePaths = roots }, cancel).ConfigureAwait(false);
+            foreach (var (path, lines) in breakpoints)
+                await SetBreakpointsAsync(dap, path, lines, cancel).ConfigureAwait(false);
+            await dap.RequestAsync("configurationDone", new { }, cancel).ConfigureAwait(false);
+            _ = ObserveAttachedEndAsync(dap.Completion);
         }
         catch
         {
@@ -277,6 +330,12 @@ public sealed class JvmInteractiveDebugger : IAsyncDisposable
         await StopAsync().ConfigureAwait(false);
     }
 
+    private async Task ObserveAttachedEndAsync(Task adapterExit)
+    {
+        await adapterExit.ConfigureAwait(false);
+        await StopAsync().ConfigureAwait(false);
+    }
+
     public async Task StopAsync()
     {
         await stopping.CancelAsync().ConfigureAwait(false);
@@ -288,6 +347,18 @@ public sealed class JvmInteractiveDebugger : IAsyncDisposable
 
     private async Task CleanupAsync()
     {
+        if (IsAttached && connection is { } attachedConnection)
+        {
+            try
+            {
+                using CancellationTokenSource detach = new(TimeSpan.FromSeconds(2));
+                await attachedConnection.RequestAsync("disconnect", new { }, detach.Token).ConfigureAwait(false);
+            }
+            catch
+            {
+                // Best effort clean detach before tearing down the adapter process.
+            }
+        }
         if (target is { } program)
         {
             program.Stop();

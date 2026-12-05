@@ -61,6 +61,20 @@ public sealed class FindToolWindow : UserControl
         }
     }
 
+    public void ShowUsages(string title, IReadOnlyList<SearchMatch> usages, string? root)
+    {
+        workspaceRoot = root;
+        matches = usages;
+        summary.Text = usages.Count == 0
+            ? $"No usages found for {title}"
+            : $"{FilesFound.Said(usages)} for {title}";
+        list.ItemsSource = usages.Select(m => new Row(m, FileIndex.Shown(m.Path, workspaceRoot))).ToArray();
+        if (usages.Count > 0)
+        {
+            list.SelectedIndex = 0;
+        }
+    }
+
     public void Reset()
     {
         matches = [];

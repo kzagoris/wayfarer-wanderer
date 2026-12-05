@@ -43,6 +43,21 @@ public sealed partial class EditorWindow
     /// sets another.</summary>
     public Func<JdkRequirement, Task<Jdk?>> DownloadJdk { get; set; } = null!;
 
+    /// <summary>Maven Central client used by MCP library tools; defaults to <see cref="JdkDownloads.Http"/> when null.</summary>
+    public MavenCentral? MavenCentralClient { get; set; }
+
+    /// <summary>Local Maven repository folder used by MCP library tools; defaults to <see cref="MavenCentral.LocalRepository"/> when null.</summary>
+    public string? MavenLocalRepository { get; set; }
+
+    /// <summary>Re-imports the trusted workspace after an agent changes project structure or adds a library.</summary>
+    internal async Task ReimportForAgentAsync(ProjectSession session, CancellationToken cancel)
+    {
+        if (Session == session && session.IsTrusted)
+        {
+            await ImportAgainAsync(session).WaitAsync(cancel);
+        }
+    }
+
     private void AddMissingJdkNotices()
     {
         PickJdk = missing => new JdkPickerDialog(missing).ShowDialog<Jdk?>(this);
