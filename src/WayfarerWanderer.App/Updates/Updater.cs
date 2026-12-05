@@ -137,6 +137,87 @@ public abstract class Updater
     }
 
     /// <summary>Whether other processes running from <paramref name="from"/> hold the install of
+    /// <summary>Other copies of Wayfarer running from this install, distinguishing MCP relays from normal windows.</summary>
+    public sealed record OtherCopy(int ProcessId, string? Folder)
+    {
+        public bool Relay => Folder is not null;
+    }
+
+    private const int TerminateSignal = 15;
+    private static readonly TimeSpan RelayEnding = TimeSpan.FromSeconds(5);
+    private readonly HashSet<int> orderedRelays = [];
+
+    /// <summary>What runs from this install besides this process, tagging <c>--mcp-attach</c> relays so an in-place
+    /// update on Linux or macOS hands them over rather than blocking on them.</summary>
+    public IReadOnlyList<OtherCopy> Others() =>
+        [.. OtherProcesses().Select(id => new OtherCopy(id, Mcp.McpProxy.RelayAt(id)))];
+
+    /// <summary>Orders every MCP relay running from this install to follow an in-place update on macOS and Linux,
+    /// waiting briefly for each relay to hand off into its waiting shell.</summary>
+    protected IReadOnlyList<int> FollowRelays(IReadOnlyList<OtherCopy> others, string version)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return [.. others.Select(o => o.ProcessId)];
+        }
+        List<int> blockers = [.. others.Where(o => !o.Relay).Select(o => o.ProcessId)];
+        List<OtherCopy> told = [];
+        foreach (OtherCopy relay in others.Where(o => o.Relay))
+        {
+            try
+            {
+                Mcp.McpProxy.OrderFollowing(relay.ProcessId);
+                lock (orderedRelays) { orderedRelays.Add(relay.ProcessId); }
+                if (Libc.Signal(relay.ProcessId, TerminateSignal) == 0)
+                {
+                    told.Add(relay);
+                }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                IdeErrors.Write($"Updates: the agent's relay (process {relay.ProcessId}) could not be told to follow Wayfarer {version}: {error.Message}");
+                blockers.Add(relay.ProcessId);
+            }
+        }
+        System.Diagnostics.Stopwatch waited = System.Diagnostics.Stopwatch.StartNew();
+        foreach (OtherCopy relay in told)
+        {
+            TimeSpan left = RelayEnding - waited.Elapsed;
+            if (SpinWait.SpinUntil(() => Mcp.McpProxy.LetGo(relay.ProcessId) || Libc.Signal(relay.ProcessId, 0) != 0,
+                left > TimeSpan.Zero ? left : TimeSpan.Zero) && Mcp.McpProxy.LetGo(relay.ProcessId))
+            {
+                IdeErrors.Write($"Updates: the agent's relay on {relay.Folder} (process {relay.ProcessId}) let go of the app for Wayfarer {version}");
+            }
+            else if (Libc.Signal(relay.ProcessId, 0) == 0)
+            {
+                Mcp.McpProxy.Unordered(relay.ProcessId);
+                lock (orderedRelays) { orderedRelays.Remove(relay.ProcessId); }
+                blockers.Add(relay.ProcessId);
+            }
+        }
+        return blockers;
+    }
+
+    /// <summary>Releases any relays ordered to follow so they re-exec from the updated install.</summary>
+    public void LetRelaysGo()
+    {
+        int[] given;
+        lock (orderedRelays)
+        {
+            given = [.. orderedRelays];
+            orderedRelays.Clear();
+        }
+        foreach (int relay in given)
+        {
+            try { Mcp.McpProxy.Unordered(relay); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                IdeErrors.Write($"Updates: relay {relay} was not released after update: {error.Message}");
+            }
+        }
+    }
+
+    /// <summary>Holds the release back while another Wayfarer runs from the install: logs and sets <see cref="NotInstalled"/>.</summary>
     /// <paramref name="version"/> back, each named in the log and in why it did not install (<see cref="NotInstalled"/>).</summary>
     protected bool HeldBack(IReadOnlyList<int> others, string version, string from)
     {

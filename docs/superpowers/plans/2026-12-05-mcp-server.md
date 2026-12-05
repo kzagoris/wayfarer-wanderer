@@ -825,12 +825,48 @@ Pre-existing issues exposed by Phase 4:
 
 ## Phase 5: optional
 
-- [ ] `--mcp [FOLDER]`: a headless `EditorWindow` on stdio for an agent's own IDE (no questions, folder trusted). The test
+- [x] `--mcp [FOLDER]`: a headless `EditorWindow` on stdio for an agent's own IDE (no questions, folder trusted). The test
   setup (`AcceptanceRunner`, the headless test session) already shows it can run without a screen.
-- [ ] Following an update (`RelayTransport`, `McpProxy.Follow`), so an attached agent keeps its session when Wayfarer
+- [x] Following an update (`RelayTransport`, `McpProxy.Follow`), so an attached agent keeps its session when Wayfarer
   updates itself on Linux and macOS.
-- [ ] `app_*` on a launched Swing/JavaFX program, through a Java agent loaded into the debuggee.
-- [ ] README feature section and site copy (`wayfarer-copy` skill), plus a release note.
+- [x] `app_*` on a launched Swing/JavaFX program, through a Java agent loaded into the debuggee.
+- [x] README feature section and site copy (`wayfarer-copy` skill), plus a release note.
+
+### Phase 5 outcome
+
+- **`--mcp [FOLDER]` standalone headless stdio IDE:**
+  - `LaunchArguments` accepts `--mcp [FOLDER]` (validating existing directory, rejecting extra flags, matching
+    `AsksForAttach` so git helpers and Velopack hooks never intercept it).
+  - `McpNames.LanguageServerVariable` (`WAYFARER_MCP_LANGUAGE_SERVER=on|off`) and `McpHost.RunStdio` serve MCP
+    immediately over stdin/stdout while Avalonia headless boots, queueing tool invocations behind `DeferredTool` until
+    the headless `EditorWindow` (`AgentsUnattended = true`, `AgentsAllowed = false`) is ready, trusting the workspace
+    and exiting cleanly on stdin EOF or `SIGTERM`.
+- **Following an update (`RelayTransport`, `McpProxy.Follow`):**
+  - Added headed copies of `Descriptors.cs` and `RelayTransport.cs` from Passenger `c15215906`, updated `McpProxy.cs`
+    with `RelayTransport`, `RelaySession` (`WAYFARER_RELAY_SESSION`), `.relay`/`.ending`/`.follow`/`.held`/`.session`
+    coordination, `ToolList.Relisted()`, and `Follow()` / `execv` via `InstalledApp.Program`.
+  - Updated `Updater.cs` and `InPlaceUpdater.cs` (`OtherCopy`, `Others()`, `FollowRelays`, `LetRelaysGo`) so Linux and
+    macOS in-place updates signal relays running from the replaced copy to freeze, detach from the binary, and resume
+    seamlessly from the updated copy.
+- **`app_*` on launched Swing/JavaFX programs:**
+  - Added `src/WayfarerWanderer.Jvm/Inspector/WayfarerUiInspector.java` (loopback-only authenticated JSON-over-TCP Java
+    agent supporting Swing and JavaFX `windows`, `tree`, `screenshot`, `click`, `type`, `key`, and `scroll`) and
+    `JvmUiInspector.cs` (compiling/caching `wayfarer-ui-inspector.jar` with `--release 17`, gating target JDK >= 17,
+    and managing per-launch user-only 256-bit token files).
+  - Wired `JvmUiInspector` into `ProjectSession.RunAsync` (for Run launches without explicit `BuildTask`) and
+    `ProjectSession.DebugLoopAsync` / `JvmInteractiveDebugger.StartAsync`, exposing `ActiveRunInspector` and
+    `ActiveDebugInspector` with guaranteed cleanup in `finally`.
+  - Extended `WayfarerTools.App.cs` so all seven `app_*` tools support `app: "run"` and `app: "debug"` alongside
+    `app: "ide"` (default), keeping `AgentSocket.OnOwnWindows` and `KeptFromAgents` intact.
+- **Docs, site copy, and release note:**
+  - Added **MCP server for coding agents** to `README.md`, synced a matching bento card in `site/layouts/home.html`
+    (verified with `hugo --gc`), updated `SettingsDialog.Mcp.cs` and `McpHost.Instructions`, and wrote the `0.5.0`
+    release note in `docs/releases/0.5.0.md`.
+- **Tests:** Updated `McpLaunchTests` for `--mcp [FOLDER]` and added `McpPhase5Tests` covering standalone `--mcp` stdio
+  operation and env validation, `RelaySession`/`RelayTransport` freeze & silent resume, relay order files, live
+  `JvmUiInspector` JAR build / loopback protocol / wrong-token rejection / JDK version gate, and `app_*` target errors.
+  Build: 0 warnings, 0 errors. Suite (`McpPhase5Tests`, `McpLaunchTests`, `McpAttachTests`, `McpWindowTests`,
+  `McpConsentTests`, `NoPassengerInUiTests`): 90 passed, 0 failed (2 platform/acceptance skipped). Hugo build passed.
 
 ## Order and checks
 

@@ -59,7 +59,8 @@ public sealed partial class SettingsDialog
                 Muted($"Each runs this copy of {Product.Name}, by its own path, with --mcp-attach. An agent has {Product.Name}'s tools from its start; "
                     + $"its first call joins the window open on the folder it works in, or starts {Product.Name} on that folder, in a window you see. "
                     + "That window asks you before it lets the agent in, before a tool changes files or runs code, and before it opens another folder here, "
-                    + "and a call waits 2 minutes at most for each answer, telling the agent so."),
+                    + "and a call waits 2 minutes at most for each answer, telling the agent so. "
+                    + $"For an agent's own headless IDE with no window and no prompts, run {Product.Name} with --mcp [FOLDER] instead."),
             },
         });
         string setupWords = $"{McpServerPage} {McpWords} setup set up install configure command config json toml claude code desktop codex opencode copy path";

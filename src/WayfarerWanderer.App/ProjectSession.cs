@@ -300,6 +300,9 @@ public sealed partial class ProjectSession : IAsyncDisposable
         return result;
     }
 
+    /// <summary>The UI inspector agent attached to the currently running program, if any.</summary>
+    internal JvmUiInspector? ActiveRunInspector { get; private set; }
+
     public async Task<ProcessResult> RunAsync(
         JvmLaunchConfiguration configuration,
         CancellationToken cancellationToken = default)
@@ -307,20 +310,29 @@ public sealed partial class ProjectSession : IAsyncDisposable
         WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(cancellationToken);
         CancellationTokenSource running = BeginOperation(cancellationToken);
         System.Diagnostics.Stopwatch elapsed = System.Diagnostics.Stopwatch.StartNew();
+        JvmUiInspector? inspector = null;
         try
         {
             OnUi(() => BuildWindow.Reset());
+            JvmLaunchConfiguration effective = configuration;
+            if (configuration.BuildTask.Length == 0
+                && await PrepareUiInspectorAsync(snapshot, configuration, running.Token) is { } preparedInspector)
+            {
+                inspector = preparedInspector.Inspector;
+                effective = configuration with { VmOptions = [preparedInspector.AgentArg, .. configuration.VmOptions] };
+                ActiveRunInspector = inspector;
+            }
             if (RunWindow is null)
             {
                 return await launch.RunAsync(
                     snapshot,
-                    configuration,
+                    effective,
                     output => OnUi(() => BuildWindow.Append(output.Line)),
                     running.Token);
             }
             JvmPreparedLaunch prepared = await launch.PrepareAsync(
                 snapshot,
-                configuration,
+                effective,
                 output => OnUi(() => BuildWindow.Append(output.Line)),
                 running.Token);
             if (prepared.Start is not { } start)
@@ -359,7 +371,38 @@ public sealed partial class ProjectSession : IAsyncDisposable
         }
         finally
         {
+            if (ReferenceEquals(ActiveRunInspector, inspector))
+            {
+                ActiveRunInspector = null;
+            }
+            inspector?.Dispose();
             EndOperation(running);
+        }
+    }
+
+    internal static async Task<(JvmUiInspector Inspector, string AgentArg)?> PrepareUiInspectorAsync(
+        WorkspaceSnapshot snapshot,
+        JvmLaunchConfiguration configuration,
+        CancellationToken cancel)
+    {
+        if (!JvmUiInspector.SupportsTarget(snapshot, configuration))
+        {
+            return null;
+        }
+        try
+        {
+            string jar = await JvmUiInspector.EnsureAgentJarAsync(snapshot.ToolingToolchain.Home, cancel);
+            JvmUiInspector inspector = JvmUiInspector.Create(Shell.State.StateStore.DefaultRoot);
+            return (inspector, inspector.AgentArgument(jar));
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            // Never prevent an ordinary Run or Debug if the optional UI inspector cannot be built.
+            return null;
         }
     }
 

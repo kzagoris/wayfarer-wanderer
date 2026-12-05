@@ -1,10 +1,12 @@
-// From Passenger 91ab762a src/Passenger.App/Mcp/McpProxy.cs, MIT (notices/Passenger/LICENSE): following an update
-// (RelayTransport, Follow and the relay's files) comes later; a Wayfarer is one window, so a call with no window starts the
-// installed Wayfarer on the folder (InstalledApp) where Passenger first asks a running one to open it (AppSocket); Main's
-// waits block on its own thread, which has no synchronization context, where Passenger's go through Synchronously.
+// From Passenger c15215906 src/Passenger.App/Mcp/McpProxy.cs, MIT (notices/Passenger/LICENSE): adapted for Wayfarer
+// (InstalledApp for one-window starts and AppImage-safe update follow; Main's waits block on its own thread).
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
@@ -23,8 +25,9 @@ namespace WayfarerWanderer.App.Mcp;
 /// folder), never one on an unrelated folder; with a PID, that process's window alone. With no window to join it starts
 /// Wayfarer on the folder (<see cref="InstalledApp"/>), and waits for that folder's window, which asks the person to let the
 /// agent in. A window that closes, or that opens another folder than the one it was joined on (but by the agent's own
-/// open), is joined again, or another started, at the next call. Resources and prompts are none, here as in the window.</summary>
-public sealed class McpProxy
+/// open), is joined again, or another started, at the next call. On macOS and Linux an update of the app it runs from
+/// has it take its own process's place from the updated app (<see cref="Follow"/>), its agent none the wiser.</summary>
+public sealed partial class McpProxy
 {
     /// <summary>Whether an agent's --mcp-attach started this Wayfarer, to open a folder for it: its window leaves the first
     /// start's question to the person's next start.</summary>
@@ -32,6 +35,10 @@ public sealed class McpProxy
 
     /// <summary>Whether <see cref="McpNames.StartVariable"/> says headless: the test run's, whose starts show no window.</summary>
     public static bool StartsHeadless => Environment.GetEnvironmentVariable(McpNames.StartVariable) == "headless";
+
+    /// <summary>The session this relay goes on with, handed over by the one whose process it took
+    /// (<see cref="McpNames.RelaySessionVariable"/>).</summary>
+    private static RelaySession? followed;
 
     /// <summary>How long joining may take, including old connection cleanup, opening a window and initialization.</summary>
     private static readonly TimeSpan StartLimit = TimeSpan.FromMinutes(2);
@@ -64,6 +71,9 @@ public sealed class McpProxy
     /// <summary>The headless Wayfarer a call started (<see cref="McpNames.StartVariable"/>), which ends with this one.</summary>
     private Process? headless;
 
+    /// <summary>The relay transport serving this proxy's agent, used to guard forwarding while freezing for an update.</summary>
+    private RelayTransport? agentTransport;
+
     private McpProxy(int? processId, string here)
     {
         this.processId = processId;
@@ -80,6 +90,7 @@ public sealed class McpProxy
             throw new FormatException($"{McpNames.StartVariable} takes headless (the test run's), not '{how}'");
         }
         StartedForAgent = false;
+        followed = null;
         if (Environment.GetEnvironmentVariable(McpNames.StartedForVariable) is { Length: > 0 } started)
         {
             if (started != "agent")
@@ -89,47 +100,334 @@ public sealed class McpProxy
             StartedForAgent = true;
             OwnEnvironment.Set(McpNames.StartedForVariable, null);
         }
+        if (Environment.GetEnvironmentVariable(McpNames.RelaySessionVariable) is { Length: > 0 } session)
+        {
+            OwnEnvironment.Set(McpNames.RelaySessionVariable, null);
+            try
+            {
+                followed = RelaySession.Read(File.ReadAllText(session));
+                File.Delete(session);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or FormatException)
+            {
+                throw new FormatException($"{McpNames.RelaySessionVariable} names {session}, the session of the relay before this one, which cannot be read: {error.Message}", error);
+            }
+        }
     }
 
-    /// <summary>Serves the agent on standard input and output until it goes, then lets go of the window it joined.</summary>
+    /// <summary>Serves the agent on standard input and output until it goes, then lets go of the window it joined; told to
+    /// follow an update of the app, the process becomes the updated app's relay instead (<see cref="Follow"/>).</summary>
     public static int Run(int? processId, string? folder)
     {
         Stream input = Console.OpenStandardInput();
         Stream output = Console.OpenStandardOutput();
         // Standard output is the protocol's alone, and standard error the agent may never read: the console goes to the log.
         IdeLog.TakeConsole();
-        McpProxy proxy = new(processId, PathNames.Canonical(folder ?? Environment.CurrentDirectory));
-        McpServerPrimitiveCollection<McpServerTool> tools = [];
+        string here = PathNames.Canonical(folder ?? Environment.CurrentDirectory);
+        string? announced = Announce(here);
+        try
+        {
+            McpProxy proxy = new(processId, here);
+            ToolList tools = [];
+            foreach (McpServerTool tool in McpHost.Tools)
+            {
+                // Never called: each call goes on to the window's own tool of the name.
+                tools.Add(new ForwardedTool(tool, proxy));
+            }
+            McpServerOptions options = new()
+            {
+                ServerInfo = McpHost.ServerInfo,
+                ServerInstructions = McpHost.Instructions,
+                ToolCollection = tools,
+            };
+            using CancellationTokenSource gone = new();
+            RelaySession? carried = followed;
+            followed = null;
+            RelayTransport transport = new(input, output, carried);
+            proxy.agentTransport = transport;
+            if (carried is not null && carried.Tools != ToolsListed())
+            {
+                int notified = 0;
+                transport.Resumed += () =>
+                {
+                    if (Interlocked.Exchange(ref notified, 1) == 0)
+                    {
+                        tools.Relisted();
+                    }
+                };
+            }
+            McpServer server = McpServer.Create(new PeerTransport(transport), options);
+            Task running = server.RunAsync(gone.Token);
+            // The server waits out calls still going as the agent goes, so its going, or SIGTERM, is watched for here.
+            TaskCompletionSource terminated = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource following = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            // Its end within one budget: what Leave ends, then the server's own end (McpHost.EndLimit).
+            using PosixSignalRegistration? signal = McpHost.EndOnSignal(() => terminated.TrySetResult(), LeaveLimit + McpHost.EndLimit, kept: () =>
+            {
+                if (OperatingSystem.IsWindows() || FollowOrder() is null)
+                {
+                    return false;
+                }
+                following.TrySetResult();
+                return true;
+            });
+            // Main's thread, which serves nothing itself and has no synchronization context, waits here until the agent goes.
+            Task.WhenAny(running, transport.MessageReader.Completion, terminated.Task, following.Task).GetAwaiter().GetResult();
+            if (following.Task.IsCompleted)
+            {
+                // Comes back only where the process could not be taken over.
+                proxy.Follow(server, transport);
+            }
+            else if (terminated.Task.IsCompleted)
+            {
+                SayWhyEnded();
+            }
+            gone.Cancel();
+            proxy.Leave();
+            // The process ends as Main returns: the server, cut short by the agent's going, has EndLimit to end first.
+            Task.WhenAny(running, Task.Delay(McpHost.EndLimit)).GetAwaiter().GetResult();
+            // What the agent's going cut short.
+            _ = running.Exception;
+            IdeLog.Flush();
+            return 0;
+        }
+        finally
+        {
+            if (announced is not null)
+            {
+                try { File.Delete(announced); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            }
+        }
+    }
+
+    /// <summary>The file in a socket folder that says a process is an agent's relay, and the folder it works in, so an update
+    /// of the app it runs from finds it, whether or not it joined a window.</summary>
+    internal static string RelayFile(string sockets, int processId) => Path.Combine(sockets, string.Create(CultureInfo.InvariantCulture, $"{processId}.relay"));
+
+    /// <summary>The file in a socket folder in which an update says why it ends a relay, which the relay passes on to its agent.</summary>
+    internal static string EndingFile(string sockets, int processId) => Path.Combine(sockets, string.Create(CultureInfo.InvariantCulture, $"{processId}.ending"));
+
+    private static string? Announce(string here)
+    {
+        try
+        {
+            string file = RelayFile(McpHost.OwnSocketFolder(), Environment.ProcessId);
+            AtomicFile.Write(file, Encoding.UTF8.GetBytes(here));
+            return file;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            IdeErrors.Write($"Agents: this relay cannot say it is one, so an update of {Product.Name} waits for it to end: {error.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>The folder a running relay works in, as its <see cref="RelayFile"/> says, or null for a process that is no
+    /// relay: one with no such file, or started after its file was written (a dead relay's id taken again).</summary>
+    internal static string? RelayAt(int processId)
+    {
+        if (McpHost.FoundSocketFolder() is not { } sockets)
+        {
+            return null;
+        }
+        string file = RelayFile(sockets, processId);
+        try
+        {
+            string folder = File.ReadAllText(file);
+            DateTime written = File.GetLastWriteTimeUtc(file);
+            using Process process = Process.GetProcessById(processId);
+            return process.StartTime.ToUniversalTime() <= written ? folder : null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException
+            or System.ComponentModel.Win32Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Tells a relay why it is about to be ended (<see cref="EndingFile"/>).</summary>
+    internal static void TellEnding(int processId, string why)
+    {
+        if (McpHost.FoundSocketFolder() is { } sockets)
+        {
+            AtomicFile.Write(EndingFile(sockets, processId), Encoding.UTF8.GetBytes(why));
+        }
+    }
+
+    private static void SayWhyEnded()
+    {
+        if (McpHost.FoundSocketFolder() is not { } sockets)
+        {
+            return;
+        }
+        string file = EndingFile(sockets, Environment.ProcessId);
+        try
+        {
+            string why = File.ReadAllText(file);
+            File.Delete(file);
+            IdeErrors.Write($"Agents: this relay ends: {why}");
+            using Stream error = IdeLog.GivenError();
+            error.Write(Encoding.UTF8.GetBytes($"wayfarer: {why}\n"));
+            error.Flush();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    internal static string FollowFile(string sockets, int processId) => Path.Combine(sockets, string.Create(CultureInfo.InvariantCulture, $"{processId}.follow"));
+    internal static string HeldFile(string sockets, int processId) => Path.Combine(sockets, string.Create(CultureInfo.InvariantCulture, $"{processId}.held"));
+    internal static string SessionFile(string sockets, int processId) => Path.Combine(sockets, string.Create(CultureInfo.InvariantCulture, $"{processId}.session"));
+
+    /// <summary>Orders a relay to follow the update this process installs: its calls wait for the updated app's windows
+    /// from now on, and SIGTERM has it hand its session over and let go of the app (<see cref="Follow"/>).</summary>
+    internal static void OrderFollowing(int processId)
+    {
+        string sockets = McpHost.OwnSocketFolder();
+        File.Delete(HeldFile(sockets, processId));
+        AtomicFile.Write(FollowFile(sockets, processId), Encoding.UTF8.GetBytes(Environment.ProcessId.ToString(CultureInfo.InvariantCulture)));
+    }
+
+    /// <summary>Whether a relay ordered to follow has let go of the app, waiting off it for the updated one.</summary>
+    internal static bool LetGo(int processId) => McpHost.FoundSocketFolder() is { } sockets && File.Exists(HeldFile(sockets, processId));
+
+    /// <summary>Takes back the order to follow: the updated app is in place, or there is no update after all.</summary>
+    internal static void Unordered(int processId)
+    {
+        if (McpHost.FoundSocketFolder() is { } sockets)
+        {
+            File.Delete(FollowFile(sockets, processId));
+        }
+    }
+
+    private static int? FollowOrder()
+    {
+        if (McpHost.FoundSocketFolder() is not { } sockets)
+        {
+            return null;
+        }
+        string order = FollowFile(sockets, Environment.ProcessId);
+        try
+        {
+            int installing = int.Parse(File.ReadAllText(order), CultureInfo.InvariantCulture);
+            if (DotnetProcesses.Runs(installing))
+            {
+                return installing;
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or FormatException or OverflowException)
+        {
+        }
+        try
+        {
+            File.Delete(order);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+        }
+        return null;
+    }
+
+    /// <summary>The tools a relay lists its agent, as a digest, which the relay after it compares with its own.</summary>
+    internal static string ToolsListed()
+    {
+        using IncrementalHash digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         foreach (McpServerTool tool in McpHost.Tools)
         {
-            // Never called: each call goes on to the window's own tool of the name.
-            tools.Add(new ForwardedTool(tool, proxy));
+            digest.AppendData(JsonSerializer.SerializeToUtf8Bytes(tool.ProtocolTool, McpJsonUtilities.DefaultOptions.GetTypeInfo(typeof(Tool))));
         }
-        McpServerOptions options = new()
-        {
-            ServerInfo = McpHost.ServerInfo,
-            ServerInstructions = McpHost.Instructions,
-            ToolCollection = tools,
-        };
-        using CancellationTokenSource gone = new();
-        StreamServerTransport transport = new(input, output, McpNames.Server);
-        McpServer server = McpServer.Create(new PeerTransport(transport), options);
-        Task running = server.RunAsync(gone.Token);
-        // The server waits out calls still going as the agent goes, so its going, or SIGTERM, is watched for here.
-        TaskCompletionSource terminated = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        // Its end within one budget: what Leave ends, then the server's own end (McpHost.EndLimit).
-        using System.Runtime.InteropServices.PosixSignalRegistration? signal = McpHost.EndOnSignal(() => terminated.TrySetResult(), LeaveLimit + McpHost.EndLimit);
-        // Main's thread, which serves nothing itself and has no synchronization context, waits here until the agent goes.
-        Task.WhenAny(running, transport.MessageReader.Completion, terminated.Task).GetAwaiter().GetResult();
-        gone.Cancel();
-        proxy.Leave();
-        // The process ends as Main returns: the server, cut short by the agent's going, has EndLimit to end first.
-        Task.WhenAny(running, Task.Delay(McpHost.EndLimit)).GetAwaiter().GetResult();
-        // What the agent's going cut short.
-        _ = running.Exception;
-        IdeLog.Flush();
-        return 0;
+        return Convert.ToHexStringLower(digest.GetHashAndReset());
     }
+
+    private const string WaitingShell = $"""
+        installing=$1 held=$2 order=$3 session=$4
+        shift 4
+        : > "$held"
+        waited=0
+        while [ -e "$order" ] && kill -0 "$installing" 2>/dev/null && [ "$waited" -lt 1200 ]; do
+          sleep 0.1
+          waited=$((waited + 1))
+        done
+        {McpNames.RelaySessionVariable}=$session
+        export {McpNames.RelaySessionVariable}
+        exec "$@"
+        """;
+
+    private void Follow(McpServer server, RelayTransport agent)
+    {
+        RelaySession session = agent.Freeze(server.NegotiatedProtocolVersion, ToolsListed(),
+            tool => $"The connection to the {Product.Name} window ended before it answered {tool}, as {Product.Name} updated; call it again.");
+        string why;
+        try
+        {
+            string sockets = McpHost.OwnSocketFolder();
+            int self = Environment.ProcessId;
+            string file = SessionFile(sockets, self);
+            AtomicFile.Write(file, session.Written(), UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            string installing = (FollowOrder() ?? self).ToString(CultureInfo.InvariantCulture);
+            string app = InstalledApp.Program ?? throw new InvalidOperationException($"No {Product.Name} executable path is known");
+            EndHeadless();
+            IdeErrors.Write($"Agents: this relay follows {Product.Name}'s update: it lets go of the app until the update is in place, then starts again from {app}"
+                + $" with its agent's session ({Plural.Of(session.Carried.Count, "call")} carried over)");
+            IdeErrors.Flush();
+            List<string> args = ["/bin/sh", "-c", WaitingShell, "wayfarer-relay", installing, HeldFile(sockets, self), FollowFile(sockets, self), file,
+                app, LaunchArguments.McpAttachFlag];
+            if (processId is int attached)
+            {
+                args.Add(attached.ToString(CultureInfo.InvariantCulture));
+            }
+            if (!string.IsNullOrWhiteSpace(here))
+            {
+                args.Add(here);
+            }
+            why = Become([.. args]);
+            File.Delete(file);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            why = error.Message;
+        }
+        IdeErrors.Write($"Agents: this relay could not follow {Product.Name}'s update, and ends: {why}");
+        IdeErrors.Flush();
+        try
+        {
+            using Stream said = IdeLog.GivenError();
+            said.Write(Encoding.UTF8.GetBytes($"wayfarer: {Product.Name} updated, and this agent's relay could not go on from the updated app ({why}). "
+                + "Reconnect the agent to Wayfarer to go on.\n"));
+        }
+        catch (IOException)
+        {
+        }
+    }
+
+    private static unsafe string Become(string[] command)
+    {
+        IdeLog.GiveBackStandardError();
+        Descriptors.CloseAllOnExec();
+        nint[] arguments = new nint[command.Length + 1];
+        try
+        {
+            for (int i = 0; i < command.Length; i++)
+            {
+                arguments[i] = Marshal.StringToCoTaskMemUTF8(command[i]);
+            }
+            fixed (nint* given = arguments)
+            {
+                Execute(command[0], given);
+            }
+            return Marshal.GetPInvokeErrorMessage(Marshal.GetLastPInvokeError());
+        }
+        finally
+        {
+            foreach (nint argument in arguments)
+            {
+                Marshal.FreeCoTaskMem(argument);
+            }
+        }
+    }
+
+    [LibraryImport("libc", EntryPoint = "execv", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+    private static unsafe partial int Execute(string path, nint* arguments);
 
     /// <summary>One call of the agent's, on the window it is joined to: told to the agent while it joins one, and the
     /// window's progress for it passed on, when the agent asked for progress.</summary>
@@ -185,6 +483,11 @@ public sealed class McpProxy
         }
         try
         {
+            if (agentTransport is not null && !agentTransport.Forwarding(request.JsonRpcRequest.Id))
+            {
+                // Frozen for an update handoff; the next relay carries and answers this call.
+                return Refused($"{Product.Name} is updating; the updated relay will handle this call.");
+            }
             Task<CallToolResult> answer = window.SendRequestAsync<CallToolRequestParams, CallToolResult>(RequestMethods.ToolsCall, Forwarded(request.Params!, asked), requestId: id).AsTask();
             return await answer.WaitAsync(cancel);
         }
@@ -497,6 +800,19 @@ public sealed class McpProxy
             throw new NotJoined($"The agent works in {here}, which is no project folder for {Product.Name} to open. Give --mcp-attach the folder to work in "
                 + "(--mcp-attach FOLDER), or start the agent in it.");
         }
+        if (FollowOrder() is not null)
+        {
+            call.Waits($"Waiting for {Product.Name} to restart into its update, to join its window on {here}");
+            while (FollowOrder() is not null)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(250), cancel);
+            }
+            if (await ConnectAsync(cancel) is { } restarted)
+            {
+                call.Waited("its window listens");
+                return restarted;
+            }
+        }
         call.Waits($"Starting {Product.Name} on {here} and waiting for its window (at most {Durations.Said(StartLimit)})");
         await LaunchAsync(cancel);
         while (true)
@@ -580,6 +896,14 @@ public sealed class McpProxy
         }
     }
 
+    private void EndHeadless()
+    {
+        if (headless is { } child && DotnetProcesses.Runs(child))
+        {
+            ChildProcesses.EndThroughInputAsync(child, McpHost.EndLimit).GetAwaiter().GetResult();
+        }
+    }
+
     private static async Task Quietly(McpClient window)
     {
         try
@@ -593,6 +917,12 @@ public sealed class McpProxy
     }
 
     private static CallToolResult Refused(string why) => new() { IsError = true, Content = [new TextContentBlock { Text = why }] };
+
+    /// <summary>The tools the relay lists, which tell the agent their list changed when the relay before this one listed others.</summary>
+    private sealed class ToolList : McpServerPrimitiveCollection<McpServerTool>
+    {
+        public void Relisted() => RaiseChanged();
+    }
 
     /// <summary>Why the agent's call found no window to go on to.</summary>
     private sealed class NotJoined(string message) : Exception(message);

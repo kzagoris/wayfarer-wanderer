@@ -93,7 +93,8 @@ public sealed class JvmInteractiveDebugger : IAsyncDisposable
     }
 
     public async Task StartAsync(WorkspaceSnapshot snapshot, JvmLaunchConfiguration configuration,
-        IReadOnlyDictionary<string, int[]> breakpoints, CancellationToken cancellationToken = default)
+        IReadOnlyDictionary<string, int[]> breakpoints, CancellationToken cancellationToken = default,
+        string? uiInspectorAgent = null)
     {
         WorkspaceTrust.Check(snapshot.Root);
         if (Interlocked.Exchange(ref started, 1) != 0)
@@ -128,6 +129,10 @@ public sealed class JvmInteractiveDebugger : IAsyncDisposable
             int port = listening.GetProperty("port").GetInt32();
 
             launch.ArgumentList.Insert(0, $"-agentlib:jdwp=transport=dt_socket,server=n,suspend=y,address=127.0.0.1:{port}");
+            if (!string.IsNullOrWhiteSpace(uiInspectorAgent))
+            {
+                launch.ArgumentList.Insert(1, uiInspectorAgent);
+            }
             target = await host.StartAsync(launch, cancel).ConfigureAwait(false);
             Task exited = target.Exited;
 

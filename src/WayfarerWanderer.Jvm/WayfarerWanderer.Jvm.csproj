@@ -3,6 +3,7 @@
     <InternalsVisibleTo Include="WayfarerWanderer.Tests" />
     <None Update="Gradle/*.gradle" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Debug/*.java" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Inspector/*.java" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Jdtls/*" CopyToOutputDirectory="PreserveNewest" />
     <!-- Reformat Code's IntelliJ-style Java profile (JdtFormatter.cs); Formatter/NOTICES.md says where it came from. -->
     <EmbeddedResource Include="Formatter/intellij-java.xml" LogicalName="Formatter/intellij-java.xml" />

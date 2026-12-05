@@ -31,6 +31,14 @@ internal static class McpNames
     /// refuses (Passenger's <c>PASSENGER_MCP_SERVER_WAIT_MS</c>).</summary>
     public const string ServerLimitVariable = "WAYFARER_MCP_SERVER_WAIT_MS";
 
+    /// <summary>Set to <c>off</c>, has a standalone <c>--mcp</c> Wayfarer start no language server on open
+    /// (Passenger's <c>PASSENGER_MCP_LANGUAGE_SERVER</c>).</summary>
+    public const string LanguageServerVariable = "WAYFARER_MCP_LANGUAGE_SERVER";
+
+    /// <summary>The session file a relay hands the updated app's relay when following an in-place update on Linux or
+    /// macOS (Passenger's <c>PASSENGER_RELAY_SESSION</c>).</summary>
+    public const string RelaySessionVariable = "WAYFARER_RELAY_SESSION";
+
     /// <summary>The folder each window's agent socket is in: the state folder's socket folder, the user's alone, which Git's
     /// askpass socket shares (<see cref="Shell.Vcs.GitAskers"/>). Read after <see cref="StateStore.NameWhole"/>, so a
     /// <see cref="StateStore.Variable"/> given by a relative path names the same folder in every process.</summary>

@@ -56,7 +56,7 @@ public static class McpHost
         "Manage dependencies, JDKs and project structure with library_search (Maven Central), library_add (IntelliJ, Maven and Gradle), jdks, and project_structure. " +
         "Also version control (vcs_status, vcs_log including file/line history, vcs_commit, vcs_checkout, vcs_stash, vcs_resolve), the terminal " +
         $"(terminal_run), settings (settings, settings_set — refusing mcpServer, agentFolders and terminalShell), IDE actions (ide_actions, " +
-        $"ide_action), and {Product.Name}'s own windows (app_windows, app_tree, app_screenshot, app_click, app_type, app_key, app_scroll with app ide).\n\n" +
+        $"ide_action), and {Product.Name}'s own windows or a launched Swing/JavaFX app (app_windows, app_tree, app_screenshot, app_click, app_type, app_key, app_scroll with app ide, run or debug).\n\n" +
         $"Attached to a person's {Product.Name} (--mcp-attach), the first call joins the {Product.Name} window open on the agent's folder (the " +
         $"folder after --mcp-attach, else the agent's working folder). With none open, it starts {Product.Name} on that folder, in a window the " +
         "person sees, and waits for it. Unless the person has turned on Enable MCP server, or let agents into that folder always, the window asks " +
@@ -67,7 +67,8 @@ public static class McpHost
         "can ask once with request_full_access, which the person may answer by allowing every asking tool until it disconnects. A call waits for " +
         "each answer 2 minutes at most, telling its progress meanwhile when asked to; one refused or left unanswered says so, and a later call asks " +
         "again. Where the person has not trusted the folder, none of its code runs until they trust it (no Maven or Gradle import, no language " +
-        "server, and build, run, tests_run, debug_start, debug_attach, hot_reload, terminal_run and library_add refuse until trusted).";
+        "server, and build, run, tests_run, debug_start, debug_attach, hot_reload, terminal_run and library_add refuse until trusted). " +
+        $"{Product.Name} --mcp [FOLDER] is an agent's own headless IDE on stdio, which asks nothing and trusts the folder it starts on.";
 
     /// <summary>The server as an agent sees it, whichever way it is reached.</summary>
     internal static Implementation ServerInfo => new()
@@ -172,21 +173,52 @@ public static class McpHost
         };
     }
 
+    /// <summary>Whether standalone <c>--mcp</c> starts language servers automatically on open: true unless
+    /// <see cref="McpNames.LanguageServerVariable"/> is <c>off</c>.</summary>
+    public static bool StartsLanguageServer => Environment.GetEnvironmentVariable(McpNames.LanguageServerVariable) switch
+    {
+        null or "" or "on" => true,
+        "off" => false,
+        string other => throw new FormatException($"{McpNames.LanguageServerVariable} takes off or on, not '{other}'"),
+    };
+
+    /// <summary>The tools for standalone <c>--mcp</c>, created immediately so <c>initialize</c> and <c>tools/list</c>
+    /// answer while headless Avalonia starts up; each call waits on <paramref name="ready"/>.</summary>
+    internal static McpServerOptions Options(Task<(EditorWindow Window, WayfarerTools Tools)> ready, AgentConnection connection)
+    {
+        McpServerPrimitiveCollection<McpServerTool> collection = [];
+        foreach (McpServerTool tool in Tools)
+        {
+            collection.Add(new DeferredTool(tool, ready, connection));
+        }
+        return new McpServerOptions
+        {
+            ServerInfo = ServerInfo,
+            ServerInstructions = Instructions,
+            ToolCollection = collection,
+        };
+    }
+
     /// <summary>How long an MCP mode the system asked to end takes to end as the end of its input ends it, before it goes
     /// however far it got.</summary>
     internal static readonly TimeSpan EndLimit = TimeSpan.FromSeconds(3);
 
     /// <summary>Has the system's request to end the process (SIGTERM, which a client may send just after closing the
     /// input) end it as the end of its input does, <paramref name="end"/>, so what it started ends, the process going after
-    /// <paramref name="limit"/> (<see cref="EndLimit"/> unless given: the whole of what its end waits for) at the latest. Null
+    /// <paramref name="limit"/> (<see cref="EndLimit"/> unless given: the whole of what its end waits for) at the latest.
+    /// When <paramref name="kept"/> returns true, the process stays alive (used when a relay follows an update). Null
     /// where the system has no such signal.</summary>
-    internal static System.Runtime.InteropServices.PosixSignalRegistration? EndOnSignal(Action end, TimeSpan? limit = null)
+    internal static System.Runtime.InteropServices.PosixSignalRegistration? EndOnSignal(Action end, TimeSpan? limit = null, Func<bool>? kept = null)
     {
         try
         {
             return System.Runtime.InteropServices.PosixSignalRegistration.Create(System.Runtime.InteropServices.PosixSignal.SIGTERM, context =>
             {
                 context.Cancel = true;
+                if (kept?.Invoke() == true)
+                {
+                    return;
+                }
                 end();
                 IdeErrors.Observe(ExitOnceEndedAsync(limit ?? EndLimit));
             });
@@ -194,6 +226,97 @@ public static class McpHost
         catch (PlatformNotSupportedException)
         {
             return null;
+        }
+    }
+
+    /// <summary><c>--mcp [FOLDER]</c>: an agent's own headless IDE on standard input and output, trusting its folder and
+    /// asking no consent questions. Its MCP server starts immediately so <c>initialize</c> and <c>tools/list</c> answer
+    /// while Avalonia initializes; tool calls wait until the headless window is ready.</summary>
+    public static int RunStdio(LaunchArguments launch)
+    {
+        Stream input = Console.OpenStandardInput();
+        Stream output = Console.OpenStandardOutput();
+        IdeLog.TakeConsole();
+        bool startServers = StartsLanguageServer;
+        WorkspaceTrust.TrustEverything();
+
+        using CancellationTokenSource done = new();
+        TaskCompletionSource<(EditorWindow Window, WayfarerTools Tools)> ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        AgentConnection connection = new(done.Token, attached: false);
+
+        IdeErrors.Observe(BackgroundWork.Unheld(async () =>
+        {
+            try
+            {
+                McpServer server = McpServer.Create(new PeerTransport(new StreamServerTransport(input, output, McpNames.Server)), Options(ready.Task, connection));
+                await server.RunAsync(done.Token);
+            }
+            catch (OperationCanceledException) when (done.IsCancellationRequested)
+            {
+            }
+            finally
+            {
+                ended.TrySetResult();
+            }
+        }));
+
+        using System.Runtime.InteropServices.PosixSignalRegistration? terminated = EndOnSignal(() => ended.TrySetResult());
+
+        Program.BuildAvaloniaApp()
+            .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
+            .SetupWithoutStarting();
+        UiThread.Own();
+        BackgroundWork.Install(work => Dispatcher.UIThread.Post(work));
+
+        EditorWindow.StartsLanguageServersOnOpen = startServers;
+        EditorWindow window = new(null)
+        {
+            Width = 1600,
+            Height = 1000,
+            AgentsUnattended = true,
+            AgentsAllowed = false,
+        };
+        window.Show();
+        if (launch.Folder is { } folder)
+        {
+            IdeErrors.Observe(window.OpenWorkspaceAsync(folder));
+        }
+
+        ready.TrySetResult((window, new WayfarerTools(window, connection)));
+        IdeErrors.Observe(ended.Task.ContinueWith(_ => UiThread.Post(done.Cancel), TaskScheduler.Default));
+        Dispatcher.UIThread.MainLoop(done.Token);
+
+        using CancellationTokenSource closed = new(TimeSpan.FromSeconds(10));
+        window.Closed += (_, _) => closed.Cancel();
+        window.Close();
+        if (!closed.IsCancellationRequested)
+        {
+            Dispatcher.UIThread.MainLoop(closed.Token);
+        }
+        IdeLog.Flush();
+        return 0;
+    }
+
+    private sealed class DeferredTool : DelegatingMcpServerTool
+    {
+        private readonly McpServerTool inner;
+        private readonly Task<(EditorWindow Window, WayfarerTools Tools)> ready;
+        private readonly AgentConnection connection;
+
+        public DeferredTool(McpServerTool tool, Task<(EditorWindow Window, WayfarerTools Tools)> ready, AgentConnection connection)
+            : base(tool)
+        {
+            inner = tool;
+            this.ready = ready;
+            this.connection = connection;
+        }
+
+        public override async ValueTask<CallToolResult> InvokeAsync(RequestContext<CallToolRequestParams> request, CancellationToken cancellationToken = default)
+        {
+            (EditorWindow window, WayfarerTools tools) = await ready.WaitAsync(cancellationToken).ConfigureAwait(false);
+            ConnectedTool connected = new(inner, window, connection, tools);
+            return await connected.InvokeAsync(request, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -269,7 +392,8 @@ public static class McpHost
         }
         foreach (string path in Directory.EnumerateFiles(sockets))
         {
-            if (Path.GetExtension(path) is ".sock" or ".folder" && !path.EndsWith(AtomicFile.Temporary, StringComparison.Ordinal)
+            if (Path.GetExtension(path) is ".sock" or ".folder" or ".relay" or ".ending" or ".follow" or ".held" or ".session"
+                && !path.EndsWith(AtomicFile.Temporary, StringComparison.Ordinal)
                 && ProcessOf(path) is int pid && !DotnetProcesses.Runs(pid))
             {
                 try

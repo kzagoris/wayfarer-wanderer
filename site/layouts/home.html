@@ -514,6 +514,20 @@
           <h3 class="display text-2xl">Git &amp; <span class="font-mono text-[0.88em]">.gitignore</span> tools</h3>
           <p class="mt-2.5 text-fog leading-relaxed">Inspect branch diffs and unstash previews without leaving the IDE. In <span class="font-mono text-[0.88em] text-snow/85">.gitignore</span> and <span class="font-mono text-[0.88em] text-snow/85">.gitattributes</span> files, you get path completion, hover cards explaining what each rule matches, warnings for patterns that match nothing, and <b class="font-semibold text-snow">Go to Ignoring Line</b> from the project tree.</p>
         </article>
+
+        <!-- Row 4: MCP server for coding agents -->
+        <article class="rise panel grid gap-6 p-6 md:col-span-6 lg:grid-cols-[1.15fr_0.85fr] lg:items-center" style="--i:0">
+          <div>
+            <h3 class="display text-2xl">MCP server for coding agents</h3>
+            <p class="mt-2.5 text-fog leading-relaxed">Connect Claude Code, Codex, Claude Desktop, or OpenCode to your live window with <span class="font-mono text-[0.88em] text-snow/85">--mcp-attach</span>, or launch a headless IDE on stdio with <span class="font-mono text-[0.88em] text-snow/85">--mcp</span>. Agents share JDT LS, <span class="font-mono text-[0.88em] text-snow/85">kotlin-lsp</span>, Maven/Gradle builds, JUnit, JDWP debugging, Maven Central dependency edits, and Swing/JavaFX UI inspection behind per-tool consent prompts and Workspace Trust.</p>
+          </div>
+          <div class="rounded-lg bg-night-3 p-4 font-mono text-xs text-fog ring-1 ring-line">
+            <p class="text-snow/90"><span class="text-amber">$</span> WayfarerWanderer --mcp-attach</p>
+            <p class="mt-1.5 text-fog/85">Joins your open window (or starts one) with consent prompts and update-safe relay.</p>
+            <p class="mt-3 text-snow/90"><span class="text-amber">$</span> WayfarerWanderer --mcp ./project</p>
+            <p class="mt-1.5 text-fog/85">Headless stdio IDE for unattended agent runs. Copyable client configs live in Settings › MCP Server.</p>
+          </div>
+        </article>
       </div>
     </div>
   </section>

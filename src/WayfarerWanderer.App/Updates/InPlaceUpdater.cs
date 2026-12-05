@@ -45,28 +45,35 @@ public abstract class InPlaceUpdater(Func<string, Task> start) : Updater
             IdeErrors.Write($"Updates: Wayfarer Wanderer {version} was not installed: {NotInstalled}");
             return;
         }
-        IReadOnlyList<int> others = OtherProcesses();
-        if (HeldBack(others, version, Installed))
+        IReadOnlyList<int> others = FollowRelays(Others(), version);
+        try
         {
-            return;
-        }
+            if (HeldBack(others, version, Installed))
+            {
+                return;
+            }
 
-        string? why = Replace(staged, version);
+            string? why = Replace(staged, version);
 
-        if (why is not null)
-        {
-            NotInstalled = why;
-            IdeErrors.Write($"Updates: Wayfarer Wanderer {version} was not installed in {Installed}: {why}");
+            if (why is not null)
+            {
+                NotInstalled = why;
+                IdeErrors.Write($"Updates: Wayfarer Wanderer {version} was not installed in {Installed}: {why}");
+                Restart(restart);
+                IdeErrors.Flush();
+                return;
+            }
+            Placed();
+            IdeErrors.Write($"Updates: Wayfarer Wanderer {version} installed in {Installed}{(restart ? ", and started" : string.Empty)}");
+            Ready = null;
+            Tidy(version);
             Restart(restart);
             IdeErrors.Flush();
-            return;
         }
-        Placed();
-        IdeErrors.Write($"Updates: Wayfarer Wanderer {version} installed in {Installed}{(restart ? ", and started" : string.Empty)}");
-        Ready = null;
-        Tidy(version);
-        Restart(restart);
-        IdeErrors.Flush();
+        finally
+        {
+            LetRelaysGo();
+        }
     }
 
     /// <summary>The release <paramref name="version"/> at <paramref name="release"/> takes the install's place in two

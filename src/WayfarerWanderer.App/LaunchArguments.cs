@@ -20,11 +20,13 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
 
     public const string McpAttachFlag = "--mcp-attach";
 
+    public const string McpFlag = "--mcp";
+
     public const string NoMcpFlag = "--no-mcp";
 
     public const string HeadlessFlag = "--headless";
 
-    private const string Usage = $"WayfarerWanderer.App [FOLDER] [{NewWindowFlag}] [{NoMcpFlag}] | {McpAttachFlag} [PID] [FOLDER] | {HeadlessFlag} [FOLDER]";
+    private const string Usage = $"WayfarerWanderer.App [FOLDER] [{NewWindowFlag}] [{NoMcpFlag}] | {McpAttachFlag} [PID] [FOLDER] | {McpFlag} [FOLDER] | {HeadlessFlag} [FOLDER]";
 
     /// <summary>The first arguments Velopack 1.2.161's <c>VelopackApp.Run</c> takes as an installer's hook, in any case, the
     /// version after it: its own and Squirrel's former ones.</summary>
@@ -40,6 +42,10 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
     /// JSON-RPC from the first byte.</summary>
     public bool McpAttach { get; init; }
 
+    /// <summary><c>--mcp [FOLDER]</c>: an agent's own headless IDE on standard input and output, trusting its folder and
+    /// asking no consent questions.</summary>
+    public bool Mcp { get; init; }
+
     /// <summary>The running Wayfarer's process <c>--mcp-attach</c> names, or null for whichever window holds the folder.</summary>
     public int? AttachTo { get; init; }
 
@@ -54,15 +60,17 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
     /// then the version. An install hands it to Velopack before anything else reads it, and Velopack ends the process.</summary>
     public static bool IsInstallerHook(IReadOnlyList<string> arguments) => arguments.Count >= 2 && InstallerHooks.Contains(arguments[0]);
 
-    /// <summary>Whether the command line asks for an agent's server, which nothing else that starts before it (git's
-    /// askpass and gpg) may take for its own: neither is ever given <c>--mcp-attach</c>.</summary>
-    public static bool AsksForAttach(IReadOnlyList<string> arguments) => arguments.Contains(McpAttachFlag, StringComparer.Ordinal);
+    /// <summary>Whether the command line asks for an agent's MCP server (<c>--mcp-attach</c> or <c>--mcp</c>), which nothing
+    /// else that starts before it (git's askpass and gpg) may take for its own: neither is ever given these flags.</summary>
+    public static bool AsksForAttach(IReadOnlyList<string> arguments) =>
+        arguments.Contains(McpAttachFlag, StringComparer.Ordinal) || arguments.Contains(McpFlag, StringComparer.Ordinal);
 
     public static LaunchArguments Parse(IReadOnlyList<string> arguments)
     {
         string? folder = null;
         bool newWindow = false;
         bool attach = false;
+        bool mcp = false;
         bool headless = false;
         int? attachTo = null;
         bool listen = true;
@@ -91,6 +99,9 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
                         break;
                     case HeadlessFlag:
                         headless = true;
+                        break;
+                    case McpFlag:
+                        mcp = true;
                         break;
                     case McpAttachFlag:
                         attach = true;
@@ -121,20 +132,24 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
         {
             throw new FormatException($"{McpAttachFlag} joins a running Wayfarer's window and takes only its process id and a folder, not {other}");
         }
+        if (mcp && given.FirstOrDefault(flag => flag != McpFlag) is { } besideMcp)
+        {
+            throw new FormatException($"{McpFlag} starts a headless Wayfarer on stdio and takes only a folder, not {besideMcp}");
+        }
         if (headless && given.FirstOrDefault(flag => flag != HeadlessFlag) is { } beside)
         {
             throw new FormatException($"{HeadlessFlag} is a window nobody is at, for an agent, and takes only a folder, not {beside}");
         }
         string? whole = folder is null ? null : Whole(folder);
-        if (attach && whole is not null)
+        if ((attach || mcp) && whole is not null)
         {
-            // The window is found by the folder as the disk names it, so it must be one: never a file, a path not there,
-            // or a file spelled as a folder (file/).
+            string flag = attach ? McpAttachFlag : McpFlag;
+            // The folder must exist on disk: never a file, a path not there, or a file spelled as a folder (file/).
             if (!Directory.Exists(whole))
             {
                 throw new FormatException(File.Exists(whole)
-                    ? $"{McpAttachFlag} finds the window by its folder, and '{folder}' is a file"
-                    : $"{McpAttachFlag} finds the window by its folder, and '{folder}' is no folder");
+                    ? $"{flag} takes a folder, and '{folder}' is a file"
+                    : $"{flag} takes a folder, and '{folder}' is no folder");
             }
             whole = PathNames.Canonical(whole);
         }
@@ -142,7 +157,7 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
         {
             throw new FormatException($"{NewWindowFlag} opens nothing, so it takes no folder ('{whole}')");
         }
-        return new LaunchArguments(whole, newWindow) { McpAttach = attach, AttachTo = attachTo, ListenForAgents = listen, Headless = headless };
+        return new LaunchArguments(whole, newWindow) { McpAttach = attach, Mcp = mcp, AttachTo = attachTo, ListenForAgents = listen, Headless = headless };
     }
 
     /// <summary>The path made whole from the folder Wayfarer was started in; one the system cannot read as a path (a NUL in

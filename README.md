@@ -195,6 +195,32 @@ colouring. The project tree's Git menu has **Add to .gitignore** and **Go to Ign
 JUnit tests run through your project's Maven or Gradle build. Each run writes to a fresh report directory
 so stale results from an earlier pass can't mask a failed build.
 
+### MCP server for coding agents
+
+Wayfarer ships a built-in Model Context Protocol (MCP) server so coding agents such as Claude Code, Codex,
+Claude Desktop, and OpenCode can work through the same language servers, debugger, and build tools you see in
+the window.
+
+- **Attach to your window (`--mcp-attach [PID] [FOLDER]`):** an agent joins the Wayfarer window open on its
+  working folder, or starts one if none is open. Every edit is one undo step and opens tabs behind yours without
+  moving your caret. On Linux and macOS, an attached agent keeps its session across in-place Wayfarer updates.
+- **Consent and Workspace Trust:** a person's window asks before letting an agent in (with an option to remember
+  a folder in **Settings › MCP Server**), before any tool changes files or runs code, and before opening another
+  folder. Untrusted folders stay in Safe Mode for agents too: builds, runs, tests, debugging, terminal commands,
+  and dependency edits are refused until you trust the project. Start with `--no-mcp` to disable the socket for
+  a window.
+- **Standalone headless IDE (`--mcp [FOLDER]`):** runs a headless Wayfarer directly on standard input and output
+  for unattended agent sessions, trusting the folder it starts on and answering without interactive prompts.
+- **JVM and UI tools:** agents get semantic Java and Kotlin navigation (`definition`, `usages`, `hierarchy`,
+  `find_symbol`, `outline`, `symbol_info`, `diagnostics`), refactoring (`rename`, `refactor`, `format`,
+  `code_actions`), Maven/Gradle builds, JUnit runs, JDWP debugging (both launching and attaching to an existing
+  JVM), Compose Hot Reload, Maven Central search and dependency edits, JDK and Project Structure management,
+  Git, terminal commands, and UI inspection (`app_*`) for both Wayfarer's windows (`app: "ide"`) and launched
+  Swing or JavaFX applications (`app: "run"` / `app: "debug"`).
+
+Open **Settings › MCP Server** for ready-to-copy configuration snippets for Claude Code, Codex, Claude Desktop,
+and OpenCode pointing at your installed copy of Wayfarer.
+
 ### Themes and accessibility
 
 Wayfarer includes six themes, each with dark and light variants. Choose Wayfarer, Cubicle, High Contrast (WCAG AAA), Tokyo Night, Dracula (Alucard in light mode), or Catppuccin (Mocha and Latte) at first start or in Settings → Appearance.

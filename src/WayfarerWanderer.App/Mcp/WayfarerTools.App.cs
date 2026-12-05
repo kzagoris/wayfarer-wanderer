@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -20,18 +21,21 @@ using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Passenger.Core;
 using Passenger.Editor;
+using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App.Mcp;
 
-/// <summary>The app_ tools for Wayfarer's own windows (app ide): its windows, their visual trees, pictures of them, and
-/// clicks, typing, keys and scrolling sent as raw input into a window's own way in (<c>ITopLevelImpl.Input</c>), kept out
-/// of Settings, trust UI, confirmation dialogs and agent permission prompts (<see cref="EditorWindow.KeptFromAgents"/>).
-/// Wayfarer runs no Avalonia app of the agent's, so ide is the only app they take.</summary>
+/// <summary>The app_ tools for Wayfarer's own windows (<c>ide</c>) and launched Swing/JavaFX programs (<c>run</c>,
+/// <c>debug</c> via <see cref="JvmUiInspector"/>): windows, visual trees, screenshots, and clicks, typing, keys and
+/// scrolling. Wayfarer's own Settings, trust UI, confirmation dialogs and agent permission prompts stay protected
+/// (<see cref="EditorWindow.KeptFromAgents"/>).</summary>
 public sealed partial class WayfarerTools
 {
-    /// <summary>What app names: Wayfarer's own windows, and nothing else in this build.</summary>
+    /// <summary>What names Wayfarer's own windows.</summary>
     internal const string OwnWindows = "ide";
     private const string Ide = OwnWindows;
+    private const string RunApp = "run";
+    private const string DebugApp = "debug";
 
     /// <summary>The window's input root, which raw input names and Avalonia 12 keeps internal (its presentation source).</summary>
     private static readonly PropertyInfo? InputRootProperty = typeof(TopLevel).GetProperty("InputRoot", BindingFlags.NonPublic | BindingFlags.Instance);
@@ -72,120 +76,177 @@ public sealed partial class WayfarerTools
 
     [McpServerTool(Name = McpTools.AppWindows, Title = "The app's windows", ReadOnly = true), Description(
         "The windows of the app: each one's @N, type, title, size in units, pixels a unit, whether active and shown, and a " +
-        "popup's owner. Every app_ tool's app is ide, for Wayfarer's own windows (the default); its window @N, type or " +
-        "\"title\", by default the first.")]
-    public Task<IReadOnlyList<AppWindowInfo>> AppWindowsList(string? app = null, CancellationToken cancel = default) => OnUi(cancel, () =>
+        "popup's owner. Every app_ tool's app is ide (Wayfarer's own windows, the default), run (a Swing/JavaFX program under " +
+        "Run) or debug (one under Debug); its window @N, type or \"title\", by default the first.")]
+    public async Task<IReadOnlyList<AppWindowInfo>> AppWindowsList(string? app = null, CancellationToken cancel = default)
     {
-        IdeAsked(app);
-        IReadOnlyList<TopLevel> shown = Windows();
-        return Task.FromResult<IReadOnlyList<AppWindowInfo>>([.. shown.Select(top => new AppWindowInfo(
-            IdTag(top), top.GetType().Name, top.Name, (top as Window)?.Title,
-            Math.Round(top.ClientSize.Width, 2), Math.Round(top.ClientSize.Height, 2),
-            top.RenderScaling, top is WindowBase { IsActive: true }, top.IsVisible,
-            OwnerOf(top) is { } owner ? IdTag(owner) : null))]);
-    });
+        if (await ResolveInspectorAsync(app, cancel) is { } inspector)
+        {
+            JsonElement reply = await inspector.RequestAsync("windows", null, cancel);
+            List<AppWindowInfo> infos = [];
+            if (reply.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement item in reply.EnumerateArray())
+                {
+                    infos.Add(new AppWindowInfo(
+                        JsonMembers.Text(item, "id") ?? "@1",
+                        JsonMembers.Text(item, "type") ?? "Window",
+                        JsonMembers.Text(item, "name"),
+                        JsonMembers.Text(item, "title"),
+                        Math.Round(JsonDouble(item, "width", 0), 2),
+                        Math.Round(JsonDouble(item, "height", 0), 2),
+                        JsonDouble(item, "scale", 1),
+                        JsonBool(item, "active"),
+                        JsonBool(item, "visible"),
+                        JsonMembers.Text(item, "owner")));
+                }
+            }
+            return infos;
+        }
+        return await OnUi(cancel, () =>
+        {
+            IReadOnlyList<TopLevel> shown = Windows();
+            return Task.FromResult<IReadOnlyList<AppWindowInfo>>([.. shown.Select(top => new AppWindowInfo(
+                IdTag(top), top.GetType().Name, top.Name, (top as Window)?.Title,
+                Math.Round(top.ClientSize.Width, 2), Math.Round(top.ClientSize.Height, 2),
+                top.RenderScaling, top is WindowBase { IsActive: true }, top.IsVisible,
+                OwnerOf(top) is { } owner ? IdTag(owner) : null))]);
+        });
+    }
 
     [McpServerTool(Name = McpTools.AppTree, Title = "The app's visual tree", ReadOnly = true), Description(
         "The app's visual tree, a level a line: each element's type, #name, .classes, \"text\" it shows, @id, box in its " +
         "window's units (x,y widthxheight), and [hidden], [disabled], [focused]. A template's parts are left out (what they " +
         "hold comes up a level) unless templates is true. control starts the tree at an element, depth levels deep (12 by " +
         "default); filter lists only the elements whose type, name, classes, id or text holds it.")]
-    public Task<string> AppTree(
+    public async Task<string> AppTree(
         string? app = null,
         string? window = null,
         string? control = null,
         string? filter = null,
         int? depth = null,
         bool templates = false,
-        CancellationToken cancel = default) => OnUi(cancel, () =>
+        CancellationToken cancel = default)
     {
-        IdeAsked(app);
-        IReadOnlyList<TopLevel> tops = window is null ? Windows() : [WindowNamed(window)];
-        List<string> lines = [];
-        if (control is { Length: > 0 } query)
+        if (await ResolveInspectorAsync(app, cancel) is { } inspector)
         {
-            (TopLevel owner, Visual chosen) = FindControl(tops, query, templates);
-            lines.Add(Described(chosen, owner));
-            Walk(chosen, owner, 1);
+            JsonElement reply = await inspector.RequestAsync("tree", new Dictionary<string, object?>
+            {
+                ["window"] = window,
+                ["control"] = control,
+                ["filter"] = filter,
+                ["depth"] = depth ?? 12,
+            }, cancel);
+            string raw = reply.ValueKind == JsonValueKind.String ? reply.GetString() ?? string.Empty : string.Empty;
+            string[] lines = raw.Length == 0 ? [] : raw.Split('\n');
+            int kept = AgentAnswers.LinesWithin(lines, AgentAnswers.MostCharacters - WordsRoom);
+            string text = string.Join('\n', lines.Take(kept));
+            return kept < lines.Length ? $"{text}\n{AgentAnswers.More(lines.Length - kept, "element", "window, filter or a smaller depth narrows them")}" : text;
         }
-        else
+        return await OnUi(cancel, () =>
         {
-            foreach (TopLevel top in tops)
+            IReadOnlyList<TopLevel> tops = window is null ? Windows() : [WindowNamed(window)];
+            List<string> lines = [];
+            if (control is { Length: > 0 } query)
             {
-                lines.Add(Described(top, top));
-                Walk(top, top, 1);
+                (TopLevel owner, Visual chosen) = FindControl(tops, query, templates);
+                lines.Add(Described(chosen, owner));
+                Walk(chosen, owner, 1);
             }
-        }
-        int kept = AgentAnswers.LinesWithin(lines, AgentAnswers.MostCharacters - WordsRoom);
-        string text = string.Join('\n', lines.Take(kept));
-        return Task.FromResult(kept < lines.Count ? $"{text}\n{AgentAnswers.More(lines.Count - kept, "element", "window, filter or a smaller depth narrows them")}" : text);
-
-        void Walk(Visual parent, TopLevel top, int level)
-        {
-            if (level > (depth ?? 12))
+            else
             {
-                return;
-            }
-            foreach (Visual child in parent.GetVisualChildren())
-            {
-                bool part = !templates && child is StyledElement { TemplatedParent: not null };
-                if (!part)
+                foreach (TopLevel top in tops)
                 {
-                    string line = Described(child, top);
-                    if (filter is null || line.Contains(filter, StringComparison.OrdinalIgnoreCase))
+                    lines.Add(Described(top, top));
+                    Walk(top, top, 1);
+                }
+            }
+            int kept = AgentAnswers.LinesWithin(lines, AgentAnswers.MostCharacters - WordsRoom);
+            string text = string.Join('\n', lines.Take(kept));
+            return Task.FromResult(kept < lines.Count ? $"{text}\n{AgentAnswers.More(lines.Count - kept, "element", "window, filter or a smaller depth narrows them")}" : text);
+
+            void Walk(Visual parent, TopLevel top, int level)
+            {
+                if (level > (depth ?? 12))
+                {
+                    return;
+                }
+                foreach (Visual child in parent.GetVisualChildren())
+                {
+                    bool part = !templates && child is StyledElement { TemplatedParent: not null };
+                    if (!part)
                     {
-                        lines.Add(filter is null ? $"{new string(' ', 2 * level)}{line}" : line);
+                        string line = Described(child, top);
+                        if (filter is null || line.Contains(filter, StringComparison.OrdinalIgnoreCase))
+                        {
+                            lines.Add(filter is null ? $"{new string(' ', 2 * level)}{line}" : line);
+                        }
+                    }
+                    if (child.IsVisible || filter is not null)
+                    {
+                        Walk(child, top, part ? level : level + 1);
                     }
                 }
-                if (child.IsVisible || filter is not null)
-                {
-                    Walk(child, top, part ? level : level + 1);
-                }
             }
-        }
-    });
+        });
+    }
 
     [McpServerTool(Name = McpTools.AppScreenshot, Title = "A picture of the app", ReadOnly = true), Description(
         "A PNG of an app window as the app draws it, hidden, off-screen or headless alike, at the window's scaling. Its text " +
         "maps its pixels to the window's units.")]
-    public Task<CallToolResult> AppScreenshot(string? app = null, string? window = null, CancellationToken cancel = default) => OnUi(cancel, () =>
+    public async Task<CallToolResult> AppScreenshot(string? app = null, string? window = null, CancellationToken cancel = default)
     {
-        IdeAsked(app);
-        TopLevel top = window is null ? Windows()[0] : WindowNamed(window);
-        double scale = top.RenderScaling;
-        byte[] png;
-        int width;
-        int height;
-        using MemoryStream written = new();
-        if (TryHeadlessFrame(top) is { } frame)
+        if (await ResolveInspectorAsync(app, cancel) is { } inspector)
         {
-            using (frame)
+            JsonElement reply = await inspector.RequestAsync("screenshot", new Dictionary<string, object?> { ["window"] = window }, cancel);
+            string b64 = JsonMembers.Text(reply, "png") ?? throw new InvalidOperationException("The launched JVM's UI inspector returned no PNG image.");
+            byte[] png = Convert.FromBase64String(b64);
+            int width = (int)Math.Round(JsonDouble(reply, "width", 1));
+            int height = (int)Math.Round(JsonDouble(reply, "height", 1));
+            double scale = JsonDouble(reply, "scale", 1);
+            string label = window ?? app!;
+            string text = string.Create(CultureInfo.InvariantCulture,
+                $"{label}: {width}x{height} pixels, {scale:0.##} pixels a unit, so the pixel px,py is the window's point px/{scale:0.##}, py/{scale:0.##}");
+            return new CallToolResult { Content = [ImageContentBlock.FromBytes(png, "image/png"), new TextContentBlock { Text = text }] };
+        }
+        return await OnUi(cancel, () =>
+        {
+            TopLevel top = window is null ? Windows()[0] : WindowNamed(window);
+            double scale = top.RenderScaling;
+            byte[] png;
+            int width;
+            int height;
+            using MemoryStream written = new();
+            if (TryHeadlessFrame(top) is { } frame)
             {
-                frame.Save(written, PngBitmapEncoderOptions.Default);
-                (width, height) = (frame.PixelSize.Width, frame.PixelSize.Height);
-                scale = width / Math.Max(1, top.ClientSize.Width);
+                using (frame)
+                {
+                    frame.Save(written, PngBitmapEncoderOptions.Default);
+                    (width, height) = (frame.PixelSize.Width, frame.PixelSize.Height);
+                    scale = width / Math.Max(1, top.ClientSize.Width);
+                }
             }
-        }
-        else
-        {
-            PixelSize size = PixelSize.FromSize(top.ClientSize, scale);
-            using RenderTargetBitmap drawn = new(size, new Vector(96 * scale, 96 * scale));
-            drawn.Render(top);
-            drawn.Save(written, PngBitmapEncoderOptions.Default);
-            (width, height) = (size.Width, size.Height);
-        }
-        png = written.ToArray();
-        string text = string.Create(CultureInfo.InvariantCulture,
-            $"{(top as Window)?.Title ?? top.GetType().Name}: {width}x{height} pixels, {scale:0.##} pixels a unit, so the pixel px,py is the window's point px/{scale:0.##}, py/{scale:0.##}");
-        return Task.FromResult(new CallToolResult { Content = [ImageContentBlock.FromBytes(png, "image/png"), new TextContentBlock { Text = text }] });
-    });
+            else
+            {
+                PixelSize size = PixelSize.FromSize(top.ClientSize, scale);
+                using RenderTargetBitmap drawn = new(size, new Vector(96 * scale, 96 * scale));
+                drawn.Render(top);
+                drawn.Save(written, PngBitmapEncoderOptions.Default);
+                (width, height) = (size.Width, size.Height);
+            }
+            png = written.ToArray();
+            string text = string.Create(CultureInfo.InvariantCulture,
+                $"{(top as Window)?.Title ?? top.GetType().Name}: {width}x{height} pixels, {scale:0.##} pixels a unit, so the pixel px,py is the window's point px/{scale:0.##}, py/{scale:0.##}");
+            return Task.FromResult(new CallToolResult { Content = [ImageContentBlock.FromBytes(png, "image/png"), new TextContentBlock { Text = text }] });
+        });
+    }
 
     [McpServerTool(Name = McpTools.AppClick, Title = "Click in the app", Destructive = true), Description(
         "Clicks as a mouse would (button left, right or middle; count 2 a double click), through the window's own input, " +
         "handlers, commands and focus all running: at control's centre (or x,y from its top left), or x,y in the window, " +
         "neither bringing it forward nor moving the real pointer, holding modifiers. Hidden, disabled, out-of-view, covered " +
         "or protected elements (Settings, trust UI, confirmation dialogs and agent prompts) are refused.")]
-    public Task<string> AppClick(
+    public async Task<string> AppClick(
         string? app = null,
         string? control = null,
         double? x = null,
@@ -194,136 +255,177 @@ public sealed partial class WayfarerTools
         string button = "left",
         int count = 1,
         IReadOnlyList<string>? modifiers = null,
-        CancellationToken cancel = default) => OnUi(cancel, () =>
+        CancellationToken cancel = default)
     {
-        IdeAsked(app);
-        (TopLevel top, Visual? element) = ResolveTarget(control, window, needsPoint: true, x, y);
-        GuardTop(top, keys: false);
-        GuardVisual(element);
-        Point at = AimPoint(top, element, x, y, "click");
-        RawInputModifiers held = HeldModifiers(modifiers);
-        (RawPointerEventType down, RawPointerEventType up) = button.ToLowerInvariant() switch
+        if (await ResolveInspectorAsync(app, cancel) is { } inspector)
         {
-            "left" => (RawPointerEventType.LeftButtonDown, RawPointerEventType.LeftButtonUp),
-            "right" => (RawPointerEventType.RightButtonDown, RawPointerEventType.RightButtonUp),
-            "middle" => (RawPointerEventType.MiddleButtonDown, RawPointerEventType.MiddleButtonUp),
-            _ => throw new ArgumentException($"A button is left, right or middle, not '{button}'"),
-        };
-        Visual? hit = top.InputHitTest(at, enabledElementsOnly: false) as Visual;
-        GuardVisual(hit);
-        if (element is not null && hit is not null && !Within(hit, element) && !Within(element, hit))
-        {
-            throw new InvalidOperationException($"{Called(element)} is covered at ({at.X:0.#},{at.Y:0.#}) by {Called(hit)}");
-        }
-        IInputRoot root = InputRootOf(top);
-        clickApart += 1000;
-        SendRaw(top, RawInputBridge.Pointer(agentMouse, InputNow, root, RawPointerEventType.Move, at, held));
-        for (int i = 0; i < Math.Clamp(count, 1, 3) && top.PlatformImpl is not null; i++)
-        {
-            SendRaw(top, RawInputBridge.Pointer(agentMouse, InputNow, root, down, at, held));
-            if (top.PlatformImpl is not null)
+            JsonElement reply = await inspector.RequestAsync("click", new Dictionary<string, object?>
             {
-                SendRaw(top, RawInputBridge.Pointer(agentMouse, InputNow, root, up, at, held));
-            }
+                ["control"] = control,
+                ["x"] = x,
+                ["y"] = y,
+                ["window"] = window,
+                ["button"] = button,
+                ["count"] = count,
+                ["modifiers"] = modifiers,
+            }, cancel);
+            return reply.ValueKind == JsonValueKind.String ? reply.GetString() ?? "Clicked" : "Clicked";
         }
-        Visual? took = element ?? hit;
-        string verb = ClickedVerb(button, count);
-        string what = element is not null ? Called(element) : string.Create(CultureInfo.InvariantCulture, $"({at.X:0.#},{at.Y:0.#})");
-        string shows = TextOf(took ?? top) is { Length: > 0 } shown ? $", showing \"{AgentAnswers.Cut(shown.ReplaceLineEndings(" "), 80)}\"" : string.Empty;
-        string focused = FocusedVisual(top) is { } focus ? $"; focus: {Called(focus)}" : string.Empty;
-        return Task.FromResult($"{verb} {what}{shows}{focused}");
-    });
+        return await OnUi(cancel, () =>
+        {
+            (TopLevel top, Visual? element) = ResolveTarget(control, window, needsPoint: true, x, y);
+            GuardTop(top, keys: false);
+            GuardVisual(element);
+            Point at = AimPoint(top, element, x, y, "click");
+            RawInputModifiers held = HeldModifiers(modifiers);
+            (RawPointerEventType down, RawPointerEventType up) = button.ToLowerInvariant() switch
+            {
+                "left" => (RawPointerEventType.LeftButtonDown, RawPointerEventType.LeftButtonUp),
+                "right" => (RawPointerEventType.RightButtonDown, RawPointerEventType.RightButtonUp),
+                "middle" => (RawPointerEventType.MiddleButtonDown, RawPointerEventType.MiddleButtonUp),
+                _ => throw new ArgumentException($"A button is left, right or middle, not '{button}'"),
+            };
+            Visual? hit = top.InputHitTest(at, enabledElementsOnly: false) as Visual;
+            GuardVisual(hit);
+            if (element is not null && hit is not null && !Within(hit, element) && !Within(element, hit))
+            {
+                throw new InvalidOperationException($"{Called(element)} is covered at ({at.X:0.#},{at.Y:0.#}) by {Called(hit)}");
+            }
+            IInputRoot root = InputRootOf(top);
+            clickApart += 1000;
+            SendRaw(top, RawInputBridge.Pointer(agentMouse, InputNow, root, RawPointerEventType.Move, at, held));
+            for (int i = 0; i < Math.Clamp(count, 1, 3) && top.PlatformImpl is not null; i++)
+            {
+                SendRaw(top, RawInputBridge.Pointer(agentMouse, InputNow, root, down, at, held));
+                if (top.PlatformImpl is not null)
+                {
+                    SendRaw(top, RawInputBridge.Pointer(agentMouse, InputNow, root, up, at, held));
+                }
+            }
+            Visual? took = element ?? hit;
+            string verb = ClickedVerb(button, count);
+            string what = element is not null ? Called(element) : string.Create(CultureInfo.InvariantCulture, $"({at.X:0.#},{at.Y:0.#})");
+            string shows = TextOf(took ?? top) is { Length: > 0 } shown ? $", showing \"{AgentAnswers.Cut(shown.ReplaceLineEndings(" "), 80)}\"" : string.Empty;
+            string focused = FocusedVisual(top) is { } focus ? $"; focus: {Called(focus)}" : string.Empty;
+            return Task.FromResult($"{verb} {what}{shows}{focused}");
+        });
+    }
 
     [McpServerTool(Name = McpTools.AppType, Title = "Type into the app", Destructive = true), Description(
         "Types text as a keyboard would, a key at a time (a newline Enter, a tab Tab): into control, given the focus first " +
         "(a text box at its end), else into what has the focus; with replace, Select All first. Refused on Settings, trust " +
         "UI, confirmation dialogs and agent prompts.")]
-    public Task<string> AppType(
+    public async Task<string> AppType(
         string text,
         string? app = null,
         string? control = null,
         bool replace = false,
         string? window = null,
-        CancellationToken cancel = default) => OnUi(cancel, () =>
+        CancellationToken cancel = default)
     {
-        IdeAsked(app);
-        (TopLevel top, Visual? element) = ResolveTarget(control, window, needsPoint: false, null, null);
-        GuardTop(top, keys: true);
-        GuardVisual(element);
-        (Visual? focused, bool gave) = FocusElement(top, element);
-        GuardVisual(focused);
-        if (replace)
+        if (await ResolveInspectorAsync(app, cancel) is { } inspector)
         {
-            PressKey(top, SelectAllChord());
-        }
-        else if (gave && focused is TextBox)
-        {
-            PressKey(top, EndChord());
-        }
-        TextElementEnumerator characters = StringInfo.GetTextElementEnumerator(text ?? string.Empty);
-        while (characters.MoveNext())
-        {
-            string character = characters.GetTextElement();
-            switch (character)
+            JsonElement reply = await inspector.RequestAsync("type", new Dictionary<string, object?>
             {
-                case "\n" or "\r\n" or "\r":
-                    PressKey(top, (Key.Enter, RawInputModifiers.None));
-                    break;
-                case "\t":
-                    PressKey(top, (Key.Tab, RawInputModifiers.None));
-                    break;
-                default:
-                    if (KeyOfChar(character) is { } key)
-                    {
-                        PressKey(top, key, character);
-                    }
-                    else if (top.PlatformImpl is not null)
-                    {
-                        SendRaw(top, RawInputBridge.Text(KeyboardDevice(), InputNow, InputRootOf(top), character));
-                    }
-                    break;
-            }
+                ["text"] = text ?? string.Empty,
+                ["control"] = control,
+                ["replace"] = replace,
+                ["window"] = window,
+            }, cancel);
+            return reply.ValueKind == JsonValueKind.String ? reply.GetString() ?? "Typed" : "Typed";
         }
-        Visual? nowFocused = FocusedVisual(top) ?? focused;
-        string targetName = nowFocused is not null ? Called(nowFocused) : "the window, nothing having the focus";
-        string shows = nowFocused is not null && TextOf(nowFocused) is { Length: > 0 } shown ? $", showing \"{AgentAnswers.Cut(shown.ReplaceLineEndings(" "), 80)}\"" : string.Empty;
-        return Task.FromResult($"Typed {Plural.Of((text ?? string.Empty).Length, "character")} into {targetName}{shows}");
-    });
+        return await OnUi(cancel, () =>
+        {
+            (TopLevel top, Visual? element) = ResolveTarget(control, window, needsPoint: false, null, null);
+            GuardTop(top, keys: true);
+            GuardVisual(element);
+            (Visual? focused, bool gave) = FocusElement(top, element);
+            GuardVisual(focused);
+            if (replace)
+            {
+                PressKey(top, SelectAllChord());
+            }
+            else if (gave && focused is TextBox)
+            {
+                PressKey(top, EndChord());
+            }
+            TextElementEnumerator characters = StringInfo.GetTextElementEnumerator(text ?? string.Empty);
+            while (characters.MoveNext())
+            {
+                string character = characters.GetTextElement();
+                switch (character)
+                {
+                    case "\n" or "\r\n" or "\r":
+                        PressKey(top, (Key.Enter, RawInputModifiers.None));
+                        break;
+                    case "\t":
+                        PressKey(top, (Key.Tab, RawInputModifiers.None));
+                        break;
+                    default:
+                        if (KeyOfChar(character) is { } key)
+                        {
+                            PressKey(top, key, character);
+                        }
+                        else if (top.PlatformImpl is not null)
+                        {
+                            SendRaw(top, RawInputBridge.Text(KeyboardDevice(), InputNow, InputRootOf(top), character));
+                        }
+                        break;
+                }
+            }
+            Visual? nowFocused = FocusedVisual(top) ?? focused;
+            string targetName = nowFocused is not null ? Called(nowFocused) : "the window, nothing having the focus";
+            string shows = nowFocused is not null && TextOf(nowFocused) is { Length: > 0 } shown ? $", showing \"{AgentAnswers.Cut(shown.ReplaceLineEndings(" "), 80)}\"" : string.Empty;
+            return Task.FromResult($"Typed {Plural.Of((text ?? string.Empty).Length, "character")} into {targetName}{shows}");
+        });
+    }
 
     [McpServerTool(Name = McpTools.AppKey, Title = "Press keys in the app", Destructive = true), Description(
         "Presses keys as a keyboard would, chords split by spaces, a chord's keys joined by + (\"Enter\", \"Tab Tab Space\", " +
         "\"ctrl+A Delete\", \"primary+S\"), into control, given the focus first, else what has it. Keys by Avalonia's names " +
         "(Escape, Back, PageDown, F5, A, D1 or 1) or as a US keyboard types them (/, ?); modifiers ctrl, shift, alt, cmd " +
         "(meta), primary (Cmd on macOS, Ctrl elsewhere). Refused on Settings, trust UI, confirmation dialogs and agent prompts.")]
-    public Task<string> AppKey(
+    public async Task<string> AppKey(
         string keys,
         string? app = null,
         string? control = null,
         string? window = null,
-        CancellationToken cancel = default) => OnUi(cancel, () =>
+        CancellationToken cancel = default)
     {
-        IdeAsked(app);
-        List<(Key Key, RawInputModifiers Held, string? Text)> chords = ParseChords(keys);
-        (TopLevel top, Visual? element) = ResolveTarget(control, window, needsPoint: false, null, null);
-        GuardTop(top, keys: true);
-        GuardVisual(element);
-        (Visual? focused, _) = FocusElement(top, element);
-        GuardVisual(focused);
-        foreach ((Key key, RawInputModifiers held, string? text) in chords)
+        if (await ResolveInspectorAsync(app, cancel) is { } inspector)
         {
-            PressKey(top, (key, held), text);
+            JsonElement reply = await inspector.RequestAsync("key", new Dictionary<string, object?>
+            {
+                ["keys"] = keys,
+                ["control"] = control,
+                ["window"] = window,
+            }, cancel);
+            return reply.ValueKind == JsonValueKind.String ? reply.GetString() ?? "Pressed keys" : "Pressed keys";
         }
-        Visual? nowFocused = FocusedVisual(top) ?? focused;
-        string targetName = nowFocused is not null ? Called(nowFocused) : "the window, nothing having the focus";
-        string shows = nowFocused is not null && TextOf(nowFocused) is { Length: > 0 } shown ? $", showing \"{AgentAnswers.Cut(shown.ReplaceLineEndings(" "), 80)}\"" : string.Empty;
-        return Task.FromResult($"Pressed {keys.Trim()} in {targetName}{shows}");
-    });
+        return await OnUi(cancel, () =>
+        {
+            List<(Key Key, RawInputModifiers Held, string? Text)> chords = ParseChords(keys);
+            (TopLevel top, Visual? element) = ResolveTarget(control, window, needsPoint: false, null, null);
+            GuardTop(top, keys: true);
+            GuardVisual(element);
+            (Visual? focused, _) = FocusElement(top, element);
+            GuardVisual(focused);
+            foreach ((Key key, RawInputModifiers held, string? text) in chords)
+            {
+                PressKey(top, (key, held), text);
+            }
+            Visual? nowFocused = FocusedVisual(top) ?? focused;
+            string targetName = nowFocused is not null ? Called(nowFocused) : "the window, nothing having the focus";
+            string shows = nowFocused is not null && TextOf(nowFocused) is { Length: > 0 } shown ? $", showing \"{AgentAnswers.Cut(shown.ReplaceLineEndings(" "), 80)}\"" : string.Empty;
+            return Task.FromResult($"Pressed {keys.Trim()} in {targetName}{shows}");
+        });
+    }
 
     [McpServerTool(Name = McpTools.AppScroll, Title = "Scroll in the app", Destructive = true), Description(
         "Turns the mouse wheel over control's centre or at x,y in the window, as a person scrolls: dy notches down, dx right, " +
         "negative up or left (3 down by default), holding modifiers. Says where the scroll viewer under it is now. Refused " +
         "on Settings, trust UI, confirmation dialogs and agent prompts.")]
-    public Task<string> AppScroll(
+    public async Task<string> AppScroll(
         string? app = null,
         string? control = null,
         double? dy = null,
@@ -332,29 +434,45 @@ public sealed partial class WayfarerTools
         double? y = null,
         string? window = null,
         IReadOnlyList<string>? modifiers = null,
-        CancellationToken cancel = default) => OnUi(cancel, () =>
+        CancellationToken cancel = default)
     {
-        IdeAsked(app);
-        double down = dy ?? (dx is null ? 3 : 0);
-        double across = dx ?? 0;
-        (TopLevel top, Visual? element) = ResolveTarget(control, window, needsPoint: true, x, y);
-        GuardTop(top, keys: false);
-        GuardVisual(element);
-        Point at = AimPoint(top, element, x, y, "scroll");
-        Visual? hit = top.InputHitTest(at, enabledElementsOnly: false) as Visual;
-        GuardVisual(hit);
-        IInputRoot root = InputRootOf(top);
-        RawInputModifiers held = HeldModifiers(modifiers);
-        SendRaw(top, RawInputBridge.Pointer(agentMouse, InputNow, root, RawPointerEventType.Move, at, held));
-        SendRaw(top, RawInputBridge.Wheel(agentMouse, InputNow, root, at, new Vector(-across, -down), held));
-        string turned = Plural.Listed([.. ((string[])[Notches(down, "down", "up"), Notches(across, "right", "left")]).Where(n => n.Length > 0)]);
-        string where = element is not null ? Called(element) : string.Create(CultureInfo.InvariantCulture, $"({at.X:0.#},{at.Y:0.#})");
-        ScrollViewer? scroller = (hit ?? element)?.FindAncestorOfType<ScrollViewer>(includeSelf: true);
-        string state = scroller is not null
-            ? string.Create(CultureInfo.InvariantCulture, $": offset ({scroller.Offset.X:0.#},{scroller.Offset.Y:0.#}) of {scroller.Extent.Width:0.#}x{scroller.Extent.Height:0.#} (viewport {scroller.Viewport.Width:0.#}x{scroller.Viewport.Height:0.#})")
-            : ", which no scroll viewer holds";
-        return Task.FromResult($"Scrolled {turned} over {where}{state}");
-    });
+        if (await ResolveInspectorAsync(app, cancel) is { } inspector)
+        {
+            JsonElement reply = await inspector.RequestAsync("scroll", new Dictionary<string, object?>
+            {
+                ["control"] = control,
+                ["dy"] = dy ?? (dx is null ? 3 : 0),
+                ["dx"] = dx ?? 0,
+                ["x"] = x,
+                ["y"] = y,
+                ["window"] = window,
+                ["modifiers"] = modifiers,
+            }, cancel);
+            return reply.ValueKind == JsonValueKind.String ? reply.GetString() ?? "Scrolled" : "Scrolled";
+        }
+        return await OnUi(cancel, () =>
+        {
+            double down = dy ?? (dx is null ? 3 : 0);
+            double across = dx ?? 0;
+            (TopLevel top, Visual? element) = ResolveTarget(control, window, needsPoint: true, x, y);
+            GuardTop(top, keys: false);
+            GuardVisual(element);
+            Point at = AimPoint(top, element, x, y, "scroll");
+            Visual? hit = top.InputHitTest(at, enabledElementsOnly: false) as Visual;
+            GuardVisual(hit);
+            IInputRoot root = InputRootOf(top);
+            RawInputModifiers held = HeldModifiers(modifiers);
+            SendRaw(top, RawInputBridge.Pointer(agentMouse, InputNow, root, RawPointerEventType.Move, at, held));
+            SendRaw(top, RawInputBridge.Wheel(agentMouse, InputNow, root, at, new Vector(-across, -down), held));
+            string turned = Plural.Listed([.. ((string[])[Notches(down, "down", "up"), Notches(across, "right", "left")]).Where(n => n.Length > 0)]);
+            string where = element is not null ? Called(element) : string.Create(CultureInfo.InvariantCulture, $"({at.X:0.#},{at.Y:0.#})");
+            ScrollViewer? scroller = (hit ?? element)?.FindAncestorOfType<ScrollViewer>(includeSelf: true);
+            string state = scroller is not null
+                ? string.Create(CultureInfo.InvariantCulture, $": offset ({scroller.Offset.X:0.#},{scroller.Offset.Y:0.#}) of {scroller.Extent.Width:0.#}x{scroller.Extent.Height:0.#} (viewport {scroller.Viewport.Width:0.#}x{scroller.Viewport.Height:0.#})")
+                : ", which no scroll viewer holds";
+            return Task.FromResult($"Scrolled {turned} over {where}{state}");
+        });
+    }
 
     /// <summary>An element as app_tree writes it.</summary>
     private string Described(Visual element, TopLevel top)
@@ -450,14 +568,32 @@ public sealed partial class WayfarerTools
         }
     }
 
-    /// <summary>Refuses an app other than Wayfarer's own windows.</summary>
-    private static void IdeAsked(string? app)
+    /// <summary>Resolves an <c>app</c> parameter to a launched JVM's UI inspector (<c>run</c> or <c>debug</c>), or null
+    /// for Wayfarer's own windows (<c>ide</c>, or omitted).</summary>
+    private Task<JvmUiInspector?> ResolveInspectorAsync(string? app, CancellationToken cancel) => OnUi(cancel, () =>
     {
-        if (app is not null && !app.Equals(Ide, StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrWhiteSpace(app) || app.Equals(Ide, StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidOperationException($"app {app} is not one {Product.Name} looks at: ide, its own windows, is the only one in this build");
+            return Task.FromResult<JvmUiInspector?>(null);
         }
-    }
+        if (app.Equals(RunApp, StringComparison.OrdinalIgnoreCase))
+        {
+            return Task.FromResult<JvmUiInspector?>(window.Session?.ActiveRunInspector
+                ?? throw new InvalidOperationException("No inspected Swing or JavaFX program is running under Run; start one with run first, or use app ide"));
+        }
+        if (app.Equals(DebugApp, StringComparison.OrdinalIgnoreCase))
+        {
+            return Task.FromResult<JvmUiInspector?>(window.Session?.ActiveDebugInspector
+                ?? throw new InvalidOperationException("No inspected Swing or JavaFX program is running under Debug; start one with debug_start first, or use app ide"));
+        }
+        throw new InvalidOperationException($"app {app} is not one {Product.Name} looks at: use ide, run or debug");
+    });
+
+    private static double JsonDouble(JsonElement item, string name, double fallback) =>
+        item.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.Number ? value.GetDouble() : fallback;
+
+    private static bool JsonBool(JsonElement item, string name) =>
+        item.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.True;
 
     /// <summary>Wayfarer's windows: this one first, then those it owns (recursively), then any open popups over them.</summary>
     private List<TopLevel> Windows()

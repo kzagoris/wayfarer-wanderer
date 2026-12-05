@@ -53,7 +53,9 @@ public class McpLaunchTests
     [InlineData("--mcp-attach", "--mcp-attach")]
     [InlineData("--no-mcp", "--no-mcp")]
     [InlineData("--new-window", "--new-window")]
-    [InlineData("--mcp")]
+    [InlineData("--mcp", "--mcp")]
+    [InlineData("--mcp", "--no-mcp")]
+    [InlineData("--mcp", "--new-window")]
     [InlineData("--mcp", "--mcp-attach")]
     // One dash is a flag too, never a folder or a process id.
     [InlineData("--mcp-attach", "-1")]
@@ -91,6 +93,28 @@ public class McpLaunchTests
                 StringComparison.Ordinal);
             // A window still takes a folder not there, as a recent folder since moved: the window says so.
             Assert.Equal(new LaunchArguments(Path.Combine(folder, "gone"), false), LaunchArguments.Parse([Path.Combine(folder, "gone")]));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void McpTakesAnOptionalFolderAndRefusesFilesOrMissingFolders()
+    {
+        string folder = Directory.CreateTempSubdirectory("wayfarer-mcp-").FullName;
+        string file = Path.Combine(folder, "notes.txt");
+        File.WriteAllText(file, "");
+        try
+        {
+            string canonical = PathNames.Canonical(folder);
+            Assert.Equal(new LaunchArguments(null, false) { Mcp = true }, LaunchArguments.Parse(["--mcp"]));
+            Assert.Equal(new LaunchArguments(canonical, false) { Mcp = true }, LaunchArguments.Parse(["--mcp", folder]));
+            Assert.Equal(new LaunchArguments(canonical, false) { Mcp = true }, LaunchArguments.Parse([folder, "--mcp"]));
+            Assert.Throws<FormatException>(() => LaunchArguments.Parse(["--mcp", folder, folder]));
+            Assert.Contains("is a file", Assert.Throws<FormatException>(() => LaunchArguments.Parse(["--mcp", file])).Message, StringComparison.Ordinal);
+            Assert.Contains("is no folder", Assert.Throws<FormatException>(() => LaunchArguments.Parse(["--mcp", Path.Combine(folder, "gone")])).Message, StringComparison.Ordinal);
         }
         finally
         {

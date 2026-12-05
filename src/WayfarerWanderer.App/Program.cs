@@ -196,6 +196,7 @@ internal static class Program
             launch = acceptance is null ? LaunchArguments.Parse(args) : LaunchArguments.None;
             // What an agent's --mcp-attach told a Wayfarer it started, taken out of the environment, so nothing it runs inherits it.
             Mcp.McpProxy.CheckVariables();
+            _ = Mcp.McpHost.StartsLanguageServer;
         }
         catch (FormatException error)
         {
@@ -207,6 +208,10 @@ internal static class Program
         if (launch.McpAttach)
         {
             return Mcp.McpProxy.Run(launch.AttachTo, launch.Folder);
+        }
+        if (launch.Mcp)
+        {
+            return Mcp.McpHost.RunStdio(launch);
         }
         // A window nobody is at, which an agent's --mcp-attach starts for the tests: no Velopack, and no state of the person's.
         if (launch.Headless)

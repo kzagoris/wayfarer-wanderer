@@ -24,6 +24,9 @@ public sealed partial class ProjectSession
     /// <summary>The active interactive debugger while a debug session runs.</summary>
     internal JvmInteractiveDebugger? Debugger => debugger;
 
+    /// <summary>The UI inspector agent attached to the currently debugged program, if any.</summary>
+    internal JvmUiInspector? ActiveDebugInspector { get; private set; }
+
     /// <summary>The latest pause snapshot while suspended, cleared when execution resumes or ends.</summary>
     internal JvmDebugPause? LastPause { get; private set; }
 
@@ -172,6 +175,7 @@ public sealed partial class ProjectSession
         DebugWindow.Status = "Starting debugger…";
         BuildWindow.Reset();
         string status = "Debugger finished";
+        JvmUiInspector? inspector = null;
         try
         {
             WorkspaceSnapshot snapshot = Snapshot ?? await ImportAsync(running.Token);
@@ -180,7 +184,14 @@ public sealed partial class ProjectSession
                 : (await launches.ListAsync(running.Token)).FirstOrDefault(item =>
                     item.MainClass == configuration.MainClass && snapshot.Module(item.Module) == snapshot.Module(configuration.Module))
                     ?? configuration;
-            await active.StartAsync(snapshot, effective, breakpoints, running.Token);
+            string? inspectorArg = null;
+            if (await PrepareUiInspectorAsync(snapshot, effective, running.Token) is { } preparedInspector)
+            {
+                inspector = preparedInspector.Inspector;
+                inspectorArg = preparedInspector.AgentArg;
+                ActiveDebugInspector = inspector;
+            }
+            await active.StartAsync(snapshot, effective, breakpoints, running.Token, inspectorArg);
             ready = true;
             if (!IsPaused) DebugWindow.Status = "Running";
             foreach (var (path, lines) in pendingBreakpoints.ToArray())
@@ -199,6 +210,11 @@ public sealed partial class ProjectSession
         }
         finally
         {
+            if (ReferenceEquals(ActiveDebugInspector, inspector))
+            {
+                ActiveDebugInspector = null;
+            }
+            inspector?.Dispose();
             ready = false;
             debugger = null;
             IsPaused = false;
