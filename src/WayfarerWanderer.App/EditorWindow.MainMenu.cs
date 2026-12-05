@@ -149,6 +149,7 @@ public sealed partial class EditorWindow
         ForgetPlaces();
         ResetOpenDocuments();
         Session = null;
+        AgentsGoTo(null);
         await session.DisposeAsync();
         Unwatch();
         IdeErrors.Observe(Vcs.CloseAsync());

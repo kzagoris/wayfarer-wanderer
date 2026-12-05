@@ -191,6 +191,9 @@ public sealed partial class EditorWindow
         return null;
     }
 
+    /// <summary>The folder JDK and library classes Go to Declaration reaches are written to, read-only, one folder each.</summary>
+    public static string JdtSources => Path.Combine(Path.GetTempPath(), "wayfarer-jdt-sources");
+
     /// <summary>Asks JDT LS for the source (from attached <c>-sources.jar</c> or JDK <c>src.zip</c>) or decompiled stub of
     /// a <c>jdt://</c> class and writes it to a read-only cache file so the editor can open and highlight it.</summary>
     private static async Task<string?> MaterializeJdtClassAsync(JvmLanguageClient client, string jdtUri, CancellationToken cancel)
@@ -210,7 +213,7 @@ public sealed partial class EditorWindow
                 fileName = string.Concat(segment.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
             }
         }
-        string cacheDir = Path.Combine(Path.GetTempPath(), "wayfarer-jdt-sources", hash);
+        string cacheDir = Path.Combine(JdtSources, hash);
         Directory.CreateDirectory(cacheDir);
         string target = Path.Combine(cacheDir, fileName + ".java");
         if (File.Exists(target))

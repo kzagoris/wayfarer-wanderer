@@ -172,12 +172,29 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>The first start's question over the window when the state folder is new: shown once, its answers kept as
-    /// Settings keeps them. Whether it shows.</summary>
+    /// Settings keeps them. A start an agent's <c>--mcp-attach</c> made of a new state folder leaves it to the person's next
+    /// start (<see cref="StateStore.FirstStartLeft"/>), as the question disables the frame the agent works in. Whether it
+    /// shows.</summary>
     public bool ShowFirstStartOnce()
     {
-        if (EditorApplication.State is not { UsedBefore: false })
+        if (EditorApplication.State is not { } store)
         {
             return false;
+        }
+        bool left = store.FirstStartLeft;
+        if (store.UsedBefore && !left)
+        {
+            return false;
+        }
+        if (Mcp.McpProxy.StartedForAgent)
+        {
+            store.LeaveFirstStart(true);
+            IdeErrors.Write("First start: started for an agent, so the theme is asked at the person's next start");
+            return false;
+        }
+        if (left)
+        {
+            store.LeaveFirstStart(false);
         }
         ShowFirstStart();
         return true;

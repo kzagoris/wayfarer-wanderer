@@ -137,7 +137,7 @@ public sealed partial class EditorWindow
 
     /// <summary>The matches of a query in the files a scope names, each passing its mask: the folder's, a module's or a
     /// directory's walked off the window's thread as Go to File walks them, or a named scope's.</summary>
-    private Task<FilesFound> SearchFilesAsync(SearchQuery query, SearchScope scope, CancellationToken cancel, int most)
+    internal Task<FilesFound> SearchFilesAsync(SearchQuery query, SearchScope scope, CancellationToken cancel, int most)
     {
         string root = Session?.Root ?? string.Empty;
         FileMask? mask = FileMask.Parse(scope.Mask);

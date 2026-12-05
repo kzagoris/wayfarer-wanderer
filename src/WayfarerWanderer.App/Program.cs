@@ -91,6 +91,8 @@ public partial class EditorApplication : Application
                 EditorWindow.InstallUpdate(updatesEnabled);
             };
             EditorWindow window = CreateWindow(null);
+            // --no-mcp: a window no agent's --mcp-attach ever joins.
+            window.AgentsAllowed = Launch.ListenForAgents;
             desktop.MainWindow = window;
             window.WatchUpdates(stateRoot);
             // The theme asked first on a new state folder, over the folder the command line names; without one, the folder
@@ -192,6 +194,8 @@ internal static class Program
         {
             acceptance = AcceptanceOptions.Parse(args);
             launch = acceptance is null ? LaunchArguments.Parse(args) : LaunchArguments.None;
+            // What an agent's --mcp-attach told a Wayfarer it started, taken out of the environment, so nothing it runs inherits it.
+            Mcp.McpProxy.CheckVariables();
         }
         catch (FormatException error)
         {
@@ -199,11 +203,15 @@ internal static class Program
             return 2;
         }
         // An agent's server: its standard output is the agent's JSON-RPC from the first byte, so it leaves before Velopack's
-        // startup, Avalonia and the first start's questions, and says what goes wrong on its error stream alone.
+        // startup, Avalonia and the first start's questions, and says what goes wrong in the IDE's log alone.
         if (launch.McpAttach)
         {
-            Console.Error.WriteLine($"wayfarer: {LaunchArguments.McpAttachFlag} is not served by this build yet");
-            return 2;
+            return Mcp.McpProxy.Run(launch.AttachTo, launch.Folder);
+        }
+        // A window nobody is at, which an agent's --mcp-attach starts for the tests: no Velopack, and no state of the person's.
+        if (launch.Headless)
+        {
+            return Mcp.McpHost.RunHeadless(launch);
         }
         if (installed)
         {

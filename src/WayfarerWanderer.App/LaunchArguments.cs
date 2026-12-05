@@ -4,7 +4,7 @@ using Passenger.Core;
 namespace WayfarerWanderer.App;
 
 /// <summary>The desktop app's command line: <c>WayfarerWanderer.App [FOLDER] [--new-window] [--no-mcp]</c>, or an agent's
-/// server, <c>WayfarerWanderer.App --mcp-attach [PID] [FOLDER]</c>. FOLDER opens in the window in place of the folder open
+/// server, <c>WayfarerWanderer.App --mcp-attach [PID] [FOLDER]</c>, or a window nobody is at, <c>--headless [FOLDER]</c>. FOLDER opens in the window in place of the folder open
 /// as Wayfarer last quit, as a recent folder of the taskbar's jump list, the Dock's menu or the desktop's recently used list
 /// starts it; <c>--new-window</c> is a window with nothing open, the jump list's New Window; <c>--no-mcp</c> is a window that
 /// never lets agents in. <c>--mcp-attach</c> is what an agent starts as its Model Context Protocol server, on standard input
@@ -22,7 +22,9 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
 
     public const string NoMcpFlag = "--no-mcp";
 
-    private const string Usage = $"WayfarerWanderer.App [FOLDER] [{NewWindowFlag}] [{NoMcpFlag}] | {McpAttachFlag} [PID] [FOLDER]";
+    public const string HeadlessFlag = "--headless";
+
+    private const string Usage = $"WayfarerWanderer.App [FOLDER] [{NewWindowFlag}] [{NoMcpFlag}] | {McpAttachFlag} [PID] [FOLDER] | {HeadlessFlag} [FOLDER]";
 
     /// <summary>The first arguments Velopack 1.2.161's <c>VelopackApp.Run</c> takes as an installer's hook, in any case, the
     /// version after it: its own and Squirrel's former ones.</summary>
@@ -41,6 +43,10 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
     /// <summary>The running Wayfarer's process <c>--mcp-attach</c> names, or null for whichever window holds the folder.</summary>
     public int? AttachTo { get; init; }
 
+    /// <summary><c>--headless</c>: a person's window on the headless platform, nobody at it, which <c>--mcp-attach</c> starts
+    /// for the tests (<see cref="Mcp.McpNames.StartVariable"/>) and which lives until its standard input ends.</summary>
+    public bool Headless { get; init; }
+
     /// <summary>Whether the window may let agents in over its socket (<c>--no-mcp</c> says never).</summary>
     public bool ListenForAgents { get; init; } = true;
 
@@ -57,6 +63,7 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
         string? folder = null;
         bool newWindow = false;
         bool attach = false;
+        bool headless = false;
         int? attachTo = null;
         bool listen = true;
         HashSet<string> given = new(StringComparer.Ordinal);
@@ -81,6 +88,9 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
                         break;
                     case NoMcpFlag:
                         listen = false;
+                        break;
+                    case HeadlessFlag:
+                        headless = true;
                         break;
                     case McpAttachFlag:
                         attach = true;
@@ -111,6 +121,10 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
         {
             throw new FormatException($"{McpAttachFlag} joins a running Wayfarer's window and takes only its process id and a folder, not {other}");
         }
+        if (headless && given.FirstOrDefault(flag => flag != HeadlessFlag) is { } beside)
+        {
+            throw new FormatException($"{HeadlessFlag} is a window nobody is at, for an agent, and takes only a folder, not {beside}");
+        }
         string? whole = folder is null ? null : Whole(folder);
         if (attach && whole is not null)
         {
@@ -128,7 +142,7 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
         {
             throw new FormatException($"{NewWindowFlag} opens nothing, so it takes no folder ('{whole}')");
         }
-        return new LaunchArguments(whole, newWindow) { McpAttach = attach, AttachTo = attachTo, ListenForAgents = listen };
+        return new LaunchArguments(whole, newWindow) { McpAttach = attach, AttachTo = attachTo, ListenForAgents = listen, Headless = headless };
     }
 
     /// <summary>The path made whole from the folder Wayfarer was started in; one the system cannot read as a path (a NUL in

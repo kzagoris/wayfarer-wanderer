@@ -9,9 +9,6 @@ namespace WayfarerWanderer.Tests;
 /// standard output to the agent, nothing of git's helpers, Velopack or Avalonia started.</summary>
 public class McpLaunchTests
 {
-    /// <summary>What the Phase 0 attach says on its error stream, where Phase 1's proxy will serve.</summary>
-    private const string NotServed = "--mcp-attach is not served by this build yet";
-
     [Fact]
     public void AttachTakesAProcessIdAndAFolderEachOptional()
     {
@@ -131,9 +128,10 @@ public class McpLaunchTests
     [InlineData(false)]
     public void InstallerHooksAreVelopacks(bool hook, params string[] arguments) => Assert.Equal(hook, LaunchArguments.IsInstallerHook(arguments));
 
-    /// <summary>The built app started as an agent starts it: nothing on standard output, which is the agent's JSON-RPC, and
-    /// the Phase 0 attach's own words on its error stream. Started with no display, so a start that went on to Avalonia
-    /// could show nothing. An empty argument, as a launcher gives for no folder, is the same start.</summary>
+    /// <summary>The built app started as an agent starts it, the agent going before its first message: nothing on standard
+    /// output, which is the agent's JSON-RPC, nothing said on its error stream, and no window joined or started, since only a
+    /// call joins one. Started with no display, so a start that went on to Avalonia could show nothing. An empty argument,
+    /// as a launcher gives for no folder, is the same start.</summary>
     [Theory]
     [InlineData]
     [InlineData("")]
@@ -144,8 +142,8 @@ public class McpLaunchTests
         {
             (string output, string error, int exit) = await RunAsync(AppContext.BaseDirectory, ["--mcp-attach", state, .. after], state);
             Assert.Equal("", output);
-            Assert.Contains(NotServed, error, StringComparison.Ordinal);
-            Assert.Equal(2, exit);
+            Assert.DoesNotContain("wayfarer:", error, StringComparison.Ordinal);
+            Assert.Equal(0, exit);
         }
         finally
         {
@@ -153,8 +151,7 @@ public class McpLaunchTests
         }
     }
 
-    /// <summary>A command line the attach cannot read stops before anything starts, saying why on the error stream alone,
-    /// never as the Phase 0 attach.</summary>
+    /// <summary>A command line the attach cannot read stops before anything starts, saying why on the error stream alone.</summary>
     [Theory]
     [InlineData("-1", "'-1' is no flag")]
     [InlineData("gone", "is no folder")]
@@ -168,7 +165,6 @@ public class McpLaunchTests
             (string output, string error, int exit) = await RunAsync(AppContext.BaseDirectory, ["--mcp-attach", given], state);
             Assert.Equal("", output);
             Assert.Contains(said, error, StringComparison.Ordinal);
-            Assert.DoesNotContain(NotServed, error, StringComparison.Ordinal);
             Assert.Equal(2, exit);
         }
         finally
@@ -196,8 +192,8 @@ public class McpLaunchTests
             (string output, string error, int exit) = await RunAsync(AppContext.BaseDirectory, withFolder ? ["--mcp-attach", state] : ["--mcp-attach"], state,
                 new Dictionary<string, string> { [variable] = value });
             Assert.Equal("", output);
-            Assert.Contains(NotServed, error, StringComparison.Ordinal);
-            Assert.Equal(2, exit);
+            Assert.DoesNotContain("wayfarer:", error, StringComparison.Ordinal);
+            Assert.Equal(0, exit);
         }
         finally
         {
@@ -222,8 +218,8 @@ public class McpLaunchTests
             string state = Directory.CreateDirectory(Path.Combine(root, "state")).FullName;
             (string output, string error, int exit) = await RunAsync(current, ["--mcp-attach", state], state);
             Assert.Equal("", output);
-            Assert.Contains(NotServed, error, StringComparison.Ordinal);
-            Assert.Equal(2, exit);
+            Assert.DoesNotContain("wayfarer:", error, StringComparison.Ordinal);
+            Assert.Equal(0, exit);
             foreach (string[] hook in new[] { new[] { "--VELOAPP-INSTALL", "0.4.0" }, ["--squirrel-install", "0.4.0"] })
             {
                 (_, string hookError, int hookExit) = await RunAsync(current, hook, state);
@@ -281,6 +277,8 @@ public class McpLaunchTests
             start.Environment[name] = value;
         }
         using Process process = Process.Start(start)!;
+        // The agent gone before its first message: the attach serves until its input ends.
+        process.StandardInput.Close();
         Task<string> output = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
         Task<string> error = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
         using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);

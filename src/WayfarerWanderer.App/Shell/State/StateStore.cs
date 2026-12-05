@@ -50,6 +50,36 @@ public sealed class StateStore
     /// <summary>Whether an earlier run left state here: a new state folder's first start asks the look first.</summary>
     public bool UsedBefore { get; }
 
+    /// <summary>The marker a start an agent's <c>--mcp-attach</c> made of a new state folder leaves, so the person's next
+    /// start asks the first start's question that one did not (Passenger's <c>UpdatesState.FirstStartLeft</c>).</summary>
+    public const string FirstStartLeftFile = "firstStartLeft";
+
+    /// <summary>Whether a start an agent made of this state left the first start's question to the person's next start.</summary>
+    public bool FirstStartLeft => File.Exists(Path.Combine(Root, FirstStartLeftFile));
+
+    /// <summary>Leaves the first start's question to the next start (<paramref name="left"/>), or takes the marker away as
+    /// the question is asked; a marker the system cannot write or take away is logged and passed over.</summary>
+    public void LeaveFirstStart(bool left)
+    {
+        string marker = Path.Combine(Root, FirstStartLeftFile);
+        try
+        {
+            if (left)
+            {
+                Directory.CreateDirectory(Root);
+                AtomicFile.Write(marker, []);
+            }
+            else
+            {
+                File.Delete(marker);
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            IdeErrors.Write($"First start: the marker {marker} could not be {(left ? "written" : "taken away")}: {error.Message}");
+        }
+    }
+
     /// <summary>A state folder other than the person's, for a test or a second, separate setup.</summary>
     public const string Variable = "WAYFARER_SETTINGS";
 

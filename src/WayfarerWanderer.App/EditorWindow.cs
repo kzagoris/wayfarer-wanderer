@@ -80,6 +80,7 @@ public sealed partial class EditorWindow : Window
         AddToolWindows(new Grid { Children = { EditorWithBar(), Welcome } });
         AddExplorerActions();
         AddGitIgnoreActions();
+        AddAgents();
         DockPanel.SetDock(TrustBanner, Dock.Top);
         DockPanel.SetDock(asking, Dock.Top);
         Control bar = Toolbar();
@@ -137,7 +138,25 @@ public sealed partial class EditorWindow : Window
     /// <summary>Find Action: every action by name, the ones that cannot run where the keys were greyed, run by Enter.</summary>
     public void OpenFindAction() => ShowFindAction();
 
+    /// <summary>The last folder's opening, done once its import, language servers' start and Git's read are, however it went:
+    /// what an agent's call waits for before it answers of the folder.</summary>
+    public Task WorkspaceOpened { get; private set; } = Task.CompletedTask;
+
     public async Task OpenWorkspaceAsync(string root, CancellationToken cancellationToken = default)
+    {
+        TaskCompletionSource opening = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        WorkspaceOpened = opening.Task;
+        try
+        {
+            await OpenWorkspaceCoreAsync(root, cancellationToken);
+        }
+        finally
+        {
+            opening.TrySetResult();
+        }
+    }
+
+    private async Task OpenWorkspaceCoreAsync(string root, CancellationToken cancellationToken)
     {
         int request = ++workspaceRequest;
         ResetSemanticSession();
@@ -158,6 +177,7 @@ public sealed partial class EditorWindow : Window
         debugTool?.Console.Reset();
         lastLaunchDebugs = null;
         Session = new ProjectSession(root, () => BuildTool, () => TestsTool, () => DebugTool, () => RunTool);
+        AgentsGoTo(root);
         FollowImports(Session);
         // The folder is open at once: its name in the title and its files in the tree, while its model is imported.
         Title = $"Wayfarer Wanderer - {Path.GetFileName(Path.TrimEndingDirectorySeparator(root))}";
