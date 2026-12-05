@@ -207,39 +207,39 @@ tests passed, the whole FXML class included. Later boxes should be started with 
 Copy, each headed `// From Passenger 91ab762a src/Passenger.App/Mcp/<file>, MIT (notices/Passenger/LICENSE).`, and
 adapt `MainWindow` to `EditorWindow`:
 
-- [ ] `McpTools` (names, Wayfarer's set only), `McpHost` (instructions rewritten for Java/Kotlin, `ServerInfo`,
+- [x] `McpTools` (names, Wayfarer's set only), `McpHost` (instructions rewritten for Java/Kotlin, `ServerInfo`,
   `ToolMethods`, `Lean`, `AnswerJson`), `PeerTransport`, `AgentCall`, `AgentSocket`, `AgentAnswers`, `AskedArguments`,
   `AgentReach` (reduced to the open folder, plus read-only JDK sources and Maven library sources that Go to Declaration
   opens).
-- [ ] `McpProxy` without `Follow`/`RelayTransport`. Joins the process whose window folder holds FOLDER. With none, it
+- [x] `McpProxy` without `Follow`/`RelayTransport`. Joins the process whose window folder holds FOLDER. With none, it
   starts Wayfarer on FOLDER and waits for that window's socket. Following an update comes in Phase 5.
-- [ ] **What the proxy starts, apart from itself.** Started detached (`ChildProcesses.StartApart`), with
+- [x] **What the proxy starts, apart from itself.** Started detached (`ChildProcesses.StartApart`), with
   `WAYFARER_STARTED_FOR=agent`, and with stdin, stdout and stderr never the agent's. The target is the installed app the
   person would start, not always `Environment.ProcessPath`: inside the AppImage it's `ThisCopy.AppImage` (captured
   before Main clears `APPIMAGE`), so the new window runs its own AppImage runtime and mount and doesn't depend on the
   proxy's mount, which goes away when the agent disconnects. On macOS it goes through LaunchServices (`open --env … -a`),
   as in Passenger. Phase 2's setup commands need the same stable path, so share one helper.
-- [ ] **A window started for an agent.** The window consumes `WAYFARER_STARTED_FOR` at start and takes it out of its
+- [x] **A window started for an agent.** The window consumes `WAYFARER_STARTED_FOR` at start and takes it out of its
   environment, so nothing it runs inherits it. It doesn't put up the first-start overlay, which disables the frame. That
   question is kept for the person's next launch, so `ShowFirstStartOnce` needs a kept marker (Passenger's
   `UpdatesState.FirstStartLeft`). Today it reads only `StateStore.UsedBefore`, which this start would spend.
-- [ ] **A headless child for the tests.** `--headless [FOLDER]` in `LaunchArguments` (Passenger's flag: a person's
+- [x] **A headless child for the tests.** `--headless [FOLDER]` in `LaunchArguments` (Passenger's flag: a person's
   window on the headless platform, refused with `--mcp-attach` and `--no-mcp`). It opens a real `EditorWindow` and
   `ProjectSession` on the folder and keeps it and its socket alive until its stdin closes, which ties its life to the
   proxy's. Under `WAYFARER_START=headless` the proxy starts this build that way, as a child with redirected streams, in
   place of the installed app. `AcceptanceRunner` can't stand in for this: it runs a script and closes the window.
-- [ ] **Minimal admission, which the socket needs from its first call.** Passenger's `ConnectedTool` calls
+- [x] **Minimal admission, which the socket needs from its first call.** Passenger's `ConnectedTool` calls
   `AgentConnection.AdmitAsync` before every call, read-only ones included. Copy that, and don't replace it with an
   unconditional yes: that would let any same-user process read the project through the socket. The Phase 1
   `EditorWindow.LetsAgentsIn` is true only for a window nobody is at (the headless one, Passenger's `AgentsUnattended`).
   Otherwise `AskToLetInAsync` asks once per connection, Allow or Don't allow, in a plain `ConfirmDialog`. There's no
   Always and no setting yet. The question goes away once no call waits, and a later call asks again, as in Passenger.
-- [ ] `WayfarerTools` (partial class, one file per group), with the read-only tools first: `workspace`, `open`,
+- [x] `WayfarerTools` (partial class, one file per group), with the read-only tools first: `workspace`, `open`,
   `editor_text`, `outline`, `find_symbol`, `symbol_info`, `definition`, `diagnostics`, `find_in_files`, `vcs_status`,
   `vcs_log`, `settings`, `ide_actions`, `app_windows`/`app_tree`/`app_screenshot` for `app ide`.
-- [ ] Wait for the language server and the import, as Passenger waits (`ServerLimit`, `WAYFARER_MCP_SERVER_WAIT_MS`), so a
+- [x] Wait for the language server and the import, as Passenger waits (`ServerLimit`, `WAYFARER_MCP_SERVER_WAIT_MS`), so a
   tool called during the JDT LS import waits instead of answering half a workspace.
-- [ ] Tests (`tests/WayfarerWanderer.Tests/Mcp/`): an in-process MCP client over a headless window's socket on
+- [x] Tests (`tests/WayfarerWanderer.Tests/Mcp/`): an in-process MCP client over a headless window's socket on
   `tests/fixtures/jvm/maven`, plus `--mcp-attach` started as a child with `WAYFARER_START=headless`, which must publish
   its socket and answer before the test closes its stdin. Port the patterns from `McpAttachTests`,
   `McpNavigationTests`, `McpReachTests` and `McpLongAnswersTests`. Also: admission (asked once per connection, no
@@ -248,6 +248,81 @@ adapt `MainWindow` to `EditorWindow`:
 
 **Done when** `claude mcp add wayfarer -- <path> --mcp-attach` in a Maven project lists the tools, joins the open window
 once the person lets it in, and answers `workspace`, `outline` and `definition` on a Java→Kotlin call.
+
+### Phase 1 outcome
+
+Commits: `cad16a9` (code and tests) and the plan update after it.
+
+- **What was done.** The copies listed above are in `src/WayfarerWanderer.App/Mcp/`, each with the Passenger header.
+  `McpTools` keeps every Passenger name Wayfarer will serve, plus `library_search` and `library_add`. Its `Untrusted`
+  table is build, run, debug_start, debug_attach, tests_run, hot_reload, terminal_run and library_add. `McpHost` has new
+  Java/Kotlin instructions. `McpProxy` has no relay. `InstalledApp` is the shared launch helper: `ThisCopy.AppImage ??
+  Environment.ProcessPath`, or `open --env … -a` on macOS. The window side is in `EditorWindow.Agents.cs` (socket,
+  admission dialogs, `AgentsUnattended`, `AgentAnswerLimit`) and `EditorWindow.AgentCode.cs` (what the code tools ask the
+  language servers). The tools are `WayfarerTools.cs` (workspace, open, editor_text, and the shared `OnUi`, `Numbered`,
+  `Size` and `Room` helpers from `PassengerTools.cs`), `.Code.cs` (outline, find_symbol, symbol_info, definition,
+  diagnostics), `.Ide.cs` (find_in_files, vcs_status, vcs_log, settings, ide_actions) and `.App.cs` (app_windows,
+  app_tree and app_screenshot for `app ide` only). Every tool is ReadOnly except `open` (Destructive=false). It asks
+  before it replaces another folder in a person's window.
+- **The start for an agent.** `McpProxy.CheckVariables()` runs in Main's parse block. It takes `WAYFARER_STARTED_FOR=agent`
+  out of the environment and makes any other value, or a `WAYFARER_START` other than `headless`, fatal (exit 2).
+  `ShowFirstStartOnce` follows Passenger: a start for an agent writes `firstStartLeft` in the state folder and shows no
+  question. The next start of a state folder with that marker asks the question and removes the marker.
+- **`--headless [FOLDER]`.** It's refused beside any other flag, and `--mcp-attach --headless` is refused too.
+  `McpHost.RunHeadless` trusts every folder. It runs an `EditorWindow` with `AgentsUnattended` on the headless platform
+  until stdin ends.
+- **Changed from the plan.**
+  - Ending the headless window: a window's `Closing` cancels and closes again after its session ends, which is after a
+    plain `MainLoop` stops. So `RunHeadless` first calls `ShutAgentsOut()` (the socket goes at once), then runs the loop
+    until `Closed`, for at most 10 s. The proxy gives the headless child 12 s, not `EndLimit`'s 3 s.
+  - Java→Kotlin `definition`: JDT LS answers `[]` for a call into the bridged Kotlin classes, because they have no
+    source. Its hover card still names `example.GreetingKt.message`. So when a Java definition is empty, the tool reads
+    the class from the card (`EditorWindow.QualifiedInCard`), finds the facade or class file under the Kotlin source
+    roots, and gives the `fun`/`val`/`var` (or class) line found in its text. That isn't asked of kotlin-lsp: in the box,
+    kotlin-lsp didn't answer a documentSymbol within the 2-minute limit. A `jdt://` answer goes through the same mapping
+    (`KotlinClassOf`). An empty answer is logged in `mcp.log` with the server's raw reply.
+  - `diagnostics` reads the problems the window already has (`workspaceDiagnostics`), after asking the file's server
+    once. It has no Problems-window groups (toolset, build).
+  - `settings` lists `AppSettings` as JSON names, values and kinds. It has no choices or ranges yet.
+  - `vcs_log` takes `count` and `before`. Path history is Phase 3's.
+  - The Phase 0 `McpLaunchTests` now expect the attach to serve: with its input closed at once, it writes nothing on
+    stdout and stderr and exits 0.
+- **Tests** (`tests/WayfarerWanderer.Tests/Mcp/`):
+  - `McpWindowTests`: socket lifetime, `--no-mcp`, asked once a connection (Allow, then Don't Allow on a second
+    connection), no answer as a refusal, the unattended window unasked, every read-only tool over the socket, a long file
+    held within 40,000 characters, and reach refused outside the folder.
+  - `McpAttachTests`: the built app's `--mcp-attach` under `WAYFARER_START=headless` lists tools without starting
+    anything. The first call starts the window, which publishes its socket and folder. The agent's going removes the
+    socket.
+  - Under `WAYFARER_LANGUAGE_ACCEPTANCE=1`, `McpAttachTests` also checks workspace, outline and `definition` Main.java →
+    `library/src/main/kotlin/example/Greeting.kt:3:5`.
+  - `McpPartsTests`: `--headless` parsing, `AgentReach`, the variables, the first-start marker, the launch command, and
+    the card and `jdt://` parsers.
+  - Not ported: Passenger's McpNavigation and McpReach cases beyond these. The AppImage test asserts the
+    `ThisCopy.AppImage ?? ProcessPath` rule, not a real AppImage.
+- **Checked end to end** in an omabox box started with `--xwayland`. JDT LS, kotlin-lsp and the JDK were bound read-only,
+  and `JAVA_HOME` was set to temurin-26. A plain stdio MCP client ran `WayfarerWanderer.App --mcp-attach` on a copy of
+  `tests/fixtures/jvm/maven`. In order:
+  1. It listed 16 tools.
+  2. The first call started a visible Wayfarer on the folder, with no first-start question and the marker written.
+  3. The window asked for the folder's trust; Trust Project was clicked.
+  4. It asked "Let e2e-agent in?"; Allow was clicked.
+  5. `workspace`, `outline` and `definition` (→ `Greeting.kt:3:5 fun message`) answered.
+
+  `claude mcp add` itself wasn't run: Claude Code isn't signed in inside the box. The client sends the same JSON-RPC.
+- **Suite.** Focused MCP run with language acceptance: 65 passed, 1 skipped (Windows-only). Full suite in a box with
+  `--overlay artifacts/test-results` and `JAVA_HOME` at temurin-26: 870 tests, 825 passed, 45 skipped, 0 failed.
+- **What Phase 2 must know.**
+  - `LetsAgentsIn` is `AgentsUnattended` alone. Phase 2 adds `McpServer` and Always (`AgentFolders`) there, and replaces
+    `AskToLetInAsync`'s `ConfirmDialog` with `AgentAdmissionDialog`.
+  - `ConnectedTool` refuses every tool that `Asks` (not ReadOnly and not Destructive=false) with no question, since none
+    exists yet. Phase 3's changing tools need Passenger's `AgentToolDialog`.
+  - `InstalledApp` is the helper the setup commands should reuse.
+  - Every shown `EditorWindow` in the tests now opens a socket in the run's socket folder, removed on Close.
+  - In the window, JDT's diagnostics for Main.java still said "GreetingKt cannot be resolved" after the bridge refresh,
+    while hover and the definition fallback worked. That's the bridge's existing behaviour, not Phase 1's. A box run
+    that needs the language servers must bind them (`--ro-bind` and `WAYFARER_JDTLS_HOME`/`WAYFARER_KOTLIN_LSP_HOME`).
+    A visible window needs `omabox up --xwayland` (Avalonia uses X11) and `DOTNET_ROOT` for the app host.
 
 ## Phase 2: consent and settings
 
