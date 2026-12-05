@@ -265,6 +265,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
     {
         WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(cancellationToken);
         TestInvocation invocation = new(Path.Combine(Root, ".wayfarer", "test-results"), Root, selector);
+        invocation.Prepare();
         JvmBuildRequest request = invocation.BuildRequest();
         // A module's tests alone: a Gradle root project's `test --tests X` would otherwise run in every subproject, and
         // fail in each where the filter matches nothing.

@@ -523,6 +523,10 @@ public sealed record AppSettings : IStateDocument<AppSettings>
             ThemeSources = [.. (ThemeSources ?? []).Where(s => s is not null && ThemeSource.Of(s, out _) is { Kind: ThemeSourceKind.Folder or ThemeSourceKind.GitHub or ThemeSourceKind.Web } source
                 && source != ThemeSource.Repository).Distinct(StringComparer.Ordinal)],
         };
+        foreach (Setting setting in Declared.All)
+        {
+            clamped = setting.Clamp(clamped);
+        }
         return clamped;
 
         // A theme named by nothing, or by no name, is the carried default.

@@ -943,7 +943,10 @@ public sealed partial class WayfarerTools
 
         private static readonly ConstructorInfo? KeyArgsCtor = typeof(RawKeyEventArgs).GetConstructor(
             BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
-            [typeof(IKeyboardDevice), typeof(ulong), typeof(IInputRoot), typeof(RawKeyEventType), typeof(Key), typeof(RawInputModifiers), typeof(PhysicalKey), typeof(string)]);
+            [typeof(IInputDevice), typeof(ulong), typeof(IInputRoot), typeof(RawKeyEventType), typeof(Key), typeof(RawInputModifiers), typeof(PhysicalKey), typeof(string), typeof(KeyDeviceType)])
+            ?? typeof(RawKeyEventArgs).GetConstructor(
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
+                [typeof(IKeyboardDevice), typeof(ulong), typeof(IInputRoot), typeof(RawKeyEventType), typeof(Key), typeof(RawInputModifiers), typeof(PhysicalKey), typeof(string)]);
 
         private static readonly ConstructorInfo? TextArgsCtor = typeof(RawTextInputEventArgs).GetConstructor(
             BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
@@ -980,9 +983,13 @@ public sealed partial class WayfarerTools
             (RawMouseWheelEventArgs)(WheelArgsCtor ?? throw new InvalidOperationException("Avalonia's RawMouseWheelEventArgs constructor is unavailable"))
                 .Invoke([device, timestamp, root, position, delta, modifiers]);
 
-        public static RawKeyEventArgs Key(IKeyboardDevice device, ulong timestamp, IInputRoot root, RawKeyEventType type, Key key, RawInputModifiers modifiers, PhysicalKey physical, string? text) =>
-            (RawKeyEventArgs)(KeyArgsCtor ?? throw new InvalidOperationException("Avalonia's RawKeyEventArgs constructor is unavailable"))
-                .Invoke([device, timestamp, root, type, key, modifiers, physical, text]);
+        public static RawKeyEventArgs Key(IKeyboardDevice device, ulong timestamp, IInputRoot root, RawKeyEventType type, Key key, RawInputModifiers modifiers, PhysicalKey physical, string? text)
+        {
+            ConstructorInfo ctor = KeyArgsCtor ?? throw new InvalidOperationException("Avalonia's RawKeyEventArgs constructor is unavailable");
+            return ctor.GetParameters().Length == 9
+                ? (RawKeyEventArgs)ctor.Invoke([device, timestamp, root, type, key, modifiers, physical, text, KeyDeviceType.Keyboard])
+                : (RawKeyEventArgs)ctor.Invoke([device, timestamp, root, type, key, modifiers, physical, text]);
+        }
 
         public static RawTextInputEventArgs Text(IKeyboardDevice device, ulong timestamp, IInputRoot root, string text) =>
             (RawTextInputEventArgs)(TextArgsCtor ?? throw new InvalidOperationException("Avalonia's RawTextInputEventArgs constructor is unavailable"))
