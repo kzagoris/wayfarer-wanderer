@@ -19,7 +19,7 @@ public sealed record JvmLaunchConfiguration
 
     /// <summary>The JDK this configuration runs on, by its name in the JDK table, never a path, so a shared
     /// configuration travels as <c>project.json</c> does; empty for the module's runtime JDK. A name the table lacks is
-    /// met by a JDK of the release the name carries (<see cref="LaunchJdks"/>).</summary>
+    /// met by a JDK of the release the name carries (<see cref="JdkEnvironment.ResolveLaunchHome"/>).</summary>
     public string Jdk { get; init; } = string.Empty;
 
     /// <summary>A JDK home an older configuration recorded; read for that configuration only. New ones name a
@@ -56,6 +56,9 @@ public interface IJvmLaunchAdapter
 
 public sealed class DirectJvmLaunchAdapter : IJvmLaunchAdapter
 {
+    /// <summary>The JDK environment a named JDK resolves through; the app's by default, a test's own when set.</summary>
+    public JdkEnvironment Jdks { get; init; } = JdkEnvironment.Current;
+
     public ProcessStartInfo Command(WorkspaceSnapshot snapshot, JvmLaunchConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -68,7 +71,7 @@ public sealed class DirectJvmLaunchAdapter : IJvmLaunchAdapter
         }
 
         string javaHome = configuration.Jdk.Length > 0
-            ? LaunchJdks.Home(module, configuration, JdkRegistry.Current)
+            ? Jdks.ResolveLaunchHome(module, configuration)
             : FirstNotEmpty(configuration.JavaHome, module.RuntimeToolchain.Home, module.CompileToolchain.Home, module.ImportToolchain.Home);
         if (javaHome.Length == 0)
         {
@@ -462,11 +465,13 @@ public sealed class JvmLaunch
 {
     private readonly IChildProcessRunner runner;
     private readonly IJvmLaunchAdapter adapter;
+    private readonly JdkEnvironment environment;
 
-    public JvmLaunch(IChildProcessRunner? runner = null, IJvmLaunchAdapter? adapter = null)
+    public JvmLaunch(IChildProcessRunner? runner = null, IJvmLaunchAdapter? adapter = null, JdkEnvironment? environment = null)
     {
         this.runner = runner ?? new ChildProcessRunner();
         this.adapter = adapter ?? new WrapperJvmLaunchAdapter();
+        this.environment = environment ?? JdkEnvironment.Current;
     }
 
     public ProcessStartInfo Command(WorkspaceSnapshot snapshot, JvmLaunchConfiguration configuration) =>
@@ -517,7 +522,7 @@ public sealed class JvmLaunch
         // run would take the build's toolchain instead. A JDK it names that no JDK meets fails here, before any build.
         if (configuration.Jdk.Length > 0 && snapshot.Module(configuration.Module) is { } named)
         {
-            LaunchJdks.Home(named, configuration, JdkRegistry.Current);
+            environment.ResolveLaunchHome(named, configuration);
         }
         return await adapter.PrepareAsync(runner, snapshot, configuration, output, cancellationToken).ConfigureAwait(false);
     }

@@ -270,7 +270,7 @@ public sealed partial class EditorWindow
             : null;
         if (toolchain?.Home is { Length: > 0 } home)
         {
-            if (JdkRegistry.Current.All().FirstOrDefault(j => PathNames.Same(j.Home, home)) is { } registered)
+            if (JdkEnvironment.Current.Registry.All().FirstOrDefault(j => PathNames.Same(j.Home, home)) is { } registered)
             {
                 return registered.Name;
             }

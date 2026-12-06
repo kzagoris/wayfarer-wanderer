@@ -178,7 +178,7 @@ public sealed partial class ProjectStructureDialog : IdeWindow
             row.Problems = row.Name switch
             {
                 ModulesPage => (snapshot?.Modules ?? []).Count(m => ModuleProblems(m).Count > 0),
-                JdksPage => JdkRegistry.Current.MissingKept().Count,
+                JdksPage => JdkEnvironment.Current.Registry.MissingKept().Count,
                 ProblemsPage => Problems().Count,
                 _ => 0,
             };
@@ -234,7 +234,7 @@ public sealed partial class ProjectStructureDialog : IdeWindow
     {
         body.Children.Add(FormRows.Of("Name", new TextBlock { Text = Path.GetFileName(root), VerticalAlignment = VerticalAlignment.Center }));
         body.Children.Add(FormRows.Of("Build", new TextBlock { Text = BuildName(), VerticalAlignment = VerticalAlignment.Center }));
-        List<Jdk> jdks = [.. JdkRegistry.Current.All()];
+        List<Jdk> jdks = [.. JdkEnvironment.Current.Registry.All()];
         ComboBox jdk = new() { MinWidth = 280, ItemsSource = jdks.Select(j => j.Name).ToList(), SelectedItem = ProjectJdkName(), [Avalonia.Automation.AutomationProperties.NameProperty] = "Project JDK" };
         jdk.SelectionChanged += (_, _) =>
         {
@@ -247,11 +247,11 @@ public sealed partial class ProjectStructureDialog : IdeWindow
         download.Click += (_, _) => UnawaitedWork.Observe(DownloadJdkAsync(null));
         Button add = new() { Content = "Add JDK from Disk…" };
         add.Click += (_, _) => UnawaitedWork.Observe(AddJdkFromDiskAsync());
-        TextBlock version = FormRows.Note(ProjectJdkName() is { } chosen && JdkRegistry.Current.Named(chosen) is { } named
+        TextBlock version = FormRows.Note(ProjectJdkName() is { } chosen && JdkEnvironment.Current.Registry.Named(chosen) is { } named
             ? $"Java {named.Version} · {JdkRegistry.Distribution(named.Vendor)}"
             : ProjectJdkName() is { } absent ? $"{absent} is not on this machine." : "No JDK chosen.");
         StackPanel jdkField = new() { Orientation = Orientation.Horizontal, Spacing = Gaps.Normal, Children = { jdk } };
-        if (ProjectJdkName() is { } wanted && JdkRegistry.Current.Named(wanted) is null)
+        if (ProjectJdkName() is { } wanted && JdkEnvironment.Current.Registry.Named(wanted) is null)
         {
             jdkField.Children.Add(ProblemTag("missing"));
         }
@@ -308,7 +308,7 @@ public sealed partial class ProjectStructureDialog : IdeWindow
         {
             return MiscAttribute("project-jdk-name");
         }
-        return ProjectJdkChoices.Current.Chosen(root) ?? ProjectJdk.Requirement(root)?.Name ?? ProjectJdk.Resolve(root)?.Name;
+        return JdkEnvironment.Current.Choices.Chosen(root) ?? JdkEnvironment.Current.ProjectRequirement(root)?.Name ?? JdkEnvironment.Current.ResolveProject(root)?.Name;
     }
 
     /// <summary>Chooses the project's JDK: written into an IntelliJ project's misc.xml, else kept as this machine's
@@ -322,7 +322,7 @@ public sealed partial class ProjectStructureDialog : IdeWindow
         }
         else
         {
-            ProjectJdkChoices.Current.Choose(root, name);
+            JdkEnvironment.Current.Choices.Choose(root, name);
         }
         Changed = true;
     }
@@ -414,7 +414,7 @@ public sealed partial class ProjectStructureDialog : IdeWindow
     /// <summary>What stands in the project's way: missing JDKs, absent libraries and module problems.</summary>
     public IReadOnlyList<string> Problems()
     {
-        List<string> found = [.. MissingJdks.Of(snapshot).Select(m => MissingJdks.Say([m]).Replace(" No installed JDK matches.", " (none installed)", StringComparison.Ordinal))];
+        List<string> found = [.. JdkEnvironment.Current.Missing(snapshot).Select(m => JdkEnvironment.Current.SayMissing([m]).Replace(" No installed JDK matches.", " (none installed)", StringComparison.Ordinal))];
         foreach (JvmModule module in snapshot?.Modules ?? [])
         {
             found.AddRange(module.AbsentLibraries.Select(library => $"Module '{module.Name}': library {library} is missing"));
@@ -450,7 +450,7 @@ public sealed partial class ProjectStructureDialog : IdeWindow
             else if (said.Contains("needs JDK", StringComparison.Ordinal) || said.Contains("needs the JDK", StringComparison.Ordinal))
             {
                 Button download = new() { Content = "Download JDK…" };
-                MissingJdk? missing = MissingJdks.Of(snapshot).FirstOrDefault(m => said.StartsWith(MissingJdks.Say([m])[..Math.Min(20, MissingJdks.Say([m]).Length)], StringComparison.Ordinal));
+                MissingJdk? missing = JdkEnvironment.Current.Missing(snapshot).FirstOrDefault(m => said.StartsWith(JdkEnvironment.Current.SayMissing([m])[..Math.Min(20, JdkEnvironment.Current.SayMissing([m]).Length)], StringComparison.Ordinal));
                 download.Click += (_, _) => UnawaitedWork.Observe(DownloadJdkAsync(missing?.Requirement));
                 row.Children.Add(download);
             }

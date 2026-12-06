@@ -86,7 +86,7 @@ public sealed partial class EditorWindow
         }
         try
         {
-            LaunchJdks.Home(module, configuration, JdkRegistry.Current);
+            JdkEnvironment.Current.ResolveLaunchHome(module, configuration);
             ShowMissingJdks();
             return true;
         }
@@ -152,7 +152,7 @@ public sealed class RunJdkDialog : IdeWindow
     {
         Title = "Choose JDK for Run";
         Width = 520;
-        List<string> names = [ModulesJdk, .. JdkRegistry.Current.All().Select(jdk => jdk.Name)];
+        List<string> names = [ModulesJdk, .. JdkEnvironment.Current.Registry.All().Select(jdk => jdk.Name)];
         ListBox list = new() { ItemsSource = names, Height = 220 };
         list.SelectedItem = configuration.Jdk.Length > 0 && names.Contains(configuration.Jdk) ? configuration.Jdk : ModulesJdk;
         string Chosen() => list.SelectedItem as string is { } name && name != ModulesJdk ? name : string.Empty;

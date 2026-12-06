@@ -160,7 +160,7 @@ public sealed partial class ProjectStructureDialog
 
     /// <summary>The project's JDK in words, as a module that takes it shows it.</summary>
     private string ProjectJdkWords() => ProjectJdkName() is not { } name ? "No project JDK chosen"
-        : JdkRegistry.Current.Named(name) is { } jdk ? $"{jdk.Name} · Java {jdk.Feature}"
+        : JdkEnvironment.Current.Registry.Named(name) is { } jdk ? $"{jdk.Name} · Java {jdk.Feature}"
         : $"{name}, not on this machine";
 
     /// <summary>The module's JDK: an IntelliJ module's the project's (said so, with Use Another JDK…) or its own, chosen in a
@@ -188,7 +188,7 @@ public sealed partial class ProjectStructureDialog
             string iml = ImlOf(module);
             string? own = IdeaProjectWriter.ModuleJdk(iml);
             string projectChoice = ProjectJdkName() is { } project ? $"The project's JDK ({project})" : "The project's JDK";
-            List<string> choices = [projectChoice, .. JdkRegistry.Current.All().Select(j => j.Name)];
+            List<string> choices = [projectChoice, .. JdkEnvironment.Current.Registry.All().Select(j => j.Name)];
             if (own is not null && !choices.Contains(own))
             {
                 choices.Add(own);
@@ -240,7 +240,7 @@ public sealed partial class ProjectStructureDialog
             return "none on this machine";
         }
         string resolved = JdkRegistry.Resolved(jdk.Home);
-        string name = JdkRegistry.Current.All().FirstOrDefault(j => PathNames.Same(j.Home, jdk.Home) || PathNames.Same(j.Home, resolved))?.Name ?? jdk.Home;
+        string name = JdkEnvironment.Current.Registry.All().FirstOrDefault(j => PathNames.Same(j.Home, jdk.Home) || PathNames.Same(j.Home, resolved))?.Name ?? jdk.Home;
         return jdk.LanguageVersion is int level ? $"{name} (Java {level})" : name;
     }
 

@@ -117,7 +117,7 @@ public sealed class BuildJdksTests : IDisposable
     }
 
     private static Jdk Jdk(string name, string home, string version, string vendor) =>
-        new(name, home, version, ToolingJvms.Feature(version), vendor, JdkOrigin.Added);
+        new(name, home, version, JdkRelease.Feature(version), vendor, JdkOrigin.Added);
 
     private string FakeJdk(string name, string version, string vendor)
     {

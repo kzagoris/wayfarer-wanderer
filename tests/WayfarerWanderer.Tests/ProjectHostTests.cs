@@ -23,7 +23,7 @@ public sealed class ProjectHostTests
     public async Task OneHostNamesItselfAnswersInPartsSurvivesAnErrorAndACancelAndOutlastsSilence()
     {
         CancellationToken cancel = TestContext.Current.CancellationToken;
-        ToolingJvm jvm = ToolingJvms.Find();
+        ToolingJvm jvm = JdkEnvironment.Current.FindTooling();
         await using JvmProjectHost host = await JvmProjectHost.StartAsync(jvm, Testing, cancel);
         Assert.Equal(HostProtocol.Version, host.Ready.Protocol);
         Assert.True(PathNames.Same(Path.GetFullPath(jvm.Home), Path.GetFullPath(host.Ready.Java.Home)), $"{jvm.Home} vs {host.Ready.Java.Home}");
@@ -107,7 +107,7 @@ public sealed class ProjectHostTests
     [Fact]
     public async Task AJvmTooOldIsRefusedWithItsReason()
     {
-        ToolingJvm? old = ToolingJvms.All().FirstOrDefault(jvm => jvm.Feature < ToolingJvms.Minimum);
+        ToolingJvm? old = JdkEnvironment.Current.ToolingJvms().FirstOrDefault(jvm => jvm.Feature < JdkEnvironment.Minimum);
         Assert.SkipWhen(old is null, "no JVM older than Java 21 is installed to refuse");
         ProjectHostFailed failed = await Assert.ThrowsAsync<ProjectHostFailed>(
             () => JvmProjectHost.StartAsync(old!, Testing, TestContext.Current.CancellationToken));
@@ -118,7 +118,7 @@ public sealed class ProjectHostTests
     [Fact]
     public void AnAbsentToolingJvmSaysWhatWasFoundAndWhatToDo()
     {
-        ToolingJvmMissingException missing = Assert.Throws<ToolingJvmMissingException>(() => ToolingJvms.Find(minimum: 999));
+        ToolingJvmMissingException missing = Assert.Throws<ToolingJvmMissingException>(() => JdkEnvironment.Current.FindTooling(minimum: 999));
         Assert.Contains("needs Java 999 or later", missing.Message, StringComparison.Ordinal);
         Assert.Contains("Settings", missing.Message, StringComparison.Ordinal);
         Assert.NotEmpty(missing.Found);
@@ -210,7 +210,7 @@ public sealed class ProjectHostTests
     }
 
     private static Task<JvmProjectHost> StartAsync() =>
-        JvmProjectHost.StartAsync(ToolingJvms.Find(), Testing, TestContext.Current.CancellationToken);
+        JvmProjectHost.StartAsync(JdkEnvironment.Current.FindTooling(), Testing, TestContext.Current.CancellationToken);
 
     private static JsonElement Value(string file, string kind)
     {

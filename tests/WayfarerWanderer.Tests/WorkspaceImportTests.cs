@@ -132,7 +132,7 @@ public sealed class WorkspaceImportTests
         Func<ToolingJvm> before = ProjectHosts.FindJvm;
         try
         {
-            ProjectHosts.FindJvm = () => ToolingJvms.Find(minimum: 999);
+            ProjectHosts.FindJvm = () => JdkEnvironment.Current.FindTooling(minimum: 999);
             await EndAllHostsAsync();
             WorkspaceImportSession session = new(new ProjectHostImporter());
             ProjectHostFailed failed = await Assert.ThrowsAsync<ProjectHostFailed>(() => session.RefreshAsync(root, TestContext.Current.CancellationToken));
@@ -211,7 +211,7 @@ public sealed class WorkspaceImportTests
         try
         {
             // The project names a JDK of this machine that compiles release 17.
-            Jdk? jdk = JdkRegistry.Current.All().Where(candidate => candidate.Feature >= 17).OrderBy(candidate => candidate.Feature).FirstOrDefault();
+            Jdk? jdk = JdkEnvironment.Current.Registry.All().Where(candidate => candidate.Feature >= 17).OrderBy(candidate => candidate.Feature).FirstOrDefault();
             Assert.SkipWhen(jdk is null, "No JDK 17 or later here to compile with.");
             string misc = Path.Combine(root, ".idea", "misc.xml");
             await File.WriteAllTextAsync(misc, (await File.ReadAllTextAsync(misc, TestContext.Current.CancellationToken))
@@ -250,7 +250,7 @@ public sealed class WorkspaceImportTests
         {
             // The release the name carries is the feature asked for when the name is not in the table, even over a
             // lower language level (JDK_25 in misc.xml): one above any JDK here.
-            int absent = Math.Max(Environment.Version.Major, JdkRegistry.Current.All().Select(jdk => jdk.Feature).DefaultIfEmpty(0).Max()) + 40;
+            int absent = Math.Max(Environment.Version.Major, JdkEnvironment.Current.Registry.All().Select(jdk => jdk.Feature).DefaultIfEmpty(0).Max()) + 40;
             string iml = Path.Combine(root, "Course.iml");
             await File.WriteAllTextAsync(iml, (await File.ReadAllTextAsync(iml, TestContext.Current.CancellationToken))
                 .Replace("<orderEntry type=\"inheritedJdk\" />", $"<orderEntry type=\"jdk\" jdkName=\"nowhere-jdk-{absent}\" jdkType=\"JavaSDK\" />", StringComparison.Ordinal),

@@ -38,8 +38,9 @@ public sealed record MissingKeptJdk(string Name, string Home, JdkOrigin Origin);
 /// <summary>
 /// Wayfarer's JDK table, kept per person as IntelliJ keeps <c>jdk.table.xml</c>: the JDKs the person added or Wayfarer
 /// downloaded (saved in <see cref="File"/>), the JDKs IntelliJ's own tables name, and every JDK found where installers
-/// and version managers put them. Each has a name unique in the table. This is the one place JDKs are looked for: the
-/// tooling JVM is chosen from it, and the project host is sent it rather than searching the disk itself.
+/// and version managers put them. Each has a name unique in the table. The table is only the list: <see cref="JdkEnvironment"/>
+/// makes every decision from it (the tooling JVM, a launch's or project's JDK, the missing-JDK banner), and the project
+/// host is sent it rather than searching the disk itself.
 /// </summary>
 public sealed class JdkRegistry
 {
@@ -67,9 +68,6 @@ public sealed class JdkRegistry
         (kept, tooling) = Load(file);
         loaded = Stamp(file);
     }
-
-    /// <summary>The table the app and the host use; the app points it at its state folder at start.</summary>
-    public static JdkRegistry Current { get; set; } = new(null);
 
     public string? File { get; }
 
@@ -113,7 +111,7 @@ public sealed class JdkRegistry
         {
             // A version manager's alias ("21" linking to "21.0.5") is the JDK it links to, listed once.
             string real = Resolved(home);
-            if (ToolingJvms.At(real) is not { } jvm || all.Any(known => PathNames.Same(known.Home, jvm.Home)))
+            if (JdkRelease.At(real) is not { } jvm || all.Any(known => PathNames.Same(known.Home, jvm.Home)))
             {
                 return;
             }
@@ -146,7 +144,7 @@ public sealed class JdkRegistry
     public Jdk Add(string home, string? name = null, JdkOrigin origin = JdkOrigin.Added)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(home);
-        ToolingJvm jvm = ToolingJvms.At(Resolved(home)) ?? throw new ArgumentException($"{home} is not a JDK: it has no bin/java and release file.", nameof(home));
+        ToolingJvm jvm = JdkRelease.At(Resolved(home)) ?? throw new ArgumentException($"{home} is not a JDK: it has no bin/java and release file.", nameof(home));
         lock (gate)
         {
             if (kept.FirstOrDefault(jdk => PathNames.Same(jdk.Home, jvm.Home)) is { } already)
@@ -184,7 +182,7 @@ public sealed class JdkRegistry
         lock (gate)
         {
             Refresh();
-            return [.. kept.Where(jdk => ToolingJvms.At(Resolved(jdk.Home)) is null).Select(jdk => new MissingKeptJdk(jdk.Name, jdk.Home, jdk.Origin))];
+            return [.. kept.Where(jdk => JdkRelease.At(Resolved(jdk.Home)) is null).Select(jdk => new MissingKeptJdk(jdk.Name, jdk.Home, jdk.Origin))];
         }
     }
 
@@ -192,7 +190,7 @@ public sealed class JdkRegistry
     /// <exception cref="ArgumentException">No kept JDK has that name, or the folder holds no JDK.</exception>
     public Jdk Locate(string name, string home)
     {
-        ToolingJvm jvm = ToolingJvms.At(Resolved(home)) ?? throw new ArgumentException($"{home} is not a JDK: it has no bin/java and release file.", nameof(home));
+        ToolingJvm jvm = JdkRelease.At(Resolved(home)) ?? throw new ArgumentException($"{home} is not a JDK: it has no bin/java and release file.", nameof(home));
         lock (gate)
         {
             Reload();
@@ -534,14 +532,10 @@ public static class JdkScanner
     /// <summary>Every candidate home, preferred ones first; not yet checked to hold a JDK.</summary>
     public static IEnumerable<string> Candidates() => Preferred().Concat(Installed());
 
-    /// <summary>The homes the person points at: Wayfarer's tooling JVM setting, <c>JAVA_HOME</c>, then <c>PATH</c>.</summary>
+    /// <summary>The homes the person points at: <c>JAVA_HOME</c>, then <c>PATH</c>. A tooling JDK chosen by name is in
+    /// the table already, and an older setting's path is registered by the resolver that reads it.</summary>
     public static IEnumerable<string> Preferred()
     {
-        // A tooling JDK chosen by name is in the table already; only an old setting's path is looked at here.
-        if (ToolingJvms.Configured is { Length: > 0 } configured && Path.IsPathFullyQualified(configured))
-        {
-            yield return configured;
-        }
         if (Environment.GetEnvironmentVariable("JAVA_HOME") is { Length: > 0 } javaHome)
         {
             yield return javaHome;

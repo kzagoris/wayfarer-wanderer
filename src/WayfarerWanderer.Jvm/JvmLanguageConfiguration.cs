@@ -61,8 +61,9 @@ public sealed class JvmLanguageConfiguration
         ? new { bundles }
         : new { bundles, settings = Document() };
 
-    /// <summary>The settings document as <c>workspace/didChangeConfiguration</c> carries it.</summary>
-    internal object Document() => new { java = Java() };
+    /// <summary>The settings document as <c>workspace/didChangeConfiguration</c> carries it.
+    /// <paramref name="jdks"/> is the JDK table to read (the environment's by default), which tests name.</summary>
+    internal object Document(IReadOnlyList<Jdk>? jdks = null) => new { java = Java(jdks) };
 
     /// <summary>The value of a <c>workspace/configuration</c> item, or null where the server asks for what it is not
     /// given. The Kotlin server is answered only for its own section; the Java server for the project's and JDT LS's.
@@ -75,11 +76,11 @@ public sealed class JvmLanguageConfiguration
     private object? Jdt(string? section, IReadOnlyList<Jdk>? jdks) => section switch
     {
         "java.import.gradle.java.home" => GradleJavaHome(),
-        "java.import.gradle.arguments" => GradleArguments(jdks ?? JdkRegistry.Current.All()),
+        "java.import.gradle.arguments" => GradleArguments(jdks ?? JdkEnvironment.Current.All()),
         "java.configuration.runtimes" => snapshot?.BuildSystem switch
         {
             JvmBuildSystem.Idea => IdeaRuntimes(),
-            not null => BuildRuntimes(jdks ?? JdkRegistry.Current.All()),
+            not null => BuildRuntimes(jdks ?? JdkEnvironment.Current.All()),
             _ => null,
         },
         "java.project.sourcePaths" => snapshot is { BuildSystem: JvmBuildSystem.Idea } ? SourcePaths() : null,
@@ -95,7 +96,7 @@ public sealed class JvmLanguageConfiguration
 
     /// <summary>The <c>java</c> settings: the project's own subtree (an IntelliJ module's roots and libraries, or the
     /// Maven or Gradle import and JDK table), then the envelope every Java settings document shares.</summary>
-    private object Java()
+    private object Java(IReadOnlyList<Jdk>? jdks)
     {
         Dictionary<string, object?> java = [];
         switch (snapshot)
@@ -110,9 +111,9 @@ public sealed class JvmLanguageConfiguration
                 java["configuration"] = new { runtimes = IdeaRuntimes() };
                 break;
             case { }:
-                IReadOnlyList<Jdk> jdks = JdkRegistry.Current.All();
-                java["import"] = new { gradle = new { java = new { home = GradleJavaHome() }, arguments = GradleArguments(jdks) } };
-                java["configuration"] = new { runtimes = BuildRuntimes(jdks) };
+                IReadOnlyList<Jdk> table = jdks ?? JdkEnvironment.Current.All();
+                java["import"] = new { gradle = new { java = new { home = GradleJavaHome() }, arguments = GradleArguments(table) } };
+                java["configuration"] = new { runtimes = BuildRuntimes(table) };
                 break;
         }
         java["inlayHints"] = InlayHints;
@@ -245,29 +246,9 @@ public sealed class JvmLanguageConfiguration
         Path.GetRelativePath(root, path).Replace('\\', '/');
 
     /// <summary>The feature version a JDK's <c>release</c> file names; a module compiled at release 17 on JDK 24 has
-    /// home 24 and level 17, and naming JDK 24 "JavaSE-17" would mislead JDT LS.</summary>
-    internal static int? Release(string home)
-    {
-        string file = Path.Combine(home, "release");
-        if (!File.Exists(file))
-        {
-            return null;
-        }
-        foreach (string line in File.ReadLines(file))
-        {
-            if (line.StartsWith("JAVA_VERSION=", StringComparison.Ordinal))
-            {
-                string version = line["JAVA_VERSION=".Length..].Trim('"');
-                string feature = version.Split('.', '-', '+')[0];
-                if (feature == "1" && version.Split('.') is [_, var legacy, ..])
-                {
-                    feature = legacy;
-                }
-                return int.TryParse(feature, NumberStyles.None, CultureInfo.InvariantCulture, out int value) ? value : null;
-            }
-        }
-        return null;
-    }
+    /// home 24 and level 17, and naming JDK 24 "JavaSE-17" would mislead JDT LS. Read through the one
+    /// <see cref="JdkRelease"/> probe.</summary>
+    internal static int? Release(string home) => JdkRelease.FeatureAt(home);
 
     internal static string ExecutionEnvironment(int level) =>
         level <= 8

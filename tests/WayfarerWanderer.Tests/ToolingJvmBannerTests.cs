@@ -17,14 +17,14 @@ public class ToolingJvmBannerTests
         string root = WorkspaceImportTests.Copy("idea/course");
         WorkspaceTrust.Trust(root);
         Func<ToolingJvm> before = ProjectHosts.FindJvm;
-        string? toolingBefore = JdkRegistry.Current.ToolingName;
-        ToolingJvm real = ToolingJvms.Find();
+        string? toolingBefore = JdkEnvironment.Current.Registry.ToolingName;
+        ToolingJvm real = JdkEnvironment.Current.FindTooling();
         Jdk? downloaded = null;
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
         try
         {
-            ProjectHosts.FindJvm = () => ToolingJvms.Find(minimum: 999);
+            ProjectHosts.FindJvm = () => JdkEnvironment.Current.FindTooling(minimum: 999);
             await window.OpenWorkspaceAsync(root, TestContext.Current.CancellationToken);
             Assert.True(window.ToolingJvmBanner.IsVisible);
             Assert.Null(window.Session!.Snapshot);
@@ -35,23 +35,23 @@ public class ToolingJvmBannerTests
                 asked = wanted;
                 // The download put a JVM in the table that the host can run on.
                 ProjectHosts.FindJvm = before;
-                downloaded = JdkRegistry.Current.Add(real.Home);
+                downloaded = JdkEnvironment.Current.Registry.Add(real.Home);
                 return Task.FromResult<Jdk?>(downloaded);
             };
             await window.DownloadToolingJvmAsync();
 
-            Assert.Equal(ToolingJvms.RecoveryRequirement, asked);
+            Assert.Equal(JdkEnvironment.RecoveryRequirement, asked);
             Assert.False(window.ToolingJvmBanner.IsVisible);
-            Assert.Equal(downloaded!.Name, JdkRegistry.Current.ToolingName);
+            Assert.Equal(downloaded!.Name, JdkEnvironment.Current.Registry.ToolingName);
             Assert.NotNull(window.Session!.Snapshot);
         }
         finally
         {
             ProjectHosts.FindJvm = before;
-            JdkRegistry.Current.ToolingName = toolingBefore;
+            JdkEnvironment.Current.Registry.ToolingName = toolingBefore;
             if (downloaded is not null)
             {
-                JdkRegistry.Current.Remove(downloaded.Name);
+                JdkEnvironment.Current.Registry.Remove(downloaded.Name);
             }
             window.Close();
             await ProjectHosts.ReleaseAsync(root);

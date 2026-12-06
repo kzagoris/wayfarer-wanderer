@@ -34,12 +34,12 @@ public static class FormPreviewer
 
     /// <summary>The previewer's command for a module (<see cref="JvmPreviewers.Command"/>), headless: it needs no display.
     /// Null, with why, for a module without a JDK 17+ or a classpath.</summary>
-    public static (ProcessStartInfo? Start, string? WhyNot) Command(JvmModule module, string jar)
+    public static (ProcessStartInfo? Start, string? WhyNot) Command(JvmModule module, string jar, JdkEnvironment? environment = null)
     {
         ArgumentNullException.ThrowIfNull(module);
         string? home = new[] { module.RuntimeToolchain.Home, module.CompileToolchain.Home, module.ImportToolchain.Home }
             .FirstOrDefault(found => !string.IsNullOrWhiteSpace(found));
-        if (home is not null && JvmLanguageConfiguration.Release(home) is int feature && feature < MinimumJdkFeature)
+        if (home is not null && (environment ?? JdkEnvironment.Current).Release(home) is int feature && feature < MinimumJdkFeature)
         {
             return (null, $"{module.Name} uses Java {feature}; the form previewer needs JDK {MinimumJdkFeature} or later");
         }

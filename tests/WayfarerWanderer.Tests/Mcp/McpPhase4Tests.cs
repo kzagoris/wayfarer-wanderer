@@ -672,7 +672,7 @@ public sealed class McpPhase4Tests
             CallToolResult allowedStructRead = await McpWindowTests.CallAsync(agent, McpTools.ProjectStructure, []);
             Assert.Contains("untrusted4", McpWindowTests.Text(allowedStructRead), StringComparison.OrdinalIgnoreCase);
 
-            string firstJdk = JdkRegistry.Current.All().First().Name;
+            string firstJdk = JdkEnvironment.Current.Registry.All().First().Name;
             CallToolResult refusedStructWrite = await McpWindowTests.Refused(agent, McpTools.ProjectStructure, new()
             {
                 ["action"] = "set_project_jdk",
@@ -750,7 +750,7 @@ public sealed class McpPhase4Tests
             """);
         string outDir = Path.Combine(folder, "out", "production", "demo");
         Directory.CreateDirectory(outDir);
-        ToolingJvm jvm = ToolingJvms.Find();
+        ToolingJvm jvm = JdkEnvironment.Current.FindTooling();
         string javac = Path.Combine(jvm.Home, "bin", OperatingSystem.IsWindows() ? "javac.exe" : "javac");
         string java = Path.Combine(jvm.Home, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java");
         Process compile = Process.Start(new ProcessStartInfo(javac, ["-g", "-d", outDir, mainJava]) { UseShellExecute = false, RedirectStandardError = true })!;
@@ -913,7 +913,7 @@ public sealed class McpPhase4Tests
         string folder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-mcp-idea4-").FullName);
         Directory.CreateDirectory(Path.Combine(folder, ".idea"));
         Directory.CreateDirectory(Path.Combine(folder, "src"));
-        Jdk jdk = JdkRegistry.Current.All().First();
+        Jdk jdk = JdkEnvironment.Current.Registry.All().First();
         File.WriteAllText(Path.Combine(folder, ".idea", "misc.xml"), $"""
             <?xml version="1.0" encoding="UTF-8"?>
             <project version="4">

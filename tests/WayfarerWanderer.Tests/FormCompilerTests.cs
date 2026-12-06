@@ -342,7 +342,7 @@ public sealed class FormCompilerTests
     /// <summary>Has the fixture's <c>.idea/misc.xml</c> name a JDK of this machine that compiles release 17.</summary>
     private static async Task<Jdk> NameJdkAsync(string root, CancellationToken cancel)
     {
-        Jdk? jdk = JdkRegistry.Current.All().Where(candidate => candidate.Feature >= 17).OrderBy(candidate => candidate.Feature).FirstOrDefault();
+        Jdk? jdk = JdkEnvironment.Current.Registry.All().Where(candidate => candidate.Feature >= 17).OrderBy(candidate => candidate.Feature).FirstOrDefault();
         Assert.SkipWhen(jdk is null, "No JDK 17 or later here to compile with.");
         string misc = Path.Combine(root, ".idea", "misc.xml");
         await File.WriteAllTextAsync(misc, (await File.ReadAllTextAsync(misc, cancel))

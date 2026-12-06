@@ -79,7 +79,7 @@ public sealed partial class EditorWindow
             Child = NoticeStack.Body(
                 new TextBlock
                 {
-                    Text = $"Wayfarer needs Java {ToolingJvms.Minimum} or later to read projects, and none was found.",
+                    Text = $"Wayfarer needs Java {JdkEnvironment.Minimum} or later to read projects, and none was found.",
                     TextWrapping = Avalonia.Media.TextWrapping.Wrap,
                 },
                 DownloadToolingJvmButton, ChooseToolingJvmButton),
@@ -93,9 +93,9 @@ public sealed partial class EditorWindow
     private void ShowMissingJdks()
     {
         MissingJdkList = Session is { IsTrusted: true } session
-            ? [.. MissingJdks.Of(session.Snapshot), .. launchMissing is { } launch ? new[] { launch } : []]
+            ? [.. JdkEnvironment.Current.Missing(session.Snapshot), .. launchMissing is { } launch ? new[] { launch } : []]
             : [];
-        JdkBannerText.Text = MissingJdks.Say(MissingJdkList);
+        JdkBannerText.Text = JdkEnvironment.Current.SayMissing(MissingJdkList);
         JdkBanner.IsVisible = MissingJdkList.Count > 0;
     }
 
@@ -139,7 +139,7 @@ public sealed partial class EditorWindow
 
     private async Task UseJdkAsync(ProjectSession session, MissingJdk missing, Jdk chosen)
     {
-        MissingJdks.Choose(session.Root, missing, chosen, JdkRegistry.Current, ProjectJdkChoices.Current);
+        JdkEnvironment.Current.ChooseMissing(session.Root, missing, chosen);
         if (missing.Requirement.Source == JdkRequirement.Launch)
         {
             // A run configuration's JDK: nothing the import reads changed.
@@ -209,7 +209,7 @@ public sealed partial class EditorWindow
     /// <summary>Download Temurin 21…: the JDK downloaded becomes the tooling JDK, and the folder is read again.</summary>
     public async Task DownloadToolingJvmAsync()
     {
-        if (await DownloadJdk(ToolingJvms.RecoveryRequirement) is not { } downloaded)
+        if (await DownloadJdk(JdkEnvironment.RecoveryRequirement) is not { } downloaded)
         {
             return;
         }
@@ -219,17 +219,17 @@ public sealed partial class EditorWindow
     /// <summary>Choose…: a JDK of the table new enough to run the host, or one added from disk.</summary>
     public async Task ChooseToolingJvmAsync()
     {
-        MissingJdk tooling = new(null, new JdkRequirement(null, ToolingJvms.Minimum, null, JdkRequirement.Tooling));
+        MissingJdk tooling = new(null, new JdkRequirement(null, JdkEnvironment.Minimum, null, JdkRequirement.Tooling));
         if (await PickJdk(tooling) is not { } chosen)
         {
             return;
         }
-        await UseToolingJvmAsync(chosen.Origin == JdkOrigin.Detected ? JdkRegistry.Current.Add(chosen.Home) : chosen);
+        await UseToolingJvmAsync(chosen.Origin == JdkOrigin.Detected ? JdkEnvironment.Current.Registry.Add(chosen.Home) : chosen);
     }
 
     private async Task UseToolingJvmAsync(Jdk jdk)
     {
-        JdkRegistry.Current.ToolingName = jdk.Name;
+        JdkEnvironment.Current.Registry.ToolingName = jdk.Name;
         ShowToolingJvmMissing(false);
         if (Session is { IsTrusted: true } session)
         {
@@ -261,7 +261,7 @@ public sealed class JdkPickerDialog : IdeWindow
         download.Click += (_, _) => UnawaitedWork.Observe(DownloadAsync());
         string heading = missing.Requirement.Source == JdkRequirement.Tooling
             ? $"Wayfarer's project host needs {missing.Requirement.Describe()}."
-            : MissingJdks.Say([missing]).Replace(" No installed JDK matches.", string.Empty, StringComparison.Ordinal);
+            : JdkEnvironment.Current.SayMissing([missing]).Replace(" No installed JDK matches.", string.Empty, StringComparison.Ordinal);
         List<Control> paragraphs = [DialogFooter.Paragraph(heading), list, problem];
         DialogFooter.Question(this, "Choose JDK", paragraphs, DialogFooter.Of(choose, DialogFooter.Cancel(() => Close(null))),
             new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { add, download } });
@@ -270,7 +270,7 @@ public sealed class JdkPickerDialog : IdeWindow
 
     private void Fill(Jdk? select)
     {
-        Row[] rows = [.. MissingJdks.Candidates(missing.Requirement, JdkRegistry.Current.All()).Select(jdk => new Row(jdk))];
+        Row[] rows = [.. JdkEnvironment.Current.MissingCandidates(missing.Requirement).Select(jdk => new Row(jdk))];
         list.ItemsSource = rows;
         list.SelectedItem = rows.FirstOrDefault(row => select is not null && PathNames.Same(row.Jdk.Home, select.Home)) ?? rows.FirstOrDefault();
         if (rows.Length == 0)
@@ -296,7 +296,7 @@ public sealed class JdkPickerDialog : IdeWindow
         }
         try
         {
-            Jdk added = JdkRegistry.Current.Add(home);
+            Jdk added = JdkEnvironment.Current.Registry.Add(home);
             problem.IsVisible = false;
             Fill(added);
             if (missing.Requirement.Feature is int feature && added.Feature != feature)

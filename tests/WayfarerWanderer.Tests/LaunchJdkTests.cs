@@ -24,11 +24,12 @@ public sealed class LaunchJdkTests : IDisposable
         Jdk twentyOne = registry.Add(FakeJdk("t21", "21.0.5", "Eclipse Adoptium"));
         JvmModule module = Module(compilesFor: 17);
 
-        Assert.Equal(seventeen.Home, LaunchJdks.Home(module, Configuration("work-17"), registry));
-        Assert.Equal(twentyOne.Home, LaunchJdks.Home(module, Configuration("corretto-21"), registry));
-        LaunchJdkMissingException missing = Assert.Throws<LaunchJdkMissingException>(() => LaunchJdks.Home(module, Configuration("zulu-25"), registry));
+        JdkEnvironment environment = new(registry, new ProjectJdkChoices(null));
+        Assert.Equal(seventeen.Home, environment.ResolveLaunchHome(module, Configuration("work-17")));
+        Assert.Equal(twentyOne.Home, environment.ResolveLaunchHome(module, Configuration("corretto-21")));
+        LaunchJdkMissingException missing = Assert.Throws<LaunchJdkMissingException>(() => environment.ResolveLaunchHome(module, Configuration("zulu-25")));
         Assert.Equal(new JdkRequirement("zulu-25", 25, null, JdkRequirement.Launch), missing.Requirement);
-        InvalidDataException old = Assert.Throws<InvalidDataException>(() => LaunchJdks.Home(Module(compilesFor: 21), Configuration("work-17"), registry));
+        InvalidDataException old = Assert.Throws<InvalidDataException>(() => environment.ResolveLaunchHome(Module(compilesFor: 21), Configuration("work-17")));
         Assert.Contains("Java 17", old.Message, StringComparison.Ordinal);
         Assert.Contains("Java 21", old.Message, StringComparison.Ordinal);
     }
@@ -51,18 +52,14 @@ public sealed class LaunchJdkTests : IDisposable
     public void ADirectLaunchRunsOnTheNamedJdk()
     {
         string name = "launch-" + Guid.NewGuid().ToString("N")[..8];
-        Jdk jdk = JdkRegistry.Current.Add(FakeJdk("named", "21.0.5", "Eclipse Adoptium"), name);
-        try
-        {
-            JvmModule module = Module(compilesFor: 17);
-            WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, "settings.gradle.kts", module.ImportToolchain, [module]);
-            ProcessStartInfo start = new DirectJvmLaunchAdapter().Command(snapshot, Configuration(name));
-            Assert.Equal(Path.Combine(jdk.Home, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java"), start.FileName);
-        }
-        finally
-        {
-            JdkRegistry.Current.Remove(name);
-        }
+        // A test's own environment, never the app's shared table.
+        JdkRegistry registry = new(null, () => [], Path.Combine(root, "no-intellij"));
+        Jdk jdk = registry.Add(FakeJdk("named", "21.0.5", "Eclipse Adoptium"), name);
+        JvmModule module = Module(compilesFor: 17);
+        WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, "settings.gradle.kts", module.ImportToolchain, [module]);
+        DirectJvmLaunchAdapter adapter = new() { Jdks = new JdkEnvironment(registry, new ProjectJdkChoices(null)) };
+        ProcessStartInfo start = adapter.Command(snapshot, Configuration(name));
+        Assert.Equal(Path.Combine(jdk.Home, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java"), start.FileName);
     }
 
     [Fact]
@@ -87,7 +84,7 @@ public sealed class LaunchJdkTests : IDisposable
     public async Task EditVmOptionsSavesThemInTheMainClasssRunConfiguration()
     {
         string project = WorkspaceImportTests.Copy("idea/course");
-        Jdk? own = JdkRegistry.Current.All().FirstOrDefault(jdk => jdk.Feature >= 8);
+        Jdk? own = JdkEnvironment.Current.Registry.All().FirstOrDefault(jdk => jdk.Feature >= 8);
         Assert.SkipWhen(own is null, "No JDK here for the project itself.");
         string misc = Path.Combine(project, ".idea", "misc.xml");
         File.WriteAllText(misc, File.ReadAllText(misc).Replace("project-jdk-name=\"openjdk-25\"", $"project-jdk-name=\"{own!.Name}\"", StringComparison.Ordinal)
@@ -131,12 +128,12 @@ public sealed class LaunchJdkTests : IDisposable
     [AvaloniaFact]
     public async Task ARunConfigurationsMissingJdkShowsTheBannerAndChoosingOneKeepsItUnderThatName()
     {
-        int absent = Math.Max(Environment.Version.Major, JdkRegistry.Current.All().Select(jdk => jdk.Feature).DefaultIfEmpty(0).Max()) + 40;
+        int absent = Math.Max(Environment.Version.Major, JdkEnvironment.Current.Registry.All().Select(jdk => jdk.Feature).DefaultIfEmpty(0).Max()) + 40;
         string wanted = $"nowhere-{absent}";
         string project = WorkspaceImportTests.Copy("idea/course");
         string chosen = FakeJdk("chosen", $"{absent}.0.1", "Eclipse Adoptium");
         // The project itself names a JDK of this machine, so only the run configuration's is missing.
-        Jdk? own = JdkRegistry.Current.All().FirstOrDefault(jdk => jdk.Feature >= 8);
+        Jdk? own = JdkEnvironment.Current.Registry.All().FirstOrDefault(jdk => jdk.Feature >= 8);
         Assert.SkipWhen(own is null, "No JDK here for the project itself.");
         string misc = Path.Combine(project, ".idea", "misc.xml");
         File.WriteAllText(misc, File.ReadAllText(misc).Replace("project-jdk-name=\"openjdk-25\"", $"project-jdk-name=\"{own!.Name}\"", StringComparison.Ordinal)
@@ -160,12 +157,12 @@ public sealed class LaunchJdkTests : IDisposable
             window.PickJdk = _ => Task.FromResult<Jdk?>(new Jdk("picked", chosen, $"{absent}.0.1", absent, "Eclipse Adoptium", JdkOrigin.Detected));
             await window.ChooseJdkAsync();
             Assert.False(window.JdkBanner.IsVisible);
-            Assert.True(PathNames.Same(Path.GetFullPath(chosen), JdkRegistry.Current.Named(wanted)!.Home));
+            Assert.True(PathNames.Same(Path.GetFullPath(chosen), JdkEnvironment.Current.Registry.Named(wanted)!.Home));
         }
         finally
         {
             window.Close();
-            JdkRegistry.Current.Remove(wanted);
+            JdkEnvironment.Current.Registry.Remove(wanted);
             await ProjectHosts.ReleaseAsync(project);
             WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(project) ?? project);
         }

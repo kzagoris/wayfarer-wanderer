@@ -107,7 +107,7 @@ public sealed class NewProjectTests
             Assert.True(File.Exists(Path.Combine(destination, "README.md")));
             Assert.True(File.Exists(Path.Combine(destination, "THIRD_PARTY_NOTICES.md")));
             Assert.False(Directory.Exists(Path.Combine(destination, ".git")));
-            Assert.Equal(JdkRegistry.Current.Add(options.JdkHome).Home, ProjectJdk.Recorded(destination));
+            Assert.Equal(JdkEnvironment.Current.Registry.Add(options.JdkHome).Home, ProjectJdk.Recorded(destination, JdkEnvironment.Current.Registry));
             AssertAsksForTheChosenJdk(destination, options);
             string[] gitignore = File.ReadAllLines(Path.Combine(destination, ".gitignore"));
             Assert.Contains(".wayfarer/*", gitignore);
@@ -497,9 +497,9 @@ public sealed class NewProjectTests
         Assert.Contains("IntelliJ", readme);
         Assert.DoesNotContain("mvnw", readme);
         Assert.True(File.Exists(Path.Combine(destination, "THIRD_PARTY_NOTICES.md")));
-        Assert.Equal(JdkRegistry.Current.Add(options.JdkHome).Home, ProjectJdk.Recorded(destination));
+        Assert.Equal(JdkEnvironment.Current.Registry.Add(options.JdkHome).Home, ProjectJdk.Recorded(destination, JdkEnvironment.Current.Registry));
         AssertAsksForTheChosenJdk(destination, options);
-        Jdk chosen = JdkRegistry.Current.Add(options.JdkHome);
+        Jdk chosen = JdkEnvironment.Current.Registry.Add(options.JdkHome);
         Assert.Contains($"project-jdk-name=\"{chosen.Name}\"", File.ReadAllText(Path.Combine(destination, ".idea", "misc.xml")));
 
         using JsonDocument launch = JsonDocument.Parse(File.ReadAllText(result.LaunchConfigurationPath));
@@ -514,10 +514,10 @@ public sealed class NewProjectTests
     /// <summary>The project file asks for the chosen JDK by requirement (schema 2), under its name in the JDK table.</summary>
     private static void AssertAsksForTheChosenJdk(string destination, ProjectGenerationOptions options)
     {
-        Jdk chosen = JdkRegistry.Current.Add(options.JdkHome);
+        Jdk chosen = JdkEnvironment.Current.Registry.Add(options.JdkHome);
         using JsonDocument project = JsonDocument.Parse(File.ReadAllText(ProjectJdk.FileOf(destination)));
         Assert.Equal(2, project.RootElement.GetProperty("schema").GetInt32());
-        Assert.Equal(new JdkRequirement(chosen.Name, chosen.Feature, JdkRegistry.Distribution(chosen.Vendor), JdkRequirement.Project), ProjectJdk.Requirement(destination));
+        Assert.Equal(new JdkRequirement(chosen.Name, chosen.Feature, JdkRegistry.Distribution(chosen.Vendor), JdkRequirement.Project), ProjectJdk.Requirement(destination, JdkEnvironment.Current.Registry));
         Assert.Equal(JsonValueKind.Object, project.RootElement.GetProperty("jdk").ValueKind);
     }
 

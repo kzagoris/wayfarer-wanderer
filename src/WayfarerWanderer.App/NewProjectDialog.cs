@@ -157,11 +157,11 @@ public sealed class NewProjectDialog : IdeWindow
 
     /// <param name="folder">The directory the project's folder is made in.</param>
     /// <param name="jdkHome">The JDK chosen at first; JAVA_HOME's when null, else the table's first JDK new enough.</param>
-    /// <param name="jdks">The JDK table the drop-down lists; <see cref="JdkRegistry.Current"/> when null.</param>
+    /// <param name="jdks">The JDK table the drop-down lists; <see cref="JdkEnvironment.Current.Registry"/> when null.</param>
     /// <param name="repository">What New Project made for Git last, which it offers again.</param>
     public NewProjectDialog(string folder, string? jdkHome = null, JdkRegistry? jdks = null, RepositoryChoices? repository = null)
     {
-        registry = jdks ?? JdkRegistry.Current;
+        registry = jdks ?? JdkEnvironment.Current.Registry;
         RepositoryChoices chosen = repository ?? new RepositoryChoices();
         repositoryWanted = chosen.Repository;
         repositoryFiles = [.. RepositoryChoices.Offered.Select(file => (file, new CheckBox

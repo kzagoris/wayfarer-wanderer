@@ -31,7 +31,7 @@ public sealed class DebugAdapterTransportFactory : IDapTransportFactory
         string source = Path.Combine(AppContext.BaseDirectory, "Debug", "WayfarerDebugAdapter.java");
         string? toolingHome = snapshot.ToolingToolchain.Home;
         if (string.IsNullOrWhiteSpace(toolingHome))
-            toolingHome = ToolingJvms.Find().Home;
+            toolingHome = JdkEnvironment.Current.FindTooling().Home;
         string toolingJava = Path.Combine(toolingHome, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java");
         ProcessStartInfo start = ChildProcesses.Command(toolingJava, ["--add-modules", "jdk.jdi", source], AppContext.BaseDirectory);
         start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;

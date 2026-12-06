@@ -108,7 +108,7 @@ public sealed partial class EditorWindow
                 }
                 return;
             }
-            javaHome = LaunchJdks.Home(module, configuration, JdkRegistry.Current);
+            javaHome = JdkEnvironment.Current.ResolveLaunchHome(module, configuration);
         }
         lastLaunchDebugs = false;
         ShowHotReload("⚡ Starting…");

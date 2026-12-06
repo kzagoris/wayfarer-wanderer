@@ -55,7 +55,7 @@ public abstract class JvmBuildAdapter : IJvmBuildAdapter
     }
 
     /// <summary>The JDK table the build is told about (<see cref="BuildJdks"/>); the app's by default.</summary>
-    public JdkRegistry Registry { get; init; } = JdkRegistry.Current;
+    public JdkRegistry Registry { get; init; } = JdkEnvironment.Current.Registry;
 
     public ProcessStartInfo Command(JvmBuildRequest request)
     {

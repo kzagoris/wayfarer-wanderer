@@ -116,9 +116,25 @@ public sealed class JdkRegistryTests : IDisposable
     [Fact]
     public void TheToolingJvmIsChosenFromTheRegistry()
     {
-        IReadOnlyList<ToolingJvm> all = ToolingJvms.All();
-        Assert.Equal([.. JdkRegistry.Current.All().Select(jdk => jdk.Home).Order()], [.. all.Select(jvm => jvm.Home).Order()]);
+        string older = FakeJdk("old", "17.0.12", "Eclipse Adoptium");
+        string newer = FakeJdk("new", "21.0.5", "Eclipse Adoptium");
+        JdkRegistry registry = new(null, () => [older, newer], Path.Combine(root, "no-intellij"));
+        JdkEnvironment environment = new(registry, new ProjectJdkChoices(null));
+
+        registry.ToolingName = registry.Named("temurin-21")!.Name;
+        Assert.Equal(Path.GetFullPath(newer), environment.FindTooling().Home);
+
+        registry.ToolingName = registry.Named("temurin-17")!.Name;
+        Assert.Equal(Path.GetFullPath(older), environment.FindTooling(minimum: 17).Home);
     }
+
+    [Theory]
+    [InlineData("1.8.0_402", 8)]
+    [InlineData("17.0.12", 17)]
+    [InlineData("21", 21)]
+    [InlineData("22-ea", 22)]
+    public void AVersionsFeatureIsReadTheSameWayEverywhere(string version, int feature) =>
+        Assert.Equal(feature, JdkRelease.Feature(version));
 
     [Fact]
     public void TheToolingJdkIsKeptByNameBesideTheTable()
