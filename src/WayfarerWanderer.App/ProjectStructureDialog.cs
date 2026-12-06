@@ -1,6 +1,4 @@
 using System.Globalization;
-using System.Text.RegularExpressions;
-using System.Xml;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -177,7 +175,7 @@ public sealed partial class ProjectStructureDialog : IdeWindow
         {
             row.Problems = row.Name switch
             {
-                ModulesPage => (snapshot?.Modules ?? []).Count(m => ModuleProblems(m).Count > 0),
+                ModulesPage => (snapshot?.Modules ?? []).Count(m => JvmProjectStructure.ModuleProblems(m).Count > 0),
                 JdksPage => JdkEnvironment.Current.Registry.MissingKept().Count,
                 ProblemsPage => Problems().Count,
                 _ => 0,
@@ -258,7 +256,7 @@ public sealed partial class ProjectStructureDialog : IdeWindow
         jdkField.Children.Add(download);
         jdkField.Children.Add(add);
         body.Children.Add(FormRows.Of("JDK", jdkField, [version]));
-        int? level = snapshot?.Modules.FirstOrDefault()?.CompileToolchain.LanguageVersion;
+        int? level = JvmProjectStructure.LanguageLevel(root, snapshot);
         if (IsIdea)
         {
             int newest = Math.Max(level ?? 8, jdks.Select(j => j.Feature).DefaultIfEmpty(8).Max());
@@ -272,10 +270,11 @@ public sealed partial class ProjectStructureDialog : IdeWindow
                 }
             };
             body.Children.Add(FormRows.Of("Language level", new StackPanel { Children = { levelBox } }, [FormRows.Note("The Java version the compiler and editor hold the sources to; at most the JDK's own.")]));
-            TextBox output = new() { Text = snapshot?.OutputRoot ?? Path.Combine(root, "out"), MinWidth = 360 };
+            string currentOutput = JvmProjectStructure.OutputRoot(root, snapshot) ?? Path.Combine(root, "out");
+            TextBox output = new() { Text = currentOutput, MinWidth = 360 };
             output.LostFocus += (_, _) =>
             {
-                if (!string.IsNullOrWhiteSpace(output.Text) && !PathNames.Same(Path.GetFullPath(output.Text), snapshot?.OutputRoot ?? Path.Combine(root, "out")))
+                if (!string.IsNullOrWhiteSpace(output.Text) && !PathNames.Same(Path.GetFullPath(output.Text), currentOutput))
                 {
                     Try(() =>
                     {
@@ -302,56 +301,20 @@ public sealed partial class ProjectStructureDialog : IdeWindow
 
     /// <summary>The project's JDK by name: an IntelliJ project's <c>project-jdk-name</c>; for another, this machine's
     /// choice, else the requirement's name, else the name of the JDK it resolved to.</summary>
-    public string? ProjectJdkName()
-    {
-        if (IsIdea)
-        {
-            return MiscAttribute("project-jdk-name");
-        }
-        return JdkEnvironment.Current.Choices.Chosen(root) ?? JdkEnvironment.Current.ProjectRequirement(root)?.Name ?? JdkEnvironment.Current.ResolveProject(root)?.Name;
-    }
+    public string? ProjectJdkName() => JvmProjectStructure.ProjectJdkName(root, snapshot);
 
     /// <summary>Chooses the project's JDK: written into an IntelliJ project's misc.xml, else kept as this machine's
     /// choice for the project.</summary>
     public void ChooseProjectJdk(string name)
     {
-        name = KeptName(name);
-        if (IsIdea)
-        {
-            IdeaProjectWriter.SetProjectJdk(root, name);
-        }
-        else
-        {
-            JdkEnvironment.Current.Choices.Choose(root, name);
-        }
+        JvmProjectStructure.ChooseProjectJdk(root, IsIdea, name);
         Changed = true;
     }
 
     public void SetLanguageLevel(string jdkName, int level)
     {
-        IdeaProjectWriter.SetProjectJdk(root, jdkName, level);
+        JvmProjectStructure.SetLanguageLevel(root, jdkName, level);
         Changed = true;
-    }
-
-    private string? MiscAttribute(string name)
-    {
-        string misc = Path.Combine(root, ".idea", "misc.xml");
-        if (!File.Exists(misc))
-        {
-            return null;
-        }
-        try
-        {
-            XmlDocument document = new() { XmlResolver = null };
-            using XmlReader reader = XmlReader.Create(misc, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
-            document.Load(reader);
-            return document.GetElementsByTagName("component").OfType<XmlElement>()
-                .FirstOrDefault(c => c.GetAttribute("name") == "ProjectRootManager")?.GetAttribute(name) is { Length: > 0 } value ? value : null;
-        }
-        catch (Exception unreadable) when (unreadable is XmlException or IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
     }
 
     // ---- Libraries ----
@@ -369,7 +332,7 @@ public sealed partial class ProjectStructureDialog : IdeWindow
         StackPanel table = new() { Children = { titles } };
         foreach (IdeaProjectLibrary library in libraries)
         {
-            string classes = library.MavenId is { } id ? $"Maven: {id}" : string.Join(", ", library.Classes.Select(RootName));
+            string classes = library.MavenId is { } id ? $"Maven: {id}" : string.Join(", ", library.Classes.Select(JvmProjectStructure.RootName));
             string name = library.Name;
             table.Children.Add(titles.Ruled(Cell(library.Name), Cell(classes, muted: true),
                 RemoveButton($"Remove {name}", () => UnawaitedWork.Observe(RemoveLibraryAsync(name)))));
@@ -385,15 +348,7 @@ public sealed partial class ProjectStructureDialog : IdeWindow
     /// <summary>The project's libraries as the Libraries page lists them: each name, and its Maven coordinates or the names
     /// of its jars and folders.</summary>
     public IReadOnlyList<string> LibraryRows() =>
-        [.. IdeaProjectWriter.Libraries(root).Select(l => l.MavenId is { } id ? $"{l.Name}    (Maven: {id})" : $"{l.Name}    {string.Join(", ", l.Classes.Select(RootName))}")];
-
-    /// <summary>A library root as the Libraries page names it: the jar's or folder's own name, as IntelliJ lists them,
-    /// not its whole URL (<c>jar://$PROJECT_DIR$/lib/sqlite-jdbc.jar!/</c> is <c>sqlite-jdbc.jar</c>).</summary>
-    public static string RootName(string url)
-    {
-        string path = url.EndsWith("!/", StringComparison.Ordinal) ? url[..^2] : url;
-        return Path.GetFileName(path.TrimEnd('/')) is { Length: > 0 } name ? name : url;
-    }
+        [.. IdeaProjectWriter.Libraries(root).Select(l => l.MavenId is { } id ? $"{l.Name}    (Maven: {id})" : $"{l.Name}    {string.Join(", ", l.Classes.Select(JvmProjectStructure.RootName))}")];
 
     private async Task RemoveLibraryAsync(string name)
     {
@@ -403,7 +358,7 @@ public sealed partial class ProjectStructureDialog : IdeWindow
         }
         Try(() =>
         {
-            IdeaProjectWriter.RemoveLibrary(root, name, (snapshot?.Modules ?? []).Select(ImlOf).Where(File.Exists));
+            IdeaProjectWriter.RemoveLibrary(root, name, (snapshot?.Modules ?? []).Select(JvmProjectStructure.ImlOf).Where(File.Exists));
             Changed = true;
             ShowPage();
         });
@@ -411,47 +366,34 @@ public sealed partial class ProjectStructureDialog : IdeWindow
 
     // ---- Problems ----
 
-    /// <summary>What stands in the project's way: missing JDKs, absent libraries and module problems.</summary>
-    public IReadOnlyList<string> Problems()
-    {
-        List<string> found = [.. JdkEnvironment.Current.Missing(snapshot).Select(m => JdkEnvironment.Current.SayMissing([m]).Replace(" No installed JDK matches.", " (none installed)", StringComparison.Ordinal))];
-        foreach (JvmModule module in snapshot?.Modules ?? [])
-        {
-            found.AddRange(module.AbsentLibraries.Select(library => $"Module '{module.Name}': library {library} is missing"));
-            if (module.Problem is { Length: > 0 } said)
-            {
-                found.AddRange(said.Split("; ").Select(part => $"Module '{module.Name}': {part}"));
-            }
-        }
-        return found;
-    }
+    /// <summary>What stands in the project's way: missing JDKs, absent libraries and module problems, typed so each
+    /// carries the fix it needs.</summary>
+    public IReadOnlyList<ProjectProblem> Problems() => JvmProjectStructure.Problems(snapshot);
 
     private void ShowProblems()
     {
-        IReadOnlyList<string> problems = Problems();
+        IReadOnlyList<ProjectProblem> problems = Problems();
         if (problems.Count == 0)
         {
             body.Children.Add(DialogFooter.Paragraph("No problems: every module has its JDK and libraries."));
             return;
         }
-        foreach (string said in problems)
+        foreach (ProjectProblem said in problems)
         {
             Border tag = ProblemTag("Problem");
             tag.VerticalAlignment = VerticalAlignment.Top;
-            TextBlock words = new() { Text = said, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+            TextBlock words = new() { Text = JvmProjectStructure.Describe(said), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
             StackPanel row = new() { Orientation = Orientation.Horizontal, Spacing = Gaps.Normal, Children = { tag, new Border { MaxWidth = 520, Child = words } } };
-            if (UnsetVariable().Match(said) is { Success: true } unset)
+            if (said is { Kind: ProjectProblemKind.PathVariable, PathVariable: { } variable })
             {
-                string variable = unset.Groups[1].Value;
                 Button set = new() { Content = "Set Path Variable…" };
                 set.Click += (_, _) => UnawaitedWork.Observe(SetPathVariableAsync(variable));
                 row.Children.Add(set);
             }
-            else if (said.Contains("needs JDK", StringComparison.Ordinal) || said.Contains("needs the JDK", StringComparison.Ordinal))
+            else if (said.Kind == ProjectProblemKind.MissingJdk)
             {
                 Button download = new() { Content = "Download JDK…" };
-                MissingJdk? missing = JdkEnvironment.Current.Missing(snapshot).FirstOrDefault(m => said.StartsWith(JdkEnvironment.Current.SayMissing([m])[..Math.Min(20, JdkEnvironment.Current.SayMissing([m]).Length)], StringComparison.Ordinal));
-                download.Click += (_, _) => UnawaitedWork.Observe(DownloadJdkAsync(missing?.Requirement));
+                download.Click += (_, _) => UnawaitedWork.Observe(DownloadJdkAsync(said.Requirement));
                 row.Children.Add(download);
             }
             body.Children.Add(row);
@@ -472,9 +414,6 @@ public sealed partial class ProjectStructureDialog : IdeWindow
             Try(() => SetPathVariable(name, value));
         }
     }
-
-    [GeneratedRegex(@"path variable ([A-Za-z0-9_.-]+) is not set")]
-    private static partial Regex UnsetVariable();
 
     // ---- helpers ----
 

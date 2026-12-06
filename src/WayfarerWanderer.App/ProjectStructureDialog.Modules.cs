@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Xml;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -82,27 +81,11 @@ public sealed partial class ProjectStructureDialog
         return row.Showing<JvmModule>(module =>
         {
             name.Text = module.Name;
-            IReadOnlyList<string> problems = ModuleProblems(module);
+            IReadOnlyList<ProjectProblem> problems = JvmProjectStructure.ModuleProblems(module);
             count.IsVisible = problems.Count > 0;
             Tags.WordsOf(count).Text = problems.Count.ToString(CultureInfo.InvariantCulture);
-            ToolTip.SetTip(count, string.Join("\n", problems));
+            ToolTip.SetTip(count, string.Join("\n", problems.Select(p => p.Message)));
         });
-    }
-
-    /// <summary>What stands in a module's way: its JDK missing, its libraries absent, what its import said.</summary>
-    public static IReadOnlyList<string> ModuleProblems(JvmModule module)
-    {
-        List<string> found = [];
-        if (module.CompileToolchain.Missing)
-        {
-            found.Add($"Its JDK is missing: {module.CompileToolchain.Requirement!.Describe()}");
-        }
-        found.AddRange(module.AbsentLibraries.Select(library => $"Library {library} is missing"));
-        if (module.Problem is { Length: > 0 } said)
-        {
-            found.AddRange(said.Split("; "));
-        }
-        return found;
     }
 
     private Control ModuleDetail(JvmModule module)
@@ -156,7 +139,7 @@ public sealed partial class ProjectStructureDialog
 
     /// <summary>Whether an IntelliJ module takes the project's JDK: it then says so, with Use Another JDK… to give it its own.</summary>
     private bool InheritsJdk(JvmModule module) =>
-        IsIdea && File.Exists(ImlOf(module)) && IdeaProjectWriter.ModuleJdk(ImlOf(module)) is null && choosingJdkFor != module.Id;
+        IsIdea && File.Exists(JvmProjectStructure.ImlOf(module)) && IdeaProjectWriter.ModuleJdk(JvmProjectStructure.ImlOf(module)) is null && choosingJdkFor != module.Id;
 
     /// <summary>The project's JDK in words, as a module that takes it shows it.</summary>
     private string ProjectJdkWords() => ProjectJdkName() is not { } name ? "No project JDK chosen"
@@ -183,9 +166,9 @@ public sealed partial class ProjectStructureDialog
             };
             field.Children.Add(another);
         }
-        else if (IsIdea && File.Exists(ImlOf(module)))
+        else if (IsIdea && File.Exists(JvmProjectStructure.ImlOf(module)))
         {
-            string iml = ImlOf(module);
+            string iml = JvmProjectStructure.ImlOf(module);
             string? own = IdeaProjectWriter.ModuleJdk(iml);
             string projectChoice = ProjectJdkName() is { } project ? $"The project's JDK ({project})" : "The project's JDK";
             List<string> choices = [projectChoice, .. JdkEnvironment.Current.Registry.All().Select(j => j.Name)];
@@ -203,7 +186,7 @@ public sealed partial class ProjectStructureDialog
                     {
                         Try(() =>
                         {
-                            IdeaProjectWriter.SetModuleJdk(iml, name is null ? null : KeptName(name));
+                            IdeaProjectWriter.SetModuleJdk(iml, name is null ? null : JvmProjectStructure.KeptName(name));
                             Changed = true;
                         });
                     }
@@ -263,7 +246,7 @@ public sealed partial class ProjectStructureDialog
 
     private void ShowModuleSources(StackPanel tab, JvmModule module)
     {
-        string iml = ImlOf(module);
+        string iml = JvmProjectStructure.ImlOf(module);
         if (IsIdea && File.Exists(iml))
         {
             ShowFolderTree(tab, module, iml);
@@ -496,7 +479,7 @@ public sealed partial class ProjectStructureDialog
     public IReadOnlyList<string> FolderRows(JvmModule module)
     {
         StackPanel tab = new();
-        ShowFolderTree(tab, module, ImlOf(module));
+        ShowFolderTree(tab, module, JvmProjectStructure.ImlOf(module));
         return tab.Children.OfType<Border>().Select(b => b.Child).OfType<ListBox>().SelectMany(l => l.ItemsSource!.Cast<FolderRow>())
             .Select(r => $"{new string(' ', r.Depth * 2)}{r.Name}{(r.Kind is null ? string.Empty : $"    {r.Kind}")}").ToList();
     }
@@ -530,9 +513,6 @@ public sealed partial class ProjectStructureDialog
 
     // ---- Dependencies ----
 
-    /// <summary>The module file an IntelliJ module is kept in.</summary>
-    public static string ImlOf(JvmModule module) => Path.Combine(module.Root, module.Id + ".iml");
-
     private void ShowModuleDependencies(StackPanel tab, JvmModule module)
     {
         if (IsIdea)
@@ -564,7 +544,7 @@ public sealed partial class ProjectStructureDialog
 
     private void ShowIdeaDependencies(StackPanel tab, JvmModule module)
     {
-        string iml = ImlOf(module);
+        string iml = JvmProjectStructure.ImlOf(module);
         Button library = new() { Content = "Add Library…" };
         library.Click += (_, _) => UnawaitedWork.Observe(AddProjectLibrariesAsync(iml, "COMPILE"));
         Button maven = new() { Content = "Add from Maven…" };
@@ -576,7 +556,7 @@ public sealed partial class ProjectStructureDialog
         ColumnTitles titles = ColumnTitles.Of("*,110,130,32", ["Dependency", "Kind", "Scope"]);
         StackPanel table = new() { Children = { titles } };
         table.Children.Add(titles.Ruled(Cell(IdeaProjectWriter.ModuleJdk(iml) ?? $"{ProjectJdkName() ?? "Project JDK"} (project JDK)"), Cell("JDK", muted: true), Cell("—", muted: true)));
-        foreach ((string type, string name, string scope) in OrderEntries(iml))
+        foreach ((string type, string name, string scope) in JvmProjectStructure.OrderEntries(iml))
         {
             Control scopeCell;
             Control end = new Panel();
@@ -624,12 +604,12 @@ public sealed partial class ProjectStructureDialog
     /// <summary>The project's libraries a module has no entry for yet, which Add Library… offers it.</summary>
     public IReadOnlyList<string> LibrariesNotIn(string iml)
     {
-        HashSet<string> used = [.. OrderEntries(iml).Where(e => e.Type == "library").Select(e => e.Name)];
+        HashSet<string> used = [.. JvmProjectStructure.OrderEntries(iml).Where(e => e.Type == "library").Select(e => e.Name)];
         return [.. IdeaProjectWriter.Libraries(root).Select(l => l.Name).Distinct().Where(name => !used.Contains(name))];
     }
 
     /// <summary>The module files of the project's modules, which a new project library can be added to.</summary>
-    public IReadOnlyList<string> ModuleFiles() => [.. (snapshot?.Modules ?? []).Select(ImlOf).Where(File.Exists).Distinct()];
+    public IReadOnlyList<string> ModuleFiles() => [.. (snapshot?.Modules ?? []).Select(JvmProjectStructure.ImlOf).Where(File.Exists).Distinct()];
 
     /// <summary>Adds a project library to each of <paramref name="imls"/> with a scope.</summary>
     public void AddLibraryToModules(string library, IEnumerable<string> imls, string scope = "COMPILE")
@@ -686,54 +666,17 @@ public sealed partial class ProjectStructureDialog
         });
     }
 
-    /// <summary>A module's order entries as its .iml lists them: library and module entries with their scopes.</summary>
-    public static List<(string Type, string Name, string Scope)> OrderEntries(string iml)
-    {
-        List<(string, string, string)> found = [];
-        try
-        {
-            XmlDocument document = new() { XmlResolver = null };
-            using XmlReader reader = XmlReader.Create(iml, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
-            document.Load(reader);
-            foreach (XmlElement entry in document.GetElementsByTagName("orderEntry").OfType<XmlElement>())
-            {
-                string type = entry.GetAttribute("type");
-                string scope = entry.GetAttribute("scope") is { Length: > 0 } s ? s : "COMPILE";
-                switch (type)
-                {
-                    case "library":
-                        found.Add(("library", entry.GetAttribute("name"), scope));
-                        break;
-                    case "module":
-                        found.Add(("module", entry.GetAttribute("module-name"), scope));
-                        break;
-                    case "module-library":
-                        found.Add(("module library", entry.GetElementsByTagName("library").OfType<XmlElement>().FirstOrDefault()?.GetAttribute("name") is { Length: > 0 } n ? n : "(unnamed)", scope));
-                        break;
-                }
-            }
-        }
-        catch (Exception unreadable) when (unreadable is XmlException or IOException or UnauthorizedAccessException)
-        {
-            // Nothing to list.
-        }
-        return found;
-    }
-
     /// <summary>Adds a Maven library to the project and to a module's dependencies.</summary>
     public void AddMavenLibrary(string iml, string coordinates, bool transitive, string scope, bool sources = false, bool javadoc = false)
     {
-        string name = IdeaProjectWriter.Libraries(root).FirstOrDefault(l => l.MavenId == coordinates.Trim())?.Name
-            ?? IdeaProjectWriter.AddMavenLibrary(root, coordinates, transitive, sources, javadoc).Name;
-        IdeaProjectWriter.AddDependency(iml, name, scope);
+        JvmProjectStructure.AddMavenLibrary(root, iml, coordinates, scope, transitive, sources, javadoc);
         Changed = true;
     }
 
     /// <summary>Adds a library of jars and folders to the project and to a module's dependencies.</summary>
     public void AddJarsLibrary(string iml, string name, IReadOnlyList<string> paths, string scope)
     {
-        IdeaProjectWriter.AddJarsLibrary(root, name, paths);
-        IdeaProjectWriter.AddDependency(iml, name, scope);
+        JvmProjectStructure.AddJarsLibrary(root, iml, name, paths, scope);
         Changed = true;
     }
 

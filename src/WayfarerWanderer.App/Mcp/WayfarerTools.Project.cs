@@ -1,6 +1,4 @@
 using System.ComponentModel;
-using System.Globalization;
-using System.Xml;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Passenger.Core;
@@ -78,23 +76,17 @@ public sealed partial class WayfarerTools
         bool javadoc = false,
         CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
-        BuildDependencyEdits.Coordinates coords = BuildDependencyEdits.ParseCoordinates(coordinates);
         ProjectSession session = await WithServerAsync((say, withinLimit) => window.AgentSessionAsync(say, withinLimit), cancel);
         WorkspaceSnapshot snapshot = session.Snapshot ?? throw new InvalidOperationException($"{session.Name}'s project has not been imported yet");
         string root = session.Root;
+        DependencyAddition addition = JvmProjectStructure.PlanDependencyAddition(snapshot, root, coordinates, module, scope, transitive, sources, javadoc);
 
-        if (snapshot.BuildSystem == JvmBuildSystem.Idea)
+        if (addition.BuildSystem == JvmBuildSystem.Idea)
         {
-            string scopeName = (scope?.Trim().ToUpperInvariant()) is { Length: > 0 } s ? s : "COMPILE";
-            if (!IdeaProjectWriter.Scopes.Contains(scopeName))
-            {
-                throw new ArgumentException($"scope '{scope}' is none of {string.Join(", ", IdeaProjectWriter.Scopes)}", nameof(scope));
-            }
-            List<JvmModule> targetModules = ResolveTargetModules(snapshot, module, allWhenNull: true);
             List<string> imls = [];
-            foreach (JvmModule target in targetModules)
+            foreach (JvmModule target in addition.Modules)
             {
-                string iml = PathNames.Canonical(ProjectStructureDialog.ImlOf(target));
+                string iml = PathNames.Canonical(JvmProjectStructure.ImlOf(target));
                 if (!File.Exists(iml))
                 {
                     throw new InvalidOperationException($"Module '{target.Name}' has no .iml file at {Relative(iml)}");
@@ -105,19 +97,19 @@ public sealed partial class WayfarerTools
             ValidateIdeaPath(Path.Combine(root, ".idea"), forWrite: true);
             ValidateIdeaPath(Path.Combine(root, ".idea", "libraries"), forWrite: true);
             List<string> notes = [];
-            if (sources || javadoc)
+            if (addition.Sources || addition.Javadoc)
             {
                 MavenCentral central = window.MavenCentralClient ?? new MavenCentral(JdkDownloads.Http);
                 string local = window.MavenLocalRepository ?? MavenCentral.LocalRepository();
-                if (sources)
+                if (addition.Sources)
                 {
-                    try { await central.FetchAsync(coords.Full, "sources", local, cancel); }
-                    catch (MavenSearchFailed missing) { sources = false; notes.Add(missing.Message); }
+                    try { await central.FetchAsync(addition.Coordinates.Full, "sources", local, cancel); }
+                    catch (MavenSearchFailed missing) { addition = addition with { Sources = false }; notes.Add(missing.Message); }
                 }
-                if (javadoc)
+                if (addition.Javadoc)
                 {
-                    try { await central.FetchAsync(coords.Full, "javadoc", local, cancel); }
-                    catch (MavenSearchFailed missing) { javadoc = false; notes.Add(missing.Message); }
+                    try { await central.FetchAsync(addition.Coordinates.Full, "javadoc", local, cancel); }
+                    catch (MavenSearchFailed missing) { addition = addition with { Javadoc = false }; notes.Add(missing.Message); }
                 }
             }
             EnsureCurrent(session, cancel);
@@ -127,75 +119,38 @@ public sealed partial class WayfarerTools
             {
                 ValidateIdeaPath(existing.File, forWrite: true);
             }
-            IdeaProjectLibrary library = IdeaProjectWriter.AddMavenLibrary(root, coords.Full, transitive, sources, javadoc);
-            foreach (string iml in imls)
-            {
-                IdeaProjectWriter.AddDependency(iml, library.Name, scopeName);
-            }
+            IdeaProjectLibrary library = JvmProjectStructure.ApplyToIdea(root, addition);
             await window.ReimportForAgentAsync(session, cancel);
             List<string> touched = [Relative(library.File), .. imls.Select(Relative)];
-            return new LibraryAddedInfo(coords.Full, "Idea", [.. targetModules.Select(m => m.Name)], scopeName, touched,
-                notes.Count == 0 ? $"Added {coords.Full} to {Plural.Of(targetModules.Count, "module")}" : $"Added {coords.Full}; {string.Join(" ", notes)}");
+            return new LibraryAddedInfo(addition.Coordinates.Full, "Idea", [.. addition.Modules.Select(m => m.Name)], addition.Scope, touched,
+                notes.Count == 0 ? $"Added {addition.Coordinates.Full} to {Plural.Of(addition.Modules.Count, "module")}" : $"Added {addition.Coordinates.Full}; {string.Join(" ", notes)}");
         }
 
-        if (snapshot.BuildSystem == JvmBuildSystem.Maven)
+        JvmModule targetModule = addition.Modules[0];
+        string buildFile = PathNames.Canonical(addition.File);
+        if (!File.Exists(buildFile))
         {
-            JvmModule target = ResolveTargetModules(snapshot, module, allWhenNull: false)[0];
-            string pom = PathNames.Canonical(Path.Combine(target.Root, "pom.xml"));
-            if (!File.Exists(pom))
-            {
-                throw new InvalidOperationException($"No pom.xml found for module '{target.Name}' at {Relative(pom)}");
-            }
-            ResolveChange(pom);
-            OpenDocument open = window.OpenDocumentBehind(pom);
-            if (open.Text.IsReadOnly)
-            {
-                throw new InvalidOperationException($"{Relative(pom)} is read-only");
-            }
-            string before = open.Text.Snapshot.ToString();
-            string after = BuildDependencyEdits.AddToPom(before, coords, scope, transitive);
-            window.ApplyEditsAsOneUndo(open, [new TextEdit(0, before.Length, after)]);
-            (string? refused, _) = window.SaveDocumentForAgent(open);
-            if (refused is not null)
-            {
-                throw new InvalidOperationException($"Updated {Relative(pom)}, but could not save it: {refused}");
-            }
-            await window.ReimportForAgentAsync(session, cancel);
-            return new LibraryAddedInfo(coords.Full, "Maven", [target.Name], BuildDependencyEdits.MavenScope(scope) ?? "compile", [Relative(pom)],
-                $"Added {coords.Full} to {Relative(pom)}");
+            throw new InvalidOperationException(addition.BuildSystem == JvmBuildSystem.Maven
+                ? $"No pom.xml found for module '{targetModule.Name}' at {Relative(buildFile)}"
+                : $"No build.gradle or build.gradle.kts found for module '{targetModule.Name}'");
         }
-
-        if (snapshot.BuildSystem == JvmBuildSystem.Gradle)
+        ResolveChange(buildFile);
+        OpenDocument open = window.OpenDocumentBehind(buildFile);
+        if (open.Text.IsReadOnly)
         {
-            JvmModule target = ResolveTargetModules(snapshot, module, allWhenNull: false)[0];
-            string kts = Path.Combine(target.Root, "build.gradle.kts");
-            string groovy = Path.Combine(target.Root, "build.gradle");
-            bool kotlinDsl = File.Exists(kts);
-            string buildFile = PathNames.Canonical(kotlinDsl ? kts : groovy);
-            if (!File.Exists(buildFile))
-            {
-                throw new InvalidOperationException($"No build.gradle or build.gradle.kts found for module '{target.Name}'");
-            }
-            ResolveChange(buildFile);
-            OpenDocument open = window.OpenDocumentBehind(buildFile);
-            if (open.Text.IsReadOnly)
-            {
-                throw new InvalidOperationException($"{Relative(buildFile)} is read-only");
-            }
-            string before = open.Text.Snapshot.ToString();
-            string after = BuildDependencyEdits.AddToGradle(before, kotlinDsl, coords, scope, transitive);
-            window.ApplyEditsAsOneUndo(open, [new TextEdit(0, before.Length, after)]);
-            (string? refused, _) = window.SaveDocumentForAgent(open);
-            if (refused is not null)
-            {
-                throw new InvalidOperationException($"Updated {Relative(buildFile)}, but could not save it: {refused}");
-            }
-            await window.ReimportForAgentAsync(session, cancel);
-            return new LibraryAddedInfo(coords.Full, "Gradle", [target.Name], BuildDependencyEdits.GradleConfiguration(scope), [Relative(buildFile)],
-                $"Added {coords.Full} to {Relative(buildFile)}");
+            throw new InvalidOperationException($"{Relative(buildFile)} is read-only");
         }
-
-        throw new InvalidOperationException($"Unsupported build system '{snapshot.BuildSystem}'");
+        string before = open.Text.Snapshot.ToString();
+        string after = JvmProjectStructure.ApplyToBuildFile(addition, before);
+        window.ApplyEditsAsOneUndo(open, [new TextEdit(0, before.Length, after)]);
+        (string? refused, _) = window.SaveDocumentForAgent(open);
+        if (refused is not null)
+        {
+            throw new InvalidOperationException($"Updated {Relative(buildFile)}, but could not save it: {refused}");
+        }
+        await window.ReimportForAgentAsync(session, cancel);
+        return new LibraryAddedInfo(addition.Coordinates.Full, addition.BuildSystem.ToString(), [targetModule.Name], addition.Scope, [Relative(buildFile)],
+            $"Added {addition.Coordinates.Full} to {Relative(buildFile)}");
     });
 
     [McpServerTool(Name = McpTools.Jdks, Title = "Installed and missing JDKs", ReadOnly = true), Description(
@@ -307,7 +262,7 @@ public sealed partial class WayfarerTools
         EnsureCurrent(session, cancel);
         string root = session.Root;
         WorkspaceSnapshot? snapshot = session.Snapshot;
-        bool isIdea = snapshot?.BuildSystem == JvmBuildSystem.Idea || (snapshot is null && Directory.Exists(Path.Combine(root, ".idea")));
+        bool isIdea = JvmProjectStructure.IsIdea(root, snapshot);
         string normalized = string.IsNullOrWhiteSpace(action)
             ? "read"
             : action.Trim().ToLowerInvariant().Replace(' ', '_').Replace('-', '_');
@@ -334,16 +289,8 @@ public sealed partial class WayfarerTools
                         throw new ArgumentException($"languageLevel {lvl} is invalid; give 8 or higher", nameof(languageLevel));
                     }
                     ValidateIdeaPath(Path.Combine(root, ".idea", "misc.xml"), forWrite: true);
-                    IdeaProjectWriter.SetProjectJdk(root, chosenJdk, languageLevel);
                 }
-                else
-                {
-                    if (languageLevel is not null)
-                    {
-                        throw new ArgumentException("languageLevel can only be edited on IntelliJ projects; edit pom.xml or build.gradle for Maven/Gradle", nameof(languageLevel));
-                    }
-                    JdkEnvironment.Current.Choices.Choose(root, chosenJdk);
-                }
+                JvmProjectStructure.ChooseProjectJdk(root, isIdea, chosenJdk, languageLevel);
                 break;
             }
             case "set_language_level":
@@ -355,9 +302,9 @@ public sealed partial class WayfarerTools
                     throw new ArgumentException($"languageLevel {level} is invalid; give 8 or higher", nameof(languageLevel));
                 }
                 ValidateIdeaPath(Path.Combine(root, ".idea", "misc.xml"), forWrite: true);
-                string currentJdk = CurrentProjectJdkName(root, snapshot)
+                string currentJdk = JvmProjectStructure.ProjectJdkName(root, snapshot)
                     ?? throw new InvalidOperationException("No project JDK is set; set_project_jdk first");
-                IdeaProjectWriter.SetProjectJdk(root, currentJdk, level);
+                JvmProjectStructure.SetLanguageLevel(root, currentJdk, level);
                 break;
             }
             case "set_compiler_output":
@@ -412,7 +359,7 @@ public sealed partial class WayfarerTools
                 {
                     throw new ArgumentException($"No project library named '{library}' exists; library_add adds one", nameof(library));
                 }
-                string scopeName = NormalizeIdeaScope(scope);
+                string scopeName = JvmProjectStructure.NormalizeScope(scope);
                 IdeaProjectWriter.AddDependency(iml, library, scopeName);
                 break;
             }
@@ -429,7 +376,7 @@ public sealed partial class WayfarerTools
                 {
                     throw new ArgumentException("dependencyType must be 'library' or 'module'", nameof(dependencyType));
                 }
-                string scopeName = NormalizeIdeaScope(scope ?? throw new ArgumentException("set_dependency_scope requires scope", nameof(scope)));
+                string scopeName = JvmProjectStructure.NormalizeScope(scope ?? throw new ArgumentException("set_dependency_scope requires scope", nameof(scope)));
                 IdeaProjectWriter.SetDependencyScope(iml, type, library, scopeName);
                 break;
             }
@@ -462,7 +409,7 @@ public sealed partial class WayfarerTools
                 {
                     ValidateIdeaPath(lib.File, forWrite: true);
                 }
-                string[] imls = [.. (snapshot?.Modules ?? []).Select(ProjectStructureDialog.ImlOf).Where(File.Exists).Distinct(PathNames.Comparer)];
+                string[] imls = [.. (snapshot?.Modules ?? []).Select(JvmProjectStructure.ImlOf).Where(File.Exists).Distinct(PathNames.Comparer)];
                 foreach (string iml in imls)
                 {
                     ValidateIdeaPath(iml, forWrite: true);
@@ -490,7 +437,7 @@ public sealed partial class WayfarerTools
         List<ProjectModuleStructure> modules = [];
         foreach (JvmModule m in snapshot?.Modules ?? [])
         {
-            string iml = ProjectStructureDialog.ImlOf(m);
+            string iml = JvmProjectStructure.ImlOf(m);
             bool hasIml = isIdea && File.Exists(iml) && IsIdeaPathReadable(iml);
             string? ownJdk = hasIml ? IdeaProjectWriter.ModuleJdk(iml) : null;
             bool inheritsJdk = hasIml && ownJdk is null;
@@ -502,19 +449,19 @@ public sealed partial class WayfarerTools
 
             JvmSourceSet? mainSet = m.SourceSet("main");
             List<ModuleDependencyInfo> deps = hasIml
-                ? [.. ProjectStructureDialog.OrderEntries(iml).Select(e => new ModuleDependencyInfo(e.Name, e.Type, e.Scope))]
+                ? [.. JvmProjectStructure.OrderEntries(iml).Select(e => new ModuleDependencyInfo(e.Name, e.Type, e.Scope))]
                 : [
                     .. (mainSet?.CompileClasspath ?? []).Select(c => new ModuleDependencyInfo(c.Coordinates ?? c.ModuleRef ?? Path.GetFileName(c.Path), c.ModuleRef is not null ? "module" : "library", "COMPILE")),
                     .. (mainSet?.RuntimeClasspath ?? []).Where(r => (mainSet?.CompileClasspath ?? []).All(c => !PathNames.Same(c.Path, r.Path)) && r.ModuleRef != m.Id + ":main")
                         .Select(r => new ModuleDependencyInfo(r.Coordinates ?? r.ModuleRef ?? Path.GetFileName(r.Path), r.ModuleRef is not null ? "module" : "library", "RUNTIME")),
                 ];
 
-            IReadOnlyList<string> problems = ProjectStructureDialog.ModuleProblems(m);
+            IReadOnlyList<string> problems = [.. JvmProjectStructure.ModuleProblems(m).Select(p => p.Message)];
             modules.Add(new ProjectModuleStructure(m.Id, m.Name, Relative(m.Root), jdkLabel, inheritsJdk, m.CompileToolchain.LanguageVersion, folders, deps, problems));
         }
 
         List<ProjectLibraryInfo> libraries = isIdea
-            ? [.. SafeIdeaLibraries(root).Select(l => new ProjectLibraryInfo(l.Name, l.MavenId, [.. l.Classes.Select(ProjectStructureDialog.RootName)]))]
+            ? [.. SafeIdeaLibraries(root).Select(l => new ProjectLibraryInfo(l.Name, l.MavenId, [.. l.Classes.Select(JvmProjectStructure.RootName)]))]
             : [];
 
         List<string> allProblems = [.. modules.SelectMany(m => m.Problems.Select(p => $"{m.Name}: {p}"))];
@@ -543,42 +490,14 @@ public sealed partial class WayfarerTools
             allProblems);
     }
 
-    private static List<JvmModule> ResolveTargetModules(WorkspaceSnapshot snapshot, string? module, bool allWhenNull)
-    {
-        if (snapshot.Modules.Count == 0)
-        {
-            throw new InvalidOperationException("The project has no modules");
-        }
-        if (string.IsNullOrWhiteSpace(module))
-        {
-            if (allWhenNull)
-            {
-                return [.. snapshot.Modules];
-            }
-            if (snapshot.Modules.Count == 1)
-            {
-                return [snapshot.Modules[0]];
-            }
-            JvmModule? rootModule = snapshot.Modules.FirstOrDefault(m => PathNames.Same(m.Root, snapshot.Root));
-            return rootModule is not null
-                ? [rootModule]
-                : throw new ArgumentException($"The project has {snapshot.Modules.Count} modules ({string.Join(", ", snapshot.Modules.Select(m => m.Name))}): specify module", nameof(module));
-        }
-        JvmModule? matched = snapshot.Modules.FirstOrDefault(m => m.Id.Equals(module, StringComparison.OrdinalIgnoreCase)
-            || m.Name.Equals(module, StringComparison.OrdinalIgnoreCase));
-        return matched is not null
-            ? [matched]
-            : throw new ArgumentException($"No module named '{module}'; modules are: {string.Join(", ", snapshot.Modules.Select(m => m.Name))}", nameof(module));
-    }
-
     private string RequireModuleIml(WorkspaceSnapshot? snapshot, string? module)
     {
         if (snapshot is null)
         {
             throw new InvalidOperationException("The project has not been imported yet");
         }
-        JvmModule target = ResolveTargetModules(snapshot, module, allWhenNull: false)[0];
-        string iml = PathNames.Canonical(ProjectStructureDialog.ImlOf(target));
+        JvmModule target = JvmProjectStructure.TargetModules(snapshot, module, allWhenNull: false)[0];
+        string iml = PathNames.Canonical(JvmProjectStructure.ImlOf(target));
         if (!File.Exists(iml))
         {
             throw new InvalidOperationException($"Module '{target.Name}' has no .iml file at {Relative(iml)}");
@@ -601,44 +520,15 @@ public sealed partial class WayfarerTools
         {
             throw new ArgumentException($"No JDK named '{name}' is registered; jdks lists available JDKs", nameof(name));
         }
-        return ProjectStructureDialog.KeptName(name);
+        return JvmProjectStructure.KeptName(name);
     }
 
-    private static string NormalizeIdeaScope(string? scope)
-    {
-        string value = string.IsNullOrWhiteSpace(scope) ? "COMPILE" : scope.Trim().ToUpperInvariant();
-        return IdeaProjectWriter.Scopes.Contains(value)
-            ? value
-            : throw new ArgumentException($"scope '{scope}' is none of {string.Join(", ", IdeaProjectWriter.Scopes)}", nameof(scope));
-    }
-
-    private string? CurrentProjectJdkName(string root, WorkspaceSnapshot? snapshot)
-    {
-        bool isIdea = snapshot?.BuildSystem == JvmBuildSystem.Idea || (snapshot is null && Directory.Exists(Path.Combine(root, ".idea")));
-        if (isIdea)
-        {
-            string misc = Path.Combine(root, ".idea", "misc.xml");
-            if (!File.Exists(misc) || !IsIdeaPathReadable(misc))
-            {
-                return null;
-            }
-            try
-            {
-                XmlDocument document = new() { XmlResolver = null };
-                using XmlReader reader = XmlReader.Create(misc, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
-                document.Load(reader);
-                return document.GetElementsByTagName("component").OfType<XmlElement>()
-                    .FirstOrDefault(c => c.GetAttribute("name") == "ProjectRootManager")?.GetAttribute("project-jdk-name") is { Length: > 0 } value
-                    ? value
-                    : null;
-            }
-            catch (Exception unreadable) when (unreadable is XmlException or IOException or UnauthorizedAccessException)
-            {
-                return null;
-            }
-        }
-        return JdkEnvironment.Current.Choices.Chosen(root) ?? JdkEnvironment.Current.ProjectRequirement(root)?.Name ?? JdkEnvironment.Current.ResolveProject(root)?.Name;
-    }
+    /// <summary>The project's JDK by name, as an agent may read it: an IntelliJ project's misc.xml only where it lies
+    /// inside the open folder, else this machine's choice or the project's requirement.</summary>
+    private string? CurrentProjectJdkName(string root, WorkspaceSnapshot? snapshot) =>
+        JvmProjectStructure.IsIdea(root, snapshot) && !IsIdeaPathReadable(Path.Combine(root, ".idea", "misc.xml"))
+            ? null
+            : JvmProjectStructure.ProjectJdkName(root, snapshot);
 
     private bool IsIdeaPathReadable(string path)
     {

@@ -12,7 +12,7 @@ public sealed record Previewer(
 {
     public static Previewer Fxml { get; } = new("FXML previewer", FxmlPreviewer.Locate, FxmlPreviewer.Command);
 
-    public static Previewer Form { get; } = new("form previewer", FormPreviewer.Locate, FormPreviewer.Command);
+    public static Previewer Form { get; } = new("form previewer", FormPreviewer.Locate, (module, jar) => FormPreviewer.Command(module, jar));
 
     public static Previewer Compose { get; } = new("Compose previewer", ComposePreviewer.Locate, ComposePreviewer.Command);
 }

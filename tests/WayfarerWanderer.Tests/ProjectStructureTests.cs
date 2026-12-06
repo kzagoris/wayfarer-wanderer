@@ -174,6 +174,125 @@ public sealed class ProjectStructureTests : IDisposable
         Assert.DoesNotContain("excludeFolder", File.ReadAllText(iml), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void AnIntelliJProjectsSettingsAndOrderEntriesAreReadWithoutAWindow()
+    {
+        string project = Directory.CreateDirectory(Path.Combine(root, "idea")).FullName;
+        Directory.CreateDirectory(Path.Combine(project, ".idea"));
+        File.WriteAllText(Path.Combine(project, ".idea", "misc.xml"), """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <project version="4">
+              <component name="ProjectRootManager" version="2" languageLevel="JDK_1_8" project-jdk-name="17" project-jdk-type="JavaSDK">
+                <output url="file://$PROJECT_DIR$/out" />
+              </component>
+            </project>
+            """);
+        string iml = Path.Combine(project, "app.iml");
+        File.WriteAllText(iml, """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <module type="JAVA_MODULE" version="4">
+              <component name="NewModuleRootManager" inherit-compiler-output="true">
+                <orderEntry type="inheritedJdk" />
+                <orderEntry type="library" name="junit" level="project" scope="TEST" />
+                <orderEntry type="module" module-name="core" />
+                <orderEntry type="module-library">
+                  <library name="local">
+                    <CLASSES />
+                  </library>
+                </orderEntry>
+              </component>
+            </module>
+            """);
+        WorkspaceSnapshot snapshot = Snapshot(project, JvmBuildSystem.Idea, Module(project));
+
+        Assert.Equal(new IdeaProjectSettings("17", 8, Path.Combine(project, "out")), IdeaProjectWriter.Settings(project));
+        Assert.Equal(new[] { ("library", "junit", "TEST"), ("module", "core", "COMPILE"), ("module library", "local", "COMPILE") },
+            IdeaProjectWriter.OrderEntries(iml).Select(e => (e.Type, e.Name, e.Scope)));
+        Assert.Equal("17", JvmProjectStructure.ProjectJdkName(project, snapshot));
+        Assert.Equal(8, JvmProjectStructure.LanguageLevel(project, snapshot));
+        Assert.Equal(Path.Combine(project, "out"), JvmProjectStructure.OutputRoot(project, snapshot));
+        Assert.True(JvmProjectStructure.IsIdea(project, snapshot));
+
+        // The same reads through the module, and a write goes through the deep module too.
+        string chosen = "test-jdk-" + Guid.NewGuid().ToString("N")[..6];
+        JvmProjectStructure.ChooseProjectJdk(project, true, chosen, 21);
+        Assert.Equal(new IdeaProjectSettings(chosen, 21, Path.Combine(project, "out")), IdeaProjectWriter.Settings(project));
+    }
+
+    [Fact]
+    public void ModuleProblemsAreTypedSoEachCarriesWhatFixesIt()
+    {
+        JdkRequirement requirement = new("jdk-25", 25, null, JdkRequirement.Idea);
+        JvmToolchain missing = new(null, null, null) { Requirement = requirement };
+        JvmModule module = Module(root, toolchain: missing) with
+        {
+            AbsentLibraries = ["shared"],
+            Problem = "path variable LIBS is not set; could not resolve com.example:thing:1.0",
+        };
+
+        IReadOnlyList<ProjectProblem> problems = JvmProjectStructure.ModuleProblems(module);
+
+        Assert.Equal(requirement, problems.Single(p => p.Kind == ProjectProblemKind.MissingJdk).Requirement);
+        Assert.Equal("shared", problems.Single(p => p.Kind == ProjectProblemKind.MissingLibrary).Library);
+        ProjectProblem variable = problems.Single(p => p.Kind == ProjectProblemKind.PathVariable);
+        Assert.Equal("LIBS", variable.PathVariable);
+        Assert.Contains(problems, p => p.Kind == ProjectProblemKind.Import && p.Message.Contains("could not resolve", StringComparison.Ordinal));
+        Assert.All(problems, p => Assert.Equal("app", p.Module));
+        Assert.StartsWith("Module 'app': ", JvmProjectStructure.Describe(variable), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ADependencyIsPlannedAndWrittenForEachBuildSystem()
+    {
+        // Maven: the module's pom is the file, the scope Maven's own, and the text gains the dependency.
+        string maven = Directory.CreateDirectory(Path.Combine(root, "maven")).FullName;
+        File.WriteAllText(Path.Combine(maven, "pom.xml"), "<project><modelVersion>4.0.0</modelVersion></project>");
+        WorkspaceSnapshot mavenSnapshot = Snapshot(maven, JvmBuildSystem.Maven, Module(maven));
+        DependencyAddition pom = JvmProjectStructure.PlanDependencyAddition(mavenSnapshot, maven, "com.google.code.gson:gson:2.11.0", null, "TEST", transitive: true, sources: false, javadoc: false);
+        Assert.Equal((JvmBuildSystem.Maven, "test", Path.Combine(maven, "pom.xml")), (pom.BuildSystem, pom.Scope, pom.File));
+        string pomText = JvmProjectStructure.ApplyToBuildFile(pom, File.ReadAllText(pom.File));
+        Assert.Contains("<artifactId>gson</artifactId>", pomText, StringComparison.Ordinal);
+        Assert.Contains("<scope>test</scope>", pomText, StringComparison.Ordinal);
+
+        // Gradle: the Kotlin DSL's file when it is there, its configuration, and the statement it writes.
+        string gradle = Directory.CreateDirectory(Path.Combine(root, "gradle")).FullName;
+        File.WriteAllText(Path.Combine(gradle, "build.gradle.kts"), "dependencies {\n}\n");
+        WorkspaceSnapshot gradleSnapshot = Snapshot(gradle, JvmBuildSystem.Gradle, Module(gradle));
+        DependencyAddition kts = JvmProjectStructure.PlanDependencyAddition(gradleSnapshot, gradle, "com.google.code.gson:gson:2.11.0", null, "TEST", transitive: false, sources: false, javadoc: false);
+        Assert.Equal((JvmBuildSystem.Gradle, true, "testImplementation", Path.Combine(gradle, "build.gradle.kts")), (kts.BuildSystem, kts.KotlinDsl, kts.Scope, kts.File));
+        string gradleText = JvmProjectStructure.ApplyToBuildFile(kts, File.ReadAllText(kts.File));
+        Assert.Contains("testImplementation(\"com.google.code.gson:gson:2.11.0\") { isTransitive = false }", gradleText, StringComparison.Ordinal);
+
+        // IntelliJ: the library is the project's and each module takes an entry for it.
+        string idea = Directory.CreateDirectory(Path.Combine(root, "idea-project")).FullName;
+        Directory.CreateDirectory(Path.Combine(idea, ".idea"));
+        string appIml = Path.Combine(idea, "app.iml");
+        File.WriteAllText(appIml, """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <module type="JAVA_MODULE" version="4">
+              <component name="NewModuleRootManager" inherit-compiler-output="true">
+                <orderEntry type="inheritedJdk" />
+              </component>
+            </module>
+            """);
+        WorkspaceSnapshot ideaSnapshot = Snapshot(idea, JvmBuildSystem.Idea, Module(idea));
+        DependencyAddition ideaPlan = JvmProjectStructure.PlanDependencyAddition(ideaSnapshot, idea, "com.google.code.gson:gson:2.11.0", null, "RUNTIME", transitive: true, sources: false, javadoc: false);
+        Assert.Equal((JvmBuildSystem.Idea, "RUNTIME", (string?)null), (ideaPlan.BuildSystem, ideaPlan.Scope, ideaPlan.ExistingLibrary));
+        IdeaProjectLibrary library = JvmProjectStructure.ApplyToIdea(idea, ideaPlan);
+        Assert.Equal("com.google.code.gson:gson:2.11.0", library.MavenId);
+        Assert.Contains(IdeaProjectWriter.OrderEntries(appIml), entry => (entry.Type, entry.Name, entry.Scope) == ("library", library.Name, "RUNTIME"));
+        // Planned again, the same coordinates reuse the library already written.
+        Assert.Equal(library.Name, JvmProjectStructure.PlanDependencyAddition(ideaSnapshot, idea, "com.google.code.gson:gson:2.11.0", null, "COMPILE", true, false, false).ExistingLibrary);
+    }
+
+    private static JvmModule Module(string root, string id = "app", JvmToolchain? toolchain = null) =>
+        new(id, id, root, [], new JvmClasspath([], [], []), toolchain ?? NoToolchain, toolchain ?? NoToolchain, toolchain ?? NoToolchain, [], []);
+
+    private static WorkspaceSnapshot Snapshot(string root, JvmBuildSystem build, params JvmModule[] modules) =>
+        new(1, root, build, build == JvmBuildSystem.Idea ? Path.Combine(root, ".idea") : Path.Combine(root, build == JvmBuildSystem.Maven ? "pom.xml" : "build.gradle"), NoToolchain, modules);
+
+    private static JvmToolchain NoToolchain => new(null, null, null);
+
     private JdkRegistry Isolated(string? file) => new(file, () => [], Path.Combine(root, "no-intellij"));
 
     private string FakeJdk(string name, string version, string vendor, bool sources = false)
