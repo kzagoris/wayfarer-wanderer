@@ -23,7 +23,7 @@ public static class JdkDownloads
 
     public static JdkCatalogue Catalogue() => new(Http);
 
-    public static JdkDownloader Downloader(string? folder = null) => new(Http, Catalogue(), JdkRegistry.Current, folder);
+    public static JdkDownloader Downloader(string? folder = null) => new(Http, Catalogue(), JdkEnvironment.Current.Registry, folder);
 }
 
 /// <summary>
@@ -125,7 +125,7 @@ public sealed class JdkDownloadDialog : IdeWindow
             version.ItemsSource = offered;
             vendor.ItemsSource = rows;
             vendor.DisplayMemberBinding = new Avalonia.Data.Binding(nameof(VendorRow.Text));
-            int chosenFeature = wanted?.Feature ?? (offered.Contains(ToolingJvms.Minimum) ? ToolingJvms.Minimum : offered.FirstOrDefault());
+            int chosenFeature = wanted?.Feature ?? (offered.Contains(JdkEnvironment.Minimum) ? JdkEnvironment.Minimum : offered.FirstOrDefault());
             version.SelectedItem = chosenFeature;
             vendor.SelectedItem = rows.FirstOrDefault(row => row.Distribution.Id == chosenVendor) ?? rows.FirstOrDefault();
         }
@@ -238,7 +238,7 @@ public sealed class JdkDownloadDialog : IdeWindow
         }
         try
         {
-            Close(JdkRegistry.Current.Add(home));
+            Close(JdkEnvironment.Current.Registry.Add(home));
         }
         catch (ArgumentException refused)
         {

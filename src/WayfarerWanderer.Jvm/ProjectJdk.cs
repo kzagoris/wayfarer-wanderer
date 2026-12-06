@@ -23,8 +23,9 @@ public static class ProjectJdk
     /// <summary>What the project asks for, with <see cref="JdkRequirement.Project"/> as its source; null for nothing.
     /// A schema 1 path that still holds a JDK is registered in <paramref name="registry"/> (the current table when
     /// null), and the file is left as it is.</summary>
-    public static JdkRequirement? Requirement(string projectRoot, JdkRegistry? registry = null)
+    public static JdkRequirement? Requirement(string projectRoot, JdkRegistry registry)
     {
+        ArgumentNullException.ThrowIfNull(registry);
         if (Read(projectRoot) is not { } document || document["jdk"] is not { } jdk)
         {
             return null;
@@ -33,7 +34,7 @@ public static class ProjectJdk
         {
             if (jdk.GetValueKind() == JsonValueKind.String)
             {
-                return SchemaOne(projectRoot, jdk, registry ?? JdkRegistry.Current) is { } found
+                return SchemaOne(projectRoot, jdk, registry) is { } found
                     ? new JdkRequirement(found.Name, found.Feature, JdkRegistry.Distribution(found.Vendor), JdkRequirement.Project)
                     : null;
             }
@@ -54,22 +55,22 @@ public static class ProjectJdk
 
     /// <summary>The JDK the project runs on: the one chosen for it on this machine, else the one its requirement
     /// resolves to (<see cref="JdkResolution.Choose"/>); null when it asks for none or none meets it.</summary>
-    public static Jdk? Resolve(string projectRoot, JdkRegistry? registry = null, ProjectJdkChoices? choices = null)
+    public static Jdk? Resolve(string projectRoot, JdkRegistry registry, ProjectJdkChoices? choices = null)
     {
-        JdkRegistry table = registry ?? JdkRegistry.Current;
-        if ((choices ?? ProjectJdkChoices.Current).Chosen(projectRoot) is { } chosen && table.Named(chosen) is { } picked)
+        ArgumentNullException.ThrowIfNull(registry);
+        if (choices?.Chosen(projectRoot) is { } chosen && registry.Named(chosen) is { } picked)
         {
             return picked;
         }
         if (Read(projectRoot)?["jdk"] is { } jdk && jdk.GetValueKind() == JsonValueKind.String)
         {
-            return SchemaOne(projectRoot, jdk, table);
+            return SchemaOne(projectRoot, jdk, registry);
         }
-        return Requirement(projectRoot, table) is { } requirement ? JdkResolution.Choose(requirement, table.All()) : null;
+        return Requirement(projectRoot, registry) is { } requirement ? JdkResolution.Choose(requirement, registry.All()) : null;
     }
 
     /// <summary>The home of the JDK the project resolves to; null otherwise.</summary>
-    public static string? Recorded(string projectRoot) => Resolve(projectRoot)?.Home;
+    public static string? Recorded(string projectRoot, JdkRegistry registry, ProjectJdkChoices? choices = null) => Resolve(projectRoot, registry, choices)?.Home;
 
     /// <summary>The Maven profiles the project asks for beyond Maven's own activation (<c>mavenProfiles</c>; a leading
     /// <c>-</c> turns one off), none when it names none.</summary>
@@ -77,8 +78,8 @@ public static class ProjectJdk
         Read(projectRoot)?["mavenProfiles"] is JsonArray profiles ? [.. profiles.Select(Text).OfType<string>()] : [];
 
     /// <summary>The JDK Maven, Gradle and the program run on: the resolved one, else <c>JAVA_HOME</c>.</summary>
-    public static string? HomeOf(string projectRoot) =>
-        Recorded(projectRoot) ??
+    public static string? HomeOf(string projectRoot, JdkRegistry registry, ProjectJdkChoices? choices = null) =>
+        Recorded(projectRoot, registry, choices) ??
         (Environment.GetEnvironmentVariable("JAVA_HOME") is { Length: > 0 } environment ? environment : null);
 
     /// <summary>Writes <paramref name="requirement"/> as the project's JDK in schema 2, keeping every other key the file
@@ -143,7 +144,7 @@ public static class ProjectJdk
             {
                 return known;
             }
-            return ToolingJvms.At(full) is { Version: { } version } jvm
+            return JdkRelease.At(full) is { Version: { } version } jvm
                 ? new Jdk(JdkRegistry.SuggestName(jvm.Vendor, jvm.Feature), jvm.Home, version, jvm.Feature, jvm.Vendor, JdkOrigin.Detected)
                 : null;
         }
@@ -192,9 +193,6 @@ public sealed class ProjectJdkChoices
         File = file;
         choices = Load(file);
     }
-
-    /// <summary>The choices the app and the importer use; the app points them at its state folder at start.</summary>
-    public static ProjectJdkChoices Current { get; set; } = new(null);
 
     public string? File { get; }
 

@@ -303,9 +303,9 @@ public sealed class SitePicturesTests
             {
                 WorkspaceSnapshot snapshot = window.Session!.Snapshot!;
                 if (snapshot.Module("app")?.CompileToolchain.Home is { } appJdk
-                    && !JdkRegistry.Current.All().Any(j => PathNames.Same(j.Home, appJdk)))
+                    && !JdkEnvironment.Current.Registry.All().Any(j => PathNames.Same(j.Home, appJdk)))
                 {
-                    JdkRegistry.Current.Add(appJdk);
+                    JdkEnvironment.Current.Registry.Add(appJdk);
                 }
                 await CaptureDialogAtScalesAsync(
                     window,
@@ -422,7 +422,7 @@ public sealed class SitePicturesTests
         string temp = Directory.CreateTempSubdirectory("wayfarer-site-fxml-").FullName;
         string destination = Path.Combine(temp, "temp-converter");
         string jdkHome = Environment.GetEnvironmentVariable("JAVA_HOME")
-            ?? JdkRegistry.Current.All().First().Home;
+            ?? JdkEnvironment.Current.Registry.All().First().Home;
         ProjectGenerationResult created = await ProjectGenerator.GenerateAsync(new ProjectGenerationOptions
         {
             ProjectName = "temp-converter",

@@ -206,13 +206,13 @@ public sealed partial class WayfarerTools
         await OpenedAsync(cancel);
         string? root = window.Session?.Root;
         string? projectJdk = root is null ? null : CurrentProjectJdkName(root, window.Session?.Snapshot);
-        string? toolingName = JdkRegistry.Current.ToolingName;
+        string? toolingName = JdkEnvironment.Current.Registry.ToolingName;
         string? automaticTooling = null;
         if (toolingName is null)
         {
             try
             {
-                ToolingJvm jvm = ToolingJvms.Find();
+                ToolingJvm jvm = JdkEnvironment.Current.FindTooling();
                 automaticTooling = $"Java {jvm.Feature} ({jvm.Home})";
             }
             catch (ToolingJvmMissingException)
@@ -220,7 +220,7 @@ public sealed partial class WayfarerTools
                 automaticTooling = null;
             }
         }
-        List<JdkInfo> installed = [.. JdkRegistry.Current.All()
+        List<JdkInfo> installed = [.. JdkEnvironment.Current.Registry.All()
             .OrderByDescending(j => j.Feature)
             .ThenBy(j => j.Name, StringComparer.OrdinalIgnoreCase)
             .Select(j => new JdkInfo(
@@ -234,10 +234,10 @@ public sealed partial class WayfarerTools
                 j.Sources is not null,
                 string.Equals(j.Name, toolingName, StringComparison.OrdinalIgnoreCase),
                 projectJdk is not null && string.Equals(j.Name, projectJdk, StringComparison.OrdinalIgnoreCase)))];
-        List<MissingJdkEntry> missingKept = [.. JdkRegistry.Current.MissingKept()
+        List<MissingJdkEntry> missingKept = [.. JdkEnvironment.Current.Registry.MissingKept()
             .Select(m => new MissingJdkEntry(m.Name, m.Home, m.Origin.ToString().ToLowerInvariant()))];
         List<string> workspaceMissing = window.Session is { IsTrusted: true, Snapshot: { } snapshot }
-            ? [.. MissingJdks.Of(snapshot).Select(m => m.Module is null ? m.Requirement.Describe() : $"{m.Module}: {m.Requirement.Describe()}")]
+            ? [.. JdkEnvironment.Current.Missing(snapshot).Select(m => m.Module is null ? m.Requirement.Describe() : $"{m.Module}: {m.Requirement.Describe()}")]
             : [];
         return new JdksAnswer(toolingName, automaticTooling, projectJdk, installed, missingKept, workspaceMissing);
     });
@@ -342,7 +342,7 @@ public sealed partial class WayfarerTools
                     {
                         throw new ArgumentException("languageLevel can only be edited on IntelliJ projects; edit pom.xml or build.gradle for Maven/Gradle", nameof(languageLevel));
                     }
-                    ProjectJdkChoices.Current.Choose(root, chosenJdk);
+                    JdkEnvironment.Current.Choices.Choose(root, chosenJdk);
                 }
                 break;
             }
@@ -520,7 +520,7 @@ public sealed partial class WayfarerTools
         List<string> allProblems = [.. modules.SelectMany(m => m.Problems.Select(p => $"{m.Name}: {p}"))];
         if (snapshot is not null)
         {
-            foreach (MissingJdk missing in MissingJdks.Of(snapshot))
+            foreach (MissingJdk missing in JdkEnvironment.Current.Missing(snapshot))
             {
                 string line = missing.Module is null ? $"Missing JDK: {missing.Requirement.Describe()}" : $"{missing.Module}: Missing JDK {missing.Requirement.Describe()}";
                 if (!allProblems.Contains(line))
@@ -597,7 +597,7 @@ public sealed partial class WayfarerTools
 
     private static string ResolveKnownJdkName(string name)
     {
-        if (JdkRegistry.Current.Named(name) is null)
+        if (JdkEnvironment.Current.Registry.Named(name) is null)
         {
             throw new ArgumentException($"No JDK named '{name}' is registered; jdks lists available JDKs", nameof(name));
         }
@@ -637,7 +637,7 @@ public sealed partial class WayfarerTools
                 return null;
             }
         }
-        return ProjectJdkChoices.Current.Chosen(root) ?? ProjectJdk.Requirement(root)?.Name ?? ProjectJdk.Resolve(root)?.Name;
+        return JdkEnvironment.Current.Choices.Chosen(root) ?? JdkEnvironment.Current.ProjectRequirement(root)?.Name ?? JdkEnvironment.Current.ResolveProject(root)?.Name;
     }
 
     private bool IsIdeaPathReadable(string path)

@@ -391,7 +391,7 @@ public class McpPhase5Tests
     {
         string state = Directory.CreateTempSubdirectory("wayfarer-inspector-state-").FullName;
         string work = Directory.CreateTempSubdirectory("wayfarer-inspector-app-").FullName;
-        string toolingHome = ToolingJvms.Find().Home;
+        string toolingHome = JdkEnvironment.Current.FindTooling().Home;
         string java = Path.Combine(toolingHome, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java");
         string javac = Path.Combine(toolingHome, "bin", OperatingSystem.IsWindows() ? "javac.exe" : "javac");
 
@@ -527,7 +527,7 @@ public class McpPhase5Tests
     [Fact]
     public void JvmUiInspectorSupportsTargetRequiresEstablishedJava17Plus()
     {
-        string toolingHome = ToolingJvms.Find().Home;
+        string toolingHome = JdkEnvironment.Current.FindTooling().Home;
         string javaExe = Path.Combine(toolingHome, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java");
         Assert.True(JvmUiInspector.SupportsJavaExecutable(javaExe));
         Assert.False(JvmUiInspector.SupportsJavaExecutable("/nonexistent/bin/java"));

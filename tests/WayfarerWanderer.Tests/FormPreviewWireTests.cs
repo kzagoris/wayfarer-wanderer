@@ -125,7 +125,7 @@ public sealed class FormPreviewWireTests
         {
             string? jar = FormPreviewer.Locate();
             Assert.SkipWhen(jar is null, "The form previewer is not staged (build with the JVM host).");
-            Jdk? jdk = JdkRegistry.Current.All().Where(candidate => candidate.Feature >= 17).OrderBy(candidate => candidate.Feature).FirstOrDefault();
+            Jdk? jdk = JdkEnvironment.Current.Registry.All().Where(candidate => candidate.Feature >= 17).OrderBy(candidate => candidate.Feature).FirstOrDefault();
             Assert.SkipWhen(jdk is null, "No JDK 17 or later here to draw with.");
             ProcessStartInfo start = new(Path.Combine(jdk!.Home, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java"))
             {

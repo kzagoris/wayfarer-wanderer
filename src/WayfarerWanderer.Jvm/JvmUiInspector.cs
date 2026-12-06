@@ -38,7 +38,7 @@ public sealed class JvmUiInspector : IDisposable
     /// <summary>Returns true only when the launch configuration's effective JDK can be established as Java 17 or newer.
     /// Returns false when the target is older than Java 17 or its version cannot be determined, so attaching the Java 17
     /// inspector agent can never break an otherwise valid launch.</summary>
-    public static bool SupportsTarget(WorkspaceSnapshot snapshot, JvmLaunchConfiguration configuration)
+    public static bool SupportsTarget(WorkspaceSnapshot snapshot, JvmLaunchConfiguration configuration, JdkEnvironment? environment = null)
     {
         JvmModule? module = snapshot.Module(configuration.Module);
         if (module is null) return false;
@@ -47,7 +47,7 @@ public sealed class JvmUiInspector : IDisposable
         {
             try
             {
-                javaHome = LaunchJdks.Home(module, configuration, JdkRegistry.Current);
+                javaHome = (environment ?? JdkEnvironment.Current).ResolveLaunchHome(module, configuration);
             }
             catch (Exception error) when (error is LaunchJdkMissingException or InvalidDataException)
             {
@@ -66,7 +66,7 @@ public sealed class JvmUiInspector : IDisposable
         {
             return false;
         }
-        return ToolingJvms.At(javaHome) is { Feature: >= 17 };
+        return JdkRelease.At(javaHome) is { Feature: >= 17 };
     }
 
     /// <summary>Returns true only when the resolved <c>java</c> executable belongs to a JDK of Java 17 or newer.</summary>
@@ -77,7 +77,7 @@ public sealed class JvmUiInspector : IDisposable
         {
             string? bin = Path.GetDirectoryName(Path.GetFullPath(javaExecutable));
             string? home = bin is not null ? Path.GetDirectoryName(bin) : null;
-            return !string.IsNullOrWhiteSpace(home) && ToolingJvms.At(home) is { Feature: >= 17 };
+            return !string.IsNullOrWhiteSpace(home) && JdkRelease.At(home) is { Feature: >= 17 };
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
         {
@@ -280,7 +280,7 @@ public sealed class JvmUiInspector : IDisposable
         }
         try
         {
-            string found = Path.Combine(ToolingJvms.Find().Home, "bin", name);
+            string found = Path.Combine(JdkEnvironment.Current.FindTooling().Home, "bin", name);
             if (File.Exists(found)) return found;
         }
         catch (ToolingJvmMissingException)

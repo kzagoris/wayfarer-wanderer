@@ -136,7 +136,7 @@ public sealed partial class EditorWindow
         if (!LaunchJdkReady(session, configuration, out string? refused))
         {
             throw new InvalidOperationException(refused
-                ?? (launchMissing is { } missing ? MissingJdks.Say([missing]) : "The launch JDK is not ready"));
+                ?? (launchMissing is { } missing ? JdkEnvironment.Current.SayMissing([missing]) : "The launch JDK is not ready"));
         }
     }
 

@@ -506,7 +506,7 @@ public static class ProjectHosts
     public static ProjectHostOptions Options { get; set; } = ProjectHostOptions.Default;
 
     /// <summary>Finds the tooling JVM a host runs on; tests replace it.</summary>
-    public static Func<ToolingJvm> FindJvm { get; set; } = () => ToolingJvms.Find();
+    public static Func<ToolingJvm> FindJvm { get; set; } = () => JdkEnvironment.Current.FindTooling();
 
     /// <summary>The host for a folder: one running on the tooling JVM already, else one started. A folder not trusted
     /// is refused (<see cref="UntrustedFolderException"/>) before anything starts.</summary>
@@ -632,8 +632,9 @@ public sealed class ProjectHostImporter : IWorkspaceImporter, IImportReporter
         string root = Path.GetFullPath(workspaceRoot);
         JvmProjectHost host = await ProjectHosts.ForAsync(root, cancellationToken).ConfigureAwait(false);
         int evaluated = 0;
-        HostImportParams parameters = new(root, generation, ProjectJdk.Resolve(root)?.Home, HostRequirement.From(ProjectJdk.Requirement(root)), ProjectJdk.MavenProfiles(root), BuildTool,
-            [.. JdkRegistry.Current.All().Select(jdk => new HostJdk(jdk.Name, jdk.Home, jdk.Version, jdk.Feature, jdk.Vendor))],
+        JdkEnvironment jdks = JdkEnvironment.Current;
+        HostImportParams parameters = new(root, generation, jdks.ResolveProject(root)?.Home, HostRequirement.From(jdks.ProjectRequirement(root)), jdks.MavenProfiles(root), BuildTool,
+            [.. jdks.All().Select(jdk => new HostJdk(jdk.Name, jdk.Home, jdk.Version, jdk.Feature, jdk.Vendor))],
             IdeaPlatform.Current.PathVariables(), [.. IdeaPlatform.Current.GlobalLibraries().Select(HostLibrary.From)]);
         JsonElement answer = await host.RequestAsync(HostProtocol.Import, parameters, partial =>
         {

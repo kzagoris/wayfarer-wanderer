@@ -29,25 +29,25 @@ public sealed partial class ProjectStructureDialog
     /// <summary>The JDK table as the page lists it: each JDK's name, version, distribution, home and what it lacks.</summary>
     public IReadOnlyList<string> JdkRows() =>
         [
-            .. JdkRegistry.Current.All().Select(jdk =>
-                $"{jdk.Name}{(jdk.Name == JdkRegistry.Current.ToolingName ? " (Wayfarer's tools)" : string.Empty)}    {jdk.Version}    {JdkRegistry.Distribution(jdk.Vendor)}    {jdk.Home}    {jdk.Origin}{(jdk.Sources is null ? "    no sources" : string.Empty)}"),
-            .. JdkRegistry.Current.MissingKept().Select(jdk => $"{jdk.Name}    missing    {jdk.Home}"),
+            .. JdkEnvironment.Current.Registry.All().Select(jdk =>
+                $"{jdk.Name}{(jdk.Name == JdkEnvironment.Current.Registry.ToolingName ? " (Wayfarer's tools)" : string.Empty)}    {jdk.Version}    {JdkRegistry.Distribution(jdk.Vendor)}    {jdk.Home}    {jdk.Origin}{(jdk.Sources is null ? "    no sources" : string.Empty)}"),
+            .. JdkEnvironment.Current.Registry.MissingKept().Select(jdk => $"{jdk.Name}    missing    {jdk.Home}"),
         ];
 
     /// <summary>The JDKs the page lists: those kept in the table, newest first, then kept ones whose folder is gone.</summary>
     private static List<JdkRow> JdkList()
     {
-        List<JdkRow> rows = [.. JdkRegistry.Current.All().Where(j => j.Origin != JdkOrigin.Detected).OrderByDescending(j => j.Feature).ThenBy(j => j.Name, StringComparer.OrdinalIgnoreCase).Select(j => new JdkRow(j.Name, Jdk: j))];
-        rows.AddRange(JdkRegistry.Current.MissingKept().Select(m => new JdkRow(m.Name, Missing: m)));
+        List<JdkRow> rows = [.. JdkEnvironment.Current.Registry.All().Where(j => j.Origin != JdkOrigin.Detected).OrderByDescending(j => j.Feature).ThenBy(j => j.Name, StringComparer.OrdinalIgnoreCase).Select(j => new JdkRow(j.Name, Jdk: j))];
+        rows.AddRange(JdkEnvironment.Current.Registry.MissingKept().Select(m => new JdkRow(m.Name, Missing: m)));
         return rows;
     }
 
     /// <summary>The JDKs found in the usual install folders and not kept, newest first, which Add offers.</summary>
-    public static IReadOnlyList<Jdk> FoundJdks() => [.. JdkRegistry.Current.All().Where(j => j.Origin == JdkOrigin.Detected).OrderByDescending(j => j.Feature)];
+    public static IReadOnlyList<Jdk> FoundJdks() => [.. JdkEnvironment.Current.Registry.All().Where(j => j.Origin == JdkOrigin.Detected).OrderByDescending(j => j.Feature)];
 
     /// <summary>The name a JDK chosen by name is kept under: a found one is kept first, as choosing it in a box keeps it.</summary>
     public static string KeptName(string name) =>
-        JdkRegistry.Current.Named(name) is { Origin: JdkOrigin.Detected } found ? JdkRegistry.Current.Add(found.Home).Name : name;
+        JdkEnvironment.Current.Registry.Named(name) is { Origin: JdkOrigin.Detected } found ? JdkEnvironment.Current.Registry.Add(found.Home).Name : name;
 
     private void ShowJdks()
     {
@@ -117,7 +117,7 @@ public sealed partial class ProjectStructureDialog
     /// <summary>Keeps a JDK found on this machine in the table, and shows it.</summary>
     public void KeepJdk(string home)
     {
-        selectedJdk = JdkRegistry.Current.Add(home).Name;
+        selectedJdk = JdkEnvironment.Current.Registry.Add(home).Name;
         Changed = true;
         ShowPage();
     }
@@ -126,9 +126,9 @@ public sealed partial class ProjectStructureDialog
     private Control ToolingBand()
     {
         List<ToolingChoice> choices = [new ToolingChoice(AutomaticWords(), null)];
-        choices.AddRange(JdkRegistry.Current.All().Where(j => j.Feature >= ToolingJvms.Minimum).OrderByDescending(j => j.Feature)
+        choices.AddRange(JdkEnvironment.Current.Registry.All().Where(j => j.Feature >= JdkEnvironment.Minimum).OrderByDescending(j => j.Feature)
             .Select(j => new ToolingChoice($"{j.Name} · Java {j.Feature}", j)));
-        string? named = JdkRegistry.Current.ToolingName;
+        string? named = JdkEnvironment.Current.Registry.ToolingName;
         ComboBox box = new()
         {
             MinWidth = 280,
@@ -138,7 +138,7 @@ public sealed partial class ProjectStructureDialog
         };
         box.SelectionChanged += (_, _) =>
         {
-            if (box.SelectedItem is ToolingChoice chosen && !string.Equals(chosen.Jdk?.Name, JdkRegistry.Current.ToolingName, StringComparison.OrdinalIgnoreCase))
+            if (box.SelectedItem is ToolingChoice chosen && !string.Equals(chosen.Jdk?.Name, JdkEnvironment.Current.Registry.ToolingName, StringComparison.OrdinalIgnoreCase))
             {
                 Try(() =>
                 {
@@ -148,14 +148,14 @@ public sealed partial class ProjectStructureDialog
                     }
                     else
                     {
-                        JdkRegistry.Current.ToolingName = null;
+                        JdkEnvironment.Current.Registry.ToolingName = null;
                         ShowPage();
                     }
                 });
             }
         };
         Grid row = FormRows.Of("Wayfarer runs on", new StackPanel { Children = { box } },
-            [FormRows.Note($"The JDK for the Java language server and Wayfarer's own tools; Java {ToolingJvms.Minimum} or later. Projects build with their own JDK, set on the Project page.")]);
+            [FormRows.Note($"The JDK for the Java language server and Wayfarer's own tools; Java {JdkEnvironment.Minimum} or later. Projects build with their own JDK, set on the Project page.")]);
         Border band = new() { BorderThickness = Hairlines.Below, Padding = new Thickness(0, 0, Gaps.Group, Gaps.Wide), Margin = new Thickness(0, 0, 0, Gaps.Wide), Child = row };
         band.Bind(Border.BorderBrushProperty, band.GetResourceObservable(TokenKeys.Divider));
         return band;
@@ -164,20 +164,20 @@ public sealed partial class ProjectStructureDialog
     /// <summary>Automatic, with the JDK it comes to now when nothing is chosen.</summary>
     private static string AutomaticWords()
     {
-        if (JdkRegistry.Current.ToolingName is not null)
+        if (JdkEnvironment.Current.Registry.ToolingName is not null)
         {
             return "Automatic";
         }
         try
         {
-            ToolingJvm jvm = ToolingJvms.Find();
+            ToolingJvm jvm = JdkEnvironment.Current.FindTooling();
             string real = JdkRegistry.Resolved(jvm.Home);
-            string name = JdkRegistry.Current.All().FirstOrDefault(j => PathNames.Same(j.Home, jvm.Home) || PathNames.Same(JdkRegistry.Resolved(j.Home), real))?.Name ?? jvm.Home;
+            string name = JdkEnvironment.Current.Registry.All().FirstOrDefault(j => PathNames.Same(j.Home, jvm.Home) || PathNames.Same(JdkRegistry.Resolved(j.Home), real))?.Name ?? jvm.Home;
             return $"Automatic: {name} · Java {jvm.Feature}";
         }
         catch (ToolingJvmMissingException)
         {
-            return $"Automatic: none of Java {ToolingJvms.Minimum} or later found";
+            return $"Automatic: none of Java {JdkEnvironment.Minimum} or later found";
         }
     }
 
@@ -246,13 +246,13 @@ public sealed partial class ProjectStructureDialog
                 jdk.Sources is null ? [FormRows.Note("Go to Declaration into JDK classes has no sources to show.")] : []));
         }
         detail.Children.Add(FormRows.Of("Origin", Words(OriginWords(jdk?.Origin ?? row.Missing!.Origin))));
-        IReadOnlyList<string> users = JdkRegistry.Current.Users(row.Name, ProjectJdkChoices.Current);
+        IReadOnlyList<string> users = JdkEnvironment.Current.Registry.Users(row.Name, JdkEnvironment.Current.Choices);
         StackPanel usedBy = new() { Orientation = Orientation.Horizontal, Spacing = Gaps.Normal, Children = { Words(users.Count > 0 ? string.Join(", ", users) : "No project on this machine") } };
         if (row.Name == ProjectJdkName())
         {
             usedBy.Children.Add(FactTag("this project's JDK"));
         }
-        if (string.Equals(row.Name, JdkRegistry.Current.ToolingName, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(row.Name, JdkEnvironment.Current.Registry.ToolingName, StringComparison.OrdinalIgnoreCase))
         {
             usedBy.Children.Add(FactTag("Wayfarer runs on it"));
         }
@@ -275,17 +275,17 @@ public sealed partial class ProjectStructureDialog
 
     public void UseForTools(Jdk jdk)
     {
-        if (jdk.Feature < ToolingJvms.Minimum)
+        if (jdk.Feature < JdkEnvironment.Minimum)
         {
-            throw new ArgumentException($"Wayfarer's tools need Java {ToolingJvms.Minimum} or later; {jdk.Name} is Java {jdk.Feature}.");
+            throw new ArgumentException($"Wayfarer's tools need Java {JdkEnvironment.Minimum} or later; {jdk.Name} is Java {jdk.Feature}.");
         }
-        JdkRegistry.Current.ToolingName = (jdk.Origin == JdkOrigin.Detected ? JdkRegistry.Current.Add(jdk.Home) : jdk).Name;
+        JdkEnvironment.Current.Registry.ToolingName = (jdk.Origin == JdkOrigin.Detected ? JdkEnvironment.Current.Registry.Add(jdk.Home) : jdk).Name;
         ShowPage();
     }
 
     public void RenameJdk(string name, string newName)
     {
-        JdkRegistry.Current.Rename(name, newName, ProjectJdkChoices.Current);
+        JdkEnvironment.Current.Registry.Rename(name, newName, JdkEnvironment.Current.Choices);
         selectedJdk = newName;
         Changed = true;
         ShowPage();
@@ -295,8 +295,8 @@ public sealed partial class ProjectStructureDialog
     /// it under <c>~/.jdks</c>.</summary>
     public void RemoveJdk(string name, bool deleteFiles)
     {
-        Jdk? jdk = JdkRegistry.Current.Named(name);
-        if (!JdkRegistry.Current.Remove(name, ProjectJdkChoices.Current))
+        Jdk? jdk = JdkEnvironment.Current.Registry.Named(name);
+        if (!JdkEnvironment.Current.Registry.Remove(name, JdkEnvironment.Current.Choices))
         {
             throw new ArgumentException($"{name} was found where JDKs are installed and is not kept; there is nothing to remove from the table.");
         }
@@ -311,7 +311,7 @@ public sealed partial class ProjectStructureDialog
 
     public void LocateJdk(string name, string home)
     {
-        JdkRegistry.Current.Locate(name, home);
+        JdkEnvironment.Current.Registry.Locate(name, home);
         Changed = true;
         ShowPage();
     }
@@ -322,9 +322,9 @@ public sealed partial class ProjectStructureDialog
         {
             return;
         }
-        Jdk? jdk = JdkRegistry.Current.Named(name);
+        Jdk? jdk = JdkEnvironment.Current.Registry.Named(name);
         CheckBox delete = new() { Content = "Also delete its files", IsVisible = jdk is not null && JdkRegistry.DeletableFolder(jdk) is not null };
-        IReadOnlyList<string> users = JdkRegistry.Current.Users(name, ProjectJdkChoices.Current);
+        IReadOnlyList<string> users = JdkEnvironment.Current.Registry.Users(name, JdkEnvironment.Current.Choices);
         string text = users.Count == 0 ? $"Remove {name} from the JDK table?"
             : $"Remove {name} from the JDK table? These fall back to their own requirement: {string.Join(", ", users)}.";
         if (await Confirm("Remove JDK", text, delete))
@@ -353,7 +353,7 @@ public sealed partial class ProjectStructureDialog
         {
             Try(() =>
             {
-                selectedJdk = JdkRegistry.Current.Add(home).Name;
+                selectedJdk = JdkEnvironment.Current.Registry.Add(home).Name;
                 Changed = true;
                 ShowPage();
             });

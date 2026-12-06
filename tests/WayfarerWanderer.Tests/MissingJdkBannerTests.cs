@@ -18,7 +18,7 @@ public class MissingJdkBannerTests
         // A name and a feature no JDK here has, so the test cannot pass by accident on a machine with every JDK.
         // Letters only: a release in the name (wanted-19…) would be asked for instead of the language level.
         string name = "wanted-" + new string([.. Guid.NewGuid().ToString("N")[..8].Select(c => char.IsDigit(c) ? (char)('g' + c - '0') : c)]);
-        int absent = Math.Max(Environment.Version.Major, JdkRegistry.Current.All().Select(jdk => jdk.Feature).DefaultIfEmpty(0).Max()) + 40;
+        int absent = Math.Max(Environment.Version.Major, JdkEnvironment.Current.Registry.All().Select(jdk => jdk.Feature).DefaultIfEmpty(0).Max()) + 40;
         string root = WorkspaceImportTests.Copy("idea/course");
         string iml = Path.Combine(root, "Course.iml");
         File.WriteAllText(iml, File.ReadAllText(iml).Replace("<orderEntry type=\"inheritedJdk\" />",
@@ -31,7 +31,7 @@ public class MissingJdkBannerTests
         File.WriteAllText(Path.Combine(jdk, "release"), $"JAVA_VERSION=\"{absent}.0.1\"\nIMPLEMENTOR=\"Eclipse Adoptium\"\n");
         WorkspaceTrust.Trust(root);
         Func<ToolingJvm> before = ProjectHosts.FindJvm;
-        ToolingJvm real = ToolingJvms.Find();
+        ToolingJvm real = JdkEnvironment.Current.FindTooling();
         ProjectHosts.FindJvm = () => real;
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
@@ -52,7 +52,7 @@ public class MissingJdkBannerTests
             await window.ChooseJdkAsync();
 
             Assert.Equal(new JdkRequirement(name, absent, null, JdkRequirement.Idea), asked?.Requirement);
-            Assert.Equal(name, JdkRegistry.Current.Named(name)?.Name);
+            Assert.Equal(name, JdkEnvironment.Current.Registry.Named(name)?.Name);
             Assert.False(window.JdkBanner.IsVisible);
             Assert.True(PathNames.Same(Path.GetFullPath(jdk), Assert.Single(window.Session!.Snapshot!.Modules).CompileToolchain.Home!));
         }
@@ -61,7 +61,7 @@ public class MissingJdkBannerTests
             ProjectHosts.FindJvm = before;
             window.Close();
             await ProjectHosts.ReleaseAsync(root);
-            JdkRegistry.Current.Remove(name);
+            JdkEnvironment.Current.Registry.Remove(name);
             WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root) ?? root);
             Directory.Delete(jdk, recursive: true);
         }
@@ -73,7 +73,7 @@ public class MissingJdkBannerTests
         // A name and a feature no JDK here has, so the test cannot pass by accident on a machine with every JDK.
         // Letters only: a release in the name (wanted-19…) would be asked for instead of the language level.
         string name = "wanted-" + new string([.. Guid.NewGuid().ToString("N")[..8].Select(c => char.IsDigit(c) ? (char)('g' + c - '0') : c)]);
-        int absent = Math.Max(Environment.Version.Major, JdkRegistry.Current.All().Select(jdk => jdk.Feature).DefaultIfEmpty(0).Max()) + 40;
+        int absent = Math.Max(Environment.Version.Major, JdkEnvironment.Current.Registry.All().Select(jdk => jdk.Feature).DefaultIfEmpty(0).Max()) + 40;
         string root = WorkspaceImportTests.Copy("idea/course");
         string iml = Path.Combine(root, "Course.iml");
         File.WriteAllText(iml, File.ReadAllText(iml).Replace("<orderEntry type=\"inheritedJdk\" />",
@@ -86,7 +86,7 @@ public class MissingJdkBannerTests
         File.WriteAllText(Path.Combine(jdk, "release"), $"JAVA_VERSION=\"{absent}.0.1\"\nIMPLEMENTOR=\"Eclipse Adoptium\"\n");
         WorkspaceTrust.Trust(root);
         Func<ToolingJvm> before = ProjectHosts.FindJvm;
-        ToolingJvm real = ToolingJvms.Find();
+        ToolingJvm real = JdkEnvironment.Current.FindTooling();
         ProjectHosts.FindJvm = () => real;
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
@@ -102,7 +102,7 @@ public class MissingJdkBannerTests
             window.DownloadJdk = wanted =>
             {
                 asked = wanted;
-                return Task.FromResult<Jdk?>(JdkRegistry.Current.Add(jdk, origin: JdkOrigin.Downloaded));
+                return Task.FromResult<Jdk?>(JdkEnvironment.Current.Registry.Add(jdk, origin: JdkOrigin.Downloaded));
             };
             await window.DownloadMissingJdkAsync();
 
@@ -116,10 +116,10 @@ public class MissingJdkBannerTests
             ProjectHosts.FindJvm = before;
             window.Close();
             await ProjectHosts.ReleaseAsync(root);
-            JdkRegistry.Current.Remove(name);
-            foreach (Jdk kept in JdkRegistry.Current.All().Where(k => PathNames.Same(k.Home, jdk)))
+            JdkEnvironment.Current.Registry.Remove(name);
+            foreach (Jdk kept in JdkEnvironment.Current.Registry.All().Where(k => PathNames.Same(k.Home, jdk)))
             {
-                JdkRegistry.Current.Remove(kept.Name);
+                JdkEnvironment.Current.Registry.Remove(kept.Name);
             }
             WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root) ?? root);
             Directory.Delete(jdk, recursive: true);

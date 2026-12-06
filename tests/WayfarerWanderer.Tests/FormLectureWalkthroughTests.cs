@@ -725,7 +725,7 @@ public sealed class FormLectureWalkthroughTests
                 Assert.SkipWhen(FormPreviewer.Locate() is null, "The form previewer is not staged (build with the JVM host).");
                 Assert.SkipWhen(FormCompiler.Locate() is null, "The form compiler is not staged (build with the JVM host).");
             }
-            Jdk? jdk = JdkRegistry.Current.All().Where(candidate => candidate.Feature >= 17).OrderBy(candidate => candidate.Feature).FirstOrDefault();
+            Jdk? jdk = JdkEnvironment.Current.Registry.All().Where(candidate => candidate.Feature >= 17).OrderBy(candidate => candidate.Feature).FirstOrDefault();
             Assert.SkipWhen(jdk is null, "No JDK 17 or later here to build and draw with.");
             string parent = Directory.CreateTempSubdirectory("wayfarer lecture ").FullName;
             string? root = null;

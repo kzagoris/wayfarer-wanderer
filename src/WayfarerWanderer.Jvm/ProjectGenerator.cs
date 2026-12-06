@@ -145,7 +145,7 @@ public static class ProjectGenerator
             ownsStaging = true;
 
             // The project asks for the chosen JDK by its name in the person's table, so a clone resolves it from its own.
-            Jdk registered = JdkRegistry.Current.Add(values.Jdk);
+            Jdk registered = JdkEnvironment.Current.Registry.Add(values.Jdk);
             values = values with { JdkName = registered.Name };
             WriteTemplateAsync(staging, values, cancellationToken);
             WriteTemplateProvenance(staging, values, cancellationToken);
@@ -760,28 +760,10 @@ public static class ProjectGenerator
         return home;
     }
 
-    private static int JdkVersion(string home)
-    {
-        string release = Path.Combine(home, "release");
-        string? declared = File.ReadLines(release).FirstOrDefault(line =>
-            line.StartsWith("JAVA_VERSION=", StringComparison.Ordinal));
-        if (declared is null)
-        {
-            throw new ProjectGenerationException("The selected JDK release file does not declare a valid Java version.");
-        }
-        string raw = declared["JAVA_VERSION=".Length..].Trim().Trim('"');
-        string[] parts = raw.Split('-', 2)[0].Split('.');
-        int version;
-        if (parts.Length >= 2 && parts[0] == "1" && int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out int legacy))
-        {
-            version = legacy;
-        }
-        else if (!int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out version))
-        {
-            throw new ProjectGenerationException("The selected JDK release file does not declare a valid Java version.");
-        }
-        return version;
-    }
+    private static int JdkVersion(string home) =>
+        JdkRelease.FeatureAt(home) is int version and > 0
+            ? version
+            : throw new ProjectGenerationException("The selected JDK release file does not declare a valid Java version.");
 
     private static bool RequiresWorkspaceTrust(string projectPath)
         => !WorkspaceTrust.Trusts(Path.GetFullPath(projectPath));

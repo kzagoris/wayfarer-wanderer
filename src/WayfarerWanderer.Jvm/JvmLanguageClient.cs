@@ -291,7 +291,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     private static object InitializationOptions(string[] bundles, WorkspaceSnapshot? snapshot) => snapshot switch
     {
         { BuildSystem: JvmBuildSystem.Idea } => new { bundles, settings = IdeaLanguageSettings.Document(snapshot) },
-        not null => new { bundles, settings = BuildLanguageSettings.Document(snapshot) },
+        not null => new { bundles, settings = JdkEnvironment.Current.BuildSettings(snapshot) },
         null => new { bundles },
     };
 
@@ -311,7 +311,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             await RequestAsync("intellij/reloadWorkspace", new { initializationOptions = InitializationOptions(bundles, next) }, cancel).ConfigureAwait(false);
             return;
         }
-        object settings = next.BuildSystem == JvmBuildSystem.Idea ? IdeaLanguageSettings.Document(next) : BuildLanguageSettings.Document(next);
+        object settings = next.BuildSystem == JvmBuildSystem.Idea ? IdeaLanguageSettings.Document(next) : JdkEnvironment.Current.BuildSettings(next);
         await NotifyAsync("workspace/didChangeConfiguration", new { settings }, cancel).ConfigureAwait(false);
         object[] changes = [.. BuildFiles(next).Select(path => new { uri = new Uri(path).AbsoluteUri, type = 2 })];
         if (changes.Length == 0)
@@ -583,7 +583,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
                     return snapshot switch
                     {
                         { BuildSystem: JvmBuildSystem.Idea } => IdeaLanguageSettings.Value(snapshot, section),
-                        not null => BuildLanguageSettings.Value(snapshot, section),
+                        not null => JdkEnvironment.Current.BuildSetting(snapshot, section),
                         null => null,
                     };
                 }).ToArray(); break;

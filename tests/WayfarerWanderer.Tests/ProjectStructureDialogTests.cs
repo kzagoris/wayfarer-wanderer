@@ -28,7 +28,7 @@ public class ProjectStructureDialogTests
         File.WriteAllText(Path.Combine(gone, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java"), string.Empty);
         File.WriteAllText(Path.Combine(gone, "release"), "JAVA_VERSION=\"11.0.99\"\nIMPLEMENTOR=\"Azul Systems, Inc.\"\n");
         string goneName = "gone-" + Guid.NewGuid().ToString("N")[..6];
-        JdkRegistry.Current.Add(gone, goneName);
+        JdkEnvironment.Current.Registry.Add(gone, goneName);
         Directory.Delete(gone, recursive: true);
         WorkspaceTrust.Trust(root);
         EditorWindow window = EditorApplication.CreateWindow(null);
@@ -177,7 +177,7 @@ public class ProjectStructureDialogTests
         {
             window.Close();
             IdeaPlatform.Current.SetPathVariable(variable, null);
-            JdkRegistry.Current.Remove(goneName);
+            JdkEnvironment.Current.Registry.Remove(goneName);
             await ProjectHosts.ReleaseAsync(root);
             WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root) ?? root);
         }

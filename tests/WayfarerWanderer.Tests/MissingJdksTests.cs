@@ -22,14 +22,15 @@ public sealed class MissingJdksTests : IDisposable
             Module("cli", Missing(project), Missing(project)),
             Module("whole", new JvmToolchain("/jdks/21", 21, null), new JvmToolchain("/jdks/21", 21, null)));
 
-        IReadOnlyList<MissingJdk> missing = MissingJdks.Of(snapshot);
+        JdkEnvironment environment = JdkEnvironment.Current;
+        IReadOnlyList<MissingJdk> missing = environment.Missing(snapshot);
         Assert.Equal([new MissingJdk("api", seventeen), new MissingJdk(null, project)], missing);
-        Assert.Equal("Module 'api' needs JDK 17 (any vendor), and 1 more. No installed JDK matches.", MissingJdks.Say(missing));
-        Assert.Equal("The project needs JDK 21 (temurin). No installed JDK matches.", MissingJdks.Say([new MissingJdk(null, project)]));
+        Assert.Equal("Module 'api' needs JDK 17 (any vendor), and 1 more. No installed JDK matches.", environment.SayMissing(missing));
+        Assert.Equal("The project needs JDK 21 (temurin). No installed JDK matches.", environment.SayMissing([new MissingJdk(null, project)]));
         Assert.Equal("Module 'app' needs the JDK named corretto-11. No installed JDK matches.",
-            MissingJdks.Say([new MissingJdk("app", new JdkRequirement("corretto-11", null, null, JdkRequirement.Idea))]));
-        Assert.Empty(MissingJdks.Of(null));
-        Assert.Empty(MissingJdks.Of(Snapshot(Module("whole", new JvmToolchain(null, null, null), new JvmToolchain(null, null, null)))));
+            environment.SayMissing([new MissingJdk("app", new JdkRequirement("corretto-11", null, null, JdkRequirement.Idea))]));
+        Assert.Empty(environment.Missing(null));
+        Assert.Empty(environment.Missing(Snapshot(Module("whole", new JvmToolchain(null, null, null), new JvmToolchain(null, null, null)))));
     }
 
     [Fact]
@@ -37,8 +38,8 @@ public sealed class MissingJdksTests : IDisposable
     {
         Jdk a = new("a", "/a", "17.0.1", 17, null, JdkOrigin.Added);
         Jdk b = new("b", "/b", "21.0.1", 21, null, JdkOrigin.Detected);
-        Assert.Equal([a], MissingJdks.Candidates(new JdkRequirement(null, 17, null), [a, b]));
-        Assert.Equal([a, b], MissingJdks.Candidates(new JdkRequirement("named", null, null), [a, b]));
+        Assert.Equal([a], JdkEnvironment.CandidatesFor(new JdkRequirement(null, 17, null), [a, b]));
+        Assert.Equal([a, b], JdkEnvironment.CandidatesFor(new JdkRequirement("named", null, null), [a, b]));
     }
 
     [Fact]
@@ -50,7 +51,7 @@ public sealed class MissingJdksTests : IDisposable
         ProjectJdkChoices choices = new(null);
         string project = Directory.CreateDirectory(Path.Combine(root, "project")).FullName;
 
-        Jdk kept = MissingJdks.Choose(project, new MissingJdk(null, new JdkRequirement("temurin-21", 21, "temurin", JdkRequirement.Project)), detected, registry, choices);
+        Jdk kept = new JdkEnvironment(registry, choices).ChooseMissing(project, new MissingJdk(null, new JdkRequirement("temurin-21", 21, "temurin", JdkRequirement.Project)), detected);
         Assert.Equal(kept.Name, choices.Chosen(project));
         Assert.Equal(kept.Home, registry.Named(kept.Name)?.Home);
         Assert.False(File.Exists(ProjectJdk.FileOf(project)), "the shared project file is not written");
@@ -64,13 +65,13 @@ public sealed class MissingJdksTests : IDisposable
         string home = FakeJdk("c", "11.0.25", "Azul Systems, Inc.");
         Jdk chosen = new JdkRegistry(null, () => [home], Path.Combine(root, "no-intellij")).All()[0];
 
-        Jdk kept = MissingJdks.Choose(root, new MissingJdk("app", new JdkRequirement("corretto-11", 11, null, JdkRequirement.Idea)), chosen, registry, choices);
+        Jdk kept = new JdkEnvironment(registry, choices).ChooseMissing(root, new MissingJdk("app", new JdkRequirement("corretto-11", 11, null, JdkRequirement.Idea)), chosen);
         Assert.Equal("corretto-11", kept.Name);
         Assert.Null(choices.Chosen(root));
 
         string other = FakeJdk("d", "17.0.3", "Eclipse Adoptium");
         Jdk gradle = new JdkRegistry(null, () => [other], Path.Combine(root, "no-intellij")).All()[0];
-        Jdk registered = MissingJdks.Choose(root, new MissingJdk("api", new JdkRequirement(null, 17, null, JdkRequirement.GradleToolchain)), gradle, registry, choices);
+        Jdk registered = new JdkEnvironment(registry, choices).ChooseMissing(root, new MissingJdk("api", new JdkRequirement(null, 17, null, JdkRequirement.GradleToolchain)), gradle);
         Assert.Equal(JdkOrigin.Added, registered.Origin);
     }
 

@@ -469,7 +469,7 @@ public sealed class JdkDownloader
     {
         foreach (string candidate in Folders(staging, 4))
         {
-            if (ToolingJvms.At(candidate) is null)
+            if (JdkRelease.At(candidate) is null)
             {
                 continue;
             }
@@ -513,7 +513,7 @@ public sealed class JdkDownloader
     }
 
     private string? HomeIn(string target) =>
-        Directory.Exists(target) ? Folders(target, 3).FirstOrDefault(folder => ToolingJvms.At(folder) is not null) : null;
+        Directory.Exists(target) ? Folders(target, 3).FirstOrDefault(folder => JdkRelease.At(folder) is not null) : null;
 
     private void CheckSpace(long size)
     {
