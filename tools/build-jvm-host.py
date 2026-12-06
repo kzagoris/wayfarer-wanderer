@@ -4,7 +4,8 @@ previewer and stages them under artifacts/jvm-host, artifacts/fxml-previewer, ar
 artifacts/form-compiler and artifacts/form-previewer.
 
 All five are built by the host's checked-in Gradle wrapper (jvm/project-host; the previewers, jvm/fxml-previewer,
-jvm/compose-previewer and jvm/form-previewer, and the form compiler, jvm/form-compiler, are subprojects of its build), whose distribution
+jvm/compose-previewer and jvm/form-previewer, the form compiler, jvm/form-compiler, and the wire they share,
+jvm/preview-wire, are subprojects of its build), whose distribution
 checksum, dependency locks and verification metadata are pinned. Building needs a JDK 21 or later: JAVA_HOME when it
 names one, else the java on PATH. A clean clone also needs network access once, for the Gradle distribution and the
 dependencies.

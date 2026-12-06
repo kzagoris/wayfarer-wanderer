@@ -95,7 +95,7 @@ final class Wire {
     }
 
     /** A member by its name in any case, as System.Text.Json's web defaults read them. */
-    private static Object member(Map<?, ?> members, String name) {
+    static Object member(Map<?, ?> members, String name) {
         if (members.containsKey(name)) {
             return members.get(name);
         }

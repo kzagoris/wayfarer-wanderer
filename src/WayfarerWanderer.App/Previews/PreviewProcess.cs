@@ -39,7 +39,7 @@ public class PreviewProcess<TRequest> : IPreviewTransport<TRequest> where TReque
     private bool ended;
     private bool disposed;
 
-    protected PreviewProcess(Process process)
+    public PreviewProcess(Process process)
     {
         this.process = process;
         Task heard = ChildProcesses.Hear(process, Heard, line =>
@@ -55,6 +55,25 @@ public class PreviewProcess<TRequest> : IPreviewTransport<TRequest> where TReque
     public event EventHandler<PreviewReply>? Replied;
 
     public event EventHandler<string>? Ended;
+
+    /// <summary>The previewer's process started for a target, or why it cannot be: no module read, no JDK or classpath,
+    /// no previewer in this copy of Wayfarer, or a JDK that would not start.</summary>
+    public static (IPreviewTransport<TRequest>? Transport, string? WhyNot) Start(Previewer previewer, PreviewTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(previewer);
+        ArgumentNullException.ThrowIfNull(target);
+        if (target.Module is not { } module)
+        {
+            return (null, "The preview draws once the project is read");
+        }
+        if (previewer.Locate() is not { } jar)
+        {
+            return (null, $"The {previewer.Name} is missing from this copy of Wayfarer");
+        }
+        (ProcessStartInfo? start, string? whyNot) = previewer.Command(module, jar);
+        (Process? process, string? failed) = Start(start, whyNot);
+        return process is null ? (null, failed) : (new PreviewProcess<TRequest>(process), null);
+    }
 
     /// <summary>A previewer's command started with its pipes, or why it could not be: no command (with
     /// <paramref name="whyNot"/>), or a JDK that would not start.</summary>

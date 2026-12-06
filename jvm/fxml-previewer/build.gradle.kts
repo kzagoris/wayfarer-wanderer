@@ -18,6 +18,7 @@ val javafxPlatform: String = providers.gradleProperty("javafxPlatform").orNull ?
 tasks.named<JavaCompile>("compileJava") { options.release = 17 }
 
 dependencies {
+    implementation(project(":preview-wire"))
     for (module in listOf("base", "graphics", "controls", "fxml")) {
         compileOnly("org.openjfx:javafx-$module:$javafxApi:linux") { isTransitive = false }
         testImplementation("org.openjfx:javafx-$module:$javafxTest:$javafxPlatform") { isTransitive = false }
@@ -31,7 +32,7 @@ tasks.test {
     // The wire's golden examples, shared with the C# tests.
     systemProperty("wayfarer.previewProtocol", file("protocol").absolutePath)
     // The tests start the previewer as its own process: with JavaFX (as a project's classpath has it) and without.
-    val main = sourceSets.main.get().output
+    val main = sourceSets.main.get().output + configurations.runtimeClasspath.get()
     val withJavaFx = main + sourceSets.test.get().output + configurations.testRuntimeClasspath.get()
     jvmArgumentProviders.add(CommandLineArgumentProvider {
         listOf("-Dwayfarer.previewerClasspath=${withJavaFx.asPath}", "-Dwayfarer.previewerAlone=${main.asPath}")

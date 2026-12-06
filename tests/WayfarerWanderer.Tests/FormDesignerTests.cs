@@ -11,6 +11,7 @@ using Passenger.Text;
 using SkiaSharp;
 using WayfarerWanderer.App;
 using WayfarerWanderer.App.Forms;
+using WayfarerWanderer.App.Previews;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.Jvm;
 
@@ -485,7 +486,7 @@ public sealed class FormDesignerTests : IDisposable
 
     /// <summary>A form previewer that draws a 200 × 120 frame of each text at once: the root's box the whole frame, and
     /// each component under it stacked down from the top, 30 high and 10 apart, each pointing at its element's name.</summary>
-    private sealed class StubTransport : IFormPreviewTransport
+    private sealed class StubTransport : IPreviewTransport<FormPreviewRequest>
     {
         public List<FormPreviewRequest> Requests { get; } = [];
 

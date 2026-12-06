@@ -9,6 +9,7 @@ using Passenger.Text;
 using SkiaSharp;
 using WayfarerWanderer.App;
 using WayfarerWanderer.App.Fxml;
+using WayfarerWanderer.App.Previews;
 using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.Tests;
@@ -308,8 +309,8 @@ public sealed class FxmlPreviewPaneTests : IDisposable
     public void AnOlderAnswerLeavesTheNewerDrawingWatchedForAHang()
     {
         StubTransport held = new() { Holding = true };
-        using FxmlPreviewHost host = new() { Connect = _ => (held, null) };
-        FxmlPreviewTarget a = new(view, root, null);
+        using PreviewHost<FxmlPreviewRequest> host = new(Previewer.Fxml, "The preview stopped answering") { Connect = _ => (held, null) };
+        PreviewTarget a = new(view, root, null);
         FxmlPreviewRequest request = new() { Sequence = 1, Path = view, Xaml = View };
         Assert.Null(host.Send(a, request));
         Assert.Null(host.Send(a, request with { Sequence = 2 }));
@@ -340,7 +341,7 @@ public sealed class FxmlPreviewPaneTests : IDisposable
     public void TheHostKeepsOnePreviewerPerModuleAndStartsAnotherAfterARestart()
     {
         List<StubTransport> started = [];
-        using FxmlPreviewHost host = new()
+        using PreviewHost<FxmlPreviewRequest> host = new(Previewer.Fxml, "The preview stopped answering")
         {
             Connect = _ =>
             {
@@ -349,7 +350,7 @@ public sealed class FxmlPreviewPaneTests : IDisposable
                 return (made, null);
             },
         };
-        FxmlPreviewTarget a = new(view, root, null);
+        PreviewTarget a = new(view, root, null);
         FxmlPreviewRequest request = new() { Sequence = 1, Path = view, Xaml = View };
         Assert.Null(host.Send(a, request));
         Assert.Null(host.Send(a, request with { Sequence = 2 }));
@@ -361,7 +362,7 @@ public sealed class FxmlPreviewPaneTests : IDisposable
         Assert.Null(host.Send(a, request with { Sequence = 3 }));
         Assert.Equal(2, host.Started);
         host.Connect = _ => (null, "No JDK");
-        Assert.Equal("No JDK", host.Send(new FxmlPreviewTarget(view, Path.Combine(root, "other"), null), request with { Sequence = 4 }));
+        Assert.Equal("No JDK", host.Send(new PreviewTarget(view, Path.Combine(root, "other"), null), request with { Sequence = 4 }));
         Assert.True(started[1].Disposed);
     }
 
@@ -470,7 +471,7 @@ public sealed class FxmlPreviewPaneTests : IDisposable
     /// and the Label's inside it, each pointing at its tag's name in the text sent; an error at line 3, column 6 while
     /// <see cref="Broken"/>, nothing to draw while <see cref="Nothing"/>, and its answers held for <see cref="Answer"/>
     /// while <see cref="Holding"/>.</summary>
-    internal sealed class StubTransport : IFxmlPreviewTransport
+    internal sealed class StubTransport : IPreviewTransport<FxmlPreviewRequest>
     {
         private readonly Dictionary<int, PreviewReply> held = [];
 

@@ -39,7 +39,7 @@ import wayfarer.forms.FormElements;
  * thread, headless, in Metal. Each component's box is in the design's units, in pre-order, at its element's start tag.
  * A module's own component that fails while it is created, laid out or painted is drawn again as a placeholder.
  */
-final class FormRenderer {
+final class FormRenderer implements Preview.Drawing<Wire.Request> {
     /** How many of a module's own component classes may fail in one drawing before it gives up. */
     private static final int ATTEMPTS = 6;
     /** Maximum pixels in one rendered PNG (4096 × 4096 = 16 MP, ~64 MiB ARGB) so a large request cannot OOM the JVM. */
@@ -64,7 +64,8 @@ final class FormRenderer {
         }
     }
 
-    Wire.Reply draw(Wire.Request request) {
+    @Override
+    public Wire.Reply draw(Wire.Request request) {
         int sequence = request.sequence();
         double scale = request.scale();
         String text = FormStandIns.strip(request.xaml());

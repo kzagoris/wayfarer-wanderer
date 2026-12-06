@@ -4,8 +4,7 @@ plugins { java }
 // the editor's preview pane. It runs on the module's JDK with the module's runtime classpath, so Compose, Skiko, Kotlin
 // and coroutines are compileOnly here and nothing of them is bundled. It is written in Java, calling the Compose
 // compiler's form of a composable (a static method taking the composer and its change flags) by reflection, so it needs
-// no Compose compiler and draws with whichever Compose the module has. The wire's JSON, replies and PNG writer are the
-// FXML previewer's (same package), carried into this jar.
+// no Compose compiler and draws with whichever Compose the module has. The preview wire is staged in lib/ beside it.
 val composeApi = "1.12.1"
 val skikoApi = "0.150.1"
 val composeTest = "1.12.1"
@@ -25,10 +24,8 @@ tasks.named<JavaCompile>("compileJava") {
 }
 tasks.named<JavaCompile>("compileTestJava") { options.compilerArgs.add("-Xlint:-classfile") }
 
-val fxmlPreviewer = project(":fxml-previewer")
-
 dependencies {
-    implementation(fxmlPreviewer)
+    implementation(project(":preview-wire"))
     for (module in listOf(
         "org.jetbrains.compose.ui:ui-desktop:$composeApi",
         "org.jetbrains.compose.ui:ui-unit-desktop:$composeApi",
@@ -50,7 +47,7 @@ tasks.test {
     // The wire's golden examples, shared with the C# tests.
     systemProperty("wayfarer.composePreviewProtocol", file("protocol").absolutePath)
     // The tests start the previewer as its own process: with Compose (as a module's classpath has it) and without.
-    val main = sourceSets.main.get().output + fxmlPreviewer.sourceSets.main.get().output
+    val main = sourceSets.main.get().output + configurations.runtimeClasspath.get()
     val withCompose = main + sourceSets.test.get().output + configurations.testRuntimeClasspath.get()
     jvmArgumentProviders.add(CommandLineArgumentProvider {
         listOf("-Dwayfarer.previewerClasspath=${withCompose.asPath}", "-Dwayfarer.previewerAlone=${main.asPath}")
@@ -59,7 +56,4 @@ tasks.test {
 
 tasks.jar {
     manifest { attributes("Main-Class" to "wayfarer.preview.ComposePreviewMain") }
-    from(fxmlPreviewer.sourceSets.main.get().output) {
-        include("wayfarer/preview/Json*.class", "wayfarer/preview/Wire*.class", "wayfarer/preview/Png*.class")
-    }
 }

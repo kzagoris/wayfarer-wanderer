@@ -11,8 +11,7 @@ namespace WayfarerWanderer.App.Previews;
 /// A previewer that answers nothing for <see cref="HungAfter"/> (code that never returns) is stopped and started again
 /// with the next drawing. Answers and its end are told on the UI thread. The window starts none for a folder it does not
 /// trust.</summary>
-public class PreviewHost<TTarget, TRequest> : IDisposable
-    where TTarget : PreviewTarget
+public class PreviewHost<TRequest> : IDisposable
     where TRequest : PreviewRequest
 {
     /// <summary>How many previewers are kept while no preview shows: one, the last one's.</summary>
@@ -30,15 +29,16 @@ public class PreviewHost<TTarget, TRequest> : IDisposable
 
     /// <param name="connect">Starts the window's own previewer for a target.</param>
     /// <param name="hungWords">What is said of a previewer that stopped answering.</param>
-    protected PreviewHost(Func<TTarget, (IPreviewTransport<TRequest>? Transport, string? WhyNot)> connect, string hungWords)
+    public PreviewHost(Previewer previewer, string hungWords)
     {
-        Connect = connect;
+        ArgumentNullException.ThrowIfNull(previewer);
+        Connect = target => PreviewProcess<TRequest>.Start(previewer, target);
         this.hungWords = hungWords;
     }
 
     /// <summary>Starts a previewer for a target, or says why it cannot be: the previewer's process unless a test gives
     /// its own.</summary>
-    public Func<TTarget, (IPreviewTransport<TRequest>? Transport, string? WhyNot)> Connect { get; set; }
+    public Func<PreviewTarget, (IPreviewTransport<TRequest>? Transport, string? WhyNot)> Connect { get; set; }
 
     /// <summary>How many previewers were started: for tests.</summary>
     public int Started { get; private set; }
@@ -57,7 +57,7 @@ public class PreviewHost<TTarget, TRequest> : IDisposable
 
     /// <summary>Sends a request to the target's previewer, starting it first where none runs for it; null once sent, else
     /// why it could not be.</summary>
-    public string? Send(TTarget target, TRequest request)
+    public string? Send(PreviewTarget target, TRequest request)
     {
         UiThread.Check();
         if (disposed)

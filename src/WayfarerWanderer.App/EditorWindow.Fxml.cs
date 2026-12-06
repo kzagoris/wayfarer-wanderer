@@ -5,6 +5,7 @@ using Passenger.Core;
 using Passenger.Text;
 using WayfarerWanderer.App.Designer;
 using WayfarerWanderer.App.Fxml;
+using WayfarerWanderer.App.Previews;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Navigation;
 using WayfarerWanderer.Jvm;
@@ -24,7 +25,7 @@ public enum FxmlViewMode
 /// (<see cref="FxmlPreviewPane"/>), drawn again as typing pauses, a click on it going to the element's tag and the caret's
 /// element outlined in it. Design puts the palette and component tree left of the same drawing and the Inspector right of
 /// it (<see cref="FxmlDesignerView"/>), the editor kept but given no width, so every designer change is an edit of its text
-/// with its undo. The mode chosen is kept for the folder. The previewer (<see cref="FxmlPreviewHost"/>) runs the project's
+/// with its undo. The mode chosen is kept for the folder. The previewer (<see cref="PreviewHost{TRequest}"/>) runs the project's
 /// JavaFX code, so a folder not trusted starts none and says why.</summary>
 public sealed partial class EditorWindow
 {
@@ -40,7 +41,8 @@ public sealed partial class EditorWindow
     private DesignerLayout designerLayout = null!;
 
     /// <summary>The window's FXML previewer.</summary>
-    public FxmlPreviewHost FxmlPreviews { get; } = new();
+    public PreviewHost<FxmlPreviewRequest> FxmlPreviews { get; } =
+        new(Previewer.Fxml, "The preview stopped answering: it starts again as you type");
 
     /// <summary>What the preview pane shows.</summary>
     public FxmlPreviewModel FxmlPreviewModel { get; private set; } = null!;
@@ -307,7 +309,7 @@ public sealed partial class EditorWindow
             .Where(m => PathNames.IsUnder(request.Path, m.Root))
             .OrderByDescending(m => m.Root.Length)
             .FirstOrDefault();
-        FxmlPreviewTarget target = new(request.Path, session.Root, module);
+        PreviewTarget target = new(request.Path, session.Root, module);
         return FxmlPreviews.Send(target, module is null ? request : request with { ResourceRoots = FxmlPreviewer.ResourceRoots(module) });
     }
 

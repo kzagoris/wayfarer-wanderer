@@ -25,7 +25,7 @@ import org.jetbrains.skia.Surface;
  * takes the largest default. What is only in Kotlin's signatures (an inline class's mangled name, a default argument) is
  * looked up by reflection, so one jar draws with every Compose version from 1.6 on.
  */
-final class ComposeRenderer implements ComposePreviewMain.Drawing {
+final class ComposeRenderer implements Preview.Drawing<ComposeRequests.Request> {
     /** The largest side, in dp, of a preview that names none. */
     static final int DEFAULT_LARGEST_DP = 2000;
 

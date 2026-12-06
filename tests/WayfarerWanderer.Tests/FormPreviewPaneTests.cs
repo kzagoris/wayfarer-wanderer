@@ -10,6 +10,7 @@ using SkiaSharp;
 using WayfarerWanderer.App;
 using WayfarerWanderer.App.Designer;
 using WayfarerWanderer.App.Forms;
+using WayfarerWanderer.App.Previews;
 using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.Tests;
@@ -363,7 +364,7 @@ public sealed class FormPreviewPaneTests : IDisposable
     public void TheHostWatchesForAHangAndStartsAnotherPreviewerAfterARestart()
     {
         List<StubTransport> started = [];
-        using FormPreviewHost host = new()
+        using PreviewHost<FormPreviewRequest> host = new(Previewer.Form, "The preview stopped answering")
         {
             Connect = _ =>
             {
@@ -372,7 +373,7 @@ public sealed class FormPreviewPaneTests : IDisposable
                 return (made, null);
             },
         };
-        FormPreviewTarget target = new(form, root, null);
+        PreviewTarget target = new(form, root, null);
         FormPreviewRequest request = new() { Sequence = 1, Path = form, Xaml = Form };
         Assert.Null(host.Send(target, request));
         Assert.True(host.IsWaiting);
@@ -540,7 +541,7 @@ public sealed class FormPreviewPaneTests : IDisposable
     /// <summary>A form previewer that draws a 200 × 120 frame of each text at once: the root JPanel's box the whole frame,
     /// the JTextField's and the JButton's inside it, each pointing at its element's name in the text sent; an error at line
     /// 3, column 6 while <see cref="Broken"/>, and its answers held for <see cref="Answer"/> while <see cref="Holding"/>.</summary>
-    private sealed class StubTransport : IFormPreviewTransport
+    private sealed class StubTransport : IPreviewTransport<FormPreviewRequest>
     {
         private readonly Dictionary<int, PreviewReply> held = [];
 
