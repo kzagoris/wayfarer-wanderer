@@ -28,10 +28,6 @@ public sealed partial class EditorWindow
     /// launcher opens nothing.</summary>
     public IReadOnlyList<Uri> Browsed => browsed;
 
-    /// <summary>Finds a declaration in place of the language servers (a file and a place in it, or null for none): for
-    /// tests, which run none.</summary>
-    public Func<string, TextPosition, CancellationToken, Task<(string Path, TextPosition At)?>>? DeclarationFinder { get; set; }
-
     /// <summary>What an address written in a file's comment or string opens (<see cref="DocumentDecorations.Addresses"/>):
     /// a web address in the browser, a file address on this machine its file or folder once followed, so drawing it asks
     /// nothing of the disk (<see cref="FoundPaths.OfFileAddress"/>); null for any other, which stays text.</summary>
@@ -138,28 +134,14 @@ public sealed partial class EditorWindow
     /// for the ask only where <paramref name="startServer"/>.</summary>
     private async Task<(string Path, TextPosition At)?> DeclarationAsync(string path, TextPosition at, bool startServer, CancellationToken cancel)
     {
-        if (DeclarationFinder is { } finder)
-        {
-            return await finder(path, at, cancel);
-        }
         if (Language(path) is null || (startServer ? !SemanticAvailable() : RunningServerFor(path) is null))
         {
             return null;
         }
         try
         {
-            JvmLanguageClient client = await LanguageClientAsync(path, cancel);
-            JsonElement answer = await client.RequestAsync("textDocument/definition", new { textDocument = DocumentId(path), position = Point(at) }, cancel);
-            if (FirstDeclaration(answer) is { } fileTarget)
-            {
-                return fileTarget;
-            }
-            if (FirstVirtualDeclaration(answer) is { } jdtTarget && jdtTarget.Uri.StartsWith("jdt://", StringComparison.OrdinalIgnoreCase))
-            {
-                string? materialized = await MaterializeJdtClassAsync(client, jdtTarget.Uri, cancel);
-                return materialized is null ? null : (materialized, jdtTarget.At);
-            }
-            return null;
+            return await LanguageSession.DeclarationAsync(path, at.Line, at.Column, cancel) is { } declared
+                ? (declared.Path, new TextPosition(declared.Line, declared.Column)) : null;
         }
         catch (Exception error) when (error is IOException or InvalidOperationException or JsonException or KeyNotFoundException)
         {
@@ -168,28 +150,9 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>The first non-file URI declaration target (such as JDT LS's <c>jdt://</c> for JDK and library classes).</summary>
-    public static (string Uri, TextPosition At)? FirstVirtualDeclaration(JsonElement answer)
-    {
-        List<JsonElement> places = answer.ValueKind switch
-        {
-            JsonValueKind.Array => [.. answer.EnumerateArray()],
-            JsonValueKind.Object => [answer],
-            _ => [],
-        };
-        foreach (JsonElement place in places)
-        {
-            string? uri = place.TryGetProperty("targetUri", out JsonElement target) ? target.GetString()
-                : place.TryGetProperty("uri", out JsonElement plain) ? plain.GetString() : null;
-            JsonElement range = place.TryGetProperty("targetSelectionRange", out JsonElement named) ? named
-                : place.TryGetProperty("range", out JsonElement whole) ? whole : default;
-            if (uri is null || range.ValueKind != JsonValueKind.Object || !Uri.TryCreate(uri, UriKind.Absolute, out Uri? parsed) || parsed.IsFile)
-            {
-                continue;
-            }
-            return (uri, PositionOf(range.GetProperty("start")));
-        }
-        return null;
-    }
+    public static (string Uri, TextPosition At)? FirstVirtualDeclaration(JsonElement answer) =>
+        JvmLanguageSession.FirstVirtualDeclaration(answer) is { } virtualTarget
+            ? (virtualTarget.Uri, new TextPosition(virtualTarget.Line, virtualTarget.Column)) : null;
 
     /// <summary>The folder JDK and library classes Go to Declaration reaches are written to, read-only, one folder each: the
     /// state's own in the user's temporary folder (<see cref="UserTemporary.Of"/>), made the user's alone before anything is
@@ -200,59 +163,10 @@ public sealed partial class EditorWindow
     /// link or another user's (a shared /tmp), whose files are never written nor read as a class's source.</summary>
     public static string OwnJdtSources() => PathNames.Canonical(UserTemporary.Own(JdtSources));
 
-    /// <summary>Asks JDT LS for the source (from attached <c>-sources.jar</c> or JDK <c>src.zip</c>) or decompiled stub of
-    /// a <c>jdt://</c> class and writes it to a read-only cache file so the editor can open and highlight it.</summary>
-    private static async Task<string?> MaterializeJdtClassAsync(JvmLanguageClient client, string jdtUri, CancellationToken cancel)
-    {
-        JsonElement contents = await client.RequestAsync("java/classFileContents", new { uri = jdtUri }, cancel);
-        if (contents.ValueKind != JsonValueKind.String || contents.GetString() is not { Length: > 0 } source)
-        {
-            return null;
-        }
-        string hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(jdtUri)))[..12];
-        string fileName = "Class";
-        if (Uri.TryCreate(jdtUri, UriKind.Absolute, out Uri? parsed))
-        {
-            string segment = Path.GetFileNameWithoutExtension(Uri.UnescapeDataString(parsed.AbsolutePath));
-            if (segment.Length > 0)
-            {
-                fileName = string.Concat(segment.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
-            }
-        }
-        string cacheDir = UserTemporary.Own(Path.Combine(OwnJdtSources(), hash));
-        string target = Path.Combine(cacheDir, fileName + ".java");
-        if (File.Exists(target))
-        {
-            File.SetAttributes(target, FileAttributes.Normal);
-        }
-        File.WriteAllText(target, source);
-        File.SetAttributes(target, FileAttributes.ReadOnly);
-        return target;
-    }
-
     /// <summary>The first place a definition answer names in a file on disk: a Location, a list of them, or LocationLinks.</summary>
-    public static (string Path, TextPosition At)? FirstDeclaration(JsonElement answer)
-    {
-        List<JsonElement> places = answer.ValueKind switch
-        {
-            JsonValueKind.Array => [.. answer.EnumerateArray()],
-            JsonValueKind.Object => [answer],
-            _ => [],
-        };
-        foreach (JsonElement place in places)
-        {
-            string? uri = place.TryGetProperty("targetUri", out JsonElement target) ? target.GetString()
-                : place.TryGetProperty("uri", out JsonElement plain) ? plain.GetString() : null;
-            JsonElement range = place.TryGetProperty("targetSelectionRange", out JsonElement named) ? named
-                : place.TryGetProperty("range", out JsonElement whole) ? whole : default;
-            if (uri is null || range.ValueKind != JsonValueKind.Object || !Uri.TryCreate(uri, UriKind.Absolute, out Uri? file) || !file.IsFile)
-            {
-                continue;
-            }
-            return (file.LocalPath, PositionOf(range.GetProperty("start")));
-        }
-        return null;
-    }
+    public static (string Path, TextPosition At)? FirstDeclaration(JsonElement answer) =>
+        JvmLanguageSession.FirstDeclaration(answer) is { } declared
+            ? (declared.Path, new TextPosition(declared.Line, declared.Column)) : null;
 
     /// <summary>Opens what a link written in a file names: a web address in the browser, a file in the editor, a folder in
     /// the file manager; one gone is said in the status line.</summary>

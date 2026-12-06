@@ -24,7 +24,7 @@ public sealed partial class EditorWindow
 
     private string? sourcePath;
     public IReadOnlyCollection<string> OpenSourcePaths =>
-        documents.Keys.Where(path => Session is { } session && PathNames.IsUnder(path, session.Root)).ToArray();
+        documents.Keys.Where(path => languageSessionInjected || Session is { } session && PathNames.IsUnder(path, session.Root)).ToArray();
 
     public TextDocument? FindOpenDocument(string absolutePath) =>
         documents.TryGetValue(absolutePath, out var source) ? source.Document : null;

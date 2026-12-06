@@ -1,40 +1,35 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Globalization;
-using System.Text;
 using System.Text.Json;
 using Passenger.Core;
 
 namespace WayfarerWanderer.Jvm;
 
-/// <summary>One project window's stdio conversation with one language server.</summary>
+/// <summary>One project window's JSON-RPC conversation with one language server, over a
+/// <see cref="ILanguageTransport"/>: a process's stdio in production, memory in tests.</summary>
 public sealed partial class JvmLanguageClient : IAsyncDisposable
 {
-    private readonly Process process;
-    private readonly Stream input;
-    private readonly Stream output;
-    private readonly string state;
+    private readonly ILanguageTransport transport;
+    private readonly string? state;
     private readonly bool ownsState;
     private readonly FileStream? stateLock;
     private readonly object[] folders;
-    private readonly SemaphoreSlim writes = new(1);
     private readonly ConcurrentDictionary<int, TaskCompletionSource<JsonElement>> pending = new();
     private readonly ConcurrentDictionary<string, IReadOnlyList<JvmDiagnostic>> diagnostics = new(PathNames.Comparer);
-    private readonly Task reader;
-    private readonly Task errors;
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private WorkspaceSnapshot? snapshot;
     private string lastError = "";
     private bool expiredBuild;
     private int nextId;
+    private int ended;
 
     private readonly string language;
     private string[] bundles = [];
 
-    private JvmLanguageClient(Process process, string state, bool ownsState, FileStream? stateLock, string root, string language,
+    private JvmLanguageClient(ILanguageTransport transport, string? state, bool ownsState, FileStream? stateLock, string root, string language,
         WorkspaceSnapshot? snapshot, IReadOnlyList<JavaImportProblem>? previousJavaProblems)
     {
-        this.process = process;
+        this.transport = transport;
         this.language = language;
         this.state = state;
         this.ownsState = ownsState;
@@ -42,12 +37,26 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         this.snapshot = snapshot;
         javaImport = language == "java" && snapshot is not null ? new(snapshot, previousJavaProblems) : null;
         folders = [new { uri = new Uri(root).AbsoluteUri, name = Path.GetFileName(root) }];
-        input = process.StandardInput.BaseStream;
-        output = new BufferedStream(process.StandardOutput.BaseStream);
         // Servers that never wait for readiness must not leave its failure unobserved.
         ready.Task.ContinueWith(task => _ = task.Exception, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
-        errors = ReadErrorsAsync();
-        reader = ReadAsync();
+        transport.Received += OnMessage;
+        transport.ErrorLine += OnErrorLine;
+        transport.Ended += OnEnded;
+    }
+
+    /// <summary>A client over a transport that needs no handshake, its server's whole capability set taken as offered:
+    /// the language-session tests' server, answering through <see cref="InMemoryLanguageTransport"/>.</summary>
+    internal static JvmLanguageClient Attach(ILanguageTransport transport, string language, string root, WorkspaceSnapshot? snapshot = null,
+        IEnumerable<string>? commands = null)
+    {
+        JvmLanguageClient client = new(transport, null, false, null, root, language, snapshot, null)
+        {
+            HasHover = true, HasReferences = true, HasImplementation = true, HasTypeHierarchy = true, HasCallHierarchy = true,
+            Formats = true, FormatsRanges = true, HasInlayHints = true, ResolvesInlayHints = true,
+            Commands = commands?.ToHashSet(StringComparer.Ordinal) ?? new HashSet<string>(StringComparer.Ordinal),
+        };
+        client.ready.TrySetResult();
+        return client;
     }
 
     public static async Task<JvmLanguageClient> StartAsync(string root, string language, CancellationToken cancel,
@@ -80,7 +89,8 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
             Process process = await ChildProcesses.StartAsync(start).ConfigureAwait(false);
             ChildProcesses.HoldFamily(process);
-            client = new(process, state, ownsState, stateLock, root, language, snapshot, previousJavaProblems)
+            ProcessLanguageTransport transport = new(process);
+            client = new(transport, state, ownsState, stateLock, root, language, snapshot, previousJavaProblems)
             {
                 BundleProblem = bundleProblem, bundles = bundles,
                 JdtlsInstall = language == "java" ? JdtlsInstalls.Find() : null,
@@ -194,7 +204,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         }
     }
 
-    public bool HasExited => reader.IsCompleted;
+    public bool HasExited => transport.HasExited;
 
     /// <summary>Whether the server said it gives hover documentation (<c>textDocument/hover</c>).</summary>
     public bool HasHover { get; private set; }
@@ -453,111 +463,88 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         return JvmNavigation.ParseCallItems(answer, incoming: false);
     }
 
-    private async Task SendAsync(object message, CancellationToken cancel)
+    private Task SendAsync(object message, CancellationToken cancel) =>
+        transport.SendAsync(JsonSerializer.SerializeToElement(message), cancel);
+
+    private void OnErrorLine(string line)
     {
-        byte[] body = JsonSerializer.SerializeToUtf8Bytes(message);
-        byte[] header = Encoding.ASCII.GetBytes(FormattableString.Invariant($"Content-Length: {body.Length}\r\n\r\n"));
-        await writes.WaitAsync(cancel).ConfigureAwait(false);
-        try
-        {
-            await input.WriteAsync(header).ConfigureAwait(false);
-            await input.WriteAsync(body).ConfigureAwait(false);
-            await input.FlushAsync().ConfigureAwait(false);
-        }
-        finally { writes.Release(); }
+        if (!string.IsNullOrWhiteSpace(line)) lastError = line;
+        if (language == "kotlin" && line.Contains("This build of ", StringComparison.OrdinalIgnoreCase)
+            && line.Contains(" has expired", StringComparison.OrdinalIgnoreCase))
+            expiredBuild = true;
     }
 
-    private async Task ReadErrorsAsync()
+    private void OnEnded() =>
+        Fail(new IOException("Language server connection ended. " + lastError));
+
+    /// <summary>Ends the conversation: readiness and every waiting request fail once, and the UI hears of it.</summary>
+    private void Fail(Exception error)
     {
-        while (await process.StandardError.ReadLineAsync().ConfigureAwait(false) is { } line)
-        {
-            if (!string.IsNullOrWhiteSpace(line)) lastError = line;
-            if (language == "kotlin" && line.Contains("This build of ", StringComparison.OrdinalIgnoreCase)
-                && line.Contains(" has expired", StringComparison.OrdinalIgnoreCase))
-                expiredBuild = true;
-        }
+        if (Interlocked.Exchange(ref ended, 1) != 0) return;
+        ready.TrySetException(error);
+        StatusChanged?.Invoke();
+        foreach (var answer in pending.Values)
+            answer.TrySetException(error);
     }
 
-    private async Task ReadAsync()
+    private void OnMessage(JsonElement message)
     {
         try
         {
-            byte[] single = new byte[1];
-            while (true)
+            if (!message.TryGetProperty("id", out var id))
             {
-                StringBuilder headers = new();
-                int tail = 0;
-                while (tail != 0x0d0a0d0a)
+                if (ImportEnded(message))
+                    HintsChanged?.Invoke();
+                if (message.TryGetProperty("method", out var notice))
                 {
-                    await output.ReadExactlyAsync(single).ConfigureAwait(false);
-                    headers.Append((char)single[0]);
-                    if (headers.Length > 8192) throw new InvalidDataException("Invalid LSP headers.");
-                    tail = (tail << 8) | single[0];
-                }
-                string length = headers.ToString().Split("\r\n").Single(s => s.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))[15..];
-                int count = int.Parse(length, CultureInfo.InvariantCulture);
-                if (count is < 0 or > 64 * 1024 * 1024) throw new InvalidDataException("Invalid LSP message length.");
-                byte[] body = new byte[count];
-                await output.ReadExactlyAsync(body).ConfigureAwait(false);
-                using JsonDocument doc = JsonDocument.Parse(body);
-                JsonElement message = doc.RootElement;
-                if (!message.TryGetProperty("id", out var id))
-                {
-                    if (ImportEnded(message))
-                        HintsChanged?.Invoke();
-                    if (message.TryGetProperty("method", out var notice))
+                    string? name = notice.GetString();
+                    if (javaImport is not null && message.TryGetProperty("params", out JsonElement importParams)
+                        && javaImport.Observe(name, importParams, starting: !IsReady))
+                        StatusChanged?.Invoke();
+                    if (name == "language/status" && message.TryGetProperty("params", out var said))
                     {
-                        string? name = notice.GetString();
-                        if (javaImport is not null && message.TryGetProperty("params", out JsonElement importParams)
-                            && javaImport.Observe(name, importParams, starting: !IsReady))
-                            StatusChanged?.Invoke();
-                        if (name == "language/status" && message.TryGetProperty("params", out var said))
+                        string? status = JdtImportHealth.String(said, "type");
+                        if (JdtImportHealth.String(said, "message") is { Length: > 0 } text)
+                            Status = text;
+                        if (status is "ServiceReady" or "Started")
                         {
-                            string? status = JdtImportHealth.String(said, "type");
-                            if (JdtImportHealth.String(said, "message") is { Length: > 0 } text)
-                                Status = text;
-                            if (status is "ServiceReady" or "Started")
-                            {
-                                ready.TrySetResult();
-                                CheckJavaImportRecovery();
-                            }
-                            StatusChanged?.Invoke();
+                            ready.TrySetResult();
+                            CheckJavaImportRecovery();
                         }
-                        else if (name == "textDocument/publishDiagnostics" && message.TryGetProperty("params", out var diagParams)
-                            && JvmDiagnostic.ParseNotification(diagParams) is { } published)
-                        {
-                            if (published.Diagnostics.Count == 0)
-                                diagnostics.TryRemove(published.Path, out _);
-                            else
-                                diagnostics[published.Path] = published.Diagnostics;
-                            if (javaImport is not null)
-                            {
-                                bool changed = false;
-                                foreach (JvmDiagnostic problem in published.Diagnostics)
-                                    changed |= javaImport.Observe(problem);
-                                if (changed) StatusChanged?.Invoke();
-                            }
-                            DiagnosticsChanged?.Invoke(published.Path, published.Version, published.Diagnostics);
-                        }
+                        StatusChanged?.Invoke();
                     }
-                    continue;
+                    else if (name == "textDocument/publishDiagnostics" && message.TryGetProperty("params", out var diagParams)
+                        && JvmDiagnostic.ParseNotification(diagParams) is { } published)
+                    {
+                        if (published.Diagnostics.Count == 0)
+                            diagnostics.TryRemove(published.Path, out _);
+                        else
+                            diagnostics[published.Path] = published.Diagnostics;
+                        if (javaImport is not null)
+                        {
+                            bool changed = false;
+                            foreach (JvmDiagnostic problem in published.Diagnostics)
+                                changed |= javaImport.Observe(problem);
+                            if (changed) StatusChanged?.Invoke();
+                        }
+                        DiagnosticsChanged?.Invoke(published.Path, published.Version, published.Diagnostics);
+                    }
                 }
-                if (message.TryGetProperty("method", out var method))
-                {
-                    await RespondAsync(id, method.GetString(), message).ConfigureAwait(false);
-                    continue;
-                }
-                if (!id.TryGetInt32(out int number) || !pending.TryRemove(number, out var answer)) continue;
-                if (message.TryGetProperty("error", out var error)) answer.TrySetException(new InvalidOperationException(error.ToString()));
-                else answer.TrySetResult(message.GetProperty("result").Clone());
+                return;
             }
+            if (message.TryGetProperty("method", out var method))
+            {
+                RespondAsync(id, method.GetString(), message)
+                    .ContinueWith(task => _ = task.Exception, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
+                return;
+            }
+            if (!id.TryGetInt32(out int number) || !pending.TryRemove(number, out var answer)) return;
+            if (message.TryGetProperty("error", out var error)) answer.TrySetException(new InvalidOperationException(error.ToString()));
+            else answer.TrySetResult(message.GetProperty("result").Clone());
         }
         catch (Exception error)
         {
-            ready.TrySetException(new IOException("Language server connection ended. " + lastError, error));
-            StatusChanged?.Invoke();
-            foreach (var answer in pending.Values)
-                answer.TrySetException(new IOException("Language server connection ended. " + lastError, error));
+            Fail(new IOException("Language server connection ended. " + lastError, error));
         }
     }
 
@@ -609,26 +596,25 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        if (!process.HasExited)
+        if (!transport.HasExited)
         {
             try
             {
                 using CancellationTokenSource stop = new(TimeSpan.FromSeconds(1));
                 await RequestAsync("shutdown", new { }, stop.Token).ConfigureAwait(false);
                 await NotifyAsync("exit", new { }, stop.Token).ConfigureAwait(false);
-                await process.WaitForExitAsync(stop.Token).ConfigureAwait(false);
+                await transport.WaitForExitAsync(stop.Token).ConfigureAwait(false);
             }
             catch
             {
                 // Fall back to hard termination when the server does not stop promptly.
             }
         }
-        ChildProcesses.Kill(process);
-        await process.WaitForExitAsync().ConfigureAwait(false);
-        await Task.WhenAll(errors, reader).ConfigureAwait(false);
-        process.Dispose();
+        transport.Kill();
+        await transport.WaitForExitAsync().ConfigureAwait(false);
+        await transport.DisposeAsync().ConfigureAwait(false);
         stateLock?.Dispose();
-        if (ownsState)
+        if (ownsState && state is not null)
         {
             try { Directory.Delete(state, true); } catch (IOException) { }
         }

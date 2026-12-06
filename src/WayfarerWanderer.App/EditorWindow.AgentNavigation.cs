@@ -23,14 +23,6 @@ public sealed record AgentRefactorOutcome(
 /// implementations (<c>hierarchy</c>), and LSP refactoring code actions (<c>refactor</c>).</summary>
 public sealed partial class EditorWindow
 {
-    /// <summary>Supplies <c>textDocument/codeAction</c> answers for <see cref="RefactorForAgentAsync"/> in place of the
-    /// language servers: for tests.</summary>
-    public Func<string, TextRange, string[], CancellationToken, Task<JsonElement>>? RefactorProvider { get; set; }
-
-    /// <summary>Supplies <c>workspace/executeCommand</c> execution for <see cref="RefactorForAgentAsync"/> in place of a
-    /// live language server: for tests.</summary>
-    public Func<string, JsonElement?, Func<JsonElement, Task<bool>>, CancellationToken, Task<JsonElement>>? RefactorCommandRunner { get; set; }
-
     /// <summary>Finds all references (declaration included) to the symbol at <paramref name="at"/> in
     /// <paramref name="path"/>.</summary>
     internal async Task<IReadOnlyList<(string Path, TextPosition At)>> ReferencesForAgentAsync(
@@ -38,22 +30,15 @@ public sealed partial class EditorWindow
     {
         UiThread.Check();
         IReadOnlyList<JvmLocation> raw;
-        if (ReferencesFinder is { } finder)
+        string language = Language(path) ?? throw new InvalidOperationException($"{Path.GetFileName(path)} is neither Java nor Kotlin: no language server reads it");
+        raw = await AskServerForAgentAsync(path, client =>
         {
-            raw = await finder(path, at, true, cancel);
-        }
-        else
-        {
-            string language = Language(path) ?? throw new InvalidOperationException($"{Path.GetFileName(path)} is neither Java nor Kotlin: no language server reads it");
-            raw = await AskServerForAgentAsync(path, client =>
+            if (!client.HasReferences)
             {
-                if (!client.HasReferences)
-                {
-                    throw new InvalidOperationException($"The {(language == "kotlin" ? "Kotlin" : "Java")} language server does not offer references");
-                }
-                return client.ReferencesAsync(path, at.Line, at.Column, includeDeclaration: true, cancel);
-            }, say, cancel);
-        }
+                throw new InvalidOperationException($"The {(language == "kotlin" ? "Kotlin" : "Java")} language server does not offer references");
+            }
+            return LanguageSession.ReferencesAsync(path, at.Line, at.Column, includeDeclaration: true, cancel);
+        }, say, cancel);
         return await ResolveJvmLocationsForAgentAsync(raw, say, cancel);
     }
 
@@ -68,24 +53,18 @@ public sealed partial class EditorWindow
         {
             throw new ArgumentException($"direction '{direction}' is none of callers, callees, supertypes, subtypes, implementations", nameof(direction));
         }
-        if (HierarchyProvider is { } provider)
-        {
-            return await provider(path, at, normalized, cancel);
-        }
         string language = Language(path) ?? throw new InvalidOperationException($"{Path.GetFileName(path)} is neither Java nor Kotlin: no language server reads it");
         string langLabel = language == "kotlin" ? "Kotlin" : "Java";
         if (normalized == "implementations")
         {
-            IReadOnlyList<JvmLocation> impls = ImplementationFinder is { } finder
-                ? await finder(path, at, cancel)
-                : await AskServerForAgentAsync(path, client =>
+            IReadOnlyList<JvmLocation> impls = await AskServerForAgentAsync(path, client =>
+            {
+                if (!client.HasImplementation)
                 {
-                    if (!client.HasImplementation)
-                    {
-                        throw new InvalidOperationException($"The {langLabel} language server does not offer implementations");
-                    }
-                    return client.ImplementationAsync(path, at.Line, at.Column, cancel);
-                }, say, cancel);
+                    throw new InvalidOperationException($"The {langLabel} language server does not offer implementations");
+                }
+                return LanguageSession.ImplementationsAsync(path, at.Line, at.Column, cancel);
+            }, say, cancel);
             IReadOnlyList<(string Path, TextPosition At)> resolved = await ResolveJvmLocationsForAgentAsync(impls, say, cancel);
             return [.. resolved.Select(r => new AgentHierarchyNode(Path.GetFileNameWithoutExtension(r.Path), "implementation", null, r.Path, r.At))];
         }
@@ -175,7 +154,7 @@ public sealed partial class EditorWindow
             }
             else if (loc.Uri.StartsWith("jdt://", StringComparison.OrdinalIgnoreCase))
             {
-                if (await MaterializeJdtClassAsync(await AgentServerAsync("java", say, cancel), loc.Uri, cancel) is { } materialized)
+                if (await LanguageSession.MaterializeJdtClassAsync(await AgentServerAsync("java", say, cancel), loc.Uri, cancel) is { } materialized)
                 {
                     resolved.Add((materialized, new TextPosition(loc.Line, loc.Column)));
                 }
@@ -207,7 +186,7 @@ public sealed partial class EditorWindow
         }
         if (uri.StartsWith("jdt://", StringComparison.OrdinalIgnoreCase))
         {
-            return await MaterializeJdtClassAsync(await AgentServerAsync("java", say, cancel), uri, cancel);
+            return await LanguageSession.MaterializeJdtClassAsync(await AgentServerAsync("java", say, cancel), uri, cancel);
         }
         return null;
     }
@@ -238,7 +217,7 @@ public sealed partial class EditorWindow
         ProjectSession? expectedSession = Session;
         long expectedGeneration = WorkspaceGeneration;
         string expectedRoot = Session?.Root ?? Folder ?? throw new InvalidOperationException(Refusals.NoFolder);
-        bool liveServer = RefactorProvider is null && QuickFixProvider is null;
+        bool liveServer = true;
 
         string full = PathNames.Canonical(Path.GetFullPath(path));
         OpenDocument? open = describe
@@ -280,27 +259,16 @@ public sealed partial class EditorWindow
         IReadOnlyList<Marker> problems = AgentProblemsInRange(full, snapshotBefore, range);
         JsonElement rawActions;
         JvmLanguageClient? activeClient = null;
-        if (RefactorProvider is { } provider)
-        {
-            rawActions = await provider(full, range, only, cancel);
-        }
-        else if (QuickFixProvider is { } fixProvider)
-        {
-            rawActions = await fixProvider(full, range, cancel);
-        }
-        else
         {
             string language = Language(full) ?? throw new InvalidOperationException($"{Path.GetFileName(full)} is neither Java nor Kotlin: no language server reads it");
             activeClient = await AgentServerAsync(language, say, cancel);
             rawActions = await AskServerForAgentAsync(full, client =>
             {
                 activeClient = client;
-                return client.RequestAsync("textDocument/codeAction", new
-                {
-                    textDocument = DocumentId(full),
-                    range = new { start = Point(snapshotBefore.GetPosition(range.Start)), end = Point(snapshotBefore.GetPosition(range.End)) },
-                    context = new { diagnostics = ServerDiagnostics(full, snapshotBefore, problems), only, triggerKind = 1 },
-                }, cancel);
+                return LanguageSession.CodeActionsAsync(full,
+                    snapshotBefore.GetPosition(range.Start).Line, snapshotBefore.GetPosition(range.Start).Column,
+                    snapshotBefore.GetPosition(range.End).Line, snapshotBefore.GetPosition(range.End).Column,
+                    ServerDiagnostics(full, snapshotBefore, problems), only, cancel);
             }, say, cancel);
         }
 
@@ -354,11 +322,9 @@ public sealed partial class EditorWindow
         if (command is { } serverCommand)
         {
             Func<string, JsonElement?, Func<JsonElement, Task<bool>>, CancellationToken, Task<JsonElement>>? runner =
-                RefactorCommandRunner is not null
-                    ? RefactorCommandRunner
-                    : activeClient is not null
-                        ? activeClient.ExecuteCommandAsync
-                        : null;
+                activeClient is not null
+                    ? (name, arguments, applyEdit, token) => LanguageSession.ExecuteCommandAsync(full, name, arguments, applyEdit, token)
+                    : null;
             if (runner is null)
             {
                 if (workspaceEdit is null)

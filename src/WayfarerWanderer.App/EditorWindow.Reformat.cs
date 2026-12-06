@@ -16,10 +16,6 @@ namespace WayfarerWanderer.App;
 /// changed.</summary>
 public sealed partial class EditorWindow
 {
-    /// <summary>Supplies a format answer in place of the language servers: the file, the lines asked for (null for the
-    /// whole file) and the request's options. For tests.</summary>
-    public Func<string, TextRange?, IReadOnlyDictionary<string, object>, CancellationToken, Task<JsonElement>>? FormattingProvider { get; set; }
-
     private void AddReformat()
     {
         Actions.Registry.Add(new IdeAction(AppActions.Reformat, "Reformat Code", "Code", _ => IdeErrors.Observe(ReformatAsync()))
@@ -46,7 +42,7 @@ public sealed partial class EditorWindow
             StatusText = $"{What} was not applied: {file.Name} is read-only";
             return;
         }
-        if (FormattingProvider is null && !SemanticAvailable())
+        if (!SemanticAvailable())
         {
             StatusText = $"{What} is available once the folder is trusted and its project read";
             return;
@@ -84,7 +80,7 @@ public sealed partial class EditorWindow
             return $"{skipped}: Reformat Code supports Java and Kotlin files";
         if (file.Text.IsReadOnly)
             return $"{skipped}: the file is read-only";
-        if (FormattingProvider is null && !SemanticAvailable(path))
+        if (!SemanticAvailable(path))
             return semanticBusy ? $"{skipped}: the language service is busy"
                 : $"{skipped}: the file must belong to a trusted, loaded project";
 
@@ -120,30 +116,12 @@ public sealed partial class EditorWindow
     private async Task<(ChangeTracker Asked, JsonElement Answer, TextRange? Within, string? Note)> AskFormatAsync(string path, string language,
         TextDocument document, TextRange? lines, IReadOnlyDictionary<string, object> options, CancellationToken cancel)
     {
-        if (FormattingProvider is { } provider)
-        {
-            ChangeTracker tracked = new(document);
-            try
-            {
-                return (tracked, await provider(path, lines, options, cancel).WaitAsync(cancel), lines, null);
-            }
-            catch
-            {
-                tracked.Dispose();
-                throw;
-            }
-        }
-        JvmLanguageClient client = await LanguageClientAsync(path, cancel).WaitAsync(cancel);
+        await LanguageClientAsync(path, cancel).WaitAsync(cancel);
         string server = language == "kotlin" ? "the Kotlin language server" : "the Java language server";
-        string Server = "T" + server[1..];
-        if (!client.Formats && !client.FormatsRanges)
-        {
-            throw new NotSupportedException($"{Server} lays out no file");
-        }
         // Sent as it reads, so the answer's places are in this text; typing since asks for the newer text first.
         for (int tries = 0; ; tries++)
         {
-            if (sentSources.TryGetValue(path, out (int Version, TextSnapshot Text) sent) && ReferenceEquals(sent.Text, document.Snapshot))
+            if (LanguageSession.SentText(path) is { } sent && sent.Text == document.Snapshot.ToString())
             {
                 break;
             }
@@ -151,24 +129,17 @@ public sealed partial class EditorWindow
             {
                 throw new InvalidOperationException("the file kept changing while it was sent to its language server");
             }
-            client = await LanguageClientAsync(path, cancel).WaitAsync(cancel);
+            await LanguageClientAsync(path, cancel).WaitAsync(cancel);
         }
         ChangeTracker asked = new(document);
         try
         {
             TextSnapshot text = asked.Snapshot;
-            bool ranged = lines is not null && client.FormatsRanges;
+            TextPosition? start = lines is { } selected ? text.GetPosition(selected.Start) : null;
+            TextPosition? end = lines is { } whole ? text.GetPosition(whole.End) : null;
+            (JsonElement answer, bool ranged) = await LanguageSession.FormatAsync(path,
+                start?.Line, start?.Column, end?.Line, end?.Column, options, cancel).WaitAsync(cancel);
             string? note = lines is not null && !ranged ? $", the whole file: {server} formats no selection" : null;
-            JsonElement answer = ranged
-                ? await client.RequestAsync("textDocument/rangeFormatting", new
-                {
-                    textDocument = DocumentId(path),
-                    range = new { start = Point(text.GetPosition(lines!.Value.Start)), end = Point(text.GetPosition(lines.Value.End)) },
-                    options,
-                }, cancel).WaitAsync(cancel)
-                : client.Formats
-                    ? await client.RequestAsync("textDocument/formatting", new { textDocument = DocumentId(path), options }, cancel).WaitAsync(cancel)
-                    : throw new NotSupportedException($"{Server} lays out only a selection: select the lines to reformat");
             return (asked, answer, ranged ? lines : null, note);
         }
         catch

@@ -13,7 +13,7 @@ public sealed partial class JvmLanguageClient
     public JdtlsInstall? JdtlsInstall { get; private set; }
 
     /// <summary>JDT LS's own log, which holds every entry it forwarded and those it did not; null for another server.</summary>
-    public string? ServerLogPath => language == "java" ? Path.Combine(state, "workspace", ".metadata", ".log") : null;
+    public string? ServerLogPath => language == "java" && state is { } workspace ? Path.Combine(workspace, "workspace", ".metadata", ".log") : null;
 
     public JavaImportProblem? JavaImportProblemFor(string path) => javaImport?.ProblemFor(path);
 

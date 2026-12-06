@@ -1,0 +1,107 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using Passenger.Core;
+
+namespace WayfarerWanderer.Jvm;
+
+/// <summary>A language server's standard streams as a <see cref="ILanguageTransport"/>: JSON-RPC messages framed by
+/// <c>Content-Length</c> headers, its error stream kept for the last word on why it ended.</summary>
+public sealed class ProcessLanguageTransport : ILanguageTransport
+{
+    private readonly Process process;
+    private readonly Stream input;
+    private readonly Stream output;
+    private readonly SemaphoreSlim writes = new(1);
+    private readonly Task reader;
+    private readonly Task errors;
+    private string lastError = "";
+
+    public ProcessLanguageTransport(Process process)
+    {
+        this.process = process;
+        input = process.StandardInput.BaseStream;
+        output = new BufferedStream(process.StandardOutput.BaseStream);
+        errors = ReadErrorsAsync();
+        reader = ReadAsync();
+    }
+
+    public bool HasExited => reader.IsCompleted;
+
+    public string LastError => Volatile.Read(ref lastError);
+
+    public event Action<JsonElement>? Received;
+    public event Action<string>? ErrorLine;
+    public event Action? Ended;
+
+    public async Task SendAsync(JsonElement message, CancellationToken cancel)
+    {
+        byte[] body = JsonSerializer.SerializeToUtf8Bytes(message);
+        byte[] header = Encoding.ASCII.GetBytes(FormattableString.Invariant($"Content-Length: {body.Length}\r\n\r\n"));
+        await writes.WaitAsync(cancel).ConfigureAwait(false);
+        try
+        {
+            await input.WriteAsync(header, cancel).ConfigureAwait(false);
+            await input.WriteAsync(body, cancel).ConfigureAwait(false);
+            await input.FlushAsync(cancel).ConfigureAwait(false);
+        }
+        finally { writes.Release(); }
+    }
+
+    private async Task ReadErrorsAsync()
+    {
+        while (await process.StandardError.ReadLineAsync().ConfigureAwait(false) is { } line)
+        {
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            Volatile.Write(ref lastError, line);
+            ErrorLine?.Invoke(line);
+        }
+    }
+
+    private async Task ReadAsync()
+    {
+        try
+        {
+            byte[] single = new byte[1];
+            while (true)
+            {
+                StringBuilder headers = new();
+                int tail = 0;
+                while (tail != 0x0d0a0d0a)
+                {
+                    await output.ReadExactlyAsync(single).ConfigureAwait(false);
+                    headers.Append((char)single[0]);
+                    if (headers.Length > 8192) throw new InvalidDataException("Invalid LSP headers.");
+                    tail = (tail << 8) | single[0];
+                }
+                string length = headers.ToString().Split("\r\n").Single(s => s.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))[15..];
+                int count = int.Parse(length, CultureInfo.InvariantCulture);
+                if (count is < 0 or > 64 * 1024 * 1024) throw new InvalidDataException("Invalid LSP message length.");
+                byte[] body = new byte[count];
+                await output.ReadExactlyAsync(body).ConfigureAwait(false);
+                using JsonDocument doc = JsonDocument.Parse(body);
+                Received?.Invoke(doc.RootElement.Clone());
+            }
+        }
+        catch (Exception)
+        {
+            // The stream ended or broke: the conversation is over, which Ended says.
+        }
+        finally
+        {
+            Ended?.Invoke();
+        }
+    }
+
+    public Task WaitForExitAsync(CancellationToken cancel = default) => process.WaitForExitAsync(cancel);
+
+    public void Kill() => ChildProcesses.Kill(process);
+
+    public async ValueTask DisposeAsync()
+    {
+        await Task.WhenAll(errors, reader).ConfigureAwait(false);
+        process.Dispose();
+        writes.Dispose();
+    }
+}

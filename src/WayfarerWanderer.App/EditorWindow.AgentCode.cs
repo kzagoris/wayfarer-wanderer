@@ -37,6 +37,11 @@ public sealed partial class EditorWindow
         {
             throw new InvalidOperationException($"{WorkspaceTrust.Untrusted}, so no language server reads it: the person trusts it first (Trust Project)");
         }
+        if (languageSessionInjected)
+        {
+            // A test's language session answers in the server's place; no import is needed to ask it.
+            return session;
+        }
         if (session.IsImporting)
         {
             say($"Waiting for {session.Name}'s {session.Snapshot?.BuildSystem.ToString() ?? "build"} import");
@@ -62,7 +67,7 @@ public sealed partial class EditorWindow
         JvmLanguageClient client;
         try
         {
-            client = await StartedClientAsync(language).WaitAsync(cancel);
+            client = LanguageSession.Running(language) ?? await StartedClientAsync(language).WaitAsync(cancel);
         }
         catch (LanguageServerMissingException missing)
         {
@@ -72,10 +77,10 @@ public sealed partial class EditorWindow
         if (language == "java")
         {
             // The Kotlin classes Java resolves Kotlin by, compiled and handed to JDT LS: one refresh may queue another.
-            while (!kotlinRefresh.IsCompleted)
+            while (!LanguageSession.KotlinRefresh.IsCompleted)
             {
                 say("Waiting for the Kotlin classes Java sees");
-                await kotlinRefresh.WaitAsync(cancel).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                await LanguageSession.KotlinRefresh.WaitAsync(cancel).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
                 cancel.ThrowIfCancellationRequested();
             }
         }
@@ -198,7 +203,7 @@ public sealed partial class EditorWindow
                 {
                     found.Add(kotlin);
                 }
-                else if (await MaterializeJdtClassAsync(await AgentServerAsync("java", say, cancel), virtualPlace.Uri, cancel) is { } source)
+                else if (await LanguageSession.MaterializeJdtClassAsync(await AgentServerAsync("java", say, cancel), virtualPlace.Uri, cancel) is { } source)
                 {
                     found.Add((source, virtualPlace.At));
                 }
@@ -322,9 +327,6 @@ public sealed partial class EditorWindow
         }
         return rows;
     }
-
-    /// <summary>Supplies a <c>textDocument/rename</c> answer in place of the language servers: for tests.</summary>
-    public Func<string, TextPosition, string, CancellationToken, Task<JsonElement>>? RenameProvider { get; set; }
 
     /// <summary>Opens <paramref name="path"/> for an agent's edit without disturbing what the person sees: if it is open
     /// already, returns that document untouched; if another file is open in front, adds its tab behind the person's without
@@ -529,10 +531,7 @@ public sealed partial class EditorWindow
         {
             throw new InvalidOperationException($"Reformat Code was not applied: {file.Name} is read-only");
         }
-        if (FormattingProvider is null)
-        {
-            await AgentServerAsync(language, say, cancel);
-        }
+        await AgentServerAsync(language, say, cancel);
         IReadOnlyDictionary<string, object> options = Reformatting.Options(file.Indentation.Options, file.Conventions);
         (ChangeTracker asked, JsonElement answer, TextRange? within, string? note) = await AskFormatAsync(full, language, file.Text, null, options, cancel);
         string result;
@@ -565,7 +564,6 @@ public sealed partial class EditorWindow
     {
         UiThread.Check();
         string full = Path.GetFullPath(path);
-        if (QuickFixProvider is null)
         {
             string language = Language(full) ?? throw new InvalidOperationException($"{Path.GetFileName(full)} is neither Java nor Kotlin: no language server reads it");
             await AgentServerAsync(language, say, cancel);
@@ -584,21 +582,14 @@ public sealed partial class EditorWindow
         TextSnapshot text = document.Snapshot;
         TextRange range = AgentRange(text, full, line, column, endLine, endColumn);
         IReadOnlyList<Marker> problems = AgentProblemsInRange(full, text, range);
-        if (QuickFixProvider is { } provider)
-        {
-            JsonElement answer = await provider(full, range, cancel);
-            return ReferenceEquals(document.Snapshot, text) ? QuickFixes.Parse(answer, full, text) : [];
-        }
         if (open is not null)
         {
             return await QuickFixesAsync(full, document, range, problems, startServer: true, cancel);
         }
-        JsonElement serverAnswer = await AskServerForAgentAsync(full, client => client.RequestAsync("textDocument/codeAction", new
-        {
-            textDocument = DocumentId(full),
-            range = new { start = Point(text.GetPosition(range.Start)), end = Point(text.GetPosition(range.End)) },
-            context = new { diagnostics = ServerDiagnostics(full, text, problems), triggerKind = 1 },
-        }, cancel), say, cancel);
+        JsonElement serverAnswer = await AskServerForAgentAsync(full, client => LanguageSession.CodeActionsAsync(full,
+            text.GetPosition(range.Start).Line, text.GetPosition(range.Start).Column,
+            text.GetPosition(range.End).Line, text.GetPosition(range.End).Column,
+            ServerDiagnostics(full, text, problems), null, cancel), say, cancel);
         return QuickFixes.Parse(serverAnswer, full, text);
     }
 
@@ -656,23 +647,15 @@ public sealed partial class EditorWindow
         string full = Path.GetFullPath(path);
         string root = Session?.Root ?? Folder ?? throw new InvalidOperationException(Refusals.NoFolder);
         JsonElement result;
-        if (RenameProvider is { } provider)
+        ProjectSession session = await AgentSessionAsync(say, cancel);
+        if (session.IsStale)
         {
-            result = await provider(full, at, newName, cancel);
+            throw new InvalidOperationException("The project model is stale: wait for or retry the import before renaming");
         }
-        else
-        {
-            ProjectSession session = await AgentSessionAsync(say, cancel);
-            if (session.IsStale)
-            {
-                throw new InvalidOperationException("The project model is stale: wait for or retry the import before renaming");
-            }
-            string language = Language(full) ?? throw new InvalidOperationException($"{Path.GetFileName(full)} is neither Java nor Kotlin: no language server reads it");
-            await AgentServerAsync(language, say, cancel);
-            OpenDocumentBehind(full);
-            JvmLanguageClient client = await LanguageClientAsync(full, cancel);
-            result = await client.RequestAsync("textDocument/rename", new { textDocument = DocumentId(full), position = Point(at), newName }, cancel);
-        }
+        string language = Language(full) ?? throw new InvalidOperationException($"{Path.GetFileName(full)} is neither Java nor Kotlin: no language server reads it");
+        await AgentServerAsync(language, say, cancel);
+        OpenDocumentBehind(full);
+        result = await LanguageSession.RenameAsync(full, at.Line, at.Column, newName, cancel);
         Dictionary<string, JsonElement> files = JvmSemanticEdits.Documents(result, root, p => sentSources.TryGetValue(p, out (int Version, TextSnapshot Text) v) ? v.Version : null);
         Dictionary<string, List<TextEdit>> rawEdits = new(PathNames.Comparer);
         foreach ((string target, JsonElement edits) in files)
@@ -689,7 +672,7 @@ public sealed partial class EditorWindow
                 .OrderBy(e => e.Start)];
         }
         string? note = null;
-        if (RenameProvider is null && Session?.Snapshot is { } snapshot)
+        if (Session?.Snapshot is { } snapshot)
         {
             bool mixed = snapshot.Modules.SelectMany(m => m.SourceRoots)
                 .Where(s => Directory.Exists(s.Path)).SelectMany(s => Directory.EnumerateFiles(s.Path, "*", new EnumerationOptions { RecurseSubdirectories = true }))

@@ -24,9 +24,6 @@ public sealed partial class EditorWindow
     /// <summary>The Quick Documentation card over the editor: for tests.</summary>
     public QuickDocCard QuickDocCard => quickDocCard ??= NewQuickDocCard();
 
-    /// <summary>Supplies hover Markdown in place of the language servers (or null for none): for tests.</summary>
-    public Func<string, TextPosition, CancellationToken, Task<string?>>? HoverProvider { get; set; }
-
     private QuickDocCard NewQuickDocCard()
     {
         QuickDocCard card = new(Editor);
@@ -121,9 +118,9 @@ public sealed partial class EditorWindow
         bool shown = await ShowQuickDocAtAsync(caret, Editor.PointOf(caret), sticky: true, startServer: true);
         if (!shown && SourcePath == path)
         {
-            StatusText = HoverProvider is null && Language(path) is null && AssistFor(path) is null
+            StatusText = Language(path) is null && AssistFor(path) is null
                 ? $"No documentation available for {Path.GetFileName(path)}"
-                : HoverProvider is null && AssistFor(path) is null && !SemanticAvailable()
+                : AssistFor(path) is null && !SemanticAvailable()
                     ? "Documentation is available once the folder is trusted and its project read"
                     : "No documentation found at the caret";
         }
@@ -189,7 +186,7 @@ public sealed partial class EditorWindow
             quickDocTarget = (path, position);
             double lineTop = Editor.PointOf(clamped).Y;
             Point anchor = new(point.X, lineTop + Editor.LineHeight + 4);
-            bool canGo = DeclarationFinder is not null || (Language(path) is not null && SemanticAvailable());
+            bool canGo = Language(path) is not null && (SemanticAvailable() || languageSessionInjected);
             QuickDocCard.Show(doc, anchor, lineTop, footer, sticky, canGo, problems);
             OfferFixesInCard();
             return QuickDocCard.IsOpen;
@@ -210,10 +207,6 @@ public sealed partial class EditorWindow
 
     private async Task<string?> HoverMarkdownAtAsync(string path, TextDocument document, TextPosition position, bool startServer, CancellationToken cancel)
     {
-        if (HoverProvider is { } provider)
-        {
-            return await provider(path, position, cancel);
-        }
         if (AssistFor(path) is { } assist)
         {
             TextSnapshot text = document.Snapshot;
@@ -223,13 +216,12 @@ public sealed partial class EditorWindow
         {
             return null;
         }
-        JvmLanguageClient client = await LanguageClientAsync(path, cancel);
-        if (!sentSources.TryGetValue(path, out (int Version, TextSnapshot Text) sent) || !ReferenceEquals(sent.Text, document.Snapshot))
+        await LanguageClientAsync(path, cancel);
+        if (LanguageSession.SentText(path) is not { } sent || sent.Text != document.Snapshot.ToString())
         {
             return null;
         }
-        JsonElement answer = await client.RequestAsync("textDocument/hover",
-            new { textDocument = DocumentId(path), position = Point(position) }, cancel);
+        JsonElement answer = await LanguageSession.HoverAsync(path, position.Line, position.Column, cancel);
         string markdown = JvmInlayHints.Hover(answer);
         return markdown.Length > 0 ? markdown : null;
     }

@@ -1,0 +1,332 @@
+using System.Text.Json;
+using Passenger.Core;
+
+namespace WayfarerWanderer.Jvm;
+
+/// <summary>The Java and Kotlin language session: one deep interface over the language servers for everything the editor
+/// asks of them. It owns the document-sync contract (a request is only made for text the server was sent), the Maven
+/// Kotlin-bridge refresh and its coalescing, and the typed semantic queries, including <c>jdt://</c> materialization.
+/// The transport beneath <see cref="JvmLanguageClient"/> is the seam: a process in production, memory in tests.</summary>
+public sealed class JvmLanguageSession : IAsyncDisposable
+{
+    private readonly string root;
+    private readonly string jdtSources;
+    private readonly string? cacheRoot;
+    private readonly Func<string, CancellationToken, Task<JvmLanguageClient>> clientFor;
+    private readonly Func<string, JvmLanguageClient?> runningFor;
+    private readonly Func<string, (int Version, string Text)?> sentTextFor;
+    private KotlinClassBridge? bridge;
+    private Task bridgeRefresh = Task.CompletedTask;
+    private bool bridgeQueued;
+    private bool bridgeForceCompile;
+
+    public JvmLanguageSession(string root, string jdtSources, string? cacheRoot,
+        Func<string, CancellationToken, Task<JvmLanguageClient>> clientFor,
+        Func<string, JvmLanguageClient?> runningFor,
+        Func<string, (int Version, string Text)?> sentTextFor)
+    {
+        this.root = root;
+        this.jdtSources = jdtSources;
+        this.cacheRoot = cacheRoot;
+        this.clientFor = clientFor;
+        this.runningFor = runningFor;
+        this.sentTextFor = sentTextFor;
+    }
+
+    /// <summary>The language a file is read by, or null for one no Java or Kotlin server reads.</summary>
+    public static string? LanguageOf(string path) => Path.GetExtension(path) switch { ".kt" => "kotlin", ".java" => "java", _ => null };
+
+    /// <summary>The running server of a language, or null.</summary>
+    public JvmLanguageClient? Running(string language) => runningFor(language);
+
+    /// <summary>The running server of a file's language, or null.</summary>
+    public JvmLanguageClient? RunningFor(string path) => LanguageOf(path) is { } language ? runningFor(language) : null;
+
+    /// <summary>The text the server was last sent for a file, with its version, or null.</summary>
+    public (int Version, string Text)? SentText(string path) => sentTextFor(path);
+
+    /// <summary>The client of a file's language, started if needed, with every open source of it sent as it reads now.</summary>
+    public Task<JvmLanguageClient> ClientAsync(string path, CancellationToken cancel) => clientFor(path, cancel);
+
+    // ---- declarations -------------------------------------------------------------------------------
+
+    /// <summary>Where the server says the symbol at 0-based <paramref name="line"/>:<paramref name="column"/> is declared,
+    /// in a file on disk: a <c>jdt://</c> class is materialized first. Null where it declares nothing.</summary>
+    public async Task<(string Path, int Line, int Column)?> DeclarationAsync(string path, int line, int column, CancellationToken cancel)
+    {
+        JvmLanguageClient client = await clientFor(path, cancel).ConfigureAwait(false);
+        JsonElement answer = await client.RequestAsync("textDocument/definition",
+            new { textDocument = DocumentId(path), position = Position(line, column) }, cancel).ConfigureAwait(false);
+        if (FirstDeclaration(answer) is { } file)
+        {
+            return file;
+        }
+        if (FirstVirtualDeclaration(answer) is { } virtualTarget && virtualTarget.Uri.StartsWith("jdt://", StringComparison.OrdinalIgnoreCase))
+        {
+            string? materialized = await MaterializeJdtClassAsync(virtualTarget.Uri, cancel).ConfigureAwait(false);
+            return materialized is null ? null : (materialized, virtualTarget.Line, virtualTarget.Column);
+        }
+        return null;
+    }
+
+    /// <summary>The first place a definition answer names in a file on disk: a Location, a list of them, or LocationLinks.</summary>
+    public static (string Path, int Line, int Column)? FirstDeclaration(JsonElement answer)
+    {
+        foreach (JsonElement place in Places(answer))
+        {
+            string? uri = place.TryGetProperty("targetUri", out JsonElement target) ? target.GetString()
+                : place.TryGetProperty("uri", out JsonElement plain) ? plain.GetString() : null;
+            JsonElement range = place.TryGetProperty("targetSelectionRange", out JsonElement named) ? named
+                : place.TryGetProperty("range", out JsonElement whole) ? whole : default;
+            if (uri is null || range.ValueKind != JsonValueKind.Object || !Uri.TryCreate(uri, UriKind.Absolute, out Uri? file) || !file.IsFile)
+            {
+                continue;
+            }
+            (int line, int column) = PositionOf(range.GetProperty("start"));
+            return (file.LocalPath, line, column);
+        }
+        return null;
+    }
+
+    /// <summary>The first non-file URI declaration target (such as JDT LS's <c>jdt://</c> for JDK and library classes).</summary>
+    public static (string Uri, int Line, int Column)? FirstVirtualDeclaration(JsonElement answer)
+    {
+        foreach (JsonElement place in Places(answer))
+        {
+            string? uri = place.TryGetProperty("targetUri", out JsonElement target) ? target.GetString()
+                : place.TryGetProperty("uri", out JsonElement plain) ? plain.GetString() : null;
+            JsonElement range = place.TryGetProperty("targetSelectionRange", out JsonElement named) ? named
+                : place.TryGetProperty("range", out JsonElement whole) ? whole : default;
+            if (uri is null || range.ValueKind != JsonValueKind.Object || !Uri.TryCreate(uri, UriKind.Absolute, out Uri? parsed) || parsed.IsFile)
+            {
+                continue;
+            }
+            (int line, int column) = PositionOf(range.GetProperty("start"));
+            return (uri, line, column);
+        }
+        return null;
+    }
+
+    private static IEnumerable<JsonElement> Places(JsonElement answer) => answer.ValueKind switch
+    {
+        JsonValueKind.Array => [.. answer.EnumerateArray()],
+        JsonValueKind.Object => [answer],
+        _ => [],
+    };
+
+    /// <summary>Asks the Java server for the source (from attached <c>-sources.jar</c> or JDK <c>src.zip</c>) or decompiled
+    /// stub of a <c>jdt://</c> class and writes it to a read-only cache file so the editor can open and highlight it.</summary>
+    public async Task<string?> MaterializeJdtClassAsync(string jdtUri, CancellationToken cancel) =>
+        runningFor("java") is { HasExited: false } java ? await MaterializeJdtClassAsync(java, jdtUri, cancel).ConfigureAwait(false) : null;
+
+    /// <summary>The same, asked of a Java server the caller holds.</summary>
+    public async Task<string?> MaterializeJdtClassAsync(JvmLanguageClient java, string jdtUri, CancellationToken cancel)
+    {
+        JsonElement contents = await java.RequestAsync("java/classFileContents", new { uri = jdtUri }, cancel).ConfigureAwait(false);
+        if (contents.ValueKind != JsonValueKind.String || contents.GetString() is not { Length: > 0 } source)
+        {
+            return null;
+        }
+        string hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(jdtUri)))[..12];
+        string fileName = "Class";
+        if (Uri.TryCreate(jdtUri, UriKind.Absolute, out Uri? parsed))
+        {
+            string segment = Path.GetFileNameWithoutExtension(Uri.UnescapeDataString(parsed.AbsolutePath));
+            if (segment.Length > 0)
+            {
+                fileName = string.Concat(segment.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+            }
+        }
+        string cacheDir = UserTemporary.Own(Path.Combine(PathNames.Canonical(UserTemporary.Own(jdtSources)), hash));
+        string target = Path.Combine(cacheDir, fileName + ".java");
+        if (File.Exists(target))
+        {
+            File.SetAttributes(target, FileAttributes.Normal);
+        }
+        File.WriteAllText(target, source);
+        File.SetAttributes(target, FileAttributes.ReadOnly);
+        return target;
+    }
+
+    // ---- references, implementations, hierarchy -----------------------------------------------------
+
+    public async Task<IReadOnlyList<JvmLocation>> ReferencesAsync(string path, int line, int column, bool includeDeclaration, CancellationToken cancel)
+    {
+        JvmLanguageClient client = await clientFor(path, cancel).ConfigureAwait(false);
+        return await client.ReferencesAsync(path, line, column, includeDeclaration, cancel).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<JvmLocation>> ImplementationsAsync(string path, int line, int column, CancellationToken cancel)
+    {
+        JvmLanguageClient client = await clientFor(path, cancel).ConfigureAwait(false);
+        return await client.ImplementationAsync(path, line, column, cancel).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<JvmHierarchyItem>> PrepareTypeHierarchyAsync(string path, int line, int column, CancellationToken cancel)
+    {
+        JvmLanguageClient client = await clientFor(path, cancel).ConfigureAwait(false);
+        return await client.PrepareTypeHierarchyAsync(path, line, column, cancel).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<JvmHierarchyItem>> SupertypesAsync(JvmHierarchyItem item, CancellationToken cancel)
+    {
+        JvmLanguageClient client = await clientFor(item.LocalPath ?? root, cancel).ConfigureAwait(false);
+        return await client.SupertypesAsync(item, cancel).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<JvmHierarchyItem>> SubtypesAsync(JvmHierarchyItem item, CancellationToken cancel)
+    {
+        JvmLanguageClient client = await clientFor(item.LocalPath ?? root, cancel).ConfigureAwait(false);
+        return await client.SubtypesAsync(item, cancel).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<JvmHierarchyItem>> PrepareCallHierarchyAsync(string path, int line, int column, CancellationToken cancel)
+    {
+        JvmLanguageClient client = await clientFor(path, cancel).ConfigureAwait(false);
+        return await client.PrepareCallHierarchyAsync(path, line, column, cancel).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<JvmCallItem>> IncomingCallsAsync(JvmHierarchyItem item, CancellationToken cancel)
+    {
+        JvmLanguageClient client = await clientFor(item.LocalPath ?? root, cancel).ConfigureAwait(false);
+        return await client.IncomingCallsAsync(item, cancel).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<JvmCallItem>> OutgoingCallsAsync(JvmHierarchyItem item, CancellationToken cancel)
+    {
+        JvmLanguageClient client = await clientFor(item.LocalPath ?? root, cancel).ConfigureAwait(false);
+        return await client.OutgoingCallsAsync(item, cancel).ConfigureAwait(false);
+    }
+
+    // ---- hover, code actions, formatting, rename, commands -------------------------------------------
+
+    /// <summary>The server's hover answer at 0-based <paramref name="line"/>:<paramref name="column"/>.</summary>
+    public async Task<JsonElement> HoverAsync(string path, int line, int column, CancellationToken cancel)
+    {
+        JvmLanguageClient client = await clientFor(path, cancel).ConfigureAwait(false);
+        return await client.RequestAsync("textDocument/hover",
+            new { textDocument = DocumentId(path), position = Position(line, column) }, cancel).ConfigureAwait(false);
+    }
+
+    /// <summary>The server's code actions over a range, with the problems as it published them.</summary>
+    public async Task<JsonElement> CodeActionsAsync(string path, int startLine, int startColumn, int endLine, int endColumn,
+        IReadOnlyList<object> diagnostics, IEnumerable<string>? only, CancellationToken cancel)
+    {
+        JvmLanguageClient client = await clientFor(path, cancel).ConfigureAwait(false);
+        object context = only is null
+            ? new { diagnostics, triggerKind = 1 }
+            : new { diagnostics, only, triggerKind = 1 };
+        return await client.RequestAsync("textDocument/codeAction", new
+        {
+            textDocument = DocumentId(path),
+            range = new { start = Position(startLine, startColumn), end = Position(endLine, endColumn) },
+            context,
+        }, cancel).ConfigureAwait(false);
+    }
+
+    /// <summary>The edits of an action the server offered without them.</summary>
+    public async Task<JsonElement> ResolveCodeActionAsync(string path, JsonElement action, CancellationToken cancel)
+    {
+        JvmLanguageClient client = await clientFor(path, cancel).ConfigureAwait(false);
+        return await client.RequestAsync("codeAction/resolve", action, cancel).ConfigureAwait(false);
+    }
+
+    /// <summary>A formatting answer for a file, whole or within a range where the server formats ranges, and whether it
+    /// was ranged. The file is sent as it reads now first, so the answer's places are in that text.</summary>
+    public async Task<(JsonElement Answer, bool Ranged)> FormatAsync(string path, int? startLine, int? startColumn, int? endLine, int? endColumn,
+        IReadOnlyDictionary<string, object> options, CancellationToken cancel)
+    {
+        JvmLanguageClient client = await clientFor(path, cancel).ConfigureAwait(false);
+        if (!client.Formats && !client.FormatsRanges)
+        {
+            throw new NotSupportedException((LanguageOf(path) == "kotlin" ? "The Kotlin language server" : "The Java language server") + " lays out no file");
+        }
+        bool ranged = startLine is not null && endLine is not null && client.FormatsRanges;
+        if (!ranged && !client.Formats)
+        {
+            throw new NotSupportedException((LanguageOf(path) == "kotlin" ? "The Kotlin language server" : "The Java language server") + " lays out only a selection: select the lines to reformat");
+        }
+        JsonElement answer = ranged
+            ? await client.RequestAsync("textDocument/rangeFormatting", new
+            {
+                textDocument = DocumentId(path),
+                range = new
+                {
+                    start = Position(startLine!.Value, startColumn ?? 0),
+                    end = Position(endLine!.Value, endColumn ?? 0),
+                },
+                options,
+            }, cancel).ConfigureAwait(false)
+            : await client.RequestAsync("textDocument/formatting", new { textDocument = DocumentId(path), options }, cancel).ConfigureAwait(false);
+        return (answer, ranged);
+    }
+
+    /// <summary>A workspace edit renaming the symbol at a place.</summary>
+    public async Task<JsonElement> RenameAsync(string path, int line, int column, string newName, CancellationToken cancel)
+    {
+        JvmLanguageClient client = await clientFor(path, cancel).ConfigureAwait(false);
+        return await client.RequestAsync("textDocument/rename",
+            new { textDocument = DocumentId(path), position = Position(line, column), newName }, cancel).ConfigureAwait(false);
+    }
+
+    /// <summary>Runs a server command, the edits it asks for meanwhile handed to <paramref name="applyEdit"/>.</summary>
+    public async Task<JsonElement> ExecuteCommandAsync(string path, string command, JsonElement? arguments,
+        Func<JsonElement, Task<bool>> applyEdit, CancellationToken cancel)
+    {
+        JvmLanguageClient client = await clientFor(path, cancel).ConfigureAwait(false);
+        return await client.ExecuteCommandAsync(command, arguments, applyEdit, cancel).ConfigureAwait(false);
+    }
+
+    // ---- Maven Kotlin bridge ------------------------------------------------------------------------
+
+    /// <summary>Refreshes the Kotlin classes the Java server sees on Maven, coalescing saves into one more refresh.
+    /// <paramref name="report"/> hears a failure that is not cancellation.</summary>
+    public void RefreshKotlinClasses(WorkspaceSnapshot? snapshot, JvmLanguageClient? java, bool forceCompile, CancellationToken token, Action<Exception>? report = null)
+    {
+        if (snapshot is null || java is null || !KotlinClassBridge.Applies(snapshot)) return;
+        if (forceCompile) bridgeForceCompile = true;
+        if (bridgeQueued) return;
+        bridgeQueued = true;
+        bridge ??= new(cacheRoot: cacheRoot);
+        KotlinClassBridge refreshing = bridge;
+        bridgeRefresh = RunAsync(bridgeRefresh);
+
+        async Task RunAsync(Task previous)
+        {
+            try { await previous.ConfigureAwait(false); } catch (Exception) { /* reported by the earlier refresh */ }
+            if (token.IsCancellationRequested) return;
+            bridgeQueued = false;
+            bool compile = bridgeForceCompile;
+            bridgeForceCompile = false;
+            try { await refreshing.RefreshAsync(java, snapshot, cancel: token, forceCompile: compile).ConfigureAwait(false); }
+            catch (OperationCanceledException) { }
+            catch (Exception error) when (!token.IsCancellationRequested) { report?.Invoke(error); }
+        }
+    }
+
+    /// <summary>The bridge refresh under way, which an agent waits for before relying on the Java server's view.</summary>
+    public Task KotlinRefresh => bridgeRefresh;
+
+    /// <summary>Forgets the bridge's queue, as a workspace change does.</summary>
+    public void ResetKotlinBridge()
+    {
+        bridgeQueued = false;
+        bridgeForceCompile = false;
+    }
+
+    // ---- JSON helpers ------------------------------------------------------------------------------
+
+    private static object DocumentId(string path) => new { uri = new Uri(path).AbsoluteUri };
+
+    private static object Position(int line, int column) => new { line, character = column };
+
+    private static (int Line, int Column) PositionOf(JsonElement position) =>
+        (position.TryGetProperty("line", out JsonElement line) ? line.GetInt32() : 0,
+         position.TryGetProperty("character", out JsonElement character) ? character.GetInt32() : 0);
+
+    public async ValueTask DisposeAsync()
+    {
+        bridge?.Dispose();
+        try { await bridgeRefresh.ConfigureAwait(false); } catch (Exception) { /* its caller reported it */ }
+    }
+}

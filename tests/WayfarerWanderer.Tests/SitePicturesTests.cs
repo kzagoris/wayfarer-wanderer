@@ -392,15 +392,16 @@ public sealed class SitePicturesTests
             problemsWindow.ApplyDiagnostics(mainJava, [err, unusedImport, unusedLocal]);
 
             string uri = new Uri(mainJava).AbsoluteUri;
-            problemsWindow.QuickFixProvider = (_, _, _) => Task.FromResult(JsonDocument.Parse($$"""
+            JsonElement codeActions = JsonDocument.Parse($$"""
                 [
                   { "title": "Change to 'line'", "kind": "quickfix", "isPreferred": true,
                     "edit": { "changes": { "{{uri}}": [ { "range": { "start": { "line": 10, "character": {{errCol}} }, "end": { "line": 10, "character": {{errCol + 5}} } }, "newText": "line" } ] } } },
                   { "title": "Create local variable 'lines'", "kind": "quickfix",
                     "edit": { "changes": { "{{uri}}": [ { "range": { "start": { "line": 10, "character": 0 }, "end": { "line": 10, "character": 0 } }, "newText": "            String lines;\n" } ] } } }
                 ]
-                """).RootElement.Clone());
-            problemsWindow.HoverProvider = (_, _, _) => Task.FromResult<string?>(null);
+                """).RootElement.Clone();
+            TestLanguageSession.Install(problemsWindow, maven, responder: (method, _, _) => Task.FromResult<JsonElement?>(
+                method == "textDocument/codeAction" ? codeActions : null));
 
             int at = problemsWindow.Editor.Document.Snapshot.GetOffset(new TextPosition(10, errCol + 2));
             problemsWindow.Editor.GoTo(new TextPosition(10, errCol + 2));
