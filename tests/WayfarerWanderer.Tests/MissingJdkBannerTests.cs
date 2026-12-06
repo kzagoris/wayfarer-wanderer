@@ -9,6 +9,7 @@ namespace WayfarerWanderer.Tests;
 /// <summary>The window's missing-JDK banner, after a real import: an IntelliJ module that names a JDK no JDK here meets
 /// shows it, and Choose… with a JDK of the table, or Download… with the JDK it downloads, imports again and puts it
 /// away.</summary>
+[Collection(JvmTrustCollection.Name)]
 public class MissingJdkBannerTests
 {
     [AvaloniaFact]
@@ -29,6 +30,9 @@ public class MissingJdkBannerTests
         File.WriteAllText(Path.Combine(jdk, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java"), string.Empty);
         File.WriteAllText(Path.Combine(jdk, "release"), $"JAVA_VERSION=\"{absent}.0.1\"\nIMPLEMENTOR=\"Eclipse Adoptium\"\n");
         WorkspaceTrust.Trust(root);
+        Func<ToolingJvm> before = ProjectHosts.FindJvm;
+        ToolingJvm real = ToolingJvms.Find();
+        ProjectHosts.FindJvm = () => real;
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -54,6 +58,7 @@ public class MissingJdkBannerTests
         }
         finally
         {
+            ProjectHosts.FindJvm = before;
             window.Close();
             await ProjectHosts.ReleaseAsync(root);
             JdkRegistry.Current.Remove(name);
@@ -80,6 +85,9 @@ public class MissingJdkBannerTests
         File.WriteAllText(Path.Combine(jdk, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java"), string.Empty);
         File.WriteAllText(Path.Combine(jdk, "release"), $"JAVA_VERSION=\"{absent}.0.1\"\nIMPLEMENTOR=\"Eclipse Adoptium\"\n");
         WorkspaceTrust.Trust(root);
+        Func<ToolingJvm> before = ProjectHosts.FindJvm;
+        ToolingJvm real = ToolingJvms.Find();
+        ProjectHosts.FindJvm = () => real;
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -105,6 +113,7 @@ public class MissingJdkBannerTests
         }
         finally
         {
+            ProjectHosts.FindJvm = before;
             window.Close();
             await ProjectHosts.ReleaseAsync(root);
             JdkRegistry.Current.Remove(name);

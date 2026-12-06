@@ -100,6 +100,7 @@ public class WelcomeTests
             Assert.Equal("Dracula", window.SettingsKept.Value.Look?.Name);
             Assert.Equal(FirstStartView.Screen.DarkOrLight, page.Shown);
             page.ChooseVariant(ThemeChoice.Dark);
+            window.UpdateLayout();
             Assert.Equal(ThemeChoice.Dark, window.SettingsKept.Value.Theme);
             Assert.Equal(FirstStartView.Screen.Keymap, page.Shown);
             Assert.Equal(["Visual Studio", "VS Code", "IntelliJ IDEA", "Emacs"],

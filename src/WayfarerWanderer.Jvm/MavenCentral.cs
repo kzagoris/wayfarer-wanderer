@@ -114,21 +114,11 @@ public sealed partial class MavenCentral(HttpClient http, string search = MavenC
 
     private static void EnsureWithinRepository(string path, string canonicalLocal)
     {
-        string check = File.Exists(path) || Directory.Exists(path) ? PathNames.Canonical(path) : ExistingAncestorCanonical(path);
+        string check = PathNames.Canonical(path);
         if (!PathNames.Within(check, canonicalLocal))
         {
             throw new InvalidOperationException($"Refusing Maven cache path '{path}' outside '{canonicalLocal}'.");
         }
-    }
-
-    private static string ExistingAncestorCanonical(string path)
-    {
-        string? current = Path.GetFullPath(path);
-        while (current is not null && !File.Exists(current) && !Directory.Exists(current))
-        {
-            current = Path.GetDirectoryName(current);
-        }
-        return current is null ? Path.GetFullPath(path) : PathNames.Canonical(current);
     }
 
     /// <summary>This machine's local Maven repository: <c>localRepository</c> in <c>~/.m2/settings.xml</c>, else
