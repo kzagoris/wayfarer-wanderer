@@ -16,7 +16,7 @@ public sealed partial class EditorWindow
         if (Language(path) != "java" || Session is not { IsTrusted: true, Snapshot: { } model })
             return null;
         return languageClients.TryGetValue("java", out JvmLanguageClient? client)
-            ? client.JavaImportProblemFor(path) : JvmLanguageClient.JavaImportProblemFor(model, path, previousJavaImportProblems);
+            ? client.JavaImportProblemFor(path) : JvmLanguageClient.JavaImportProblemFor(model, path, javaImportCarryOver.Problems);
     }
 
     private string EmptyCompletionMessage(JvmLanguageClient client, string path)

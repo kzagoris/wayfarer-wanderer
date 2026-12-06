@@ -61,7 +61,7 @@ public sealed partial class EditorWindow
                 root.Kind is JvmSourceKind.MainJava or JvmSourceKind.TestJava)))
             return null;
         JvmLanguageClient? client = languageClients.GetValueOrDefault("java");
-        IReadOnlyList<JavaImportProblem> problems = client?.JavaImportProblems ?? previousJavaImportProblems;
+        IReadOnlyList<JavaImportProblem> problems = client?.JavaImportProblems ?? javaImportCarryOver.Problems;
         JdtlsInstall? install = client?.JdtlsInstall ?? JdtlsInstalls.Find();
         return JavaImportAdvice.For(model, problems, install);
     }
