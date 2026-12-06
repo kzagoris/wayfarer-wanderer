@@ -24,7 +24,7 @@ public sealed partial class EditorWindow
     private bool kotlinRefreshForceCompile;
     private bool semanticBusy;
     private readonly Dictionary<string, Task<JvmLanguageClient>> startingClients = [];
-    private IReadOnlyList<JavaImportProblem> previousJavaImportProblems = [];
+    private readonly JavaImportCarryOver javaImportCarryOver = new();
     private readonly SemaphoreSlim sourceSync = new(1, 1);
     private CompletionPopup? completionPopup;
     private CompletionSession? completing;
@@ -111,7 +111,7 @@ public sealed partial class EditorWindow
             UnawaitedWork.Observe(stoppedLanguageClients);
         }
         languageClients.Clear();
-        previousJavaImportProblems = [];
+        javaImportCarryOver.Clear();
         sentSources.Clear();
         ForgetSentTexts(_ => true);
         kotlinClasses?.Dispose();
@@ -329,7 +329,7 @@ public sealed partial class EditorWindow
             CancellationToken lifetime = semanticLifetime.Token;
             if (languageClients.Remove(language, out var ending))
             {
-                if (language == "java") previousJavaImportProblems = ending.JavaImportProblems;
+                if (language == "java") javaImportCarryOver.Take(ending.JavaImportProblems);
                 await ending.DisposeAsync();
                 lifetime.ThrowIfCancellationRequested();
                 foreach (string key in sentSources.Keys.Where(p => Language(p) == language).ToArray()) sentSources.Remove(key);
@@ -342,15 +342,15 @@ public sealed partial class EditorWindow
             {
                 // Recovery uses a fresh JDT workspace so cached classpaths from an earlier import cannot clear a failure.
                 JvmLanguageClient client = await JvmLanguageClient.StartAsync(Session!.Root, language, lifetime, Session.Snapshot,
-                    restart || language == "java" && previousJavaImportProblems.Count > 0 ? null : WorkspaceCacheRoot(),
-                    language == "java" ? previousJavaImportProblems : null);
+                    language == "java" ? javaImportCarryOver.CacheRoot(WorkspaceCacheRoot(), restart) : WorkspaceCacheRoot(),
+                    javaImportCarryOver.Problems);
                 if (lifetime.IsCancellationRequested)
                 {
                     await client.DisposeAsync();
                     lifetime.ThrowIfCancellationRequested();
                 }
                 languageClients[language] = client;
-                if (language == "java") previousJavaImportProblems = [];
+                if (language == "java") javaImportCarryOver.Clear();
                 ClearMissingLanguageServer(language);
                 client.StatusChanged += () => Shell.UiThread.Post(() =>
                 {

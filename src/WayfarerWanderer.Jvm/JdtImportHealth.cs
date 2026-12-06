@@ -19,15 +19,49 @@ public sealed record ServerTooOldForJava(int Java, int? ServerNewestJava) : Java
 /// <paramref name="Expected"/> jars.</summary>
 public sealed record LibrariesMissing(int Seen, int Expected) : JavaImportCause;
 
+/// <summary>Asks a Java language server for a module's Eclipse project settings, as its <c>java.project.getSettings</c>
+/// command answers them: the values the project has for the named keys.</summary>
+public delegate Task<JsonElement> JavaProjectSettingsQuery(string moduleRoot, IReadOnlyList<string> keys, CancellationToken cancel);
+
+/// <summary>The Java import's health across language-server restarts: the problems the last server left, shown while the
+/// next one starts, and the retry that must not see an old classpath. A failure is rechecked on a fresh JDT workspace,
+/// whose cached classpaths cannot clear it.</summary>
+public sealed class JavaImportCarryOver
+{
+    /// <summary>What the last Java server left, shown while the next one starts.</summary>
+    public IReadOnlyList<JavaImportProblem> Problems { get; private set; } = [];
+
+    /// <summary>Whether the next server must start from a fresh JDT workspace.</summary>
+    public bool NeedsFreshWorkspace => Problems.Count > 0;
+
+    /// <summary>The cache folder a server starting now may use: none while a failure waits to be rechecked, or after a
+    /// retry asked for a fresh start.</summary>
+    public string? CacheRoot(string? workspaceCacheRoot, bool retry = false) =>
+        retry || NeedsFreshWorkspace ? null : workspaceCacheRoot;
+
+    /// <summary>Keeps what a server that ended left, for the next one to recheck.</summary>
+    public void Take(IReadOnlyList<JavaImportProblem> left) => Problems = left;
+
+    /// <summary>A server started with this carry-over: it holds the import's health now.</summary>
+    public void Clear() => Problems = [];
+}
+
 /// <summary>JDT LS can finish starting even when Buildship or m2e could not configure a project.
-/// Keep that evidence until a later import confirms the affected classpath.</summary>
-internal sealed partial class JdtImportHealth(WorkspaceSnapshot snapshot, IReadOnlyList<JavaImportProblem>? previous = null)
+/// Keep that evidence until a later import confirms the affected classpath. Also checks the server's Eclipse projects
+/// against Wayfarer's own import through <see cref="JavaProjectSettingsQuery"/>: their natures, JDK, sources and jars.</summary>
+internal sealed partial class JdtImportHealth(WorkspaceSnapshot snapshot, IReadOnlyList<JavaImportProblem>? previous = null, bool ownsState = false)
 {
     private readonly object gate = new();
     private readonly Dictionary<string, Report> reports = (previous ?? []).ToDictionary(
         problem => problem.ModuleRoot ?? string.Empty, problem => new Report(0, problem, 0), PathNames.Comparer);
     private WorkspaceSnapshot model = snapshot;
     private long attempt = 1;
+
+    /// <summary>What a classpath check reads of a project: the JDK it runs on, its Eclipse natures and its classpath entries.</summary>
+    private static readonly string[] ClasspathKeys =
+    [
+        "org.eclipse.jdt.ls.core.vm.location", "org.eclipse.jdt.ls.core.natureIds", "org.eclipse.jdt.ls.core.classpathEntries",
+    ];
 
     private sealed record Report(long Attempt, JavaImportProblem Problem, int Priority);
 
@@ -74,6 +108,131 @@ internal sealed partial class JdtImportHealth(WorkspaceSnapshot snapshot, IReadO
     {
         lock (gate)
             return (attempt, model, [.. reports.Values.Where(report => report.Attempt < attempt).Select(report => report.Problem)]);
+    }
+
+    /// <summary>Checks the server's Eclipse projects against Wayfarer's own import through <paramref name="settings"/>: a
+    /// server's first answer compares each module's classpath, and one that owns its workspace confirms that the problems
+    /// carried over are gone. Returns whether a problem was reported or cleared.</summary>
+    public async Task<bool> CheckAsync(JavaProjectSettingsQuery settings, CancellationToken cancel)
+    {
+        var (checkedAttempt, checkedModel, candidates) = Recovery();
+        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        bool changed = false;
+        // Every start compares the server's classpath with Wayfarer's import: a failure no log rule knows still shows.
+        if (checkedAttempt == 1)
+            changed |= await CompareClasspathsAsync(settings, checkedModel, timeout.Token).ConfigureAwait(false);
+        // Only a fresh server can establish recovery. An update notification on a reused server
+        // can arrive before its old classpath has been replaced.
+        if (ownsState && checkedAttempt == 1 && candidates.Length > 0)
+            changed |= await VerifyRecoveryAsync(settings, checkedAttempt, checkedModel, candidates, timeout.Token).ConfigureAwait(false);
+        return changed;
+    }
+
+    /// <summary>Reports each Java module whose classpath in the server holds under half the jars Wayfarer's import found,
+    /// unless a problem already covers it. A server that cannot answer is no evidence either way.</summary>
+    private async Task<bool> CompareClasspathsAsync(JavaProjectSettingsQuery settings, WorkspaceSnapshot model, CancellationToken cancel)
+    {
+        bool changed = false;
+        foreach (JvmModule module in model.Modules.Where(module => module.Problem is null
+            && module.SourceRoots.Any(root => root.Kind is JvmSourceKind.MainJava or JvmSourceKind.TestJava && Directory.Exists(root.Path))))
+        {
+            if (Covers(module.Root)) continue;
+            ClasspathSeen? seen;
+            try { seen = await ClasspathAsync(settings, model.BuildSystem, module, cancel).ConfigureAwait(false); }
+            catch (Exception error) when (error is InvalidOperationException or IOException or TimeoutException or OperationCanceledException)
+            {
+                return changed;
+            }
+            if (seen is { } counted)
+                changed |= ObserveClasspath(module, counted.BuildNature ? counted.SeenJars : 0, counted.ExpectedJars);
+        }
+        return changed;
+    }
+
+    private async Task<bool> VerifyRecoveryAsync(JavaProjectSettingsQuery settings, long attempt, WorkspaceSnapshot model,
+        JavaImportProblem[] problems, CancellationToken cancel)
+    {
+        Dictionary<string, bool> verified = new(PathNames.Comparer);
+        bool changed = false;
+        foreach (JavaImportProblem problem in problems)
+        {
+            JvmModule[] affected = [.. model.Modules.Where(module => Affects(model, problem, module.Root)
+                && module.SourceRoots.Any(root => root.Kind is JvmSourceKind.MainJava or JvmSourceKind.TestJava))];
+            bool recovered = affected.Length > 0;
+            foreach (JvmModule module in affected)
+            {
+                if (!verified.TryGetValue(module.Root, out bool matches))
+                {
+                    try { matches = await ProjectMatchesAsync(settings, model.BuildSystem, module, cancel).ConfigureAwait(false); }
+                    catch (Exception error) when (error is InvalidOperationException or IOException or TimeoutException or OperationCanceledException)
+                    {
+                        // The server could not provide evidence of recovery. Keep the last confirmed failure.
+                        matches = false;
+                    }
+                    verified[module.Root] = matches;
+                }
+                recovered &= matches;
+            }
+            if (recovered && ConfirmRecovery(attempt, problem))
+                changed = true;
+        }
+        return changed;
+    }
+
+    private async Task<bool> ProjectMatchesAsync(JavaProjectSettingsQuery settings, JvmBuildSystem buildSystem, JvmModule module,
+        CancellationToken cancel)
+    {
+        if (module.Problem is not null) return false;
+        return await ClasspathAsync(settings, buildSystem, module, cancel).ConfigureAwait(false)
+            is { BuildNature: true, HasJdk: true, AllSources: true } seen && seen.SeenJars == seen.ExpectedJars;
+    }
+
+    /// <summary>What the server's classpath of a module holds against Wayfarer's import: whether it is a build project with
+    /// a JDK, whether every source root is there, and how many of the jars Wayfarer found it lists.</summary>
+    private sealed record ClasspathSeen(bool BuildNature, bool HasJdk, bool AllSources, int SeenJars, int ExpectedJars);
+
+    /// <summary>The server's classpath of <paramref name="module"/> counted against Wayfarer's import; null when the
+    /// server's answer is not a project's settings.</summary>
+    private static async Task<ClasspathSeen?> ClasspathAsync(JavaProjectSettingsQuery settings, JvmBuildSystem buildSystem,
+        JvmModule module, CancellationToken cancel)
+    {
+        const string vmLocation = "org.eclipse.jdt.ls.core.vm.location";
+        const string natures = "org.eclipse.jdt.ls.core.natureIds";
+        const string entries = "org.eclipse.jdt.ls.core.classpathEntries";
+        JsonElement answer = await settings(module.Root, ClasspathKeys, cancel).ConfigureAwait(false);
+        string buildNature = buildSystem switch
+        {
+            JvmBuildSystem.Gradle => "org.eclipse.buildship.core.gradleprojectnature",
+            JvmBuildSystem.Maven => "org.eclipse.m2e.core.maven2Nature",
+            _ => "org.eclipse.jdt.core.javanature",
+        };
+        if (answer.ValueKind != JsonValueKind.Object
+            || !answer.TryGetProperty(entries, out JsonElement classpath) || classpath.ValueKind != JsonValueKind.Array)
+            return null;
+        bool hasJdk = String(answer, vmLocation) is { Length: > 0 } vm && Directory.Exists(vm);
+        bool hasNature = answer.TryGetProperty(natures, out JsonElement projectNatures) && projectNatures.ValueKind == JsonValueKind.Array
+            && projectNatures.EnumerateArray().Any(item => item.ValueKind == JsonValueKind.String && item.ValueEquals(buildNature));
+
+        const int libraryEntry = 1, sourceEntry = 3; // Eclipse IClasspathEntry kinds.
+        HashSet<string> reportedSources = new(PathNames.Comparer);
+        HashSet<string> reportedLibraries = new(PathNames.Comparer);
+        foreach (JsonElement entry in classpath.EnumerateArray())
+        {
+            if (String(entry, "path") is not { } path || !entry.TryGetProperty("kind", out JsonElement kind)
+                || kind.ValueKind != JsonValueKind.Number || !kind.TryGetInt32(out int value))
+                continue;
+            if (value == sourceEntry) reportedSources.Add(path);
+            if (value == libraryEntry) reportedLibraries.Add(path);
+        }
+        string[] sourceRoots = [.. module.SourceRoots.Where(root => root.Kind is JvmSourceKind.MainJava or JvmSourceKind.TestJava)
+            .Select(root => root.Path).Where(Directory.Exists)];
+        IEnumerable<string> libraries = module.SourceSets.Count == 0 ? module.Classpath.Compile
+            : module.SourceSets.Where(set => set.Roots.Any(root => root.Kind is JvmSourceKind.MainJava or JvmSourceKind.TestJava))
+                .SelectMany(set => set.CompileClasspath).Where(entry => entry.ModuleRef is null).Select(entry => entry.Path);
+        string[] jars = [.. libraries.Where(path => path.EndsWith(".jar", StringComparison.OrdinalIgnoreCase)).Distinct(PathNames.Comparer)];
+        return new(hasNature, hasJdk, sourceRoots.Length > 0 && sourceRoots.All(reportedSources.Contains),
+            jars.Count(reportedLibraries.Contains), jars.Length);
     }
 
     public bool ConfirmRecovery(long checkedAttempt, JavaImportProblem checkedProblem)

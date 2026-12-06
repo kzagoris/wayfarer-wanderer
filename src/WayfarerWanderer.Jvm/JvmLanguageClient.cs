@@ -42,7 +42,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         this.stateLock = stateLock;
         this.snapshot = snapshot;
         configuration = new(snapshot, language);
-        javaImport = language == "java" && snapshot is not null ? new(snapshot, previousJavaProblems) : null;
+        javaImport = language == "java" && snapshot is not null ? new(snapshot, previousJavaProblems, ownsState) : null;
         folders = [new { uri = new Uri(root).AbsoluteUri, name = Path.GetFileName(root) }];
         input = process.StandardInput.BaseStream;
         output = new BufferedStream(process.StandardOutput.BaseStream);
