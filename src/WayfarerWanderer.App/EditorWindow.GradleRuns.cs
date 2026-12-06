@@ -100,10 +100,7 @@ public sealed partial class EditorWindow
 
     private async Task RunGradleConfigurationAsync(ProjectSession session, GradleRunConfiguration configuration)
     {
-        string guard = Path.Combine(AppContext.BaseDirectory, "Gradle", "saved-task.gradle");
-        Task running = session.BuildAsync(".", configuration.Task,
-            ["-I", guard, $"-Dwayfarer.savedTask={configuration.Task}", .. configuration.Arguments],
-            heading: $"Running {configuration.Name}…");
+        Task running = session.RunSavedGradleTaskAsync(configuration.Task, configuration.Arguments, $"Running {configuration.Name}…");
         UpdateToolbar();
         try
         {

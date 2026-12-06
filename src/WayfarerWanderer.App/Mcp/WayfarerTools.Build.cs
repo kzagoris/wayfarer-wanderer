@@ -246,7 +246,7 @@ public sealed partial class WayfarerTools
         Dictionary<string, int> byFullName = new(StringComparer.Ordinal);
         if (session.Snapshot is { } snapshot)
         {
-            foreach (EditorWindow.DiscoveredTest test in window.DiscoverTestsForAgent(snapshot))
+            foreach (JunitTestSource test in window.DiscoverTestsForAgent(snapshot))
             {
                 byFullName[test.FullName] = rows.Count;
                 rows.Add(new TestInfoRow(test.FullName, "notRun", string.Create(CultureInfo.InvariantCulture, $"{Relative(test.Path)}:{test.Line}")));
@@ -434,7 +434,7 @@ public sealed partial class WayfarerTools
             return new TestSelector(snapshot.BuildSystem, moduleId, string.Empty);
         }
         string query = filter.Trim();
-        IReadOnlyList<EditorWindow.DiscoveredTest> discovered = window.DiscoverTestsForAgent(snapshot);
+        IReadOnlyList<JunitTestSource> discovered = window.DiscoverTestsForAgent(snapshot);
         if (targetModule is not null)
         {
             discovered = [.. discovered.Where(d => string.Equals(d.ModuleId, targetModule.Id, StringComparison.OrdinalIgnoreCase))];
@@ -445,18 +445,18 @@ public sealed partial class WayfarerTools
         {
             string cls = query[..hash].Trim();
             string method = query[(hash + 1)..].Trim();
-            EditorWindow.DiscoveredTest? match = discovered.FirstOrDefault(d =>
+            JunitTestSource? match = discovered.FirstOrDefault(d =>
                 (d.ClassName.Equals(cls, StringComparison.OrdinalIgnoreCase) || d.ClassName.EndsWith("." + cls, StringComparison.OrdinalIgnoreCase))
                 && d.MethodName.Equals(method, StringComparison.OrdinalIgnoreCase));
             return new TestSelector(snapshot.BuildSystem, match?.ModuleId ?? DefaultTestModule(snapshot, targetModule), match?.ClassName ?? cls, match?.MethodName ?? method);
         }
 
-        List<EditorWindow.DiscoveredTest> matchingMethods = [.. discovered.Where(d =>
+        List<JunitTestSource> matchingMethods = [.. discovered.Where(d =>
             d.FullName.Contains(query, StringComparison.OrdinalIgnoreCase)
             || d.MethodName.Equals(query, StringComparison.OrdinalIgnoreCase))];
         if (matchingMethods.Count == 1)
         {
-            EditorWindow.DiscoveredTest only = matchingMethods[0];
+            JunitTestSource only = matchingMethods[0];
             bool classMatched = only.ClassName.Equals(query, StringComparison.OrdinalIgnoreCase)
                 || only.ClassName.EndsWith("." + query, StringComparison.OrdinalIgnoreCase);
             return new TestSelector(snapshot.BuildSystem, only.ModuleId, only.ClassName, classMatched ? null : only.MethodName);
