@@ -538,6 +538,8 @@ public class McpConsentTests
         Assert.Equal(Refusals.McpServerIsThePersons, AppSettings.PersonsAlone(nameof(AppSettings.McpServer), "mcpServer"));
         Assert.Equal(Refusals.AgentFoldersAreThePersons, AppSettings.PersonsAlone(nameof(AppSettings.AgentFolders), "agentFolders"));
         Assert.Equal(Refusals.SettingNamesProgram("terminalShell"), AppSettings.PersonsAlone(nameof(AppSettings.TerminalShell), "terminalShell"));
+        Assert.Equal(Refusals.SettingNamesProgram("javaLanguageServerFolder"), AppSettings.PersonsAlone(nameof(AppSettings.JavaLanguageServerFolder), "javaLanguageServerFolder"));
+        Assert.Equal(Refusals.SettingNamesProgram("javaLanguageServer"), AppSettings.PersonsAlone(nameof(AppSettings.JavaLanguageServer), "javaLanguageServer"));
         Assert.Null(AppSettings.PersonsAlone(nameof(AppSettings.EditorFontSize), "editorFontSize"));
 
         // AgentFolders merges as a set: another window adding B while this one removes A keeps B.

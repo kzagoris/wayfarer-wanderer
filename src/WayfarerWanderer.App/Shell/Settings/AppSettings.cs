@@ -419,11 +419,13 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     /// from one window while another's Settings takes back a different one stays.</summary>
     public static IReadOnlyList<string> Sets { get; } = [nameof(AgentFolders), nameof(ThemeSources)];
 
-    /// <summary>The settings naming a program the IDE runs (the terminal's shell): the person's alone to change, which
+    /// <summary>The settings naming a program the IDE runs (the terminal's shell, the Java language server it launches): the person's alone to change, which
     /// settings_set refuses an agent.</summary>
     public static IReadOnlySet<string> NamingPrograms { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
         nameof(TerminalShell),
+        nameof(JavaLanguageServer),
+        nameof(JavaLanguageServerFolder),
     };
 
     /// <summary>Why a setting (a property's name) is the person's alone to change, in Refusals' words naming it as
