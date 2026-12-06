@@ -4,23 +4,18 @@ using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App;
 
-/// <summary>New Project: the dialog (<see cref="NewProjectDialog"/>) over the window, the starters made lately listed first,
-/// and the project it made opened in it, its starter kept among the recent ones and its Git choices for the next.</summary>
+/// <summary>New Project: the dialog (<see cref="NewProjectDialog"/>) over the window, and the project it made opened in it,
+/// its Git choices kept for the next.</summary>
 public sealed class NewProjectAction
 {
     public async Task<ProjectGenerationResult?> RunAsync(EditorWindow owner, CancellationToken cancellationToken = default)
     {
-        StateDocument<RecentTemplatesState>? kept = EditorApplication.State?.Templates;
         StateDocument<RepositoryChoices>? git = EditorApplication.State?.NewProject;
-        NewProjectDialog dialog = new(DefaultFolder(owner.Session?.Root), recent: kept?.Value.Newest(), repository: git?.Value);
+        NewProjectDialog dialog = new(DefaultFolder(owner.Session?.Root), repository: git?.Value);
         ProjectGenerationResult? result = await dialog.ShowDialog<ProjectGenerationResult?>(owner);
         if (result is null)
         {
             return null;
-        }
-        if (kept is not null && dialog.Chosen is { } made)
-        {
-            kept.Set(kept.Value.Made(made, DateTimeOffset.Now));
         }
         git?.Set(dialog.RepositoryChosen);
         // Projects Wayfarer created for the person are trusted one by one, unless created inside an enclosing untrusted Git repo.

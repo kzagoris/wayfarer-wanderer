@@ -52,10 +52,6 @@ public sealed record StarterFamily(
     };
 }
 
-/// <summary>A row of the New Project dialog's list: a heading (Recent, All templates), a family, or a recent starter (a
-/// family made with a build system lately), which chooses its family and that build system.</summary>
-public sealed record StarterRow(string? Heading, StarterFamily? Family = null, NewProjectBuild? Recent = null);
-
 /// <summary>What a row of the New Project dialog's JDK drop-down is: a JDK, an action that finds one, or a heading.</summary>
 public enum JdkEntryKind
 {
@@ -148,7 +144,6 @@ public sealed class NewProjectDialog : IdeWindow
     private readonly Dictionary<string, NewProjectBuild> buildOf = new(StringComparer.Ordinal);
 
     private IReadOnlyList<StarterFamily> listed = StarterFamily.All;
-    private IReadOnlyList<StarterRow> rows = [];
     private StarterFamily? family;
     private CancellationTokenSource? creating;
 
@@ -163,13 +158,10 @@ public sealed class NewProjectDialog : IdeWindow
     /// <param name="folder">The directory the project's folder is made in.</param>
     /// <param name="jdkHome">The JDK chosen at first; JAVA_HOME's when null, else the table's first JDK new enough.</param>
     /// <param name="jdks">The JDK table the drop-down lists; <see cref="JdkRegistry.Current"/> when null.</param>
-    /// <param name="recent">The starters made lately, newest first, by <see cref="KnownBy"/>: listed first, under Recent.</param>
     /// <param name="repository">What New Project made for Git last, which it offers again.</param>
-    public NewProjectDialog(string folder, string? jdkHome = null, JdkRegistry? jdks = null, IReadOnlyList<string>? recent = null,
-        RepositoryChoices? repository = null)
+    public NewProjectDialog(string folder, string? jdkHome = null, JdkRegistry? jdks = null, RepositoryChoices? repository = null)
     {
         registry = jdks ?? JdkRegistry.Current;
-        Recent = recent ?? [];
         RepositoryChoices chosen = repository ?? new RepositoryChoices();
         repositoryWanted = chosen.Repository;
         repositoryFiles = [.. RepositoryChoices.Offered.Select(file => (file, new CheckBox
@@ -211,16 +203,15 @@ public sealed class NewProjectDialog : IdeWindow
             Padding = new Thickness(Gaps.Normal, 0),
         };
         ReusedRows.Use(list, Item);
-        ListRow.Headings(list, item => item is StarterRow { Heading: not null });
         list.SelectionChanged += (_, _) =>
         {
-            if (!setting && list.SelectedItem is StarterRow { Family: { } chosen } row)
+            if (!setting && list.SelectedItem is StarterFamily chosen)
             {
-                ChooseFamily(chosen, row.Recent);
+                ChooseFamily(chosen);
             }
         };
         search.TextChanged += (_, _) => Filter();
-        ListKeys.Search(search, list, choosable: i => i < rows.Count && rows[i].Heading is null);
+        ListKeys.Search(search, list, choosable: i => i < listed.Count);
         search.Margin = new Thickness(Gaps.Normal, Gaps.Normal, Gaps.Normal, Gaps.Small);
         DockPanel leftPanel = new();
         DockPanel.SetDock(search, Dock.Top);
@@ -381,22 +372,6 @@ public sealed class NewProjectDialog : IdeWindow
     /// <summary>The family chosen.</summary>
     public StarterFamily? Family => family;
 
-    /// <summary>The starters made lately, newest first, by <see cref="KnownBy"/>.</summary>
-    public IReadOnlyList<string> Recent { get; }
-
-    /// <summary>The list's rows as shown: Recent's heading and starters where any match, All templates' heading, the families.</summary>
-    public IReadOnlyList<StarterRow> Rows => rows;
-
-    /// <summary>The row chosen in the list.</summary>
-    public StarterRow? ChosenRow => list.SelectedItem as StarterRow;
-
-    /// <summary>What Create made from, by <see cref="KnownBy"/>, to keep among the recent ones; null before a family and
-    /// build system are chosen.</summary>
-    public string? Chosen => family is not null && Build is { } made ? KnownBy(family, made) : null;
-
-    /// <summary>The name a starter is kept by among the recent ones: its family's and its build system's.</summary>
-    public static string KnownBy(StarterFamily family, NewProjectBuild build) => $"{family.Name} {StarterFamily.BuildName(build)}".ToLowerInvariant();
-
     /// <summary>The search over the families.</summary>
     public string Query
     {
@@ -545,20 +520,7 @@ public sealed class NewProjectDialog : IdeWindow
     /// <summary>Chooses a family by its name, as a click on its row does; false when it is not listed.</summary>
     public bool Choose(string name)
     {
-        int at = rows.ToList().FindIndex(r => r.Recent is null && r.Family?.Name == name);
-        if (at < 0)
-        {
-            return false;
-        }
-        list.SelectedIndex = at;
-        return true;
-    }
-
-    /// <summary>Chooses a recent starter by <see cref="KnownBy"/>, as a click on its row under Recent does; false when it is
-    /// not listed.</summary>
-    public bool ChooseRecent(string key)
-    {
-        int at = rows.ToList().FindIndex(r => r is { Family: { } f, Recent: { } b } && KnownBy(f, b) == key);
+        int at = listed.ToList().FindIndex(f => f.Name == name);
         if (at < 0)
         {
             return false;
@@ -746,59 +708,30 @@ public sealed class NewProjectDialog : IdeWindow
         return null;
     }
 
-    private const string RecentHeading = "Recent";
-
-    private const string AllHeading = "All templates";
-
-    /// <summary>Lists the starters made lately that the search finds under Recent, then the families it finds, keeping the
-    /// row chosen where it still is, else taking the first of Recent at first, the first family after a search.</summary>
+    /// <summary>Lists the families the search finds, keeping the one chosen where it still is, else taking the first.</summary>
     private void Filter()
     {
         string[] words = Query.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         listed = [.. StarterFamily.All.Where(f => f.Matches(words))];
-        List<StarterRow> shown = [];
-        List<StarterRow> recent = [.. Recent.Select(RecentRow).OfType<StarterRow>().Where(r => r.Family!.Matches(words))];
-        if (recent.Count > 0)
-        {
-            shown.Add(new StarterRow(RecentHeading));
-            shown.AddRange(recent);
-            shown.Add(new StarterRow(AllHeading));
-        }
-        int first = shown.Count;
-        shown.AddRange(listed.Select(f => new StarterRow(null, f)));
-        StarterRow? was = list.SelectedItem as StarterRow;
-        int at = was is null ? -1 : shown.FindIndex(r => r.Heading is null && r.Family == was.Family && r.Recent == was.Recent);
-        if (at < 0 && family is not null && Query.Length > 0)
-        {
-            at = shown.FindIndex(first, r => r.Family == family);
-        }
+        int at = family is null ? -1 : listed.ToList().IndexOf(family);
         if (at < 0)
         {
-            at = Query.Length == 0 && recent.Count > 0 ? 1 : listed.Count > 0 ? first : -1;
+            at = listed.Count > 0 ? 0 : -1;
         }
         setting = true;
-        rows = shown;
-        list.ItemsSource = shown;
+        list.ItemsSource = listed;
         list.SelectedIndex = at;
         setting = false;
-        nothing.IsVisible = listed.Count == 0 && recent.Count == 0;
-        ChooseFamily(at < 0 ? null : shown[at].Family, at < 0 ? null : shown[at].Recent);
+        nothing.IsVisible = listed.Count == 0;
+        ChooseFamily(at < 0 ? null : listed[at]);
     }
 
-    /// <summary>A recent starter's row, by <see cref="KnownBy"/>; null for one no family offers now.</summary>
-    private static StarterRow? RecentRow(string key) =>
-        StarterFamily.All.SelectMany(f => f.Builds.Where(b => KnownBy(f, b) == key).Select(b => new StarterRow(null, f, b))).FirstOrDefault();
-
-    /// <summary>A family chosen: its languages (the one chosen kept where it has it) and build systems (<paramref
-    /// name="made"/> where a recent starter's row gives one, else the one chosen in it last, else its first).</summary>
-    private void ChooseFamily(StarterFamily? chosen, NewProjectBuild? made = null)
+    /// <summary>A family chosen: its languages (the one chosen kept where it has it) and build systems (the one chosen in it
+    /// last, else its first).</summary>
+    private void ChooseFamily(StarterFamily? chosen)
     {
         if (ReferenceEquals(chosen, family))
         {
-            if (made is { } again && Build != again)
-            {
-                Build = again;
-            }
             return;
         }
         NewProjectLanguage? languageWas = Language;
@@ -814,8 +747,7 @@ public sealed class NewProjectDialog : IdeWindow
         language.ItemsSource = chosen.Languages.Select(l => l.ToString()).ToList();
         language.SelectedIndex = languageWas is { } was && chosen.Languages.Contains(was) ? chosen.Languages.ToList().IndexOf(was) : 0;
         build.ItemsSource = chosen.Builds.Select(StarterFamily.BuildName).ToList();
-        build.SelectedIndex = made is { } given ? chosen.Builds.ToList().IndexOf(given)
-            : buildOf.TryGetValue(chosen.Name, out NewProjectBuild last) ? chosen.Builds.ToList().IndexOf(last) : 0;
+        build.SelectedIndex = buildOf.TryGetValue(chosen.Name, out NewProjectBuild last) ? chosen.Builds.ToList().IndexOf(last) : 0;
         setting = false;
         heading.Text = chosen.Name;
         description.Text = chosen.Description;
@@ -1002,29 +934,15 @@ public sealed class NewProjectDialog : IdeWindow
         }
     }
 
-    /// <summary>A row for whichever row the list hands its container: a heading's words; a family's name, its build systems
-    /// on hover; a recent starter's family and build system.</summary>
+    /// <summary>A family's row: its name, its build systems on hover.</summary>
     private static Control Item()
     {
         TextBlock name = new() { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         Border item = new() { Padding = new Thickness(Gaps.Tight, Gaps.Small), Child = name };
-        TextBlock heading = ListRow.Heading();
-        Panel shown = new() { Children = { heading, item } };
-        return shown.Showing<StarterRow>(each =>
+        return item.Showing<StarterFamily>(family =>
         {
-            heading.IsVisible = each.Heading is not null;
-            item.IsVisible = each.Family is not null;
-            heading.Text = each.Heading;
-            if (each is { Family: { } row, Recent: { } made })
-            {
-                name.Text = $"{row.Name} ({StarterFamily.BuildName(made)})";
-                ToolTip.SetTip(item, $"{row.Name}: {StarterFamily.BuildName(made)}");
-            }
-            else if (each.Family is { } family)
-            {
-                name.Text = family.Name;
-                ToolTip.SetTip(item, $"{family.Name}: {string.Join(", ", family.Builds.Select(StarterFamily.BuildName))}");
-            }
+            name.Text = family.Name;
+            ToolTip.SetTip(item, $"{family.Name}: {string.Join(", ", family.Builds.Select(StarterFamily.BuildName))}");
         });
     }
 

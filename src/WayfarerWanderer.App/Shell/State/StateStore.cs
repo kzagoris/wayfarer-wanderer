@@ -12,9 +12,6 @@ public sealed class StateStore
 {
     public const string SettingsFile = "settings.json";
 
-    /// <summary>The file of the starters New Project made something from lately (<see cref="Templates"/>).</summary>
-    public const string TemplatesFile = "recentTemplates.json";
-
     /// <summary>The file of what New Project made for Git with the last project (<see cref="NewProject"/>).</summary>
     public const string NewProjectFile = "newProject.json";
 
@@ -39,7 +36,6 @@ public sealed class StateStore
         Placement = new(Path.Combine(root, "windowPlacement.json"));
         Recent = new(Path.Combine(root, "recentFolders.json"));
         Trust = new(Path.Combine(root, "trust.json"));
-        Templates = new(Path.Combine(root, TemplatesFile));
         NewProject = new(Path.Combine(root, NewProjectFile));
         FxmlViews = new(Path.Combine(root, FxmlViewsFile));
         FormViews = new(Path.Combine(root, FormViewsFile));
@@ -122,9 +118,6 @@ public sealed class StateStore
     /// <summary>The folders the person trusted, or opened without trusting, every window alike.</summary>
     public StateDocument<TrustState> Trust { get; }
 
-    /// <summary>The starters New Project made something from lately, which its list shows first.</summary>
-    public StateDocument<RecentTemplatesState> Templates { get; }
-
     /// <summary>What New Project made for Git with the last project, which it offers next.</summary>
     public StateDocument<RepositoryChoices> NewProject { get; }
 
@@ -195,7 +188,6 @@ public sealed class StateStore
         Placement.Flush();
         Recent.Flush();
         Trust.Flush();
-        Templates.Flush();
         NewProject.Flush();
         FxmlViews.Flush();
         FormViews.Flush();
