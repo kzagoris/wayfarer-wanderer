@@ -49,7 +49,7 @@ public sealed class JvmConsoleDebugTests
     {
         CancellationToken cancel = TestContext.Current.CancellationToken;
         await using Module module = await Module.CreateAsync(cancel);
-        await using var debug = new JvmInteractiveDebugger();
+        await using var debug = new JvmDebugSession();
         var stops = Channel.CreateUnbounded<JvmDebugPause>();
         debug.Paused += pause => stops.Writer.TryWrite(pause);
         TaskCompletionSource spinning = new(TaskCreationOptions.RunContinuationsAsynchronously);

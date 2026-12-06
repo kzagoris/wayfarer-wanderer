@@ -73,7 +73,7 @@ public sealed class JvmProcessOwnershipTests
             Assert.False(unrelated.HasExited, "The unrelated JVM was stopped.");
             Assert.All(daemons, daemon => Assert.False(Exited(daemon), $"Gradle daemon {daemon} was stopped."));
 
-            await using var restart = new JvmInteractiveDebugger();
+            await using var restart = new JvmDebugSession();
             var rebound = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
             restart.Output += line => { if (BoundPort([line]) is int bound) rebound.TrySetResult(bound); };
             await restart.StartAsync(snapshot, config with { Arguments = [$"--server.port={port}"] }, new Dictionary<string, int[]>(), cancel);

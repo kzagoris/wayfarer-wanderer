@@ -8,7 +8,7 @@ using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App.Mcp;
 
-/// <summary>The debugger tools, driven through <see cref="ProjectSession"/> and <see cref="JvmInteractiveDebugger"/> so the
+/// <summary>The debugger tools, driven through <see cref="ProjectSession"/> and <see cref="JvmDebugSession"/> so the
 /// Debug tool window shows what the agent starts and steps through, and long waits report progress via <see cref="AgentCall"/>.</summary>
 public sealed partial class WayfarerTools
 {
@@ -88,7 +88,7 @@ public sealed partial class WayfarerTools
         {
             Task debugTask = window.StartDebugForAgentAsync(session, main!);
             Shell.IdeErrors.Observe(debugTask);
-            await WaitForDebugStopOrEndAsync(session, beforeStops, limit, cancel);
+            await session.WaitForDebugStopOrEndAsync(beforeStops, limit, cancel);
             if (!session.IsDebugging && session.LastDebugError is { Length: > 0 } error)
             {
                 throw new InvalidOperationException(error);
@@ -134,16 +134,15 @@ public sealed partial class WayfarerTools
         AgentCall.Say($"Attaching debugger to {targetHost}:{port}");
         using CancellationTokenSource startupCts = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         startupCts.CancelAfter(TimeSpan.FromMilliseconds(timeoutMs));
-        TaskCompletionSource<bool> startupSettled = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Task? attachTask = null;
         try
         {
-            attachTask = window.StartAttachDebugForAgentAsync(session, targetHost, port, timeoutMs, startupCts.Token, startupSettled);
+            attachTask = window.StartAttachDebugForAgentAsync(session, targetHost, port, timeoutMs, startupCts.Token);
             Shell.IdeErrors.Observe(attachTask);
             bool attached;
             try
             {
-                attached = await startupSettled.Task.WaitAsync(startupCts.Token);
+                attached = await session.WaitForDebugStartAsync(startupCts.Token);
             }
             catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
             {
@@ -168,7 +167,7 @@ public sealed partial class WayfarerTools
             if (session.IsDebugging && session.DebugStopCount == beforeStops && remaining > TimeSpan.Zero)
             {
                 TimeSpan stopWait = remaining < TimeSpan.FromSeconds(2) ? remaining : TimeSpan.FromSeconds(2);
-                await WaitForDebugStopOrEndAsync(session, beforeStops, stopWait, cancel);
+                await session.WaitForDebugStopOrEndAsync(beforeStops, stopWait, cancel);
             }
             EnsureCurrent(session, cancel);
             if (!session.IsDebugging && session.LastDebugError is { Length: > 0 } afterError)
@@ -207,7 +206,7 @@ public sealed partial class WayfarerTools
             }
             try
             {
-                IReadOnlyList<JvmDebugVariable> children = await paused.Debugger!.VariablesAsync(refId);
+                IReadOnlyList<JvmDebugVariable> children = await paused.VariablesAsync(refId);
                 return (object)(IReadOnlyList<VariableInfo>)[.. children.Select(v => ToVariableInfo(v, null))];
             }
             catch (DapException error)
@@ -235,7 +234,7 @@ public sealed partial class WayfarerTools
         CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
         OneDebugSession(session);
-        Func<JvmInteractiveDebugger, Task> command = kind.Trim().ToLowerInvariant() switch
+        Func<JvmDebugSession, Task> command = kind.Trim().ToLowerInvariant() switch
         {
             "over" => d => d.StepOverAsync(),
             "into" => d => d.StepIntoAsync(),
@@ -276,7 +275,7 @@ public sealed partial class WayfarerTools
         try
         {
             await current.PauseAsync();
-            await WaitForDebugStopOrEndAsync(current, beforeStops, limit, cancel);
+            await current.WaitForDebugStopOrEndAsync(beforeStops, limit, cancel);
             return BuildDebugSnapshot(current);
         }
         finally
@@ -312,8 +311,8 @@ public sealed partial class WayfarerTools
         try
         {
             JvmDebugVariable result = value is not null
-                ? await paused.Debugger!.SetVariableAsync(chosen.Id, expression.Trim(), value)
-                : await paused.Debugger!.EvaluateAsync(expression, chosen.Id, "repl");
+                ? await paused.SetVariableAsync(chosen.Id, expression.Trim(), value)
+                : await paused.EvaluateAsync(expression, chosen.Id, "repl");
             return ToVariableInfo(result, expression);
         }
         catch (DapException error)
@@ -336,7 +335,7 @@ public sealed partial class WayfarerTools
         return Task.FromResult("Sent");
     });
 
-    private async Task<DebugSnapshot> ResumeAndWaitAsync(Func<JvmInteractiveDebugger, Task> command, string doing, int waitSeconds, CancellationToken cancel)
+    private async Task<DebugSnapshot> ResumeAndWaitAsync(Func<JvmDebugSession, Task> command, string doing, int waitSeconds, CancellationToken cancel)
     {
         ProjectSession session = RequirePausedSession();
         int beforeStops = session.DebugStopCount;
@@ -345,7 +344,7 @@ public sealed partial class WayfarerTools
         try
         {
             await session.ResumeAsync(command);
-            await WaitForDebugStopOrEndAsync(session, beforeStops, limit, cancel);
+            await session.WaitForDebugStopOrEndAsync(beforeStops, limit, cancel);
             return BuildDebugSnapshot(session);
         }
         finally
@@ -372,47 +371,6 @@ public sealed partial class WayfarerTools
         if (!string.IsNullOrEmpty(session))
         {
             throw new ArgumentException("Named debugger sessions are not supported here; omit session");
-        }
-    }
-
-    private static async Task WaitForDebugStopOrEndAsync(ProjectSession session, int beforeStops, TimeSpan limit, CancellationToken cancel)
-    {
-        if (session.DebugStopCount > beforeStops || !session.IsDebugging)
-        {
-            return;
-        }
-        TaskCompletionSource done = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        void OnPaused(JvmDebugPause _)
-        {
-            if (session.DebugStopCount > beforeStops)
-            {
-                done.TrySetResult();
-            }
-        }
-        void OnEnded() => done.TrySetResult();
-        session.Paused += OnPaused;
-        session.DebugEnded += OnEnded;
-        try
-        {
-            if (session.DebugStopCount > beforeStops || !session.IsDebugging)
-            {
-                return;
-            }
-            using CancellationTokenSource wait = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-            wait.CancelAfter(limit);
-            try
-            {
-                await done.Task.WaitAsync(wait.Token);
-            }
-            catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
-            {
-                // Timed out while still running; caller reports running snapshot.
-            }
-        }
-        finally
-        {
-            session.Paused -= OnPaused;
-            session.DebugEnded -= OnEnded;
         }
     }
 

@@ -162,7 +162,7 @@ public sealed class JavaFxLaunchTests : IDisposable
             Dictionary<string, int[]> breakpoints = new() { [controller] = [line] };
             foreach (string main in (string[])["com.example.fx.Launcher", "com.example.fx.App"])
             {
-                await using JvmInteractiveDebugger debug = new();
+                await using JvmDebugSession debug = new();
                 Channel<JvmDebugPause> stops = Channel.CreateUnbounded<JvmDebugPause>();
                 List<string> output = [];
                 debug.Paused += pause => stops.Writer.TryWrite(pause);

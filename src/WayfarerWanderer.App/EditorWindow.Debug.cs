@@ -124,7 +124,7 @@ public sealed partial class EditorWindow
 
     private void AddDebugAndFileActions()
     {
-        void AddStep(string id, string title, Func<JvmInteractiveDebugger, Task> command) =>
+        void AddStep(string id, string title, Func<JvmDebugSession, Task> command) =>
             Actions.Add(new EditorAction(id, title, () => Session?.IsPaused == true,
                 () => UnawaitedWork.Observe(Session!.ResumeAsync(command))));
 
@@ -288,12 +288,12 @@ public sealed partial class EditorWindow
     }
 
     internal Task StartAttachDebugForAgentAsync(ProjectSession session, string host, int port, int timeoutMs = 15000,
-        CancellationToken startupCancel = default, TaskCompletionSource<bool>? onStartupSettled = null)
+        CancellationToken startupCancel = default)
     {
         Shell.UiThread.Check();
         ToolDock.ShowBehind(Shell.ToolWindowIds.Debug);
         DebugTool.Console.Reset();
-        return session.AttachDebugAsync(host, port, Breakpoints.Snapshot(), timeoutMs, startupCancel, onStartupSettled);
+        return session.AttachDebugAsync(host, port, Breakpoints.Snapshot(), timeoutMs, startupCancel);
     }
 
     private void DebugCurrent()

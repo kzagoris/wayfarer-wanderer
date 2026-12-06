@@ -52,7 +52,7 @@ public sealed class DebugToolWindow : UserControl
     private readonly ContentControl body = new();
     private readonly Control threadsAndVariables;
     private IReadOnlyList<JvmDebugCompletion> completions = [];
-    private JvmInteractiveDebugger? debugger;
+    private JvmDebugSession? debugger;
     private VariableNode? evaluated;
     private bool showing;
     private int version;
@@ -150,7 +150,7 @@ public sealed class DebugToolWindow : UserControl
     public static IReadOnlyList<string> EvaluatedBefore => History;
 
     /// <summary>The session debugged now, while there is one.</summary>
-    public JvmInteractiveDebugger? Session => debugger;
+    public JvmDebugSession? Session => debugger;
 
     /// <summary>The frame chosen in the list: where expressions are evaluated.</summary>
     public JvmDebugFrame? SelectedFrame => frameList.SelectedItem as JvmDebugFrame;
@@ -179,13 +179,13 @@ public sealed class DebugToolWindow : UserControl
     }
 
     /// <summary>The session that is debugged now; its threads and frames are asked for as they are chosen.</summary>
-    public void Attach(JvmInteractiveDebugger session)
+    public void Attach(JvmDebugSession session)
     {
         debugger = session;
         Clear();
     }
 
-    public void Detach(JvmInteractiveDebugger session)
+    public void Detach(JvmDebugSession session)
     {
         if (debugger != session) return;
         debugger = null;
