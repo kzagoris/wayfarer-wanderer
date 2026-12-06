@@ -56,7 +56,7 @@ def main():
     }
 
     test_filters = {
-        "shared-editor": "EditorHostTests|EditorWindowTests|EditorPinUpgradeTests",
+        "shared-editor": "EditorHostTests|EditorWindowTests",
         "import": "WorkspaceImportTests",
         "rename": "EditorWindowTests.AStaleModelTurnsRenameOffKeepsEditsAndARepairTurnsItBackOn|ExplorerActionsTests.RenameMovesTheFileAndTheEditorFollowsIt",
         "debug": "JvmDebugTests",

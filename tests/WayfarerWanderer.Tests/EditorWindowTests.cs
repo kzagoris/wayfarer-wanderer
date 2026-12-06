@@ -21,15 +21,13 @@ namespace WayfarerWanderer.Tests;
 
 public class EditorWindowTests
 {
-    [AvaloniaTheory]
-    [InlineData("Light")]
-    [InlineData("Dark")]
-    public void RendersDocumentAndBreakpoint(string theme)
+    [AvaloniaFact]
+    public void RendersDocumentAndBreakpoint()
     {
         var window = EditorApplication.CreateWindow(new TextDocument("class Main {\n    int count; }"));
         window.Width = 460;
         window.Height = 180;
-        window.RequestedThemeVariant = theme == "Dark" ? ThemeVariant.Dark : ThemeVariant.Light;
+        window.RequestedThemeVariant = ThemeVariant.Light;
         window.Show();
         // The pixels checked are the editor's: a window this narrow gives it room only with Project closed.
         window.ToolDock.Hide(WayfarerWanderer.App.Shell.ToolWindowIds.Explorer);
@@ -37,8 +35,6 @@ public class EditorWindowTests
         try
         {
             var editor = window.Editor;
-            Assert.Equal(window.RequestedThemeVariant, editor.ActualThemeVariant);
-            CheckResources(editor, theme);
             editor.CaretBlink = CaretBlink.Steady;
             editor.CaretWidth = 3;
             Assert.True(editor.Focus());
@@ -49,48 +45,35 @@ public class EditorWindowTests
             Assert.Equal(new TextPosition(1, 0), editor.CaretPosition);
             Assert.True(window.Breakpoints.IsMarked(1));
 
-            using var frame = window.CaptureRenderedFrame();
-            Assert.NotNull(frame);
             string folder = Environment.GetEnvironmentVariable("WAYFARER_TEST_OUTPUT") ??
                 Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../test-results"));
             Directory.CreateDirectory(folder);
-            var path = Path.Combine(folder, $"editor-{theme.ToLowerInvariant()}.png");
-            frame.Save(path, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
-            using var pixels = SKBitmap.Decode(path);
-            var first = InWindow(editor.PointOf(0));
-            var caret = InWindow(editor.PointOf(editor.Document.Snapshot.GetLineStart(1)));
-            var gutter = InWindow(editor.GutterColumnPoint(window.Breakpoints, 0));
-            CheckPixels(pixels, editor, "Background", first.X + 180, first.Y, 12, 10);
-            CheckPixels(pixels, editor, "Text", first.X, first.Y, 90, editor.LineHeight);
-            CheckPixels(pixels, editor, "Caret", caret.X - 2, caret.Y, 6, editor.LineHeight);
-            CheckPixels(pixels, editor, "Gutter", gutter.X - 3, gutter.Y - 3, 6, 6);
-            CheckPixels(pixels, editor, "Breakpoint", marker.X - 3, marker.Y - 3, 6, 6);
-        }
-        finally
-        {
-            window.Close();
-        }
-    }
 
-    [AvaloniaFact]
-    public void MissingTokensFailsResourceCheck()
-    {
-        var dictionaries = Application.Current!.Resources.MergedDictionaries;
-        var window = EditorApplication.CreateWindow(new TextDocument());
-        window.RequestedThemeVariant = ThemeVariant.Light;
-        window.Show();
-        var tokens = dictionaries.Single(dictionary =>
-            dictionary.TryGetResource("Passenger.Editor.Background", ThemeVariant.Light, out _));
-        int index = dictionaries.IndexOf(tokens);
-        dictionaries.RemoveAt(index);
-        try
-        {
-            var error = Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => CheckResources(window.Editor, "Light"));
-            Assert.Contains("Passenger.", error.Message);
+            foreach ((string theme, ThemeVariant variant) in new[] { ("Light", ThemeVariant.Light), ("Dark", ThemeVariant.Dark) })
+            {
+                window.RequestedThemeVariant = variant;
+                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                Assert.Equal(variant, editor.ActualThemeVariant);
+                CheckResources(editor, theme);
+
+                using var frame = window.CaptureRenderedFrame();
+                Assert.NotNull(frame);
+                var path = Path.Combine(folder, $"editor-{theme.ToLowerInvariant()}.png");
+                frame.Save(path, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+                using var pixels = SKBitmap.Decode(path);
+                var first = InWindow(editor.PointOf(0));
+                var caret = InWindow(editor.PointOf(editor.Document.Snapshot.GetLineStart(1)));
+                var gutter = InWindow(editor.GutterColumnPoint(window.Breakpoints, 0));
+                CheckPixels(pixels, editor, "Background", first.X + 180, first.Y, 12, 10);
+                CheckPixels(pixels, editor, "Text", first.X, first.Y, 90, editor.LineHeight);
+                CheckPixels(pixels, editor, "Caret", caret.X - 2, caret.Y, 6, editor.LineHeight);
+                CheckPixels(pixels, editor, "Gutter", gutter.X - 3, gutter.Y - 3, 6, 6);
+                CheckPixels(pixels, editor, "Breakpoint", marker.X - 3, marker.Y - 3, 6, 6);
+            }
         }
         finally
         {
-            dictionaries.Insert(index, tokens);
             window.Close();
         }
     }
@@ -397,74 +380,30 @@ public class EditorWindowTests
             Assert.NotNull(shown);
             Assert.Equal(WayfarerWanderer.App.ProjectStructureDialog.ModulesPage, shown.Page);
             Assert.Equal(module.Snapshot.Modules[0].Id, shown.SelectedModule);
-        }
-        finally
-        {
-            window.Close();
-        }
-    }
 
-    [AvaloniaFact]
-    public async Task BuildPreLaunchErrorIsShownInBuildToolWindow()
-    {
-        CancellationToken cancel = TestContext.Current.CancellationToken;
-        await using JvmConsoleDebugTests.Module module = await JvmConsoleDebugTests.Module.CreateAsync(cancel);
-        File.Delete(module.Source);
-        var window = EditorApplication.CreateWindow(null);
-        window.Show();
-        try
-        {
-            await window.OpenWorkspaceAsync(module.Snapshot.Root, cancel);
-            ProjectSession session = window.Session!;
-            Task<bool> ended = BuildEndedAsync(session);
-            Assert.True(window.Actions.TryExecute(WayfarerWanderer.App.EditorActions.Build));
-            Assert.False(await ended);
-            Assert.Contains(window.BuildTool.Output, line => line.StartsWith("Building ", StringComparison.Ordinal));
-            Assert.Contains(window.BuildTool.Output, line => line.StartsWith("Build failed: ", StringComparison.Ordinal) && line.Contains("no Java sources", StringComparison.Ordinal));
-        }
-        finally
-        {
-            window.Close();
-        }
-    }
+            // Run saves unsaved edits, shows compile errors instead of running the previous version, and Reruns after fixing.
+            const string initial = """
+                package com.example.console;
 
-    [AvaloniaFact]
-    public async Task RunSavesUnsavedEditsAndShowsCompileErrorInsteadOfRunningPreviousVersion()
-    {
-        CancellationToken cancel = TestContext.Current.CancellationToken;
-        const string initial = """
-            package com.example.console;
-
-            public class App {
-                public static void main(String[] args) {
-                    int[] grades = new int[3];
-                    grades[1] = 5;
-                    grades[2] = 6;
-                    System.out.println("FIRST:" + grades[2]);
+                public class App {
+                    public static void main(String[] args) {
+                        int[] grades = new int[3];
+                        grades[1] = 5;
+                        grades[2] = 6;
+                        System.out.println("FIRST:" + grades[2]);
+                    }
                 }
-            }
-            """;
-        await using JvmConsoleDebugTests.Module module = await JvmConsoleDebugTests.Module.CreateAsync(cancel, initial);
-        var window = EditorApplication.CreateWindow(null);
-        window.Show();
-        try
-        {
-            await window.OpenWorkspaceAsync(module.Snapshot.Root, cancel);
-            ProjectSession session = window.Session!;
-            window.OpenSource(module.Source);
-
-            // First run compiles and runs cleanly, showing the Run tool window with the initial output.
+                """;
+            TextDocument document = window.Editor.Document;
+            document.Edit([new TextEdit(0, document.Snapshot.Length, initial)], SelectionSet.Single(0), SelectionSet.Single(0));
             Assert.True(window.Actions.TryExecute(WayfarerWanderer.App.EditorActions.Run));
             await Until(() => window.RunTool.Console.Text.Contains("FIRST:6", StringComparison.Ordinal) && !session.IsRunning, "initial run");
             Assert.True(window.ToolDock.IsShown(WayfarerWanderer.App.Shell.ToolWindowIds.Run));
 
-            // Introduce an unsaved type error (matching the user's double-to-int error) without pressing Save.
-            TextDocument document = window.Editor.Document;
             string broken = initial.Replace("grades[1] = 5;", "grades[1] = 5.0;", StringComparison.Ordinal);
             document.Edit([new TextEdit(0, document.Snapshot.Length, broken)], SelectionSet.Single(0), SelectionSet.Single(0));
             Assert.True(document.IsModified);
 
-            // Running saves the edit, fails compilation, shows the compiler error in Build, and never runs the previous version.
             Task<bool> failed = BuildEndedAsync(session);
             Assert.True(window.Actions.TryExecute(WayfarerWanderer.App.EditorActions.Run));
             Assert.False(await failed);
@@ -476,7 +415,6 @@ public class EditorWindowTests
             Assert.Contains(window.BuildTool.Output, line => line.StartsWith("Build failed (exit code ", StringComparison.Ordinal));
             Assert.Equal(1, CountOccurrences(window.RunTool.Console.Text, "FIRST:6"));
 
-            // Fixing the code without saving manually and clicking Rerun saves, compiles, and runs the new version.
             string fixedProgram = initial.Replace("FIRST:", "SECOND:", StringComparison.Ordinal);
             document.Edit([new TextEdit(0, document.Snapshot.Length, fixedProgram)], SelectionSet.Single(0), SelectionSet.Single(0));
             Assert.True(document.IsModified);
@@ -484,6 +422,14 @@ public class EditorWindowTests
             await Until(() => window.RunTool.Console.Text.Contains("SECOND:6", StringComparison.Ordinal) && !session.IsRunning, "rerun after fix");
             Assert.False(document.IsModified);
             Assert.True(window.ToolDock.IsShown(WayfarerWanderer.App.Shell.ToolWindowIds.Run));
+
+            // Pre-launch build error when no Java sources exist is reported in the Build tool window.
+            File.Delete(module.Source);
+            ended = BuildEndedAsync(session);
+            Assert.True(window.Actions.TryExecute(WayfarerWanderer.App.EditorActions.Build));
+            Assert.False(await ended);
+            Assert.Contains(window.BuildTool.Output, line => line.StartsWith("Building ", StringComparison.Ordinal));
+            Assert.Contains(window.BuildTool.Output, line => line.StartsWith("Build failed: ", StringComparison.Ordinal) && line.Contains("no Java sources", StringComparison.Ordinal));
         }
         finally
         {

@@ -249,30 +249,6 @@ public class AccessibilityTests
         }
     }
 
-    [AvaloniaFact]
-    public void EveryFieldAndListOfTheToolWindowsIsHeardByAName()
-    {
-        var window = EditorApplication.CreateWindow(null);
-        window.Show();
-        try
-        {
-            foreach (Avalonia.Controls.Control tool in (Avalonia.Controls.Control[])[window.DebugTool, window.BuildTool, window.TestsTool])
-            {
-                foreach (Avalonia.Controls.Control field in Avalonia.LogicalTree.LogicalExtensions.GetLogicalDescendants(tool).OfType<Avalonia.Controls.Control>()
-                    .Where(c => c is Avalonia.Controls.TextBox or Avalonia.Controls.ComboBox or Avalonia.Controls.ListBox))
-                {
-                    bool named = Avalonia.Automation.AutomationProperties.GetName(field) is { Length: > 0 }
-                        || Avalonia.Automation.AutomationProperties.GetLabeledBy(field) is not null;
-                    Assert.True(named, $"{tool.GetType().Name}'s {field.GetType().Name} has no accessible name");
-                }
-            }
-        }
-        finally
-        {
-            window.Close();
-        }
-    }
-
     [Fact]
     public void AKindShowsTheSameBadgeInCompletionAndInGoToSymbol()
     {

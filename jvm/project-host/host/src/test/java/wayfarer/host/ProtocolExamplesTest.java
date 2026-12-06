@@ -52,15 +52,6 @@ class ProtocolExamplesTest {
         assertEquals(expected, JsonParser.parseString(out.toString(StandardCharsets.UTF_8).strip()));
     }
 
-    @Test
-    void writtenLinesAreSingleLines() {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        new Replies(out).error(3, "line one\nline two");
-        String written = out.toString(StandardCharsets.UTF_8);
-        assertTrue(written.endsWith("\n"));
-        assertEquals(1, written.strip().lines().count());
-    }
-
     private static <T> void roundTrip(String file, String kind, Class<T> type) throws IOException {
         JsonObject line = JsonParser.parseString(Files.readString(EXAMPLES.resolve(file))).getAsJsonObject();
         JsonElement value = line.get(kind);

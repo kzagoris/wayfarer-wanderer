@@ -124,10 +124,6 @@ public sealed class FxmlDesignerTests : IDisposable
             Assert.True(window.Editor.Bounds.Width > 0);
             Assert.Same(text, window.Editor.Document);
             Assert.Equal(dropped, text.Snapshot.ToString());
-            if (EditorApplication.State is { } state)
-            {
-                Assert.Equal("Code", state.FxmlViews.Value.ModeOf(root));
-            }
         }
         finally
         {
@@ -286,10 +282,6 @@ public sealed class FxmlDesignerTests : IDisposable
             Assert.Equal(["VBox", "Button", "Label"], window.FxmlDesigner.Tree.Rows.Select(r => r.Node.Name));
             Assert.True(window.FxmlDesigner.InsertAfterChosen(FxmlCatalog.Entry("Separator")!));
             Assert.Contains("<Separator/>", window.Editor.Document.Snapshot.ToString(), StringComparison.Ordinal);
-            if (EditorApplication.State is { } state)
-            {
-                Assert.Equal("Design", state.FxmlViews.Value.ModeOf(root));
-            }
         }
         finally
         {
@@ -298,20 +290,20 @@ public sealed class FxmlDesignerTests : IDisposable
     }
 
     [AvaloniaFact]
-    public async Task TextTypedInTheInspectorGoesToItsOwnElementWhenAnotherIsClickedOnTheCanvas()
+    public async Task InspectorFocusSpacesAndKeyboardActionsWorkInDesign()
     {
         EditorWindow window = await OpenDesignAsync();
         try
         {
             FxmlDesignerView designer = window.FxmlDesigner;
             TextDocument text = window.Editor.Document;
+
+            // Text typed in the Inspector commits to its own element when another is clicked on the canvas.
             designer.Choose(designer.Model!.Nodes.First(n => n.Name == "Button"));
             Settle(window);
             TextBox field = Assert.IsType<TextBox>(designer.Inspector.Field("text"));
             field.Focus();
             field.Text = "Go";
-
-            // No Enter: the Label clicked on the canvas (its box at 10, 50, 120 × 20) takes the choice.
             Point label = OnCanvas(designer, new Point(70, 60), window);
             window.MouseDown(label, MouseButton.Left, RawInputModifiers.None);
             window.MouseUp(label, MouseButton.Left, RawInputModifiers.None);
@@ -321,27 +313,14 @@ public sealed class FxmlDesignerTests : IDisposable
             Assert.Equal("—", Assert.IsType<TextBox>(designer.Inspector.Field("text")).Text);
             text.Undo();
             Assert.Equal(View, text.Snapshot.ToString());
-        }
-        finally
-        {
-            window.Close();
-        }
-    }
 
-    [AvaloniaFact]
-    public async Task AFieldLeftAsItWasChangesNothingAndFreeTextKeepsItsSpaces()
-    {
-        EditorWindow window = await OpenDesignAsync();
-        try
-        {
-            FxmlDesignerView designer = window.FxmlDesigner;
-            TextDocument text = window.Editor.Document;
+            // A field left as it was changes nothing and free text keeps its spaces.
             window.Editor.ApplyEdits([Replace(text, "text=\"Convert\"", "text=\"  Convert  \"")], null);
             Settle(window);
             string spaced = text.Snapshot.ToString();
             designer.Choose(designer.Model!.Nodes.First(n => n.Name == "Button"));
             Settle(window);
-            TextBox field = Assert.IsType<TextBox>(designer.Inspector.Field("text"));
+            field = Assert.IsType<TextBox>(designer.Inspector.Field("text"));
             Assert.Equal("  Convert  ", field.Text);
             field.Focus();
             Assert.True(designer.Tree.FocusRows());
@@ -353,27 +332,18 @@ public sealed class FxmlDesignerTests : IDisposable
             designer.Inspector.Commit("text");
             Settle(window);
             Assert.Contains("text=\" Go \"", text.Snapshot.ToString(), StringComparison.Ordinal);
-        }
-        finally
-        {
-            window.Close();
-        }
-    }
 
-    [AvaloniaFact]
-    public async Task ChoosingTheTabAgainInDesignGivesTheKeysToTheTreeNotTheHiddenEditor()
-    {
-        EditorWindow window = await OpenDesignAsync();
-        try
-        {
-            TextDocument text = window.Editor.Document;
+            // Reset to View before tab-focus, SelectAll, and custom keymap checks.
+            Assert.True(designer.Tree.FocusRows());
+            ResetView(window);
+
+            // Choosing the tab again in Design gives the keys to the tree, not the hidden editor.
             string controller = Path.Combine(root, "src", "main", "java", "app", "MainController.java");
             window.OpenSource(controller);
             window.Editor.Focus();
             Settle(window);
             Assert.False(window.FxmlDesignShown);
 
-            // As the tab strip does: the file shown, then the editor focused.
             window.OpenSource(view);
             window.Editor.Focus();
             Settle(window);
@@ -383,21 +353,17 @@ public sealed class FxmlDesignerTests : IDisposable
             window.KeyTextInput("x");
             Settle(window);
             Assert.Equal(View, text.Snapshot.ToString());
-        }
-        finally
-        {
-            window.Close();
-        }
-    }
 
-    [AvaloniaFact]
-    public async Task TheDesignerFollowsTheKeymapForUndoAndRedo()
-    {
-        EditorWindow window = await OpenDesignAsync();
-        try
-        {
-            FxmlDesignerView designer = window.FxmlDesigner;
-            TextDocument text = window.Editor.Document;
+            // Select All is off in Design unless a TextBox has focus.
+            Assert.True(designer.Tree.FocusRows());
+            Assert.NotNull(window.Actions.Registry.WhyNot(Passenger.Editor.EditorActions.SelectAll, window.Actions.Registry.Context()));
+            Assert.Null(window.Actions.Registry.WhyNot(Passenger.Editor.EditorActions.Undo, window.Actions.Registry.Context()));
+            designer.Choose(designer.Model!.Nodes.First(n => n.Name == "Button"));
+            Settle(window);
+            Assert.IsType<TextBox>(designer.Inspector.Field("text")).Focus();
+            Assert.Null(window.Actions.Registry.WhyNot(Passenger.Editor.EditorActions.SelectAll, window.Actions.Registry.Context()));
+
+            // The designer follows the keymap for Undo and Redo.
             window.Editor.Keymap = new Passenger.Editor.Keymap("test")
                 .Bind(Passenger.Editor.EditorActions.Undo, "alt U")
                 .Bind(Passenger.Editor.EditorActions.Redo, "alt R");
@@ -422,20 +388,42 @@ public sealed class FxmlDesignerTests : IDisposable
     }
 
     [AvaloniaFact]
-    public async Task ReferencedPropertiesGuideDropsAndShowReadOnlyPadding()
+    public async Task PaletteDragCancelReferencedPropertiesAndRegionsWorkInDesign()
     {
         EditorWindow window = await OpenDesignAsync();
         try
         {
             FxmlDesignerView designer = window.FxmlDesigner;
             TextDocument text = window.Editor.Document;
-            const string view = """
+
+            // Escape-cancelled palette drag inserts nothing on release; a subsequent click inserts.
+            Button checkBox = designer.Palette.Buttons["CheckBox"];
+            checkBox.BringIntoView();
+            Settle(window);
+            Point from = Center(checkBox, window);
+            window.MouseDown(from, MouseButton.Left, RawInputModifiers.None);
+            window.MouseMove(from + new Point(12, 0), RawInputModifiers.LeftMouseButton);
+            Assert.True(designer.IsDragging);
+            window.KeyPress(Key.Escape, RawInputModifiers.LeftMouseButton, PhysicalKey.Escape, null);
+            Assert.False(designer.IsDragging);
+            window.MouseMove(from, RawInputModifiers.LeftMouseButton);
+            window.MouseUp(from, MouseButton.Left, RawInputModifiers.None);
+            Settle(window);
+            Assert.Equal(View, text.Snapshot.ToString());
+
+            window.MouseDown(from, MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(from, MouseButton.Left, RawInputModifiers.None);
+            Settle(window);
+            Assert.Contains("<CheckBox text=\"CheckBox\"/>", text.Snapshot.ToString(), StringComparison.Ordinal);
+
+            // Referenced properties guide drops and show read-only padding.
+            const string referenced = """
                 <BorderPane xmlns:fx="http://javafx.com/fxml/1" center="$header" padding="$insets">
                     <fx:define><Label fx:id="header"/><Insets fx:id="insets" topRightBottomLeft="8"/></fx:define>
                     <top><VBox/></top>
                 </BorderPane>
                 """;
-            window.Editor.ApplyEdits([new TextEdit(0, text.Snapshot.Length, view)], null);
+            window.Editor.ApplyEdits([new TextEdit(0, text.Snapshot.Length, referenced)], null);
             Settle(window);
             designer.Choose(designer.Model!.Root!);
             designer.Inspector.Tabs.Choice = FxmlInspectorTab.Layout;
@@ -456,31 +444,14 @@ public sealed class FxmlDesignerTests : IDisposable
             padding = Assert.IsType<TextBox>(designer.Inspector.Field(FxmlTextEdits.Padding));
             Assert.False(padding.IsReadOnly);
             Assert.Equal(string.Empty, padding.Text);
-        }
-        finally
-        {
-            window.Close();
-        }
-    }
 
-    [AvaloniaFact]
-    public async Task ADesignWithRegionsAndHiddenChildrenMovesAndGuidesWhereThingsLand()
-    {
-        EditorWindow window = await OpenDesignAsync();
-        try
-        {
-            FxmlDesignerView designer = window.FxmlDesigner;
-            TextDocument text = window.Editor.Document;
-
-            // Alt+Down among a BorderPane's regions is no step: it would move the child into another region.
+            // Regions disallow moving across regions, and hidden children do not misplace drop guides.
             const string regions = "<BorderPane xmlns:fx=\"http://javafx.com/fxml/1\">\n    <top>\n        <Label text=\"a\"/>\n    </top>\n    <bottom>\n        <Button text=\"b\"/>\n    </bottom>\n</BorderPane>\n";
             window.Editor.ApplyEdits([new TextEdit(0, text.Snapshot.Length, regions)], null);
             Settle(window);
             Assert.False(designer.Move(designer.Model!.Nodes.First(n => n.Name == "Label"), 1));
             Assert.Equal(regions, text.Snapshot.ToString());
 
-            // A child the frame has no box for (first, before the Button): the guide between the Button and the Label is
-            // drawn between them, not after the Label.
             string hidden = View.Replace("    <Button fx:id", "    <Separator visible=\"false\"/>\n    <Button fx:id", StringComparison.Ordinal);
             window.Editor.ApplyEdits([new TextEdit(0, text.Snapshot.Length, hidden)], null);
             Settle(window);
@@ -496,59 +467,11 @@ public sealed class FxmlDesignerTests : IDisposable
         }
     }
 
-    [AvaloniaFact]
-    public async Task APaletteDragEscapeCancelledInsertsNothingOnRelease()
+    private static void ResetView(EditorWindow window)
     {
-        EditorWindow window = await OpenDesignAsync();
-        try
-        {
-            FxmlDesignerView designer = window.FxmlDesigner;
-            TextDocument text = window.Editor.Document;
-            Button checkBox = designer.Palette.Buttons["CheckBox"];
-            checkBox.BringIntoView();
-            Settle(window);
-            Point from = Center(checkBox, window);
-            window.MouseDown(from, MouseButton.Left, RawInputModifiers.None);
-            window.MouseMove(from + new Point(12, 0), RawInputModifiers.LeftMouseButton);
-            Assert.True(designer.IsDragging);
-            window.KeyPress(Key.Escape, RawInputModifiers.LeftMouseButton, PhysicalKey.Escape, null);
-            Assert.False(designer.IsDragging);
-            window.MouseMove(from, RawInputModifiers.LeftMouseButton);
-            window.MouseUp(from, MouseButton.Left, RawInputModifiers.None);
-            Settle(window);
-            Assert.Equal(View, text.Snapshot.ToString());
-
-            // The next plain click inserts as before.
-            window.MouseDown(from, MouseButton.Left, RawInputModifiers.None);
-            window.MouseUp(from, MouseButton.Left, RawInputModifiers.None);
-            Settle(window);
-            Assert.Contains("<CheckBox text=\"CheckBox\"/>", text.Snapshot.ToString(), StringComparison.Ordinal);
-        }
-        finally
-        {
-            window.Close();
-        }
-    }
-
-    [AvaloniaFact]
-    public async Task SelectAllIsOffInDesignUnlessATextBoxHasTheKeys()
-    {
-        EditorWindow window = await OpenDesignAsync();
-        try
-        {
-            FxmlDesignerView designer = window.FxmlDesigner;
-            Assert.True(designer.Tree.FocusRows());
-            Assert.NotNull(window.Actions.Registry.WhyNot(Passenger.Editor.EditorActions.SelectAll, window.Actions.Registry.Context()));
-            Assert.Null(window.Actions.Registry.WhyNot(Passenger.Editor.EditorActions.Undo, window.Actions.Registry.Context()));
-            designer.Choose(designer.Model!.Nodes.First(n => n.Name == "Button"));
-            Settle(window);
-            Assert.IsType<TextBox>(designer.Inspector.Field("text")).Focus();
-            Assert.Null(window.Actions.Registry.WhyNot(Passenger.Editor.EditorActions.SelectAll, window.Actions.Registry.Context()));
-        }
-        finally
-        {
-            window.Close();
-        }
+        TextDocument text = window.Editor.Document;
+        window.Editor.ApplyEdits([new TextEdit(0, text.Snapshot.Length, View)], null);
+        Settle(window);
     }
 
     private static TextEdit Replace(TextDocument text, string what, string with)

@@ -157,6 +157,9 @@ public enum KeymapPreset
 
     /// <summary>IntelliJ IDEA's keymaps as Rider carries them: $default on Windows and Linux, Mac OS X 10.5+ on macOS.</summary>
     IntelliJ,
+
+    /// <summary>Rider's Emacs keymap, over $default on every system.</summary>
+    Emacs,
 }
 
 /// <summary>The keymaps Passenger has, for the actions it has: Rider's Visual Studio keymap on Windows and its Visual
@@ -177,6 +180,7 @@ public static class DefaultKeymaps
     {
         KeymapPreset.VSCode => OperatingSystem.IsMacOS() ? VSCodeMac() : VSCode(),
         KeymapPreset.IntelliJ => OperatingSystem.IsMacOS() ? IntelliJMac() : IntelliJ(),
+        KeymapPreset.Emacs => Emacs(),
         _ => ForPlatform(),
     };
 
@@ -187,6 +191,7 @@ public static class DefaultKeymaps
         (KeymapPreset.VSCode, false) => "VS Code",
         (KeymapPreset.IntelliJ, true) => "IntelliJ IDEA (macOS)",
         (KeymapPreset.IntelliJ, false) => "IntelliJ IDEA",
+        (KeymapPreset.Emacs, _) => "Emacs",
         (_, true) => "Visual Studio (macOS)",
         _ => "Visual Studio",
     };
@@ -543,7 +548,61 @@ public static class DefaultKeymaps
 
     // IntelliJ IDEA's $default keymap, which gives Clone Caret, Toggle Folding, Collapse to Definitions and the doc
     // comments' folds no keys (on macOS either).
-    public static Keymap IntelliJ() => new Keymap(NameOf(KeymapPreset.IntelliJ))
+    public static Keymap IntelliJ() => IntelliJ(NameOf(KeymapPreset.IntelliJ));
+
+    /// <summary>Rider's Emacs keymap over $default, on every system, the Mac's with Cmd+C, V, X, Z, Shift+Z and A.</summary>
+    public static Keymap Emacs() => Emacs(IntelliJ(NameOf(KeymapPreset.Emacs)));
+
+    /// <summary>Rider's Emacs keymap's own lists of the editor's actions over $default's, each in place of what $default gives
+    /// it and taken from any action that had a key of it; Escape begins Meta's chords and is Esc, Esc and Ctrl+G.</summary>
+    public static Keymap Emacs(Keymap over)
+    {
+        Keymap emacs = EmacsOwn(over);
+        // The Mac's Cmd+C, V, X, Z, Shift+Z and A, which Rider's Emacs leaves out, given as Visual Studio OSX's staples are.
+        return !OperatingSystem.IsMacOS() ? emacs : emacs
+            .Bind(EditorActions.Copy, "meta C")
+            .Bind(EditorActions.Paste, "meta V")
+            .Bind(EditorActions.Cut, "meta X")
+            .Bind(EditorActions.Undo, "meta Z")
+            .Bind(EditorActions.Redo, "meta shift Z")
+            .Bind(EditorActions.SelectAll, "meta A");
+    }
+
+    private static Keymap EmacsOwn(Keymap over) => over
+        .Own(EditorActions.Left, "LEFT", "control B")
+        .Own(EditorActions.Right, "RIGHT", "control F")
+        .Own(EditorActions.Up, "UP", "control P")
+        .Own(EditorActions.Down, "DOWN", "control N")
+        .Own(EditorActions.WordLeft, "control LEFT", "alt B", "ESCAPE , control B")
+        .Own(EditorActions.WordRight, "control RIGHT", "alt F", "ESCAPE , control F")
+        .Own(EditorActions.LineStart, "HOME", "control A", "alt M")
+        .Own(EditorActions.LineEnd, "END", "control E")
+        .Own(EditorActions.TextStart, "control HOME", "shift alt COMMA", "ESCAPE , COMMA")
+        .Own(EditorActions.TextEnd, "control END", "shift alt PERIOD")
+        .Own(EditorActions.PageUp, "PAGE_UP", "control Z", "alt V")
+        .Own(EditorActions.PageDown, "PAGE_DOWN", "control V")
+        .Own(EditorActions.ScrollUp)
+        .Own(EditorActions.ScrollDown)
+        .Own(EditorActions.Delete, "DELETE", "control D")
+        .Own(EditorActions.DeleteWordLeft, "control BACK_SPACE", "alt BACK_SPACE", "ESCAPE , BACK_SPACE", "alt DELETE")
+        .Own(EditorActions.DeleteWordRight, "control DELETE", "alt D")
+        .Own(EditorActions.NewLine, "ENTER", "control M")
+        .Own(EditorActions.Duplicate, "meta D")
+        .Own(EditorActions.DeleteLine)
+        .Own(EditorActions.ToggleLineComment, "alt SEMICOLON")
+        .Own(EditorActions.CutToLineEnd, "control K")
+        .Own(EditorActions.Undo, "control SLASH", "shift control MINUS")
+        .Own(EditorActions.Redo, "shift control Z", "shift alt MINUS")
+        .Own(EditorActions.Cut, "control W", "shift DELETE")
+        .Own(EditorActions.Copy, "alt W", "control INSERT", "alt C", "ESCAPE , W")
+        .Own(EditorActions.Paste, "control Y", "shift INSERT")
+        .Own(EditorActions.SelectAll, "control X , H")
+        .Own(EditorActions.CaretPerLine)
+        .Own(EditorActions.FoldAll)
+        .Own(EditorActions.Escape, "ESCAPE , ESCAPE", "control G");
+
+    /// <summary>IntelliJ IDEA's $default keymap under another keymap's name, the parent of Rider's Emacs.</summary>
+    public static Keymap IntelliJ(string name) => new Keymap(name)
         .Bind(EditorActions.Left, "LEFT")
         .Bind(EditorActions.Right, "RIGHT")
         .Bind(EditorActions.Up, "UP")

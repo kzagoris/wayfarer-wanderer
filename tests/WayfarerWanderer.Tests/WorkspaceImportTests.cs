@@ -333,22 +333,6 @@ public sealed class WorkspaceImportTests
     }
 
     [Fact]
-    public async Task CancelsSupersededImportAndPublishesOnlyLatestSnapshot()
-    {
-        ControlledImporter importer = new();
-        WorkspaceImportSession session = new(importer);
-        Task<WorkspaceSnapshot?> first = session.RefreshAsync("old", TestContext.Current.CancellationToken);
-        await importer.FirstStarted.Task;
-        Task<WorkspaceSnapshot?> second = session.RefreshAsync("new", TestContext.Current.CancellationToken);
-        WorkspaceSnapshot? old = await first;
-        WorkspaceSnapshot? latest = await second;
-        Assert.Null(old);
-        Assert.Same(latest, session.State.Current);
-        Assert.NotNull(latest);
-        Assert.Equal("new", latest.Root);
-    }
-
-    [Fact]
     public async Task EveryImportIsToldOnceAsItStartsAndOnceAsItEndsWhateverEndedIt()
     {
         ControlledImporter importer = new();

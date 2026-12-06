@@ -96,6 +96,121 @@ public sealed class McpBuildTests
             // stop when idle reports nothing running.
             CallToolResult stopped = await McpWindowTests.CallAsync(agent, McpTools.Stop, []);
             Assert.Contains("Nothing", McpWindowTests.Text(stopped), StringComparison.Ordinal);
+
+            // An agent operation never cancels one already running.
+            ProjectSession session = window.Session ?? throw new InvalidOperationException("No project session");
+            CancellationTokenSource firstOp = session.BeginOperationForAgent(Cancel);
+            try
+            {
+                Assert.Throws<InvalidOperationException>(() => session.BeginOperationForAgent(Cancel));
+                Assert.False(firstOp.IsCancellationRequested);
+            }
+            finally
+            {
+                session.EndOperationForAgent(firstOp);
+            }
+
+            // Build refuses to save an outside dirty tab.
+            string outsideFolder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-mcp-build-outside-").FullName);
+            try
+            {
+                string outside = Path.Combine(outsideFolder, "Outside.java");
+                File.WriteAllText(outside, "class Outside {}\n");
+                window.OpenSource(outside);
+                OpenDocument outsideDoc = window.EditorTabs.Tabs.Single(t => PathNames.Same(t.Document.Path, outside)).Document;
+                outsideDoc.Document.Edit([new TextEdit(0, outsideDoc.Document.Snapshot.Length, "class Outside { int value; }\n")],
+                    SelectionSet.Single(0), SelectionSet.Single(0));
+                CallToolResult refused = await McpWindowTests.Refused(agent, McpTools.Build, []);
+                Assert.Contains("outside", McpWindowTests.Text(refused), StringComparison.OrdinalIgnoreCase);
+                Assert.True(outsideDoc.IsModified);
+                Assert.Equal("class Outside {}\n", File.ReadAllText(outside));
+                outsideDoc.Document.Undo();
+                Assert.True(window.CloseTab(outsideDoc));
+            }
+            finally
+            {
+                Directory.Delete(outsideFolder, recursive: true);
+            }
+
+            // Debugger workflow on the same imported Maven session: breakpoint_set (keeping Prefix.java active),
+            // debug_state, debug_start, debug_step, debug_evaluate (read & mutate), debug_continue and debug output.
+            string prefixPath = Path.Combine(folder, "library", "src", "main", "java", "example", "Prefix.java");
+            string mainRel = "app/src/main/java/example/Main.java";
+            window.OpenSource(prefixPath);
+
+            await McpWindowTests.CallAsync(agent, McpTools.Edit, new()
+            {
+                ["path"] = mainRel,
+                ["oldText"] = "        System.out.println(GreetingKt.message(\"Wayfarer\"));",
+                ["newText"] = "        String greeting = GreetingKt.message(\"Wayfarer\");\n        int count = 3;\n        System.out.println(greeting + \" #\" + count);",
+            });
+
+            CallToolResult bpAdded = await McpWindowTests.CallAsync(agent, McpTools.BreakpointSet, new()
+            {
+                ["path"] = mainRel,
+                ["line"] = 6,
+            });
+            JsonElement bpList = McpWindowTests.Json(bpAdded);
+            Assert.Equal(1, bpList.GetArrayLength());
+            Assert.Equal(6, bpList[0].GetProperty("line").GetInt32());
+            Assert.Equal(prefixPath, window.SourcePath);
+
+            CallToolResult allBps = await McpWindowTests.CallAsync(agent, McpTools.DebugState, new() { ["of"] = "breakpoints" });
+            Assert.Contains(McpWindowTests.Json(allBps).EnumerateArray(), b =>
+                b.GetProperty("path").GetString() == mainRel && b.GetProperty("line").GetInt32() == 6);
+
+            CallToolResult started = await McpWindowTests.CallAsync(agent, McpTools.DebugStart, new()
+            {
+                ["configuration"] = "example.Main",
+                ["waitSeconds"] = 90,
+            }, TimeSpan.FromMinutes(3));
+            JsonElement startJson = McpWindowTests.Json(started);
+            Assert.Equal("paused", startJson.GetProperty("state").GetString());
+            Assert.Contains("Main.java:6", startJson.GetProperty("location").GetString() ?? string.Empty, StringComparison.Ordinal);
+            Assert.True(startJson.GetProperty("frames").GetArrayLength() >= 1);
+            Assert.Contains(startJson.GetProperty("variables").EnumerateArray(), v =>
+                v.GetProperty("name").GetString() == "greeting" && (v.GetProperty("value").GetString() ?? string.Empty).Contains("Hello, Wayfarer", StringComparison.Ordinal));
+
+            CallToolResult stepped = await McpWindowTests.CallAsync(agent, McpTools.DebugStep, new()
+            {
+                ["kind"] = "over",
+                ["waitSeconds"] = 30,
+            });
+            JsonElement stepJson = McpWindowTests.Json(stepped);
+            Assert.Equal("paused", stepJson.GetProperty("state").GetString());
+            Assert.Contains("Main.java:7", stepJson.GetProperty("location").GetString() ?? string.Empty, StringComparison.Ordinal);
+
+            CallToolResult evalCount = await McpWindowTests.CallAsync(agent, McpTools.DebugEvaluate, new()
+            {
+                ["expression"] = "count",
+            });
+            Assert.Equal("3", McpWindowTests.Json(evalCount).GetProperty("value").GetString());
+
+            CallToolResult mutatedCount = await McpWindowTests.CallAsync(agent, McpTools.DebugEvaluate, new()
+            {
+                ["expression"] = "count",
+                ["value"] = "7",
+            });
+            Assert.Equal("7", McpWindowTests.Json(mutatedCount).GetProperty("value").GetString());
+
+            CallToolResult continued = await McpWindowTests.CallAsync(agent, McpTools.DebugContinue, new()
+            {
+                ["waitSeconds"] = 30,
+            });
+            JsonElement contJson = McpWindowTests.Json(continued);
+            Assert.Equal("idle", contJson.GetProperty("state").GetString());
+            Assert.Equal(0, contJson.GetProperty("exitCode").GetInt32());
+
+            CallToolResult debugOutput = await McpWindowTests.CallAsync(agent, McpTools.Output, new() { ["of"] = "debug" });
+            Assert.Contains("Hello, Wayfarer #7", McpWindowTests.Text(debugOutput), StringComparison.Ordinal);
+
+            CallToolResult bpRemoved = await McpWindowTests.CallAsync(agent, McpTools.BreakpointSet, new()
+            {
+                ["path"] = mainRel,
+                ["line"] = 6,
+                ["remove"] = true,
+            });
+            Assert.Equal(0, McpWindowTests.Json(bpRemoved).GetArrayLength());
         }
         finally
         {
@@ -168,75 +283,6 @@ public sealed class McpBuildTests
             window.Close();
             WorkspaceTrust.TakeBack(folder);
             Directory.Delete(folder, recursive: true);
-        }
-    }
-
-    [AvaloniaFact]
-    public async Task AnAgentOperationNeverCancelsOneAlreadyRunning()
-    {
-        string folder = WorkspaceImportTests.Copy("maven");
-        WorkspaceTrust.Trust(folder);
-        EditorWindow window = EditorApplication.CreateWindow(null);
-        window.AgentsUnattended = true;
-        window.Width = 1200;
-        window.Height = 800;
-        window.Show();
-        try
-        {
-            await window.OpenWorkspaceAsync(folder, Cancel);
-            ProjectSession session = window.Session ?? throw new InvalidOperationException("No project session");
-            CancellationTokenSource first = session.BeginOperationForAgent(Cancel);
-            try
-            {
-                Assert.Throws<InvalidOperationException>(() => session.BeginOperationForAgent(Cancel));
-                Assert.False(first.IsCancellationRequested);
-            }
-            finally
-            {
-                session.EndOperationForAgent(first);
-            }
-        }
-        finally
-        {
-            window.Close();
-            WorkspaceTrust.TakeBack(folder);
-            Directory.Delete(folder, recursive: true);
-        }
-    }
-
-    [AvaloniaFact]
-    public async Task BuildRefusesToSaveAnOutsideDirtyTab()
-    {
-        string folder = WorkspaceImportTests.Copy("maven");
-        string outsideFolder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-mcp-build-outside-").FullName);
-        string outside = Path.Combine(outsideFolder, "Outside.java");
-        File.WriteAllText(outside, "class Outside {}\n");
-        WorkspaceTrust.Trust(folder);
-        EditorWindow window = EditorApplication.CreateWindow(null);
-        window.AgentsUnattended = true;
-        window.Width = 1200;
-        window.Height = 800;
-        window.Show();
-        try
-        {
-            await window.OpenWorkspaceAsync(folder, Cancel);
-            window.OpenSource(outside);
-            OpenDocument outsideDoc = window.EditorTabs.Tabs.Single(t => PathNames.Same(t.Document.Path, outside)).Document;
-            outsideDoc.Document.Edit([new TextEdit(0, outsideDoc.Document.Snapshot.Length, "class Outside { int value; }\n")],
-                SelectionSet.Single(0), SelectionSet.Single(0));
-            await using McpClient agent = await McpWindowTests.ConnectAsync(window);
-
-            CallToolResult refused = await McpWindowTests.Refused(agent, McpTools.Build, []);
-            Assert.Contains("outside", McpWindowTests.Text(refused), StringComparison.OrdinalIgnoreCase);
-            Assert.True(outsideDoc.IsModified);
-            Assert.Equal("class Outside {}\n", File.ReadAllText(outside));
-        }
-        finally
-        {
-            window.Close();
-            WorkspaceTrust.TakeBack(folder);
-            Directory.Delete(folder, recursive: true);
-            Directory.Delete(outsideFolder, recursive: true);
         }
     }
 

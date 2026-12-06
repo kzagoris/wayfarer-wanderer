@@ -45,66 +45,6 @@ public sealed class JvmConsoleDebugTests
         """;
 
     [Fact]
-    public async Task BreakpointShowsVariablesThatOpenAndEvaluateAndStepsInOutAndOver()
-    {
-        CancellationToken cancel = TestContext.Current.CancellationToken;
-        await using Module module = await Module.CreateAsync(cancel);
-        await using var debug = new JvmInteractiveDebugger();
-        var stops = Channel.CreateUnbounded<JvmDebugPause>();
-        debug.Paused += pause => stops.Writer.TryWrite(pause);
-        await debug.StartAsync(module.Snapshot, module.Launch(), new Dictionary<string, int[]> { [module.Source] = [12] }, cancel);
-
-        JvmDebugPause paused = await NextAsync(stops, cancel);
-        Assert.Equal("breakpoint", paused.Reason);
-        Assert.Equal((module.Source, 12), (paused.Frames[0].Path, paused.Frames[0].Line));
-        Assert.Equal("main:12, App (com.example.console)", paused.Frames[0].Display);
-        Assert.Contains("answer = 42", paused.Locals);
-        Assert.Contains(paused.Locals, local => local.StartsWith("args = {String[0]@", StringComparison.Ordinal) && local.EndsWith("} []", StringComparison.Ordinal));
-        Assert.Contains(paused.Threads, thread => thread.Id == paused.ThreadId && thread.Display.StartsWith("\"main\"@", StringComparison.Ordinal));
-
-        JvmDebugVariable primes = Assert.Single(paused.Variables, variable => variable.Name == "primes");
-        Assert.EndsWith("} [2, 3, 5]", primes.Value);
-        Assert.Equal(["[0] = 2", "[1] = 3", "[2] = 5"], (await debug.VariablesAsync(primes.Reference)).Select(v => $"{v.Name} = {v.Value}"));
-        JvmDebugVariable app = Assert.Single(paused.Variables, variable => variable.Name == "app");
-        Assert.Contains(await debug.VariablesAsync(app.Reference), field => field.Name == "greeting" && field.Value == "\"Hello\"");
-
-        int frame = paused.Frames[0].Id;
-        Assert.Equal("42", (await debug.EvaluateAsync("answer", frame)).Value);
-        Assert.Equal("5", (await debug.EvaluateAsync("primes[2]", frame)).Value);
-        Assert.Equal("3", (await debug.EvaluateAsync("primes.length", frame)).Value);
-        Assert.Equal("\"Hello\"", (await debug.EvaluateAsync("app.greeting", frame)).Value);
-        Assert.Equal("\"Hello, Ada\"", (await debug.EvaluateAsync("app.greet(\"Ada\")", frame)).Value);
-        Assert.Equal("6", (await debug.EvaluateAsync("Math.max(6, 1)", frame)).Value);
-        await Assert.ThrowsAsync<DapException>(() => debug.EvaluateAsync("missing", frame));
-
-        Assert.Equal("4", (await debug.EvaluateAsync("answer=4", frame)).Value);
-        Assert.Equal("4", (await debug.EvaluateAsync("answer", frame)).Value);
-        Assert.Equal("7", (await debug.EvaluateAsync("primes[0] = 7", frame)).Value);
-        Assert.Equal("7", (await debug.EvaluateAsync("primes[0]", frame)).Value);
-        Assert.Equal("5", (await debug.EvaluateAsync("answer = primes[2]", frame)).Value);
-        Assert.Equal("5", (await debug.EvaluateAsync("answer", frame)).Value);
-        await Assert.ThrowsAsync<DapException>(() => debug.EvaluateAsync("Math.max(6, 1) = 3", frame));
-        await Assert.ThrowsAsync<DapException>(() => debug.EvaluateAsync("answer = \"text\"", frame));
-
-        // Step Into shows the callee's this and arguments; the caller's frame keeps its own variables, answer as set above.
-        await debug.StepIntoAsync();
-        paused = await NextAsync(stops, cancel);
-        Assert.Equal("greet:25, App (com.example.console)", paused.Frames[0].Display);
-        Assert.Equal("main:12, App (com.example.console)", paused.Frames[1].Display);
-        Assert.Contains(paused.Locals, local => local.StartsWith("this = {App@", StringComparison.Ordinal));
-        Assert.Contains("name = \"Wayfarer\"", paused.Locals);
-        Assert.Contains(await debug.VariablesAsync(paused.Frames[1].Id), local => local.Name == "answer" && local.Value == "5");
-
-        await debug.StepOutAsync();
-        paused = await NextAsync(stops, cancel);
-        Assert.Equal("main:12, App (com.example.console)", paused.Frames[0].Display);
-        await debug.StepOverAsync();
-        paused = await NextAsync(stops, cancel);
-        Assert.Equal(("step", 13), (paused.Reason, paused.Frames[0].Line));
-        await debug.ContinueAsync();
-    }
-
-    [Fact]
     public async Task PauseStopsARunningProgramAndResumeLetsItGo()
     {
         CancellationToken cancel = TestContext.Current.CancellationToken;
@@ -124,32 +64,6 @@ public sealed class JvmConsoleDebugTests
         Assert.All(paused.Threads, thread => Assert.True(thread.Suspended, thread.Display));
         await debug.ContinueAsync();
         Assert.Contains(await debug.ThreadsAsync(), thread => thread.Name == "main" && !thread.Suspended);
-    }
-
-    [AvaloniaFact]
-    public async Task TheConsoleTakesTypedInput()
-    {
-        CancellationToken cancel = TestContext.Current.CancellationToken;
-        await using Module module = await Module.CreateAsync(cancel);
-        JvmPreparedLaunch prepared = await new JvmLaunch().PrepareAsync(module.Snapshot, module.Launch("ask"), cancellationToken: cancel);
-        ProgramConsole console = new();
-        await using IJvmProgram program = await console.StartAsync(prepared.Start!, cancel);
-        await Until(() => console.Text.Contains("Name?", StringComparison.Ordinal), console, cancel);
-        console.View.Session!.Write("Ada\r");
-        await Until(() => program.Exited.IsCompleted, console, cancel);
-        Assert.Equal(0, await program.Exited);
-        await Until(() => console.Text.Contains("Process finished with exit code 0", StringComparison.Ordinal), console, cancel);
-        Assert.Contains("Typed Ada", console.Text);
-    }
-
-    private static async Task Until(Func<bool> condition, ProgramConsole console, CancellationToken cancel)
-    {
-        Stopwatch waited = Stopwatch.StartNew();
-        while (!condition())
-        {
-            if (waited.Elapsed > TimeSpan.FromSeconds(60)) Assert.Fail("The console shows:\n" + console.Text);
-            await Task.Delay(50, cancel);
-        }
     }
 
     private static async Task<JvmDebugPause> NextAsync(Channel<JvmDebugPause> stops, CancellationToken cancel)

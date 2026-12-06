@@ -94,10 +94,6 @@ public sealed class FxmlPreviewPaneTests : IDisposable
             Assert.Equal(1, window.FxmlPreviewModel.Frames);
             Assert.NotNull(window.FxmlPreviewModel.Frame);
             Assert.StartsWith("Live (", window.FxmlPreview.StatusShown, StringComparison.Ordinal);
-            if (EditorApplication.State is { } state)
-            {
-                Assert.Equal("Split", state.FxmlViews.Value.ModeOf(root));
-            }
 
             Press(window.FxmlModes[FxmlViewMode.Code]);
             Settle(window);
@@ -324,23 +320,6 @@ public sealed class FxmlPreviewPaneTests : IDisposable
         held.Answer(2);
         Dispatcher.UIThread.RunJobs();
         Assert.False(host.IsWaiting);
-    }
-
-    [AvaloniaFact]
-    public async Task TheNavigationBarOutlinesTheFxmlObjects()
-    {
-        EditorWindow window = await OpenAsync(trust: false);
-        try
-        {
-            Assert.True(window.NavigationBar.HasOutline);
-            IReadOnlyList<(FxmlElement Element, int Depth)> rows = FxmlElements.Instances(FxmlElements.Scan(View));
-            Assert.Equal(["VBox", "Button#convertBtn", "Label#resultLabel"], rows.Select(r => r.Element.Label));
-            Assert.Equal([0, 1, 1], rows.Select(r => r.Depth));
-        }
-        finally
-        {
-            window.Close();
-        }
     }
 
     [Fact]

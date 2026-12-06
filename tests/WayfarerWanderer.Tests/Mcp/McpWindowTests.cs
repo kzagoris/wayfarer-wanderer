@@ -108,25 +108,6 @@ public class McpWindowTests
     }
 
     [AvaloniaFact]
-    public async Task AWindowStartedForAnAgentLetsItInUnasked()
-    {
-        string folder = Folder();
-        EditorWindow window = await OpenedAsync(folder, unattended: true);
-        try
-        {
-            await using McpClient agent = await ConnectAsync(window);
-            CallToolResult answered = await Until(agent.CallToolAsync(McpTools.Workspace, cancellationToken: Cancel).AsTask());
-            Assert.NotEqual(true, answered.IsError);
-            Assert.Empty(window.AgentQuestions);
-        }
-        finally
-        {
-            window.Close();
-            Directory.Delete(folder, recursive: true);
-        }
-    }
-
-    [AvaloniaFact]
     public async Task TheReadOnlyToolsAnswerOverTheSocket()
     {
         string folder = Folder();

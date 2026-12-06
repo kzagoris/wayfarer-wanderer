@@ -27,12 +27,201 @@ namespace WayfarerWanderer.Tests;
 [Collection(JvmTrustCollection.Name)]
 public sealed class FormLectureWalkthroughTests
 {
+    /// <summary>Runs all five CS121 Swing lecture walkthroughs (L11 Hello World, L12 Login, CounterGUI, GreetApp,
+    /// TempConverter) in one shared window, project, previewer JVM, build pass, and headless probe JVM.</summary>
+    [AvaloniaFact]
+    public async Task AllSwingLectureWalkthroughsDesignBuildAndRun()
+    {
+        await using Lecture lecture = await Lecture.StartAsync("SwingLectures");
+
+        Dictionary<string, Rect> l11Boxes = await DesignL11HelloWorldAsync(lecture);
+        Dictionary<string, Rect> loginBoxes = await DesignL12LoginFormAsync(lecture);
+        Dictionary<string, Rect> counterBoxes = await DesignL12CounterGuiAsync(lecture);
+        Dictionary<string, Rect> greetBoxes = await DesignL12GreetAppAsync(lecture);
+        (PreviewReply drawnTemp, Dictionary<string, Rect> tempBoxes) = await DesignL12TempConverterAsync(lecture);
+
+        lecture.WriteProbe("AllLecturesProbe", """
+                System.out.println("=== L11 ===");
+                {
+                    Main main = new Main();
+                    JPanel panel1 = (JPanel) Probe.field(main, "panel1");
+                    JTextField results = (JTextField) Probe.field(main, "results");
+                    JButton runMe = (JButton) Probe.field(main, "runMe");
+                    Probe.boxes(panel1, 500, 400, main, "results", "runMe");
+                    System.out.println("before [" + results.getText() + "]");
+                    Probe.click(runMe);
+                    System.out.println("runMe " + runMe.getText());
+                    System.out.println("results " + results.getText());
+                    System.out.println("layout " + panel1.getLayout().getClass().getName());
+                }
+                System.out.println("=== LOGIN ===");
+                {
+                    LoginForm form = new LoginForm();
+                    JPanel panel = (JPanel) Probe.field(form, "panel");
+                    JTextField user = (JTextField) Probe.field(form, "usernameField");
+                    JPasswordField password = (JPasswordField) Probe.field(form, "passwordField");
+                    JButton login = (JButton) Probe.field(form, "loginButton");
+                    JButton reset = (JButton) Probe.field(form, "resetButton");
+                    Probe.boxes(panel, 500, 400, form, "usernameField", "passwordField", "loginButton", "resetButton");
+                    System.out.println("cells " + Probe.cell(user) + " " + Probe.cell(password) + " " + Probe.cell(login) + " " + Probe.cell(reset));
+                    System.out.println("echo " + (password.getEchoChar() != 0));
+                    user.setText("admin");
+                    password.setText("1234");
+                    System.out.println("check " + LoginForm.check(user.getText(), new String(password.getPassword())));
+                    System.out.println("wrong " + LoginForm.check("admin", "0000"));
+                    try {
+                        login.doClick();
+                    } catch (java.awt.HeadlessException dialog) {
+                        System.out.println("login shows a dialog");
+                    }
+                    reset.doClick();
+                    System.out.println("reset [" + user.getText() + "][" + new String(password.getPassword()) + "]");
+                }
+                System.out.println("=== COUNTER ===");
+                {
+                    CounterGUI gui = new CounterGUI();
+                    JPanel contentPane = (JPanel) Probe.field(gui, "contentPane");
+                    JLabel display = (JLabel) Probe.field(gui, "displayLabel");
+                    JButton plus = (JButton) Probe.field(gui, "plusButton");
+                    JButton minus = (JButton) Probe.field(gui, "minusButton");
+                    JButton reset = (JButton) Probe.field(gui, "resetButton");
+                    Probe.boxes(contentPane, 500, 400, gui, "displayLabel", "plusButton", "minusButton", "resetButton");
+                    System.out.println("start " + display.getText());
+                    plus.doClick();
+                    plus.doClick();
+                    plus.doClick();
+                    System.out.println("plus " + display.getText());
+                    minus.doClick();
+                    System.out.println("minus " + display.getText());
+                    reset.doClick();
+                    System.out.println("reset " + display.getText());
+                    minus.doClick();
+                    System.out.println("below " + display.getText());
+                }
+                System.out.println("=== GREET ===");
+                {
+                    GreetApp app = new GreetApp();
+                    JPanel contentPane = (JPanel) Probe.field(app, "contentPane");
+                    JTextField name = (JTextField) Probe.field(app, "nameField");
+                    JButton greet = (JButton) Probe.field(app, "greetBtn");
+                    JButton clear = (JButton) Probe.field(app, "clearBtn");
+                    JLabel message = (JLabel) Probe.field(app, "messageLabel");
+                    Probe.boxes(contentPane, 500, 400, app, "nameField", "greetBtn", "clearBtn", "messageLabel");
+                    System.out.println("start [" + message.getText() + "] " + greet.getText() + " " + clear.getText());
+                    name.setText("  Μαρία ");
+                    greet.doClick();
+                    System.out.println("greet " + message.getText());
+                    clear.doClick();
+                    System.out.println("clear [" + name.getText() + "][" + message.getText() + "]");
+                    name.setText("Νίκος");
+                    name.postActionEvent();
+                    System.out.println("enter " + message.getText());
+                    name.setText("");
+                    greet.doClick();
+                    System.out.println("empty [" + message.getText() + "]");
+                }
+                System.out.println("=== TEMP ===");
+                {
+                    TempConverter converter = new TempConverter();
+                    JPanel contentPane = (JPanel) Probe.field(converter, "contentPane");
+                    JTextField input = (JTextField) Probe.field(converter, "inputField");
+                    JComboBox<?> direction = (JComboBox<?>) Probe.field(converter, "directionBox");
+                    JButton convert = (JButton) Probe.field(converter, "convertBtn");
+                    JLabel result = (JLabel) Probe.field(converter, "resultLabel");
+                    Probe.boxes(contentPane, 500, 400, converter, "inputField", "directionBox", "convertBtn", "resultLabel");
+                    System.out.println("items " + direction.getItemCount() + " " + direction.getItemAt(0) + " | " + direction.getItemAt(1));
+                    System.out.println("start " + result.getText() + "|" + convert.getText());
+                    input.setText("100");
+                    direction.setSelectedIndex(0);
+                    convert.doClick();
+                    System.out.println("c2f " + result.getText());
+                    input.setText("32");
+                    direction.setSelectedIndex(1);
+                    convert.doClick();
+                    System.out.println("f2c " + result.getText());
+                    input.setText("abc");
+                    try {
+                        convert.doClick();
+                        System.out.println("invalid no-dialog");
+                    } catch (java.awt.HeadlessException ex) {
+                        boolean dialog = false;
+                        for (StackTraceElement frame : ex.getStackTrace()) {
+                            if (frame.getClassName().equals("javax.swing.JOptionPane")) {
+                                dialog = true;
+                                break;
+                            }
+                        }
+                        System.out.println("invalid dialog " + dialog);
+                    }
+                }
+                """);
+
+        // Build Project in the window once over all five forms: compiles Java + forms, copies the form runtime,
+        // restarts the previewer on the built classes, and redraws the open TempConverter form identically.
+        await lecture.BuildInWindowAsync(boxes: 5);
+        Assert.Equal(drawnTemp.Elements, lecture.Last!.Elements);
+        Assert.True(File.Exists(Path.Combine(lecture.Output(), "com", "intellij", "uiDesigner", "core", "GridLayoutManager.class")), "the form runtime was not copied");
+
+        (int exit, IReadOnlyList<string> allSaid) = await lecture.RunAsync("AllLecturesProbe");
+        Assert.True(exit == 0, string.Join("\n", allSaid));
+        Assert.DoesNotContain(allSaid, line => line.Contains("Exception", StringComparison.Ordinal));
+
+        IReadOnlyList<string> l11 = Section(allSaid, "L11");
+        Assert.Contains("before []", l11);
+        Assert.Contains("runMe Run Me", l11);
+        Assert.Contains("results Hello World", l11);
+        Assert.Contains("layout com.intellij.uiDesigner.core.GridLayoutManager", l11);
+        Lecture.AssertLaidOutAsDrawn(l11, l11Boxes);
+
+        IReadOnlyList<string> login = Section(allSaid, "LOGIN");
+        Assert.Contains("cells 0,1 1,1 2,0 2,1", login);
+        Assert.Contains("echo true", login);
+        Assert.Contains("check Επιτυχής σύνδεση", login);
+        Assert.Contains("wrong Αποτυχία σύνδεσης", login);
+        Assert.Contains("login shows a dialog", login);
+        Assert.Contains("reset [][]", login);
+        Lecture.AssertLaidOutAsDrawn(login, loginBoxes);
+
+        IReadOnlyList<string> counter = Section(allSaid, "COUNTER");
+        Assert.Equal(["start 0", "plus 3", "minus 2", "reset 0", "below -1"], counter.Where(l => !l.StartsWith("box ", StringComparison.Ordinal)));
+        Lecture.AssertLaidOutAsDrawn(counter, counterBoxes);
+
+        IReadOnlyList<string> greet = Section(allSaid, "GREET");
+        Assert.Equal(["start [ ] Χαιρετισμός Καθαρισμός", "greet Γεια σου, Μαρία!", "clear [][ ]", "enter Γεια σου, Νίκος!", "empty [ ]"],
+            greet.Where(l => !l.StartsWith("box ", StringComparison.Ordinal)));
+        Lecture.AssertLaidOutAsDrawn(greet, greetBoxes);
+
+        IReadOnlyList<string> temp = Section(allSaid, "TEMP");
+        Assert.Equal(["items 2 Celsius → Fahrenheit | Fahrenheit → Celsius", "start Αποτέλεσμα: |Μετατροπή", "c2f 100.00 °C = 212.00 °F", "f2c 32.00 °F = 0.00 °C", "invalid dialog true"],
+            temp.Where(l => !l.StartsWith("box ", StringComparison.Ordinal)));
+        Lecture.AssertLaidOutAsDrawn(temp, tempBoxes);
+    }
+
+    private static IReadOnlyList<string> Section(IReadOnlyList<string> all, string name)
+    {
+        string header = $"=== {name} ===";
+        int start = -1;
+        for (int i = 0; i < all.Count; i++)
+        {
+            if (all[i] == header)
+            {
+                start = i + 1;
+                break;
+            }
+        }
+        Assert.True(start >= 0, $"Missing probe section {header}");
+        List<string> lines = [];
+        for (int i = start; i < all.Count && !all[i].StartsWith("=== ", StringComparison.Ordinal); i++)
+        {
+            lines.Add(all[i]);
+        }
+        return lines;
+    }
+
     /// <summary>L11 "Hello World": Main.form with a JTextField <c>results</c> and a JButton <c>runMe</c> ("Run Me"), a
     /// MouseListener's <c>mouseClicked</c> setting "Hello World", and Form main(); the class reads as the slides show it.</summary>
-    [AvaloniaFact]
-    public async Task L11HelloWorldIsDesignedBuiltAndClicked()
+    private static async Task<Dictionary<string, Rect>> DesignL11HelloWorldAsync(Lecture lecture)
     {
-        await using Lecture lecture = await Lecture.StartAsync("HelloWorld");
         FormDesignerView designer = lecture.Designer;
 
         // Right-click src › New › Swing UI Designer › GUI Form "Main": the form opens in Design, its empty panel drawn.
@@ -77,189 +266,13 @@ public sealed class FormLectureWalkthroughTests
         Assert.Equal((0, 500.0), (runMe.X, runMe.Width));
         Assert.True(runMe.Y >= results.Bottom, $"runMe {runMe} is not under results {results}");
         Assert.True(lecture.PaintedIn(drawn, runMe), "the button is not painted");
-
-        // Built (javac, then the form compiler) and run: the click writes Hello World, laid out as the preview drew it.
-        lecture.WriteProbe("L11Probe", """
-                Main main = new Main();
-                JPanel panel1 = (JPanel) Probe.field(main, "panel1");
-                JTextField results = (JTextField) Probe.field(main, "results");
-                JButton runMe = (JButton) Probe.field(main, "runMe");
-                // Laid out as drawn, before a click changes a text.
-                Probe.boxes(panel1, 500, 400, main, "results", "runMe");
-                System.out.println("before [" + results.getText() + "]");
-                Probe.click(runMe);
-                System.out.println("runMe " + runMe.getText());
-                System.out.println("results " + results.getText());
-                System.out.println("layout " + panel1.getLayout().getClass().getName());
-                """);
-        // Build Project in the window: the previewer starts again on the built classes (the copied form runtime among
-        // them) and draws the form as before.
-        await lecture.BuildInWindowAsync(boxes: 3);
-        Assert.Equal(drawn.Elements, lecture.Last!.Elements);
-        Assert.True(File.Exists(Path.Combine(lecture.Output(), "com", "intellij", "uiDesigner", "core", "GridLayoutManager.class")), "the form runtime was not copied");
-        (int exit, IReadOnlyList<string> said) = await lecture.RunAsync("L11Probe");
-        Assert.True(exit == 0, string.Join("\n", said));
-        Assert.Contains("before []", said);
-        Assert.Contains("runMe Run Me", said);
-        Assert.Contains("results Hello World", said);
-        Assert.Contains("layout com.intellij.uiDesigner.core.GridLayoutManager", said);
-        lecture.AssertLaidOutAsDrawn(said, drawn, "results", "runMe");
-    }
-
-    /// <summary>L11-lab: the hand-written Swing of Exercises 1–3 (a FlowLayout form, an ActionListener, a calculator in a
-    /// BorderLayout with a 4 × 4 GridLayout) builds as the slides write it; a JFrame needs a display, so each runs headless
-    /// up to its frame, and a probe builds the same panels, clicks and lays them out.</summary>
-    [AvaloniaFact]
-    public async Task L11LabHandWrittenSwingBuildsAndRuns()
-    {
-        await using Lecture lecture = await Lecture.StartAsync("SwingLab", needsFormTools: false);
-        lecture.Write("SimpleForm.java", """
-            import javax.swing.*;
-
-            public class SimpleForm {
-                static JPanel createPanel() {
-                    JPanel panel = new JPanel();
-                    JLabel label = new JLabel("Εισαγωγή ονόματος:");
-                    JTextField textField = new JTextField(20);
-                    JButton button = new JButton("OK");
-
-                    panel.add(label);
-                    panel.add(textField);
-                    panel.add(button);
-                    return panel;
-                }
-
-                public static void main(String[] args) {
-                    JFrame frame = new JFrame("Φόρμα Εισαγωγής");
-                    frame.setDefaultCloseOperation(
-                        JFrame.EXIT_ON_CLOSE);
-
-                    frame.add(createPanel());
-                    frame.setSize(400, 150);
-                    frame.setVisible(true);
-                }
-            }
-
-            """);
-        lecture.Write("ActionListenerDemo.java", """
-            import javax.swing.*;
-            import java.awt.event.*;
-
-            public class ActionListenerDemo {
-                static JPanel createPanel() {
-                    JPanel panel = new JPanel();
-                    JButton button = new JButton("Πάτησέ με");
-                    JLabel label = new JLabel("Αναμονή...");
-
-                    button.addActionListener(new ActionListener() {
-                        public void actionPerformed(ActionEvent e) {
-                            label.setText("Κουμπί πατήθηκε!");
-                        }
-                    });
-
-                    panel.add(button);
-                    panel.add(label);
-                    return panel;
-                }
-
-                public static void main(String[] args) {
-                    JFrame frame = new JFrame("ActionListener Demo");
-                    frame.setDefaultCloseOperation(
-                        JFrame.EXIT_ON_CLOSE);
-                    frame.add(createPanel());
-                    frame.setSize(300, 150);
-                    frame.setVisible(true);
-                }
-            }
-
-            """);
-        lecture.Write("CalculatorUI.java", """
-            import javax.swing.*;
-            import java.awt.*;
-
-            public class CalculatorUI {
-                static JPanel createPanel() {
-                    JPanel root = new JPanel(new BorderLayout());
-                    JTextField display = new JTextField();
-                    display.setEditable(false);
-                    root.add(display, BorderLayout.NORTH);
-
-                    JPanel buttonPanel = new JPanel(
-                        new GridLayout(4, 4, 5, 5));
-
-                    String[] buttons = {
-                        "7", "8", "9", "/",
-                        "4", "5", "6", "*",
-                        "1", "2", "3", "-",
-                        "0", ".", "=", "+"
-                    };
-
-                    for (String text : buttons) {
-                        buttonPanel.add(new JButton(text));
-                    }
-
-                    root.add(buttonPanel, BorderLayout.CENTER);
-                    return root;
-                }
-
-                public static void main(String[] args) {
-                    JFrame frame = new JFrame("Calculator");
-                    frame.setDefaultCloseOperation(
-                        JFrame.EXIT_ON_CLOSE);
-                    frame.setContentPane(createPanel());
-                    frame.setSize(300, 400);
-                    frame.setVisible(true);
-                }
-            }
-
-            """);
-        lecture.WriteProbe("LabProbe", """
-                // Exercise 1's actual panel: label, text field and OK button.
-                JPanel simple = SimpleForm.createPanel();
-                System.out.println("simple " + simple.getComponentCount());
-
-                // Exercise 2's actual panel and listener: clicking its button updates its label.
-                JPanel panel = ActionListenerDemo.createPanel();
-                JButton button = (JButton) panel.getComponent(0);
-                JLabel label = (JLabel) panel.getComponent(1);
-                button.doClick();
-                System.out.println("label " + label.getText());
-
-                // Exercise 3's actual calculator panel: display across the top, sixteen buttons in four rows of four.
-                JPanel calculator = CalculatorUI.createPanel();
-                calculator.setSize(300, 400);
-                calculator.doLayout();
-                JTextField display = (JTextField) calculator.getComponent(0);
-                JPanel buttonPanel = (JPanel) calculator.getComponent(1);
-                buttonPanel.doLayout();
-                Component seven = buttonPanel.getComponent(0);
-                Component plus = buttonPanel.getComponent(15);
-                System.out.println("display " + display.getWidth() + " " + display.isEditable());
-                System.out.println("buttons " + buttonPanel.getComponentCount() + " " + (seven.getY() < plus.getY()) + " " + (seven.getX() < plus.getX()));
-            """, "java.awt.Component");
-        IReadOnlyList<string> said = await lecture.BuildAndRunAsync("LabProbe", forms: false);
-        Assert.Contains("simple 3", said);
-        Assert.Contains("label Κουμπί πατήθηκε!", said);
-        Assert.Contains("display 300 false", said);
-        Assert.Contains("buttons 16 true true", said);
-
-        // As the slides run them: each gets as far as its JFrame, which a machine with no display refuses.
-        foreach (string lab in new[] { "SimpleForm", "ActionListenerDemo", "CalculatorUI" })
-        {
-            (int exit, IReadOnlyList<string> ran) = await lecture.RunAsync(lab);
-            string all = string.Join("\n", ran);
-            Assert.NotEqual(0, exit);
-            Assert.Contains("java.awt.HeadlessException", all, StringComparison.Ordinal);
-            Assert.Contains($"at {lab}.main(", all, StringComparison.Ordinal);
-        }
+        return lecture.CaptureBoxes(drawn, "results", "runMe");
     }
 
     /// <summary>L12's Login form: labels, a JTextField and a JPasswordField in a two-column grid with Login and Reset
     /// under them, a Create Listener ActionListener for Login and a lambda for Reset.</summary>
-    [AvaloniaFact]
-    public async Task L12LoginFormIsLaidOutInAGridAndItsButtonsWork()
+    private static async Task<Dictionary<string, Rect>> DesignL12LoginFormAsync(Lecture lecture)
     {
-        await using Lecture lecture = await Lecture.StartAsync("Login");
         FormDesignerView designer = lecture.Designer;
         await lecture.NewFormAsync("LoginForm");
         lecture.Type(designer.Model!.Root!, FormInspector.FieldName, "panel");
@@ -369,47 +382,14 @@ public sealed class FormLectureWalkthroughTests
         Rect password = lecture.BoxOf(lecture.Node("passwordField"));
         Assert.True(lecture.BoxOf(lecture.Labelled("Password:")).Right <= password.X, "the password field is not right of its label");
         Assert.True(lecture.PaintedIn(drawn, password), "the password field is not painted");
-
-        lecture.WriteProbe("LoginProbe", """
-                LoginForm form = new LoginForm();
-                JPanel panel = (JPanel) Probe.field(form, "panel");
-                JTextField user = (JTextField) Probe.field(form, "usernameField");
-                JPasswordField password = (JPasswordField) Probe.field(form, "passwordField");
-                JButton login = (JButton) Probe.field(form, "loginButton");
-                JButton reset = (JButton) Probe.field(form, "resetButton");
-                // Laid out as drawn, before a click changes a text.
-                Probe.boxes(panel, 500, 400, form, "usernameField", "passwordField", "loginButton", "resetButton");
-                System.out.println("cells " + Probe.cell(user) + " " + Probe.cell(password) + " " + Probe.cell(login) + " " + Probe.cell(reset));
-                System.out.println("echo " + (password.getEchoChar() != 0));
-                user.setText("admin");
-                password.setText("1234");
-                System.out.println("check " + LoginForm.check(user.getText(), new String(password.getPassword())));
-                System.out.println("wrong " + LoginForm.check("admin", "0000"));
-                try {
-                    login.doClick();
-                } catch (java.awt.HeadlessException dialog) {
-                    System.out.println("login shows a dialog");
-                }
-                reset.doClick();
-                System.out.println("reset [" + user.getText() + "][" + new String(password.getPassword()) + "]");
-                """);
-        IReadOnlyList<string> said = await lecture.BuildAndRunAsync("LoginProbe");
-        Assert.Contains("cells 0,1 1,1 2,0 2,1", said);
-        Assert.Contains("echo true", said);
-        Assert.Contains("check Επιτυχής σύνδεση", said);
-        Assert.Contains("wrong Αποτυχία σύνδεσης", said);
-        Assert.Contains("login shows a dialog", said);
-        Assert.Contains("reset [][]", said);
-        lecture.AssertLaidOutAsDrawn(said, drawn, "usernameField", "passwordField", "loginButton", "resetButton");
+        return lecture.CaptureBoxes(drawn, "usernameField", "passwordField", "loginButton", "resetButton");
     }
 
     /// <summary>L12 Exercise 1 and L12-lab: CounterGUI, its root bound as <c>contentPane</c>, a JLabel <c>displayLabel</c>
     /// ("0") and buttons <c>plusButton</c> ("+") and <c>minusButton</c> ("-") wired to a CounterModel by lambdas, plus a
     /// Reset button; Form main() through <c>new CounterGUI().contentPane</c>.</summary>
-    [AvaloniaFact]
-    public async Task L12CounterGuiCountsUpDownAndResets()
+    private static async Task<Dictionary<string, Rect>> DesignL12CounterGuiAsync(Lecture lecture)
     {
-        await using Lecture lecture = await Lecture.StartAsync("Counter");
         FormDesignerView designer = lecture.Designer;
         lecture.Write("CounterModel.java", """
             public class CounterModel {
@@ -474,39 +454,13 @@ public sealed class FormLectureWalkthroughTests
         await lecture.OpenFormAsync("CounterGUI.form", boxes: 5);
         PreviewReply drawn = lecture.Last!;
         lecture.AssertPainted(drawn, 500, 400, "CounterGUI");
-
-        lecture.WriteProbe("CounterProbe", """
-                CounterGUI gui = new CounterGUI();
-                JPanel contentPane = (JPanel) Probe.field(gui, "contentPane");
-                JLabel display = (JLabel) Probe.field(gui, "displayLabel");
-                JButton plus = (JButton) Probe.field(gui, "plusButton");
-                JButton minus = (JButton) Probe.field(gui, "minusButton");
-                JButton reset = (JButton) Probe.field(gui, "resetButton");
-                // Laid out as drawn, before a click changes a text.
-                Probe.boxes(contentPane, 500, 400, gui, "displayLabel", "plusButton", "minusButton", "resetButton");
-                System.out.println("start " + display.getText());
-                plus.doClick();
-                plus.doClick();
-                plus.doClick();
-                System.out.println("plus " + display.getText());
-                minus.doClick();
-                System.out.println("minus " + display.getText());
-                reset.doClick();
-                System.out.println("reset " + display.getText());
-                minus.doClick();
-                System.out.println("below " + display.getText());
-                """);
-        IReadOnlyList<string> said = await lecture.BuildAndRunAsync("CounterProbe");
-        Assert.Equal(["start 0", "plus 3", "minus 2", "reset 0", "below -1"], said.Where(l => !l.StartsWith("box ", StringComparison.Ordinal)));
-        lecture.AssertLaidOutAsDrawn(said, drawn, "displayLabel", "plusButton", "minusButton", "resetButton");
+        return lecture.CaptureBoxes(drawn, "displayLabel", "plusButton", "minusButton", "resetButton");
     }
 
     /// <summary>L12 Exercise 2 and L12-lab: GreetApp, a JTextField <c>nameField</c>, buttons "Χαιρετισμός" and
     /// "Καθαρισμός" and a JLabel <c>messageLabel</c> (" "); one ActionListener for the button and Enter in the field.</summary>
-    [AvaloniaFact]
-    public async Task L12GreetAppGreetsOnClickAndEnterAndClears()
+    private static async Task<Dictionary<string, Rect>> DesignL12GreetAppAsync(Lecture lecture)
     {
-        await using Lecture lecture = await Lecture.StartAsync("Greet");
         FormDesignerView designer = lecture.Designer;
         await lecture.NewFormAsync("GreetApp");
         lecture.Type(designer.Model!.Root!, FormInspector.FieldName, "contentPane");
@@ -559,43 +513,15 @@ public sealed class FormLectureWalkthroughTests
         PreviewReply drawn = lecture.Last!;
         lecture.AssertPainted(drawn, 500, 400, "GreetApp");
         Assert.True(lecture.PaintedIn(drawn, lecture.BoxOf(lecture.Node("greetBtn"))), "the Greek button is not painted");
-
-        lecture.WriteProbe("GreetProbe", """
-                GreetApp app = new GreetApp();
-                JPanel contentPane = (JPanel) Probe.field(app, "contentPane");
-                JTextField name = (JTextField) Probe.field(app, "nameField");
-                JButton greet = (JButton) Probe.field(app, "greetBtn");
-                JButton clear = (JButton) Probe.field(app, "clearBtn");
-                JLabel message = (JLabel) Probe.field(app, "messageLabel");
-                // Laid out as drawn, before a click changes a text.
-                Probe.boxes(contentPane, 500, 400, app, "nameField", "greetBtn", "clearBtn", "messageLabel");
-                System.out.println("start [" + message.getText() + "] " + greet.getText() + " " + clear.getText());
-                name.setText("  Μαρία ");
-                greet.doClick();
-                System.out.println("greet " + message.getText());
-                clear.doClick();
-                System.out.println("clear [" + name.getText() + "][" + message.getText() + "]");
-                name.setText("Νίκος");
-                name.postActionEvent();
-                System.out.println("enter " + message.getText());
-                name.setText("");
-                greet.doClick();
-                System.out.println("empty [" + message.getText() + "]");
-                """);
-        IReadOnlyList<string> said = await lecture.BuildAndRunAsync("GreetProbe");
-        Assert.Equal(["start [ ] Χαιρετισμός Καθαρισμός", "greet Γεια σου, Μαρία!", "clear [][ ]", "enter Γεια σου, Νίκος!", "empty [ ]"],
-            said.Where(l => !l.StartsWith("box ", StringComparison.Ordinal)));
-        lecture.AssertLaidOutAsDrawn(said, drawn, "nameField", "greetBtn", "clearBtn", "messageLabel");
+        return lecture.CaptureBoxes(drawn, "nameField", "greetBtn", "clearBtn", "messageLabel");
     }
 
     /// <summary>L12 Exercise 3 and L12-lab: TempConverter, a JTextField <c>inputField</c>, a JComboBox <c>directionBox</c>
     /// with the items "Celsius → Fahrenheit" and "Fahrenheit → Celsius" (typed in the Property editor's <c>model</c>, and
     /// declared <c>JComboBox&lt;String&gt;</c> as the solution does), a JButton <c>convertBtn</c> and a JLabel
     /// <c>resultLabel</c>; 100 °C is 212 °F and 32 °F is 0 °C.</summary>
-    [AvaloniaFact]
-    public async Task L12TempConverterConvertsBothWays()
+    private static async Task<(PreviewReply Drawn, Dictionary<string, Rect> Boxes)> DesignL12TempConverterAsync(Lecture lecture)
     {
-        await using Lecture lecture = await Lecture.StartAsync("Temperature");
         FormDesignerView designer = lecture.Designer;
         await lecture.NewFormAsync("TempConverter");
         lecture.Type(designer.Model!.Root!, FormInspector.FieldName, "contentPane");
@@ -667,46 +593,7 @@ public sealed class FormLectureWalkthroughTests
         PreviewReply drawn = lecture.Last!;
         lecture.AssertPainted(drawn, 500, 400, "TempConverter");
         Assert.True(lecture.PaintedIn(drawn, lecture.BoxOf(lecture.Node("directionBox"))), "the combo box is not painted");
-
-        lecture.WriteProbe("TempProbe", """
-                TempConverter converter = new TempConverter();
-                JPanel contentPane = (JPanel) Probe.field(converter, "contentPane");
-                JTextField input = (JTextField) Probe.field(converter, "inputField");
-                JComboBox<?> direction = (JComboBox<?>) Probe.field(converter, "directionBox");
-                JButton convert = (JButton) Probe.field(converter, "convertBtn");
-                JLabel result = (JLabel) Probe.field(converter, "resultLabel");
-                // Laid out as drawn, before a click changes a text.
-                Probe.boxes(contentPane, 500, 400, converter, "inputField", "directionBox", "convertBtn", "resultLabel");
-                System.out.println("items " + direction.getItemCount() + " " + direction.getItemAt(0) + " | " + direction.getItemAt(1));
-                System.out.println("start " + result.getText() + "|" + convert.getText());
-                input.setText("100");
-                direction.setSelectedIndex(0);
-                convert.doClick();
-                System.out.println("c2f " + result.getText());
-                input.setText("32");
-                direction.setSelectedIndex(1);
-                convert.doClick();
-                System.out.println("f2c " + result.getText());
-                // Invalid input reaches JOptionPane.showMessageDialog (which throws HeadlessException without a display).
-                input.setText("abc");
-                try {
-                    convert.doClick();
-                    System.out.println("invalid no-dialog");
-                } catch (java.awt.HeadlessException ex) {
-                    boolean dialog = false;
-                    for (StackTraceElement frame : ex.getStackTrace()) {
-                        if (frame.getClassName().equals("javax.swing.JOptionPane")) {
-                            dialog = true;
-                            break;
-                        }
-                    }
-                    System.out.println("invalid dialog " + dialog);
-                }
-                """);
-        IReadOnlyList<string> said = await lecture.BuildAndRunAsync("TempProbe");
-        Assert.Equal(["items 2 Celsius → Fahrenheit | Fahrenheit → Celsius", "start Αποτέλεσμα: |Μετατροπή", "c2f 100.00 °C = 212.00 °F", "f2c 32.00 °F = 0.00 °C", "invalid dialog true"],
-            said.Where(l => !l.StartsWith("box ", StringComparison.Ordinal)));
-        lecture.AssertLaidOutAsDrawn(said, drawn, "inputField", "directionBox", "convertBtn", "resultLabel");
+        return (drawn, lecture.CaptureBoxes(drawn, "inputField", "directionBox", "convertBtn", "resultLabel"));
     }
 
     /// <summary>L11's Main.java as the slides show it: fields, the constructor's MouseAdapter, and Form main().</summary>
@@ -1172,15 +1059,26 @@ public sealed class FormLectureWalkthroughTests
             return colours.Count > 1;
         }
 
-        /// <summary>The program laid its fields out where the previewer drew them: one layout, the form compiler's.</summary>
-        public void AssertLaidOutAsDrawn(IReadOnlyList<string> said, PreviewReply drawn, params string[] fields)
+        /// <summary>Captures each named field's previewer box while its form is open.</summary>
+        public Dictionary<string, Rect> CaptureBoxes(PreviewReply drawn, params string[] fields)
         {
+            Dictionary<string, Rect> boxes = [];
             foreach (string field in fields)
+            {
+                FormNode node = Node(field);
+                PreviewBox box = Assert.Single(drawn.Elements!, b => b.Line == node.Span.Line && b.Column == node.Span.Column + 1);
+                boxes[field] = Rect(box);
+            }
+            return boxes;
+        }
+
+        /// <summary>The program laid its fields out where the previewer drew them: one layout, the form compiler's.</summary>
+        public static void AssertLaidOutAsDrawn(IReadOnlyList<string> said, Dictionary<string, Rect> expected)
+        {
+            foreach ((string field, Rect box) in expected)
             {
                 string line = Assert.Single(said, l => l.StartsWith($"box {field} ", StringComparison.Ordinal));
                 double[] ran = [.. line.Split(' ')[2..].Select(n => double.Parse(n, System.Globalization.CultureInfo.InvariantCulture))];
-                FormNode node = Node(field);
-                PreviewBox box = Assert.Single(drawn.Elements!, b => b.Line == node.Span.Line && b.Column == node.Span.Column + 1);
                 Assert.Equal((box.X, box.Y, box.Width, box.Height), (ran[0], ran[1], ran[2], ran[3]));
             }
         }

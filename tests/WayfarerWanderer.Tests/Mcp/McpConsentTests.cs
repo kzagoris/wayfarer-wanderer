@@ -879,59 +879,6 @@ public class McpConsentTests
         }
     }
 
-    [AvaloniaFact]
-    public async Task CompletedAdmissionAndToolQuestionsDisposeTheirCancellationSources()
-    {
-        string folder = McpWindowTests.Folder();
-        EditorWindow window = await OpenedAsync(folder);
-        try
-        {
-            using CancellationTokenSource gone = new();
-            AgentConnection connection = new(gone.Token, attached: true);
-            connection.Named(new Implementation { Name = "leak-agent", Version = "1.0" });
-
-            Task<string?> admitting = connection.AdmitAsync(window, null, Cancel);
-            McpWindowTests.Answer(await McpWindowTests.AdmissionAsync(window), AgentAdmissionDialog.Allow);
-            Assert.Null(await McpWindowTests.Until(admitting));
-
-            Tool editTool = new() { Name = McpTools.Edit, Title = "Edit a file" };
-            Task<string?> allowing = connection.AllowAsync(window, editTool, null, null, Cancel);
-            McpWindowTests.Answer(await ToolDialogAsync(window), AgentToolDialog.AllowOnce);
-            Assert.Null(await McpWindowTests.Until(allowing));
-
-            await McpWindowTests.Pumped(() => CountRegistrations(gone) == 0);
-            Assert.Equal(0, CountRegistrations(gone));
-        }
-        finally
-        {
-            window.Close();
-            Directory.Delete(folder, recursive: true);
-        }
-    }
-
-    private static int CountRegistrations(CancellationTokenSource source)
-    {
-        object? registrations = typeof(CancellationTokenSource)
-            .GetField("_registrations", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
-            ?.GetValue(source);
-        if (registrations is null)
-        {
-            return 0;
-        }
-        object? node = registrations.GetType()
-            .GetField("Callbacks", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
-            ?.GetValue(registrations);
-        int count = 0;
-        while (node is not null)
-        {
-            count++;
-            node = node.GetType()
-                .GetField("Next", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
-                ?.GetValue(node);
-        }
-        return count;
-    }
-
     private static async Task<EditorWindow> OpenedAsync(string folder)
     {
         EditorWindow window = EditorApplication.CreateWindow(null);

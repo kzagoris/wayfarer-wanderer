@@ -529,6 +529,11 @@ public sealed class Keymap
         return this;
     }
 
+    /// <summary>An action's own bindings over a parent keymap's, in keymap notation ("control X , control F",
+    /// "control button1"): replaces what the action had and takes each key from any action that had it; none unbinds it.</summary>
+    public Keymap Own(string action, params string[] shortcuts) =>
+        Set(action, shortcuts.Where(t => !MouseShortcut.IsMouse(t)).Select(Shortcut.Parse), shortcuts.Where(MouseShortcut.IsMouse).Select(MouseShortcut.Parse));
+
     /// <summary>The clicks an action runs from, or the drags, as it is one or the other.</summary>
     private Dictionary<MouseShortcut, string> PressesOf(string action) => EditorActions.IsDrag(action) ? byDrag : byMouse;
 

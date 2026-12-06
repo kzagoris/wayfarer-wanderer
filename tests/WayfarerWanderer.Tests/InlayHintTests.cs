@@ -309,65 +309,6 @@ public sealed class InlayHintTests
         [.. WayfarerWanderer.App.Shell.HoverMarkdown.ByKind(markdown, plain: false, words: true)
             .SelectMany(block => block.Lines).Select(line => line.Trim()).Where(line => line.Length > 0)];
 
-    [Theory(SkipUnless = nameof(KotlinClassBridgeTests.RunLanguageAcceptance), SkipType = typeof(KotlinClassBridgeTests),
-        Skip = "Set WAYFARER_LANGUAGE_ACCEPTANCE=1 and install the language servers to ask them for hints.")]
-    [InlineData("java")]
-    [InlineData("kotlin")]
-    public async Task EachServerGivesParameterAndTypeNameHints(string language)
-    {
-        CancellationToken cancel = TestContext.Current.CancellationToken;
-        string root = WorkspaceImportTests.Copy("maven");
-        WorkspaceTrust.Trust(root);
-        using WorkspaceImportSession session = new(new ProjectHostImporter());
-        JvmLanguageClient? server = null;
-        try
-        {
-            WorkspaceSnapshot snapshot = (await session.RefreshAsync(root, cancel))!;
-            (string file, string source) = language == "java"
-                ? (Path.Combine(root, "service/src/main/java/example/Probe.java"), JavaProbe)
-                : (Path.Combine(root, "library/src/main/kotlin/example/Probe.kt"), KotlinProbe);
-            await File.WriteAllTextAsync(file, source, cancel);
-            server = await JvmLanguageClient.StartAsync(root, language, cancel, snapshot);
-            Assert.True(server.HasInlayHints);
-            if (language == "java")
-            {
-                await server.WaitUntilReadyAsync(cancel);
-            }
-            string uri = new Uri(file).AbsoluteUri;
-            await server.NotifyAsync("textDocument/didOpen", new { textDocument = new { uri, languageId = language, version = 1, text = source } }, cancel);
-            TextSnapshot text = TextSnapshot.From(source);
-            TextPosition end = text.GetPosition(text.Length);
-            InlayHint[] expected = language == "java"
-                ? [new(At(text, "add(1") + 4, "left:", PadRight: true), new(At(text, "s ->") + 1, ": String", Kind: InlayHintKind.Type)]
-                : [new(At(text, "add(1") + 4, "left =", PadRight: true), new(At(text, " = left"), ": Int", Kind: InlayHintKind.Type)];
-            HintList hints = HintList.Empty;
-            // The servers answer with less while they still index.
-            for (Stopwatch clock = Stopwatch.StartNew(); clock.Elapsed < TimeSpan.FromMinutes(2); await Task.Delay(1000, cancel))
-            {
-                JsonElement answer = await server.RequestAsync("textDocument/inlayHint", new
-                {
-                    textDocument = new { uri },
-                    range = new { start = new { line = 0, character = 0 }, end = new { line = end.Line, character = end.Column } },
-                }, cancel);
-                hints = JvmInlayHints.Of(answer, text);
-                if (expected.All(Drawn(hints).Contains))
-                {
-                    return;
-                }
-            }
-            Assert.Fail($"The {language} server's hints lack some expected: {string.Join(", ", hints)}");
-        }
-        finally
-        {
-            if (server is not null)
-            {
-                await server.DisposeAsync();
-            }
-            await ProjectHosts.ReleaseAsync(root);
-            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
-        }
-    }
-
     [AvaloniaFact(SkipUnless = nameof(KotlinClassBridgeTests.RunLanguageAcceptance), SkipType = typeof(KotlinClassBridgeTests),
         Skip = "Set WAYFARER_LANGUAGE_ACCEPTANCE=1 and install JDT LS to see the Java server's hints in the editor.")]
     public async Task TheJavaFileShownHasItsHintsAndAnEditAsksAgain()

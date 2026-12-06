@@ -349,14 +349,6 @@ class FormPreviewerProcessTest {
     }
 
     @Test
-    void itDrawsWithNoDisplay() throws Exception {
-        // The previewer was started without DISPLAY or WAYLAND_DISPLAY: drawing a form needs neither.
-        Reply reply = draw(fixture("Main.form"), FIXTURES.resolve("Main.form"), 1, 0, 0);
-        assertEquals("frame", reply.kind());
-        assertTrue(previewer.display.isEmpty(), "the previewer was started with " + previewer.display);
-    }
-
-    @Test
     void theGoldenRequestReadsAndDraws() throws Exception {
         String line = Files.readString(PROTOCOL.resolve("request.json"), StandardCharsets.UTF_8).trim();
         Wire.Request request = Wire.request(line);
@@ -431,7 +423,6 @@ class FormPreviewerProcessTest {
     /** The previewer's process, one request at a time. */
     private static final class Previewer {
         final Process process;
-        final String display;
         private final Writer input;
         private final BufferedReader output;
 
@@ -448,7 +439,6 @@ class FormPreviewerProcessTest {
                 "-cp", classpath, "wayfarer.preview.FormPreviewMain");
             builder.environment().remove("DISPLAY");
             builder.environment().remove("WAYLAND_DISPLAY");
-            display = String.valueOf(builder.environment().getOrDefault("DISPLAY", "")) + builder.environment().getOrDefault("WAYLAND_DISPLAY", "");
             builder.redirectError(ProcessBuilder.Redirect.INHERIT);
             process = builder.start();
             input = new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8);

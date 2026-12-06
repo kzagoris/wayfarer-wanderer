@@ -18,11 +18,13 @@ public class McpAttachTests
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task TheFirstCallStartsAWindowOnTheFolderAndTheAgentsGoingEndsIt()
+    public async Task TheFirstCallStartsAWindowASecondAgentJoinsItAndTheirGoingEndsIt()
     {
         string folder = McpWindowTests.Folder();
+        string inside = Directory.CreateDirectory(Path.Combine(folder, "src")).FullName;
         string state = Directory.CreateTempSubdirectory("wayfarer-mcp-state-").FullName;
         Process attach = Start(folder, state);
+        Process? second = null;
         try
         {
             await using McpClient agent = await ClientAsync(attach);
@@ -37,13 +39,25 @@ public class McpAttachTests
             Assert.Equal(folder, File.ReadAllText(Path.ChangeExtension(socket, ".folder")).Trim());
             CallToolResult text = await agent.CallToolAsync(McpTools.EditorText, new Dictionary<string, object?> { ["path"] = "Main.java" }, cancellationToken: Cancel);
             Assert.Equal("     1\tclass Main {}", McpWindowTests.Text(text));
+
+            // A second agent started in a subfolder joins the already-open window: no second socket starts.
+            second = Start(inside, state);
+            await using McpClient other = await ClientAsync(second);
+            CallToolResult joined = await other.CallToolAsync(McpTools.Workspace, cancellationToken: Cancel);
+            Assert.True(joined.IsError != true, McpWindowTests.Text(joined));
+            Assert.Equal(folder, McpWindowTests.Json(joined).GetProperty("folder").GetString());
+            Assert.Equal(socket, Assert.Single(Sockets(state)));
         }
         finally
         {
+            if (second is not null)
+            {
+                await EndedAsync(second);
+            }
             await EndedAsync(attach);
             Directory.Delete(folder, recursive: true);
         }
-        // The agent gone, its window went too, and took its socket.
+        // Both agents gone, their window went too, and took its socket.
         await WaitAsync(() => Sockets(state).Length == 0, TimeSpan.FromSeconds(30));
         Assert.Empty(Sockets(state));
         Directory.Delete(state, recursive: true);
@@ -87,42 +101,6 @@ public class McpAttachTests
             Directory.Delete(folder, recursive: true);
             Directory.Delete(state, recursive: true);
         }
-    }
-
-    /// <summary>A second agent on a folder a window is open on already joins that window: no other starts.</summary>
-    [Fact]
-    public async Task ASecondAgentJoinsTheWindowOpenOnItsFolder()
-    {
-        string folder = McpWindowTests.Folder();
-        string inside = Directory.CreateDirectory(Path.Combine(folder, "src")).FullName;
-        string state = Directory.CreateTempSubdirectory("wayfarer-mcp-state-").FullName;
-        Process first = Start(folder, state);
-        Process? second = null;
-        try
-        {
-            await using McpClient agent = await ClientAsync(first);
-            Assert.True((await agent.CallToolAsync(McpTools.Workspace, cancellationToken: Cancel)).IsError != true);
-            string socket = Assert.Single(Sockets(state));
-
-            // Set up in a folder within the window's: it joins that window.
-            second = Start(inside, state);
-            await using McpClient other = await ClientAsync(second);
-            CallToolResult answered = await other.CallToolAsync(McpTools.Workspace, cancellationToken: Cancel);
-            Assert.True(answered.IsError != true, McpWindowTests.Text(answered));
-            Assert.Equal(folder, McpWindowTests.Json(answered).GetProperty("folder").GetString());
-            Assert.Equal(socket, Assert.Single(Sockets(state)));
-        }
-        finally
-        {
-            if (second is not null)
-            {
-                await EndedAsync(second);
-            }
-            await EndedAsync(first);
-            Directory.Delete(folder, recursive: true);
-        }
-        await WaitAsync(() => Sockets(state).Length == 0, TimeSpan.FromSeconds(30));
-        Directory.Delete(state, recursive: true);
     }
 
     /// <summary>Phase 3 end-to-end check over <c>--mcp-attach</c> against a copy of <c>tests/fixtures/jvm/maven</c>:

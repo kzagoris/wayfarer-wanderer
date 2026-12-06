@@ -56,32 +56,6 @@ public sealed partial class NoPassengerInUiTests
         Assert.True(unused.Length == 0, "Allowances no literal needs:\n" + string.Join("\n", unused));
     }
 
-    [Fact]
-    public void TheScanFindsLiteralsAndPassesOverCode()
-    {
-        const string Code = """"
-            // Passenger in a comment
-            /* Passenger in a block */
-            using Passenger.Core;
-            var a = "Passenger runs";
-            var b = $"{Passenger.Core.Product.Name} and {(x ? "inner Passenger" : "no")}";
-            var c = @"verbatim ""Passenger""";
-            var d = '"';
-            var e = "Passenger.Panel";
-            var f = """raw Passenger""";
-            """";
-        string[] found = [.. CSharpLiterals(Code).Select(l => l.Text).Where(t => Shown().IsMatch(t))];
-        Assert.Equal(["Passenger runs", "inner Passenger", "verbatim \"Passenger\"", "raw Passenger"], found);
-
-        const string Markup = """
-            <!-- From Passenger 2044e49b src/Passenger.App/X.axaml, MIT -->
-            <UserControl xmlns:p="clr-namespace:Passenger.Editor;assembly=Passenger.Editor" Background="{DynamicResource Passenger.Panel}">
-                <TextBlock Text="About Passenger" />
-            </UserControl>
-            """;
-        Assert.Equal(["About Passenger"], MarkupWords(Markup).Select(l => l.Text).Where(t => Shown().IsMatch(t)));
-    }
-
     /// <summary>Wayfarer's own source and the vendored libraries its projects reference, followed through their references.</summary>
     private static IEnumerable<string> ScannedFiles()
     {

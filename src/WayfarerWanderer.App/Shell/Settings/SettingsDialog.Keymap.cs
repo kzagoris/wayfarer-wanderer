@@ -35,10 +35,10 @@ public sealed partial class SettingsDialog
     private Shortcut? shortcutFilter;
 
     /// <summary>The keymaps Settings offers, in its order.</summary>
-    public static readonly KeymapPreset[] KeymapChoices = [KeymapPreset.VisualStudio, KeymapPreset.VSCode, KeymapPreset.IntelliJ];
+    public static readonly KeymapPreset[] KeymapChoices = [KeymapPreset.VisualStudio, KeymapPreset.VSCode, KeymapPreset.IntelliJ, KeymapPreset.Emacs];
 
     /// <summary>What a search finds the keymap's choice by, beside the keymaps' names.</summary>
-    private const string KeymapWords = "keymap keymaps preset keyboard shortcuts keys bindings visual studio vs code vscode intellij idea";
+    private const string KeymapWords = "keymap keymaps preset keyboard shortcuts keys bindings visual studio vs code vscode intellij idea emacs";
 
     /// <summary>The keymap drop-down at the Keymap page's top: the keymap the person's keys follow, their own shortcuts
     /// kept over each apart.</summary>
@@ -194,6 +194,20 @@ public sealed partial class SettingsDialog
             // The search runs again over the new keymap's shortcuts.
             Filter();
         }
+    }
+
+    /// <summary>A shortcut as the Keymap page shows it, in a box of its own, which the first start's keymaps show too.</summary>
+    public static Border KeyBox(string keys)
+    {
+        Border box = new()
+        {
+            Classes = { StyleClasses.Box },
+            Padding = new Thickness(Gaps.Small, 0),
+            Margin = new Thickness(0, Gaps.Hair, Gaps.Tight, Gaps.Hair),
+            Child = new TextBlock { Classes = { StyleClasses.Caption }, Text = keys, VerticalAlignment = VerticalAlignment.Center },
+        };
+        box.Bind(Border.BackgroundProperty, box.GetResourceObservable(TokenKeys.Selected));
+        return box;
     }
 
     /// <summary>Whether a search's words find the keymap's choice at the Keymap page's top.</summary>
@@ -367,9 +381,7 @@ public sealed partial class SettingsDialog
                 row.Keys.Children.Clear();
                 foreach (string keys in shown)
                 {
-                    Border box = new() { Classes = { StyleClasses.Box }, Padding = new Thickness(Gaps.Small, 0), Margin = new Thickness(0, Gaps.Hair, Gaps.Tight, Gaps.Hair), Child = new TextBlock { Classes = { StyleClasses.Caption }, Text = keys, VerticalAlignment = VerticalAlignment.Center } };
-                    box.Bind(Border.BackgroundProperty, box.GetResourceObservable(TokenKeys.Selected));
-                    row.Keys.Children.Add(box);
+                    row.Keys.Children.Add(KeyBox(keys));
                 }
                 int option = options.FindIndex(o => o.Page == KeymapPage && o.Action == id);
                 options[option] = options[option] with { Words = $"{KeymapPage} {row.Action.Title} {RowWords(row.Action, shown)}" };

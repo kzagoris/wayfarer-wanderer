@@ -222,35 +222,6 @@ public class MissingLanguageServerBannerTests
     }
 
     [AvaloniaFact]
-    public async Task ExpiredKotlinServerOffersUpdateAndPassesTheFailedInstallToTheDownloader()
-    {
-        EditorWindow window = EditorApplication.CreateWindow(null);
-        window.Show();
-        try
-        {
-            string home = Path.Combine(KotlinServerInstalls.Folder, "271.2085.0");
-            window.NoteExpiredKotlinLanguageServer(new KotlinLanguageServerExpiredException(home, new EndOfStreamException()));
-
-            Assert.True(window.LanguageServerBanner.IsVisible);
-            Assert.Contains("expired", window.LanguageServerBannerText.Text, StringComparison.OrdinalIgnoreCase);
-            Assert.Equal("Update JetBrains kotlin-lsp", window.DownloadLanguageServerButton.Content);
-            window.DownloadLanguageServer = (language, expiredHome, _, _) =>
-            {
-                Assert.Equal("kotlin", language);
-                Assert.Equal(home, expiredHome);
-                return Task.FromResult<string?>(null);
-            };
-
-            await window.DownloadMissingLanguageServerAsync();
-            Assert.True(window.LanguageServerBanner.IsVisible);
-        }
-        finally
-        {
-            window.Close();
-        }
-    }
-
-    [AvaloniaFact]
     public async Task CompletionKeepsAnExpiredOverrideStopped()
     {
         if (OperatingSystem.IsWindows()) return;

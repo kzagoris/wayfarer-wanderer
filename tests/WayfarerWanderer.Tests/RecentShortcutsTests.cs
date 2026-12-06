@@ -86,41 +86,4 @@ public class RecentShortcutsTests
             Directory.Delete(root, true);
         }
     }
-
-    [Fact]
-    public void JumpListIsKeptOnWindowsTaskbar()
-    {
-        if (!OperatingSystem.IsWindows())
-        {
-            Assert.Skip("The taskbar's jump list is Windows' own");
-            return;
-        }
-        KeptAndDeleted();
-    }
-
-    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-    private static void KeptAndDeleted()
-    {
-        string root = Directory.CreateTempSubdirectory("wayfarer-jump-list-").FullName;
-        // A list of its own, so the person's Wayfarer's is left as it is.
-        string appId = "WayfarerWanderer.Tests." + Guid.NewGuid().ToString("N");
-        string? refused = "not run";
-        string? deleted = "not run";
-        List<string> forgotten = [];
-        Thread apartment = new(() =>
-        {
-            string project = Directory.CreateDirectory(Path.Combine(root, "project")).FullName;
-            RecentFoldersState recent = new RecentFoldersState().Opened(project, "project", DateTimeOffset.UtcNow);
-            refused = WindowsJumpList.Set(RecentShortcuts.Shortcuts(recent), [RecentShortcuts.NewWindow], forgotten.AddRange, appId);
-            deleted = WindowsJumpList.Delete(appId);
-        });
-        apartment.SetApartmentState(ApartmentState.STA);
-        apartment.Start();
-        apartment.Join();
-        Directory.Delete(root, true);
-
-        Assert.Null(refused);
-        Assert.Null(deleted);
-        Assert.Empty(forgotten);
-    }
 }

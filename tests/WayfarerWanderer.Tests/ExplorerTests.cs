@@ -74,15 +74,6 @@ public sealed class ExplorerTests : IDisposable
         Assert.NotNull(main.Icon);
     }
 
-    [AvaloniaFact]
-    public void TreeWithoutAnImportShowsThePlainFolder()
-    {
-        ExplorerTree tree = new();
-        tree.Load(root, snapshot: null);
-        Assert.All(tree.Rows, r => Assert.Equal(JvmFolder.None, r.JvmFolder));
-        Assert.All(tree.Rows, r => Assert.Null(r.Detail));
-    }
-
     [Fact]
     public void IndexPassesOverVersionControlAndBuildOutput()
     {

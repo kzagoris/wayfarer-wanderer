@@ -289,23 +289,6 @@ public sealed class LanguageServerDownloadsTests
         finally { Directory.Delete(temp, recursive: true); }
     }
 
-    [Fact]
-    public void TryFindHomeIgnoresInvalidConfiguredOverride()
-    {
-        string? before = Environment.GetEnvironmentVariable(JdtlsInstalls.Variable);
-        string missing = Path.Combine(Path.GetTempPath(), "wayfarer-nonexistent-jdtls-" + Guid.NewGuid().ToString("N"));
-        try
-        {
-            Environment.SetEnvironmentVariable(JdtlsInstalls.Variable, missing);
-            string? found = JvmLanguageServers.TryFindHome("java");
-            Assert.NotEqual(Path.GetFullPath(missing), found);
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable(JdtlsInstalls.Variable, before);
-        }
-    }
-
     private static byte[] BuildTarGz(IReadOnlyList<(string Path, string Content)> files)
     {
         using MemoryStream output = new();

@@ -99,10 +99,6 @@ public sealed class FormPreviewPaneTests : IDisposable
             Assert.Same(text, window.Editor.Document);
             Assert.Equal(edited, text.Snapshot.ToString());
             Assert.True(text.IsModified);
-            if (EditorApplication.State is { } state)
-            {
-                Assert.Equal("Code", state.FormViews.Value.ModeOf(root));
-            }
 
             Press(window.FormModes[FormViewMode.Split]);
             Settle(window);

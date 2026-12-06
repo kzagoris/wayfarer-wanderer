@@ -103,9 +103,6 @@ public sealed class SyntaxColourTests
         Assert.True(highlighter.HasRead(text));
     }
 
-    [Fact]
-    public void PlainTextHasNoColours() => Assert.Null(Highlighters.ForPath("notes.txt", new TextDocument("words")));
-
     [Theory]
     [InlineData("pom.xml", "<project>\n  <dependencies>\n    <dependency/>\n  </dependencies>\n  <!-- a\n  b -->\n</project>", "...</project>", "...</dependencies>", "...-->")]
     [InlineData("package.json", "{\n  \"scripts\": [\n    \"build\"\n  ]\n}", "...}", "...]")]

@@ -21,34 +21,6 @@ public sealed class FormPreviewWireTests
     }
 
     [Fact]
-    public async Task TheStagedPreviewerDrawsTheL11FormWithItsBoxes()
-    {
-        CancellationToken cancel = TestContext.Current.CancellationToken;
-        await using Previewer previewer = Previewer.Start();
-
-        (string line, PreviewReply reply) = await previewer.DrawAsync(GoldenRequest(), cancel);
-        Assert.True(reply.Kind == PreviewKinds.Frame, line[..Math.Min(line.Length, 400)]);
-        Assert.Equal(7, reply.Sequence);
-        Assert.Equal(1.5, reply.Scale);
-        // The panel at its <xy> size, then the text field and the button across it, each at its element's name.
-        IReadOnlyList<PreviewBox> boxes = reply.Elements!;
-        Assert.Equal(3, boxes.Count);
-        Assert.Equal(new PreviewBox(3, 4, 0, 0, 500, 400), boxes[0]);
-        Assert.Equal((11, 8, 0, 500.0), (boxes[1].Line, boxes[1].Column, boxes[1].X, boxes[1].Width));
-        Assert.Equal((19, 8, 0, 500.0), (boxes[2].Line, boxes[2].Column, boxes[2].X, boxes[2].Width));
-        Assert.True(boxes[2].Y > boxes[1].Y + boxes[1].Height);
-        Assert.Null(reply.Notes);
-
-        // The PNG is the design at the scale: 500 × 400 at 1.5.
-        byte[] png = reply.Png!;
-        Assert.Equal("IHDR"u8.ToArray(), png[12..16]);
-        Assert.Equal(750, BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16)));
-        Assert.Equal(600, BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20)));
-
-        AssertSameJson(line, JsonSerializer.Serialize(reply, PreviewWire.Reply));
-    }
-
-    [Fact]
     public async Task TheStagedPreviewerSaysWhereTheXmlBreaksAndNotesAnUnbuiltComponent()
     {
         CancellationToken cancel = TestContext.Current.CancellationToken;

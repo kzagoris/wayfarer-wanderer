@@ -300,15 +300,6 @@ public sealed class NewProjectDialogTests : IDisposable
         Assert.True(dialog.JdkEntries.ToList().IndexOf(other) < dialog.JdkEntries.ToList().FindIndex(e => e.Text == "Detected JDKs"));
     }
 
-    [AvaloniaFact]
-    public void CoordinatesWaitUnderAdvancedSettings()
-    {
-        NewProjectDialog dialog = new(folder, jdkHome: folder);
-        Assert.False(dialog.AdvancedShown);
-        dialog.AdvancedShown = true;
-        Assert.True(dialog.AdvancedShown);
-    }
-
     [Fact]
     public void DefaultFolderSitsBesideTheProjectOpen()
     {

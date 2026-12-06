@@ -28,18 +28,66 @@ public sealed class NewProjectTests
         return data;
     }
 
-    [Theory]
-    [MemberData(nameof(Templates))]
-    public async Task GeneratesCompleteStarterAndNamedLaunch(
+    /// <summary>Every starter (console, Spring Boot, and JavaFX) generates its complete files, wrapper, launch
+    /// configuration and provenance, imports, builds/tests, and launches cleanly without editing build files. Runs
+    /// starters concurrently (heaviest first) to share the project host and amortize Maven/Gradle wall-clock time.</summary>
+    [Fact]
+    public async Task AllGeneratedStartersBuildRunTestsAndLaunchWithoutEditingBuildFiles()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        // Order heaviest templates first so no single Spring Boot/Kotlin/Gradle build creates a long tail.
+        (NewProjectKind Kind, NewProjectLanguage Language, NewProjectBuild Build)[] cases =
+        [
+            (NewProjectKind.SpringBoot, NewProjectLanguage.Kotlin, NewProjectBuild.Gradle),
+            (NewProjectKind.Application, NewProjectLanguage.Kotlin, NewProjectBuild.Maven),
+            (NewProjectKind.SpringBoot, NewProjectLanguage.Kotlin, NewProjectBuild.Maven),
+            (NewProjectKind.SpringBoot, NewProjectLanguage.Java, NewProjectBuild.Gradle),
+            (NewProjectKind.SpringBoot, NewProjectLanguage.Java, NewProjectBuild.Maven),
+            (NewProjectKind.Application, NewProjectLanguage.Kotlin, NewProjectBuild.Gradle),
+            (NewProjectKind.Application, NewProjectLanguage.Java, NewProjectBuild.Gradle),
+            (NewProjectKind.Application, NewProjectLanguage.Java, NewProjectBuild.Maven),
+            (NewProjectKind.JavaFx, NewProjectLanguage.Java, NewProjectBuild.Maven),
+            (NewProjectKind.JavaFx, NewProjectLanguage.Java, NewProjectBuild.Gradle),
+            (NewProjectKind.Application, NewProjectLanguage.Java, NewProjectBuild.IntelliJ),
+        ];
+
+        // Resolve JDKs upfront so Assert.Skip propagates cleanly instead of wrapping in AggregateException.
+        Dictionary<NewProjectLanguage, string> jdks = new()
+        {
+            [NewProjectLanguage.Java] = JdkHome(NewProjectLanguage.Java),
+            [NewProjectLanguage.Kotlin] = JdkHome(NewProjectLanguage.Kotlin),
+        };
+
+        await Parallel.ForEachAsync(
+            cases,
+            new ParallelOptions
+            {
+                MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 4),
+                CancellationToken = cancel,
+            },
+            async (entry, ct) =>
+            {
+                if (entry.Kind == NewProjectKind.JavaFx)
+                {
+                    await VerifyJavaFxStarterAsync(entry.Build, jdks[entry.Language], ct);
+                }
+                else
+                {
+                    await VerifyStarterAsync(entry.Kind, entry.Language, entry.Build, jdks[entry.Language], ct);
+                }
+            });
+    }
+
+    private static async Task VerifyStarterAsync(
         NewProjectKind kind,
         NewProjectLanguage language,
-        NewProjectBuild build)
+        NewProjectBuild build,
+        string jdkHome,
+        CancellationToken cancel)
     {
         using TestFolder folder = new();
-        ProjectGenerationOptions options = Options(folder.Path, kind, language, build);
-        ProjectGenerationResult result = await ProjectGenerator.GenerateAsync(
-            options,
-            TestContext.Current.CancellationToken);
+        ProjectGenerationOptions options = Options(folder.Path, kind, language, build, jdkHome);
+        ProjectGenerationResult result = await ProjectGenerator.GenerateAsync(options, cancel);
 
         string destination = result.Destination;
         string extension = language == NewProjectLanguage.Java ? "java" : "kt";
@@ -47,104 +95,85 @@ public sealed class NewProjectTests
         if (build == NewProjectBuild.IntelliJ)
         {
             await AssertIntelliJModuleAsync(result, options);
-            return;
-        }
-        string sourceRoot = language == NewProjectLanguage.Java ? "src/main/java" : "src/main/kotlin";
-        string testRoot = language == NewProjectLanguage.Java ? "src/test/java" : "src/test/kotlin";
-        Assert.True(File.Exists(Path.Combine(destination, sourceRoot, "com", "example", "wanderer", $"{entry}.{extension}")));
-        Assert.True(File.Exists(Path.Combine(destination, testRoot, "com", "example", "wanderer",
-            kind == NewProjectKind.SpringBoot ? $"ApplicationTest.{extension}" : $"AppTest.{extension}")));
-        Assert.True(File.Exists(Path.Combine(destination, ".gitignore")));
-        Assert.True(File.Exists(Path.Combine(destination, "README.md")));
-        Assert.True(File.Exists(Path.Combine(destination, "THIRD_PARTY_NOTICES.md")));
-        Assert.False(Directory.Exists(Path.Combine(destination, ".git")));
-        Assert.Equal(JdkRegistry.Current.Add(options.JdkHome).Home, ProjectJdk.Recorded(destination));
-        AssertAsksForTheChosenJdk(destination, options);
-        string[] gitignore = File.ReadAllLines(Path.Combine(destination, ".gitignore"));
-        Assert.Contains(".wayfarer/*", gitignore);
-        Assert.Contains("!.wayfarer/project.json", gitignore);
-
-        string descriptor = File.ReadAllText(Path.Combine(destination,
-            build == NewProjectBuild.Maven ? "pom.xml" : "build.gradle.kts"));
-        Assert.Contains(language == NewProjectLanguage.Java ? JdkMajor(options.JdkHome)!.Value.ToString() : ProjectGenerator.KotlinVersion, descriptor);
-        if (build == NewProjectBuild.Gradle)
-        {
-            Assert.True(File.Exists(Path.Combine(destination, "settings.gradle.kts")));
-            Assert.False(File.Exists(Path.Combine(destination, "gradle.properties")));
-            Assert.True(File.Exists(Path.Combine(destination, "gradle", "wrapper", "gradle-wrapper.jar")));
-            Assert.True(File.Exists(Path.Combine(destination, "gradle", "wrapper", "gradle-wrapper.properties")));
-            Assert.True(File.Exists(Path.Combine(destination, OperatingSystem.IsWindows() ? "gradlew.bat" : "gradlew")));
-            Assert.Equal("PK"u8.ToArray(),
-                File.ReadAllBytes(Path.Combine(destination, "gradle", "wrapper", "gradle-wrapper.jar")).Take(2));
         }
         else
         {
-            Assert.True(File.Exists(Path.Combine(destination, ".mvn", "wrapper", "maven-wrapper.properties")));
-            Assert.True(File.Exists(Path.Combine(destination, OperatingSystem.IsWindows() ? "mvnw.cmd" : "mvnw")));
-            Assert.Contains("3.9.11", File.ReadAllText(Path.Combine(destination, ".mvn", "wrapper", "maven-wrapper.properties")));
-        }
-        if (kind == NewProjectKind.SpringBoot)
-        {
-            Assert.Contains(ProjectGenerator.SpringBootVersion, descriptor);
-            Assert.Contains("@GetMapping", File.ReadAllText(Path.Combine(destination, sourceRoot,
-                "com", "example", "wanderer", $"Application.{extension}")));
-        }
-        if (kind == NewProjectKind.SpringBoot && language == NewProjectLanguage.Kotlin)
-        {
-            Assert.Contains("spring", descriptor);
-        }
-        Assert.Contains("retry", File.ReadAllText(Path.Combine(destination, "README.md")), StringComparison.OrdinalIgnoreCase);
+            string sourceRoot = language == NewProjectLanguage.Java ? "src/main/java" : "src/main/kotlin";
+            string testRoot = language == NewProjectLanguage.Java ? "src/test/java" : "src/test/kotlin";
+            Assert.True(File.Exists(Path.Combine(destination, sourceRoot, "com", "example", "wanderer", $"{entry}.{extension}")));
+            Assert.True(File.Exists(Path.Combine(destination, testRoot, "com", "example", "wanderer",
+                kind == NewProjectKind.SpringBoot ? $"ApplicationTest.{extension}" : $"AppTest.{extension}")));
+            Assert.True(File.Exists(Path.Combine(destination, ".gitignore")));
+            Assert.True(File.Exists(Path.Combine(destination, "README.md")));
+            Assert.True(File.Exists(Path.Combine(destination, "THIRD_PARTY_NOTICES.md")));
+            Assert.False(Directory.Exists(Path.Combine(destination, ".git")));
+            Assert.Equal(JdkRegistry.Current.Add(options.JdkHome).Home, ProjectJdk.Recorded(destination));
+            AssertAsksForTheChosenJdk(destination, options);
+            string[] gitignore = File.ReadAllLines(Path.Combine(destination, ".gitignore"));
+            Assert.Contains(".wayfarer/*", gitignore);
+            Assert.Contains("!.wayfarer/project.json", gitignore);
 
-        using JsonDocument launch = JsonDocument.Parse(File.ReadAllText(result.LaunchConfigurationPath));
-        JsonElement launchElement = launch.RootElement;
-        Assert.Equal("Run starter", launchElement.GetProperty("name").GetString());
-        Assert.Equal("com.example.wanderer." + entry + (language == NewProjectLanguage.Kotlin ? "Kt" : ""),
-            launchElement.GetProperty("mainClass").GetString());
-        // A Maven or Gradle root project imports as module ".", which is how Run and Debug look the configuration up.
-        Assert.Equal(".", launchElement.GetProperty("module").GetString());
-        LaunchConfigurationStore store = new(Path.Combine(destination, ".wayfarer", "launches"));
-        Assert.Single(await store.ListAsync(TestContext.Current.CancellationToken));
-        using JsonDocument provenance = JsonDocument.Parse(
-            File.ReadAllText(Path.Combine(destination, ".wayfarer", "template.json")));
-        Assert.NotEmpty(provenance.RootElement.GetProperty("wrappers").EnumerateObject());
-    }
+            string descriptor = File.ReadAllText(Path.Combine(destination,
+                build == NewProjectBuild.Maven ? "pom.xml" : "build.gradle.kts"));
+            Assert.Contains(language == NewProjectLanguage.Java ? JdkMajor(options.JdkHome)!.Value.ToString() : ProjectGenerator.KotlinVersion, descriptor);
+            if (build == NewProjectBuild.Gradle)
+            {
+                Assert.True(File.Exists(Path.Combine(destination, "settings.gradle.kts")));
+                Assert.False(File.Exists(Path.Combine(destination, "gradle.properties")));
+                Assert.True(File.Exists(Path.Combine(destination, "gradle", "wrapper", "gradle-wrapper.jar")));
+                Assert.True(File.Exists(Path.Combine(destination, "gradle", "wrapper", "gradle-wrapper.properties")));
+                Assert.True(File.Exists(Path.Combine(destination, OperatingSystem.IsWindows() ? "gradlew.bat" : "gradlew")));
+                Assert.Equal("PK"u8.ToArray(),
+                    File.ReadAllBytes(Path.Combine(destination, "gradle", "wrapper", "gradle-wrapper.jar")).Take(2));
+            }
+            else
+            {
+                Assert.True(File.Exists(Path.Combine(destination, ".mvn", "wrapper", "maven-wrapper.properties")));
+                Assert.True(File.Exists(Path.Combine(destination, OperatingSystem.IsWindows() ? "mvnw.cmd" : "mvnw")));
+                Assert.Contains("3.9.11", File.ReadAllText(Path.Combine(destination, ".mvn", "wrapper", "maven-wrapper.properties")));
+            }
+            if (kind == NewProjectKind.SpringBoot)
+            {
+                Assert.Contains(ProjectGenerator.SpringBootVersion, descriptor);
+                Assert.Contains("@GetMapping", File.ReadAllText(Path.Combine(destination, sourceRoot,
+                    "com", "example", "wanderer", $"Application.{extension}")));
+            }
+            if (kind == NewProjectKind.SpringBoot && language == NewProjectLanguage.Kotlin)
+            {
+                Assert.Contains("spring", descriptor);
+            }
+            Assert.Contains("retry", File.ReadAllText(Path.Combine(destination, "README.md")), StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>One import of each starter serves its build and its launch: the build runs the starter's own test (javac
-    /// alone for an IntelliJ module, which has no JUnit build), then the launch runs it without a build file edited. The
-    /// build and an application's launch use Gradle's daemon, so they pay for no cold Gradle.</summary>
-    [Theory]
-    [MemberData(nameof(Templates))]
-    public async Task GeneratedStarterBuildsRunsItsTestAndLaunchesWithoutEditingBuildFiles(
-        NewProjectKind kind,
-        NewProjectLanguage language,
-        NewProjectBuild build)
-    {
-        using TestFolder folder = new();
-        ProjectGenerationResult generated = await ProjectGenerator.GenerateAsync(
-            Options(folder.Path, kind, language, build),
-            TestContext.Current.CancellationToken);
-        WorkspaceTrust.Trust(generated.Destination);
+            using JsonDocument launch = JsonDocument.Parse(File.ReadAllText(result.LaunchConfigurationPath));
+            JsonElement launchElement = launch.RootElement;
+            Assert.Equal("Run starter", launchElement.GetProperty("name").GetString());
+            Assert.Equal("com.example.wanderer." + entry + (language == NewProjectLanguage.Kotlin ? "Kt" : ""),
+                launchElement.GetProperty("mainClass").GetString());
+            // A Maven or Gradle root project imports as module ".", which is how Run and Debug look the configuration up.
+            Assert.Equal(".", launchElement.GetProperty("module").GetString());
+            LaunchConfigurationStore store = new(Path.Combine(destination, ".wayfarer", "launches"));
+            Assert.Single(await store.ListAsync(cancel));
+            using JsonDocument provenance = JsonDocument.Parse(
+                File.ReadAllText(Path.Combine(destination, ".wayfarer", "template.json")));
+            Assert.NotEmpty(provenance.RootElement.GetProperty("wrappers").EnumerateObject());
+        }
+
+        WorkspaceTrust.Trust(destination);
         try
         {
-            WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(
-                generated.Destination,
-                1,
-                TestContext.Current.CancellationToken);
+            WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(destination, 1, cancel);
             JvmModule module = Assert.Single(snapshot.Modules);
-            JvmBuildRequest request = new(generated.Destination, module.Id, build == NewProjectBuild.IntelliJ ? "classes" : "test", []);
-            ProcessResult built = await new JvmBuild().RunAsync(
-                snapshot,
-                request,
-                cancellationToken: TestContext.Current.CancellationToken);
+            JvmBuildRequest request = new(destination, module.Id, build == NewProjectBuild.IntelliJ ? "classes" : "test", []);
+            ProcessResult built = await new JvmBuild().RunAsync(snapshot, request, cancellationToken: cancel);
             Assert.True(
                 built.ExitCode == 0,
-                "The generated wrapper build failed:\n" + string.Join(Environment.NewLine, built.Output.Select(line => line.Line)));
+                $"The generated wrapper build failed for ({kind}, {language}, {build}):\n" + string.Join(Environment.NewLine, built.Output.Select(line => line.Line)));
             if (build == NewProjectBuild.IntelliJ)
             {
                 Assert.Equal(JvmBuildSystem.Idea, snapshot.BuildSystem);
                 // On JDK 25 or later the starter is a compact source file without a package (ProjectGenerator.InstanceMainJdk).
-                string output = Path.Combine(generated.Destination, "out", "production", "wanderer-starter");
-                Assert.True(File.Exists(JdkMajor(JdkHome(language)) >= ProjectGenerator.InstanceMainJdk
+                string output = Path.Combine(destination, "out", "production", "wanderer-starter");
+                Assert.True(File.Exists(JdkMajor(jdkHome) >= ProjectGenerator.InstanceMainJdk
                     ? Path.Combine(output, "App.class")
                     : Path.Combine(output, "com", "example", "wanderer", "App.class")));
             }
@@ -160,14 +189,13 @@ public sealed class NewProjectTests
                 Module = module.Id,
                 MainClass = module.MainClasses[0].ClassName,
                 WorkingDirectory = module.Root,
-                JavaHome = JdkHome(language),
+                JavaHome = jdkHome,
                 // A service's bootRun is cancelled below: run in the daemon, it would go on holding the project's
                 // .gradle locks after the cancel and the folder could not be deleted. A Gradle of its own ends with it.
                 BuildArguments = build == NewProjectBuild.Gradle && kind == NewProjectKind.SpringBoot ? ["--no-daemon"] : [],
                 Arguments = kind == NewProjectKind.SpringBoot ? ["--server.port=0"] : []
             };
-            using CancellationTokenSource stopping = CancellationTokenSource.CreateLinkedTokenSource(
-                TestContext.Current.CancellationToken);
+            using CancellationTokenSource stopping = CancellationTokenSource.CreateLinkedTokenSource(cancel);
             TaskCompletionSource<int> port = new(TaskCreationOptions.RunContinuationsAsynchronously);
             List<string> lines = [];
             Task<ProcessResult> running = new JvmLaunch().RunAsync(
@@ -188,25 +216,25 @@ public sealed class NewProjectTests
                 stopping.Token);
             if (kind == NewProjectKind.Application)
             {
-                ProcessResult result = await running;
+                ProcessResult launchResult = await running;
                 Assert.True(
-                    result.ExitCode == 0,
-                    "The generated launch failed:\n" + string.Join(Environment.NewLine, result.Output.Select(line => line.Line)));
+                    launchResult.ExitCode == 0,
+                    $"The generated launch failed for ({kind}, {language}, {build}):\n" + string.Join(Environment.NewLine, launchResult.Output.Select(line => line.Line)));
                 Assert.Contains(lines, line => line.Contains("Hello from Wanderer Starter!", StringComparison.Ordinal));
             }
             else
             {
                 try
                 {
-                    int actualPort = await port.Task.WaitAsync(TimeSpan.FromSeconds(45), TestContext.Current.CancellationToken);
+                    int actualPort = await port.Task.WaitAsync(TimeSpan.FromSeconds(60), cancel);
                     using HttpClient client = new();
-                    string response = await client.GetStringAsync($"http://127.0.0.1:{actualPort}/", TestContext.Current.CancellationToken);
+                    string response = await client.GetStringAsync($"http://127.0.0.1:{actualPort}/", cancel);
                     Assert.Equal("Hello from Wanderer Starter!", response);
                 }
                 catch (TimeoutException failure)
                 {
                     throw new TimeoutException(
-                        "The generated service did not become ready:\n" + string.Join(Environment.NewLine, lines),
+                        $"The generated service ({kind}, {language}, {build}) did not become ready:\n" + string.Join(Environment.NewLine, lines),
                         failure);
                 }
                 finally
@@ -218,7 +246,8 @@ public sealed class NewProjectTests
         }
         finally
         {
-            WorkspaceTrust.TakeBack(generated.Destination);
+            await ProjectHosts.ReleaseAsync(destination);
+            WorkspaceTrust.TakeBack(destination);
         }
     }
 
@@ -734,25 +763,23 @@ public sealed class NewProjectTests
     /// <summary>A JavaFX starter imports, builds and runs its test without a build file edited; its Launcher and App are
     /// both main classes, JavaFX's controls and FXML are on the runtime classpath, and a direct launch of App (an
     /// Application) puts JavaFX on the module path.</summary>
-    [Theory]
-    [MemberData(nameof(JavaFxBuilds))]
-    public async Task JavaFxStarterImportsBuildsAndPutsJavaFxOnTheRuntimeClasspath(NewProjectBuild build)
+    private static async Task VerifyJavaFxStarterAsync(NewProjectBuild build, string jdkHome, CancellationToken cancel)
     {
         using TestFolder folder = new();
         ProjectGenerationResult generated = await ProjectGenerator.GenerateAsync(
-            Options(folder.Path, NewProjectKind.JavaFx, NewProjectLanguage.Java, build),
-            TestContext.Current.CancellationToken);
+            Options(folder.Path, NewProjectKind.JavaFx, NewProjectLanguage.Java, build, jdkHome),
+            cancel);
         WorkspaceTrust.Trust(generated.Destination);
         try
         {
-            WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(generated.Destination, 1, TestContext.Current.CancellationToken);
+            WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(generated.Destination, 1, cancel);
             JvmModule module = Assert.Single(snapshot.Modules);
             ProcessResult built = await new JvmBuild().RunAsync(
                 snapshot,
                 new JvmBuildRequest(generated.Destination, module.Id, "test", []),
-                cancellationToken: TestContext.Current.CancellationToken);
+                cancellationToken: cancel);
             string output = string.Join(Environment.NewLine, built.Output.Select(line => line.Line));
-            Assert.True(built.ExitCode == 0, "The generated JavaFX build failed:\n" + output);
+            Assert.True(built.ExitCode == 0, $"The generated JavaFX build failed ({build}):\n" + output);
             Assert.Contains(built.Output, line => line.Line.Contains("BUILD SUCCESS", StringComparison.OrdinalIgnoreCase));
 
             // The build names Launcher, so it is the main class Run takes first; App is found in the sources after it.
@@ -762,7 +789,7 @@ public sealed class NewProjectTests
 
             // The starter's own configuration names the module as the import does, as Run and Debug match it.
             JvmLaunchConfiguration starter = Assert.Single(await new LaunchConfigurationStore(
-                Path.Combine(generated.Destination, ".wayfarer", "launches")).ListAsync(TestContext.Current.CancellationToken));
+                Path.Combine(generated.Destination, ".wayfarer", "launches")).ListAsync(cancel));
             Assert.Equal(module.Id, starter.Module);
             Assert.Same(module, snapshot.Module(starter.Module));
             Assert.Equal(module.MainClasses[0].ClassName, starter.MainClass);
@@ -787,6 +814,7 @@ public sealed class NewProjectTests
         }
         finally
         {
+            await ProjectHosts.ReleaseAsync(generated.Destination);
             WorkspaceTrust.TakeBack(generated.Destination);
         }
     }

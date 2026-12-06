@@ -48,21 +48,8 @@ public sealed class FormCompilerTests
             ProcessResult again = await new JvmBuild().RunAsync(snapshot, new JvmBuildRequest(root, ".", "classes", []), cancellationToken: cancel);
             Assert.True(again.ExitCode == 0, string.Join(Environment.NewLine, again.Output.Select(line => line.Line)));
             Assert.True(Contains(await File.ReadAllBytesAsync(Path.Combine(output, "Main.class"), cancel), "$$$setupUI$$$"u8));
-        }
-        finally
-        {
-            Close(root);
-        }
-    }
 
-    [Fact]
-    public async Task AFormErrorFailsTheBuildAtTheElementsLine()
-    {
-        CancellationToken cancel = TestContext.Current.CancellationToken;
-        (string root, WorkspaceSnapshot snapshot, _) = await ImportAsync("idea/forms", cancel);
-        try
-        {
-            // The student renamed the field in the class but not in the form.
+            // A form binding error (field renamed in class but not in form) fails at the element's line.
             string source = Path.Combine(root, "src", "Main.java");
             await File.WriteAllTextAsync(source, (await File.ReadAllTextAsync(source, cancel))
                 .Replace("private JTextField results;", "private JTextField output;", StringComparison.Ordinal)
@@ -71,13 +58,21 @@ public sealed class FormCompilerTests
             string form = Path.Combine(root, "src", "Main.form");
             int line = Array.FindIndex(await File.ReadAllLinesAsync(form, cancel), text => text.Contains("binding=\"results\"", StringComparison.Ordinal)) + 1;
 
-            ProcessResult built = await new JvmBuild().RunAsync(snapshot, new JvmBuildRequest(root, ".", "classes", []), cancellationToken: cancel);
-            Assert.NotEqual(0, built.ExitCode);
-            string error = Assert.Single(built.Output, output => output.Line.StartsWith(form + ":", StringComparison.Ordinal)).Line;
+            ProcessResult broken = await new JvmBuild().RunAsync(snapshot, new JvmBuildRequest(root, ".", "classes", []), cancellationToken: cancel);
+            Assert.NotEqual(0, broken.ExitCode);
+            string error = Assert.Single(broken.Output, outputLine => outputLine.Line.StartsWith(form + ":", StringComparison.Ordinal)).Line;
             Assert.StartsWith($"{form}:{line}: error: ", error, StringComparison.Ordinal);
             Assert.Contains("results", error, StringComparison.Ordinal);
             Assert.Equal(TokenKeys.Syntax_BuildError, OutputDiagnostics.Colour(error));
-            Assert.False(Contains(await File.ReadAllBytesAsync(Path.Combine(root, "out", "production", "Forms", "Main.class"), cancel), "$$$setupUI$$$"u8));
+            Assert.False(Contains(await File.ReadAllBytesAsync(Path.Combine(output, "Main.class"), cancel), "$$$setupUI$$$"u8));
+
+            // Renaming the bound class fails the next build instead of keeping stale bytecode.
+            string src = Path.Combine(root, "src");
+            File.Delete(source);
+            await File.WriteAllTextAsync(Path.Combine(src, "RenamedMain.java"), "public class RenamedMain {}\n", cancel);
+            ProcessResult renamed = await new JvmBuild().RunAsync(snapshot, new JvmBuildRequest(root, ".", "classes", []), cancellationToken: cancel);
+            Assert.NotEqual(0, renamed.ExitCode);
+            Assert.Contains(renamed.Output, outputLine => outputLine.Line.Contains("Class to bind does not exist: Main", StringComparison.Ordinal));
         }
         finally
         {
@@ -183,32 +178,6 @@ public sealed class FormCompilerTests
         finally
         {
             Directory.Delete(root, recursive: true);
-        }
-    }
-
-    [Fact]
-    public async Task RenamingTheBoundClassFailsTheNextBuildInsteadOfKeepingStaleBytecode()
-    {
-        CancellationToken cancel = TestContext.Current.CancellationToken;
-        (string root, WorkspaceSnapshot snapshot, _) = await ImportAsync("idea/forms", cancel);
-        try
-        {
-            ProcessResult first = await new JvmBuild().RunAsync(snapshot, new JvmBuildRequest(root, ".", "classes", []), cancellationToken: cancel);
-            Assert.True(first.ExitCode == 0, string.Join(Environment.NewLine, first.Output.Select(line => line.Line)));
-
-            // Rename Main to RenamedMain while Main.form still binds to Main.
-            string src = Path.Combine(root, "src");
-            File.Delete(Path.Combine(src, "Main.java"));
-            await File.WriteAllTextAsync(Path.Combine(src, "RenamedMain.java"), "public class RenamedMain {}\n", cancel);
-            await File.WriteAllTextAsync(Path.Combine(src, "FormProbe.java"), "public class FormProbe {}\n", cancel);
-
-            ProcessResult second = await new JvmBuild().RunAsync(snapshot, new JvmBuildRequest(root, ".", "classes", []), cancellationToken: cancel);
-            Assert.NotEqual(0, second.ExitCode);
-            Assert.Contains(second.Output, line => line.Line.Contains("Class to bind does not exist: Main", StringComparison.Ordinal));
-        }
-        finally
-        {
-            Close(root);
         }
     }
 

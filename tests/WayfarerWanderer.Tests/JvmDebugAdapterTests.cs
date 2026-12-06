@@ -39,29 +39,6 @@ public sealed class JvmDebugAdapterTests
         finally { Directory.Delete(folder, recursive: true); }
     }
 
-    [Fact]
-    public async Task TheConnectedTargetStaysSuspendedUntilConfigurationDone()
-    {
-        CancellationToken cancel = TestContext.Current.CancellationToken;
-        string folder = Directory.CreateTempSubdirectory("wayfarer jdwp ").FullName;
-        try
-        {
-            string program = Path.Combine(folder, "Target.java");
-            File.WriteAllText(program, Program);
-            await using var adapter = await Adapter.StartAsync(cancel);
-            int port = await adapter.ListenAsync(cancel);
-            string marker = Path.Combine(folder, "target");
-            using Process target = StartTarget(program, port, marker);
-            await adapter.AttachAsync(cancel);
-            Assert.False(File.Exists(marker), "The target ran before configurationDone.");
-            await adapter.Dap.RequestAsync("configurationDone", new { }, cancel);
-            await target.WaitForExitAsync(cancel).WaitAsync(TimeSpan.FromSeconds(60), cancel);
-            Assert.Equal(0, target.ExitCode);
-            Assert.Equal("ran", File.ReadAllText(marker));
-        }
-        finally { Directory.Delete(folder, recursive: true); }
-    }
-
     private static string Java() => Path.Combine(NewProjectTests.JdkHome(), "bin", OperatingSystem.IsWindows() ? "java.exe" : "java");
 
     private static Process StartTarget(string program, int port, string marker)

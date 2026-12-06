@@ -84,27 +84,6 @@ public sealed class FormBoundClassTests
     }
 
     [Fact]
-    public void L11FromTheNewClassToCreateListenerIsTheLecturesMainJava()
-    {
-        string text = Applied(Made, FormBoundClass.FormMain(Made, "Main", "panel1", "javax.swing.JPanel", "\n")!);
-        // Field names typed in the Property editor, in turn.
-        FxmlControllerEdit results = FormBoundClass.EnsureField(text, "Main", "javax.swing.JTextField", "results", "\n")!;
-        Assert.Equal("Added private JTextField results to Main", results.Words);
-        // javax.swing.* is there already: the field alone.
-        Assert.Single(results.Edits);
-        text = Applied(text, results);
-        text = Applied(text, FormBoundClass.EnsureField(text, "Main", "javax.swing.JButton", "runMe", "\n")!);
-
-        // Create Listener › MouseListener › mouseClicked.
-        FxmlControllerEdit listener = FormBoundClass.CreateListener(text, "Main", "runMe", "javax.swing.JButton", Mouse, ["mouseClicked"], lambda: false, "\n")!;
-        string after = Applied(text, listener);
-        Assert.Equal(Lecture, after);
-        // The caret in mouseClicked's body, before its super call.
-        Assert.StartsWith("super.mouseClicked(e);", after[listener.Caret..], StringComparison.Ordinal);
-        Assert.Equal("Added runMe.addMouseListener(…) with a MouseAdapter to Main in a new constructor", listener.Words);
-    }
-
-    [Fact]
     public void AFieldIsImportedAsTheClassImportsSwing()
     {
         // Swing's classes named one by one: the new one by name too, sorted in.

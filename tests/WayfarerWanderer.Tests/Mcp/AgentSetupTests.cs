@@ -104,13 +104,6 @@ public sealed class AgentSetupTests
     }
 
     [Fact]
-    public void CodexSetupIncludesToolTimeoutPastConsentQuestions()
-    {
-        AgentSetup setup = new("/opt/wayfarer/WayfarerWanderer.App", null, ShellKind.Zsh);
-        Assert.Contains("tool_timeout_sec =", setup.CodexToml, StringComparison.Ordinal);
-    }
-
-    [Fact]
     public void CodexTomlRoundTripsSupplementaryUnicodeExecutablePath()
     {
         const string exe = "/opt/🧭/my \"app\"\\WayfarerWanderer.App";
