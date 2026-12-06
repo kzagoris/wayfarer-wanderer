@@ -71,8 +71,10 @@ public sealed class FormPreviewWireTests
         {
             string jdk17 = Directory.CreateDirectory(Path.Combine(root, "jdk17")).FullName;
             File.WriteAllText(Path.Combine(jdk17, "release"), "JAVA_VERSION=\"17.0.10\"\n");
+            FakeJava(jdk17);
             string jdk8 = Directory.CreateDirectory(Path.Combine(root, "jdk8")).FullName;
             File.WriteAllText(Path.Combine(jdk8, "release"), "JAVA_VERSION=\"1.8.0_402\"\n");
+            FakeJava(jdk8);
             string outDir = Directory.CreateDirectory(Path.Combine(root, "out")).FullName;
 
             JvmToolchain modern = new(jdk17, 17, null);
@@ -97,6 +99,12 @@ public sealed class FormPreviewWireTests
         {
             Directory.Delete(root, recursive: true);
         }
+    }
+
+    private static void FakeJava(string home)
+    {
+        string bin = Directory.CreateDirectory(Path.Combine(home, "bin")).FullName;
+        File.WriteAllText(Path.Combine(bin, OperatingSystem.IsWindows() ? "java.exe" : "java"), "");
     }
 
     private static FormPreviewRequest GoldenRequest() => new()
