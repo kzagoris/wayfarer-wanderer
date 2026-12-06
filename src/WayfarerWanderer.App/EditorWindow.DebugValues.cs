@@ -136,7 +136,7 @@ public sealed partial class EditorWindow
         ShowValue(session, expression, value, start, sticky: true);
     }
 
-    private void ShowValue(JvmInteractiveDebugger session, string expression, JvmDebugVariable value, int start, bool sticky)
+    private void ShowValue(JvmDebugSession session, string expression, JvmDebugVariable value, int start, bool sticky)
     {
         Point at = Editor.PointOf(Math.Max(0, start));
         VariableNode node = value.Value.StartsWith("Cannot ", StringComparison.Ordinal)

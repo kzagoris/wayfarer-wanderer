@@ -29,7 +29,7 @@ public sealed class JvmDebugTests
             var config = new JvmLaunchConfiguration { Module = "service", MainClass = "example.Service", Arguments = ["--server.port=0"] };
             string handler = Path.Combine(root, "service", "src", "main", "java", "example", "Service.java");
             string callee = Path.Combine(root, "library", "src", "main", language, "example", filename);
-            await using var debug = new JvmInteractiveDebugger();
+            await using var debug = new JvmDebugSession();
             var stops = Channel.CreateUnbounded<JvmDebugPause>();
             debug.Paused += pause => stops.Writer.TryWrite(pause);
             Task<int> boundPort = BoundPortAsync(debug);
@@ -53,7 +53,7 @@ public sealed class JvmDebugTests
             await debug.StopAsync();
             await Assert.ThrowsAsync<HttpRequestException>(() => http.GetStringAsync(endpoint, cancel));
 
-            await using var restart = new JvmInteractiveDebugger();
+            await using var restart = new JvmDebugSession();
             Task<int> reboundPort = BoundPortAsync(restart);
             await restart.StartAsync(snapshot, config with { Arguments = [$"--server.port={port}"] }, new Dictionary<string, int[]>(), cancel);
             Assert.Equal(port, await reboundPort.WaitAsync(cancel));
@@ -67,7 +67,7 @@ public sealed class JvmDebugTests
         }
     }
 
-    private static Task<int> BoundPortAsync(JvmInteractiveDebugger debug)
+    private static Task<int> BoundPortAsync(JvmDebugSession debug)
     {
         var result = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         debug.Output += line =>

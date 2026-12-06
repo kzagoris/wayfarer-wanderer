@@ -301,7 +301,7 @@ public sealed class FormCompilerTests
                 MainClass = "FormProbe",
                 VmOptions = ["-Djava.awt.headless=true"],
             };
-            await using var debug = new JvmInteractiveDebugger();
+            await using var debug = new JvmDebugSession();
             var stops = Channel.CreateUnbounded<JvmDebugPause>();
             debug.Paused += pause => stops.Writer.TryWrite(pause);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);

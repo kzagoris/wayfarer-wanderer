@@ -148,7 +148,7 @@ public sealed class JvmEvaluateTests
         CancellationToken cancel = TestContext.Current.CancellationToken;
         await using JvmConsoleDebugTests.Module module = await JvmConsoleDebugTests.Module.CreateAsync(cancel, Program);
         int line = Array.FindIndex(Program.Split('\n'), text => text.Contains("// stop")) + 1;
-        await using var debug = new JvmInteractiveDebugger();
+        await using var debug = new JvmDebugSession();
         var stops = Channel.CreateUnbounded<JvmDebugPause>();
         debug.Paused += pause => stops.Writer.TryWrite(pause);
         await debug.StartAsync(module.Snapshot, module.Launch(), new Dictionary<string, int[]> { [module.Source] = [line] }, cancel);
