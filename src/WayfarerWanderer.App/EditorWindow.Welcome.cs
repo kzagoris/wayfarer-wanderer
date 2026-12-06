@@ -218,12 +218,12 @@ public sealed partial class EditorWindow
             return shown;
         }
         SettingsStore store = SettingsKept;
-        FirstStartView page = new(() => store.Effective, change => store.Update(change));
+        FirstStartView page = new(() => store.Effective, change => store.Update(change), id => Actions.Registry[id]?.Title ?? id);
         page.Ended += (_, _) => EndFirstStart();
         frame.IsEnabled = false;
         ((Panel)Content!).Children.Add(page);
         FirstStart = page;
-        IdeErrors.Write("First start: the theme and dark or light asked");
+        IdeErrors.Write("First start: the theme, dark or light and the keymap asked");
         return page;
     }
 
@@ -239,7 +239,7 @@ public sealed partial class EditorWindow
         SettingsStore store = SettingsKept;
         // Kept as answered, even when nothing changed, so the next start does not ask again.
         store.Update(settings => settings);
-        IdeErrors.Write($"First start: {store.Value.Look?.Shown ?? Themes.OwnName}, {store.Value.Theme}");
+        IdeErrors.Write($"First start: {store.Value.Look?.Shown ?? Themes.OwnName}, {store.Value.Theme}, {store.Value.Keymap}");
         if (Editor.IsVisible)
         {
             Editor.Focus();

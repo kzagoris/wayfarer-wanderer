@@ -100,8 +100,15 @@ public class WelcomeTests
             Assert.Equal("Dracula", window.SettingsKept.Value.Look?.Name);
             Assert.Equal(FirstStartView.Screen.DarkOrLight, page.Shown);
             page.ChooseVariant(ThemeChoice.Dark);
-            Assert.Null(window.FirstStart);
             Assert.Equal(ThemeChoice.Dark, window.SettingsKept.Value.Theme);
+            Assert.Equal(FirstStartView.Screen.Keymap, page.Shown);
+            Assert.Equal(["Visual Studio", "VS Code", "IntelliJ IDEA", "Emacs"],
+                page.Tiles.Select(t => Avalonia.Automation.AutomationProperties.GetName(t)));
+            Assert.Contains(Passenger.Editor.Shortcut.Parse("control X , control F").Display(),
+                page.Tiles[3].GetVisualDescendantsOfType<TextBlock>().Select(t => t.Text));
+            page.ChooseKeymap(Passenger.Editor.KeymapPreset.Emacs);
+            Assert.Null(window.FirstStart);
+            Assert.Equal(Passenger.Editor.KeymapPreset.Emacs, window.SettingsKept.Value.Keymap);
             Assert.True(window.Welcome.IsEffectivelyEnabled);
         }
         finally

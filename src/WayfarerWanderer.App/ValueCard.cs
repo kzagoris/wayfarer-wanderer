@@ -82,7 +82,7 @@ public sealed class ValueCard
         top.AddHandler(InputElement.PointerPressedEvent, (_, e) =>
         {
             if (!IsOpen || frame.IsPointerOver) return;
-            if (e.Source is Visual source && (source == frame || source.GetVisualAncestors().Any(a => a == frame || a is MenuItem or ContextMenu or PopupRoot)))
+            if (e.Source is Visual source && (source == frame || source.GetVisualAncestors().Any(a => a == frame || a is MenuItem or ContextMenu or PopupRoot or OverlayPopupHost)))
                 return;
             Close();
         }, RoutingStrategies.Tunnel, handledEventsToo: true);

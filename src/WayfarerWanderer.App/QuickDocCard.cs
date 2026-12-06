@@ -848,7 +848,7 @@ public sealed class QuickDocCard
             {
                 return;
             }
-            if (e.Source is Visual source && (source == frame || source.GetVisualAncestors().Any(a => a == frame || a is MenuItem or ContextMenu or PopupRoot)))
+            if (e.Source is Visual source && (source == frame || source.GetVisualAncestors().Any(a => a == frame || a is MenuItem or ContextMenu or PopupRoot or OverlayPopupHost)))
             {
                 return;
             }
