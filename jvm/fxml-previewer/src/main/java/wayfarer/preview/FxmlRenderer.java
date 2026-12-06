@@ -51,7 +51,7 @@ import javax.xml.stream.XMLStreamReader;
  * (parents before their children), and the whole snapshot at the request's scale. Everything runs on the JavaFX
  * application thread, one request at a time.
  */
-final class FxmlRenderer implements FxmlPreviewMain.Drawing {
+final class FxmlRenderer implements Preview.Drawing<Wire.Request> {
     /** A design's size when its root asks for none (an empty pane). */
     static final double DEFAULT_WIDTH = 600;
     static final double DEFAULT_HEIGHT = 400;

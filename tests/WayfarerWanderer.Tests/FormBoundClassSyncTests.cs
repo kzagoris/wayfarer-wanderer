@@ -7,6 +7,7 @@ using Passenger.Text;
 using SkiaSharp;
 using WayfarerWanderer.App;
 using WayfarerWanderer.App.Forms;
+using WayfarerWanderer.App.Previews;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.Jvm;
 
@@ -390,7 +391,7 @@ public sealed class FormBoundClassSyncTests : IDisposable
     }
 
     /// <summary>A form previewer that draws a blank 200 × 120 frame of each text at once.</summary>
-    private sealed class StubTransport : IFormPreviewTransport
+    private sealed class StubTransport : IPreviewTransport<FormPreviewRequest>
     {
         public event EventHandler<PreviewReply>? Replied;
 

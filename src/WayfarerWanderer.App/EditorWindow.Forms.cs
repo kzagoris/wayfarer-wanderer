@@ -2,6 +2,7 @@ using Passenger.Core;
 using Passenger.Text;
 using WayfarerWanderer.App.Designer;
 using WayfarerWanderer.App.Forms;
+using WayfarerWanderer.App.Previews;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.Jvm;
 
@@ -21,7 +22,7 @@ public enum FormViewMode
 /// Property editor right of it (<see cref="FormDesignerView"/>), every change one undo step of the editor's text, the
 /// editor kept but given no width. Split shows the XML beside the same drawing, a click on it going to the component's element and the caret's
 /// component outlined. The text is drawn again as typing pauses. The mode chosen is kept for the folder. The previewer
-/// (<see cref="FormPreviewHost"/>) never runs the form's bound class, but loads the project's own components, so a folder
+/// (<see cref="PreviewHost{TRequest}"/>) never runs the form's bound class, but loads the project's own components, so a folder
 /// not trusted starts none and says why; it starts again after a build, so rebuilt components draw. A Maven or Gradle
 /// project's forms draw too, with a notice that its build does not compile them.</summary>
 public sealed partial class EditorWindow
@@ -37,7 +38,8 @@ public sealed partial class EditorWindow
     ]);
 
     /// <summary>The window's Swing form previewer.</summary>
-    public FormPreviewHost FormPreviews { get; } = new();
+    public PreviewHost<FormPreviewRequest> FormPreviews { get; } =
+        new(Previewer.Form, "The preview stopped answering: it starts again as you type");
 
     /// <summary>What the form preview pane shows.</summary>
     public FormPreviewModel FormPreviewModel { get; private set; } = null!;
@@ -242,7 +244,7 @@ public sealed partial class EditorWindow
         }
         WorkspaceSnapshot? snapshot = session.Snapshot;
         JvmModule? module = FormModuleOf(snapshot, request.Path);
-        FormPreviewTarget target = new(request.Path, session.Root, module);
+        PreviewTarget target = new(request.Path, session.Root, module);
         return FormPreviews.Send(target, snapshot is null || module is null
             ? request
             : request with { ResourceRoots = FormPreviewer.ResourceRoots(snapshot, module) });

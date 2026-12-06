@@ -18,7 +18,7 @@ public enum ComposeViewMode
 /// <summary>A Kotlin file's Compose previews beside the editor, as IntelliJ IDEA's Compose preview shows them: a file
 /// with top-level <c>@Preview</c> functions offers <c>Code | Split</c> at the tab strip's end (Split at first), and
 /// Split shows a card for each preview (<see cref="ComposePreviewPane"/>) drawn by the module's own Compose from its built
-/// classes (<see cref="ComposePreviewHost"/>). Saving a file of the module, while its previews show and nothing else
+/// classes (<see cref="PreviewHost{TRequest}"/>). Saving a file of the module, while its previews show and nothing else
 /// runs, builds the module (its <c>classes</c>), and every build that ends draws them again; Build &amp; Refresh does both
 /// at once. While the module runs with Compose Hot Reload, its reload builds instead. A click on a card goes to its
 /// <c>@Preview</c>, and the card whose preview holds the caret is outlined. The previewer runs the project's code, so a
@@ -36,7 +36,8 @@ public sealed partial class EditorWindow
     private string? composeBuildPath;
 
     /// <summary>The window's Compose previewer.</summary>
-    public ComposePreviewHost ComposePreviewer { get; } = new();
+    public PreviewHost<ComposePreviewRequest> ComposePreviewer { get; } =
+        new(Previewer.Compose, "The preview stopped answering: it starts again with the next build");
 
     /// <summary>What the Compose preview pane shows.</summary>
     public ComposePreviewModel ComposePreviewModel { get; private set; } = null!;

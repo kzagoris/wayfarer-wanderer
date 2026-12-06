@@ -38,7 +38,7 @@ class PieceTest {
 
     @Test
     void onlyTheNewestRequestWaits() throws InterruptedException {
-        Requests requests = new Requests();
+        Requests<Wire.Request> requests = new Requests<>(Wire::request, new Requests.Latest<>());
         requests.offer(new Wire.Request(1, "a.fxml", "<A/>", 1, List.of()));
         requests.offer(new Wire.Request(2, "a.fxml", "<B/>", 1, List.of()));
         requests.offer(new Wire.Request(3, "a.fxml", "<C/>", 1, List.of()));
