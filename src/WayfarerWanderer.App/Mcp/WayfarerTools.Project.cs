@@ -242,6 +242,36 @@ public sealed partial class WayfarerTools
         return new JdksAnswer(toolingName, automaticTooling, projectJdk, installed, missingKept, workspaceMissing);
     });
 
+    [McpServerTool(Name = McpTools.JavaImportStatus, Title = "Why the Java editor cannot see libraries", ReadOnly = true), Description(
+        "Tells why Wayfarer's Java editor may not resolve the open project's libraries though Wayfarer's own Gradle/Maven import works. " +
+        "Returns the Eclipse JDT LS in use (version, where it came from: WAYFARER_JDTLS_HOME, Wayfarer's own copy, VS Code's redhat.java or a " +
+        "folder; its bundled Gradle Tooling API), the copies installed, the Settings choice, the Java version each module asks for, the import " +
+        "problems the server's log and classpath gave (each with its details), Wayfarer's advice and whether its own JDT LS would import the " +
+        "build, the server's log path and its error entries for this run. A null advice means nothing is wrong or known to go wrong.")]
+    public Task<JavaImportStatusAnswer> JavaImportStatus(
+        [Description("Most error entries of the server's log to return, newest last (default 5, 0 for none)")] int logEntries = 5,
+        CancellationToken cancel = default) => OnUi(cancel, async () =>
+    {
+        await OpenedAsync(cancel);
+        ProjectSession session = window.Session ?? throw new InvalidOperationException($"{Refusals.NoFolder}: open opens one");
+        if (session.IsTrusted && session.IsImporting) await session.WaitForImportAsync(cancel);
+        EnsureCurrent(session, cancel);
+        JvmLanguageClient? client = window.JavaLanguageClient;
+        JavaImportAdvice? advice = window.JavaAdvice;
+        var (own, code) = JdtlsInstalls.Candidates();
+        string? log = client?.ServerLogPath;
+        JavaServerAnswer? Server(JdtlsInstall? install) => install is null ? null
+            : new(install.Description, install.Home, install.Source.ToString(), install.Version?.ToString(), install.ToolingApi?.ToString(), install.KnownNewestJava);
+        IReadOnlyList<JavaImportProblem> problems = client?.JavaImportProblems ?? [];
+        return new JavaImportStatusAnswer(
+            Server(client?.JdtlsInstall ?? JdtlsInstalls.Find()), client is not null, Server(own), Server(code),
+            window.SettingsKept.Value.JavaLanguageServer.ToString(), Environment.GetEnvironmentVariable(JdtlsInstalls.Variable),
+            session.Snapshot is { } model ? [.. model.Modules.Select(m => new JavaModuleLevel(m.Name, m.CompileToolchain.LanguageVersion))] : [],
+            [.. problems.Select(p => new JavaImportProblemAnswer(p.ModuleRoot is null ? null : Relative(p.ModuleRoot), p.Summary, p.Details, p.Cause?.ToString()))],
+            advice is null ? null : new JavaAdviceAnswer(advice.Title, advice.Explanation, advice.OfferWayfarerServer, JavaImportAdvice.WayfarerServer.ToString(), advice.Java),
+            log, log is null ? [] : JavaServerLog.Errors(log, Math.Clamp(logEntries, 0, 50)));
+    });
+
     [McpServerTool(Name = McpTools.ProjectStructure, Title = "Read or edit Project Structure", Destructive = true), Description(
         "Reads or edits the open project's Project Structure (as File › Project Structure shows it). " +
         "With action omitted or 'read', returns the project's build system, JDK, language level, compiler output, modules " +
@@ -664,6 +694,27 @@ public sealed record LibraryAddedInfo(string Coordinates, string BuildSystem, IR
 public sealed record JdkInfo(string Name, string Version, int Feature, string? Vendor, string Distribution, string Home, string Origin, bool HasSources, bool IsTooling, bool IsProjectJdk);
 
 public sealed record MissingJdkEntry(string Name, string Home, string Origin);
+
+public sealed record JavaImportStatusAnswer(
+    JavaServerAnswer? Server,
+    bool Running,
+    JavaServerAnswer? WayfarerCopy,
+    JavaServerAnswer? VsCodeCopy,
+    string SettingsChoice,
+    string? JdtlsHomeVariable,
+    IReadOnlyList<JavaModuleLevel> Modules,
+    IReadOnlyList<JavaImportProblemAnswer> Problems,
+    JavaAdviceAnswer? Advice,
+    string? LogPath,
+    IReadOnlyList<string> LogErrors);
+
+public sealed record JavaServerAnswer(string Description, string Home, string Source, string? Version, string? GradleToolingApi, int? KnownNewestJava);
+
+public sealed record JavaModuleLevel(string Module, int? JavaVersion);
+
+public sealed record JavaImportProblemAnswer(string? Module, string Summary, string Details, string? Cause);
+
+public sealed record JavaAdviceAnswer(string Title, string Explanation, bool WayfarerServerImportsIt, string WayfarerServerVersion, int? Java);
 
 public sealed record JdksAnswer(
     string? ToolingJdk,

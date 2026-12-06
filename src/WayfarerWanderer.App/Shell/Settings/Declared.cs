@@ -281,6 +281,13 @@ public static class Declared
             $"Each program the IDE runs (git, the JDK's tools, the servers) is written to {IdeLog.Ide}.log with its exit code and time. "
             + "Otherwise only those that fail or take a second or more are."));
 
+    public static readonly ChoiceSetting<Jvm.JavaLanguageServerChoice> JavaLanguageServer = new(s => s.JavaLanguageServer, (s, v) => s with { JavaLanguageServer = v },
+        [(Jvm.JavaLanguageServerChoice.Automatic, "Automatic"), (Jvm.JavaLanguageServerChoice.Wayfarer, "Wayfarer's own copy"),
+         (Jvm.JavaLanguageServerChoice.VsCode, "VS Code's redhat.java"), (Jvm.JavaLanguageServerChoice.Folder, "A folder")],
+        new(D.JavaLanguageServerPage, "Use", D.JavaServerWords,
+            $"Automatic starts the newer of Wayfarer's own copy and VS Code's redhat.java. {Jvm.JdtlsInstalls.Variable}, where set, wins over this. "
+            + "A change takes effect when Java's server starts next: Retry Java Import, or reopen the folder."));
+
     public static readonly ToggleSetting McpServer = new(s => s.McpServer, (s, v) => s with { McpServer = v },
         new(D.McpServerPage, "Enable MCP server", D.McpWords,
             "Agents started with --mcp-attach can join this window without asking to read and search files, inspect symbols, problems, Git history and settings, and see the window. "

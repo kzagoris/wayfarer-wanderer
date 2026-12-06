@@ -4,8 +4,20 @@ using Passenger.Core;
 
 namespace WayfarerWanderer.Jvm;
 
-/// <summary>A Java language-server import failure scoped to a module, Gradle build, or the whole workspace.</summary>
-public sealed record JavaImportProblem(string? ModuleRoot, string Summary, string Details, bool GradleBuild = false);
+/// <summary>A Java language-server import failure scoped to a module, Gradle build, or the whole workspace, with its cause
+/// where a rule knows it.</summary>
+public sealed record JavaImportProblem(string? ModuleRoot, string Summary, string Details, bool GradleBuild = false, JavaImportCause? Cause = null);
+
+/// <summary>Why an import failed, where Wayfarer can tell.</summary>
+public abstract record JavaImportCause;
+
+/// <summary>The server's Gradle Tooling API cannot read the build's Java level: it knows Java up to
+/// <paramref name="ServerNewestJava"/> (null where the message did not say) and the build asks for <paramref name="Java"/>.</summary>
+public sealed record ServerTooOldForJava(int Java, int? ServerNewestJava) : JavaImportCause;
+
+/// <summary>The import ended without the libraries Wayfarer's own import found: the editor sees <paramref name="Seen"/> of
+/// <paramref name="Expected"/> jars.</summary>
+public sealed record LibrariesMissing(int Seen, int Expected) : JavaImportCause;
 
 /// <summary>JDT LS can finish starting even when Buildship or m2e could not configure a project.
 /// Keep that evidence until a later import confirms the affected classpath.</summary>
@@ -95,6 +107,25 @@ internal sealed partial class JdtImportHealth(WorkspaceSnapshot snapshot, IReadO
                 return false;
 
             string first = FirstLine(detail);
+            // JDT LS starts each forwarded log entry with its time in the system's language ("6 Δεκ 2026, 10:56:14 π.μ."),
+            // so these patterns look for their words anywhere in the first line.
+            Match configurator = ConfiguratorFailure().Match(first);
+            Match tooOld = UnknownJavaVersion().Match(detail);
+            if (configurator.Success || tooOld.Success)
+            {
+                string? failed = configurator.Success ? ModuleRoot(configurator.Groups["project"].Value) : model.Modules.Count == 1 ? model.Modules[0].Root : null;
+                string projectName = configurator.Success ? configurator.Groups["project"].Value : Path.GetFileName(model.Root);
+                bool gradleBuild = failed is not null && PathNames.Same(failed, GradleRoot(model, failed));
+                if (tooOld.Success && int.TryParse(tooOld.Groups["java"].Value, out int java))
+                {
+                    int? newest = NewestKnown(detail);
+                    string knows = newest is int known ? $" It reads Java up to {known}." : "";
+                    return ReportProblem(failed, $"The Java language server can't read {projectName}'s Java {java} build.{knows}", detail,
+                        priority: 4, gradleBuild, new ServerTooOldForJava(java, newest));
+                }
+                string reason = ExceptionLine(detail) is { } exception ? $" {exception}" : "";
+                return ReportProblem(failed, $"Buildship couldn't configure {projectName}.{reason}", detail, priority: 3, gradleBuild);
+            }
             Match compatible = GradleCompatibility().Match(first);
             if (compatible.Success)
                 return ModuleRoot(compatible.Groups["project"].Value.TrimEnd('.')) is { } incompatible
@@ -143,7 +174,22 @@ internal sealed partial class JdtImportHealth(WorkspaceSnapshot snapshot, IReadO
         return matches.Length == 1 ? matches[0].Root : model.Modules.Count == 1 ? model.Modules[0].Root : null;
     }
 
-    private bool ReportProblem(string? moduleRoot, string summary, string details, int priority, bool gradleBuild = false)
+    /// <summary>Takes what the server's classpath of <paramref name="module"/> holds against Wayfarer's own import: when it
+    /// sees under half of the jars (none, after Buildship gave up), the import failed whatever the log said. A cause a log
+    /// rule already gave stands over this one.</summary>
+    public bool ObserveClasspath(JvmModule module, int seen, int expected)
+    {
+        lock (gate)
+        {
+            if (expected == 0 || seen * 2 >= expected) return false;
+            string summary = seen == 0
+                ? $"The Java language server sees none of {module.Name}'s {expected} libraries; Wayfarer's own import found them."
+                : $"The Java language server sees {seen} of {module.Name}'s {expected} libraries; Wayfarer's own import found them all.";
+            return ReportProblem(module.Root, summary, summary, priority: 0, cause: new LibrariesMissing(seen, expected));
+        }
+    }
+
+    private bool ReportProblem(string? moduleRoot, string summary, string details, int priority, bool gradleBuild = false, JavaImportCause? cause = null)
     {
         string key = moduleRoot ?? string.Empty;
         if (reports.TryGetValue(key, out Report? previousReport) && previousReport.Attempt == attempt)
@@ -154,8 +200,39 @@ internal sealed partial class JdtImportHealth(WorkspaceSnapshot snapshot, IReadO
                 && previousDetails.Length > previousReport.Problem.Summary.Length)
                 details = details + Environment.NewLine + previousDetails;
         }
-        reports[key] = new(attempt, new(moduleRoot, summary, details, gradleBuild), priority);
+        reports[key] = new(attempt, new(moduleRoot, summary, details, gradleBuild, cause), priority);
         return true;
+    }
+
+    /// <summary>Whether a problem reported in this attempt already covers <paramref name="moduleRoot"/>.</summary>
+    public bool Covers(string moduleRoot)
+    {
+        lock (gate)
+            return reports.Values.Any(report => report.Attempt == attempt && Affects(model, report.Problem, moduleRoot));
+    }
+
+    /// <summary>The newest <c>VERSION_n</c> the message's list of valid values names: the newest Java the server reads.</summary>
+    private static int? NewestKnown(string detail)
+    {
+        int at = detail.IndexOf("valid case insensitive values:", StringComparison.Ordinal);
+        if (at < 0) return null;
+        int end = detail.IndexOf(')', at);
+        string list = end < 0 ? detail[at..] : detail[at..end];
+        int? newest = null;
+        foreach (Match version in KnownVersion().Matches(list))
+            if (int.TryParse(version.Groups["java"].Value, out int java) && java > (newest ?? 0)) newest = java;
+        return newest;
+    }
+
+    /// <summary>The exception's message under a log entry's first line, its class name cut.</summary>
+    private static string? ExceptionLine(string detail)
+    {
+        string[] lines = detail.Split('\n');
+        if (lines.Length < 2) return null;
+        string line = lines[1].Trim();
+        if (line.Length == 0 || line.StartsWith("at ", StringComparison.Ordinal)) return null;
+        string message = ExceptionPrefix().Replace(line, "");
+        return message.Length > 300 ? message[..300] + "…" : message;
     }
 
     private static string FirstLine(string text)
@@ -197,4 +274,13 @@ internal sealed partial class JdtImportHealth(WorkspaceSnapshot snapshot, IReadO
 
     [GeneratedRegex(@"^(?:\w+\.)+\w+: ", RegexOptions.CultureInvariant)]
     private static partial Regex ExceptionPrefix();
+
+    [GeneratedRegex(@"\bProject configurator '[^']+' failed to configure project '(?<project>[^']+)'", RegexOptions.CultureInvariant)]
+    private static partial Regex ConfiguratorFailure();
+
+    [GeneratedRegex(@"Cannot convert string value 'VERSION_(?<java>[0-9]+)' to an enum value of type 'org\.gradle\.api\.JavaVersion'", RegexOptions.CultureInvariant)]
+    private static partial Regex UnknownJavaVersion();
+
+    [GeneratedRegex(@"\bVERSION_(?<java>[0-9]+)\b", RegexOptions.CultureInvariant)]
+    private static partial Regex KnownVersion();
 }

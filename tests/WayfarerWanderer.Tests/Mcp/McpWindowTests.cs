@@ -123,7 +123,7 @@ public class McpWindowTests
             string[] names = [.. tools.Select(t => t.Name)];
             string[] readOnly = [McpTools.Workspace, McpTools.EditorText, McpTools.Outline, McpTools.FindSymbol, McpTools.SymbolInfo,
                 McpTools.Definition, McpTools.Usages, McpTools.Hierarchy, McpTools.Diagnostics, McpTools.CodeActions, McpTools.FindInFiles,
-                McpTools.Output, McpTools.TestsList, McpTools.DebugState, McpTools.LibrarySearch, McpTools.Jdks,
+                McpTools.Output, McpTools.TestsList, McpTools.DebugState, McpTools.LibrarySearch, McpTools.Jdks, McpTools.JavaImportStatus,
                 McpTools.VcsStatus, McpTools.VcsLog, McpTools.Settings, McpTools.IdeActions,
                 McpTools.AppWindows, McpTools.AppTree, McpTools.AppScreenshot];
             string[] unaskedChanging = [McpTools.Open, McpTools.RequestFullAccess];

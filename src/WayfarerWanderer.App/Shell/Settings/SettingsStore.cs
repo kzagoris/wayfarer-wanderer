@@ -290,6 +290,7 @@ public sealed class SettingsStore : IDisposable
             IdeLog.Traces = after.TraceProtocols;
         }
         IdeLog.Programs = after.LogEveryProgram;
+        Jvm.JdtlsInstalls.Preference = new(after.JavaLanguageServer, after.JavaLanguageServerFolder);
     }
 
     private static bool SameShortcuts(Dictionary<string, string[]> one, Dictionary<string, string[]> other) =>

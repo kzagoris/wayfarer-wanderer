@@ -256,7 +256,8 @@ public sealed partial class EditorWindow
     {
         SettingsStore store = SettingsKept;
         TrustAnswers? trust = EditorApplication.State is { } state ? new TrustAnswers(state.Trust.Value, ApplyTrust) : null;
-        SettingsDialog dialog = new(store.Value, Actions.Registry, store.Apply, store.BeginPreview(), trust, Mcp.AgentSetup.Here(Folder, store.Value.TerminalShell));
+        SettingsDialog dialog = new(store.Value, Actions.Registry, store.Apply, store.BeginPreview(), trust, Mcp.AgentSetup.Here(Folder, store.Value.TerminalShell),
+            JavaServerFactsNow());
         if (page is not null)
         {
             dialog.Page = page;

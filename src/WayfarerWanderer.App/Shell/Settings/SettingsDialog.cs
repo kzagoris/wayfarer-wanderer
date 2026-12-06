@@ -35,7 +35,7 @@ public sealed partial class SettingsDialog : IdeWindow
     public static string PlaceOfPage(string page) => $"Settings | {page}";
 
     private static readonly string[] Order =
-        [Appearance, SystemPage, AccessibilityPage, TrustPage, EditorPage, CodeFoldingPage, TerminalPage, VersionControlPage, KeymapPage, McpServerPage, DiagnosticsPage];
+        [Appearance, SystemPage, AccessibilityPage, TrustPage, EditorPage, CodeFoldingPage, TerminalPage, VersionControlPage, JavaLanguageServerPage, KeymapPage, McpServerPage, DiagnosticsPage];
 
     /// <summary>Puts what the options changed in force: from the settings as they were applied last, to the options'.</summary>
     private readonly Action<AppSettings, AppSettings> apply;
@@ -48,6 +48,7 @@ public sealed partial class SettingsDialog : IdeWindow
     /// <summary>The window's actions, which the keymap page lists.</summary>
     private readonly ActionRegistry actions;
     private readonly Mcp.AgentSetup agents;
+    private readonly JavaServerFacts? javaServer;
     private readonly List<Option> options = [];
     private readonly TextBox search;
     private readonly ListBox pages;
@@ -71,8 +72,11 @@ public sealed partial class SettingsDialog : IdeWindow
     /// <param name="preview">An optional temporary visual overlay, released when this dialog closes.</param>
     /// <param name="trust">The folders the person answered for, which the Trusted Folders page shows, where the window keeps them.</param>
     /// <param name="agents">How an agent connects to this copy of Wayfarer, for the MCP Server page.</param>
-    public SettingsDialog(AppSettings current, ActionRegistry actions, Action<AppSettings, AppSettings> apply, SettingsPreview? preview = null, TrustAnswers? trust = null, Mcp.AgentSetup? agents = null)
+    /// <param name="javaServer">The window's Java server and its import's advice, for the Java Language Server page.</param>
+    public SettingsDialog(AppSettings current, ActionRegistry actions, Action<AppSettings, AppSettings> apply, SettingsPreview? preview = null, TrustAnswers? trust = null, Mcp.AgentSetup? agents = null,
+        JavaServerFacts? javaServer = null)
     {
+        this.javaServer = javaServer;
         this.apply = apply;
         this.trust = trust;
         this.preview = preview;
@@ -292,6 +296,8 @@ public sealed partial class SettingsDialog : IdeWindow
         Add(Declared.CheckForUpdates);
 
         AddTrust();
+
+        AddJavaLanguageServer(javaServer);
 
         AddMcpServer(agents);
 

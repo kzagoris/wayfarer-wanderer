@@ -93,6 +93,7 @@ public sealed partial class EditorWindow : Window
         DockPanel.SetDock(bar, Dock.Top);
         AddMissingJdkNotices();
         Notices.Add(MissingLanguageServerBanner());
+        Notices.Add(JavaAdviceNotice());
         frame = new DockPanel { Children = { bar, TrustBanner, asking, StatusLine(), new Panel { Children = { ToolDock, Notices } } } };
         Content = new Panel { Children = { frame, searchLayer } };
         // An editing action's keys (the clipboard's, Undo) are the editor's or a text box's where one has them; elsewhere

@@ -128,7 +128,7 @@ public class WelcomeTests
         try
         {
             Assert.Equal([SettingsDialog.Appearance, SettingsDialog.SystemPage, SettingsDialog.AccessibilityPage, SettingsDialog.EditorPage,
-                SettingsDialog.CodeFoldingPage, SettingsDialog.TerminalPage, SettingsDialog.VersionControlPage, SettingsDialog.KeymapPage,
+                SettingsDialog.CodeFoldingPage, SettingsDialog.TerminalPage, SettingsDialog.VersionControlPage, SettingsDialog.JavaLanguageServerPage, SettingsDialog.KeymapPage,
                 SettingsDialog.McpServerPage, SettingsDialog.DiagnosticsPage], dialog.Pages);
             Assert.Contains(Themes.OwnName, dialog.ThemePicker.Listed);
             Assert.DoesNotContain("Passenger", dialog.ThemePicker.Listed);

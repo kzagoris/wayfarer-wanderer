@@ -276,6 +276,7 @@ public sealed partial class EditorWindow
     /// the server's words on hover), or stopped.</summary>
     private void ShowLanguage()
     {
+        RefreshJavaAdvice();
         var problem = Editor.IsVisible && SourcePath is { } source ? JavaImportProblemFor(source) : null;
         javaImportButton.IsVisible = problem is not null;
         languageText.IsVisible = problem is null;

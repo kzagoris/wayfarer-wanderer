@@ -39,6 +39,7 @@ public static class McpTools
     public const string IdeAction = "ide_action";
     public const string IdeActions = "ide_actions";
     public const string Jdks = "jdks";
+    public const string JavaImportStatus = "java_import_status";
     public const string LibraryAdd = "library_add";
     public const string LibrarySearch = "library_search";
     public const string Open = "open";

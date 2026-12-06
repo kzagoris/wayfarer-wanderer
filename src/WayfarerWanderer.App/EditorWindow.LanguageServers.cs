@@ -149,55 +149,25 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        string name = LanguageServerCatalogue.DisplayName(language);
-        downloadStage = $"Preparing {name}…";
-        using Working? work = Actions.Registry.Work.Begin("app.language-server-download", downloadStage);
-        using var request = CancellationTokenSource.CreateLinkedTokenSource(
-            semanticLifetime.Token, work?.Stopping ?? CancellationToken.None);
-        serverDownload = request;
         downloadingLanguage = language;
         downloadFailure = null;
-        RefreshLanguageServerBanner();
         Editor.Focus();
-        var progress = new Progress<LanguageServerDownloadProgress>(step =>
-        {
-            if (serverDownload != request || request.IsCancellationRequested) return;
-            const int megabyte = 1024 * 1024;
-            downloadStage = step.Stage == "Downloading" && step.Total > 0
-                ? $"Downloading {name} · {step.Received / megabyte} of {step.Total / megabyte} MB"
-                : $"{step.Stage} · {name}…";
-            work?.Say(downloadStage);
-            RefreshLanguageServerBanner();
-        });
         try
         {
-            string? home = await DownloadLanguageServer(language, expiredHome, progress, request.Token);
-            request.Token.ThrowIfCancellationRequested();
-            if (Session != session) return;
-            if (home is null)
+            string? home = await DownloadServerAsWorkAsync(language, expiredHome, stage =>
             {
-                work?.Tell(false, $"Download of {name} cancelled.");
-                return;
-            }
-            work?.Tell(true, $"Installed {name}.");
-        }
-        catch (OperationCanceledException) when (request.IsCancellationRequested)
-        {
-            if (downloadingLanguage == language) work?.Tell(false, $"Download of {name} cancelled.");
-            return;
+                downloadStage = stage;
+                RefreshLanguageServerBanner();
+            });
+            if (home is null || Session != session) return;
         }
         catch (LanguageServerDownloadFailed error)
         {
-            if (!request.IsCancellationRequested && missingLanguageServers.FirstOrDefault() == language)
-            {
-                downloadFailure = error.Message;
-                work?.Tell(false, $"Download of {name} failed.");
-            }
+            if (missingLanguageServers.FirstOrDefault() == language) downloadFailure = error.Message;
             return;
         }
         finally
         {
-            serverDownload = null;
             downloadingLanguage = null;
             RefreshLanguageServerBanner();
         }
@@ -207,6 +177,51 @@ public sealed partial class EditorWindow
         if (session is not null && Session == session && session.IsTrusted && session.Snapshot is not null)
         {
             StartLanguageServerAfterInstall(language);
+        }
+    }
+
+    /// <summary>Downloads a language server as the status bar's work: its stage said there and to <paramref name="said"/> as it
+    /// goes, Stop in the window cancelling it, and its end told. The installed folder, or null when cancelled; a failure throws.</summary>
+    internal async Task<string?> DownloadServerAsWorkAsync(string language, string? expiredHome, Action<string>? said = null)
+    {
+        if (serverDownload is not null) return null;
+        string name = LanguageServerCatalogue.DisplayName(language);
+        string stage = $"Preparing {name}…";
+        using Working? work = Actions.Registry.Work.Begin("app.language-server-download", stage);
+        using CancellationTokenSource request = CancellationTokenSource.CreateLinkedTokenSource(
+            semanticLifetime.Token, work?.Stopping ?? CancellationToken.None);
+        serverDownload = request;
+        said?.Invoke(stage);
+        Progress<LanguageServerDownloadProgress> progress = new(step =>
+        {
+            if (serverDownload != request || request.IsCancellationRequested) return;
+            const int megabyte = 1024 * 1024;
+            string now = step.Stage == "Downloading" && step.Total > 0
+                ? $"Downloading {name} · {step.Received / megabyte} of {step.Total / megabyte} MB"
+                : $"{step.Stage} · {name}…";
+            work?.Say(now);
+            said?.Invoke(now);
+        });
+        try
+        {
+            string? home = await DownloadLanguageServer(language, expiredHome, progress, request.Token);
+            request.Token.ThrowIfCancellationRequested();
+            work?.Tell(home is not null, home is null ? $"Download of {name} cancelled." : $"Installed {name}.");
+            return home;
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
+        {
+            work?.Tell(false, $"Download of {name} cancelled.");
+            return null;
+        }
+        catch (LanguageServerDownloadFailed)
+        {
+            work?.Tell(false, $"Download of {name} failed.");
+            throw;
+        }
+        finally
+        {
+            serverDownload = null;
         }
     }
 

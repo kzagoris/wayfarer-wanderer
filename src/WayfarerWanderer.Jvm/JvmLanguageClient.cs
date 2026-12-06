@@ -80,7 +80,11 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
             Process process = await ChildProcesses.StartAsync(start).ConfigureAwait(false);
             ChildProcesses.HoldFamily(process);
-            client = new(process, state, ownsState, stateLock, root, language, snapshot, previousJavaProblems) { BundleProblem = bundleProblem, bundles = bundles };
+            client = new(process, state, ownsState, stateLock, root, language, snapshot, previousJavaProblems)
+            {
+                BundleProblem = bundleProblem, bundles = bundles,
+                JdtlsInstall = language == "java" ? JdtlsInstalls.Find() : null,
+            };
             object initializationOptions = InitializationOptions(bundles, snapshot);
             JsonElement initialized = await client.RequestAsync("initialize", new
             {

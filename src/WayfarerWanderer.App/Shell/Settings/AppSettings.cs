@@ -344,6 +344,13 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     /// fail or take a while (<see cref="IdeLog.Programs"/>).</summary>
     public bool LogEveryProgram { get; init; }
 
+    /// <summary>Which Eclipse JDT LS serves Java (<see cref="Jvm.JdtlsInstalls.Preference"/>): the newer of Wayfarer's own copy
+    /// and VS Code's, either of them, or the one in <see cref="JavaLanguageServerFolder"/>. WAYFARER_JDTLS_HOME still wins.</summary>
+    public Jvm.JavaLanguageServerChoice JavaLanguageServer { get; init; } = Jvm.JavaLanguageServerChoice.Automatic;
+
+    /// <summary>The unpacked JDT LS <see cref="JavaLanguageServer"/>'s Folder choice starts.</summary>
+    public string? JavaLanguageServerFolder { get; init; }
+
     /// <summary>The diff's Highlighting Differences: the words that changed inside changed lines marked, at first; the
     /// diff's Settings changes it for every diff after.</summary>
     public DiffHighlighting DiffHighlighting { get; init; } = DiffHighlighting.Words;
