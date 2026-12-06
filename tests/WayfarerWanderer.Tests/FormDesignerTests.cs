@@ -217,9 +217,9 @@ public sealed class FormDesignerTests : IDisposable
             string left = retitled.Replace("hsize-policy=\"3\" anchor=\"0\" fill=\"1\"", "hsize-policy=\"3\" anchor=\"8\" fill=\"0\"", StringComparison.Ordinal);
             Assert.Equal(left, text.Snapshot.ToString());
 
-            // A combo box, its items one to a line.
-            designer.Choose(designer.Model!.Nodes.Single(n => n.Binding == "convert"));
-            Assert.True(designer.InsertAfterChosen(FormCatalog.Entry("JComboBox")!));
+            // A combo box dropped under the button (its box ends at y 80), its items one to a line.
+            Point under = window.TranslatePoint(OnCanvas(designer, new Point(100, 100), window), (Visual)designer.Overlay.Parent!)!.Value;
+            Assert.True(designer.Drop(FormCatalog.Entry("JComboBox")!, under));
             Settle(window);
             Assert.Equal("JComboBox comboBox1", designer.Selected?.Label);
             Assert.Contains("row-count=\"3\"", text.Snapshot.ToString(), StringComparison.Ordinal);
@@ -402,7 +402,7 @@ public sealed class FormDesignerTests : IDisposable
     }
 
     [AvaloniaFact]
-    public async Task ThePaletteSitsOverTheTreeInIntelliJsOrderAndAClickAddsAfterTheChosenComponent()
+    public async Task ThePaletteSitsOverTheTreeInIntelliJsOrderAndOnlyADragAddsFromIt()
     {
         EditorWindow window = await OpenAsync(Main);
         try
@@ -413,15 +413,22 @@ public sealed class FormDesignerTests : IDisposable
             Assert.True(designer.Right.Bounds.Width > 0);
             Assert.DoesNotContain(designer.Palette.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text?.Contains("Passenger", StringComparison.Ordinal) == true);
 
-            // Clicked with the text field chosen, a label goes in a new row under it.
+            // A click on an entry, a press let go without a drag, or Enter in the filter adds nothing: only a drag does.
             designer.Choose(designer.Model!.Nodes.Single(n => n.Binding == "results"));
-            designer.Palette.Buttons["JLabel"].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Button label = designer.Palette.Buttons["JLabel"];
+            label.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            label.BringIntoView();
             Settle(window);
-            FormDocumentModel model = FormDocumentModel.Parse(window.Editor.Document.Snapshot.ToString());
-            Assert.Equal(["JPanel panel1", "JTextField results", "JButton runMe", "JLabel"], model.Nodes.Select(n => n.Label));
-            Assert.Equal(1, model.Nodes.Single(n => n.SimpleName == "JLabel").Constraints!.Row);
-            Assert.Equal(2, model.Nodes.Single(n => n.Binding == "runMe").Constraints!.Row);
-            Assert.Equal("JLabel", designer.Selected?.Label);
+            Point at = Center(label, window);
+            window.MouseDown(at, MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(at, MouseButton.Left, RawInputModifiers.None);
+            designer.Palette.Filter.Focus();
+            designer.Palette.Filter.Text = "JLabel";
+            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            Settle(window);
+            Assert.Equal(Main, window.Editor.Document.Snapshot.ToString());
+            Assert.False(window.Editor.Document.CanUndo);
+            Assert.Equal("Drag JLabel onto the canvas or the tree", ToolTip.GetTip(label));
         }
         finally
         {

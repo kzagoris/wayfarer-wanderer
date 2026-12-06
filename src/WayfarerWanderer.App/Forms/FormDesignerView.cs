@@ -49,7 +49,6 @@ public sealed class FormDesignerView
     private readonly DragGesture<FormCarried> gesture;
     private TextDocument? document;
     private FormNode? selected;
-    private bool cancelledDrag;
     private bool applying;
 
     /// <param name="editor">The editor whose text and caret the designer edits and follows.</param>
@@ -81,31 +80,18 @@ public sealed class FormDesignerView
             side.AddHandler(InputElement.KeyDownEvent, OnSideKeyDown, RoutingStrategies.Bubble);
         }
 
-        Palette.Chosen += (_, entry) => InsertAfterChosen(entry);
+        // Components go in by a drag alone: a palette entry pressed and let go without one adds nothing.
         foreach (Button button in Palette.Buttons.Values)
         {
             FormPaletteEntry entry = (FormPaletteEntry)button.Tag!;
-            button.AddHandler(InputElement.PointerPressedEvent, (_, e) =>
-            {
-                cancelledDrag = false;
-                gesture.Begin(new FormCarried(entry, null), e);
-            }, RoutingStrategies.Tunnel, handledEventsToo: true);
+            button.AddHandler(InputElement.PointerPressedEvent, (_, e) => gesture.Begin(new FormCarried(entry, null), e), RoutingStrategies.Tunnel, handledEventsToo: true);
             button.AddHandler(InputElement.PointerMovedEvent, (_, e) => gesture.Continue(e), RoutingStrategies.Tunnel, handledEventsToo: true);
-            button.AddHandler(InputElement.PointerReleasedEvent, (_, e) =>
-            {
-                if (gesture.End(e) || cancelledDrag)
-                {
-                    // A drag is no click, nor is one Escape cancelled: nothing goes in after the chosen component as well.
-                    e.Handled = true;
-                }
-                cancelledDrag = false;
-            }, RoutingStrategies.Tunnel, handledEventsToo: true);
+            button.AddHandler(InputElement.PointerReleasedEvent, (_, e) => gesture.End(e), RoutingStrategies.Tunnel, handledEventsToo: true);
             button.AddHandler(InputElement.PointerCaptureLostEvent, (_, _) => gesture.Cancel(), RoutingStrategies.Bubble, handledEventsToo: true);
             button.KeyDown += (_, e) =>
             {
                 if (e.Key == Key.Escape)
                 {
-                    cancelledDrag |= IsDragging;
                     gesture.Cancel();
                 }
             };
@@ -189,7 +175,6 @@ public sealed class FormDesignerView
             {
                 if (e.Key == Key.Escape && IsDragging)
                 {
-                    cancelledDrag = true;
                     gesture.Cancel();
                     e.Handled = true;
                 }
@@ -349,22 +334,6 @@ public sealed class FormDesignerView
     /// <summary>Drops a palette entry at a point of the surface, as the release of a drag there does.</summary>
     public bool Drop(FormPaletteEntry entry, Point at) =>
         TargetAt(at, null, entry.Name) is { } target && Model is { } model && Apply(FormTextEdits.Insert(model, target.Place, entry, Ids));
-
-    /// <summary>Inserts a palette entry as a click on it does: into the chosen container, else next to the chosen
-    /// component (in a grid, a new row under it), else into the root.</summary>
-    public bool InsertAfterChosen(FormPaletteEntry entry)
-    {
-        ArgumentNullException.ThrowIfNull(entry);
-        if (Model is not { Root: { } root } model)
-        {
-            return false;
-        }
-        FormNode at = selected is null || selected.Kind == FormNodeKind.Form ? root : selected;
-        FormPlace? place = FormTextEdits.HoldsOf(at) != FormHolds.Nothing || at.Parent is not { Kind: not FormNodeKind.Form } parent
-            ? FormTextEdits.PlaceIn(at)
-            : Beside(at, parent, after: true, null);
-        return place is not null && Apply(FormTextEdits.Insert(model, place, entry, Ids));
-    }
 
     /// <summary>Deletes a component, its container chosen after.</summary>
     public bool Delete(FormNode node)

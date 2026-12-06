@@ -24,9 +24,9 @@ public interface IDesignerPaletteEntry
 
 /// <summary>A designer's palette (FXML's, the Swing forms'): the entries a view is built from, one to a row under their
 /// group's heading, which folds the group away. One column keeps every entry in its place and its name whole however
-/// wide the side is. Each is dragged onto the canvas or the component tree, or clicked (or pressed with the keys) to go
-/// in after what is chosen. The filter over them keeps the entries whose names hold what is typed, in their order, every
-/// group open while it does; Enter adds the first, Escape empties it.</summary>
+/// wide the side is. Each is dragged onto the canvas or the component tree, and where the designer takes them so, clicked
+/// (or pressed with the keys) to go in after what is chosen. The filter over them keeps the entries whose names hold what
+/// is typed, in their order, every group open while it does; Enter adds the first (where a click adds), Escape empties it.</summary>
 public class DesignerPalette<TEntry> : DockPanel
     where TEntry : class, IDesignerPaletteEntry
 {
@@ -44,14 +44,18 @@ public class DesignerPalette<TEntry> : DockPanel
     };
 
     /// <param name="entries">The entries, in their groups' order.</param>
-    /// <param name="chosen">What a click adds an entry after, in words (<c>the chosen element</c>).</param>
-    public DesignerPalette(IReadOnlyList<TEntry> entries, string chosen)
+    /// <param name="chosen">What a click adds an entry after, in words (<c>the chosen element</c>); null where entries go in
+    /// by a drag alone, a click and Enter adding nothing.</param>
+    public DesignerPalette(IReadOnlyList<TEntry> entries, string? chosen)
     {
         ArgumentNullException.ThrowIfNull(entries);
+        ClickAdds = chosen is not null;
         Children.Add(DesignerLayout.Header("Palette", "Drag to canvas"));
         Filter.Margin = new Thickness(Gaps.Small, Gaps.Small, Gaps.Small, 0);
         Filter[DockProperty] = Dock.Top;
-        ToolTip.SetTip(Filter, $"Type part of a name: Enter adds the first match after {chosen}, Escape empties the filter");
+        ToolTip.SetTip(Filter, chosen is null
+            ? "Type part of a name to filter the palette, Escape empties the filter"
+            : $"Type part of a name: Enter adds the first match after {chosen}, Escape empties the filter");
         // On the property, not TextChanged (which comes after a dispatch), so what is shown is never a key behind.
         Filter.PropertyChanged += (_, e) =>
         {
@@ -71,7 +75,10 @@ public class DesignerPalette<TEntry> : DockPanel
             foreach (TEntry entry in grouped)
             {
                 Button button = Row(entry, chosen);
-                button.Click += (_, _) => Chosen?.Invoke(this, entry);
+                if (chosen is not null)
+                {
+                    button.Click += (_, _) => Chosen?.Invoke(this, entry);
+                }
                 buttons[entry.Name] = button;
                 rows.Children.Add(button);
                 made.Add((entry, button));
@@ -101,8 +108,12 @@ public class DesignerPalette<TEntry> : DockPanel
     /// <summary>The groups' headings, by group: clicked, each folds its group away or opens it again.</summary>
     public IReadOnlyDictionary<string, Button> Headings => headings;
 
-    /// <summary>An entry clicked, not dragged: it goes in after the element chosen.</summary>
+    /// <summary>An entry clicked, not dragged (never where the palette was made without <c>chosen</c>): it goes in after
+    /// the element chosen.</summary>
     public event EventHandler<TEntry>? Chosen;
+
+    /// <summary>Whether a click (or Enter in the filter) adds an entry, rather than a drag alone.</summary>
+    public bool ClickAdds { get; }
 
     /// <summary>The entries the filter keeps, in the palette's order (all of them while it is empty).</summary>
     public IEnumerable<TEntry> Shown => groups.SelectMany(g => g.Entries).Where(e => Matches(e.Entry)).Select(e => e.Entry);
@@ -136,7 +147,7 @@ public class DesignerPalette<TEntry> : DockPanel
     {
         switch (e.Key)
         {
-            case Key.Enter when Shown.FirstOrDefault() is { } first:
+            case Key.Enter when ClickAdds && Shown.FirstOrDefault() is { } first:
                 Chosen?.Invoke(this, first);
                 e.Handled = true;
                 break;
@@ -152,7 +163,7 @@ public class DesignerPalette<TEntry> : DockPanel
     }
 
     /// <summary>An entry's row: its icon and its whole name, flat until the pointer is over it.</summary>
-    private static Button Row(TEntry entry, string chosen)
+    private static Button Row(TEntry entry, string? chosen)
     {
         Path icon = new()
         {
@@ -183,7 +194,9 @@ public class DesignerPalette<TEntry> : DockPanel
         };
         button.Bind(TemplatedControl.ForegroundProperty, button.GetResourceObservable(TokenKeys.Text));
         AutomationProperties.SetName(button, entry.Name);
-        ToolTip.SetTip(button, $"Drag {entry.Name} onto the canvas or the tree, or click to add it after {chosen}");
+        ToolTip.SetTip(button, chosen is null
+            ? $"Drag {entry.Name} onto the canvas or the tree"
+            : $"Drag {entry.Name} onto the canvas or the tree, or click to add it after {chosen}");
         return button;
     }
 
