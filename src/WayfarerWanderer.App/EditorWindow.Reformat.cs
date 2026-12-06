@@ -9,7 +9,7 @@ using WayfarerWanderer.Jvm;
 namespace WayfarerWanderer.App;
 
 /// <summary>Reformat Code (Ctrl+Alt+L in IntelliJ IDEA's keymap), as its language server lays the file out: Java by JDT LS
-/// with Wayfarer's IntelliJ-style profile (<see cref="JdtFormatter"/>), Kotlin by kotlin-lsp, IntelliJ's own formatter. With
+/// with Wayfarer's IntelliJ-style profile (<see cref="JvmLanguageConfiguration"/>), Kotlin by kotlin-lsp, IntelliJ's own formatter. With
 /// a selection, the lines it touches (the whole file, said, where the server formats no range); without, the whole file.
 /// The server is asked of the text as it reads when asked, with the file's indentation and .editorconfig; its answer is
 /// carried through what is typed meanwhile and applied as one undo step, or refused where the text it changes was itself

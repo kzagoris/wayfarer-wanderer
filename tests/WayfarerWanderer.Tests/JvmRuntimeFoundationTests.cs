@@ -289,10 +289,11 @@ public sealed class JvmRuntimeFoundationTests
             Assert.Equal(output, module.Classpath.Runtime[0]);
             Assert.Empty(module.Classpath.Compile);
             Assert.Equal(Path.Combine(root, "out"), snapshot.OutputRoot);
-            Assert.Equal(["src"], IdeaLanguageSettings.SourcePaths(snapshot));
-            Assert.Equal("out/production/Course", IdeaLanguageSettings.OutputPath(snapshot));
-            Assert.Empty(IdeaLanguageSettings.Libraries(snapshot));
-            Assert.Null(IdeaLanguageSettings.Value(snapshot, "java.other"));
+            JvmLanguageConfiguration configuration = new(snapshot, "java", Path.Combine(root, "formatter"));
+            Assert.Equal(["src"], (string[])configuration.Section("java.project.sourcePaths")!);
+            Assert.Equal("out/production/Course", configuration.Section("java.project.outputPath"));
+            Assert.Empty((string[])configuration.Section("java.project.referencedLibraries")!);
+            Assert.Null(configuration.Section("java.other"));
 
             WorkspaceSnapshot ready = WithJdk(snapshot);
             ProcessStartInfo compile = new IdeaJvmBuildAdapter().Command(ready, new JvmBuildRequest(root, "Course", "classes", []));
@@ -301,7 +302,8 @@ public sealed class JvmRuntimeFoundationTests
             Assert.Equal(
                 ["--release", "25", "-encoding", "UTF-8", "-g", "-d", output, Path.Combine(sources, "Helper.java"), Path.Combine(sources, "Main.java")],
                 compile.ArgumentList);
-            string json = System.Text.Json.JsonSerializer.Serialize(IdeaLanguageSettings.Runtimes(ready));
+            string json = System.Text.Json.JsonSerializer.Serialize(
+                new JvmLanguageConfiguration(ready, "java", Path.Combine(root, "formatter")).Section("java.configuration.runtimes"));
             Assert.Contains("JavaSE-25", json, StringComparison.Ordinal);
             Assert.Contains(System.Text.Json.JsonSerializer.Serialize(ready.Modules[0].CompileToolchain.Home), json, StringComparison.Ordinal);
 

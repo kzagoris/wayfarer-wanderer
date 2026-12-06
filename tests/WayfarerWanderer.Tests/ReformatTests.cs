@@ -335,16 +335,28 @@ public sealed class ReformatTests
     [Fact]
     public void JdtLsIsGivenWayfarersIntelliJProfile()
     {
-        string url = Assert.IsType<string>(JdtFormatter.Value("java.format.settings.url"));
-        string file = new Uri(url).LocalPath;
-        Assert.Equal(JdtFormatter.Text(), File.ReadAllText(file));
-        Assert.Contains($"name=\"{JdtFormatter.Profile}\"", JdtFormatter.Text(), StringComparison.Ordinal);
-        Assert.Equal(JdtFormatter.Profile, JdtFormatter.Value("java.format.settings.profile"));
+        string cache = Directory.CreateTempSubdirectory("wayfarer-format-profile-").FullName;
+        try
+        {
+            JvmLanguageConfiguration java = new(null, "java", cache);
+            string url = Assert.IsType<string>(java.Section("java.format.settings.url"));
+            string file = new Uri(url).LocalPath;
+            string text = File.ReadAllText(file);
+            Assert.Equal(JvmLanguageConfiguration.FormatterText(), text);
+            string profile = Assert.IsType<string>(java.Section("java.format.settings.profile"));
+            Assert.Contains($"name=\"{profile}\"", text, StringComparison.Ordinal);
 
-        JsonElement format = JsonSerializer.SerializeToElement(JdtFormatter.Settings);
-        Assert.True(format.GetProperty("enabled").GetBoolean());
-        Assert.Equal(url, format.GetProperty("settings").GetProperty("url").GetString());
-        Assert.Null(JdtFormatter.Value("java.home"));
+            JsonElement format = JsonSerializer.SerializeToElement(java.Init([]))
+                .GetProperty("settings").GetProperty("java").GetProperty("format");
+            Assert.True(format.GetProperty("enabled").GetBoolean());
+            Assert.Equal(url, format.GetProperty("settings").GetProperty("url").GetString());
+            Assert.Equal(profile, format.GetProperty("settings").GetProperty("profile").GetString());
+            Assert.Null(java.Section("java.home"));
+        }
+        finally
+        {
+            Directory.Delete(cache, true);
+        }
     }
 
     private const string JavaMessy = """

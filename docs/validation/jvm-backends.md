@@ -167,7 +167,7 @@ compliance from `java.project.getSettings`.
 
 Before this change JDT LS reported Java 21 on Gradle while the snapshot said 24:
 Buildship ran Gradle on JDT LS's bundled JRE 21, and a build without a toolchain
-takes its language level from the daemon's JVM. `BuildLanguageSettings` now passes
+takes its language level from the daemon's JVM. `JvmLanguageConfiguration` now passes
 `java.import.gradle.java.home` (the import JDK) and `java.configuration.runtimes`
 (each module JDK whose `release` file matches its level) in the initialization
 options and in `workspace/configuration`. After a reimport the editor sends the

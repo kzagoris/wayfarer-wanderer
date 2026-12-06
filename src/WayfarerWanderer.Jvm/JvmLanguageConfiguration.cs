@@ -1,0 +1,353 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace WayfarerWanderer.Jvm;
+
+/// <summary>How one language server is configured: the options its <c>initialize</c> request carries
+/// (<see cref="Init"/>) and the value of each <c>workspace/configuration</c> item it asks for
+/// (<see cref="Section"/>). One class serves both servers, so the Java settings envelope is assembled once and the
+/// Kotlin server is never sent the Java settings it cannot read: it is given only its own
+/// <c>jetbrains.kotlin</c> section. The formatter profile's cache folder is a constructor argument, so tests write
+/// it where they may.</summary>
+public sealed class JvmLanguageConfiguration
+{
+    /// <summary>The section the Kotlin server reads its settings from.</summary>
+    public const string KotlinSection = "jetbrains.kotlin";
+
+    private const string FormatterResource = "Formatter/intellij-java.xml";
+    private const string FormatterProfile = "Wayfarer IntelliJ IDEA";
+
+    /// <summary>JDT LS's inlay hints, part of every settings document sent it (it takes each document whole, so one
+    /// without them would turn them back to its defaults): parameter names before literal arguments, its own default,
+    /// and the types of <c>var</c> names and lambda parameters, which it leaves off unless asked. Both kinds are always
+    /// asked for; the editor draws those Settings show. Its signature help is turned on with them, off by default: a
+    /// parameter name hint's hover card is the signature of the call at its argument.</summary>
+    private static readonly object InlayHints = new
+    {
+        parameterNames = new { enabled = "literals" },
+        variableTypes = new { enabled = true },
+        parameterTypes = new { enabled = true },
+    };
+
+    private static readonly object SignatureHelp = new { enabled = true };
+
+    /// <summary>The Kotlin server's inlay hints, built once: parameter names, and the types of names that do not write
+    /// them. The hints that say neither a parameter nor a type stay off.</summary>
+    private static readonly Lazy<Dictionary<string, object>> Kotlin = new(BuildKotlin);
+
+    private readonly WorkspaceSnapshot? snapshot;
+    private readonly string language;
+    private readonly Lazy<string?> formatterUrl;
+
+    public JvmLanguageConfiguration(WorkspaceSnapshot? snapshot, string language, string? formatterCache = null)
+    {
+        this.snapshot = snapshot;
+        this.language = language;
+        formatterUrl = new(() => WriteFormatter(formatterCache ?? DefaultFormatterCache));
+    }
+
+    /// <summary>The folder the formatter profile is written under when none is given.</summary>
+    private static string DefaultFormatterCache =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "wayfarer", "formatter");
+
+    /// <summary>Whether the project has build files a settings change is pushed to (a Maven or Gradle project, not an
+    /// IntelliJ one, whose project settings are pushed instead).</summary>
+    internal bool ImportsBuildFiles => snapshot is { BuildSystem: JvmBuildSystem.Maven or JvmBuildSystem.Gradle };
+
+    /// <summary>The initialization options: Wayfarer's Kotlin class bundle, and, for Java, the settings document the
+    /// server reads at startup. The Kotlin server reads its settings only through <see cref="Section"/>.</summary>
+    public object Init(string[] bundles) => language == "kotlin"
+        ? new { bundles }
+        : new { bundles, settings = Document() };
+
+    /// <summary>The settings document as <c>workspace/didChangeConfiguration</c> carries it.</summary>
+    internal object Document() => new { java = Java() };
+
+    /// <summary>The value of a <c>workspace/configuration</c> item, or null where the server asks for what it is not
+    /// given. The Kotlin server is answered only for its own section; the Java server for the project's and JDT LS's.
+    /// <paramref name="jdks"/> is the JDK table to read (the registry's by default), which tests name.</summary>
+    public object? Section(string? section, IReadOnlyList<Jdk>? jdks = null) =>
+        language == "kotlin"
+            ? section == KotlinSection ? Kotlin.Value : null
+            : Jdt(section, jdks);
+
+    private object? Jdt(string? section, IReadOnlyList<Jdk>? jdks) => section switch
+    {
+        "java.import.gradle.java.home" => GradleJavaHome(),
+        "java.import.gradle.arguments" => GradleArguments(jdks ?? JdkRegistry.Current.All()),
+        "java.configuration.runtimes" => snapshot?.BuildSystem switch
+        {
+            JvmBuildSystem.Idea => IdeaRuntimes(),
+            not null => BuildRuntimes(jdks ?? JdkRegistry.Current.All()),
+            _ => null,
+        },
+        "java.project.sourcePaths" => snapshot is { BuildSystem: JvmBuildSystem.Idea } ? SourcePaths() : null,
+        "java.project.outputPath" => snapshot is { BuildSystem: JvmBuildSystem.Idea } ? OutputPath() : null,
+        "java.project.referencedLibraries" => snapshot is { BuildSystem: JvmBuildSystem.Idea } ? ReferencedLibraries() : null,
+        "java.inlayHints.parameterNames.enabled" => "literals",
+        "java.inlayHints.variableTypes.enabled" or "java.inlayHints.parameterTypes.enabled" or "java.signatureHelp.enabled" => true,
+        "java.format.enabled" => true,
+        "java.format.settings.url" => formatterUrl.Value,
+        "java.format.settings.profile" => formatterUrl.Value is null ? null : FormatterProfile,
+        _ => null,
+    };
+
+    /// <summary>The <c>java</c> settings: the project's own subtree (an IntelliJ module's roots and libraries, or the
+    /// Maven or Gradle import and JDK table), then the envelope every Java settings document shares.</summary>
+    private object Java()
+    {
+        Dictionary<string, object?> java = [];
+        switch (snapshot)
+        {
+            case { BuildSystem: JvmBuildSystem.Idea }:
+                java["project"] = new
+                {
+                    sourcePaths = SourcePaths(),
+                    outputPath = OutputPath(),
+                    referencedLibraries = ReferencedLibraries(),
+                };
+                java["configuration"] = new { runtimes = IdeaRuntimes() };
+                break;
+            case { }:
+                IReadOnlyList<Jdk> jdks = JdkRegistry.Current.All();
+                java["import"] = new { gradle = new { java = new { home = GradleJavaHome() }, arguments = GradleArguments(jdks) } };
+                java["configuration"] = new { runtimes = BuildRuntimes(jdks) };
+                break;
+        }
+        java["inlayHints"] = InlayHints;
+        java["signatureHelp"] = SignatureHelp;
+        java["format"] = formatterUrl.Value is { } url
+            ? new { enabled = true, settings = new { url, profile = FormatterProfile } }
+            : new { enabled = true };
+        return java;
+    }
+
+    /// <summary>Buildship's Gradle arguments: the table's JDKs as installation paths, quoted where a path has a space;
+    /// null for a Maven workspace or an empty table.</summary>
+    private string? GradleArguments(IReadOnlyList<Jdk> jdks) =>
+        snapshot is { BuildSystem: JvmBuildSystem.Gradle } && BuildJdks.GradleArgument(snapshot.Root, jdks) is { } argument
+            ? argument.Contains(' ', StringComparison.Ordinal) ? $"\"{argument}\"" : argument
+            : null;
+
+    /// <summary>The JDK the import ran Gradle on, so Buildship evaluates the build on the same one.</summary>
+    private string? GradleJavaHome() =>
+        snapshot is { BuildSystem: JvmBuildSystem.Gradle } ? ImportToolchain().Home : null;
+
+    /// <summary>One runtime per Java version the modules compile or run with, the import JDK the default. A version a
+    /// module asks for that has no home in the snapshot takes the table's JDK for it, so a JDK just chosen compiles in
+    /// the editor before the reimport ends; a version no JDK meets gets no runtime.</summary>
+    private object[] BuildRuntimes(IReadOnlyList<Jdk> jdks)
+    {
+        JvmToolchain import = ImportToolchain();
+        Dictionary<int, string> homes = [];
+        foreach (JvmToolchain toolchain in snapshot!.Modules
+            .SelectMany(module => new[] { module.CompileToolchain, module.RuntimeToolchain })
+            .Prepend(import))
+        {
+            if (toolchain is { LanguageVersion: int level, Home: { Length: > 0 } home } && Directory.Exists(home)
+                && Release(home) is int release && release == level)
+            {
+                homes.TryAdd(level, home);
+            }
+        }
+        foreach (JvmToolchain toolchain in snapshot.Modules.SelectMany(module => new[] { module.CompileToolchain, module.RuntimeToolchain }))
+        {
+            int? wanted = toolchain.Requirement?.Feature ?? (toolchain.Missing ? toolchain.LanguageVersion : null);
+            if (wanted is int feature && !homes.ContainsKey(feature)
+                && JdkResolution.Choose(new JdkRequirement(null, feature, toolchain.Requirement?.Vendor), jdks) is { } chosen)
+            {
+                homes[feature] = chosen.Home;
+            }
+        }
+        return [.. homes.Select(pair => new
+        {
+            name = ExecutionEnvironment(pair.Key),
+            path = pair.Value,
+            @default = import.LanguageVersion == pair.Key,
+        })];
+    }
+
+    private JvmToolchain ImportToolchain() =>
+        snapshot!.Modules.FirstOrDefault()?.ImportToolchain ?? new JvmToolchain(null, null, null);
+
+    private string[] SourcePaths() =>
+        [.. snapshot!.Modules.SelectMany(module => module.SourceRoots)
+            .Select(root => Relative(snapshot.Root, root.Path))
+            .Distinct(StringComparer.Ordinal)];
+
+    private string OutputPath()
+    {
+        string? classes = snapshot!.Modules.Select(module => module.Classpath.Runtime.FirstOrDefault()).FirstOrDefault(path => path is not null);
+        return classes is null ? "bin" : Relative(snapshot.Root, classes);
+    }
+
+    /// <summary>Every module's libraries; another module's classes are left out, since its sources are among the
+    /// source paths.</summary>
+    private string[] Libraries() =>
+        [.. snapshot!.Modules.SelectMany(module => module.SourceSets.Count > 0
+                ? module.SourceSets.SelectMany(set => set.CompileClasspath).Where(entry => entry.ModuleRef is null).Select(entry => entry.Path)
+                : module.Classpath.Compile)
+            .Distinct(StringComparer.Ordinal)];
+
+    /// <summary>Referenced libraries in JDT LS format: attaches matching <c>-sources.jar</c> files alongside each
+    /// library jar (such as Maven libraries downloaded via Project Structure) so Go to Declaration resolves source.</summary>
+    private object ReferencedLibraries()
+    {
+        string[] libs = Libraries();
+        Dictionary<string, string> sources = new(StringComparer.Ordinal);
+        foreach (string jar in libs)
+        {
+            if (jar.EndsWith(".jar", StringComparison.OrdinalIgnoreCase))
+            {
+                string candidate = jar[..^4] + "-sources.jar";
+                if (File.Exists(candidate))
+                {
+                    sources[jar] = candidate;
+                }
+            }
+        }
+        return sources.Count == 0 ? libs : new { include = libs, sources };
+    }
+
+    private object[] IdeaRuntimes()
+    {
+        Dictionary<int, string> homes = [];
+        int? defaultLevel = null;
+        foreach (JvmModule module in snapshot!.Modules)
+        {
+            JvmToolchain toolchain = module.CompileToolchain;
+            if (string.IsNullOrWhiteSpace(toolchain.Home) || toolchain.LanguageVersion is not int level)
+            {
+                continue;
+            }
+            defaultLevel ??= level;
+            homes.TryAdd(level, toolchain.Home);
+        }
+        if (homes.Count == 0)
+        {
+            JvmToolchain? fallback = snapshot.Modules.Select(m => m.CompileToolchain).FirstOrDefault(t => !string.IsNullOrWhiteSpace(t.Home));
+            if (fallback?.Home is { Length: > 0 } home)
+            {
+                return [new { name = "JavaSE-21", path = home, @default = true }];
+            }
+            return [];
+        }
+        return [.. homes.Select(pair => new
+        {
+            name = ExecutionEnvironment(pair.Key),
+            path = pair.Value,
+            @default = pair.Key == defaultLevel,
+        })];
+    }
+
+    private static string Relative(string root, string path) =>
+        Path.GetRelativePath(root, path).Replace('\\', '/');
+
+    /// <summary>The feature version a JDK's <c>release</c> file names; a module compiled at release 17 on JDK 24 has
+    /// home 24 and level 17, and naming JDK 24 "JavaSE-17" would mislead JDT LS.</summary>
+    internal static int? Release(string home)
+    {
+        string file = Path.Combine(home, "release");
+        if (!File.Exists(file))
+        {
+            return null;
+        }
+        foreach (string line in File.ReadLines(file))
+        {
+            if (line.StartsWith("JAVA_VERSION=", StringComparison.Ordinal))
+            {
+                string version = line["JAVA_VERSION=".Length..].Trim('"');
+                string feature = version.Split('.', '-', '+')[0];
+                if (feature == "1" && version.Split('.') is [_, var legacy, ..])
+                {
+                    feature = legacy;
+                }
+                return int.TryParse(feature, NumberStyles.None, CultureInfo.InvariantCulture, out int value) ? value : null;
+            }
+        }
+        return null;
+    }
+
+    internal static string ExecutionEnvironment(int level) =>
+        level <= 8
+            ? "JavaSE-1." + level.ToString(CultureInfo.InvariantCulture)
+            : "JavaSE-" + level.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>The formatter profile as Wayfarer carries it.</summary>
+    internal static string FormatterText()
+    {
+        using Stream stream = typeof(JvmLanguageConfiguration).Assembly.GetManifestResourceStream(FormatterResource)
+            ?? throw new InvalidOperationException($"The {FormatterResource} resource is missing.");
+        using StreamReader reader = new(stream, Encoding.UTF8);
+        return reader.ReadToEnd();
+    }
+
+    /// <summary>Writes the profile under a folder named for its content, so a changed profile is a new file and a
+    /// running server's is never written over; the file's URL, or null.</summary>
+    private static string? WriteFormatter(string cache)
+    {
+        try
+        {
+            string text = FormatterText();
+            string key = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16];
+            string path = Path.Combine(cache, key, "intellij-java.xml");
+            if (!File.Exists(path) || File.ReadAllText(path) != text)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                string staged = path + "." + Environment.ProcessId + ".tmp";
+                File.WriteAllText(staged, text, new UTF8Encoding(false));
+                File.Move(staged, path, overwrite: true);
+            }
+            return new Uri(path).AbsoluteUri;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The Kotlin section as VS Code hands it over, its dotted names nested, and with each dotted name as
+    /// well, so the server finds an option however it looks one up.</summary>
+    private static Dictionary<string, object> BuildKotlin()
+    {
+        (string Name, bool On)[] options =
+        [
+            ("hints.parameters", true),
+            ("hints.parameters.compiled", true),
+            ("hints.parameters.excluded", false),
+            ("hints.settings.types.property", true),
+            ("hints.settings.types.variable", true),
+            ("hints.type.function.return", true),
+            ("hints.type.function.parameter", true),
+            ("hints.lambda.receivers.parameters", true),
+            ("hints.settings.lambda.return", false),
+            ("hints.settings.value.ranges", false),
+            ("hints.value.kotlin.time", false),
+            ("hints.call.chains", false),
+        ];
+        Dictionary<string, object> section = [];
+        foreach ((string name, bool on) in options)
+        {
+            section[name] = on;
+            Dictionary<string, object> level = section;
+            string[] parts = name.Split('.');
+            for (int i = 0; i < parts.Length - 1; i++)
+            {
+                if (!level.TryGetValue(parts[i], out object? next) || next is not Dictionary<string, object> inner)
+                {
+                    // A name that is itself an option (hints.parameters) is not also a level (VS Code keeps the option).
+                    if (next is not null)
+                    {
+                        level = null!;
+                        break;
+                    }
+                    level[parts[i]] = inner = [];
+                }
+                level = inner;
+            }
+            level?.TryAdd(parts[^1], on);
+        }
+        return section;
+    }
+}

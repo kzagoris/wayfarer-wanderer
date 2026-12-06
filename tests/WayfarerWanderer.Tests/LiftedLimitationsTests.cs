@@ -159,7 +159,7 @@ public sealed class LiftedLimitationsTests
     }
 
     [Fact]
-    public void IdeaLanguageSettingsAttachesSiblingSourcesAndUsesJavaSe18ForJava8()
+    public void JvmLanguageConfigurationAttachesSiblingSourcesAndUsesJavaSe18ForJava8()
     {
         string root = Directory.CreateTempSubdirectory("wayfarer-idea-sources-").FullName;
         try
@@ -189,10 +189,11 @@ public sealed class LiftedLimitationsTests
                         MainClasses: []),
                 ]);
 
-            string libsJson = JsonSerializer.Serialize(IdeaLanguageSettings.ReferencedLibraries(snapshot));
+            JvmLanguageConfiguration configuration = new(snapshot, "java", Path.Combine(root, "formatter"));
+            string libsJson = JsonSerializer.Serialize(configuration.Section("java.project.referencedLibraries"));
             Assert.Contains("demo-1.0-sources.jar", libsJson, StringComparison.Ordinal);
 
-            string runtimesJson = JsonSerializer.Serialize(IdeaLanguageSettings.Runtimes(snapshot));
+            string runtimesJson = JsonSerializer.Serialize(configuration.Section("java.configuration.runtimes"));
             Assert.Contains("JavaSE-1.8", runtimesJson, StringComparison.Ordinal);
         }
         finally
