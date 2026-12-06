@@ -39,7 +39,7 @@ public static class FormPreviewer
         ArgumentNullException.ThrowIfNull(module);
         string? home = new[] { module.RuntimeToolchain.Home, module.CompileToolchain.Home, module.ImportToolchain.Home }
             .FirstOrDefault(found => !string.IsNullOrWhiteSpace(found));
-        if (home is not null && BuildLanguageSettings.Release(home) is int feature && feature < MinimumJdkFeature)
+        if (home is not null && JvmLanguageConfiguration.Release(home) is int feature && feature < MinimumJdkFeature)
         {
             return (null, $"{module.Name} uses Java {feature}; the form previewer needs JDK {MinimumJdkFeature} or later");
         }

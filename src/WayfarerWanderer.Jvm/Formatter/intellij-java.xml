@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
   IntelliJ IDEA's Java code style defaults, approximated with Eclipse JDT formatter options, for Reformat Code on Java
-  (JdtFormatter.cs hands this profile to JDT LS through java.format.settings.url).
+  (JvmLanguageConfiguration.cs hands this profile to JDT LS through java.format.settings.url).
 
   Adapted from OpenIDEA's crates/ide-lsp/src/jdtls/intellij.xml (https://github.com/l0ng-ai/openidea, commit 27164e8),
   Apache License 2.0, Copyright 2026 OpenIDEA contributors; Wayfarer renamed the profile. See NOTICES.md beside it.

@@ -24,6 +24,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     private readonly Task errors;
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private WorkspaceSnapshot? snapshot;
+    private JvmLanguageConfiguration configuration;
     private string lastError = "";
     private bool expiredBuild;
     private int nextId;
@@ -40,6 +41,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         this.ownsState = ownsState;
         this.stateLock = stateLock;
         this.snapshot = snapshot;
+        configuration = new(snapshot, language);
         javaImport = language == "java" && snapshot is not null ? new(snapshot, previousJavaProblems) : null;
         folders = [new { uri = new Uri(root).AbsoluteUri, name = Path.GetFileName(root) }];
         input = process.StandardInput.BaseStream;
@@ -85,7 +87,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
                 BundleProblem = bundleProblem, bundles = bundles,
                 JdtlsInstall = language == "java" ? JdtlsInstalls.Find() : null,
             };
-            object initializationOptions = InitializationOptions(bundles, snapshot);
+            object initializationOptions = client.configuration.Init(bundles);
             JsonElement initialized = await client.RequestAsync("initialize", new
             {
                 processId = Environment.ProcessId, rootUri = new Uri(root).AbsoluteUri, rootPath = root,
@@ -288,13 +290,6 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
 
     private static bool Flag(JsonElement owner, string name) => owner.TryGetProperty(name, out JsonElement flag) && flag.ValueKind == JsonValueKind.True;
 
-    private static object InitializationOptions(string[] bundles, WorkspaceSnapshot? snapshot) => snapshot switch
-    {
-        { BuildSystem: JvmBuildSystem.Idea } => new { bundles, settings = IdeaLanguageSettings.Document(snapshot) },
-        not null => new { bundles, settings = BuildLanguageSettings.Document(snapshot) },
-        null => new { bundles },
-    };
-
     /// <summary>
     /// Tells the server the build model changed after a reimport: the settings the snapshot decides (JDKs, or an IntelliJ
     /// module's roots and libraries), then each build file the evaluation read as changed. JDT LS reimports the projects
@@ -305,21 +300,21 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     public async Task ReloadModelAsync(WorkspaceSnapshot next, CancellationToken cancel)
     {
         snapshot = next;
+        configuration = new(next, language);
         javaImport?.BeginAttempt(next);
         if (language == "kotlin")
         {
-            await RequestAsync("intellij/reloadWorkspace", new { initializationOptions = InitializationOptions(bundles, next) }, cancel).ConfigureAwait(false);
+            await RequestAsync("intellij/reloadWorkspace", new { initializationOptions = configuration.Init(bundles) }, cancel).ConfigureAwait(false);
             return;
         }
-        object settings = next.BuildSystem == JvmBuildSystem.Idea ? IdeaLanguageSettings.Document(next) : BuildLanguageSettings.Document(next);
-        await NotifyAsync("workspace/didChangeConfiguration", new { settings }, cancel).ConfigureAwait(false);
+        await NotifyAsync("workspace/didChangeConfiguration", new { settings = configuration.Document() }, cancel).ConfigureAwait(false);
         object[] changes = [.. BuildFiles(next).Select(path => new { uri = new Uri(path).AbsoluteUri, type = 2 })];
         if (changes.Length == 0)
         {
             return;
         }
         await NotifyAsync("workspace/didChangeWatchedFiles", new { changes }, cancel).ConfigureAwait(false);
-        if (language == "java" && next.BuildSystem != JvmBuildSystem.Idea)
+        if (language == "java" && configuration.ImportsBuildFiles)
         {
             object[] identifiers = [.. BuildFiles(next).Select(path => new { uri = new Uri(path).AbsoluteUri })];
             await NotifyAsync("java/projectConfigurationsUpdate", new { identifiers }, cancel).ConfigureAwait(false);
@@ -578,14 +573,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
                 result = message.GetProperty("params").GetProperty("items").EnumerateArray().Select(item =>
                 {
                     string? section = item.TryGetProperty("section", out JsonElement name) ? name.GetString() : null;
-                    if (language == "kotlin" && section == KotlinInlayHints.Section)
-                        return KotlinInlayHints.Settings;
-                    return snapshot switch
-                    {
-                        { BuildSystem: JvmBuildSystem.Idea } => IdeaLanguageSettings.Value(snapshot, section),
-                        not null => BuildLanguageSettings.Value(snapshot, section),
-                        null => null,
-                    };
+                    return configuration.Section(section);
                 }).ToArray(); break;
             case "workspace/workspaceFolders": result = folders; break;
             case "workspace/applyEdit": result = new { applied = false, failureReason = "Edits require a reviewed preview." }; break;

@@ -88,27 +88,42 @@ public sealed class InlayHintTests
     [Fact]
     public void TheServersAreToldToGiveBothKindsOfHints()
     {
-        JsonElement kotlin = JsonSerializer.SerializeToElement(KotlinInlayHints.Settings);
+        JvmLanguageConfiguration kotlin = new(null, "kotlin");
+        JsonElement section = JsonSerializer.SerializeToElement(kotlin.Section(JvmLanguageConfiguration.KotlinSection));
         // Each option by its dotted name, and nested as VS Code nests them.
-        Assert.True(kotlin.GetProperty("hints.parameters").GetBoolean());
-        Assert.True(kotlin.GetProperty("hints.settings.types.variable").GetBoolean());
-        Assert.False(kotlin.GetProperty("hints.settings.lambda.return").GetBoolean());
-        JsonElement nested = kotlin.GetProperty("hints");
+        Assert.True(section.GetProperty("hints.parameters").GetBoolean());
+        Assert.True(section.GetProperty("hints.settings.types.variable").GetBoolean());
+        Assert.False(section.GetProperty("hints.settings.lambda.return").GetBoolean());
+        JsonElement nested = section.GetProperty("hints");
         Assert.True(nested.GetProperty("parameters").GetBoolean());
         Assert.True(nested.GetProperty("settings").GetProperty("types").GetProperty("variable").GetBoolean());
         Assert.True(nested.GetProperty("type").GetProperty("function").GetProperty("parameter").GetBoolean());
         Assert.False(nested.GetProperty("call").GetProperty("chains").GetBoolean());
+        // The Kotlin server is never sent JDT LS's settings.
+        Assert.Null(kotlin.Section("java.inlayHints.variableTypes.enabled"));
+        Assert.Null(kotlin.Section("java.format.settings.url"));
 
-        JsonElement java = JsonSerializer.SerializeToElement(JdtInlayHints.Settings);
-        Assert.Equal("literals", java.GetProperty("parameterNames").GetProperty("enabled").GetString());
-        Assert.True(java.GetProperty("variableTypes").GetProperty("enabled").GetBoolean());
-        Assert.True(java.GetProperty("parameterTypes").GetProperty("enabled").GetBoolean());
-        Assert.Equal(true, JdtInlayHints.Value("java.inlayHints.variableTypes.enabled"));
-        Assert.Null(JdtInlayHints.Value("java.home"));
+        string cache = Directory.CreateTempSubdirectory("wayfarer-config-").FullName;
+        try
+        {
+            JvmLanguageConfiguration java = new(null, "java", cache);
+            JsonElement javaSettings = JsonSerializer.SerializeToElement(java.Init([]))
+                .GetProperty("settings").GetProperty("java");
+            JsonElement hints = javaSettings.GetProperty("inlayHints");
+            Assert.Equal("literals", hints.GetProperty("parameterNames").GetProperty("enabled").GetString());
+            Assert.True(hints.GetProperty("variableTypes").GetProperty("enabled").GetBoolean());
+            Assert.True(hints.GetProperty("parameterTypes").GetProperty("enabled").GetBoolean());
+            Assert.Equal(true, java.Section("java.inlayHints.variableTypes.enabled"));
+            Assert.Null(java.Section("java.home"));
 
-        // JDT LS's signature help, off by default, says what a parameter name hint's card shows.
-        Assert.True(JsonSerializer.SerializeToElement(JdtInlayHints.SignatureHelp).GetProperty("enabled").GetBoolean());
-        Assert.Equal(true, JdtInlayHints.Value("java.signatureHelp.enabled"));
+            // JDT LS's signature help, off by default, says what a parameter name hint's card shows.
+            Assert.True(javaSettings.GetProperty("signatureHelp").GetProperty("enabled").GetBoolean());
+            Assert.Equal(true, java.Section("java.signatureHelp.enabled"));
+        }
+        finally
+        {
+            Directory.Delete(cache, true);
+        }
     }
 
     [Fact]

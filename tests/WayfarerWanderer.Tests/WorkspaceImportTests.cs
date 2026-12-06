@@ -223,8 +223,9 @@ public sealed class WorkspaceImportTests
             Assert.Equal([coreClasses], app.Classpath.Compile);
             Assert.Contains(coreClasses, app.Classpath.Runtime);
             Assert.Equal(["core", "app"], IdeaJvmBuildAdapter.CompileOrder(snapshot, app).Select(module => module.Id));
-            Assert.Empty(IdeaLanguageSettings.Libraries(snapshot));
-            Assert.Equal(["app/src", "core/src"], IdeaLanguageSettings.SourcePaths(snapshot));
+            JvmLanguageConfiguration configuration = new(snapshot, "java", Path.Combine(root, "formatter"));
+            Assert.Empty((string[])configuration.Section("java.project.referencedLibraries")!);
+            Assert.Equal(["app/src", "core/src"], (string[])configuration.Section("java.project.sourcePaths")!);
             Assert.NotNull(app.CompileToolchain.Home);
 
             ProcessResult built = await new JvmBuild().RunAsync(snapshot, new JvmBuildRequest(root, "app", "classes", []), cancellationToken: TestContext.Current.CancellationToken);

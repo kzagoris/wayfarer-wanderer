@@ -93,7 +93,7 @@ Rename's, plus `workspace/applyEdit`, which `JvmLanguageClient` refuses today.
 ## Maven library sources in Wayfarer's editor
 
 **Status:** wired for local `-sources.jar` and `jdt://` declarations (2026-11-29). `IdeaPlatform.ReadLibraries` reads
-`SOURCES` and `JAVADOC` roots, `IdeaLanguageSettings.ReferencedLibraries` attaches sibling `-sources.jar` files to JDT LS,
+`SOURCES` and `JAVADOC` roots, `JvmLanguageConfiguration` attaches sibling `-sources.jar` files to JDT LS,
 and Go to Declaration resolves `jdt://` URIs via `java/classFileContents`.
 
 Remaining nice-to-have:
@@ -140,7 +140,7 @@ Left for later (the handoff's §7), roughly in order of use:
 **Status:** Reformat Code works (2026-12-03, `EditorWindow.Reformat.cs`, `Reformatting.cs`). It is in Code › Reformat
 Code, with each keymap's keys (Ctrl+Alt+L in IntelliJ IDEA's). It lays out the selected lines, or the whole file, through
 the language server, as one undo step. JDT LS lays Java out in IntelliJ IDEA's default style by Wayfarer's Eclipse
-profile (`src/WayfarerWanderer.Jvm/Formatter/intellij-java.xml`, adapted from OpenIDEA, `JdtFormatter.cs`); kotlin-lsp
+profile (`src/WayfarerWanderer.Jvm/Formatter/intellij-java.xml`, adapted from OpenIDEA, `JvmLanguageConfiguration.cs`); kotlin-lsp
 uses IntelliJ's own formatter. The file's indentation goes with each request, and JDT LS follows it. Settings › Editor ›
 Reformat on save applies whole-file formatting to changed files on Save and Save All, with a three-second wait per file.
 

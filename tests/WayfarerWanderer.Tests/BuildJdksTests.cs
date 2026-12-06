@@ -100,11 +100,20 @@ public sealed class BuildJdksTests : IDisposable
         JvmModule module = new("app", "app", root, [], new JvmClasspath([], [], []), import, missing, missing, [], []);
         WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, "settings.gradle.kts", import, [module]);
 
-        Assert.Equal("-Porg.gradle.java.installations.paths=" + seventeen, BuildLanguageSettings.Value(snapshot, "java.import.gradle.arguments", table));
-        object runtime = Assert.Single(BuildLanguageSettings.Runtimes(snapshot, table));
-        Assert.Contains("JavaSE-17", runtime.ToString(), StringComparison.Ordinal);
-        Assert.Contains(seventeen, runtime.ToString(), StringComparison.Ordinal);
-        Assert.Empty(BuildLanguageSettings.Runtimes(snapshot, []));
+        string cache = Directory.CreateTempSubdirectory("wayfarer-config-").FullName;
+        try
+        {
+            JvmLanguageConfiguration configuration = new(snapshot, "java", cache);
+            Assert.Equal("-Porg.gradle.java.installations.paths=" + seventeen, configuration.Section("java.import.gradle.arguments", table));
+            object runtime = Assert.Single((object[])configuration.Section("java.configuration.runtimes", table)!);
+            Assert.Contains("JavaSE-17", runtime.ToString(), StringComparison.Ordinal);
+            Assert.Contains(seventeen, runtime.ToString(), StringComparison.Ordinal);
+            Assert.Empty((object[])configuration.Section("java.configuration.runtimes", [])!);
+        }
+        finally
+        {
+            Directory.Delete(cache, true);
+        }
     }
 
     private static Jdk Jdk(string name, string home, string version, string vendor) =>
