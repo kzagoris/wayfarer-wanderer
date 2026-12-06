@@ -34,7 +34,7 @@ public sealed class GradleTaskConfigurationTests
             "Pattern: clean<TaskName>: Cleans a task.",
         ];
 
-        Assert.Equal([":gui:run", ":runGui", ":tools:gui:runGui"], GradleTaskDiscovery.Parse(report));
+        Assert.Equal([":gui:run", ":runGui", ":tools:gui:runGui"], JvmBuild.ParseTaskReport(report));
     }
 
     [Fact]
@@ -50,7 +50,7 @@ public sealed class GradleTaskConfigurationTests
             "runGui",
         ];
 
-        Assert.Equal([":app:run", ":runGui"], GradleTaskDiscovery.Parse(report));
+        Assert.Equal([":app:run", ":runGui"], JvmBuild.ParseTaskReport(report));
     }
 
     [Fact]

@@ -171,16 +171,16 @@ public sealed partial class ProjectSession : IAsyncDisposable
     {
         using CancellationTokenSource combined = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellationToken);
         WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(combined.Token);
-        ProcessResult result = await build.RunAsync(snapshot,
-            new JvmBuildRequest(Root, ".", ":tasks", ["--all", "--quiet"]), cancellationToken: combined.Token);
-        if (result.ExitCode != 0)
-        {
-            string error = string.Join(Environment.NewLine,
-                result.Output.Where(line => line.Stream == ProcessOutputStream.StandardError).Select(line => line.Line));
-            throw new InvalidOperationException(error.Length > 0 ? error : $"Gradle exited with code {result.ExitCode}.");
-        }
-        return GradleTaskDiscovery.Parse([.. result.Output.Where(line => line.Stream == ProcessOutputStream.StandardOutput)
-            .Select(line => line.Line)]);
+        return await build.DiscoverGradleTasksAsync(snapshot, combined.Token);
+    }
+
+    /// <summary>Runs a saved Gradle task configuration (see <see cref="JvmBuild.SavedTaskRequest"/>) at the project's root,
+    /// its output in the Build tool window under <paramref name="heading"/>.</summary>
+    public async Task<ProcessResult> RunSavedGradleTaskAsync(string task, IReadOnlyList<string> arguments, string heading,
+        CancellationToken cancellationToken = default)
+    {
+        WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(cancellationToken);
+        return await BuildAsync(snapshot, JvmBuild.SavedTaskRequest(Root, task, arguments), heading, cancellationToken);
     }
 
     /// <summary>Runs a build task on a module, or on the whole project for <c>"."</c>, its output in the Build tool window
@@ -193,11 +193,18 @@ public sealed partial class ProjectSession : IAsyncDisposable
         string? heading = null)
     {
         WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(cancellationToken);
+        return await BuildAsync(snapshot, new JvmBuildRequest(Root, module, task, arguments ?? []), heading, cancellationToken);
+    }
+
+    /// <summary>Runs <paramref name="request"/> on <paramref name="snapshot"/>, its output in the Build tool window under
+    /// <paramref name="heading"/> (by default one made from its module and task).</summary>
+    private async Task<ProcessResult> BuildAsync(WorkspaceSnapshot snapshot, JvmBuildRequest request, string? heading, CancellationToken cancellationToken)
+    {
         CancellationTokenSource running = BeginOperation(cancellationToken);
-        string target = module == "." ? Name : snapshot.Module(module)?.Name ?? module;
-        heading ??= task is "classes" or "compile"
+        string target = request.Module == "." ? Name : snapshot.Module(request.Module)?.Name ?? request.Module;
+        heading ??= request.Task is "classes" or "compile"
             ? $"Building {target}…"
-            : $"Building {target} ({task})…";
+            : $"Building {target} ({request.Task})…";
         System.Diagnostics.Stopwatch elapsed = System.Diagnostics.Stopwatch.StartNew();
         try
         {
@@ -208,7 +215,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
             });
             ProcessResult built = await build.RunAsync(
                 snapshot,
-                new JvmBuildRequest(Root, module, task, arguments ?? []),
+                request,
                 output => OnUi(() => BuildWindow.Append(output.Line)),
                 running.Token);
             elapsed.Stop();

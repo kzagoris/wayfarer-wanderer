@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using Passenger.Core;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.Jvm;
@@ -12,12 +11,6 @@ public sealed partial class EditorWindow
 {
     /// <summary>A test hold after an agent's launch preparation, before it saves files or starts work.</summary>
     internal Func<Task>? AgentLaunchPrepared { get; set; }
-
-    /// <summary>A JUnit test method discovered from a module's test source roots before or alongside a test run.</summary>
-    internal sealed record DiscoveredTest(string ModuleId, string ClassName, string MethodName, string Path, int Line)
-    {
-        public string FullName => $"{ClassName}.{MethodName}";
-    }
 
     /// <summary>Resolves a launch target for an agent's run or debug_start: a saved Gradle configuration (run only), a
     /// module:class or class name from the snapshot, or the window's current selection when <paramref name="configuration"/>
@@ -146,10 +139,7 @@ public sealed partial class EditorWindow
         UiThread.Check();
         ToolDock.ShowBehind(ToolWindowIds.Build);
         lastLaunchDebugs = false;
-        string guard = Path.Combine(AppContext.BaseDirectory, "Gradle", "saved-task.gradle");
-        Task<ProcessResult> running = session.BuildAsync(".", configuration.Task,
-            ["-I", guard, $"-Dwayfarer.savedTask={configuration.Task}", .. configuration.Arguments],
-            heading: $"Running {configuration.Name}…");
+        Task<ProcessResult> running = session.RunSavedGradleTaskAsync(configuration.Task, configuration.Arguments, $"Running {configuration.Name}…");
         UpdateToolbar();
         _ = running.ContinueWith(_ => UiThread.Post(UpdateToolbar), TaskScheduler.Default);
         return running;
@@ -196,9 +186,9 @@ public sealed partial class EditorWindow
 
     /// <summary>Scans the snapshot's Java and Kotlin test roots for JUnit test methods (<c>@Test</c>,
     /// <c>@ParameterizedTest</c>, <c>@RepeatedTest</c>, <c>@TestFactory</c>), reading open documents where open.</summary>
-    internal IReadOnlyList<DiscoveredTest> DiscoverTestsForAgent(WorkspaceSnapshot snapshot)
+    internal IReadOnlyList<JunitTestSource> DiscoverTestsForAgent(WorkspaceSnapshot snapshot)
     {
-        List<DiscoveredTest> discovered = [];
+        List<JunitTestSource> discovered = [];
         foreach (JvmModule module in snapshot.Modules)
         {
             foreach (JvmSourceRoot root in module.SourceRoots.Where(r => r.Kind is JvmSourceKind.TestJava or JvmSourceKind.TestKotlin))
@@ -231,86 +221,10 @@ public sealed partial class EditorWindow
                             continue;
                         }
                     }
-                    discovered.AddRange(ScanTestsInSource(module.Id, file, text, root.Kind == JvmSourceKind.TestKotlin));
+                    discovered.AddRange(JunitTestDiscovery.Scan(module.Id, file, text, root.Kind == JvmSourceKind.TestKotlin));
                 }
             }
         }
         return discovered;
     }
-
-    private static IReadOnlyList<DiscoveredTest> ScanTestsInSource(string moduleId, string path, string text, bool kotlin)
-    {
-        string[] lines = text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
-        string packageName = string.Empty;
-        string? className = null;
-        bool pendingTest = false;
-        List<DiscoveredTest> found = [];
-
-        for (int i = 0; i < lines.Length; i++)
-        {
-            string trimmed = lines[i].Trim();
-            if (trimmed.Length == 0 || trimmed.StartsWith("//", StringComparison.Ordinal) || trimmed.StartsWith("/*", StringComparison.Ordinal) || trimmed.StartsWith('*'))
-            {
-                continue;
-            }
-            if (packageName.Length == 0 && PackagePattern().Match(trimmed) is { Success: true } pkg)
-            {
-                packageName = pkg.Groups["name"].Value;
-                continue;
-            }
-            if (ClassPattern().Match(trimmed) is { Success: true } cls)
-            {
-                string simple = cls.Groups["name"].Value;
-                className = packageName.Length > 0 ? $"{packageName}.{simple}" : simple;
-                pendingTest = false;
-                continue;
-            }
-            if (TestAnnotationPattern().IsMatch(trimmed))
-            {
-                pendingTest = true;
-                // Annotation and method declaration may share one line (e.g. `@Test void foo()`).
-                Match inline = kotlin ? KotlinMethodPattern().Match(trimmed) : JavaMethodPattern().Match(trimmed);
-                if (inline.Success && className is not null)
-                {
-                    found.Add(new DiscoveredTest(moduleId, className, inline.Groups["name"].Value, path, i + 1));
-                    pendingTest = false;
-                }
-                continue;
-            }
-            if (pendingTest)
-            {
-                if (trimmed.StartsWith('@'))
-                {
-                    continue;
-                }
-                Match method = kotlin ? KotlinMethodPattern().Match(trimmed) : JavaMethodPattern().Match(trimmed);
-                if (method.Success)
-                {
-                    string owner = className ?? (packageName.Length > 0 ? $"{packageName}.{Path.GetFileNameWithoutExtension(path)}" : Path.GetFileNameWithoutExtension(path));
-                    found.Add(new DiscoveredTest(moduleId, owner, method.Groups["name"].Value, path, i + 1));
-                    pendingTest = false;
-                }
-                else if (trimmed.Contains(';') || trimmed.Contains('{'))
-                {
-                    pendingTest = false;
-                }
-            }
-        }
-        return found;
-    }
-
-    [GeneratedRegex(@"^package\s+(?<name>[\w.]+)\s*;?")]
-    private static partial Regex PackagePattern();
-
-    [GeneratedRegex(@"\b(?:class|object)\s+(?<name>[A-Za-z_][\w$]*)")]
-    private static partial Regex ClassPattern();
-
-    [GeneratedRegex(@"@(?:org\.junit\.jupiter\.api\.|org\.junit\.)?(?:Test|ParameterizedTest|RepeatedTest|TestFactory)\b")]
-    private static partial Regex TestAnnotationPattern();
-
-    [GeneratedRegex(@"\bfun\s+(?:`(?<name>[^`]+)`|(?<name>[A-Za-z_][\w$]*))\s*\(")]
-    private static partial Regex KotlinMethodPattern();
-
-    [GeneratedRegex(@"\b(?:void|[A-Za-z_][\w$<>, ?\[\]]*)\s+(?<name>[A-Za-z_][\w$]*)\s*\(")]
-    private static partial Regex JavaMethodPattern();
 }

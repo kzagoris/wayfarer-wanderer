@@ -46,6 +46,12 @@ public sealed record JvmLaunchConfiguration
 public interface IJvmLaunchAdapter
 {
     ProcessStartInfo Command(WorkspaceSnapshot snapshot, JvmLaunchConfiguration configuration);
+
+    /// <summary>What the launch starts, once what it needs is compiled: the program's command, or the failed build's
+    /// result. The default is the command alone; <see cref="WrapperJvmLaunchAdapter"/> compiles first where it launches
+    /// directly.</summary>
+    Task<JvmPreparedLaunch> PrepareAsync(IChildProcessRunner runner, WorkspaceSnapshot snapshot,
+        JvmLaunchConfiguration configuration, Action<ProcessOutput>? output, CancellationToken cancellationToken);
 }
 
 public sealed class DirectJvmLaunchAdapter : IJvmLaunchAdapter
@@ -97,6 +103,13 @@ public sealed class DirectJvmLaunchAdapter : IJvmLaunchAdapter
             ? Path.GetFullPath(configuration.WorkingDirectory)
             : module.Root;
         return ChildProcesses.Command(java, arguments, workingDirectory, configuration.Environment);
+    }
+
+    public Task<JvmPreparedLaunch> PrepareAsync(IChildProcessRunner runner, WorkspaceSnapshot snapshot,
+        JvmLaunchConfiguration configuration, Action<ProcessOutput>? output, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(runner);
+        return Task.FromResult(new JvmPreparedLaunch(Command(snapshot, configuration), null));
     }
 
     /// <summary>Compiles the main class's source set with the project's build (its classes and those it depends on), then
@@ -374,6 +387,28 @@ public sealed class WrapperJvmLaunchAdapter : IJvmLaunchAdapter
         return start;
     }
 
+    /// <summary>The launch once its build prepared it: a direct launch compiles the main class's source set first (see
+    /// <see cref="LaunchesDirectly"/>), and anything else starts its command as it is.</summary>
+    public async Task<JvmPreparedLaunch> PrepareAsync(IChildProcessRunner runner, WorkspaceSnapshot snapshot,
+        JvmLaunchConfiguration configuration, Action<ProcessOutput>? output, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(runner);
+        if (!LaunchesDirectly(snapshot, configuration))
+        {
+            return new JvmPreparedLaunch(Command(snapshot, configuration), null);
+        }
+        JvmModule module = snapshot.Module(configuration.Module)
+            ?? throw new InvalidDataException($"Unknown module '{configuration.Module}'.");
+        ProcessResult compiled = await new JvmBuild(runner).RunAsync(
+            snapshot, DirectJvmLaunchAdapter.CompileRequest(snapshot, module, configuration.MainClass), output, cancellationToken).ConfigureAwait(false);
+        if (compiled.ExitCode != 0)
+        {
+            return new JvmPreparedLaunch(null, compiled);
+        }
+        DirectJvmLaunchAdapter.CheckRuntimeClasspath(snapshot, module, configuration.MainClass);
+        return new JvmPreparedLaunch(new DirectJvmLaunchAdapter().Command(snapshot, configuration), null);
+    }
+
     /// <summary>The Gradle run of an implicit configuration: <see cref="GradleRunTask"/> of the module's own project, its
     /// main class, source set, arguments, VM options (the Spring profile among them), environment and working folder
     /// handed to <c>run.gradle</c> as one Base64 property. The configuration cache is off for it: the task reads that
@@ -484,20 +519,7 @@ public sealed class JvmLaunch
         {
             LaunchJdks.Home(named, configuration, JdkRegistry.Current);
         }
-        if (adapter is WrapperJvmLaunchAdapter && WrapperJvmLaunchAdapter.LaunchesDirectly(snapshot, configuration))
-        {
-            JvmModule module = snapshot.Module(configuration.Module)
-                ?? throw new InvalidDataException($"Unknown module '{configuration.Module}'.");
-            ProcessResult compiled = await new JvmBuild(runner).RunAsync(
-                snapshot, DirectJvmLaunchAdapter.CompileRequest(snapshot, module, configuration.MainClass), output, cancellationToken).ConfigureAwait(false);
-            if (compiled.ExitCode != 0)
-            {
-                return new JvmPreparedLaunch(null, compiled);
-            }
-            DirectJvmLaunchAdapter.CheckRuntimeClasspath(snapshot, module, configuration.MainClass);
-            return new JvmPreparedLaunch(new DirectJvmLaunchAdapter().Command(snapshot, configuration), null);
-        }
-        return new JvmPreparedLaunch(adapter.Command(snapshot, configuration), null);
+        return await adapter.PrepareAsync(runner, snapshot, configuration, output, cancellationToken).ConfigureAwait(false);
     }
 }
 

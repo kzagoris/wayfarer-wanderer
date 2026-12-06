@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Passenger.Core;
 
 namespace WayfarerWanderer.Jvm;
@@ -9,6 +10,11 @@ namespace WayfarerWanderer.Jvm;
 /// project of the build.</summary>
 public sealed record JvmBuildRequest(string WorkspaceRoot, string Module, string Task, IReadOnlyList<string> AdditionalArguments);
 
+/// <summary>One build run: the snapshot, the request (its module already normalized, a module whose root is the project's
+/// asked for as <c>"."</c>), and whether the request asked for the whole project (<see cref="JvmBuildRequest.Module"/>
+/// was <c>"."</c> before that normalization).</summary>
+public sealed record JvmBuildInvocation(WorkspaceSnapshot Snapshot, JvmBuildRequest Request, bool WholeProject);
+
 public interface IJvmBuildAdapter
 {
     JvmBuildSystem BuildSystem { get; }
@@ -17,6 +23,11 @@ public interface IJvmBuildAdapter
 
     /// <summary>The command that runs the request with the build the snapshot was imported from.</summary>
     ProcessStartInfo Command(WorkspaceSnapshot snapshot, JvmBuildRequest request);
+
+    /// <summary>Runs the request, in as many steps as the build needs: one command for most, and an IntelliJ module's
+    /// javac and forms, or every module of a whole-project build, for <see cref="IdeaJvmBuildAdapter"/>.</summary>
+    Task<ProcessResult> RunAsync(IChildProcessRunner runner, JvmBuildInvocation invocation,
+        Action<ProcessOutput>? output, CancellationToken cancellationToken);
 }
 
 public abstract class JvmBuildAdapter : IJvmBuildAdapter
@@ -30,6 +41,18 @@ public abstract class JvmBuildAdapter : IJvmBuildAdapter
     public bool CanBuild(string workspaceRoot) => File.Exists(WrapperPath(workspaceRoot));
 
     public ProcessStartInfo Command(WorkspaceSnapshot snapshot, JvmBuildRequest request) => Command(request);
+
+    public virtual async Task<ProcessResult> RunAsync(IChildProcessRunner runner, JvmBuildInvocation invocation,
+        Action<ProcessOutput>? output, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(runner);
+        ArgumentNullException.ThrowIfNull(invocation);
+        ProcessStartInfo start = Command(invocation.Snapshot, invocation.Request);
+        // The wrapper runs on the JDK the import ran it on, never on the tooling JVM that runs the host.
+        JvmModule? module = invocation.Snapshot.Module(invocation.Request.Module) ?? invocation.Snapshot.Modules.FirstOrDefault();
+        ProjectJdk.Apply(start, module?.ImportToolchain.Home);
+        return await runner.RunAsync(start, output, cancellationToken).ConfigureAwait(false);
+    }
 
     /// <summary>The JDK table the build is told about (<see cref="BuildJdks"/>); the app's by default.</summary>
     public JdkRegistry Registry { get; init; } = JdkRegistry.Current;
@@ -195,6 +218,105 @@ public sealed class IdeaJvmBuildAdapter : IJvmBuildAdapter
         return ChildProcesses.Command(javac, arguments, module.Root);
     }
 
+    public async Task<ProcessResult> RunAsync(IChildProcessRunner runner, JvmBuildInvocation invocation,
+        Action<ProcessOutput>? output, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(runner);
+        ArgumentNullException.ThrowIfNull(invocation);
+        WorkspaceSnapshot snapshot = invocation.Snapshot;
+        JvmBuildRequest request = invocation.Request;
+        if (invocation.WholeProject && request.Task is "classes" or "compile")
+        {
+            return await CompileEveryModuleAsync(runner, snapshot, request, output, cancellationToken).ConfigureAwait(false);
+        }
+        if (snapshot.Module(request.Module) is { } target)
+        {
+            // An IntelliJ module's dependency modules compile first, each with javac and then its forms, as IntelliJ's
+            // build does.
+            foreach (JvmModule dependency in CompileOrder(snapshot, target).Where(m => m.Id != target.Id && HasCompilableContent(m)))
+            {
+                ProcessResult compiled = await CompileModuleAsync(runner, snapshot, request with { Module = dependency.Id }, output, cancellationToken).ConfigureAwait(false);
+                if (compiled.ExitCode != 0)
+                {
+                    return compiled;
+                }
+            }
+            return await CompileModuleAsync(runner, snapshot, request, output, cancellationToken).ConfigureAwait(false);
+        }
+        ProcessStartInfo start = Command(snapshot, request);
+        JvmModule? module = snapshot.Module(request.Module) ?? snapshot.Modules.FirstOrDefault();
+        ProjectJdk.Apply(start, module?.ImportToolchain.Home);
+        return await runner.RunAsync(start, output, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>One module compiled as IntelliJ's build compiles it: javac, then, when the module has GUI Designer forms,
+    /// the form compiler over the classes javac wrote (<see cref="FormCompiler"/>). A form's error fails the build as a
+    /// javac error does; the result carries both runs' output.</summary>
+    private async Task<ProcessResult> CompileModuleAsync(IChildProcessRunner runner, WorkspaceSnapshot snapshot,
+        JvmBuildRequest request, Action<ProcessOutput>? output, CancellationToken cancellationToken)
+    {
+        JvmModule? module = snapshot.Module(request.Module);
+        if (module?.Classpath.Runtime.FirstOrDefault() is { Length: > 0 } outputDir)
+        {
+            CleanOutputClasses(snapshot, module, outputDir);
+        }
+        ProcessResult compiled;
+        if (module is not null && !HasSources(module) && FormCompiler.HasForms(module))
+        {
+            string moduleOutput = module.Classpath.Runtime.FirstOrDefault()
+                ?? throw new InvalidDataException($"Module '{module.Name}' has no output directory.");
+            PrepareOutput(module, moduleOutput);
+            compiled = new ProcessResult(0, [], TimeSpan.Zero);
+        }
+        else
+        {
+            ProcessStartInfo javac = Command(snapshot, request);
+            ProjectJdk.Apply(javac, module?.ImportToolchain.Home);
+            compiled = await runner.RunAsync(javac, output, cancellationToken).ConfigureAwait(false);
+        }
+        if (compiled.ExitCode != 0 || module is null || FormCompiler.Forms(module) is not { Count: > 0 } forms)
+        {
+            return compiled;
+        }
+        string jar = FormCompiler.Locate() ?? throw new InvalidDataException(FormCompiler.Missing(module));
+        string arguments = Path.Combine(Path.GetTempPath(), $"wayfarer-forms-{Guid.NewGuid():N}.txt");
+        try
+        {
+            FormCompiler.WriteArguments(arguments, FormCompiler.Arguments(snapshot, module, forms));
+            ProcessResult formed = await runner.RunAsync(FormCompiler.Command(module, jar, arguments), output, cancellationToken).ConfigureAwait(false);
+            return new ProcessResult(formed.ExitCode, [.. compiled.Output, .. formed.Output], compiled.Elapsed + formed.Elapsed);
+        }
+        finally
+        {
+            File.Delete(arguments);
+        }
+    }
+
+    /// <summary>An IntelliJ project built whole, as its Build Project does: each module with Java sources compiled with
+    /// javac and its forms compiled after, the modules it needs first, stopping at the first that fails.</summary>
+    private async Task<ProcessResult> CompileEveryModuleAsync(IChildProcessRunner runner, WorkspaceSnapshot snapshot,
+        JvmBuildRequest request, Action<ProcessOutput>? output, CancellationToken cancellationToken)
+    {
+        List<JvmModule> order = [.. snapshot.Modules
+            .SelectMany(module => CompileOrder(snapshot, module))
+            .DistinctBy(module => module.Id, StringComparer.Ordinal)
+            .Where(HasCompilableContent)];
+        if (order.Count == 0)
+        {
+            throw new InvalidDataException("The project has no Java sources to compile.");
+        }
+        ProcessResult compiled = null!;
+        foreach (JvmModule module in order)
+        {
+            compiled = await CompileModuleAsync(runner, snapshot, request with { Module = module.Id }, output, cancellationToken).ConfigureAwait(false);
+            if (compiled.ExitCode != 0)
+            {
+                return compiled;
+            }
+        }
+        return compiled;
+    }
+
     /// <summary>The modules a module's classes need compiled first, the deepest first: those whose classes its main
     /// compile classpath names (another module's <c>name:main</c>), theirs in turn.</summary>
     public static IReadOnlyList<JvmModule> CompileOrder(WorkspaceSnapshot snapshot, JvmModule module)
@@ -331,7 +453,7 @@ public sealed class IdeaJvmBuildAdapter : IJvmBuildAdapter
         Path.GetExtension(path).ToLowerInvariant() is ".java" or ".kt" or ".kts" or ".form";
 }
 
-public sealed class JvmBuild
+public sealed partial class JvmBuild
 {
     private readonly IChildProcessRunner runner;
     private readonly IReadOnlyList<IJvmBuildAdapter> adapters;
@@ -365,73 +487,65 @@ public sealed class JvmBuild
         }
         IJvmBuildAdapter adapter = adapters.FirstOrDefault(candidate => candidate.BuildSystem == snapshot.BuildSystem && candidate.CanBuild(request.WorkspaceRoot))
             ?? throw new FileNotFoundException($"No {snapshot.BuildSystem} wrapper was found in '{request.WorkspaceRoot}'.");
-        if (adapter is IdeaJvmBuildAdapter && wholeProject && request.Task is "classes" or "compile")
-        {
-            return await CompileEveryModuleAsync(snapshot, adapter, request, output, cancellationToken).ConfigureAwait(false);
-        }
-        if (adapter is IdeaJvmBuildAdapter && snapshot.Module(request.Module) is { } target)
-        {
-            // An IntelliJ module's dependency modules compile first, each with javac and then its forms, as IntelliJ's
-            // build does.
-            foreach (JvmModule dependency in IdeaJvmBuildAdapter.CompileOrder(snapshot, target).Where(m => m.Id != target.Id && IdeaJvmBuildAdapter.HasCompilableContent(m)))
-            {
-                ProcessResult compiled = await CompileIdeaModuleAsync(snapshot, adapter, request with { Module = dependency.Id }, output, cancellationToken).ConfigureAwait(false);
-                if (compiled.ExitCode != 0)
-                {
-                    return compiled;
-                }
-            }
-            return await CompileIdeaModuleAsync(snapshot, adapter, request, output, cancellationToken).ConfigureAwait(false);
-        }
-        ProcessStartInfo start = adapter.Command(snapshot, request);
-        // The wrapper runs on the JDK the import ran it on, never on the tooling JVM that runs the host.
-        JvmModule? module = snapshot.Module(request.Module) ?? snapshot.Modules.FirstOrDefault();
-        ProjectJdk.Apply(start, module?.ImportToolchain.Home);
-        return await runner.RunAsync(start, output, cancellationToken).ConfigureAwait(false);
+        return await adapter.RunAsync(runner, new JvmBuildInvocation(snapshot, request, wholeProject), output, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>One IntelliJ module compiled as IntelliJ's build compiles it: javac, then, when the module has GUI
-    /// Designer forms, the form compiler over the classes javac wrote (<see cref="FormCompiler"/>). A form's error fails
-    /// the build as a javac error does; the result carries both runs' output.</summary>
-    private async Task<ProcessResult> CompileIdeaModuleAsync(WorkspaceSnapshot snapshot, IJvmBuildAdapter adapter, JvmBuildRequest request,
-        Action<ProcessOutput>? output, CancellationToken cancellationToken)
+    /// <summary>The request that runs a saved Gradle task configuration at <paramref name="workspaceRoot"/>: the task
+    /// through <c>saved-task.gradle</c>, which registers it under the name the person picked so Gradle's abbreviation
+    /// cannot resolve it to another, and the configuration's arguments.</summary>
+    public static JvmBuildRequest SavedTaskRequest(string workspaceRoot, string task, IReadOnlyList<string> arguments) =>
+        new(workspaceRoot, ".", task,
+            ["-I", Path.Combine(AppContext.BaseDirectory, "Gradle", "saved-task.gradle"), "-Dwayfarer.savedTask=" + task, .. arguments]);
+
+    /// <summary>Every task path the Gradle build reports (<c>:tasks --all</c>), exact and sorted, as the Gradle run
+    /// configuration dialog lists them.</summary>
+    public async Task<IReadOnlyList<string>> DiscoverGradleTasksAsync(WorkspaceSnapshot snapshot, CancellationToken cancellationToken = default)
     {
-        JvmModule? module = snapshot.Module(request.Module);
-        if (module?.Classpath.Runtime.FirstOrDefault() is { Length: > 0 } outputDir)
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ProcessResult result = await RunAsync(snapshot, new JvmBuildRequest(snapshot.Root, ".", ":tasks", ["--all", "--quiet"]),
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (result.ExitCode != 0)
         {
-            IdeaJvmBuildAdapter.CleanOutputClasses(snapshot, module, outputDir);
+            string error = string.Join(Environment.NewLine,
+                result.Output.Where(line => line.Stream == ProcessOutputStream.StandardError).Select(line => line.Line));
+            throw new InvalidOperationException(error.Length > 0 ? error : $"Gradle exited with code {result.ExitCode}.");
         }
-        ProcessResult compiled;
-        if (module is not null && !IdeaJvmBuildAdapter.HasSources(module) && FormCompiler.HasForms(module))
-        {
-            string moduleOutput = module.Classpath.Runtime.FirstOrDefault()
-                ?? throw new InvalidDataException($"Module '{module.Name}' has no output directory.");
-            IdeaJvmBuildAdapter.PrepareOutput(module, moduleOutput);
-            compiled = new ProcessResult(0, [], TimeSpan.Zero);
-        }
-        else
-        {
-            ProcessStartInfo javac = adapter.Command(snapshot, request);
-            ProjectJdk.Apply(javac, module?.ImportToolchain.Home);
-            compiled = await runner.RunAsync(javac, output, cancellationToken).ConfigureAwait(false);
-        }
-        if (compiled.ExitCode != 0 || module is null || FormCompiler.Forms(module) is not { Count: > 0 } forms)
-        {
-            return compiled;
-        }
-        string jar = FormCompiler.Locate() ?? throw new InvalidDataException(FormCompiler.Missing(module));
-        string arguments = Path.Combine(Path.GetTempPath(), $"wayfarer-forms-{Guid.NewGuid():N}.txt");
-        try
-        {
-            FormCompiler.WriteArguments(arguments, FormCompiler.Arguments(snapshot, module, forms));
-            ProcessResult formed = await runner.RunAsync(FormCompiler.Command(module, jar, arguments), output, cancellationToken).ConfigureAwait(false);
-            return new ProcessResult(formed.ExitCode, [.. compiled.Output, .. formed.Output], compiled.Elapsed + formed.Elapsed);
-        }
-        finally
-        {
-            File.Delete(arguments);
-        }
+        return ParseTaskReport([.. result.Output.Where(line => line.Stream == ProcessOutputStream.StandardOutput)
+            .Select(line => line.Line)]);
     }
+
+    /// <summary>Reads exact task paths from Gradle's plain-text <c>tasks --all</c> report: the lines of a section whose
+    /// header ends in "tasks" (under its dashed underline), each <c>path - description</c> or bare <c>path</c>, qualified
+    /// with the root project's <c>:</c>.</summary>
+    public static IReadOnlyList<string> ParseTaskReport(IReadOnlyList<string> lines)
+    {
+        ArgumentNullException.ThrowIfNull(lines);
+        SortedSet<string> tasks = new(StringComparer.Ordinal);
+        bool inTasks = false;
+        for (int i = 0; i < lines.Count; i++)
+        {
+            string line = lines[i].Trim();
+            if (i + 1 < lines.Count && lines[i + 1].Trim() is { Length: > 2 } underline && underline.All(c => c == '-'))
+            {
+                inTasks = line.EndsWith(" tasks", StringComparison.OrdinalIgnoreCase);
+                i++;
+                continue;
+            }
+
+            if (line.Length == 0)
+            {
+                inTasks = false;
+            }
+            else if (inTasks && TaskLine().Match(line) is { Success: true } match)
+            {
+                tasks.Add(":" + match.Groups["path"].Value.TrimStart(':'));
+            }
+        }
+        return [.. tasks];
+    }
+
+    [GeneratedRegex(@"^(?<path>:?[^\s:]+(?::[^\s:]+)*)(?: - .*)?$", RegexOptions.CultureInvariant)]
+    private static partial Regex TaskLine();
 
     /// <summary>The module a request names to build <paramref name="moduleId"/> alone: its id, but <c>":"</c> for a
     /// Gradle build's root project, whose id <c>"."</c> would ask for the whole build (Gradle runs an unqualified
@@ -450,31 +564,6 @@ public sealed class JvmBuild
     /// declares mains.</summary>
     public static string ClassesTask(JvmBuildSystem system, string sourceSet) =>
         system == JvmBuildSystem.Gradle && sourceSet.Length > 0 && sourceSet != "main" ? sourceSet + "Classes" : "classes";
-
-    /// <summary>An IntelliJ project built whole, as its Build Project does: each module with Java sources compiled with
-    /// javac and its forms compiled after, the modules it needs first, stopping at the first that fails.</summary>
-    private async Task<ProcessResult> CompileEveryModuleAsync(WorkspaceSnapshot snapshot, IJvmBuildAdapter adapter, JvmBuildRequest request,
-        Action<ProcessOutput>? output, CancellationToken cancellationToken)
-    {
-        List<JvmModule> order = [.. snapshot.Modules
-            .SelectMany(module => IdeaJvmBuildAdapter.CompileOrder(snapshot, module))
-            .DistinctBy(module => module.Id, StringComparer.Ordinal)
-            .Where(IdeaJvmBuildAdapter.HasCompilableContent)];
-        if (order.Count == 0)
-        {
-            throw new InvalidDataException("The project has no Java sources to compile.");
-        }
-        ProcessResult compiled = null!;
-        foreach (JvmModule module in order)
-        {
-            compiled = await CompileIdeaModuleAsync(snapshot, adapter, request with { Module = module.Id }, output, cancellationToken).ConfigureAwait(false);
-            if (compiled.ExitCode != 0)
-            {
-                return compiled;
-            }
-        }
-        return compiled;
-    }
 }
 
 /// <summary>What the Build menu runs on the whole project.</summary>
