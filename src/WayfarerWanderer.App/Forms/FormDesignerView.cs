@@ -34,8 +34,9 @@ public sealed record FormBindingChange(FormNode Node, string? Was, string? Now)
 /// another tool waits out typing's pause, as in Split). The node chosen is the one the editor's caret is in: choosing
 /// one in the tree or on the canvas moves the caret to its element, and a caret moved anywhere chooses its node. Palette
 /// entries are dragged onto the canvas (a GridLayoutManager's cell or a new row or column found from the frame's real
-/// boxes, a BorderLayout's region, a place in a FlowLayout) or the tree, and tree rows are dragged to move their
-/// components (<see cref="DragGesture{T}"/> over a <see cref="DropOverlay"/>). A right-click on a row or the canvas opens
+/// boxes, a BorderLayout's region, a place in a FlowLayout) or the tree, and components are dragged by their tree rows
+/// or on the canvas itself to move them, to the same places (<see cref="DragGesture{T}"/> over a
+/// <see cref="DropOverlay"/>). A right-click on a row or the canvas opens
 /// the component's menu (<see cref="MenuFor"/>: Create Listener…), and Ctrl+O on the designer's sides asks for a listener
 /// of the chosen component, as in IntelliJ's GUI Designer.</summary>
 public sealed class FormDesignerView
@@ -149,6 +150,52 @@ public sealed class FormDesignerView
             }
         };
 
+        // A component on the canvas pressed and dragged: moved where the drop guides show, as a tree row's drag moves it.
+        // The press still picks it (the frame's click), so a press without a drag chooses it alone.
+        canvas.AddHandler(InputElement.PointerPressedEvent, (_, e) =>
+        {
+            if (CanvasNodeAt(e.GetPosition(canvas)) is { Parent.Kind: not FormNodeKind.Form } node)
+            {
+                gesture.Begin(new FormCarried(null, node), e);
+            }
+        }, RoutingStrategies.Tunnel, handledEventsToo: true);
+        canvas.AddHandler(InputElement.PointerMovedEvent, (_, e) =>
+        {
+            if (!e.GetCurrentPoint(canvas).Properties.IsLeftButtonPressed)
+            {
+                gesture.Cancel();
+                return;
+            }
+            if (gesture.Continue(e) && e.Pointer.Captured != canvas)
+            {
+                e.Pointer.Capture(canvas);
+            }
+        }, RoutingStrategies.Tunnel, handledEventsToo: true);
+        canvas.AddHandler(InputElement.PointerReleasedEvent, (_, e) =>
+        {
+            if (gesture.End(e))
+            {
+                e.Handled = true;
+            }
+            if (e.Pointer.Captured == canvas)
+            {
+                e.Pointer.Capture(null);
+            }
+        }, RoutingStrategies.Tunnel, handledEventsToo: true);
+        if (surface is InputElement keys)
+        {
+            // Escape lets go of a drag begun anywhere on the designer (the canvas takes no focus to hear it itself).
+            keys.AddHandler(InputElement.KeyDownEvent, (_, e) =>
+            {
+                if (e.Key == Key.Escape && IsDragging)
+                {
+                    cancelledDrag = true;
+                    gesture.Cancel();
+                    e.Handled = true;
+                }
+            }, RoutingStrategies.Tunnel);
+        }
+
         Tree.Chosen += (_, node) => Choose(node);
         Tree.DeleteAsked += (_, node) => Delete(node);
         Tree.MoveAsked += (_, asked) => Move(asked.Node, asked.By);
@@ -156,8 +203,7 @@ public sealed class FormDesignerView
         rows.ContextRequested += (_, e) => e.Handled = OpenMenu(rows, Tree.Selected);
         canvas.ContextRequested += (_, e) =>
         {
-            if (Model is not null && e.TryGetPosition(canvas, out Point at) && canvas.DesignPointAt(at) is { } design
-                && canvas.Model.ElementAt(design) is var index and >= 0 && NodeOf(canvas.Model.Elements[index]) is { } node)
+            if (e.TryGetPosition(canvas, out Point at) && CanvasNodeAt(at) is { } node)
             {
                 Choose(node);
                 e.Handled = OpenMenu(canvas, selected);
@@ -778,6 +824,12 @@ public sealed class FormDesignerView
         DesignerElement? drawn = Canvas.Model.Elements.FirstOrDefault(e => e.NameStart == node.NameStart);
         return drawn is null ? null : new Rect(drawn.Box.X, drawn.Box.Y, drawn.Box.Width, drawn.Box.Height);
     }
+
+    /// <summary>The node of the deepest element the canvas draws under a point of it, or null off the frame's elements.</summary>
+    private FormNode? CanvasNodeAt(Point inCanvas) =>
+        Model is not null && Canvas.DesignPointAt(inCanvas) is { } design && Canvas.Model.ElementAt(design) is var index and >= 0
+            ? NodeOf(Canvas.Model.Elements[index])
+            : null;
 
     /// <summary>The node a frame's element is, by where its name is in the text as it stands.</summary>
     private FormNode? NodeOf(DesignerElement element) =>

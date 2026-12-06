@@ -334,6 +334,74 @@ public sealed class FormDesignerTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task AComponentDraggedOnTheCanvasMovesWhereTheDropGuidesShowInOneUndoStep()
+    {
+        EditorWindow window = await OpenAsync(Main);
+        try
+        {
+            FormDesignerView designer = window.FormDesigner;
+            TextDocument text = window.Editor.Document;
+
+            // A press on the button without a drag only chooses it.
+            Point button = OnCanvas(designer, new Point(100, 65), window);
+            window.MouseDown(button, MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(button, MouseButton.Left, RawInputModifiers.None);
+            Settle(window);
+            Assert.Equal("JButton runMe", designer.Selected?.Label);
+            Assert.Equal(Main, text.Snapshot.ToString());
+
+            // The panel itself (the root) is not dragged: pressed on its empty part and moved, nothing lights up.
+            Point empty = OnCanvas(designer, new Point(100, 110), window);
+            window.MouseDown(empty, MouseButton.Left, RawInputModifiers.None);
+            window.MouseMove(empty - new Point(0, 40), RawInputModifiers.LeftMouseButton);
+            Assert.False(designer.IsDragging);
+            window.MouseUp(empty - new Point(0, 40), MouseButton.Left, RawInputModifiers.None);
+            Settle(window);
+            Assert.Equal(Main, text.Snapshot.ToString());
+
+            // Escape lets go of a drag: nothing moves.
+            Point top = OnCanvas(designer, new Point(100, 12), window);
+            window.MouseDown(button, MouseButton.Left, RawInputModifiers.None);
+            window.MouseMove(button - new Point(0, 8), RawInputModifiers.LeftMouseButton);
+            window.MouseMove(top, RawInputModifiers.LeftMouseButton);
+            Assert.True(designer.IsDragging);
+            window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            Assert.False(designer.IsDragging);
+            Assert.False(designer.Overlay.IsVisible);
+            window.MouseUp(top, MouseButton.Left, RawInputModifiers.None);
+            Settle(window);
+            Assert.Equal(Main, text.Snapshot.ToString());
+
+            // Dragged onto the top of the text field (its box is 10, 10, 180 × 30): a new row 0 over it, lit as it would go.
+            window.MouseDown(button, MouseButton.Left, RawInputModifiers.None);
+            window.MouseMove(button - new Point(0, 8), RawInputModifiers.LeftMouseButton);
+            window.MouseMove(top, RawInputModifiers.LeftMouseButton);
+            Assert.True(designer.IsDragging);
+            Assert.True(designer.Overlay.IsVisible);
+            Point surface = window.TranslatePoint(top, (Visual)designer.Overlay.Parent!)!.Value;
+            Assert.Equal("+ Drop JButton here (new row 0)", designer.TargetAt(surface, designer.Selected)?.Words);
+            window.MouseUp(top, MouseButton.Left, RawInputModifiers.None);
+            Settle(window);
+            Assert.False(designer.IsDragging);
+            Assert.False(designer.Overlay.IsVisible);
+            FormDocumentModel moved = FormDocumentModel.Parse(text.Snapshot.ToString());
+            Assert.Equal(0, moved.Nodes.Single(n => n.Binding == "runMe").Constraints!.Row);
+            Assert.Equal(1, moved.Nodes.Single(n => n.Binding == "results").Constraints!.Row);
+            Assert.Equal(3, moved.Root!.RowCount);
+            Assert.Equal("Move JButton", window.StatusText);
+            Assert.Equal("JButton runMe", designer.Selected?.Label);
+            Assert.Equal(text.Snapshot.ToString(), stub.Requests[^1].Xaml);
+            text.Undo();
+            Assert.Equal(Main, text.Snapshot.ToString());
+            Assert.False(text.CanUndo);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
     public async Task ThePaletteSitsOverTheTreeInIntelliJsOrderAndAClickAddsAfterTheChosenComponent()
     {
         EditorWindow window = await OpenAsync(Main);
