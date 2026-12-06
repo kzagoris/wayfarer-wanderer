@@ -1,4 +1,5 @@
 using Avalonia;
+using System.Text.Json;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
@@ -275,7 +276,8 @@ public sealed class QuickDocTests
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Width = 960;
         window.Height = 600;
-        window.HoverProvider = (_, _, _) => Task.FromResult<string?>(IoPrintlnMarkdown);
+        TestLanguageSession.Install(window, temp, responder: (method, _, _) => Task.FromResult<JsonElement?>(
+            method == "textDocument/hover" ? JsonSerializer.SerializeToElement(new { contents = new { kind = "markdown", value = IoPrintlnMarkdown } }) : null));
         window.Show();
         try
         {

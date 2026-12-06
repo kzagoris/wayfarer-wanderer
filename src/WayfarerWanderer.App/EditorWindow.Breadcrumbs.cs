@@ -113,8 +113,9 @@ public sealed partial class EditorWindow
 
     /// <summary>The running server of a file's language, or null: the path asks only a server already up.</summary>
     private Jvm.JvmLanguageClient? RunningServerFor(string path) =>
-        Session is { IsTrusted: true } session && PathNames.IsUnder(path, session.Root) && Language(path) is { } language
-            && languageClients.TryGetValue(language, out Jvm.JvmLanguageClient? client) && !client.HasExited ? client : null;
+        Language(path) is { } language && LanguageSession.Running(language) is { } client
+            && (languageSessionInjected || Session is { IsTrusted: true } session && PathNames.IsUnder(path, session.Root))
+            ? client : null;
 
     /// <summary>Asks for the outline once editing pauses, for a file a running server has.</summary>
     private void OutlineLater()

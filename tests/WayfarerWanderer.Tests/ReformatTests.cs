@@ -89,21 +89,23 @@ public sealed class ReformatTests
         try
         {
             string java = Open(window, root, "Main.java", Messy);
-            List<(TextRange? Lines, IReadOnlyDictionary<string, object> Options)> asked = [];
-            window.FormattingProvider = (path, lines, options, _) =>
+            List<(JsonElement? Range, bool InsertSpaces)> asked = [];
+            TestLanguageSession.Install(window, root, responder: (_, request, _) =>
             {
-                Assert.Equal(java, path);
-                asked.Add((lines, options));
-                return Task.FromResult(WholeFile(Text(window), Laid));
-            };
+                JsonElement parameters = request.GetProperty("params");
+                Assert.Equal(java, new Uri(parameters.GetProperty("textDocument").GetProperty("uri").GetString()!).LocalPath);
+                JsonElement options = parameters.GetProperty("options");
+                asked.Add((parameters.TryGetProperty("range", out JsonElement range) ? range.Clone() : null, options.GetProperty("insertSpaces").GetBoolean()));
+                return Task.FromResult<JsonElement?>(WholeFile(Text(window), Laid));
+            });
 
             await window.ReformatAsync();
 
             Assert.Equal(Laid, Text(window));
             Assert.Equal("Reformatted Main.java", window.StatusText);
-            (TextRange? lines, IReadOnlyDictionary<string, object> options) = Assert.Single(asked);
+            (JsonElement? lines, bool insertSpaces) = Assert.Single(asked);
             Assert.Null(lines);
-            Assert.Equal(true, options["insertSpaces"]);
+            Assert.True(insertSpaces);
 
             window.Editor.Document.Undo();
             Assert.Equal(Messy, Text(window));
@@ -137,12 +139,13 @@ public sealed class ReformatTests
             window.Editor.Document.SetText(Messy, window.Editor.Selections);
             window.Editor.Selections = SelectionSet.Single(new Selection(0, 5));
             List<string> requests = [];
-            window.FormattingProvider = (path, lines, _, _) =>
+            TestLanguageSession.Install(window, root, responder: (_, request, _) =>
             {
-                Assert.Null(lines);
-                requests.Add(path);
-                return Task.FromResult(WholeFile(Messy, Laid));
-            };
+                JsonElement parameters = request.GetProperty("params");
+                Assert.False(parameters.TryGetProperty("range", out _));
+                requests.Add(new Uri(parameters.GetProperty("textDocument").GetProperty("uri").GetString()!).LocalPath);
+                return Task.FromResult<JsonElement?>(WholeFile(Messy, Laid));
+            });
 
             Assert.Null(window.Actions.Registry.Run(AppActions.SaveAll));
 
@@ -172,11 +175,11 @@ public sealed class ReformatTests
             string path = Open(window, root, "Main.java", "");
             window.Editor.Document.SetText(Messy, window.Editor.Selections);
             int requests = 0;
-            window.FormattingProvider = (_, _, _, _) =>
+            TestLanguageSession.Install(window, root, responder: (_, _, _) =>
             {
                 requests++;
-                return Task.FromResult(WholeFile(Messy, Laid));
-            };
+                return Task.FromResult<JsonElement?>(WholeFile(Messy, Laid));
+            });
 
             Assert.True(window.CloseTab(window.EditorTabs.Active!));
 
@@ -203,8 +206,8 @@ public sealed class ReformatTests
             window.SettingsKept.Update(s => s with { ReformatOnSave = true });
             string path = Open(window, root, "Main.java", "");
             window.Editor.Document.SetText(Messy, window.Editor.Selections);
-            TaskCompletionSource<JsonElement> answer = new();
-            window.FormattingProvider = (_, _, _, _) => answer.Task;
+            TaskCompletionSource<JsonElement?> answer = new();
+            TestLanguageSession.Install(window, root, responder: (_, _, _) => answer.Task);
             TaskCompletionSource saved = new(TaskCreationOptions.RunContinuationsAsynchronously);
             window.EditorTabs.Active!.Saved += (_, _) => saved.TrySetResult();
 
@@ -239,15 +242,19 @@ public sealed class ReformatTests
             Open(window, root, "Main.java", Messy);
             TextSnapshot text = window.Editor.Document.Snapshot;
             TextRange? asked = null;
-            window.FormattingProvider = (_, lines, _, _) =>
+            TestLanguageSession.Install(window, root, responder: (method, request, _) =>
             {
-                asked = lines;
+                Assert.Equal("textDocument/rangeFormatting", method);
+                JsonElement range = request.GetProperty("params").GetProperty("range");
+                asked = TextRange.FromBounds(
+                    text.GetOffset(new TextPosition(range.GetProperty("start").GetProperty("line").GetInt32(), range.GetProperty("start").GetProperty("character").GetInt32())),
+                    text.GetOffset(new TextPosition(range.GetProperty("end").GetProperty("line").GetInt32(), range.GetProperty("end").GetProperty("character").GetInt32())));
                 // The server indents line 1 and, past what was asked, line 3.
-                return Task.FromResult(Json("""
+                return Task.FromResult<JsonElement?>(Json("""
                     [ { "range": { "start": { "line": 1, "character": 0 }, "end": { "line": 1, "character": 0 } }, "newText": "    " },
                       { "range": { "start": { "line": 3, "character": 0 }, "end": { "line": 3, "character": 0 } }, "newText": "        " } ]
                     """));
-            };
+            });
             window.Editor.Selections = SelectionSet.Single(new Selection(text.GetOffset(new TextPosition(1, 2)), text.GetOffset(new TextPosition(1, 4))));
 
             await window.ReformatAsync();
@@ -273,22 +280,23 @@ public sealed class ReformatTests
         {
             Open(window, root, "Main.java", Messy);
             TextDocument document = window.Editor.Document;
-            TaskCompletionSource<JsonElement> answer = new();
-            window.FormattingProvider = (_, _, _, _) => answer.Task;
+            Queue<TaskCompletionSource<JsonElement?>> answers = new();
+            answers.Enqueue(new TaskCompletionSource<JsonElement?>());
+            TestLanguageSession.Install(window, root, responder: (_, _, _) => answers.Peek().Task);
 
             // Typed at the end while the server works: carried, the reformat applied around it.
             Task running = window.ReformatAsync();
             document.Edit([new TextEdit(document.Snapshot.Length, 0, "// end\n")], window.Editor.Selections, window.Editor.Selections);
-            answer.SetResult(WholeFile(Messy, Laid));
+            answers.Dequeue().SetResult(WholeFile(Messy, Laid));
             await running;
             Assert.Equal(Laid + "// end\n", Text(window));
 
             // Typed into what the reformat would change: refused.
             string now = Text(window);
-            answer = new();
+            answers.Enqueue(new TaskCompletionSource<JsonElement?>());
             running = window.ReformatAsync();
             document.Edit([new TextEdit(now.IndexOf("= 1", StringComparison.Ordinal), 0, "y")], window.Editor.Selections, window.Editor.Selections);
-            answer.SetResult(Json("""[ { "range": { "start": { "line": 1, "character": 8 }, "end": { "line": 1, "character": 13 } }, "newText": "x  =  1" } ]"""));
+            answers.Dequeue().SetResult(Json("""[ { "range": { "start": { "line": 1, "character": 8 }, "end": { "line": 1, "character": 13 } }, "newText": "x  =  1" } ]"""));
             await running;
             Assert.Equal("Reformat Code was not applied: the code it changes was edited meanwhile", window.StatusText);
             Assert.Contains("x y= 1", Text(window), StringComparison.Ordinal);
@@ -310,11 +318,11 @@ public sealed class ReformatTests
         {
             Open(window, root, "Main.java", Messy);
             int asked = 0;
-            window.FormattingProvider = (_, _, _, _) =>
+            TestLanguageSession.Install(window, root, responder: (_, _, _) =>
             {
                 asked++;
-                return Task.FromResult(WholeFile(Messy, Laid));
-            };
+                return Task.FromResult<JsonElement?>(WholeFile(Messy, Laid));
+            });
             window.Editor.Document.IsReadOnly = true;
             await window.ReformatAsync();
             Assert.Equal("Reformat Code was not applied: Main.java is read-only", window.StatusText);

@@ -1,6 +1,7 @@
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
+using System.Text.Json;
 using Passenger.Editor;
 using Passenger.Text;
 using WayfarerWanderer.App;
@@ -29,7 +30,9 @@ public sealed class ProblemCardTests
             int at = window.Editor.Document.Snapshot.GetOffset(new TextPosition(1, 14));
 
             // With documentation, the problem comes first.
-            window.HoverProvider = (_, _, _) => Task.FromResult<string?>("```java\nint missing\n```\nA field.");
+            JsonElement? hover = JsonSerializer.SerializeToElement(new { contents = new { kind = "markdown", value = "```java\nint missing\n```\nA field." } });
+            TestLanguageSession.Install(window, root, responder: (method, _, _) =>
+                Task.FromResult<JsonElement?>(method == "textDocument/hover" ? hover : null));
             Assert.True(await window.ShowQuickDocAtAsync(at, window.Editor.PointOf(at), sticky: false, startServer: false));
             Assert.Equal(["missing cannot be resolved to a variable"], window.QuickDocCard.Problems.Select(p => p.Said));
             Assert.StartsWith("570425394: missing cannot be resolved", window.QuickDocCard.Text, StringComparison.Ordinal);
@@ -38,7 +41,7 @@ public sealed class ProblemCardTests
 
             // Without any, the problem alone.
             window.QuickDocCard.Close();
-            window.HoverProvider = (_, _, _) => Task.FromResult<string?>(null);
+            hover = null;
             Assert.True(await window.ShowQuickDocAtAsync(at, window.Editor.PointOf(at), sticky: false, startServer: false));
             Assert.Single(window.QuickDocCard.Problems);
             Assert.True(window.QuickDocCard.Document?.IsEmpty);

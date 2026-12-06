@@ -26,9 +26,6 @@ public sealed partial class EditorWindow
     /// <summary>The status bar along the window's foot.</summary>
     private Border? statusBarFrame;
 
-    /// <summary>Says what the language says of a place in a file in place of the language servers: for tests, which run none.</summary>
-    public Func<string, TextPosition, CancellationToken, Task<string?>>? HoverFinder { get; set; }
-
     private void AddReadAsText()
     {
         Actions.Registry.Add(new IdeAction(AppActions.ReadAsText, "Read as Text", "View", context => IdeErrors.Observe(ReadAsTextAsync(context)))
@@ -112,18 +109,13 @@ public sealed partial class EditorWindow
     /// or no server runs for the file.</summary>
     private async Task<string> WordsAtCaretAsync(string path, TextPosition at, CancellationToken cancel)
     {
-        if (HoverFinder is { } finder)
-        {
-            return await finder(path, at, cancel) ?? string.Empty;
-        }
         if (Language(path) is null || RunningServerFor(path) is null)
         {
             return string.Empty;
         }
         try
         {
-            JvmLanguageClient client = await LanguageClientAsync(path, cancel);
-            JsonElement answer = await client.RequestAsync("textDocument/hover", new { textDocument = DocumentId(path), position = Point(at) }, cancel);
+            JsonElement answer = await LanguageSession.HoverAsync(path, at.Line, at.Column, cancel);
             return HoverText(answer);
         }
         catch (Exception error) when (error is IOException or InvalidOperationException or JsonException or KeyNotFoundException)

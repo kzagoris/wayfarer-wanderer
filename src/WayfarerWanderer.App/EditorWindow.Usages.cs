@@ -12,15 +12,6 @@ namespace WayfarerWanderer.App;
 /// Go to Implementation jumps directly when there is one target or lists all targets in Find.</summary>
 public sealed partial class EditorWindow
 {
-    /// <summary>Finds references in place of the language servers: for tests.</summary>
-    public Func<string, TextPosition, bool, CancellationToken, Task<IReadOnlyList<JvmLocation>>>? ReferencesFinder { get; set; }
-
-    /// <summary>Finds implementations in place of the language servers: for tests.</summary>
-    public Func<string, TextPosition, CancellationToken, Task<IReadOnlyList<JvmLocation>>>? ImplementationFinder { get; set; }
-
-    /// <summary>Supplies hierarchy entries in place of the language servers: for tests.</summary>
-    public Func<string, TextPosition, string, CancellationToken, Task<IReadOnlyList<AgentHierarchyNode>>>? HierarchyProvider { get; set; }
-
     private void AddUsages()
     {
         Actions.Registry.Add(new IdeAction(AppActions.FindUsages, "Find Usages", NavigateGroup, _ => IdeErrors.Observe(FindUsagesAsync()))
@@ -137,10 +128,6 @@ public sealed partial class EditorWindow
 
     private async Task<IReadOnlyList<JvmLocation>?> ReferencesAsync(string path, TextPosition at, bool includeDeclaration, CancellationToken cancel)
     {
-        if (ReferencesFinder is { } finder)
-        {
-            return await finder(path, at, includeDeclaration, cancel);
-        }
         if (Language(path) is null || !SemanticAvailable())
         {
             return null;
@@ -152,7 +139,7 @@ public sealed partial class EditorWindow
             {
                 return null;
             }
-            return await client.ReferencesAsync(path, at.Line, at.Column, includeDeclaration, cancel);
+            return await LanguageSession.ReferencesAsync(path, at.Line, at.Column, includeDeclaration, cancel);
         }
         catch (Exception error) when (error is IOException or InvalidOperationException or JsonException or KeyNotFoundException)
         {
@@ -162,10 +149,6 @@ public sealed partial class EditorWindow
 
     private async Task<IReadOnlyList<JvmLocation>?> ImplementationsAsync(string path, TextPosition at, CancellationToken cancel)
     {
-        if (ImplementationFinder is { } finder)
-        {
-            return await finder(path, at, cancel);
-        }
         if (Language(path) is null || !SemanticAvailable())
         {
             return null;
@@ -177,7 +160,7 @@ public sealed partial class EditorWindow
             {
                 return null;
             }
-            return await client.ImplementationAsync(path, at.Line, at.Column, cancel);
+            return await LanguageSession.ImplementationsAsync(path, at.Line, at.Column, cancel);
         }
         catch (Exception error) when (error is IOException or InvalidOperationException or JsonException or KeyNotFoundException)
         {
@@ -194,9 +177,9 @@ public sealed partial class EditorWindow
             {
                 targets.Add((local, new TextPosition(loc.Line, loc.Column), loc.EndLine, loc.EndColumn));
             }
-            else if (loc.Uri.StartsWith("jdt://", StringComparison.OrdinalIgnoreCase) && RunningServerFor("java") is { } javaClient)
+            else if (loc.Uri.StartsWith("jdt://", StringComparison.OrdinalIgnoreCase) && LanguageSession.Running("java") is { } javaClient)
             {
-                if (await MaterializeJdtClassAsync(javaClient, loc.Uri, cancel) is { } materialized)
+                if (await LanguageSession.MaterializeJdtClassAsync(javaClient, loc.Uri, cancel) is { } materialized)
                 {
                     targets.Add((materialized, new TextPosition(loc.Line, loc.Column), loc.EndLine, loc.EndColumn));
                 }

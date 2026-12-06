@@ -229,8 +229,26 @@ public sealed class EditorNavigationTests : IDisposable
         try
         {
             // The Java server's answer: OrderService is declared in its file, nothing else is.
-            window.DeclarationFinder = (path, at, _) => Task.FromResult<(string, TextPosition)?>(
-                PathNames.Same(path, links) && at.Line == 4 && at.Column is >= 4 and <= 16 ? (service, new TextPosition(2, 6)) : null);
+            TestLanguageSession.Install(window, root, responder: (method, request, _) =>
+            {
+                if (method != "textDocument/definition")
+                {
+                    return Task.FromResult<JsonElement?>(null);
+                }
+                JsonElement parameters = request.GetProperty("params");
+                string path = new Uri(parameters.GetProperty("textDocument").GetProperty("uri").GetString()!).LocalPath;
+                int line = parameters.GetProperty("position").GetProperty("line").GetInt32();
+                int column = parameters.GetProperty("position").GetProperty("character").GetInt32();
+                if (!PathNames.Same(path, links) || line != 4 || column is < 4 or > 16)
+                {
+                    return Task.FromResult<JsonElement?>(null);
+                }
+                return Task.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new
+                {
+                    uri = new Uri(service).AbsoluteUri,
+                    range = new { start = new { line = 2, character = 6 }, end = new { line = 2, character = 18 } },
+                }));
+            });
             window.OpenSource(links);
             window.UpdateLayout();
             CodeEditor editor = window.Editor;
@@ -296,7 +314,17 @@ public sealed class EditorNavigationTests : IDisposable
             Assert.Null(window.PlainText);
 
             // In the editor: what the Java server's hover says of the caret.
-            window.HoverFinder = (_, at, _) => Task.FromResult(at.Line == 3 ? "int count" + "\n\n" + "How many times run ran." : null);
+            TestLanguageSession.Install(window, root, responder: (method, request, _) =>
+            {
+                if (method != "textDocument/hover")
+                {
+                    return Task.FromResult<JsonElement?>(null);
+                }
+                int line = request.GetProperty("params").GetProperty("position").GetProperty("line").GetInt32();
+                return Task.FromResult<JsonElement?>(line == 3
+                    ? JsonSerializer.SerializeToElement(new { contents = new { kind = "markdown", value = "int count" + "\n\n" + "How many times run ran." } })
+                    : null);
+            });
             window.OpenSource(main);
             window.Editor.GoTo(new TextPosition(3, 8));
             window.Editor.Focus();

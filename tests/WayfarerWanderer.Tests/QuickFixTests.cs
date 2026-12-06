@@ -37,12 +37,21 @@ public sealed class QuickFixTests
             string java = Open(window, root);
             window.ApplyDiagnostics(java, [Missing(java)]);
             List<TextRange> asked = [];
-            window.QuickFixProvider = (_, range, _) =>
+            TestLanguageSession.Install(window, root, responder: (method, request, _) =>
             {
-                asked.Add(range);
-                return Task.FromResult(Answer(java, Path.Combine(root, "Other.java")));
-            };
-            window.HoverProvider = (_, _, _) => Task.FromResult<string?>(null);
+                switch (method)
+                {
+                    case "textDocument/codeAction":
+                        JsonElement range = request.GetProperty("params").GetProperty("range");
+                        TextSnapshot snapshot = window.Editor.Document.Snapshot;
+                        asked.Add(TextRange.FromBounds(
+                            snapshot.GetOffset(new TextPosition(range.GetProperty("start").GetProperty("line").GetInt32(), range.GetProperty("start").GetProperty("character").GetInt32())),
+                            snapshot.GetOffset(new TextPosition(range.GetProperty("end").GetProperty("line").GetInt32(), range.GetProperty("end").GetProperty("character").GetInt32()))));
+                        return Task.FromResult<JsonElement?>(Answer(java, Path.Combine(root, "Other.java")));
+                    default:
+                        return Task.FromResult<JsonElement?>(null);
+                }
+            });
             int at = window.Editor.Document.Snapshot.GetOffset(new TextPosition(1, 14));
 
             Assert.True(await window.ShowQuickDocAtAsync(at, window.Editor.PointOf(at), sticky: false, startServer: false));
@@ -84,21 +93,30 @@ public sealed class QuickFixTests
             window.ApplyDiagnostics(java, [Missing(java)]);
             string uri = new Uri(java).AbsoluteUri;
             // As JDT LS answers a client that resolves: no edits yet, each action's data to hand back for them.
-            window.QuickFixProvider = (_, _, _) => Task.FromResult(JsonDocument.Parse("""
+            JsonElement actions = JsonDocument.Parse("""
                 [ { "title": "Create local variable 'missing'", "kind": "quickfix", "isPreferred": true, "data": { "rid": "1", "pid": "0" } },
                   { "title": "Ignore compiler problem(s)", "kind": "quickfix", "data": { "rid": "1", "pid": "1" } },
                   { "title": "Generate constructors...", "kind": "source", "command": { "title": "Generate", "command": "java.action.generateConstructorsPrompt" } } ]
-                """).RootElement.Clone());
+                """).RootElement.Clone();
             List<string> resolved = [];
-            window.QuickFixResolver = (action, _) =>
+            Func<JsonElement, JsonElement> resolve = _ => JsonDocument.Parse($$"""
+                { "title": "Create local variable 'missing'", "kind": "quickfix",
+                  "edit": { "changes": { "{{uri}}": [ { "range": { "start": { "line": 1, "character": 0 }, "end": { "line": 1, "character": 0 } }, "newText": "    int missing;\n" } ] } } }
+                """).RootElement.Clone();
+            TestLanguageSession.Install(window, root, responder: (method, request, _) =>
             {
-                resolved.Add(action.GetProperty("title").GetString()!);
-                return Task.FromResult(JsonDocument.Parse($$"""
-                    { "title": "Create local variable 'missing'", "kind": "quickfix",
-                      "edit": { "changes": { "{{uri}}": [ { "range": { "start": { "line": 1, "character": 0 }, "end": { "line": 1, "character": 0 } }, "newText": "    int missing;\n" } ] } } }
-                    """).RootElement.Clone());
-            };
-            window.HoverProvider = (_, _, _) => Task.FromResult<string?>(null);
+                switch (method)
+                {
+                    case "textDocument/codeAction":
+                        return Task.FromResult<JsonElement?>(actions);
+                    case "codeAction/resolve":
+                        JsonElement action = request.GetProperty("params");
+                        resolved.Add(action.GetProperty("title").GetString()!);
+                        return Task.FromResult<JsonElement?>(resolve(action));
+                    default:
+                        return Task.FromResult<JsonElement?>(null);
+                }
+            });
             int at = window.Editor.Document.Snapshot.GetOffset(new TextPosition(1, 14));
 
             Assert.True(await window.ShowQuickDocAtAsync(at, window.Editor.PointOf(at), sticky: false, startServer: false));
@@ -114,10 +132,10 @@ public sealed class QuickFixTests
 
             // A resolved fix that would change another file is not applied.
             window.Editor.Document.Undo();
-            window.QuickFixResolver = (_, _) => Task.FromResult(JsonDocument.Parse($$"""
+            resolve = _ => JsonDocument.Parse($$"""
                 { "title": "Create local variable 'missing'",
                   "edit": { "changes": { "{{new Uri(Path.Combine(root, "Other.java")).AbsoluteUri}}": [ { "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 0 } }, "newText": "x" } ] } } }
-                """).RootElement.Clone());
+                """).RootElement.Clone();
             QuickFix again = (await window.QuickFixesAsync(java, window.Editor.Document, new TextRange(at, 0), window.ProblemsAt(at), startServer: false,
                 TestContext.Current.CancellationToken))[0];
             Assert.False(await window.ApplyQuickFixAsync(again));
@@ -141,7 +159,9 @@ public sealed class QuickFixTests
         {
             string java = Open(window, root);
             window.ApplyDiagnostics(java, [Missing(java)]);
-            window.QuickFixProvider = (_, _, _) => Task.FromResult(Answer(java, Path.Combine(root, "Other.java")));
+            JsonElement actions = Answer(java, Path.Combine(root, "Other.java"));
+            TestLanguageSession.Install(window, root, responder: (method, _, _) =>
+                Task.FromResult<JsonElement?>(method == "textDocument/codeAction" ? actions : null));
             // On the problem's line, not on its squiggle: that line's problem is what is fixed.
             window.Editor.Select(new TextRange(window.Editor.Document.Snapshot.GetOffset(new TextPosition(1, 4)), 0));
 
@@ -166,7 +186,7 @@ public sealed class QuickFixTests
             Assert.Equal("The file changed since the fix was offered; ask for it again", window.StatusText);
 
             // Nothing to do here: said so, no list.
-            window.QuickFixProvider = (_, _, _) => Task.FromResult(JsonDocument.Parse("[]").RootElement.Clone());
+            actions = JsonDocument.Parse("[]").RootElement.Clone();
             Assert.True(window.Actions.TryExecute(AppActions.QuickFix));
             await Settled(() => window.StatusText == "No context actions here");
             Assert.Null(window.QuickFixesShown);

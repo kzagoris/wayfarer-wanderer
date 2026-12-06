@@ -202,13 +202,55 @@ public sealed class McpRefactorTests
             TextPosition personCaret = new(1, 6);
             window.Editor.GoTo(personCaret);
 
-            // 1. Format with two edits: applies behind Person.java, saves, one Undo step restores original.
-            window.FormattingProvider = (_, _, _, _) => Task.FromResult(JsonDocument.Parse("""
+            JsonElement formatting = JsonDocument.Parse("""
                 [
                   { "range": { "start": { "line": 0, "character": 12 }, "end": { "line": 0, "character": 13 } }, "newText": " {" },
                   { "range": { "start": { "line": 1, "character": 0 }, "end": { "line": 1, "character": 0 } }, "newText": "    " }
                 ]
-                """).RootElement.Clone());
+                """).RootElement.Clone();
+            JsonElement codeActions = JsonDocument.Parse("""
+                [
+                  { "title": "Add final modifier", "kind": "quickfix", "isPreferred": true, "data": { "id": 1 } }
+                ]
+                """).RootElement.Clone();
+            string targetUri = new Uri(targetFile).AbsoluteUri;
+            Func<JsonElement, JsonElement> resolve = _ => JsonDocument.Parse($$"""
+                {
+                  "title": "Add final modifier",
+                  "kind": "quickfix",
+                  "edit": {
+                    "changes": {
+                      {{JsonSerializer.Serialize(targetUri)}}: [
+                        { "range": { "start": { "line": 1, "character": 4 }, "end": { "line": 1, "character": 4 } }, "newText": "final " }
+                      ]
+                    }
+                  }
+                }
+                """).RootElement.Clone();
+            string callerUri = new Uri(callerFile).AbsoluteUri;
+            Func<string, JsonElement> rename = newName => JsonDocument.Parse($$"""
+                {
+                  "changes": {
+                    {{JsonSerializer.Serialize(targetUri)}}: [
+                      { "range": { "start": { "line": 1, "character": 8 }, "end": { "line": 1, "character": 13 } }, "newText": {{JsonSerializer.Serialize(newName)}} },
+                      { "range": { "start": { "line": 2, "character": 12 }, "end": { "line": 2, "character": 17 } }, "newText": {{JsonSerializer.Serialize(newName)}} }
+                    ],
+                    {{JsonSerializer.Serialize(callerUri)}}: [
+                      { "range": { "start": { "line": 1, "character": 34 }, "end": { "line": 1, "character": 39 } }, "newText": {{JsonSerializer.Serialize(newName)}} }
+                    ]
+                  }
+                }
+                """).RootElement.Clone();
+            TestLanguageSession.Install(window, folder, responder: (method, request, _) => Task.FromResult<JsonElement?>(method switch
+            {
+                "textDocument/formatting" or "textDocument/rangeFormatting" => formatting,
+                "textDocument/codeAction" => codeActions,
+                "codeAction/resolve" => resolve(request.GetProperty("params")),
+                "textDocument/rename" => rename(request.GetProperty("params").GetProperty("newName").GetString()!),
+                _ => null,
+            }));
+
+            // 1. Format with two edits: applies behind Person.java, saves, one Undo step restores original.
 
             await using McpClient agent = await McpWindowTests.ConnectAsync(window);
             CallToolResult formatted = await McpWindowTests.CallAsync(agent, McpTools.Format, new() { ["path"] = "Target.java" });
@@ -224,25 +266,6 @@ public sealed class McpRefactorTests
             targetDoc.Document.Redo();
 
             // 2. code_actions + apply_code_action (with lazy resolve): lists and applies in one Undo step.
-            string targetUri = new Uri(targetFile).AbsoluteUri;
-            window.QuickFixProvider = (_, _, _) => Task.FromResult(JsonDocument.Parse($$"""
-                [
-                  { "title": "Add final modifier", "kind": "quickfix", "isPreferred": true, "data": { "id": 1 } }
-                ]
-                """).RootElement.Clone());
-            window.QuickFixResolver = (_, _) => Task.FromResult(JsonDocument.Parse($$"""
-                {
-                  "title": "Add final modifier",
-                  "kind": "quickfix",
-                  "edit": {
-                    "changes": {
-                      {{JsonSerializer.Serialize(targetUri)}}: [
-                        { "range": { "start": { "line": 1, "character": 4 }, "end": { "line": 1, "character": 4 } }, "newText": "final " }
-                      ]
-                    }
-                  }
-                }
-                """).RootElement.Clone());
 
             CallToolResult actions = await McpWindowTests.CallAsync(agent, McpTools.CodeActions, new()
             {
@@ -269,20 +292,6 @@ public sealed class McpRefactorTests
             Assert.DoesNotContain("final ", targetDoc.Document.Snapshot.ToString(), StringComparison.Ordinal);
 
             // 3. rename across two files: opens Caller.java behind, one Undo step per file, refuses outside-folder edits.
-            string callerUri = new Uri(callerFile).AbsoluteUri;
-            window.RenameProvider = (_, _, newName, _) => Task.FromResult(JsonDocument.Parse($$"""
-                {
-                  "changes": {
-                    {{JsonSerializer.Serialize(targetUri)}}: [
-                      { "range": { "start": { "line": 1, "character": 8 }, "end": { "line": 1, "character": 13 } }, "newText": {{JsonSerializer.Serialize(newName)}} },
-                      { "range": { "start": { "line": 2, "character": 12 }, "end": { "line": 2, "character": 17 } }, "newText": {{JsonSerializer.Serialize(newName)}} }
-                    ],
-                    {{JsonSerializer.Serialize(callerUri)}}: [
-                      { "range": { "start": { "line": 1, "character": 34 }, "end": { "line": 1, "character": 39 } }, "newText": {{JsonSerializer.Serialize(newName)}} }
-                    ]
-                  }
-                }
-                """).RootElement.Clone());
 
             CallToolResult renamed = await McpWindowTests.CallAsync(agent, McpTools.Rename, new()
             {
@@ -303,7 +312,7 @@ public sealed class McpRefactorTests
 
             // Rename touching a file outside the open folder is refused without mutating either file.
             string outsideUri = new Uri(outsideFile).AbsoluteUri;
-            window.RenameProvider = (_, _, newName, _) => Task.FromResult(JsonDocument.Parse($$"""
+            rename = newName => JsonDocument.Parse($$"""
                 {
                   "changes": {
                     {{JsonSerializer.Serialize(outsideUri)}}: [
@@ -311,7 +320,7 @@ public sealed class McpRefactorTests
                     ]
                   }
                 }
-                """).RootElement.Clone());
+                """).RootElement.Clone();
             await McpWindowTests.Refused(agent, McpTools.Rename, new()
             {
                 ["path"] = "Target.java",

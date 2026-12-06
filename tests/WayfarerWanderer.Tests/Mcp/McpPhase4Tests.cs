@@ -168,16 +168,13 @@ public sealed class McpPhase4Tests
         try
         {
             window.Editor.GoTo(new TextPosition(1, 12));
-            window.ReferencesFinder = (_, _, _, _) => Task.FromResult<IReadOnlyList<JvmLocation>>(
-            [
-                new JvmLocation(new Uri(iface).AbsoluteUri, iface, 1, 11, 1, 16),
-                new JvmLocation(new Uri(implA).AbsoluteUri, implA, 1, 18, 1, 23),
-                new JvmLocation(new Uri(implB).AbsoluteUri, implB, 1, 18, 1, 23),
-            ]);
-            window.ImplementationFinder = (_, _, _) => Task.FromResult<IReadOnlyList<JvmLocation>>(
-            [
-                new JvmLocation(new Uri(implA).AbsoluteUri, implA, 1, 18, 1, 23),
-            ]);
+            TestLanguageSession.Install(window, folder, responder: (method, _, _) => Task.FromResult<JsonElement?>(method switch
+            {
+                "textDocument/references" => TestLanguageSession.Locations(
+                    (iface, 1, 11, 1, 16), (implA, 1, 18, 1, 23), (implB, 1, 18, 1, 23)),
+                "textDocument/implementation" => TestLanguageSession.Locations((implA, 1, 18, 1, 23)),
+                _ => null,
+            }));
 
             Assert.True(window.Actions.TryExecute(AppActions.FindUsages));
             await McpWindowTests.Pumped(() => window.FindTool.Matches.Count == 3);
@@ -220,21 +217,19 @@ public sealed class McpPhase4Tests
         EditorWindow window = await OpenedAsync(folder, mainFile);
         try
         {
-            window.ReferencesFinder = (_, _, _, _) => Task.FromResult<IReadOnlyList<JvmLocation>>(
-            [
-                new JvmLocation(new Uri(subFile).AbsoluteUri, subFile, 1, 16, 1, 20),
-                new JvmLocation(new Uri(mainFile).AbsoluteUri, mainFile, 1, 22, 1, 26),
-                new JvmLocation(new Uri(secretFile).AbsoluteUri, secretFile, 0, 6, 0, 12),
-            ]);
-            window.HierarchyProvider = (_, _, dir, _) => Task.FromResult<IReadOnlyList<AgentHierarchyNode>>(dir switch
+            TestLanguageSession.Install(window, folder, responder: (method, request, _) => Task.FromResult<JsonElement?>(method switch
             {
-                "supertypes" => [new AgentHierarchyNode("BaseHelper", "class", "sub", subFile, new TextPosition(0, 6))],
-                "subtypes" => [new AgentHierarchyNode("FastHelper", "class", "sub", subFile, new TextPosition(0, 6))],
-                "callers" => [new AgentHierarchyNode("run", "method", "Main", mainFile, new TextPosition(1, 15))],
-                "callees" => [new AgentHierarchyNode("work", "method", "Helper", subFile, new TextPosition(1, 16))],
-                "implementations" => [new AgentHierarchyNode("Helper", "implementation", null, subFile, new TextPosition(0, 6))],
-                _ => [],
-            });
+                "textDocument/references" => TestLanguageSession.Locations(
+                    (subFile, 1, 16, 1, 20), (mainFile, 1, 22, 1, 26), (secretFile, 0, 6, 0, 12)),
+                "textDocument/implementation" => TestLanguageSession.Locations((subFile, 0, 6, 0, 12)),
+                "textDocument/prepareTypeHierarchy" => TestLanguageSession.HierarchyItem("Helper", 5, subFile, 0, 6),
+                "typeHierarchy/supertypes" => TestLanguageSession.HierarchyItem("BaseHelper", 5, subFile, 0, 6),
+                "typeHierarchy/subtypes" => TestLanguageSession.HierarchyItem("FastHelper", 5, subFile, 0, 6),
+                "textDocument/prepareCallHierarchy" => TestLanguageSession.HierarchyItem("run", 6, mainFile, 1, 4),
+                "callHierarchy/incomingCalls" => TestLanguageSession.Calls("from", "run", 6, mainFile, 1, 15),
+                "callHierarchy/outgoingCalls" => TestLanguageSession.Calls("to", "work", 6, subFile, 1, 16),
+                _ => null,
+            }));
 
             await using McpClient agent = await McpWindowTests.ConnectAsync(window);
 
@@ -322,45 +317,46 @@ public sealed class McpPhase4Tests
             TextPosition personCaret = new(1, 5);
             window.Editor.GoTo(personCaret);
             string targetUri = new Uri(targetFile).AbsoluteUri;
-            window.RefactorProvider = (_, _, only, _) =>
-            {
-                if (only.Contains("source.organizeImports"))
-                {
-                    using JsonDocument doc = JsonDocument.Parse($$"""
-                        [
-                          {
-                            "title": "Organize imports",
-                            "kind": "source.organizeImports",
-                            "isPreferred": true,
-                            "edit": {
-                              "changes": {
-                                "{{targetUri}}": [
-                                  { "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 2, "character": 0 } }, "newText": "" }
-                                ]
-                              }
-                            }
-                          }
+            JsonElement organize = JsonDocument.Parse($$"""
+                [
+                  {
+                    "title": "Organize imports",
+                    "kind": "source.organizeImports",
+                    "isPreferred": true,
+                    "edit": {
+                      "changes": {
+                        "{{targetUri}}": [
+                          { "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 2, "character": 0 } }, "newText": "" }
                         ]
-                        """);
-                    return Task.FromResult(doc.RootElement.Clone());
-                }
-                using JsonDocument extract = JsonDocument.Parse($$"""
-                    [
-                      {
-                        "title": "Extract to local variable",
-                        "kind": "refactor.extract.variable",
-                        "edit": {
-                          "changes": {
-                            "{{targetUri}}": [
-                              { "range": { "start": { "line": 1, "character": 27 }, "end": { "line": 1, "character": 41 } }, "newText": "int result = a + b; return result;" }
-                            ]
-                          }
-                        }
                       }
-                    ]
-                    """);
-                return Task.FromResult(extract.RootElement.Clone());
+                    }
+                  }
+                ]
+                """).RootElement.Clone();
+            JsonElement extract = JsonDocument.Parse($$"""
+                [
+                  {
+                    "title": "Extract to local variable",
+                    "kind": "refactor.extract.variable",
+                    "edit": {
+                      "changes": {
+                        "{{targetUri}}": [
+                          { "range": { "start": { "line": 1, "character": 27 }, "end": { "line": 1, "character": 41 } }, "newText": "int result = a + b; return result;" }
+                        ]
+                      }
+                    }
+                  }
+                ]
+                """).RootElement.Clone();
+            Func<JsonElement, JsonElement?> actions = request =>
+            {
+                JsonElement context = request.GetProperty("params").GetProperty("context");
+                bool organizeImports = context.TryGetProperty("only", out JsonElement only)
+                    && only.EnumerateArray().Any(kind => kind.GetString() == "source.organizeImports");
+                return organizeImports ? organize : extract;
             };
+            InMemoryLanguageTransport transport = TestLanguageSession.Install(window, folder,
+                responder: (method, request, _) => Task.FromResult<JsonElement?>(method == "textDocument/codeAction" ? actions(request) : null));
 
             await using McpClient agent = await McpWindowTests.ConnectAsync(window);
 
@@ -417,28 +413,24 @@ public sealed class McpPhase4Tests
             {
                 string lockedUri = new Uri(readOnlySecond).AbsoluteUri;
                 string beforeCalc = File.ReadAllText(targetFile);
-                window.RefactorProvider = (_, _, _, _) =>
-                {
-                    using JsonDocument doc = JsonDocument.Parse($$"""
-                        [
-                          {
-                            "title": "Inline helper",
-                            "kind": "refactor.inline",
-                            "edit": {
-                              "changes": {
-                                "{{targetUri}}": [
-                                  { "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 5 } }, "newText": "final class" }
-                                ],
-                                "{{lockedUri}}": [
-                                  { "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 5 } }, "newText": "final class" }
-                                ]
-                              }
-                            }
+                actions = _ => JsonDocument.Parse($$"""
+                    [
+                      {
+                        "title": "Inline helper",
+                        "kind": "refactor.inline",
+                        "edit": {
+                          "changes": {
+                            "{{targetUri}}": [
+                              { "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 5 } }, "newText": "final class" }
+                            ],
+                            "{{lockedUri}}": [
+                              { "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 5 } }, "newText": "final class" }
+                            ]
                           }
-                        ]
-                        """);
-                    return Task.FromResult(doc.RootElement.Clone());
-                };
+                        }
+                      }
+                    ]
+                    """).RootElement.Clone();
                 await McpWindowTests.Refused(agent, McpTools.Refactor, new()
                 {
                     ["kind"] = "inline",
@@ -455,36 +447,37 @@ public sealed class McpPhase4Tests
 
             // Cancelled command callback never applies an edit after cancellation.
             string beforeCancel = File.ReadAllText(targetFile);
-            window.RefactorProvider = (_, _, _, _) =>
-            {
-                using JsonDocument doc = JsonDocument.Parse("""
-                    [
-                      {
-                        "title": "Organize imports",
-                        "kind": "source.organizeImports",
-                        "command": { "command": "java.action.organizeImports", "arguments": [] }
-                      }
-                    ]
-                    """);
-                return Task.FromResult(doc.RootElement.Clone());
-            };
+            actions = _ => JsonDocument.Parse("""
+                [
+                  {
+                    "title": "Organize imports",
+                    "kind": "source.organizeImports",
+                    "command": { "command": "java.action.organizeImports", "arguments": [] }
+                  }
+                ]
+                """).RootElement.Clone();
             using CancellationTokenSource cancelCall = new();
-            window.RefactorCommandRunner = async (_, _, applyEdit, _) =>
+            JsonElement edit = JsonDocument.Parse($$"""
+                {
+                  "changes": {
+                    "{{targetUri}}": [
+                      { "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 5 } }, "newText": "BROKEN" }
+                    ]
+                  }
+                }
+                """).RootElement.Clone();
+            transport.Responder = (method, request, _) =>
             {
-                cancelCall.Cancel();
-                using JsonDocument editDoc = JsonDocument.Parse($$"""
+                if (method == "workspace/executeCommand")
+                {
+                    cancelCall.Cancel();
+                    transport.Raise(JsonSerializer.SerializeToElement(new
                     {
-                      "changes": {
-                        "{{targetUri}}": [
-                          { "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 5 } }, "newText": "BROKEN" }
-                        ]
-                      }
-                    }
-                    """);
-                bool accepted = await applyEdit(editDoc.RootElement.Clone());
-                Assert.False(accepted);
-                using JsonDocument empty = JsonDocument.Parse("null");
-                return empty.RootElement.Clone();
+                        jsonrpc = "2.0", id = 99, method = "workspace/applyEdit", @params = new { edit },
+                    }));
+                    return Task.FromResult<JsonElement?>(null);
+                }
+                return Task.FromResult<JsonElement?>(method == "textDocument/codeAction" ? actions(request) : null);
             };
             await Assert.ThrowsAnyAsync<Exception>(() => McpWindowTests.Until(agent.CallToolAsync(McpTools.Refactor, new Dictionary<string, object?>
             {

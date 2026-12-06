@@ -18,9 +18,6 @@ public sealed partial class EditorWindow
 {
     private CancellationTokenSource? quickFixAsk;
 
-    /// <summary>Supplies a <c>textDocument/codeAction</c> answer in place of the language servers: for tests.</summary>
-    public Func<string, TextRange, CancellationToken, Task<JsonElement>>? QuickFixProvider { get; set; }
-
     /// <summary>The Show Context Actions list open now, or null: for tests.</summary>
     public QuickFixPopup? QuickFixesShown => SearchShown as QuickFixPopup;
 
@@ -33,22 +30,14 @@ public sealed partial class EditorWindow
         });
     }
 
-    /// <summary>Supplies a <c>codeAction/resolve</c> answer in place of the language servers: for tests.</summary>
-    public Func<JsonElement, CancellationToken, Task<JsonElement>>? QuickFixResolver { get; set; }
-
     /// <summary>The server's edits for an action it offered without them, asked of <paramref name="path"/>'s running server.</summary>
     private async Task<JsonElement> ResolveQuickFixAsync(string path, JsonElement action, CancellationToken cancel)
     {
-        if (QuickFixResolver is { } resolver)
-        {
-            return await resolver(action, cancel);
-        }
         if (Language(path) is null || RunningServerFor(path) is null)
         {
             throw new InvalidOperationException("its language server is not running");
         }
-        JvmLanguageClient client = await LanguageClientAsync(path, cancel);
-        return await client.RequestAsync("codeAction/resolve", action, cancel);
+        return await LanguageSession.ResolveCodeActionAsync(path, action, cancel);
     }
 
     /// <summary>The fixes for <paramref name="problems"/> of <paramref name="path"/>, asked over <paramref name="range"/> of
@@ -59,28 +48,19 @@ public sealed partial class EditorWindow
     {
         TextSnapshot text = document.Snapshot;
         JsonElement answer;
-        if (QuickFixProvider is { } provider)
+        if (AssistFor(path) is not null || Language(path) is null || (startServer ? !SemanticAvailable() : RunningServerFor(path) is null))
         {
-            answer = await provider(path, range, cancel);
+            return [];
         }
-        else
+        await LanguageClientAsync(path, cancel);
+        if (LanguageSession.SentText(path) is not { } sent || sent.Text != text.ToString())
         {
-            if (AssistFor(path) is not null || Language(path) is null || (startServer ? !SemanticAvailable() : RunningServerFor(path) is null))
-            {
-                return [];
-            }
-            JvmLanguageClient client = await LanguageClientAsync(path, cancel);
-            if (!sentSources.TryGetValue(path, out (int Version, TextSnapshot Text) sent) || !ReferenceEquals(sent.Text, text))
-            {
-                return [];
-            }
-            answer = await client.RequestAsync("textDocument/codeAction", new
-            {
-                textDocument = DocumentId(path),
-                range = new { start = Point(text.GetPosition(range.Start)), end = Point(text.GetPosition(range.End)) },
-                context = new { diagnostics = ServerDiagnostics(path, text, problems), triggerKind = 1 },
-            }, cancel);
+            return [];
         }
+        answer = await LanguageSession.CodeActionsAsync(path,
+            text.GetPosition(range.Start).Line, text.GetPosition(range.Start).Column,
+            text.GetPosition(range.End).Line, text.GetPosition(range.End).Column,
+            ServerDiagnostics(path, text, problems), null, cancel);
         cancel.ThrowIfCancellationRequested();
         return ReferenceEquals(document.Snapshot, text) ? QuickFixes.Parse(answer, path, text) : [];
     }
@@ -210,7 +190,7 @@ public sealed partial class EditorWindow
         }
         if (fixes.Count == 0)
         {
-            StatusText = QuickFixProvider is null && AssistFor(path) is null && Language(path) is not null && !SemanticAvailable()
+            StatusText = AssistFor(path) is null && Language(path) is not null && !SemanticAvailable()
                 ? "Context actions are available once the folder is trusted and its project read"
                 : "No context actions here";
             return;

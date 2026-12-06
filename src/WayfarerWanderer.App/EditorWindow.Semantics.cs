@@ -18,10 +18,8 @@ public sealed partial class EditorWindow
     private readonly Dictionary<string, (int Version, TextSnapshot Text)> sentSources = new(PathNames.Comparer);
     private CancellationTokenSource semanticLifetime = new();
     private IReadOnlyList<SemanticFileChange>? lastRename;
-    private KotlinClassBridge? kotlinClasses;
-    private Task kotlinRefresh = Task.CompletedTask;
-    private bool kotlinRefreshQueued;
-    private bool kotlinRefreshForceCompile;
+    private JvmLanguageSession? languageSession;
+    private bool languageSessionInjected;
     private bool semanticBusy;
     private readonly Dictionary<string, Task<JvmLanguageClient>> startingClients = [];
     private readonly JavaImportCarryOver javaImportCarryOver = new();
@@ -47,8 +45,12 @@ public sealed partial class EditorWindow
     private static string? Language(string path) => Path.GetExtension(path) switch { ".kt" => "kotlin", ".java" => "java", _ => null };
     private bool SemanticAvailable() => SemanticAvailable(SourcePath);
 
-    private bool SemanticAvailable(string? path) => !semanticBusy && Session is { IsTrusted: true, Snapshot: not null } session &&
-        path is not null && Language(path) != null && PathNames.IsUnder(PathNames.Canonical(path), PathNames.Canonical(session.Root));
+    private bool SemanticAvailable(string? path) => !semanticBusy && path is not null && Language(path) != null && (languageSessionInjected ||
+        Session is { IsTrusted: true, Snapshot: not null } session && PathNames.IsUnder(PathNames.Canonical(path), PathNames.Canonical(session.Root)));
+
+    /// <summary>The text last sent to a file's server, with its version: what a query must match to be asked of it.</summary>
+    internal (int Version, string Text)? SentSourceFor(string path) =>
+        sentSources.TryGetValue(path, out (int Version, TextSnapshot Text) sent) ? (sent.Version, sent.Text.ToString()) : null;
 
     private void AddSemanticActions()
     {
@@ -114,10 +116,11 @@ public sealed partial class EditorWindow
         javaImportCarryOver.Clear();
         sentSources.Clear();
         ForgetSentTexts(_ => true);
-        kotlinClasses?.Dispose();
-        kotlinClasses = null;
-        kotlinRefreshQueued = false;
-        kotlinRefreshForceCompile = false;
+        if (languageSession is { } ending)
+        {
+            UnawaitedWork.Observe(ending.DisposeAsync().AsTask());
+            languageSession = null;
+        }
         lastRename = null;
     }
 
@@ -165,6 +168,17 @@ public sealed partial class EditorWindow
         EditorApplication.State is { } state && Session is { } session
             ? Shell.State.ProjectState.FolderOf(state.Root, session.Root)
             : null;
+
+    /// <summary>The Java and Kotlin language session every semantic feature asks: lifecycle, document sync, the Maven
+    /// Kotlin bridge and typed queries. Tests set one over an in-memory transport, crossing the same interface.</summary>
+    public JvmLanguageSession LanguageSession
+    {
+        get => languageSession ??= new JvmLanguageSession(Session?.Root ?? Folder ?? "", JdtSources, WorkspaceCacheRoot(),
+            (path, cancel) => LanguageClientAsync(path, cancel),
+            language => languageClients.TryGetValue(language, out JvmLanguageClient? client) && !client.HasExited ? client : null,
+            path => sentSources.TryGetValue(path, out (int Version, TextSnapshot Text) sent) ? (sent.Version, sent.Text.ToString()) : null);
+        set { languageSession = value; languageSessionInjected = value is not null; }
+    }
 
     /// <summary>Starts the server of each language needed right away: Java on any project with Java sources, and Kotlin
     /// on Kotlin-only projects or when a Kotlin file is already open. In mixed projects, the Kotlin server starts as
@@ -263,7 +277,7 @@ public sealed partial class EditorWindow
     private async Task<JvmLanguageClient> LanguageClientAsync(string path, CancellationToken token)
     {
         string language = Language(path)!;
-        JvmLanguageClient client = await StartedClientAsync(language).WaitAsync(token);
+        JvmLanguageClient client = LanguageSession.Running(language) ?? await StartedClientAsync(language).WaitAsync(token);
         await sourceSync.WaitAsync(token);
         try
         {
@@ -390,28 +404,10 @@ public sealed partial class EditorWindow
     /// declarations. Saves during a refresh coalesce into one more refresh.</summary>
     private void RefreshKotlinClasses(bool forceCompile = false)
     {
-        if (Session is not { IsTrusted: true, Snapshot: { } snapshot } || !KotlinClassBridge.Applies(snapshot) ||
-            !languageClients.TryGetValue("java", out var java)) return;
-        if (forceCompile) kotlinRefreshForceCompile = true;
-        if (kotlinRefreshQueued) return;
-        kotlinRefreshQueued = true;
-        kotlinClasses ??= new(cacheRoot: WorkspaceCacheRoot());
-        KotlinClassBridge bridge = kotlinClasses;
-        CancellationToken token = semanticLifetime.Token;
-        kotlinRefresh = RunAsync(kotlinRefresh);
-        UnawaitedWork.Observe(kotlinRefresh);
-
-        async Task RunAsync(Task previous)
-        {
-            try { await previous; } catch (Exception) { /* reported by the earlier refresh */ }
-            if (token.IsCancellationRequested) return;
-            kotlinRefreshQueued = false;
-            bool compile = kotlinRefreshForceCompile;
-            kotlinRefreshForceCompile = false;
-            try { await bridge.RefreshAsync(java, snapshot, cancel: token, forceCompile: compile); }
-            catch (OperationCanceledException) { }
-            catch (Exception error) when (!token.IsCancellationRequested) { BuildTool.AppendError(error.Message); }
-        }
+        if (Session is not { IsTrusted: true, Snapshot: { } snapshot })
+            return;
+        LanguageSession.RefreshKotlinClasses(snapshot, languageClients.GetValueOrDefault("java"), forceCompile,
+            semanticLifetime.Token, error => BuildTool.AppendError(error.Message));
     }
 
     private void NotifyDocumentClosed(string path)
