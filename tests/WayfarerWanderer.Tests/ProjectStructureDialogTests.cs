@@ -43,7 +43,7 @@ public class ProjectStructureDialogTests
             Assert.Equal("17", dialog.ProjectJdkName());
 
             dialog.Page = ProjectStructureDialog.ProblemsPage;
-            Assert.Contains(dialog.Problems(), said => said.Contains($"path variable {variable} is not set", StringComparison.Ordinal));
+            Assert.Contains(dialog.Problems(), said => said.Message.Contains($"path variable {variable} is not set", StringComparison.Ordinal));
             Assert.Contains("Set Path Variable…", dialog.Shown);
             dialog.SetPathVariable(variable, libs);
 
@@ -52,11 +52,11 @@ public class ProjectStructureDialogTests
             File.WriteAllText(tools, string.Empty);
             // Add from Disk… opens one dialog for jars and folders together; Cancel there adds nothing.
             dialog.AskDiskLibrary = () => Task.FromResult<DiskLibrary?>(null);
-            await dialog.AddJarsAsync(ProjectStructureDialog.ImlOf(app), "TEST");
+            await dialog.AddJarsAsync(JvmProjectStructure.ImlOf(app), "TEST");
             Assert.DoesNotContain(IdeaProjectWriter.Libraries(root), library => library.Name == "tools");
             dialog.AskDiskLibrary = () => Task.FromResult<DiskLibrary?>(new DiskLibrary("tools", [tools]));
-            await dialog.AddJarsAsync(ProjectStructureDialog.ImlOf(app), "TEST");
-            Assert.Contains(ProjectStructureDialog.OrderEntries(ProjectStructureDialog.ImlOf(app)), entry => entry == ("library", "tools", "TEST"));
+            await dialog.AddJarsAsync(JvmProjectStructure.ImlOf(app), "TEST");
+            Assert.Contains(JvmProjectStructure.OrderEntries(JvmProjectStructure.ImlOf(app)), entry => (entry.Type, entry.Name, entry.Scope) == ("library", "tools", "TEST"));
 
             // Add from Maven… on the Libraries page: told where the library goes, it adds what the search chose, with
             // its sources listed; none of the modules ticked, it stays the project's alone.
@@ -84,9 +84,9 @@ public class ProjectStructureDialogTests
                 return Task.FromResult<IReadOnlyList<string>?>(["app"]);
             };
             await dialog.OfferToModulesAsync("sqlite-jdbc");
-            Assert.Contains(ProjectStructureDialog.OrderEntries(ProjectStructureDialog.ImlOf(app)), entry => entry == ("library", "sqlite-jdbc", "COMPILE"));
-            string coreIml = ProjectStructureDialog.ImlOf(before.Module("core")!);
-            Assert.DoesNotContain(ProjectStructureDialog.OrderEntries(coreIml), entry => entry.Name == "sqlite-jdbc");
+            Assert.Contains(JvmProjectStructure.OrderEntries(JvmProjectStructure.ImlOf(app)), entry => (entry.Type, entry.Name, entry.Scope) == ("library", "sqlite-jdbc", "COMPILE"));
+            string coreIml = JvmProjectStructure.ImlOf(before.Module("core")!);
+            Assert.DoesNotContain(JvmProjectStructure.OrderEntries(coreIml), entry => entry.Name == "sqlite-jdbc");
 
             // Modules › Add Library… offers the project's libraries the module lacks, none ticked.
             Assert.Equal(["sqlite-jdbc", "tools"], dialog.LibrariesNotIn(coreIml).Order(StringComparer.Ordinal));
@@ -96,12 +96,12 @@ public class ProjectStructureDialogTests
                 return Task.FromResult<IReadOnlyList<string>?>(["sqlite-jdbc"]);
             };
             await dialog.AddProjectLibrariesAsync(coreIml, "RUNTIME");
-            Assert.Contains(ProjectStructureDialog.OrderEntries(coreIml), entry => entry == ("library", "sqlite-jdbc", "RUNTIME"));
+            Assert.Contains(JvmProjectStructure.OrderEntries(coreIml), entry => (entry.Type, entry.Name, entry.Scope) == ("library", "sqlite-jdbc", "RUNTIME"));
 
             dialog.Page = ProjectStructureDialog.LibrariesPage;
             Assert.Contains("sqlite-jdbc    sqlite-jdbc.jar", dialog.LibraryRows());
             Assert.Contains("sqlite-jdbc", dialog.Shown);
-            Assert.Equal("lib", ProjectStructureDialog.RootName("file://$PROJECT_DIR$/lib"));
+            Assert.Equal("lib", JvmProjectStructure.RootName("file://$PROJECT_DIR$/lib"));
 
             // Modules: Sources first, as IntelliJ opens it; a dependency's scope changed in its row, a module given its
             // own JDK and the project's again, a folder marked as tests and unmarked.
@@ -117,10 +117,10 @@ public class ProjectStructureDialogTests
             Assert.Contains("Add from Maven…", dialog.Shown);
             Assert.DoesNotContain("Open Build File", dialog.Shown);
             dialog.SetDependencyScope(coreIml, "library", "sqlite-jdbc", "PROVIDED");
-            Assert.Contains(ProjectStructureDialog.OrderEntries(coreIml), entry => entry == ("library", "sqlite-jdbc", "PROVIDED"));
-            string appIml = ProjectStructureDialog.ImlOf(app);
+            Assert.Contains(JvmProjectStructure.OrderEntries(coreIml), entry => (entry.Type, entry.Name, entry.Scope) == ("library", "sqlite-jdbc", "PROVIDED"));
+            string appIml = JvmProjectStructure.ImlOf(app);
             dialog.SetDependencyScope(appIml, "module", "core", "TEST");
-            Assert.Contains(ProjectStructureDialog.OrderEntries(appIml), entry => entry == ("module", "core", "TEST"));
+            Assert.Contains(JvmProjectStructure.OrderEntries(appIml), entry => (entry.Type, entry.Name, entry.Scope) == ("module", "core", "TEST"));
             IdeaProjectWriter.SetModuleJdk(appIml, "17");
             Assert.Equal("17", IdeaProjectWriter.ModuleJdk(appIml));
             IdeaProjectWriter.SetModuleJdk(appIml, null);

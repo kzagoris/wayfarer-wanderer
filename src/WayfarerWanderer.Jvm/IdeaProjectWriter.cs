@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Xml;
 using Passenger.Core;
@@ -7,6 +8,14 @@ namespace WayfarerWanderer.Jvm;
 /// <summary>A project library of an IntelliJ project: its name, the file under <c>.idea/libraries</c> that holds it, its
 /// class roots as IntelliJ writes them, and for a repository library its Maven coordinates.</summary>
 public sealed record IdeaProjectLibrary(string Name, string File, IReadOnlyList<string> Classes, string? MavenId);
+
+/// <summary>An IntelliJ module's order entry as its <c>.iml</c> lists it: a library, another module or a module library,
+/// by name, with its scope (<c>COMPILE</c> where it writes none).</summary>
+public sealed record IdeaOrderEntry(string Type, string Name, string Scope);
+
+/// <summary>An IntelliJ project's settings as <c>.idea/misc.xml</c> holds them: its JDK by name, its language level, and
+/// the folder its modules compile into.</summary>
+public sealed record IdeaProjectSettings(string? JdkName, int? LanguageLevel, string? Output);
 
 /// <summary>
 /// Writes IntelliJ's own project files for a project without a build tool, so a project edited in Wayfarer opens the
@@ -38,6 +47,67 @@ public static class IdeaProjectWriter
                 List<string> classes = [.. Children(library, "CLASSES").SelectMany(c => Children(c, "root")).Select(r => r.GetAttribute("url")).Where(u => u.Length > 0)];
                 string? mavenId = library.GetAttribute("type") == "repository" ? Children(library, "properties").FirstOrDefault()?.GetAttribute("maven-id") : null;
                 found.Add(new IdeaProjectLibrary(library.GetAttribute("name"), file, classes, mavenId is { Length: > 0 } ? mavenId : null));
+            }
+        }
+        return found;
+    }
+
+    /// <summary>The project's settings in <c>.idea/misc.xml</c>: its JDK by name, language level and compiler output
+    /// folder (a URL there through <c>$PROJECT_DIR$</c> made a path); each null where the file or attribute is absent.</summary>
+    public static IdeaProjectSettings Settings(string root)
+    {
+        if (Load(Path.Combine(root, ".idea", "misc.xml")) is not { } document
+            || document.GetElementsByTagName("component").OfType<XmlElement>().FirstOrDefault(c => c.GetAttribute("name") == "ProjectRootManager") is not { } manager)
+        {
+            return new IdeaProjectSettings(null, null, null);
+        }
+        string? jdk = manager.GetAttribute("project-jdk-name") is { Length: > 0 } name ? name : null;
+        string? output = Children(manager, "output").FirstOrDefault()?.GetAttribute("url") is { Length: > 0 } url
+            ? FolderPath(root, url, "$PROJECT_DIR$")
+            : null;
+        return new IdeaProjectSettings(jdk, LanguageLevelOf(manager.GetAttribute("languageLevel")), output);
+    }
+
+    /// <summary>Reads a language level as IntelliJ writes it (<c>JDK_17</c>, <c>JDK_1_8</c>) as its Java version.</summary>
+    private static int? LanguageLevelOf(string text)
+    {
+        if (!text.StartsWith("JDK_", StringComparison.Ordinal))
+        {
+            return null;
+        }
+        string rest = text["JDK_".Length..];
+        if (rest.StartsWith("1_", StringComparison.Ordinal))
+        {
+            rest = rest[2..];
+        }
+        return int.TryParse(rest, NumberStyles.None, CultureInfo.InvariantCulture, out int level) ? level : null;
+    }
+
+    /// <summary>A module's order entries as its <c>.iml</c> lists them: library, module and module library entries with
+    /// their scopes; none where the file does not read.</summary>
+    public static IReadOnlyList<IdeaOrderEntry> OrderEntries(string iml)
+    {
+        List<IdeaOrderEntry> found = [];
+        if (Load(iml) is not { } document)
+        {
+            return found;
+        }
+        foreach (XmlElement entry in document.GetElementsByTagName("orderEntry").OfType<XmlElement>())
+        {
+            string type = entry.GetAttribute("type");
+            string scope = entry.GetAttribute("scope") is { Length: > 0 } s ? s : "COMPILE";
+            switch (type)
+            {
+                case "library":
+                    found.Add(new IdeaOrderEntry("library", entry.GetAttribute("name"), scope));
+                    break;
+                case "module":
+                    found.Add(new IdeaOrderEntry("module", entry.GetAttribute("module-name"), scope));
+                    break;
+                case "module-library":
+                    string name = entry.GetElementsByTagName("library").OfType<XmlElement>().FirstOrDefault()?.GetAttribute("name") is { Length: > 0 } n ? n : "(unnamed)";
+                    found.Add(new IdeaOrderEntry("module library", name, scope));
+                    break;
             }
         }
         return found;
@@ -301,10 +371,10 @@ public static class IdeaProjectWriter
         });
     }
 
-    private static string FolderPath(string moduleDir, string url)
+    private static string FolderPath(string moduleDir, string url, string variable = "$MODULE_DIR$")
     {
         string path = url.StartsWith("file://", StringComparison.Ordinal) ? url["file://".Length..] : url;
-        path = path.Replace("$MODULE_DIR$", moduleDir, StringComparison.Ordinal);
+        path = path.Replace(variable, moduleDir, StringComparison.Ordinal);
         return Path.GetFullPath(path);
     }
 

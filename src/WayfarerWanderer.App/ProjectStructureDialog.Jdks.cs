@@ -45,10 +45,6 @@ public sealed partial class ProjectStructureDialog
     /// <summary>The JDKs found in the usual install folders and not kept, newest first, which Add offers.</summary>
     public static IReadOnlyList<Jdk> FoundJdks() => [.. JdkRegistry.Current.All().Where(j => j.Origin == JdkOrigin.Detected).OrderByDescending(j => j.Feature)];
 
-    /// <summary>The name a JDK chosen by name is kept under: a found one is kept first, as choosing it in a box keeps it.</summary>
-    public static string KeptName(string name) =>
-        JdkRegistry.Current.Named(name) is { Origin: JdkOrigin.Detected } found ? JdkRegistry.Current.Add(found.Home).Name : name;
-
     private void ShowJdks()
     {
         List<JdkRow> rows = JdkList();

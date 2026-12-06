@@ -1,0 +1,284 @@
+using System.Text.RegularExpressions;
+using Passenger.Core;
+
+namespace WayfarerWanderer.Jvm;
+
+/// <summary>What kind of problem stands in a project's way, and so what can fix it.</summary>
+public enum ProjectProblemKind
+{
+    /// <summary>A module or the project asks for a JDK no JDK on this machine meets.</summary>
+    MissingJdk,
+
+    /// <summary>A library an IntelliJ module lists has no file on disk.</summary>
+    MissingLibrary,
+
+    /// <summary>A path variable a library's or module's URL names is not set.</summary>
+    PathVariable,
+
+    /// <summary>Something the import could not evaluate.</summary>
+    Import,
+}
+
+/// <summary>One problem of a project's structure, typed: what is wrong, in which module, and what a fix needs (the JDK
+/// asked for, the path variable, the library).</summary>
+public sealed record ProjectProblem(
+    ProjectProblemKind Kind,
+    string Message,
+    string? Module = null,
+    string? PathVariable = null,
+    JdkRequirement? Requirement = null,
+    string? Library = null);
+
+/// <summary>A dependency addition planned for a project: the IntelliJ library and module entries to write, or the Maven
+/// or Gradle build file whose text is edited. <see cref="ExistingLibrary"/> names a project library already holding the
+/// coordinates, which is reused instead of written again.</summary>
+public sealed record DependencyAddition(
+    BuildDependencyEdits.Coordinates Coordinates,
+    JvmBuildSystem BuildSystem,
+    string Scope,
+    IReadOnlyList<JvmModule> Modules,
+    string File,
+    bool KotlinDsl,
+    bool Transitive,
+    bool Sources,
+    bool Javadoc)
+{
+    public string? ExistingLibrary { get; init; }
+}
+
+/// <summary>
+/// A project's structure, deep: what an IntelliJ project's own files or a Maven or Gradle build hold (the project JDK,
+/// language level and output, a module's order entries and source folders, the project's libraries), the typed problems
+/// that stand in its way, the project-JDK writes, and the plans that add a dependency to each build system. The Avalonia
+/// dialog and the headless MCP tools both read and change the project through this; neither parses the files itself.
+/// </summary>
+public static class JvmProjectStructure
+{
+    private static readonly Regex UnsetVariable = new(@"path variable ([A-Za-z0-9_.-]+) is not set", RegexOptions.CultureInvariant);
+
+    /// <summary>Whether the project is an IntelliJ IDEA one: its snapshot says so, or (not imported yet) it has a
+    /// <c>.idea</c> folder.</summary>
+    public static bool IsIdea(string root, WorkspaceSnapshot? snapshot) =>
+        snapshot?.BuildSystem == JvmBuildSystem.Idea || (snapshot is null && Directory.Exists(Path.Combine(root, ".idea")));
+
+    /// <summary>The module file an IntelliJ module is kept in.</summary>
+    public static string ImlOf(JvmModule module) => Path.Combine(module.Root, module.Id + ".iml");
+
+    /// <summary>A library root as the Libraries page names it: the jar's or folder's own name, as IntelliJ lists them,
+    /// not its whole URL (<c>jar://$PROJECT_DIR$/lib/sqlite-jdbc.jar!/</c> is <c>sqlite-jdbc.jar</c>).</summary>
+    public static string RootName(string url)
+    {
+        string path = url.EndsWith("!/", StringComparison.Ordinal) ? url[..^2] : url;
+        return Path.GetFileName(path.TrimEnd('/')) is { Length: > 0 } name ? name : url;
+    }
+
+    /// <summary>The name a JDK chosen by name is kept under: a found one is kept first, as choosing it in a box keeps it.</summary>
+    public static string KeptName(string name) =>
+        JdkRegistry.Current.Named(name) is { Origin: JdkOrigin.Detected } found ? JdkRegistry.Current.Add(found.Home).Name : name;
+
+    /// <summary>A module's order entries as its <c>.iml</c> lists them.</summary>
+    public static IReadOnlyList<IdeaOrderEntry> OrderEntries(string iml) => IdeaProjectWriter.OrderEntries(iml);
+
+    /// <summary>The project's JDK by name: an IntelliJ project's <c>project-jdk-name</c>; for another, this machine's
+    /// choice, else the requirement's name, else the name of the JDK it resolved to.</summary>
+    public static string? ProjectJdkName(string root, WorkspaceSnapshot? snapshot) =>
+        IsIdea(root, snapshot)
+            ? IdeaProjectWriter.Settings(root).JdkName
+            : ProjectJdkChoices.Current.Chosen(root) ?? ProjectJdk.Requirement(root)?.Name ?? ProjectJdk.Resolve(root)?.Name;
+
+    /// <summary>The language level: an IntelliJ project's own setting, else what its first module's build resolved.</summary>
+    public static int? LanguageLevel(string root, WorkspaceSnapshot? snapshot)
+    {
+        int? resolved = snapshot?.Modules.FirstOrDefault()?.CompileToolchain.LanguageVersion;
+        return IsIdea(root, snapshot) ? IdeaProjectWriter.Settings(root).LanguageLevel ?? resolved : resolved;
+    }
+
+    /// <summary>The folder an IntelliJ project compiles into, as its settings or snapshot hold it; null for another build.</summary>
+    public static string? OutputRoot(string root, WorkspaceSnapshot? snapshot) =>
+        IsIdea(root, snapshot) ? IdeaProjectWriter.Settings(root).Output ?? snapshot?.OutputRoot ?? Path.Combine(root, "out") : null;
+
+    /// <summary>Chooses the project's JDK: written into an IntelliJ project's misc.xml (with the language level when
+    /// given), else kept as this machine's choice for the project.</summary>
+    public static void ChooseProjectJdk(string root, bool isIdea, string name, int? languageLevel = null)
+    {
+        name = KeptName(name);
+        if (isIdea)
+        {
+            IdeaProjectWriter.SetProjectJdk(root, name, languageLevel);
+            return;
+        }
+        if (languageLevel is not null)
+        {
+            throw new ArgumentException("A language level is only written for an IntelliJ project; edit pom.xml or build.gradle for Maven/Gradle", nameof(languageLevel));
+        }
+        ProjectJdkChoices.Current.Choose(root, name);
+    }
+
+    /// <summary>Writes an IntelliJ project's language level beside its JDK.</summary>
+    public static void SetLanguageLevel(string root, string jdkName, int level) => IdeaProjectWriter.SetProjectJdk(root, jdkName, level);
+
+    /// <summary>What stands in a module's way: its JDK missing, its libraries absent, what its import said (a path
+    /// variable it could not resolve kept as such).</summary>
+    public static IReadOnlyList<ProjectProblem> ModuleProblems(JvmModule module)
+    {
+        List<ProjectProblem> found = [];
+        if (module.CompileToolchain.Missing)
+        {
+            found.Add(new ProjectProblem(ProjectProblemKind.MissingJdk, $"Its JDK is missing: {module.CompileToolchain.Requirement!.Describe()}",
+                module.Name, Requirement: module.CompileToolchain.Requirement));
+        }
+        found.AddRange(LibraryProblems(module));
+        found.AddRange(ImportProblems(module));
+        return found;
+    }
+
+    /// <summary>What stands in the project's way: missing JDKs, absent libraries and module problems, typed.</summary>
+    public static IReadOnlyList<ProjectProblem> Problems(WorkspaceSnapshot? snapshot)
+    {
+        List<ProjectProblem> found = [];
+        foreach (MissingJdk missing in MissingJdks.Of(snapshot))
+        {
+            string message = MissingJdks.Say([missing]).Replace(" No installed JDK matches.", " (none installed)", StringComparison.Ordinal);
+            found.Add(new ProjectProblem(ProjectProblemKind.MissingJdk, message, missing.Module, Requirement: missing.Requirement));
+        }
+        foreach (JvmModule module in snapshot?.Modules ?? [])
+        {
+            found.AddRange(LibraryProblems(module));
+            found.AddRange(ImportProblems(module));
+        }
+        return found;
+    }
+
+    /// <summary>A problem in words, naming its module where it is one module's.</summary>
+    public static string Describe(ProjectProblem problem) =>
+        problem.Module is { Length: > 0 } module ? $"Module '{module}': {problem.Message}" : problem.Message;
+
+    private static IEnumerable<ProjectProblem> LibraryProblems(JvmModule module) =>
+        module.AbsentLibraries.Select(library => new ProjectProblem(ProjectProblemKind.MissingLibrary, $"Library {library} is missing", module.Name, Library: library));
+
+    private static IEnumerable<ProjectProblem> ImportProblems(JvmModule module)
+    {
+        if (module.Problem is not { Length: > 0 } said)
+        {
+            yield break;
+        }
+        foreach (string part in said.Split("; "))
+        {
+            Match unset = UnsetVariable.Match(part);
+            yield return unset.Success
+                ? new ProjectProblem(ProjectProblemKind.PathVariable, part, module.Name, PathVariable: unset.Groups[1].Value)
+                : new ProjectProblem(ProjectProblemKind.Import, part, module.Name);
+        }
+    }
+
+    /// <summary>The modules a change targets: every one when <paramref name="module"/> is absent and
+    /// <paramref name="allWhenNull"/>, else the one it names (the only one, or the root module, when it names none).</summary>
+    public static IReadOnlyList<JvmModule> TargetModules(WorkspaceSnapshot snapshot, string? module, bool allWhenNull)
+    {
+        if (snapshot.Modules.Count == 0)
+        {
+            throw new InvalidOperationException("The project has no modules");
+        }
+        if (string.IsNullOrWhiteSpace(module))
+        {
+            if (allWhenNull)
+            {
+                return [.. snapshot.Modules];
+            }
+            if (snapshot.Modules.Count == 1)
+            {
+                return [snapshot.Modules[0]];
+            }
+            JvmModule? rootModule = snapshot.Modules.FirstOrDefault(m => PathNames.Same(m.Root, snapshot.Root));
+            return rootModule is not null
+                ? [rootModule]
+                : throw new ArgumentException($"The project has {snapshot.Modules.Count} modules ({string.Join(", ", snapshot.Modules.Select(m => m.Name))}): specify module", nameof(module));
+        }
+        JvmModule? matched = snapshot.Modules.FirstOrDefault(m => m.Id.Equals(module, StringComparison.OrdinalIgnoreCase)
+            || m.Name.Equals(module, StringComparison.OrdinalIgnoreCase));
+        return matched is not null
+            ? [matched]
+            : throw new ArgumentException($"No module named '{module}'; modules are: {string.Join(", ", snapshot.Modules.Select(m => m.Name))}", nameof(module));
+    }
+
+    /// <summary>An IntelliJ scope by name (<c>COMPILE</c> where none is given), refused when it is not one.</summary>
+    public static string NormalizeScope(string? scope)
+    {
+        string value = string.IsNullOrWhiteSpace(scope) ? "COMPILE" : scope.Trim().ToUpperInvariant();
+        return IdeaProjectWriter.Scopes.Contains(value)
+            ? value
+            : throw new ArgumentException($"scope '{scope}' is none of {string.Join(", ", IdeaProjectWriter.Scopes)}", nameof(scope));
+    }
+
+    /// <summary>Plans adding <paramref name="coordinates"/> to the project: the IntelliJ library and modules it goes to,
+    /// or the Maven or Gradle build file whose text is edited, with the scope each build writes.</summary>
+    public static DependencyAddition PlanDependencyAddition(WorkspaceSnapshot snapshot, string root, string coordinates, string? module,
+        string? scope, bool transitive, bool sources, bool javadoc)
+    {
+        BuildDependencyEdits.Coordinates coords = BuildDependencyEdits.ParseCoordinates(coordinates);
+        if (snapshot.BuildSystem == JvmBuildSystem.Idea)
+        {
+            string? existing = IdeaProjectWriter.Libraries(root).FirstOrDefault(library => library.MavenId == coords.Full)?.Name;
+            return new DependencyAddition(coords, JvmBuildSystem.Idea, NormalizeScope(scope), TargetModules(snapshot, module, allWhenNull: true),
+                string.Empty, false, transitive, sources, javadoc) { ExistingLibrary = existing };
+        }
+        if (snapshot.BuildSystem == JvmBuildSystem.Maven)
+        {
+            JvmModule target = TargetModules(snapshot, module, allWhenNull: false)[0];
+            return new DependencyAddition(coords, JvmBuildSystem.Maven, BuildDependencyEdits.MavenScope(scope) ?? "compile", [target],
+                Path.Combine(target.Root, "pom.xml"), false, transitive, sources, javadoc);
+        }
+        if (snapshot.BuildSystem == JvmBuildSystem.Gradle)
+        {
+            JvmModule target = TargetModules(snapshot, module, allWhenNull: false)[0];
+            bool kotlinDsl = File.Exists(Path.Combine(target.Root, "build.gradle.kts"));
+            string file = Path.Combine(target.Root, kotlinDsl ? "build.gradle.kts" : "build.gradle");
+            return new DependencyAddition(coords, JvmBuildSystem.Gradle, BuildDependencyEdits.GradleConfiguration(scope), [target], file,
+                kotlinDsl, transitive, sources, javadoc);
+        }
+        throw new InvalidOperationException($"Unsupported build system '{snapshot.BuildSystem}'");
+    }
+
+    /// <summary>A Maven or Gradle build file's text with the planned dependency added.</summary>
+    public static string ApplyToBuildFile(DependencyAddition addition, string before) => addition.BuildSystem switch
+    {
+        JvmBuildSystem.Maven => BuildDependencyEdits.AddToPom(before, addition.Coordinates, addition.Scope, addition.Transitive),
+        JvmBuildSystem.Gradle => BuildDependencyEdits.AddToGradle(before, addition.KotlinDsl, addition.Coordinates, addition.Scope, addition.Transitive),
+        _ => throw new InvalidOperationException($"{addition.BuildSystem} has no build file to edit"),
+    };
+
+    /// <summary>Writes an IntelliJ addition: the project library (reusing the one that holds the coordinates) and a
+    /// dependency entry for it in each planned module.</summary>
+    public static IdeaProjectLibrary ApplyToIdea(string root, DependencyAddition addition)
+    {
+        IdeaProjectLibrary library = addition.ExistingLibrary is { } name
+            ? IdeaProjectWriter.Libraries(root).First(library => library.Name == name)
+            : IdeaProjectWriter.AddMavenLibrary(root, addition.Coordinates.Full, addition.Transitive, addition.Sources, addition.Javadoc);
+        foreach (JvmModule target in addition.Modules)
+        {
+            IdeaProjectWriter.AddDependency(ImlOf(target), library.Name, addition.Scope);
+        }
+        return library;
+    }
+
+    /// <summary>Adds a Maven library to the project (reusing one that holds the coordinates) and to a module's dependencies.</summary>
+    public static IdeaProjectLibrary AddMavenLibrary(string root, string iml, string coordinates, string? scope, bool transitive,
+        bool sources = false, bool javadoc = false)
+    {
+        BuildDependencyEdits.Coordinates coords = BuildDependencyEdits.ParseCoordinates(coordinates);
+        string scopeName = NormalizeScope(scope);
+        IdeaProjectLibrary library = IdeaProjectWriter.Libraries(root).FirstOrDefault(library => library.MavenId == coords.Full)
+            ?? IdeaProjectWriter.AddMavenLibrary(root, coords.Full, transitive, sources, javadoc);
+        IdeaProjectWriter.AddDependency(iml, library.Name, scopeName);
+        return library;
+    }
+
+    /// <summary>Adds a library of jars and folders to the project and to a module's dependencies.</summary>
+    public static IdeaProjectLibrary AddJarsLibrary(string root, string iml, string name, IReadOnlyList<string> paths, string? scope)
+    {
+        string scopeName = NormalizeScope(scope);
+        IdeaProjectLibrary library = IdeaProjectWriter.AddJarsLibrary(root, name, paths);
+        IdeaProjectWriter.AddDependency(iml, library.Name, scopeName);
+        return library;
+    }
+}
