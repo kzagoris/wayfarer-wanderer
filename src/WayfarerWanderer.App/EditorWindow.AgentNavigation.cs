@@ -37,7 +37,7 @@ public sealed partial class EditorWindow
             {
                 throw new InvalidOperationException($"The {(language == "kotlin" ? "Kotlin" : "Java")} language server does not offer references");
             }
-            return LanguageSession.ReferencesAsync(path, at.Line, at.Column, includeDeclaration: true, cancel);
+            return client.ReferencesAsync(path, at.Line, at.Column, includeDeclaration: true, cancel);
         }, say, cancel);
         return await ResolveJvmLocationsForAgentAsync(raw, say, cancel);
     }
@@ -63,7 +63,7 @@ public sealed partial class EditorWindow
                 {
                     throw new InvalidOperationException($"The {langLabel} language server does not offer implementations");
                 }
-                return LanguageSession.ImplementationsAsync(path, at.Line, at.Column, cancel);
+                return client.ImplementationAsync(path, at.Line, at.Column, cancel);
             }, say, cancel);
             IReadOnlyList<(string Path, TextPosition At)> resolved = await ResolveJvmLocationsForAgentAsync(impls, say, cancel);
             return [.. resolved.Select(r => new AgentHierarchyNode(Path.GetFileNameWithoutExtension(r.Path), "implementation", null, r.Path, r.At))];
@@ -265,7 +265,7 @@ public sealed partial class EditorWindow
             rawActions = await AskServerForAgentAsync(full, client =>
             {
                 activeClient = client;
-                return LanguageSession.CodeActionsAsync(full,
+                return JvmLanguageSession.CodeActionsAsync(client, full,
                     snapshotBefore.GetPosition(range.Start).Line, snapshotBefore.GetPosition(range.Start).Column,
                     snapshotBefore.GetPosition(range.End).Line, snapshotBefore.GetPosition(range.End).Column,
                     ServerDiagnostics(full, snapshotBefore, problems), only, cancel);
@@ -323,7 +323,7 @@ public sealed partial class EditorWindow
         {
             Func<string, JsonElement?, Func<JsonElement, Task<bool>>, CancellationToken, Task<JsonElement>>? runner =
                 activeClient is not null
-                    ? (name, arguments, applyEdit, token) => LanguageSession.ExecuteCommandAsync(full, name, arguments, applyEdit, token)
+                    ? activeClient.ExecuteCommandAsync
                     : null;
             if (runner is null)
             {

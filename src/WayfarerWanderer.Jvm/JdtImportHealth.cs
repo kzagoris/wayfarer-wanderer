@@ -116,17 +116,30 @@ internal sealed partial class JdtImportHealth(WorkspaceSnapshot snapshot, IReadO
     public async Task<bool> CheckAsync(JavaProjectSettingsQuery settings, CancellationToken cancel)
     {
         var (checkedAttempt, checkedModel, candidates) = Recovery();
-        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        timeout.CancelAfter(TimeSpan.FromSeconds(20));
         bool changed = false;
+        // Each check has its own budget: a slow comparison over many modules must not leave recovery no time to clear
+        // a problem that is gone.
         // Every start compares the server's classpath with Wayfarer's import: a failure no log rule knows still shows.
         if (checkedAttempt == 1)
+        {
+            using CancellationTokenSource timeout = Budget(cancel);
             changed |= await CompareClasspathsAsync(settings, checkedModel, timeout.Token).ConfigureAwait(false);
+        }
         // Only a fresh server can establish recovery. An update notification on a reused server
         // can arrive before its old classpath has been replaced.
         if (ownsState && checkedAttempt == 1 && candidates.Length > 0)
+        {
+            using CancellationTokenSource timeout = Budget(cancel);
             changed |= await VerifyRecoveryAsync(settings, checkedAttempt, checkedModel, candidates, timeout.Token).ConfigureAwait(false);
+        }
         return changed;
+
+        static CancellationTokenSource Budget(CancellationToken cancel)
+        {
+            CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            timeout.CancelAfter(TimeSpan.FromSeconds(20));
+            return timeout;
+        }
     }
 
     /// <summary>Reports each Java module whose classpath in the server holds under half the jars Wayfarer's import found,

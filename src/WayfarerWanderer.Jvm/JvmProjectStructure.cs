@@ -30,8 +30,7 @@ public sealed record ProjectProblem(
     string? Library = null);
 
 /// <summary>A dependency addition planned for a project: the IntelliJ library and module entries to write, or the Maven
-/// or Gradle build file whose text is edited. <see cref="ExistingLibrary"/> names a project library already holding the
-/// coordinates, which is reused instead of written again.</summary>
+/// or Gradle build file whose text is edited.</summary>
 public sealed record DependencyAddition(
     BuildDependencyEdits.Coordinates Coordinates,
     JvmBuildSystem BuildSystem,
@@ -41,10 +40,7 @@ public sealed record DependencyAddition(
     bool KotlinDsl,
     bool Transitive,
     bool Sources,
-    bool Javadoc)
-{
-    public string? ExistingLibrary { get; init; }
-}
+    bool Javadoc);
 
 /// <summary>
 /// A project's structure, deep: what an IntelliJ project's own files or a Maven or Gradle build hold (the project JDK,
@@ -211,16 +207,16 @@ public static class JvmProjectStructure
     }
 
     /// <summary>Plans adding <paramref name="coordinates"/> to the project: the IntelliJ library and modules it goes to,
-    /// or the Maven or Gradle build file whose text is edited, with the scope each build writes.</summary>
-    public static DependencyAddition PlanDependencyAddition(WorkspaceSnapshot snapshot, string root, string coordinates, string? module,
+    /// or the Maven or Gradle build file whose text is edited, with the scope each build writes. It reads no file of the
+    /// project's <c>.idea</c>: the caller checks where those lead before anything is read or written there.</summary>
+    public static DependencyAddition PlanDependencyAddition(WorkspaceSnapshot snapshot, string coordinates, string? module,
         string? scope, bool transitive, bool sources, bool javadoc)
     {
         BuildDependencyEdits.Coordinates coords = BuildDependencyEdits.ParseCoordinates(coordinates);
         if (snapshot.BuildSystem == JvmBuildSystem.Idea)
         {
-            string? existing = IdeaProjectWriter.Libraries(root).FirstOrDefault(library => library.MavenId == coords.Full)?.Name;
             return new DependencyAddition(coords, JvmBuildSystem.Idea, NormalizeScope(scope), TargetModules(snapshot, module, allWhenNull: true),
-                string.Empty, false, transitive, sources, javadoc) { ExistingLibrary = existing };
+                string.Empty, false, transitive, sources, javadoc);
         }
         if (snapshot.BuildSystem == JvmBuildSystem.Maven)
         {
@@ -247,18 +243,48 @@ public static class JvmProjectStructure
         _ => throw new InvalidOperationException($"{addition.BuildSystem} has no build file to edit"),
     };
 
-    /// <summary>Writes an IntelliJ addition: the project library (reusing the one that holds the coordinates) and a
-    /// dependency entry for it in each planned module.</summary>
-    public static IdeaProjectLibrary ApplyToIdea(string root, DependencyAddition addition)
+    /// <summary>Writes an IntelliJ addition: the project library, as the addition asks for it (transitive, sources,
+    /// javadoc), and a dependency entry for it in each of <paramref name="imls"/>, the planned modules' <c>.iml</c> files as
+    /// the caller resolved and checked them. A library already holding the coordinates is reused when it takes what the
+    /// addition asks for; one that differs is refused before any module changes, so nothing is silently dropped.</summary>
+    public static IdeaProjectLibrary ApplyToIdea(string root, DependencyAddition addition, IReadOnlyList<string> imls)
     {
-        IdeaProjectLibrary library = addition.ExistingLibrary is { } name
-            ? IdeaProjectWriter.Libraries(root).First(library => library.Name == name)
-            : IdeaProjectWriter.AddMavenLibrary(root, addition.Coordinates.Full, addition.Transitive, addition.Sources, addition.Javadoc);
-        foreach (JvmModule target in addition.Modules)
+        if (imls.Count != addition.Modules.Count)
         {
-            IdeaProjectWriter.AddDependency(ImlOf(target), library.Name, addition.Scope);
+            throw new ArgumentException($"{Plural.Of(addition.Modules.Count, "module")} planned, {imls.Count} .iml files given", nameof(imls));
+        }
+        IdeaProjectLibrary library = IdeaProjectWriter.Libraries(root).FirstOrDefault(existing => existing.MavenId == addition.Coordinates.Full) is { } existing
+            ? Reusable(existing, addition)
+            : IdeaProjectWriter.AddMavenLibrary(root, addition.Coordinates.Full, addition.Transitive, addition.Sources, addition.Javadoc);
+        foreach (string iml in imls)
+        {
+            IdeaProjectWriter.AddDependency(iml, library.Name, addition.Scope);
         }
         return library;
+    }
+
+    /// <summary>An existing library for an addition's coordinates, refused where its transitivity differs from the one
+    /// asked for or it lacks the sources or javadoc asked for.</summary>
+    private static IdeaProjectLibrary Reusable(IdeaProjectLibrary existing, DependencyAddition addition)
+    {
+        (bool transitive, bool sources, bool javadoc) = IdeaProjectWriter.MavenLibraryOptions(existing);
+        List<string> differences = [];
+        if (transitive != addition.Transitive)
+        {
+            differences.Add(transitive ? "takes its transitive dependencies" : "leaves out its transitive dependencies");
+        }
+        if (addition.Sources && !sources)
+        {
+            differences.Add("has no sources");
+        }
+        if (addition.Javadoc && !javadoc)
+        {
+            differences.Add("has no javadoc");
+        }
+        return differences.Count == 0
+            ? existing
+            : throw new InvalidOperationException($"The project's library {existing.Name} already holds {addition.Coordinates.Full} but {string.Join(" and ", differences)}: " +
+                "change it in Project Structure, or add the library with the options it has");
     }
 
     /// <summary>Adds a Maven library to the project (reusing one that holds the coordinates) and to a module's dependencies.</summary>

@@ -109,6 +109,11 @@ def main() -> int:
     if not (args.form_previewer_stage / "form-previewer.jar").exists():
         print(f"build-jvm-host: the build left no form-previewer.jar in {args.form_previewer_stage}", file=sys.stderr)
         return 1
+    # Each previewer's manifest names the wire it speaks in lib/ beside it; without it the previewer cannot start.
+    for stage in (args.previewer_stage, args.compose_previewer_stage, args.form_previewer_stage):
+        if not (stage / "lib" / "preview-wire.jar").exists():
+            print(f"build-jvm-host: the build left no lib/preview-wire.jar in {stage}", file=sys.stderr)
+            return 1
     return 0
 
 

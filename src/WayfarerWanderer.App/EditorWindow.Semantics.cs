@@ -406,8 +406,14 @@ public sealed partial class EditorWindow
     {
         if (Session is not { IsTrusted: true, Snapshot: { } snapshot })
             return;
+        CancellationToken lifetime = semanticLifetime.Token;
+        // The session reports from its refresh's continuation, off the UI thread; the build output is the UI's, and a
+        // workspace closed meanwhile has no refresh left to report.
         LanguageSession.RefreshKotlinClasses(snapshot, languageClients.GetValueOrDefault("java"), forceCompile,
-            semanticLifetime.Token, error => BuildTool.AppendError(error.Message));
+            lifetime, error => Shell.UiThread.Post(() =>
+            {
+                if (!lifetime.IsCancellationRequested) BuildTool.AppendError(error.Message);
+            }));
     }
 
     private void NotifyDocumentClosed(string path)

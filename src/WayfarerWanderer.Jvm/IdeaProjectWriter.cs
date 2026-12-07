@@ -52,6 +52,21 @@ public static class IdeaProjectWriter
         return found;
     }
 
+    /// <summary>What a repository library takes along as its file lists it: its transitive dependencies (unless
+    /// <c>include-transitive-deps="false"</c>), and whether it has source and javadoc roots.</summary>
+    public static (bool Transitive, bool Sources, bool Javadoc) MavenLibraryOptions(IdeaProjectLibrary library)
+    {
+        XmlElement? element = Load(library.File)?.GetElementsByTagName("library").OfType<XmlElement>()
+            .FirstOrDefault(candidate => candidate.GetAttribute("name") == library.Name);
+        if (element is null)
+        {
+            return (true, false, false);
+        }
+        bool transitive = Children(element, "properties").FirstOrDefault()?.GetAttribute("include-transitive-deps") != "false";
+        bool Has(string tag) => Children(element, tag).SelectMany(roots => Children(roots, "root")).Any();
+        return (transitive, Has("SOURCES"), Has("JAVADOC"));
+    }
+
     /// <summary>The project's settings in <c>.idea/misc.xml</c>: its JDK by name, language level and compiler output
     /// folder (a URL there through <c>$PROJECT_DIR$</c> made a path); each null where the file or attribute is absent.</summary>
     public static IdeaProjectSettings Settings(string root)

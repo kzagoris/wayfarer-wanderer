@@ -79,7 +79,7 @@ public sealed partial class WayfarerTools
         ProjectSession session = await WithServerAsync((say, withinLimit) => window.AgentSessionAsync(say, withinLimit), cancel);
         WorkspaceSnapshot snapshot = session.Snapshot ?? throw new InvalidOperationException($"{session.Name}'s project has not been imported yet");
         string root = session.Root;
-        DependencyAddition addition = JvmProjectStructure.PlanDependencyAddition(snapshot, root, coordinates, module, scope, transitive, sources, javadoc);
+        DependencyAddition addition = JvmProjectStructure.PlanDependencyAddition(snapshot, coordinates, module, scope, transitive, sources, javadoc);
 
         if (addition.BuildSystem == JvmBuildSystem.Idea)
         {
@@ -119,7 +119,7 @@ public sealed partial class WayfarerTools
             {
                 ValidateIdeaPath(existing.File, forWrite: true);
             }
-            IdeaProjectLibrary library = JvmProjectStructure.ApplyToIdea(root, addition);
+            IdeaProjectLibrary library = JvmProjectStructure.ApplyToIdea(root, addition, imls);
             await window.ReimportForAgentAsync(session, cancel);
             List<string> touched = [Relative(library.File), .. imls.Select(Relative)];
             return new LibraryAddedInfo(addition.Coordinates.Full, "Idea", [.. addition.Modules.Select(m => m.Name)], addition.Scope, touched,

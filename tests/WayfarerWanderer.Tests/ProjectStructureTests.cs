@@ -248,7 +248,7 @@ public sealed class ProjectStructureTests : IDisposable
         string maven = Directory.CreateDirectory(Path.Combine(root, "maven")).FullName;
         File.WriteAllText(Path.Combine(maven, "pom.xml"), "<project><modelVersion>4.0.0</modelVersion></project>");
         WorkspaceSnapshot mavenSnapshot = Snapshot(maven, JvmBuildSystem.Maven, Module(maven));
-        DependencyAddition pom = JvmProjectStructure.PlanDependencyAddition(mavenSnapshot, maven, "com.google.code.gson:gson:2.11.0", null, "TEST", transitive: true, sources: false, javadoc: false);
+        DependencyAddition pom = JvmProjectStructure.PlanDependencyAddition(mavenSnapshot, "com.google.code.gson:gson:2.11.0", null, "TEST", transitive: true, sources: false, javadoc: false);
         Assert.Equal((JvmBuildSystem.Maven, "test", Path.Combine(maven, "pom.xml")), (pom.BuildSystem, pom.Scope, pom.File));
         string pomText = JvmProjectStructure.ApplyToBuildFile(pom, File.ReadAllText(pom.File));
         Assert.Contains("<artifactId>gson</artifactId>", pomText, StringComparison.Ordinal);
@@ -258,7 +258,7 @@ public sealed class ProjectStructureTests : IDisposable
         string gradle = Directory.CreateDirectory(Path.Combine(root, "gradle")).FullName;
         File.WriteAllText(Path.Combine(gradle, "build.gradle.kts"), "dependencies {\n}\n");
         WorkspaceSnapshot gradleSnapshot = Snapshot(gradle, JvmBuildSystem.Gradle, Module(gradle));
-        DependencyAddition kts = JvmProjectStructure.PlanDependencyAddition(gradleSnapshot, gradle, "com.google.code.gson:gson:2.11.0", null, "TEST", transitive: false, sources: false, javadoc: false);
+        DependencyAddition kts = JvmProjectStructure.PlanDependencyAddition(gradleSnapshot, "com.google.code.gson:gson:2.11.0", null, "TEST", transitive: false, sources: false, javadoc: false);
         Assert.Equal((JvmBuildSystem.Gradle, true, "testImplementation", Path.Combine(gradle, "build.gradle.kts")), (kts.BuildSystem, kts.KotlinDsl, kts.Scope, kts.File));
         string gradleText = JvmProjectStructure.ApplyToBuildFile(kts, File.ReadAllText(kts.File));
         Assert.Contains("testImplementation(\"com.google.code.gson:gson:2.11.0\") { isTransitive = false }", gradleText, StringComparison.Ordinal);
@@ -276,13 +276,20 @@ public sealed class ProjectStructureTests : IDisposable
             </module>
             """);
         WorkspaceSnapshot ideaSnapshot = Snapshot(idea, JvmBuildSystem.Idea, Module(idea));
-        DependencyAddition ideaPlan = JvmProjectStructure.PlanDependencyAddition(ideaSnapshot, idea, "com.google.code.gson:gson:2.11.0", null, "RUNTIME", transitive: true, sources: false, javadoc: false);
-        Assert.Equal((JvmBuildSystem.Idea, "RUNTIME", (string?)null), (ideaPlan.BuildSystem, ideaPlan.Scope, ideaPlan.ExistingLibrary));
-        IdeaProjectLibrary library = JvmProjectStructure.ApplyToIdea(idea, ideaPlan);
+        DependencyAddition ideaPlan = JvmProjectStructure.PlanDependencyAddition(ideaSnapshot, "com.google.code.gson:gson:2.11.0", null, "RUNTIME", transitive: true, sources: false, javadoc: false);
+        Assert.Equal((JvmBuildSystem.Idea, "RUNTIME"), (ideaPlan.BuildSystem, ideaPlan.Scope));
+        IdeaProjectLibrary library = JvmProjectStructure.ApplyToIdea(idea, ideaPlan, [appIml]);
         Assert.Equal("com.google.code.gson:gson:2.11.0", library.MavenId);
         Assert.Contains(IdeaProjectWriter.OrderEntries(appIml), entry => (entry.Type, entry.Name, entry.Scope) == ("library", library.Name, "RUNTIME"));
-        // Planned again, the same coordinates reuse the library already written.
-        Assert.Equal(library.Name, JvmProjectStructure.PlanDependencyAddition(ideaSnapshot, idea, "com.google.code.gson:gson:2.11.0", null, "COMPILE", true, false, false).ExistingLibrary);
+        // Added again as it was written, the library is reused; asked for what it lacks, it is refused and no module changes.
+        DependencyAddition same = JvmProjectStructure.PlanDependencyAddition(ideaSnapshot, "com.google.code.gson:gson:2.11.0", null, "RUNTIME", transitive: true, sources: false, javadoc: false);
+        Assert.Equal(library.File, JvmProjectStructure.ApplyToIdea(idea, same, [appIml]).File);
+        string imlBefore = File.ReadAllText(appIml);
+        DependencyAddition withSources = JvmProjectStructure.PlanDependencyAddition(ideaSnapshot, "com.google.code.gson:gson:2.11.0", null, "COMPILE", transitive: true, sources: true, javadoc: false);
+        Assert.Contains("has no sources", Assert.Throws<InvalidOperationException>(() => JvmProjectStructure.ApplyToIdea(idea, withSources, [appIml])).Message, StringComparison.Ordinal);
+        DependencyAddition intransitive = JvmProjectStructure.PlanDependencyAddition(ideaSnapshot, "com.google.code.gson:gson:2.11.0", null, "COMPILE", transitive: false, sources: false, javadoc: false);
+        Assert.Contains("takes its transitive dependencies", Assert.Throws<InvalidOperationException>(() => JvmProjectStructure.ApplyToIdea(idea, intransitive, [appIml])).Message, StringComparison.Ordinal);
+        Assert.Equal(imlBefore, File.ReadAllText(appIml));
     }
 
     private static JvmModule Module(string root, string id = "app", JvmToolchain? toolchain = null) =>

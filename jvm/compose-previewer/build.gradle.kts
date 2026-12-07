@@ -55,5 +55,11 @@ tasks.test {
 }
 
 tasks.jar {
-    manifest { attributes("Main-Class" to "wayfarer.preview.ComposePreviewMain") }
+    // The preview wire is staged in lib/ beside the jar, named here: a jar's Class-Path is followed from -cp too.
+    manifest {
+        attributes(
+            "Main-Class" to "wayfarer.preview.ComposePreviewMain",
+            "Class-Path" to provider { configurations.runtimeClasspath.get().files.joinToString(" ") { "lib/" + it.name } },
+        )
+    }
 }

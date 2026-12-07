@@ -234,7 +234,11 @@ public sealed class JvmDebugSession : IAsyncDisposable
         return connection = transport.Connection;
     }
 
-    private Task TransportCompletion() => transport?.Completion ?? Task.CompletedTask;
+    /// <summary>Completes when the adapter has ended or its conversation has: a reader stopped on EOF or a broken message
+    /// can answer nothing more though the adapter and the debuggee live on. Asked once the connection has started.</summary>
+    private Task TransportCompletion() => transport is { } open
+        ? Task.WhenAny(open.Completion, open.Connection.Completion)
+        : Task.CompletedTask;
 
     /// <summary>Breakpoints can be sent now; those held meanwhile are set, each as it was last given.</summary>
     private async Task MarkReadyAsync(DapConnection dap, CancellationToken cancel)

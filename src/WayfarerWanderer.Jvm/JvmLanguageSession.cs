@@ -213,15 +213,23 @@ public sealed class JvmLanguageSession : IAsyncDisposable
         IReadOnlyList<object> diagnostics, IEnumerable<string>? only, CancellationToken cancel)
     {
         JvmLanguageClient client = await clientFor(path, cancel).ConfigureAwait(false);
+        return await CodeActionsAsync(client, path, startLine, startColumn, endLine, endColumn, diagnostics, only, cancel).ConfigureAwait(false);
+    }
+
+    /// <summary>The code actions of <paramref name="client"/> as it holds the file now, without syncing it first: for a
+    /// caller that already sent the file and holds the source sync, which the path overload would wait on.</summary>
+    public static Task<JsonElement> CodeActionsAsync(JvmLanguageClient client, string path, int startLine, int startColumn, int endLine, int endColumn,
+        IReadOnlyList<object> diagnostics, IEnumerable<string>? only, CancellationToken cancel)
+    {
         object context = only is null
             ? new { diagnostics, triggerKind = 1 }
             : new { diagnostics, only, triggerKind = 1 };
-        return await client.RequestAsync("textDocument/codeAction", new
+        return client.RequestAsync("textDocument/codeAction", new
         {
             textDocument = DocumentId(path),
             range = new { start = Position(startLine, startColumn), end = Position(endLine, endColumn) },
             context,
-        }, cancel).ConfigureAwait(false);
+        }, cancel);
     }
 
     /// <summary>The edits of an action the server offered without them.</summary>

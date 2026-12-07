@@ -21,20 +21,23 @@ tasks.register<Sync>("stage") {
     from(project(":maven-model").tasks.named("jar")) { rename { "maven-model.jar" } }
 }
 
-// Stages the FXML previewer's jar on its own (it needs nothing beside it but a project's runtime classpath):
+// Stages the FXML previewer's jar with the preview wire in lib/ beside it, as its manifest's Class-Path names it
+// (a project's runtime classpath follows it when it runs):
 // ./gradlew stagePreviewer -PpreviewerStageDir=<folder>
 tasks.register<Sync>("stagePreviewer") {
     val target = providers.gradleProperty("previewerStageDir").orElse(layout.buildDirectory.dir("stage-previewer").map { it.asFile.path })
     into(target)
     from(project(":fxml-previewer").tasks.named("jar")) { rename { "fxml-previewer.jar" } }
+    from(project(":fxml-previewer").configurations.named("runtimeClasspath")) { into("lib") }
 }
 
-// Stages the Compose previewer's jar on its own, as stagePreviewer does the FXML previewer's:
+// Stages the Compose previewer's jar with the preview wire in lib/, as stagePreviewer does the FXML previewer's:
 // ./gradlew stageComposePreviewer -PcomposePreviewerStageDir=<folder>
 tasks.register<Sync>("stageComposePreviewer") {
     val target = providers.gradleProperty("composePreviewerStageDir").orElse(layout.buildDirectory.dir("stage-compose-previewer").map { it.asFile.path })
     into(target)
     from(project(":compose-previewer").tasks.named("jar")) { rename { "compose-previewer.jar" } }
+    from(project(":compose-previewer").configurations.named("runtimeClasspath")) { into("lib") }
 }
 
 // Stages the form compiler's jar with its dependencies in lib/ beside it, as its manifest's Class-Path names them:

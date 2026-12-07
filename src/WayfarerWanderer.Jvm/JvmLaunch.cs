@@ -263,6 +263,9 @@ public sealed class WrapperJvmLaunchAdapter : IJvmLaunchAdapter
     /// main class, and <c>bootRun</c> starts the Boot application whichever main was chosen.</summary>
     public const string GradleRunTask = "wayfarerRun";
 
+    /// <summary>The JDK environment a direct launch's named JDK resolves through; the app's by default.</summary>
+    public JdkEnvironment Jdks { get; init; } = JdkEnvironment.Current;
+
     private static readonly JsonSerializerOptions RunJson = new(JsonSerializerDefaults.Web);
 
     /// <summary>
@@ -409,7 +412,7 @@ public sealed class WrapperJvmLaunchAdapter : IJvmLaunchAdapter
             return new JvmPreparedLaunch(null, compiled);
         }
         DirectJvmLaunchAdapter.CheckRuntimeClasspath(snapshot, module, configuration.MainClass);
-        return new JvmPreparedLaunch(new DirectJvmLaunchAdapter().Command(snapshot, configuration), null);
+        return new JvmPreparedLaunch(new DirectJvmLaunchAdapter { Jdks = Jdks }.Command(snapshot, configuration), null);
     }
 
     /// <summary>The Gradle run of an implicit configuration: <see cref="GradleRunTask"/> of the module's own project, its
@@ -470,8 +473,9 @@ public sealed class JvmLaunch
     public JvmLaunch(IChildProcessRunner? runner = null, IJvmLaunchAdapter? adapter = null, JdkEnvironment? environment = null)
     {
         this.runner = runner ?? new ChildProcessRunner();
-        this.adapter = adapter ?? new WrapperJvmLaunchAdapter();
         this.environment = environment ?? JdkEnvironment.Current;
+        // The JDK a launch is checked against is the one it runs on: the default adapter resolves through the same table.
+        this.adapter = adapter ?? new WrapperJvmLaunchAdapter { Jdks = this.environment };
     }
 
     public ProcessStartInfo Command(WorkspaceSnapshot snapshot, JvmLaunchConfiguration configuration) =>
@@ -516,7 +520,7 @@ public sealed class JvmLaunch
             {
                 return new JvmPreparedLaunch(null, compiled);
             }
-            return new JvmPreparedLaunch(new DirectJvmLaunchAdapter().Command(snapshot, configuration), null);
+            return new JvmPreparedLaunch(new DirectJvmLaunchAdapter { Jdks = environment }.Command(snapshot, configuration), null);
         }
         // A configuration that names its JDK is launched directly on it once the build compiled it: a build tool's own
         // run would take the build's toolchain instead. A JDK it names that no JDK meets fails here, before any build.

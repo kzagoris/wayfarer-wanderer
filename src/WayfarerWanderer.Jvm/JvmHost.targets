@@ -18,6 +18,7 @@
     <WayfarerComposePreviewerStage>$(WayfarerRepositoryRoot)artifacts/compose-previewer/</WayfarerComposePreviewerStage>
     <WayfarerFormCompilerSource>$(WayfarerRepositoryRoot)jvm/form-compiler/</WayfarerFormCompilerSource>
     <WayfarerFormCompilerStage>$(WayfarerRepositoryRoot)artifacts/form-compiler/</WayfarerFormCompilerStage>
+    <WayfarerPreviewWireSource>$(WayfarerRepositoryRoot)jvm/preview-wire/</WayfarerPreviewWireSource>
     <WayfarerFormPreviewerSource>$(WayfarerRepositoryRoot)jvm/form-previewer/</WayfarerFormPreviewerSource>
     <WayfarerFormPreviewerStage>$(WayfarerRepositoryRoot)artifacts/form-previewer/</WayfarerFormPreviewerStage>
     <WayfarerPython Condition="'$(WayfarerPython)' == '' and '$(OS)' == 'Windows_NT'">python</WayfarerPython>
@@ -32,6 +33,7 @@
     <WayfarerJvmHostInput Include="$(WayfarerComposePreviewerSource)src/main/**/*;$(WayfarerComposePreviewerSource)*.gradle.kts;$(WayfarerComposePreviewerSource)gradle.lockfile" />
     <WayfarerJvmHostInput Include="$(WayfarerFormCompilerSource)src/main/**/*;$(WayfarerFormCompilerSource)*.gradle.kts;$(WayfarerFormCompilerSource)gradle.lockfile" />
     <WayfarerJvmHostInput Include="$(WayfarerFormPreviewerSource)src/main/**/*;$(WayfarerFormPreviewerSource)*.gradle.kts;$(WayfarerFormPreviewerSource)gradle.lockfile" />
+    <WayfarerJvmHostInput Include="$(WayfarerPreviewWireSource)src/main/**/*;$(WayfarerPreviewWireSource)*.gradle.kts;$(WayfarerPreviewWireSource)gradle.lockfile" />
     <WayfarerJvmHostInput Include="$(WayfarerRepositoryRoot)tools/build-jvm-host.py" />
     <WayfarerJvmHostInput Remove="$(WayfarerJvmHostSource)**/build/**;$(WayfarerJvmHostSource)**/.gradle/**" />
   </ItemGroup>
@@ -39,12 +41,12 @@
   <Target Name="WayfarerBuildJvmHost"
           Condition="'$(WayfarerSkipJvmHost)' != 'true'"
           Inputs="@(WayfarerJvmHostInput)"
-          Outputs="$(WayfarerJvmHostStage)host.jar;$(WayfarerFxmlPreviewerStage)fxml-previewer.jar;$(WayfarerComposePreviewerStage)compose-previewer.jar;$(WayfarerFormCompilerStage)form-compiler.jar;$(WayfarerFormPreviewerStage)form-previewer.jar;$(WayfarerFormPreviewerStage)lib/form-compiler.jar">
+          Outputs="$(WayfarerJvmHostStage)host.jar;$(WayfarerFxmlPreviewerStage)fxml-previewer.jar;$(WayfarerFxmlPreviewerStage)lib/preview-wire.jar;$(WayfarerComposePreviewerStage)compose-previewer.jar;$(WayfarerComposePreviewerStage)lib/preview-wire.jar;$(WayfarerFormCompilerStage)form-compiler.jar;$(WayfarerFormPreviewerStage)form-previewer.jar;$(WayfarerFormPreviewerStage)lib/form-compiler.jar;$(WayfarerFormPreviewerStage)lib/preview-wire.jar">
     <Exec Command="&quot;$(WayfarerPython)&quot; &quot;$(WayfarerRepositoryRoot)tools/build-jvm-host.py&quot; --stage &quot;$(WayfarerJvmHostStage.TrimEnd('/'))&quot; --previewer-stage &quot;$(WayfarerFxmlPreviewerStage.TrimEnd('/'))&quot; --compose-previewer-stage &quot;$(WayfarerComposePreviewerStage.TrimEnd('/'))&quot; --form-compiler-stage &quot;$(WayfarerFormCompilerStage.TrimEnd('/'))&quot; --form-previewer-stage &quot;$(WayfarerFormPreviewerStage.TrimEnd('/'))&quot;"
           WorkingDirectory="$(WayfarerRepositoryRoot)"
           IgnoreStandardErrorWarningFormat="true" />
     <!-- The stage keeps its old timestamps when nothing changed, so mark it current for the next incremental check. -->
-    <Touch Files="$(WayfarerJvmHostStage)host.jar;$(WayfarerFxmlPreviewerStage)fxml-previewer.jar;$(WayfarerComposePreviewerStage)compose-previewer.jar;$(WayfarerFormCompilerStage)form-compiler.jar;$(WayfarerFormPreviewerStage)form-previewer.jar;$(WayfarerFormPreviewerStage)lib/form-compiler.jar" />
+    <Touch Files="$(WayfarerJvmHostStage)host.jar;$(WayfarerFxmlPreviewerStage)fxml-previewer.jar;$(WayfarerFxmlPreviewerStage)lib/preview-wire.jar;$(WayfarerComposePreviewerStage)compose-previewer.jar;$(WayfarerComposePreviewerStage)lib/preview-wire.jar;$(WayfarerFormCompilerStage)form-compiler.jar;$(WayfarerFormPreviewerStage)form-previewer.jar;$(WayfarerFormPreviewerStage)lib/form-compiler.jar;$(WayfarerFormPreviewerStage)lib/preview-wire.jar" />
   </Target>
 
   <Target Name="WayfarerCarryJvmHost" BeforeTargets="AssignTargetPaths" DependsOnTargets="WayfarerBuildJvmHost">

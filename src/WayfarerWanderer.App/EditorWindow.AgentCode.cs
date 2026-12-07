@@ -586,7 +586,7 @@ public sealed partial class EditorWindow
         {
             return await QuickFixesAsync(full, document, range, problems, startServer: true, cancel);
         }
-        JsonElement serverAnswer = await AskServerForAgentAsync(full, client => LanguageSession.CodeActionsAsync(full,
+        JsonElement serverAnswer = await AskServerForAgentAsync(full, client => JvmLanguageSession.CodeActionsAsync(client, full,
             text.GetPosition(range.Start).Line, text.GetPosition(range.Start).Column,
             text.GetPosition(range.End).Line, text.GetPosition(range.End).Column,
             ServerDiagnostics(full, text, problems), null, cancel), say, cancel);

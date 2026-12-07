@@ -42,9 +42,11 @@ public sealed class ProcessLanguageTransport : ILanguageTransport
         await writes.WaitAsync(cancel).ConfigureAwait(false);
         try
         {
-            await input.WriteAsync(header, cancel).ConfigureAwait(false);
-            await input.WriteAsync(body, cancel).ConfigureAwait(false);
-            await input.FlushAsync(cancel).ConfigureAwait(false);
+            // Once the header is written the frame is finished whatever the caller's token says: a frame cut short
+            // would leave the next message read as the rest of this one's body.
+            await input.WriteAsync(header, CancellationToken.None).ConfigureAwait(false);
+            await input.WriteAsync(body, CancellationToken.None).ConfigureAwait(false);
+            await input.FlushAsync(CancellationToken.None).ConfigureAwait(false);
         }
         finally { writes.Release(); }
     }
