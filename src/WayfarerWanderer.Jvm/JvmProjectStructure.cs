@@ -69,18 +69,26 @@ public static class JvmProjectStructure
     }
 
     /// <summary>The name a JDK chosen by name is kept under: a found one is kept first, as choosing it in a box keeps it.</summary>
-    public static string KeptName(string name) =>
-        JdkEnvironment.Current.Named(name) is { Origin: JdkOrigin.Detected } found ? JdkEnvironment.Current.Registry.Add(found.Home).Name : name;
+    public static string KeptName(string name, JdkEnvironment? environment = null)
+    {
+        JdkEnvironment jdks = environment ?? JdkEnvironment.Current;
+        return jdks.Named(name) is { Origin: JdkOrigin.Detected } found ? jdks.Registry.Add(found.Home).Name : name;
+    }
 
     /// <summary>A module's order entries as its <c>.iml</c> lists them.</summary>
     public static IReadOnlyList<IdeaOrderEntry> OrderEntries(string iml) => IdeaProjectWriter.OrderEntries(iml);
 
     /// <summary>The project's JDK by name: an IntelliJ project's <c>project-jdk-name</c>; for another, this machine's
     /// choice, else the requirement's name, else the name of the JDK it resolved to.</summary>
-    public static string? ProjectJdkName(string root, WorkspaceSnapshot? snapshot) =>
-        IsIdea(root, snapshot)
-            ? IdeaProjectWriter.Settings(root).JdkName
-            : JdkEnvironment.Current.Choices.Chosen(root) ?? JdkEnvironment.Current.ProjectRequirement(root)?.Name ?? JdkEnvironment.Current.ResolveProject(root)?.Name;
+    public static string? ProjectJdkName(string root, WorkspaceSnapshot? snapshot, JdkEnvironment? environment = null)
+    {
+        if (IsIdea(root, snapshot))
+        {
+            return IdeaProjectWriter.Settings(root).JdkName;
+        }
+        JdkEnvironment jdks = environment ?? JdkEnvironment.Current;
+        return jdks.Choices.Chosen(root) ?? jdks.ProjectRequirement(root)?.Name ?? jdks.ResolveProject(root)?.Name;
+    }
 
     /// <summary>The language level: an IntelliJ project's own setting, else what its first module's build resolved.</summary>
     public static int? LanguageLevel(string root, WorkspaceSnapshot? snapshot)
@@ -95,9 +103,10 @@ public static class JvmProjectStructure
 
     /// <summary>Chooses the project's JDK: written into an IntelliJ project's misc.xml (with the language level when
     /// given), else kept as this machine's choice for the project.</summary>
-    public static void ChooseProjectJdk(string root, bool isIdea, string name, int? languageLevel = null)
+    public static void ChooseProjectJdk(string root, bool isIdea, string name, int? languageLevel = null, JdkEnvironment? environment = null)
     {
-        name = KeptName(name);
+        JdkEnvironment jdks = environment ?? JdkEnvironment.Current;
+        name = KeptName(name, jdks);
         if (isIdea)
         {
             IdeaProjectWriter.SetProjectJdk(root, name, languageLevel);
@@ -107,7 +116,7 @@ public static class JvmProjectStructure
         {
             throw new ArgumentException("A language level is only written for an IntelliJ project; edit pom.xml or build.gradle for Maven/Gradle", nameof(languageLevel));
         }
-        JdkEnvironment.Current.Choices.Choose(root, name);
+        jdks.Choices.Choose(root, name);
     }
 
     /// <summary>Writes an IntelliJ project's language level beside its JDK.</summary>
@@ -129,12 +138,13 @@ public static class JvmProjectStructure
     }
 
     /// <summary>What stands in the project's way: missing JDKs, absent libraries and module problems, typed.</summary>
-    public static IReadOnlyList<ProjectProblem> Problems(WorkspaceSnapshot? snapshot)
+    public static IReadOnlyList<ProjectProblem> Problems(WorkspaceSnapshot? snapshot, JdkEnvironment? environment = null)
     {
+        JdkEnvironment jdks = environment ?? JdkEnvironment.Current;
         List<ProjectProblem> found = [];
-        foreach (MissingJdk missing in JdkEnvironment.Current.Missing(snapshot))
+        foreach (MissingJdk missing in jdks.Missing(snapshot))
         {
-            string message = JdkEnvironment.Current.SayMissing([missing]).Replace(" No installed JDK matches.", " (none installed)", StringComparison.Ordinal);
+            string message = jdks.SayMissing([missing]).Replace(" No installed JDK matches.", " (none installed)", StringComparison.Ordinal);
             found.Add(new ProjectProblem(ProjectProblemKind.MissingJdk, message, missing.Module, Requirement: missing.Requirement));
         }
         foreach (JvmModule module in snapshot?.Modules ?? [])
@@ -253,9 +263,7 @@ public static class JvmProjectStructure
         {
             throw new ArgumentException($"{Plural.Of(addition.Modules.Count, "module")} planned, {imls.Count} .iml files given", nameof(imls));
         }
-        IdeaProjectLibrary library = IdeaProjectWriter.Libraries(root).FirstOrDefault(existing => existing.MavenId == addition.Coordinates.Full) is { } existing
-            ? Reusable(existing, addition)
-            : IdeaProjectWriter.AddMavenLibrary(root, addition.Coordinates.Full, addition.Transitive, addition.Sources, addition.Javadoc);
+        IdeaProjectLibrary library = FindOrAddMavenLibrary(root, addition.Coordinates.Full, addition.Transitive, addition.Sources, addition.Javadoc);
         foreach (string iml in imls)
         {
             IdeaProjectWriter.AddDependency(iml, library.Name, addition.Scope);
@@ -263,38 +271,43 @@ public static class JvmProjectStructure
         return library;
     }
 
-    /// <summary>An existing library for an addition's coordinates, refused where its transitivity differs from the one
-    /// asked for or it lacks the sources or javadoc asked for.</summary>
-    private static IdeaProjectLibrary Reusable(IdeaProjectLibrary existing, DependencyAddition addition)
+    private static IdeaProjectLibrary FindOrAddMavenLibrary(string root, string coordinates, bool transitive, bool sources, bool javadoc) =>
+        IdeaProjectWriter.Libraries(root).FirstOrDefault(existing => existing.MavenId == coordinates) is { } existing
+            ? Reusable(existing, coordinates, transitive, sources, javadoc)
+            : IdeaProjectWriter.AddMavenLibrary(root, coordinates, transitive, sources, javadoc);
+
+    /// <summary>An existing library for coordinates, refused where its transitivity differs from the one asked for or it
+    /// lacks the sources or javadoc asked for.</summary>
+    private static IdeaProjectLibrary Reusable(IdeaProjectLibrary existing, string coordinates, bool wantTransitive, bool wantSources, bool wantJavadoc)
     {
         (bool transitive, bool sources, bool javadoc) = IdeaProjectWriter.MavenLibraryOptions(existing);
         List<string> differences = [];
-        if (transitive != addition.Transitive)
+        if (transitive != wantTransitive)
         {
             differences.Add(transitive ? "takes its transitive dependencies" : "leaves out its transitive dependencies");
         }
-        if (addition.Sources && !sources)
+        if (wantSources && !sources)
         {
             differences.Add("has no sources");
         }
-        if (addition.Javadoc && !javadoc)
+        if (wantJavadoc && !javadoc)
         {
             differences.Add("has no javadoc");
         }
         return differences.Count == 0
             ? existing
-            : throw new InvalidOperationException($"The project's library {existing.Name} already holds {addition.Coordinates.Full} but {string.Join(" and ", differences)}: " +
+            : throw new InvalidOperationException($"The project's library {existing.Name} already holds {coordinates} but {string.Join(" and ", differences)}: " +
                 "change it in Project Structure, or add the library with the options it has");
     }
 
-    /// <summary>Adds a Maven library to the project (reusing one that holds the coordinates) and to a module's dependencies.</summary>
+    /// <summary>Adds a Maven library to the project (reusing one that holds the coordinates and matches its options) and to
+    /// a module's dependencies.</summary>
     public static IdeaProjectLibrary AddMavenLibrary(string root, string iml, string coordinates, string? scope, bool transitive,
         bool sources = false, bool javadoc = false)
     {
         BuildDependencyEdits.Coordinates coords = BuildDependencyEdits.ParseCoordinates(coordinates);
         string scopeName = NormalizeScope(scope);
-        IdeaProjectLibrary library = IdeaProjectWriter.Libraries(root).FirstOrDefault(library => library.MavenId == coords.Full)
-            ?? IdeaProjectWriter.AddMavenLibrary(root, coords.Full, transitive, sources, javadoc);
+        IdeaProjectLibrary library = FindOrAddMavenLibrary(root, coords.Full, transitive, sources, javadoc);
         IdeaProjectWriter.AddDependency(iml, library.Name, scopeName);
         return library;
     }

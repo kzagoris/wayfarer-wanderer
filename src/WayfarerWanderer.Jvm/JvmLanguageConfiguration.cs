@@ -38,12 +38,14 @@ public sealed class JvmLanguageConfiguration
 
     private readonly WorkspaceSnapshot? snapshot;
     private readonly string language;
+    private readonly JdkEnvironment? environment;
     private readonly Lazy<string?> formatterUrl;
 
-    public JvmLanguageConfiguration(WorkspaceSnapshot? snapshot, string language, string? formatterCache = null)
+    public JvmLanguageConfiguration(WorkspaceSnapshot? snapshot, string language, string? formatterCache = null, JdkEnvironment? environment = null)
     {
         this.snapshot = snapshot;
         this.language = language;
+        this.environment = environment;
         formatterUrl = new(() => WriteFormatter(formatterCache ?? DefaultFormatterCache));
     }
 
@@ -76,11 +78,11 @@ public sealed class JvmLanguageConfiguration
     private object? Jdt(string? section, IReadOnlyList<Jdk>? jdks) => section switch
     {
         "java.import.gradle.java.home" => GradleJavaHome(),
-        "java.import.gradle.arguments" => GradleArguments(jdks ?? JdkEnvironment.Current.All()),
+        "java.import.gradle.arguments" => GradleArguments(jdks ?? (environment ?? JdkEnvironment.Current).All()),
         "java.configuration.runtimes" => snapshot?.BuildSystem switch
         {
             JvmBuildSystem.Idea => IdeaRuntimes(),
-            not null => BuildRuntimes(jdks ?? JdkEnvironment.Current.All()),
+            not null => BuildRuntimes(jdks ?? (environment ?? JdkEnvironment.Current).All()),
             _ => null,
         },
         "java.project.sourcePaths" => snapshot is { BuildSystem: JvmBuildSystem.Idea } ? SourcePaths() : null,
@@ -111,7 +113,7 @@ public sealed class JvmLanguageConfiguration
                 java["configuration"] = new { runtimes = IdeaRuntimes() };
                 break;
             case { }:
-                IReadOnlyList<Jdk> table = jdks ?? JdkEnvironment.Current.All();
+                IReadOnlyList<Jdk> table = jdks ?? (environment ?? JdkEnvironment.Current).All();
                 java["import"] = new { gradle = new { java = new { home = GradleJavaHome() }, arguments = GradleArguments(table) } };
                 java["configuration"] = new { runtimes = BuildRuntimes(table) };
                 break;

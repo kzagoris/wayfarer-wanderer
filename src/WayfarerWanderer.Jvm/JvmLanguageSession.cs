@@ -15,6 +15,7 @@ public sealed class JvmLanguageSession : IAsyncDisposable
     private readonly Func<string, CancellationToken, Task<JvmLanguageClient>> clientFor;
     private readonly Func<string, JvmLanguageClient?> runningFor;
     private readonly Func<string, (int Version, string Text)?> sentTextFor;
+    private readonly Lock bridgeGate = new();
     private KotlinClassBridge? bridge;
     private Task bridgeRefresh = Task.CompletedTask;
     private bool bridgeQueued;
@@ -292,20 +293,29 @@ public sealed class JvmLanguageSession : IAsyncDisposable
     public void RefreshKotlinClasses(WorkspaceSnapshot? snapshot, JvmLanguageClient? java, bool forceCompile, CancellationToken token, Action<Exception>? report = null)
     {
         if (snapshot is null || java is null || !KotlinClassBridge.Applies(snapshot)) return;
-        if (forceCompile) bridgeForceCompile = true;
-        if (bridgeQueued) return;
-        bridgeQueued = true;
-        bridge ??= new(cacheRoot: cacheRoot);
-        KotlinClassBridge refreshing = bridge;
-        bridgeRefresh = RunAsync(bridgeRefresh);
-
-        async Task RunAsync(Task previous)
+        TaskCompletionSource start = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (bridgeGate)
         {
+            if (forceCompile) bridgeForceCompile = true;
+            if (bridgeQueued) return;
+            bridgeQueued = true;
+            bridge ??= new(cacheRoot: cacheRoot);
+            bridgeRefresh = RunAsync(bridgeRefresh, start.Task, bridge);
+        }
+        start.SetResult();
+
+        async Task RunAsync(Task previous, Task ready, KotlinClassBridge refreshing)
+        {
+            await ready.ConfigureAwait(false);
             try { await previous.ConfigureAwait(false); } catch (Exception) { /* reported by the earlier refresh */ }
-            if (token.IsCancellationRequested) return;
-            bridgeQueued = false;
-            bool compile = bridgeForceCompile;
-            bridgeForceCompile = false;
+            bool compile;
+            lock (bridgeGate)
+            {
+                bridgeQueued = false;
+                if (token.IsCancellationRequested) return;
+                compile = bridgeForceCompile;
+                bridgeForceCompile = false;
+            }
             try { await refreshing.RefreshAsync(java, snapshot, cancel: token, forceCompile: compile).ConfigureAwait(false); }
             catch (OperationCanceledException) { }
             catch (Exception error) when (!token.IsCancellationRequested) { report?.Invoke(error); }
@@ -313,13 +323,19 @@ public sealed class JvmLanguageSession : IAsyncDisposable
     }
 
     /// <summary>The bridge refresh under way, which an agent waits for before relying on the Java server's view.</summary>
-    public Task KotlinRefresh => bridgeRefresh;
+    public Task KotlinRefresh
+    {
+        get { lock (bridgeGate) return bridgeRefresh; }
+    }
 
     /// <summary>Forgets the bridge's queue, as a workspace change does.</summary>
     public void ResetKotlinBridge()
     {
-        bridgeQueued = false;
-        bridgeForceCompile = false;
+        lock (bridgeGate)
+        {
+            bridgeQueued = false;
+            bridgeForceCompile = false;
+        }
     }
 
     // ---- JSON helpers ------------------------------------------------------------------------------
@@ -334,7 +350,14 @@ public sealed class JvmLanguageSession : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        bridge?.Dispose();
-        try { await bridgeRefresh.ConfigureAwait(false); } catch (Exception) { /* its caller reported it */ }
+        KotlinClassBridge? active;
+        Task pending;
+        lock (bridgeGate)
+        {
+            active = bridge;
+            pending = bridgeRefresh;
+        }
+        active?.Dispose();
+        try { await pending.ConfigureAwait(false); } catch (Exception) { /* its caller reported it */ }
     }
 }

@@ -90,7 +90,7 @@ public static class JvmLanguageServers
         return $"{Path.GetFullPath(jdt)}|{Path.GetFileName(jar)}";
     }
 
-    public static ProcessStartInfo Command(string language, string root, string state)
+    public static ProcessStartInfo Command(string language, string root, string state, JdkEnvironment? environment = null)
     {
         if (language == "kotlin")
         {
@@ -108,7 +108,7 @@ public static class JvmLanguageServers
             // A JDT LS without its own JRE runs on a JDK Wayfarer knows that meets every one of its plugins: JDT LS 1.63 on
             // Java 24 starts, then cannot resolve its bundles and ends.
             int required = JdtlsInstall.Read(jdt, JdtlsSource.Folder).RequiredJava;
-            try { runtime = JdkEnvironment.Current.FindTooling(required).Java; }
+            try { runtime = (environment ?? JdkEnvironment.Current).FindTooling(required).Java; }
             catch (ToolingJvmMissingException)
             {
                 throw new IOException($"Eclipse JDT LS in {jdt} needs Java {required} or newer to run, and Wayfarer found no such JDK. "

@@ -23,7 +23,7 @@ public interface IDapTransportFactory
 
 /// <summary>Starts the JDK's JDI adapter (<c>WayfarerDebugAdapter.java</c>) on the tooling JVM and speaks DAP to it over
 /// its standard streams.</summary>
-public sealed class DebugAdapterTransportFactory : IDapTransportFactory
+public sealed class DebugAdapterTransportFactory(JdkEnvironment? environment = null) : IDapTransportFactory
 {
     public async Task<IDapTransport> StartAsync(WorkspaceSnapshot snapshot, Action<string> output, CancellationToken cancellationToken)
     {
@@ -31,7 +31,7 @@ public sealed class DebugAdapterTransportFactory : IDapTransportFactory
         string source = Path.Combine(AppContext.BaseDirectory, "Debug", "WayfarerDebugAdapter.java");
         string? toolingHome = snapshot.ToolingToolchain.Home;
         if (string.IsNullOrWhiteSpace(toolingHome))
-            toolingHome = JdkEnvironment.Current.FindTooling().Home;
+            toolingHome = (environment ?? JdkEnvironment.Current).FindTooling().Home;
         string toolingJava = Path.Combine(toolingHome, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java");
         ProcessStartInfo start = ChildProcesses.Command(toolingJava, ["--add-modules", "jdk.jdi", source], AppContext.BaseDirectory);
         start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
