@@ -15,8 +15,8 @@
   <a href="#development">Development</a>
 </p>
 
-<p align="center"><sub>Latest release: <a href="https://github.com/kzagoris/wayfarer-wanderer/releases/tag/v0.4.0"><b>0.4.0</b></a>
-(<a href="docs/releases/0.4.0.md">what's new</a>) · Windows, macOS (alpha), and Linux · <a href="#download">Download</a></sub></p>
+<p align="center"><sub>Latest release: <a href="https://github.com/kzagoris/wayfarer-wanderer/releases/tag/v0.5.0"><b>0.5.0</b></a>
+(<a href="docs/releases/0.5.0.md">what's new</a>) · Windows, macOS (alpha), and Linux · <a href="#download">Download</a></sub></p>
 
 ## Why Wayfarer
 
@@ -46,8 +46,8 @@ IntelliJ IDEA and [OpenIDEA](https://openidea.sh/en) aim to cover dozens of lang
 Java and Kotlin files are handled by their own language servers: Eclipse JDT LS for Java and
 `kotlin-lsp` for Kotlin. In Maven projects, Wayfarer compiles Kotlin sources using the project's wrapper
 so Java code can resolve Kotlin declarations, letting you jump between languages with
-<kbd>Ctrl</kbd>+<kbd>B</kbd>. Format Java and Kotlin selections or whole files through **Code › Reformat Code**
-(<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>L</kbd> in the IntelliJ keymap), respecting `.editorconfig` and a bundled IntelliJ
+<kbd>Ctrl</kbd>+<kbd>B</kbd>, find usages, or jump to implementations. Format Java and Kotlin selections or whole files through **Code › Reformat Code**
+(<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>L</kbd> in the IntelliJ keymap) or automatically on save, respecting `.editorconfig` and a bundled IntelliJ
 default profile for Java.
 
 <p align="center">
@@ -133,7 +133,7 @@ the import fails. You can also pre-trust project directories in **Settings › T
 ### Familiar keymaps
 
 Select **IntelliJ IDEA** in **Settings › Keymap** if you want the standard JetBrains shortcuts. Visual
-Studio and VS Code keymaps are included as well.
+Studio, VS Code, and Emacs keymaps are included as well.
 
 | Action | Keys | Action | Keys |
 |---|---|---|---|
@@ -152,7 +152,7 @@ Studio and VS Code keymaps are included as well.
 ### Debugging with inline values
 
 Set a breakpoint with <kbd>Ctrl</kbd>+<kbd>F8</kbd>, start a debug session with
-<kbd>Shift</kbd>+<kbd>F9</kbd>, and step through code using <kbd>F8</kbd> and <kbd>F7</kbd>. When
+<kbd>Shift</kbd>+<kbd>F9</kbd> (or attach to an already-running JVM over JDWP via **Run › Attach to JVM…**), and step through code using <kbd>F8</kbd> and <kbd>F7</kbd>. When
 execution pauses, the Debug tab lists the call stack and local variables while the editor displays
 variable values inline next to each line.
 
@@ -255,7 +255,7 @@ Wayfarer focuses on the desktop IDE shell and delegates language intelligence an
 
 ### Download
 
-The current release is **0.4.0** ([release notes](docs/releases/0.4.0.md)). These links always fetch the latest
+The current release is **0.5.0** ([release notes](docs/releases/0.5.0.md)). These links always fetch the latest
 release.
 
 | | Linux x64 | Windows x64 | macOS Apple Silicon *(alpha)* |

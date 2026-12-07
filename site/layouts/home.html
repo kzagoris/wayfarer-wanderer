@@ -180,7 +180,7 @@
                     <span class="rounded-md bg-night-2/85 px-2 py-1.5 text-center font-semibold text-java ring-1 ring-line">JDT LS</span>
                     <span class="rounded-md bg-night-2/85 px-2 py-1.5 text-center font-semibold text-kotlin ring-1 ring-line">kotlin-lsp</span>
                   </div>
-                  <div class="rounded-md bg-night-2/65 px-2.5 py-1.5 text-snow/90 ring-1 ring-line">F4 Structure · FXML · Compose</div>
+                  <div class="rounded-md bg-night-2/65 px-2.5 py-1.5 text-snow/90 ring-1 ring-line">F4 Structure · FXML · Swing · Compose</div>
                 </div>
               </div>
               <p class="mt-3 border-t border-amber/25 pt-2 font-mono text-[0.68rem] text-snow/90">Strict Workspace Trust</p>
@@ -196,7 +196,7 @@
           </div>
           <ul class="mt-4 space-y-2.5 text-sm text-fog leading-relaxed">
             <li class="flex gap-2.5"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber" aria-hidden="true"></span><p><b class="font-semibold text-snow">Native desktop UI:</b> .NET, Avalonia, and Skia rendering with WCAG AAA contrast instead of React and CodeMirror in a WebView.</p></li>
-            <li class="flex gap-2.5"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber" aria-hidden="true"></span><p><b class="font-semibold text-snow">Built for JVM depth:</b> mixed Java and Kotlin reactors, <kbd class="kc">F4</kbd> Project Structure, JDK downloads, a built-in FXML designer, and live Compose previews.</p></li>
+            <li class="flex gap-2.5"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber" aria-hidden="true"></span><p><b class="font-semibold text-snow">Built for JVM depth:</b> mixed Java and Kotlin reactors, <kbd class="kc">F4</kbd> Project Structure, JDK downloads, built-in FXML and Swing GUI designers, and live Compose previews.</p></li>
             <li class="flex gap-2.5"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber" aria-hidden="true"></span><p><b class="font-semibold text-snow">Focused scope:</b> no bundled database browser, HTTP client, or WASM plugin layer, plus strict Workspace Trust.</p></li>
           </ul>
         </div>
@@ -484,7 +484,7 @@
         <!-- Row 2: Keymaps + JUnit -->
         <article class="rise panel p-6 md:col-span-4" style="--i:0">
           <h3 class="display text-2xl">Familiar keymaps</h3>
-          <p class="mt-2 max-w-[56ch] text-fog leading-relaxed">Choose <b class="font-semibold text-snow">IntelliJ IDEA</b> in Settings › Keymap for standard JetBrains shortcuts, or switch to the included Visual Studio or VS Code keymaps. Pressing <kbd class="kc">Shift</kbd> twice opens Search Everywhere in all of them.</p>
+          <p class="mt-2 max-w-[56ch] text-fog leading-relaxed">Choose <b class="font-semibold text-snow">IntelliJ IDEA</b> in Settings › Keymap for standard JetBrains shortcuts, or switch to the included Visual Studio, VS Code, or Emacs keymaps. Pressing <kbd class="kc">Shift</kbd> twice opens Search Everywhere in all of them.</p>
           <ul class="mt-6 grid grid-cols-2 gap-x-5 gap-y-3.5 sm:grid-cols-3">
             {{ range first 9 $p.keys }}<li class="flex flex-col gap-1.5"><span class="flex flex-wrap gap-1">{{ range .keys }}<kbd class="kc">{{ . }}</kbd>{{ end }}</span><span class="text-sm text-fog">{{ .action }}</span></li>{{ end }}
           </ul>
@@ -515,7 +515,18 @@
           <p class="mt-2.5 text-fog leading-relaxed">Inspect branch diffs and unstash previews without leaving the IDE. In <span class="font-mono text-[0.88em] text-snow/85">.gitignore</span> and <span class="font-mono text-[0.88em] text-snow/85">.gitattributes</span> files, you get path completion, hover cards explaining what each rule matches, warnings for patterns that match nothing, and <b class="font-semibold text-snow">Go to Ignoring Line</b> from the project tree.</p>
         </article>
 
-        <!-- Row 4: MCP server for coding agents -->
+        <!-- Row 4: Swing GUI Designer + Themes & JDWP Attach -->
+        <article class="rise panel p-6 md:col-span-3" style="--i:0">
+          <h3 class="display text-2xl">Swing GUI Designer (<span class="font-mono text-[0.88em]">.form</span>)</h3>
+          <p class="mt-2.5 text-fog leading-relaxed">Open IntelliJ GUI Designer <span class="font-mono text-[0.88em] text-snow/85">.form</span> files in Design, Split, or Code mode and save in IntelliJ's native format. Drag components from the Palette or move them on the headless Metal preview canvas, bind fields and listeners to the Java class, and compile forms into IntelliJ <span class="font-mono text-[0.88em] text-snow/85">.iml</span> builds.</p>
+        </article>
+
+        <article class="rise panel p-6 md:col-span-3" style="--i:1">
+          <h3 class="display text-2xl">Themes, Find Usages &amp; JDWP attach</h3>
+          <p class="mt-2.5 text-fog leading-relaxed">Choose from six dark and light themes: Wayfarer, Cubicle, High Contrast (WCAG AAA), Tokyo Night, Dracula, and Catppuccin. Use <b class="font-semibold text-snow">Navigate › Find Usages</b> and <b class="font-semibold text-snow">Go to Implementation</b> across Java and Kotlin, or attach the debugger to any running JVM over JDWP via <b class="font-semibold text-snow">Run › Attach to JVM…</b>.</p>
+        </article>
+
+        <!-- Row 5: MCP server for coding agents -->
         <article class="rise panel grid gap-6 p-6 md:col-span-6 lg:grid-cols-[1.15fr_0.85fr] lg:items-center" style="--i:0">
           <div>
             <h3 class="display text-2xl">MCP server for coding agents</h3>

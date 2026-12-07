@@ -1,10 +1,10 @@
 name: Wayfarer Wanderer
 short: Wayfarer
-version: "0.4.0"
+version: "0.5.0"
 repo: https://github.com/kzagoris/wayfarer-wanderer
 releases: https://github.com/kzagoris/wayfarer-wanderer/releases
-releaseTagUrl: https://github.com/kzagoris/wayfarer-wanderer/releases/tag/v0.4.0
-releaseNotesUrl: https://github.com/kzagoris/wayfarer-wanderer/blob/main/docs/releases/0.4.0.md
+releaseTagUrl: https://github.com/kzagoris/wayfarer-wanderer/releases/tag/v0.5.0
+releaseNotesUrl: https://github.com/kzagoris/wayfarer-wanderer/blob/main/docs/releases/0.5.0.md
 licenseUrl: https://github.com/kzagoris/wayfarer-wanderer/blob/main/LICENSE
 passenger: https://passenger-ide.net/
 openidea: https://openidea.sh/en
@@ -108,3 +108,12 @@ themes:
   - id: high-contrast
     name: High Contrast
     summary: WCAG AAA contrast for text, borders, and focus states.
+  - id: tokyo-night
+    name: Tokyo Night
+    summary: Blue and violet accents in dark and light variants.
+  - id: dracula
+    name: Dracula
+    summary: Dracula Classic in dark mode and Alucard in light mode.
+  - id: catppuccin
+    name: Catppuccin
+    summary: Mocha and Latte pastel palettes.
