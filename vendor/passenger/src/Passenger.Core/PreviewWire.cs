@@ -83,7 +83,11 @@ public sealed record PreviewBox(int Line, int Column, double X, double Y, double
 }
 
 /// <summary>A grid row's or column's stretch, from its start to its end, in the design's units.</summary>
-public sealed record PreviewBand(double Start, double End);
+public sealed record PreviewBand(double Start, double End)
+{
+    /// <summary>The weight its layout gave it, where the layout has weights (Swing's GridBagLayout), else null.</summary>
+    public double? Weight { get; init; }
+}
 
 public static class PreviewKinds
 {

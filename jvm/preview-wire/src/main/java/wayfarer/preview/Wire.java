@@ -48,8 +48,13 @@ final class Wire {
         }
     }
 
-    /** A grid row's (top to bottom) or column's (left to right) stretch in the design's units. */
-    record Band(double start, double end) {
+    /** A grid row's (top to bottom) or column's (left to right) stretch in the design's units, and the weight its
+     *  layout gave it where the layout has weights (GridBagLayout's {@code getLayoutWeights}), else null. */
+    record Band(double start, double end, Double weight) {
+
+        Band(double start, double end) {
+            this(start, end, null);
+        }
     }
 
     /** Something the frame was drawn without, with the line of the element it is about where it has one. */
@@ -186,6 +191,10 @@ final class Wire {
             Json.number(out, bands.get(i).start());
             out.append(",\"end\":");
             Json.number(out, bands.get(i).end());
+            if (bands.get(i).weight() != null) {
+                out.append(",\"weight\":");
+                Json.number(out, bands.get(i).weight());
+            }
             out.append('}');
         }
         out.append(']');

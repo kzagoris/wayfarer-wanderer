@@ -21,7 +21,7 @@ public sealed record FormGridBands(
 /// press itself (a drag of the chosen rows or columns begins from it).</summary>
 public sealed record FormCaptionPress(bool Rows, int Index, KeyModifiers Keys, bool Menu, PointerPressedEventArgs? Press = null);
 
-/// <summary>The row and column captions of the chosen GridLayoutManager container, over the form designer's canvas, as
+/// <summary>The row and column captions of the chosen grid container, over the form designer's canvas, as
 /// IntelliJ's GUI Designer shows them (<c>GridCaptionPanel</c>): a strip of column captions along the top of the grid's
 /// real box and one of row captions down its left, each caption as long as its row or column, numbered from 0, marked ↔
 /// (or ↕) where it can grow. The chosen captions are lit, and so are their rows or columns across the grid. Only the

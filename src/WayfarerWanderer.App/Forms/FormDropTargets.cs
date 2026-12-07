@@ -17,9 +17,9 @@ public enum FormZoneKind
 /// and the words that say it.</summary>
 public sealed record FormDropTarget(FormPlace Place, Rect Zone, string Words, bool Labelled);
 
-/// <summary>Where a point of the design drops into a container, found from the previewer's real boxes. In a
-/// GridLayoutManager it follows IntelliJ's GUI Designer (<c>RadAbstractGridLayoutManager.getDropLocation</c>): the cell
-/// under the point, then a new row or column where the point is within <see cref="Edge"/> of that cell's edge (a column
+/// <summary>Where a point of the design drops into a container, found from the previewer's real boxes. In a grid
+/// (GridLayoutManager or GridBagLayout) it follows IntelliJ's GUI Designer
+/// (<c>RadAbstractGridLayoutManager.getDropLocation</c>): the cell under the point, then a new row or column where the point is within <see cref="Edge"/> of that cell's edge (a column
 /// over a row in a corner), or in the free space more than <see cref="Clear"/> past the component in the cell (a span
 /// insert, <see cref="FormPlace.Beside"/>), else the cell itself where it is empty. A BorderLayout's region is found by
 /// the part of the container the point is in; a place among a FlowLayout's or a tool bar's children; the end of the
@@ -43,7 +43,7 @@ public static class FormDropTargets
         ColumnAfter,
     }
 
-    /// <summary>Where a point drops into a GridLayoutManager container, whose box is given and whose children's boxes
+    /// <summary>Where a point drops into a grid container, whose box is given and whose children's boxes
     /// <paramref name="boxOf"/> gives (null for one not drawn); <paramref name="moving"/> is passed over as it leaves.
     /// The rows' and columns' cells are the previewer's (<paramref name="rowCells"/>, <paramref name="columnCells"/>)
     /// where it gave as many as the grid has, else found from the children's boxes. <paramref name="zoom"/> is the
@@ -63,6 +63,21 @@ public static class FormDropTargets
         ((double Start, double End)[] rowBands, (double Start, double End)[] columnBands) = BandsOf(grid, box, boxOf, rowCells, columnCells);
         int row = Pick(rowBands, at.Y);
         int column = Pick(columnBands, at.X);
+        // A row (or column) laid out with no room, as Swing lays out an empty one, is a line the edge rule would only
+        // insert another beside: a point within the edge of it fills its cell instead, lit as a strip across the line.
+        int collapsedRow = Collapsed(rowBands, at.Y, edge);
+        int collapsedColumn = Collapsed(columnBands, at.X, edge);
+        if (collapsedRow >= 0 || collapsedColumn >= 0)
+        {
+            int r = collapsedRow >= 0 ? collapsedRow : row;
+            int c = collapsedColumn >= 0 ? collapsedColumn : column;
+            if (FormTextEdits.Occupant(grid, r, c, moving) is null)
+            {
+                (double top, double bottom) = collapsedRow >= 0 ? Strip(rowBands[r], edge) : rowBands[r];
+                (double left, double right) = collapsedColumn >= 0 ? Strip(columnBands[c], edge) : columnBands[c];
+                return (FormPlace.Cell(grid, r, c), new Rect(left, top, Math.Max(0, right - left), Math.Max(0, bottom - top)), FormZoneKind.Area);
+            }
+        }
         Rect cell = new(columnBands[column].Start, rowBands[row].Start,
             Math.Max(0, columnBands[column].End - columnBands[column].Start), Math.Max(0, rowBands[row].End - rowBands[row].Start));
         double dy = at.Y - cell.Top;
@@ -153,7 +168,7 @@ public static class FormDropTargets
             : (place, new Rect(Between(columnBands, index, box.Left, box.Right), cell.Top, 0, cell.Height), FormZoneKind.ColumnLine);
     }
 
-    /// <summary>Each row's and column's stretch of a GridLayoutManager container, whose box is given and whose children's
+    /// <summary>Each row's and column's stretch of a grid container, whose box is given and whose children's
     /// boxes <paramref name="boxOf"/> gives, in the design's units: the previewer's cells (<paramref name="rowCells"/>,
     /// <paramref name="columnCells"/>) where it gave as many as the grid has, else found from the children's boxes. The
     /// drop rule and the row and column captions both lay the grid out from these.</summary>
@@ -180,7 +195,7 @@ public static class FormDropTargets
         return (rowBands, columnBands);
     }
 
-    /// <summary>The cell range a GridLayoutManager child's selection handle gives, dragged by <paramref name="by"/> from
+    /// <summary>The cell range a grid child's selection handle gives, dragged by <paramref name="by"/> from
     /// the child's box (in the design's units), as IntelliJ's span handles snap to whole cells (<c>ResizeProcessor</c>):
     /// each edge the handle moves goes to the row or column its new place is in (a start edge to the band it is before
     /// the end of, an end edge to the last band it is past the start of), the far edge staying put, so the range keeps
@@ -367,6 +382,32 @@ public static class FormDropTargets
             }
         }
         return bands.Length - 1;
+    }
+
+    /// <summary>The band, shorter than <paramref name="edge"/>, that a value lies within <paramref name="edge"/> of (the
+    /// nearest, the first of several on one line), or -1.</summary>
+    private static int Collapsed((double Start, double End)[] bands, double value, double edge)
+    {
+        int found = -1;
+        double nearest = double.MaxValue;
+        for (int i = 0; i < bands.Length; i++)
+        {
+            (double start, double end) = bands[i];
+            double off = value < start ? start - value : value > end ? value - end : 0;
+            if (end - start < edge && off <= edge && off < nearest)
+            {
+                found = i;
+                nearest = off;
+            }
+        }
+        return found;
+    }
+
+    /// <summary>A strip <paramref name="edge"/> either side of a band's middle.</summary>
+    private static (double Start, double End) Strip((double Start, double End) band, double edge)
+    {
+        double middle = (band.Start + band.End) / 2;
+        return (middle - edge, middle + edge);
     }
 
     /// <summary>The band an end edge at a value falls in: the last that starts at or before it, else the first. A value in

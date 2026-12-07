@@ -1342,6 +1342,141 @@ public sealed class FormDesignerTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task AGridBagPanelTakesCellEdgeDropsCaptionsSpanHandlesAndCaptionMovesWithItsWeightsKept()
+    {
+        // The login grid as a GridBagLayout: rows 10–40 and 50–90, columns 10–90 and 100–190; the label and the field
+        // (weight x 1) in row 0, the button (weight y 0.5) in row 1, column 0, the cell beside it empty.
+        string form = FormTextEditsTests.GridBagLogin;
+        stub.Placed["27dc6"] = new PreviewBox(0, 0, 0, 0, 200, 120) { Rows = [new(10, 40), new(50, 90)], Columns = [new(10, 90), new(100, 190)] };
+        stub.Placed["1abe1"] = new PreviewBox(0, 0, 10, 10, 60, 30);
+        stub.Placed["f1e1d"] = new PreviewBox(0, 0, 100, 10, 90, 30);
+        stub.Placed["0b0b0"] = new PreviewBox(0, 0, 10, 50, 80, 40);
+        EditorWindow window = await OpenAsync(form);
+        try
+        {
+            FormDesignerView designer = window.FormDesigner;
+            TextDocument text = window.Editor.Document;
+            designer.Ids = () => "d3e4f";
+
+            // Captioned like a GridLayoutManager grid, its grow markers from the weights.
+            designer.Choose(designer.Model!.Nodes.Single(n => n.Binding == "user"));
+            Settle(window);
+            Assert.Same(designer.Model!.Root, designer.CaptionedGrid);
+            FormGridBands bands = Assert.IsType<FormGridBands>(designer.Captions.Bands!());
+            Assert.Equal(2, bands.Columns.Count);
+            Assert.Equal(2, bands.Rows.Count);
+            Assert.Equal([false, true], bands.ColumnsGrow);
+            Assert.Equal([false, true], bands.RowsGrow);
+
+            // A palette button dragged onto the field's right edge: a new column 2, named as IntelliJ names it; let go,
+            // the button goes in with a <gridbag> of its own and no column count is written.
+            Button palette = designer.Palette.Buttons["JButton"];
+            palette.BringIntoView();
+            Settle(window);
+            Point from = Center(palette, window);
+            Point edge = OnCanvas(designer, new Point(189, 25), window);
+            window.MouseDown(from, MouseButton.Left, RawInputModifiers.None);
+            window.MouseMove(from + new Point(12, 0), RawInputModifiers.LeftMouseButton);
+            window.MouseMove(edge, RawInputModifiers.LeftMouseButton);
+            Assert.True(designer.IsDragging);
+            Assert.Equal("+ Drop JButton here (new column 2)", designer.Overlay.Tagged);
+            window.MouseUp(edge, MouseButton.Left, RawInputModifiers.None);
+            Settle(window);
+            string dropped = form.Replace("""
+                      </component>
+                    </children>
+                """, """
+                      </component>
+                      <component id="d3e4f" class="javax.swing.JButton" binding="button1" default-binding="true">
+                        <constraints>
+                          <grid row="0" column="2" row-span="1" col-span="1" vsize-policy="0" hsize-policy="3" anchor="0" fill="1" indent="0" use-parent-layout="false"/>
+                          <gridbag weightx="0.0" weighty="0.0"/>
+                        </constraints>
+                        <properties>
+                          <text value="Button"/>
+                        </properties>
+                      </component>
+                    </children>
+                """, StringComparison.Ordinal);
+            Assert.Equal(dropped, text.Snapshot.ToString());
+            text.Undo();
+            Assert.Equal(form, text.Snapshot.ToString());
+            Assert.False(text.CanUndo);
+
+            // Insert column before column 1 from its caption's menu: the field moves on, its weights and ipadx kept.
+            designer.Choose(designer.Model!.Nodes.Single(n => n.Binding == "user"));
+            Settle(window);
+            RightClick(window, Caption(designer, false, 1, window));
+            ContextMenu menu = Assert.IsType<ContextMenu>(designer.OpenedMenu);
+            Assert.Equal(["Insert column before this", "Insert column after this", "Split column", "Delete column"], Headers(menu));
+            Click(Item(menu, "Insert column before this"));
+            menu.Close();
+            Settle(window);
+            Assert.Equal(form.Replace("<grid row=\"0\" column=\"1\"", "<grid row=\"0\" column=\"2\"", StringComparison.Ordinal), text.Snapshot.ToString());
+            Assert.Equal("Insert column", window.StatusText);
+            text.Undo();
+            Assert.Equal(form, text.Snapshot.ToString());
+            Assert.False(text.CanUndo);
+
+            // Delete on row 1's caption asks (the button goes with it), then deletes; one Undo by the keys puts it back.
+            window.MouseDown(Caption(designer, true, 1, window), MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(Caption(designer, true, 1, window), MouseButton.Left, RawInputModifiers.None);
+            window.KeyPress(Key.Delete, RawInputModifiers.None, PhysicalKey.Delete, null);
+            Click(Buttons(Assert.IsAssignableFrom<Control>(window.Asking)).First(b => Equals(b.Content, "Delete")));
+            Settle(window);
+            Assert.Equal(form.Replace(FormTextEditsTests.GridBagLoginButton, string.Empty, StringComparison.Ordinal), text.Snapshot.ToString());
+            Assert.Equal("Delete row", window.StatusText);
+            Assert.True(designer.Captions.IsFocused);
+            window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+            Settle(window);
+            Assert.Equal(form, text.Snapshot.ToString());
+            Assert.False(text.CanUndo);
+
+            // The button chosen has span handles; its right one dragged into column 1 spans it over the empty cell.
+            designer.Choose(designer.Model!.Nodes.Single(n => n.Binding == "ok"));
+            Settle(window);
+            from = Handle(designer, DesignerHandle.Right, window);
+            Point to = OnCanvas(designer, new Point(150, 70), window);
+            window.MouseDown(from, MouseButton.Left, RawInputModifiers.None);
+            window.MouseMove(from + new Point(8, 0), RawInputModifiers.LeftMouseButton);
+            window.MouseMove(to, RawInputModifiers.LeftMouseButton);
+            Assert.True(designer.IsDragging);
+            Assert.Equal("JButton: 1 row × 2 columns", designer.SpanShown);
+            Assert.False(designer.Handles.Refused);
+            window.MouseUp(to, MouseButton.Left, RawInputModifiers.None);
+            Settle(window);
+            Assert.Equal(form.Replace("row=\"1\" column=\"0\" row-span=\"1\" col-span=\"1\"", "row=\"1\" column=\"0\" row-span=\"1\" col-span=\"2\"", StringComparison.Ordinal),
+                text.Snapshot.ToString());
+            Assert.Equal("Resize JButton", window.StatusText);
+            text.Undo();
+            Assert.Equal(form, text.Snapshot.ToString());
+            Assert.False(text.CanUndo);
+
+            // Row 1's caption dragged up before row 0: the button goes to row 0, the label and the field to row 1.
+            Point top = new(Caption(designer, true, 0, window).X, OnCanvas(designer, new Point(0, 2), window).Y);
+            from = Caption(designer, true, 1, window);
+            window.MouseDown(from, MouseButton.Left, RawInputModifiers.None);
+            window.MouseMove(from + new Point(0, 8), RawInputModifiers.LeftMouseButton);
+            window.MouseMove(top, RawInputModifiers.LeftMouseButton);
+            Assert.Equal("Move row 1 before row 0", designer.MoveShown);
+            window.MouseUp(top, MouseButton.Left, RawInputModifiers.None);
+            Settle(window);
+            Assert.Equal(form
+                .Replace("<grid row=\"0\"", "<grid row=\"9\"", StringComparison.Ordinal)
+                .Replace("<grid row=\"1\"", "<grid row=\"0\"", StringComparison.Ordinal)
+                .Replace("<grid row=\"9\"", "<grid row=\"1\"", StringComparison.Ordinal), text.Snapshot.ToString());
+            Assert.Equal("Move row", window.StatusText);
+            text.Undo();
+            Assert.Equal(form, text.Snapshot.ToString());
+            Assert.False(text.CanUndo);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
     public async Task ACaptionDragLetGoOffTheCanvasMovesNothing()
     {
         string tall = Login.Replace("row-count=\"2\"", "row-count=\"3\"", StringComparison.Ordinal);

@@ -17,11 +17,11 @@ namespace WayfarerWanderer.App.Forms;
 /// <summary>What a form designer drag carries: a palette entry to insert, or a component of the form to move.</summary>
 public sealed record FormCarried(FormPaletteEntry? Entry, FormNode? Node);
 
-/// <summary>A GridLayoutManager child's selection handle dragged: the child, the handle, where the press was and the
+/// <summary>A grid child's selection handle dragged: the child, the handle, where the press was and the
 /// child's box then, both in the design's units.</summary>
 public sealed record FormSpanDrag(FormNode Node, DesignerHandle Handle, Point From, Rect Box);
 
-/// <summary>Chosen rows (or columns) of a GridLayoutManager container dragged by their captions.</summary>
+/// <summary>Chosen rows (or columns) of a grid container dragged by their captions.</summary>
 public sealed record FormCellsDrag(FormNode Grid, bool Rows, IReadOnlyList<int> Indices);
 
 /// <summary>A component's field name changed by the designer (set or removed in the Property editor, or given as a
@@ -40,12 +40,12 @@ public sealed record FormBindingChange(FormNode Node, string? Was, string? Now)
 /// made as one undo step, the canvas drawn again at once (and at once after its undo or redo; text typed or written by
 /// another tool waits out typing's pause, as in Split). The node chosen is the one the editor's caret is in: choosing
 /// one in the tree or on the canvas moves the caret to its element, and a caret moved anywhere chooses its node. Palette
-/// entries are dragged onto the canvas (a GridLayoutManager's cell or a new row or column found from the frame's real
+/// entries are dragged onto the canvas (a grid's cell or a new row or column found from the frame's real
 /// boxes, a BorderLayout's region, a place in a FlowLayout) or the tree, and components are dragged by their tree rows
 /// or on the canvas itself to move them, to the same places (<see cref="DragGesture{T}"/> over a
 /// <see cref="DropOverlay"/>). A right-click on a row or the canvas opens
 /// the component's menu (<see cref="MenuFor"/>: Create Listener…), and Ctrl+O on the designer's sides asks for a listener
-/// of the chosen component, as in IntelliJ's GUI Designer. The chosen GridLayoutManager panel (or the one holding the
+/// of the chosen component, as in IntelliJ's GUI Designer. The chosen grid panel (or the one holding the
 /// chosen component) has row and column captions round its box (<see cref="Captions"/>), whose rows and columns are
 /// chosen, inserted, split and deleted from them, and moved by dragging their captions along the strip to a gap between
 /// two (IntelliJ's <c>GridCaptionPanel</c> drag, <c>GridChangeUtil.moveCells</c>), a line lit there, a move that would
@@ -346,7 +346,7 @@ public sealed class FormDesignerView
     /// does; null where none is dragged or the move is refused.</summary>
     public string? MoveShown { get; private set; }
 
-    /// <summary>The GridLayoutManager container whose captions show: the one chosen, or the one holding the component
+    /// <summary>The grid container whose captions show: the one chosen, or the one holding the component
     /// chosen; null for none.</summary>
     public FormNode? CaptionedGrid
     {
@@ -357,11 +357,11 @@ public sealed class FormDesignerView
             {
                 return null;
             }
-            if (FormTextEdits.HoldsOf(node) == FormHolds.Grid)
+            if (FormTextEdits.IsGrid(node))
             {
                 return node;
             }
-            return node.Parent is { } parent && FormTextEdits.HoldsOf(parent) == FormHolds.Grid ? parent : null;
+            return node.Parent is { } parent && FormTextEdits.IsGrid(parent) ? parent : null;
         }
     }
 
@@ -928,8 +928,8 @@ public sealed class FormDesignerView
             new Rect(new Point(X(box.Left), Y(box.Top)), new Point(X(box.Right), Y(box.Bottom))),
             [.. rows.Select(r => (Y(r.Start), Y(r.End)))],
             [.. columns.Select(c => (X(c.Start), X(c.End)))],
-            FormTextEdits.CellsGrow(grid, rows: true),
-            FormTextEdits.CellsGrow(grid, rows: false));
+            FormTextEdits.CellsGrow(grid, rows: true, drawn.Box.Rows),
+            FormTextEdits.CellsGrow(grid, rows: false, drawn.Box.Columns));
     }
 
     /// <summary>A caption pressed: chosen alone, Ctrl+click (Cmd on the Mac) adding or taking it away, Shift+click
@@ -1039,9 +1039,9 @@ public sealed class FormDesignerView
         Handles.InvalidateVisual();
     }
 
-    /// <summary>The chosen node where it is a drawn child of a GridLayoutManager container, whose handles span it.</summary>
+    /// <summary>The chosen node where it is a drawn child of a grid container, whose handles span it.</summary>
     private FormNode? Spanned =>
-        selected is { Kind: not FormNodeKind.Form, Constraints.Grid: not null, Parent: { } parent } node && FormTextEdits.HoldsOf(parent) == FormHolds.Grid ? node : null;
+        selected is { Kind: not FormNodeKind.Form, Constraints.Grid: not null, Parent: { } parent } node && FormTextEdits.IsGrid(parent) ? node : null;
 
     /// <summary>The handles' box: the chosen grid child's, as the canvas draws it, in the handles' coordinates.</summary>
     private Rect? HandlesBox()
@@ -1077,7 +1077,7 @@ public sealed class FormDesignerView
     /// gone or not drawn.</summary>
     private (FormNode Node, (int Row, int Column, int RowSpan, int ColumnSpan) Range, Rect Zone, bool Refused)? SpanAt(FormSpanDrag drag, Point at)
     {
-        if (Model is not { } model || model.NodeNamedAt(drag.Node.NameStart) is not { Parent: { } grid } node || FormTextEdits.HoldsOf(grid) != FormHolds.Grid
+        if (Model is not { } model || model.NodeNamedAt(drag.Node.NameStart) is not { Parent: { } grid } node || !FormTextEdits.IsGrid(grid)
             || BoxOf(grid) is not { } gridBox || surface.TranslatePoint(at, Canvas) is not { } inCanvas)
         {
             return null;
@@ -1192,12 +1192,12 @@ public sealed class FormDesignerView
     {
         switch (FormTextEdits.HoldsOf(parent))
         {
-            case FormHolds.Grid:
+            case FormHolds.Grid or FormHolds.GridBag:
                 (int row, int column, int rowSpan, _) = FormTextEdits.CellOf(node);
                 return FormPlace.NewRow(parent, after ? row + rowSpan : row, column);
             case FormHolds.Border:
                 return FormTextEdits.FreeRegion(parent, moving) is { } region ? FormPlace.InRegion(parent, region) : null;
-            case FormHolds.Flow or FormHolds.ToolBar or FormHolds.TabbedPane or FormHolds.Card or FormHolds.GridBag:
+            case FormHolds.Flow or FormHolds.ToolBar or FormHolds.TabbedPane or FormHolds.Card:
                 return FormPlace.At(parent, node.Place + (after ? 1 : 0));
             default:
                 return FormTextEdits.PlaceIn(parent);
@@ -1264,7 +1264,7 @@ public sealed class FormDesignerView
             }
             switch (FormTextEdits.HoldsOf(container))
             {
-                case FormHolds.Grid:
+                case FormHolds.Grid or FormHolds.GridBag:
                     // A grid's no-drop (over a component's body, or an insert cutting through a span) is final, as in
                     // IntelliJ: an outer container would offer a place the pointer is not at, such as an empty West.
                     return FormDropTargets.InGrid(container, box, BoxOf, design, moving, DrawnOf(container)?.Box.Rows, DrawnOf(container)?.Box.Columns, pane.ViewRectOf(new Rect(0, 0, 1, 1)).Width) is { } gridTarget

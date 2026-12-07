@@ -94,6 +94,19 @@ class FormPreviewerProcessTest {
             return bands;
         }
 
+        /** Each band's weight as the reply gives it (null for a band without one), or null for no bands. */
+        List<Double> weights(int element, String name) {
+            Map<?, ?> box = (Map<?, ?>) ((List<?>) members.get("elements")).get(element);
+            if (!(box.get(name) instanceof List<?> list)) {
+                return null;
+            }
+            List<Double> weights = new ArrayList<>();
+            for (Object band : list) {
+                weights.add((Double) ((Map<?, ?>) band).get("weight"));
+            }
+            return weights;
+        }
+
         Integer integer(String name) {
             return members.get(name) instanceof Double value ? value.intValue() : null;
         }
@@ -146,6 +159,37 @@ class FormPreviewerProcessTest {
         // A component that is no container has none.
         assertNull(reply.bands(1, "rows"));
         assertNull(reply.bands(1, "columns"));
+    }
+
+    @Test
+    void aGridBagLayoutPanelSendsItsRowsAndColumnsCells() throws Exception {
+        Reply reply = draw(fixture("GridBag.form"), FIXTURES.resolve("GridBag.form"), 1, 0, 0);
+        assertEquals("frame", reply.kind(), String.valueOf(reply.members()));
+        List<double[]> boxes = reply.boxes();
+        List<double[]> rows = reply.bands(0, "rows");
+        List<double[]> columns = reply.bands(0, "columns");
+        // Two rows and two columns, as GridBagLayout laid them out: the label's column then the field's, which takes the
+        // rest of the width by the weight x of the button spanning both (GridBagLayout gives it to the last column it
+        // spans where none weighs anything); the button's row under the first (weight y 1, so the rest of the height).
+        assertEquals(2, rows.size());
+        assertEquals(2, columns.size());
+        assertEquals(0, columns.get(0)[0]);
+        assertEquals(columns.get(0)[1], columns.get(1)[0]);
+        assertEquals(400, columns.get(1)[1]);
+        assertEquals(0, rows.get(0)[0]);
+        assertEquals(rows.get(0)[1], rows.get(1)[0]);
+        assertEquals(120, rows.get(1)[1]);
+        double[] label = boxes.get(1);
+        double[] field = boxes.get(2);
+        assertTrue(columns.get(0)[0] <= label[2] && columns.get(0)[1] >= label[2] + label[4], "column 0 holds the label");
+        assertTrue(columns.get(1)[0] <= field[2] && columns.get(1)[1] >= field[2] + field[4], "column 1 holds the field");
+        assertNull(reply.bands(1, "rows"));
+        // Each band's weight as the layout gave it: column 1's from the spanning button alone.
+        assertEquals(List.of(0.0, 1.0), reply.weights(0, "columns"));
+        assertEquals(List.of(0.0, 1.0), reply.weights(0, "rows"));
+        // GridLayoutManager's bands have none.
+        Reply grid = draw(fixture("Main.form"), FIXTURES.resolve("Main.form"), 1, 0, 0);
+        assertEquals(java.util.Arrays.asList(null, null), grid.weights(0, "rows"));
     }
 
     @Test

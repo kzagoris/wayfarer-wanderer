@@ -131,8 +131,21 @@ leave it straddling rows it no longer covers), Wayfarer refuses any move that wo
 cursor and light nothing. So does a drag off the canvas (the pointer may leave the strip, not the canvas); a change of
 the text mid-drag ends the drag.
 
-The list below is how it stood before step 1. Of its last three points, the headers, Insert/Split/Delete and span
-handles are now done; GridBag grids are still open.
+**Step 5 is done (2026-12-07).** GridBagLayout panels are edited as grids, as IntelliJ's `RadGridBagLayoutManager`
+(a `RadAbstractGridLayoutManager`) does: `FormTextEdits.IsGrid` takes GridLayoutManager and GridBagLayout alike, and
+the drops, span inserts, captions with Insert/Split/Delete, span handles and caption moves all take a GridBag panel.
+Only `<grid>`'s cell attributes change, so each child's `<gridbag>` (weights, insets, ipad) stays as written; a new child
+gets `<gridbag weightx="0.0" weighty="0.0"/>`. GridBagLayout writes no row or column count, so its rows and columns are
+as far as its children reach: an empty row inserted past the last child leaves nothing in the text (as in IntelliJ,
+where GridBagLayout collapses it), and one between children is drawn 0 px high (its caption still 8 px). A drop near
+such a collapsed row or column fills its empty cell instead of inserting another one (GridLayoutManager's empty rows
+too). Grow markers come from the weights the layout gave each row or column (`getLayoutWeights`, sent with the cells,
+so a spanning child's weight counts), else from the text (a span-1 child's `weightx` or `weighty` above 0), not size
+policies. The previewer sends a GridBag panel's real cells (`FormRenderer.gridBagCells`, from `getLayoutOrigin`,
+`getLayoutDimensions` and `getLayoutWeights`), and the
+form compiler and previewer already read GridBag children from `<grid>` (`FormCompilerTest.borderFlowAndGridBagLayouts`).
+
+The list below is how it stood before step 1. Its last three points are now done.
 
 
 - `Forms/FormDropTargets.InGrid` already inserts rows **and** columns on a canvas drop (tested in
@@ -166,7 +179,7 @@ Each step can ship on its own and is testable headless, like the existing design
    `SetGrid` (row, column, row-span, col-span) in one step.
 4. **Move rows and columns by dragging headers** (done). `FormTextEdits.MoveCells`, renumbering the moved and passed-over
    components.
-5. **GridBagLayout as a grid.** `FormHolds.GridBag` uses the grid paths (cells, inserts, headers, spans), keeping the
+5. **GridBagLayout as a grid** (done). `FormHolds.GridBag` uses the grid paths (cells, inserts, headers, spans), keeping the
    `<gridbag>` weights. Check that `jvm/form-compiler` and `jvm/form-previewer` already read GridBag from the `<grid>`
    constraints (the fixture `gridbag/GridBagForm.form` suggests so).
 6. Later: *Surround With JPanel* / *Flatten*, *Expand Selection* to the container, and header line drags to resize.

@@ -1002,6 +1002,44 @@ public sealed class FormTextEditsTests
     }
 
     [Fact]
+    public void ADropOnARowOrColumnLaidOutWithNoRoomFillsItsCellInsteadOfInsertingAnother()
+    {
+        // The GridBag login with an empty row 1 (the button moved down to row 2) and an empty column 1 (the field moved
+        // on to column 2): GridBagLayout gives both no room, so each is a band of no height (or width) on the line
+        // between its neighbours.
+        string empty = GridBagLogin
+            .Replace("<grid row=\"1\"", "<grid row=\"2\"", StringComparison.Ordinal)
+            .Replace("<grid row=\"0\" column=\"1\"", "<grid row=\"0\" column=\"2\"", StringComparison.Ordinal);
+        FormDocumentModel model = FormDocumentModel.Parse(empty);
+        FormNode root = model.Root!;
+        Assert.Equal((3, 3), FormTextEdits.CountsOf(root));
+        Dictionary<string, Rect> boxes = new() { ["1abe1"] = new Rect(10, 10, 60, 30), ["f1e1d"] = new Rect(100, 10, 90, 30), ["0b0b0"] = new Rect(10, 45, 80, 40) };
+        Rect? BoxOf(FormNode node) => node.Id is { } id && boxes.TryGetValue(id, out Rect box) ? box : null;
+        PreviewBand[] rows = [new(10, 40), new(40, 40), new(40, 90)];
+        PreviewBand[] columns = [new(10, 90), new(90, 90), new(90, 190)];
+        (FormPlace Place, Rect Zone, FormZoneKind Kind)? At(double x, double y) =>
+            FormDropTargets.InGrid(root, new Rect(0, 0, 200, 120), BoxOf, new Point(x, y), null, rows, columns);
+
+        // On the line where row 1 lies, from either side: its empty cell, lit as a strip across the line, not another
+        // new row beside it.
+        foreach (double y in new[] { 37.0, 40, 43 })
+        {
+            (FormPlace place, Rect zone, FormZoneKind kind) = At(50, y)!.Value;
+            Assert.Equal((FormPlaceKind.Cell, 1, 0, FormZoneKind.Area), (place.Kind, place.Row, place.Column, kind));
+            Assert.Equal(new Rect(10, 36, 80, 8), zone);
+        }
+        Assert.Equal(FormPlace.Cell(root, 1, 2), At(150, 41)!.Value.Place);
+
+        // The same for column 1, on the line between the label's column and the field's.
+        Assert.Equal(FormPlace.Cell(root, 0, 1), At(91, 25)!.Value.Place);
+        Assert.Equal(new Rect(86, 10, 8, 30), At(89, 25)!.Value.Zone);
+
+        // Away from the empty bands the rule is as before: over the label nothing, at its top a new row 0.
+        Assert.Null(At(40, 25));
+        Assert.Equal((FormPlaceKind.NewRow, 0), (At(40, 12)!.Value.Place.Kind, At(40, 12)!.Value.Place.Row));
+    }
+
+    [Fact]
     public void ASpanInsertBesideAComponentSpreadsItsNeighboursOverTheNewColumn()
     {
         FormDocumentModel model = FormDocumentModel.Parse(Main);
@@ -1237,6 +1275,176 @@ public sealed class FormTextEditsTests
         Assert.Equal((0, 0, 1, 2), FormDropTargets.SpanDragged((0, 0, 2, 2), painted, DesignerHandle.BottomRight, new Vector(0, 5), rows, columns));
         // A side handle moved across its axis changes nothing.
         Assert.Equal((0, 0, 2, 2), FormDropTargets.SpanDragged((0, 0, 2, 2), painted, DesignerHandle.Bottom, new Vector(60, 0), rows, columns));
+    }
+
+    /// <summary>The login grid as a GridBagLayout of two rows and two columns, as IntelliJ writes it (no counts): a label
+    /// and a field with weight x 1 (and an ipadx of its own) in row 0, a button with weight y 0.5 in row 1, column 0;
+    /// row 1, column 1 empty.</summary>
+    internal const string GridBagLogin = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <form xmlns="http://www.intellij.com/uidesigner/form/" version="1" bind-to-class="Main">
+          <grid id="27dc6" binding="panel1" layout-manager="GridBagLayout">
+            <constraints>
+              <xy x="20" y="20" width="500" height="400"/>
+            </constraints>
+            <properties/>
+            <border type="none"/>
+            <children>
+              <component id="1abe1" class="javax.swing.JLabel">
+                <constraints>
+                  <grid row="0" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
+                  <gridbag weightx="0.0" weighty="0.0"/>
+                </constraints>
+                <properties>
+                  <text value="Username"/>
+                </properties>
+              </component>
+              <component id="f1e1d" class="javax.swing.JTextField" binding="user">
+                <constraints>
+                  <grid row="0" column="1" row-span="1" col-span="1" vsize-policy="0" hsize-policy="6" anchor="8" fill="1" indent="0" use-parent-layout="false"/>
+                  <gridbag ipadx="4" weightx="1.0" weighty="0.0"/>
+                </constraints>
+                <properties/>
+              </component>
+              <component id="0b0b0" class="javax.swing.JButton" binding="ok">
+                <constraints>
+                  <grid row="1" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="3" anchor="0" fill="1" indent="0" use-parent-layout="false"/>
+                  <gridbag weightx="0.0" weighty="0.5"/>
+                </constraints>
+                <properties>
+                  <text value="OK"/>
+                </properties>
+              </component>
+            </children>
+          </grid>
+        </form>
+
+        """;
+
+    /// <summary>The GridBag login's button, with the lines it has to itself.</summary>
+    internal const string GridBagLoginButton = """
+              <component id="0b0b0" class="javax.swing.JButton" binding="ok">
+                <constraints>
+                  <grid row="1" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="3" anchor="0" fill="1" indent="0" use-parent-layout="false"/>
+                  <gridbag weightx="0.0" weighty="0.5"/>
+                </constraints>
+                <properties>
+                  <text value="OK"/>
+                </properties>
+              </component>
+
+        """;
+
+    [Fact]
+    public void AGridBagLayoutIsEditedAsAGridItsWeightsKeptAndNoCountsWritten()
+    {
+        FormDocumentModel model = FormDocumentModel.Parse(GridBagLogin);
+        FormNode grid = model.Root!;
+        FormNode button = model.Nodes.Single(n => n.Binding == "ok");
+        Assert.True(FormTextEdits.IsGrid(grid));
+        Assert.Equal((2, 2), FormTextEdits.CountsOf(grid));
+
+        // Its rows and columns grow by weight, as IntelliJ's RadGridBagLayoutManager reads them: the field's column
+        // (weight x 1) and the button's row (weight y 0.5).
+        Assert.Equal([false, true], FormTextEdits.CellsGrow(grid, rows: false));
+        Assert.Equal([false, true], FormTextEdits.CellsGrow(grid, rows: true));
+
+        // A palette drop goes to the first empty cell, and a new column past the field's edge renumbers nothing and
+        // writes no column count: the new button has IntelliJ's <gridbag> for a new GridBag child.
+        Assert.Equal(FormPlace.Cell(grid, 1, 1), FormTextEdits.PlaceIn(grid));
+        FormEdit dropped = FormTextEdits.Insert(model, FormPlace.NewColumn(grid, 0, 2), FormCatalog.Entry("JButton")!, Ids("d3e4f"))!;
+        Assert.Equal(GridBagLogin.Replace("""
+                  </component>
+                </children>
+            """, """
+                  </component>
+                  <component id="d3e4f" class="javax.swing.JButton" binding="button1" default-binding="true">
+                    <constraints>
+                      <grid row="0" column="2" row-span="1" col-span="1" vsize-policy="0" hsize-policy="3" anchor="0" fill="1" indent="0" use-parent-layout="false"/>
+                      <gridbag weightx="0.0" weighty="0.0"/>
+                    </constraints>
+                    <properties>
+                      <text value="Button"/>
+                    </properties>
+                  </component>
+                </children>
+            """, StringComparison.Ordinal), Apply(GridBagLogin, dropped));
+
+        // A new column before column 1: the field moves on, its weights and ipadx as they were.
+        Assert.Equal(GridBagLogin.Replace("<grid row=\"0\" column=\"1\"", "<grid row=\"0\" column=\"2\"", StringComparison.Ordinal),
+            Apply(GridBagLogin, FormTextEdits.InsertCells(model, grid, rows: false, 1)!));
+
+        // Row 0 split: the label and the field span the new row 1, the button moves to row 2.
+        Assert.Equal(GridBagLogin
+            .Replace("row=\"0\" column=\"0\" row-span=\"1\"", "row=\"0\" column=\"0\" row-span=\"2\"", StringComparison.Ordinal)
+            .Replace("row=\"0\" column=\"1\" row-span=\"1\"", "row=\"0\" column=\"1\" row-span=\"2\"", StringComparison.Ordinal)
+            .Replace("<grid row=\"1\"", "<grid row=\"2\"", StringComparison.Ordinal),
+            Apply(GridBagLogin, FormTextEdits.SplitCell(model, grid, rows: true, 0)!));
+
+        // Row 1 deleted takes the button with it, and writes no row count.
+        Assert.Equal(GridBagLogin.Replace(GridBagLoginButton, string.Empty, StringComparison.Ordinal),
+            Apply(GridBagLogin, FormTextEdits.DeleteCells(model, grid, rows: true, [1])!));
+
+        // Row 1 moved up before row 0.
+        Assert.Equal(GridBagLogin
+            .Replace("<grid row=\"0\"", "<grid row=\"9\"", StringComparison.Ordinal)
+            .Replace("<grid row=\"1\"", "<grid row=\"0\"", StringComparison.Ordinal)
+            .Replace("<grid row=\"9\"", "<grid row=\"1\"", StringComparison.Ordinal),
+            Apply(GridBagLogin, FormTextEdits.MoveCells(model, grid, rows: true, [1], 0)!));
+
+        // The button spanned over the empty cell beside it; the label over the field is refused, and so is a span past
+        // the grid.
+        FormEdit spanned = FormTextEdits.SetSpan(model, button, 1, 0, 1, 2)!;
+        Assert.Equal(GridBagLogin.Replace("row=\"1\" column=\"0\" row-span=\"1\" col-span=\"1\"", "row=\"1\" column=\"0\" row-span=\"1\" col-span=\"2\"", StringComparison.Ordinal),
+            Apply(GridBagLogin, spanned));
+        Assert.Equal("Resize JButton", spanned.Words);
+        Assert.Null(FormTextEdits.SetSpan(model, model.Nodes.Single(n => n.Label == "JLabel"), 0, 0, 1, 2));
+        Assert.Null(FormTextEdits.SetSpan(model, button, 1, 0, 2, 1));
+
+        // A grid constraint set by the Property editor writes no counts either.
+        Assert.Equal(GridBagLogin.Replace("<grid row=\"1\" column=\"0\" row-span=\"1\" col-span=\"1\"", "<grid row=\"1\" column=\"1\" row-span=\"1\" col-span=\"1\"", StringComparison.Ordinal),
+            Apply(GridBagLogin, FormTextEdits.SetGrid(model, button, ("column", "1"))!));
+    }
+
+    [Fact]
+    public void AGridBagColumnGrowsByTheWeightItsLayoutGaveItASpanningChildsIncluded()
+    {
+        // The button spans both columns with weight x 1; the label and the field weigh nothing. GridBagLayout gives the
+        // button's weight to column 1 (the last it spans, none of them weighing anything), so column 1 grows.
+        string spanning = GridBagLogin
+            .Replace("<gridbag ipadx=\"4\" weightx=\"1.0\" weighty=\"0.0\"/>", "<gridbag ipadx=\"4\" weightx=\"0.0\" weighty=\"0.0\"/>", StringComparison.Ordinal)
+            .Replace("row=\"1\" column=\"0\" row-span=\"1\" col-span=\"1\"", "row=\"1\" column=\"0\" row-span=\"1\" col-span=\"2\"", StringComparison.Ordinal)
+            .Replace("<gridbag weightx=\"0.0\" weighty=\"0.5\"/>", "<gridbag weightx=\"1.0\" weighty=\"0.5\"/>", StringComparison.Ordinal);
+        FormNode grid = FormDocumentModel.Parse(spanning).Root!;
+
+        // Without the previewer's weights, the rule from the text alone (span-1 children) marks no column.
+        Assert.Equal([false, false], FormTextEdits.CellsGrow(grid, rows: false));
+        // With the weights the layout gave each column, as the previewer sends them, column 1 grows.
+        PreviewBand[] columns = [new(10, 90) { Weight = 0 }, new(90, 190) { Weight = 1 }];
+        Assert.Equal([false, true], FormTextEdits.CellsGrow(grid, rows: false, columns));
+        // Bands without weights, or not as many as the grid has, fall back to the text.
+        Assert.Equal([false, false], FormTextEdits.CellsGrow(grid, rows: false, [new(10, 90), new(90, 190)]));
+        Assert.Equal([false, false], FormTextEdits.CellsGrow(grid, rows: false, [new(10, 190) { Weight = 1 }]));
+        // GridLayoutManager's markers stay with its size policies, whatever the bands say.
+        Assert.Equal([false, true], FormTextEdits.CellsGrow(FormDocumentModel.Parse(Login).Root!, rows: false, [new(0, 1) { Weight = 1 }, new(1, 2) { Weight = 0 }]));
+    }
+
+    [Fact]
+    public void AnAnchorSetOnAGridBagChildSharingItsCellIsKeptWhileACellMoveOntoAnotherIsRefused()
+    {
+        // Swing lets two GridBag children share a cell: the label moved onto the field's.
+        string shared = GridBagLogin.Replace("<grid row=\"0\" column=\"0\" row-span=\"1\" col-span=\"1\" vsize-policy=\"0\" hsize-policy=\"0\" anchor=\"8\"",
+            "<grid row=\"0\" column=\"1\" row-span=\"1\" col-span=\"1\" vsize-policy=\"0\" hsize-policy=\"0\" anchor=\"8\"", StringComparison.Ordinal);
+        FormDocumentModel model = FormDocumentModel.Parse(shared);
+        FormNode label = model.Nodes.Single(n => n.Label == "JLabel");
+
+        // An edit that leaves its cells as they are goes through.
+        FormEdit anchor = FormTextEdits.SetGrid(model, label, ("anchor", "0"))!;
+        Assert.Equal(shared.Replace("hsize-policy=\"0\" anchor=\"8\"", "hsize-policy=\"0\" anchor=\"0\"", StringComparison.Ordinal), Apply(shared, anchor));
+
+        // One that moves it onto another component's cell is still refused.
+        FormNode button = model.Nodes.Single(n => n.Binding == "ok");
+        Assert.Null(FormTextEdits.SetGrid(model, button, ("row", "0"), ("column", "1")));
     }
 
     private static Func<string> Ids(params string[] ids)

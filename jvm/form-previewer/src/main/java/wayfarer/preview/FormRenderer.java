@@ -199,11 +199,16 @@ final class FormRenderer implements Preview.Drawing<Wire.Request> {
         return value instanceof Component component ? component : null;
     }
 
-    /** A GridLayoutManager container's rows' (or columns') cells as its last layout placed them, in {@code root}
-     *  coordinates, gaps left out; null for a container with another layout, or one not laid out yet. Read by name, as
-     *  IntelliJ's own designer reads them ({@code getYs}, {@code getHeights}), whichever loader the runtime came from. */
+    /** A GridLayoutManager or GridBagLayout container's rows' (or columns') cells as its last layout placed them, in
+     *  {@code root} coordinates, gaps left out; null for a container with another layout, or one not laid out yet.
+     *  GridLayoutManager's are read by name, as IntelliJ's own designer reads them ({@code getYs}, {@code getHeights}),
+     *  whichever loader the runtime came from; GridBagLayout's from {@code getLayoutOrigin} and
+     *  {@code getLayoutDimensions}, as IntelliJ's {@code RadGridBagLayoutManager} does. */
     private static List<Wire.Band> cells(Container container, Component root, boolean rows) {
         Object layout = container.getLayout();
+        if (layout instanceof java.awt.GridBagLayout gridBag) {
+            return gridBagCells(container, gridBag, root, rows);
+        }
         if (layout == null || !GRID_LAYOUT_MANAGER.equals(layout.getClass().getName())) {
             return null;
         }
@@ -223,6 +228,30 @@ final class FormRenderer implements Preview.Drawing<Wire.Request> {
         } catch (ReflectiveOperationException | ClassCastException error) {
             return null;
         }
+    }
+
+    /** A GridBagLayout container's rows' (or columns') cells, in {@code root} coordinates: from its layout origin, each
+     *  as wide (or high) as its last layout made it, with the weight the layout gave it ({@code getLayoutWeights}, which
+     *  counts a spanning child's weight in the cells it spans). Null where it has no cells (no children, or not laid
+     *  out). */
+    private static List<Wire.Band> gridBagCells(Container container, java.awt.GridBagLayout layout, Component root, boolean rows) {
+        int[][] dimensions = layout.getLayoutDimensions();
+        int[] sizes = dimensions == null || dimensions.length < 2 ? null : dimensions[rows ? 1 : 0];
+        if (sizes == null || sizes.length == 0) {
+            return null;
+        }
+        java.awt.Point start = layout.getLayoutOrigin();
+        java.awt.Point origin = container == root ? new java.awt.Point() : SwingUtilities.convertPoint(container, 0, 0, root);
+        double at = (rows ? origin.y + start.y : origin.x + start.x);
+        double[][] allWeights = layout.getLayoutWeights();
+        double[] weights = allWeights == null || allWeights.length < 2 ? null : allWeights[rows ? 1 : 0];
+        List<Wire.Band> bands = new ArrayList<>(sizes.length);
+        for (int i = 0; i < sizes.length; i++) {
+            Double weight = weights != null && weights.length == sizes.length ? weights[i] : null;
+            bands.add(new Wire.Band(at, at + sizes[i], weight));
+            at += sizes[i];
+        }
+        return bands;
     }
 
     /** The component's visible rectangle in {@code root} coordinates, clipped to every ancestor container up to

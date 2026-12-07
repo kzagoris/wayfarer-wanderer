@@ -455,7 +455,7 @@ after the extraction.
 - `Forms/FormGridCaptions` (2026-12-07, `docs/swing-grid-editing.md` step 2): IntelliJ's `GridCaptionPanel`s, a
   layer over the canvas (`DesignerPreviewPane.AddLayer`, under the error banner) that draws a 16 px column strip along
   the top and a row strip down the left of the captioned grid's real box (`FormDesignerView.CaptionedGrid`: the chosen
-  GridLayoutManager panel, or the one holding the chosen component). Captions are laid out from
+  grid panel, GridLayoutManager or (step 5) GridBagLayout, or the one holding the chosen component). Captions are laid out from
   `FormDropTargets.BandsOf`, the same bands the drops use, meeting halfway across each gap and kept inside the box as
   it shows (a grid cut off by a scroll pane's viewport: rows past it get no caption). A row or column Swing gives no
   room (an empty one) still gets an 8 px caption (`FormGridCaptions.Least`), taken from the longer ones, so a row just
@@ -473,7 +473,7 @@ after the extraction.
   box, taking the pointer on them alone (`ICustomHitTest`; where reaches overlap, on a narrow box or a zoomed-out
   canvas, the nearest handle wins), with each handle's resize cursor and the no-drop cursor
   while `Refused`. `FormDesignerView` gives it the chosen node's box where that node is a child of a GridLayoutManager
-  grid (no handles on the panel itself or in other layouts), and drags from a handle with a second
+  or GridBagLayout grid (no handles on the panel itself or in other layouts), and drags from a handle with a second
   `DragGesture<FormSpanDrag>` over the same `DropOverlay`. `FormDropTargets.SpanDragged` snaps each moved edge to
   whole cells of `BandsOf` (a start edge to the band it is before the end of, an end edge to the last band it is past
   the start of; at least one cell, never out of the grid; an axis the pointer has moved no more than 4 screen pixels
@@ -501,6 +501,24 @@ after the extraction.
   whose first rows are scrolled out of sight, the strip's start is the line before the first row shown. Any change to
   the text during the drag (a Delete on the strips, an undo) ends it, so a release never moves rows by indices that
   have shifted since the press.
+- GridBagLayout as a grid (2026-12-07, `docs/swing-grid-editing.md` step 5, IntelliJ's `RadGridBagLayoutManager`, a
+  `RadAbstractGridLayoutManager` like GridLayoutManager's): `FormTextEdits.IsGrid` is true for both, and every grid
+  path above takes a GridBag panel too: cell-edge drops and span inserts, `PlaceIn` (first empty cell, else a new
+  row), tree drops beside a component (a new row), `Move`/`Step` by constraints, the captions with Insert/Split/Delete,
+  span handles and caption moves. Only the `<grid row column row-span col-span>` attributes change, so each child's
+  `<gridbag>` (weights, insets, ipad) stays as written; a new child gets `<gridbag weightx="0.0" weighty="0.0"/>`.
+  GridBagLayout writes no `row-count`/`column-count` (`Grow` and `SetGrid` write none for it): its rows and columns
+  are as far as its children reach (`CountsOf`), so an empty row inserted past the last child, as in IntelliJ, leaves
+  nothing in the text, and one between children shows 0 px high (its caption still 8 px). A drop within 4 screen px
+  of a row or column laid out with no room fills its empty cell (`FormDropTargets.InGrid`, lit as an 8 px strip
+  across the line) instead of inserting another beside it; this holds for GridLayoutManager's empty rows too. Grow
+  markers come from the weights the layout gave each row or column (`PreviewBand.Weight`, from
+  `GridBagLayout.getLayoutWeights`, so a spanning child's weight counts where Swing puts it), else from the text (a
+  span-1 child with `weightx` or `weighty` above 0). `SetGrid` checks overlap only when the cells change, so two
+  children sharing a cell (Swing allows it) still take an anchor or fill. The previewer sends a GridBag panel's cells
+  too (`FormRenderer.gridBagCells`: `GridBagLayout.getLayoutOrigin`, `getLayoutDimensions` and the weights; the wire's
+  `Band` has an optional `weight`), and the form compiler and
+  previewer already read GridBag children from their `<grid>` constraints (`FormCompilerTest.borderFlowAndGridBagLayouts`).
 - Redraw: a designer edit, and any Undo/Redo, calls `DrawNow` at once. Text typed (or written by another tool)
   still waits out typing's pause, as Step 3's test asks.
 - Not done here: a picture compared with the mockup (none was taken this session); XY and FormLayout containers take no drops; a nested form is not on the palette.

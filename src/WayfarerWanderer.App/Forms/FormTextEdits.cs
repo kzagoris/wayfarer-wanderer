@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Text;
+using Passenger.Core;
 using Passenger.Text;
 using WayfarerWanderer.App.Fxml;
 
@@ -33,7 +34,7 @@ public enum FormHolds
     Placed,
 }
 
-/// <summary>What a place in a container is: a GridLayoutManager cell, a new row or column inserted before an index (the
+/// <summary>What a place in a container is: a grid cell, a new row or column inserted before an index (the
 /// component going to the given cell of it), a BorderLayout region, or a place among ordered children.</summary>
 public enum FormPlaceKind
 {
@@ -84,7 +85,7 @@ public sealed record FormPlace(FormNode Container, FormPlaceKind Kind, int Row, 
 /// <summary>The form designer's edits to an IntelliJ GUI form's text, written as IntelliJ writes the file (§3.1 of the
 /// handoff): two spaces a level (or the file's own), IntelliJ's element and attribute order, empty elements written
 /// <c>&lt;properties/&gt;</c>, new ids five hex digits unique in the form, and every other character left as it was. A
-/// component goes into a GridLayoutManager cell or a new row or column (its siblings renumbered and the grid's counts
+/// component goes into a grid cell or a new row or column (its siblings renumbered and the grid's counts
 /// grown), a BorderLayout region, or among a FlowLayout's, a tool bar's, a tabbed pane's or a card layout's children,
 /// with IntelliJ's palette defaults (<see cref="FormCatalog.Palette"/>); components are deleted and moved; and the
 /// Property editor's binding, custom create, properties, item lists, layout, margins, border title and grid constraints
@@ -133,6 +134,12 @@ public static class FormTextEdits
             _ => FormHolds.Nothing,
         };
     }
+
+    /// <summary>Whether a node holds its children in a grid's cells (<c>&lt;grid row column row-span col-span&gt;</c>):
+    /// GridLayoutManager's or GridBagLayout's, which the designer edits alike, as IntelliJ's
+    /// <c>RadAbstractGridLayoutManager</c> does. GridBagLayout writes no counts: its rows and columns are as far as its
+    /// children reach.</summary>
+    public static bool IsGrid(FormNode node) => HoldsOf(node) is FormHolds.Grid or FormHolds.GridBag;
 
     /// <summary>The child of a grid in a cell, other than <paramref name="except"/>, or null.</summary>
     public static FormNode? Occupant(FormNode grid, int row, int column, FormNode? except = null)
@@ -184,7 +191,7 @@ public static class FormTextEdits
         ArgumentNullException.ThrowIfNull(container);
         switch (HoldsOf(container))
         {
-            case FormHolds.Grid:
+            case FormHolds.Grid or FormHolds.GridBag:
                 (int rows, int columns) = CountsOf(container);
                 if (container.Children.Count == 0)
                 {
@@ -207,7 +214,7 @@ public static class FormTextEdits
                 return container.Children.Count == 0 ? FormPlace.At(container, -1) : null;
             case FormHolds.SplitPane:
                 return FreeSide(container) is not null ? FormPlace.At(container, -1) : null;
-            case FormHolds.GridBag or FormHolds.Flow or FormHolds.Card or FormHolds.TabbedPane or FormHolds.ToolBar:
+            case FormHolds.Flow or FormHolds.Card or FormHolds.TabbedPane or FormHolds.ToolBar:
                 return FormPlace.At(container, -1);
             default:
                 return null;
@@ -287,7 +294,7 @@ public static class FormTextEdits
         FormHolds holds = HoldsOf(target);
         string words = $"Move {node.SimpleName}";
         List<TextEdit> edits = [];
-        if (ReferenceEquals(target, parent) && holds == FormHolds.Grid && place.Kind != FormPlaceKind.Index && node.Constraints?.Grid is { } grid)
+        if (ReferenceEquals(target, parent) && holds is FormHolds.Grid or FormHolds.GridBag && place.Kind != FormPlaceKind.Index && node.Constraints?.Grid is { } grid)
         {
             (int r0, int c0, int rs0, int cs0) = CellOf(node);
             if (place.Kind == FormPlaceKind.Cell && place.Row == r0 && place.Column == c0)
@@ -366,7 +373,7 @@ public static class FormTextEdits
         }
         switch (HoldsOf(parent))
         {
-            case FormHolds.Grid:
+            case FormHolds.Grid or FormHolds.GridBag:
                 if (node.Constraints?.Grid is not { } grid)
                 {
                     return null;
@@ -399,7 +406,7 @@ public static class FormTextEdits
         }
     }
 
-    /// <summary>Inserts an empty row (or column) into a GridLayoutManager container before an index (0 to its count), as
+    /// <summary>Inserts an empty row (or column) into a grid container before an index (0 to its count), as
     /// IntelliJ's <i>Insert row before this</i> and <i>after this</i> do (<c>insertGridCells</c>): the children at or past
     /// it renumbered one on, those spanning across it spanning one more, and the count grown. The container is chosen
     /// after.</summary>
@@ -408,7 +415,7 @@ public static class FormTextEdits
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(grid);
         (int rowCount, int columnCount) = CountsOf(grid);
-        if (HoldsOf(grid) != FormHolds.Grid || index < 0 || index > (rows ? rowCount : columnCount))
+        if (!IsGrid(grid) || index < 0 || index > (rows ? rowCount : columnCount))
         {
             return null;
         }
@@ -419,7 +426,7 @@ public static class FormTextEdits
         return Made(edits, null, 0, rows ? "Insert row" : "Insert column", grid.NameStart);
     }
 
-    /// <summary>Splits a GridLayoutManager container's row (or column) in two, as IntelliJ's <i>Split row</i> does
+    /// <summary>Splits a grid container's row (or column) in two, as IntelliJ's <i>Split row</i> does
     /// (<c>GridChangeUtil.splitCell</c>): a new one inserted after it, and every child whose span ends in it spanning one
     /// more, so the form looks the same with one more row to fill. The container is chosen after.</summary>
     public static FormEdit? SplitCell(FormDocumentModel model, FormNode grid, bool rows, int index)
@@ -427,7 +434,7 @@ public static class FormTextEdits
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(grid);
         (int rowCount, int columnCount) = CountsOf(grid);
-        if (HoldsOf(grid) != FormHolds.Grid || index < 0 || index >= (rows ? rowCount : columnCount))
+        if (!IsGrid(grid) || index < 0 || index >= (rows ? rowCount : columnCount))
         {
             return null;
         }
@@ -439,7 +446,7 @@ public static class FormTextEdits
         return Made(edits, null, 0, rows ? "Split row" : "Split column", grid.NameStart);
     }
 
-    /// <summary>The children of a GridLayoutManager container that deleting rows (or columns) takes with them: those lying
+    /// <summary>The children of a grid container that deleting rows (or columns) takes with them: those lying
     /// wholly in them.</summary>
     public static IReadOnlyList<FormNode> HeldIn(FormNode grid, bool rows, IEnumerable<int> indices)
     {
@@ -450,7 +457,7 @@ public static class FormTextEdits
             && Enumerable.Range(Along(c, rows).Start, Along(c, rows).Span).All(gone.Contains))];
     }
 
-    /// <summary>Deletes rows (or columns) of a GridLayoutManager container, as IntelliJ's <i>Delete row</i> does
+    /// <summary>Deletes rows (or columns) of a grid container, as IntelliJ's <i>Delete row</i> does
     /// (<c>FormEditingUtil.deleteRowOrColumn</c>): the children lying wholly in them deleted (<see cref="HeldIn"/>; the
     /// designer asks first), those spanning into them spanning less, those past them renumbered back, and the count
     /// shrunk. Null where none of the indices is the grid's, or the grid would be left without a row (or column). The
@@ -463,7 +470,7 @@ public static class FormTextEdits
         (int rowCount, int columnCount) = CountsOf(grid);
         int count = rows ? rowCount : columnCount;
         int[] gone = [.. indices.Where(i => i >= 0 && i < count).Distinct().Order()];
-        if (HoldsOf(grid) != FormHolds.Grid || gone.Length == 0 || count - gone.Length < 1)
+        if (!IsGrid(grid) || gone.Length == 0 || count - gone.Length < 1)
         {
             return null;
         }
@@ -537,7 +544,7 @@ public static class FormTextEdits
         return Enumerable.Range(0, count).All(i => map[i] == i) ? null : map;
     }
 
-    /// <summary>Moves rows (or columns) of a GridLayoutManager container to a gap between two, with every component in
+    /// <summary>Moves rows (or columns) of a grid container to a gap between two, with every component in
     /// them, as dragging their captions does in IntelliJ (<c>processCellsMoved</c> → <c>GridChangeUtil.moveCells</c>):
     /// the moved ones renumbered to the gap, side by side in their order, and the ones passed over renumbered the other
     /// way. A component spanning several rows moves by its rows as a whole; the move is refused (null) where its rows
@@ -550,7 +557,7 @@ public static class FormTextEdits
         ArgumentNullException.ThrowIfNull(indices);
         (int rowCount, int columnCount) = CountsOf(grid);
         int[] chosen = [.. indices.Distinct().Order()];
-        if (HoldsOf(grid) != FormHolds.Grid || CellsMoved(rows ? rowCount : columnCount, chosen, gap) is not { } map)
+        if (!IsGrid(grid) || CellsMoved(rows ? rowCount : columnCount, chosen, gap) is not { } map)
         {
             return null;
         }
@@ -580,14 +587,22 @@ public static class FormTextEdits
         return Made(edits, null, 0, $"Move {what}", grid.NameStart);
     }
 
-    /// <summary>Whether each row (or column) of a GridLayoutManager container can grow, as IntelliJ marks it with ↕ (or ↔):
-    /// a component in it alone (a span of one) wants to grow that way (its <c>vsize-policy</c>, or <c>hsize-policy</c>,
-    /// has Want Grow, 4).</summary>
-    public static bool[] CellsGrow(FormNode grid, bool rows)
+    /// <summary>Whether each row (or column) of a grid can grow, as IntelliJ marks it with ↕ (or ↔): a component in it
+    /// alone (a span of one) wants to grow that way. In GridLayoutManager its <c>vsize-policy</c> (or <c>hsize-policy</c>)
+    /// has Want Grow (4). In GridBagLayout a row (or column) grows where the weight its layout gave it is more than 0, as
+    /// IntelliJ's <c>RadGridBagLayoutManager</c> reads the layout's weights: from the previewer's <paramref name="cells"/>
+    /// where each has its weight and there are as many as the grid has (a spanning child's weight counted where Swing
+    /// puts it), else from the text, a span-1 child's <c>&lt;gridbag weighty&gt;</c> (or <c>weightx</c>) above 0.</summary>
+    public static bool[] CellsGrow(FormNode grid, bool rows, IReadOnlyList<PreviewBand>? cells = null)
     {
         ArgumentNullException.ThrowIfNull(grid);
         (int rowCount, int columnCount) = CountsOf(grid);
         bool[] grows = new bool[rows ? rowCount : columnCount];
+        bool gridBag = HoldsOf(grid) == FormHolds.GridBag;
+        if (gridBag && cells is { } laid && laid.Count == grows.Length && laid.All(c => c.Weight is not null))
+        {
+            return [.. laid.Select(c => c.Weight > 0)];
+        }
         foreach (FormNode child in grid.Children)
         {
             if (child.Constraints?.Grid is not { } constraint)
@@ -595,8 +610,10 @@ public static class FormTextEdits
                 continue;
             }
             (int start, int spans) = Along(child, rows);
-            int policy = constraint.Number(rows ? "vsize-policy" : "hsize-policy") ?? 3;
-            if (spans == 1 && start < grows.Length && (policy & 4) != 0)
+            bool wants = gridBag
+                ? double.TryParse(child.Constraints.Of("gridbag")?.Attribute(rows ? "weighty" : "weightx"), NumberStyles.Float, CultureInfo.InvariantCulture, out double weight) && weight > 0
+                : ((constraint.Number(rows ? "vsize-policy" : "hsize-policy") ?? 3) & 4) != 0;
+            if (spans == 1 && start < grows.Length && wants)
             {
                 grows[start] = true;
             }
@@ -789,7 +806,7 @@ public static class FormTextEdits
         Writer w = new(model);
         List<TextEdit> edits = [];
         SetAttributes(w, grid.Attributes, grid.Span.NameStart + 4, GridOrder, edits, values);
-        if (node.Parent is { } parent && HoldsOf(parent) == FormHolds.Grid)
+        if (node.Parent is { } parent && IsGrid(parent))
         {
             (int row, int column, int rowSpan, int columnSpan) = CellOf(node);
             int Value(string name, int was) => values.FirstOrDefault(v => v.Name == name).Value is { } given && FormNode.Number(given) is { } read ? read : was;
@@ -797,29 +814,35 @@ public static class FormTextEdits
             int nextColumn = Value("column", column);
             int nextRowSpan = Value("row-span", rowSpan);
             int nextColSpan = Value("col-span", columnSpan);
+            // Only a change of cells is checked against the siblings: a form where two share a cell (Swing lets
+            // GridBag children overlap) still takes an anchor or fill.
+            bool moved = (nextRow, nextColumn, nextRowSpan, nextColSpan) != (row, column, rowSpan, columnSpan);
             if (nextRow < 0 || nextColumn < 0 || nextRowSpan < 1 || nextColSpan < 1
-                || OverlapsSibling(parent, nextRow, nextColumn, nextRowSpan, nextColSpan, node))
+                || (moved && OverlapsSibling(parent, nextRow, nextColumn, nextRowSpan, nextColSpan, node)))
             {
                 return null;
             }
             (int rows, int columns) = CountsOf(parent);
             int reachRows = nextRow + nextRowSpan;
             int reachColumns = nextColumn + nextColSpan;
-            SetAttributes(w, parent.Attributes, AfterName(parent), NodeOrder, edits,
-                ("row-count", reachRows > rows ? Number(reachRows) : parent.Attribute("row-count")),
-                ("column-count", reachColumns > columns ? Number(reachColumns) : parent.Attribute("column-count")));
+            if (HoldsOf(parent) == FormHolds.Grid)
+            {
+                SetAttributes(w, parent.Attributes, AfterName(parent), NodeOrder, edits,
+                    ("row-count", reachRows > rows ? Number(reachRows) : parent.Attribute("row-count")),
+                    ("column-count", reachColumns > columns ? Number(reachColumns) : parent.Attribute("column-count")));
+            }
         }
         return Made(edits, null, 0, values.Length == 1 ? $"Set {values[0].Name}" : "Set constraints", node.NameStart);
     }
 
-    /// <summary>Gives a GridLayoutManager child a new cell range (row, column, row span and column span) in one edit, as
+    /// <summary>Gives a grid child a new cell range (row, column, row span and column span) in one edit, as
     /// IntelliJ's span handles do (<c>ResizeProcessor</c>). Null where the range is the one it has, leaves the grid (the
     /// handles never grow it), or overlaps another child (<c>isGridSpanDropAllowed</c>). The child stays chosen.</summary>
     public static FormEdit? SetSpan(FormDocumentModel model, FormNode node, int row, int column, int rowSpan, int columnSpan)
     {
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(node);
-        if (node.Parent is not { } grid || HoldsOf(grid) != FormHolds.Grid || node.Constraints?.Grid is null
+        if (node.Parent is not { } grid || !IsGrid(grid) || node.Constraints?.Grid is null
             || CellOf(node) == (row, column, rowSpan, columnSpan) || !SpanIsFree(grid, row, column, rowSpan, columnSpan, node))
         {
             return null;
@@ -828,7 +851,7 @@ public static class FormTextEdits
             is { } edit ? edit with { Words = $"Resize {node.SimpleName}" } : null;
     }
 
-    /// <summary>Whether a cell range lies inside a GridLayoutManager container's rows and columns and no child other than
+    /// <summary>Whether a cell range lies inside a grid container's rows and columns and no child other than
     /// <paramref name="except"/> is in any of its cells.</summary>
     public static bool SpanIsFree(FormNode grid, int row, int column, int rowSpan, int columnSpan, FormNode? except = null)
     {
@@ -1075,7 +1098,7 @@ public static class FormTextEdits
         region = null;
         switch (HoldsOf(container))
         {
-            case FormHolds.Grid:
+            case FormHolds.Grid or FormHolds.GridBag:
                 FormPlace grid = place.Kind is FormPlaceKind.Index or FormPlaceKind.Region ? PlaceIn(container) ?? place : place;
                 (int rows, int columns) = CountsOf(container);
                 row = Math.Max(0, grid.Row);
@@ -1110,10 +1133,6 @@ public static class FormTextEdits
                     default:
                         return false;
                 }
-            case FormHolds.GridBag:
-                column = container.Children.Where(c => !ReferenceEquals(c, moving) && c.Constraints?.Grid is not null)
-                    .Select(c => CellOf(c).Column + CellOf(c).ColumnSpan).DefaultIfEmpty(0).Max();
-                return true;
             case FormHolds.Border:
                 region = place.Region ?? FreeRegion(container, moving);
                 return region is not null && RegionHolder(container, region, moving) is null;
@@ -1266,11 +1285,17 @@ public static class FormTextEdits
         }
     }
 
-    /// <summary>A grid's counts set where they change.</summary>
-    private static void Grow(Writer w, FormNode grid, int rows, int columns, List<TextEdit> edits) =>
+    /// <summary>A grid's counts set where they change (none for GridBagLayout, which writes none).</summary>
+    private static void Grow(Writer w, FormNode grid, int rows, int columns, List<TextEdit> edits)
+    {
+        if (HoldsOf(grid) == FormHolds.GridBag)
+        {
+            return;
+        }
         SetAttributes(w, grid.Attributes, AfterName(grid), NodeOrder, edits,
             ("row-count", grid.RowCount == rows ? grid.Attribute("row-count") : Number(rows)),
             ("column-count", grid.ColumnCount == columns ? grid.Attribute("column-count") : Number(columns)));
+    }
 
     /// <summary>A component's <c>&lt;constraints&gt;</c> as a container's layout writes it, as lines.</summary>
     private static List<string> Constraints(Writer w, FormNode container, int row, int column, string? region, Defaults defaults)
