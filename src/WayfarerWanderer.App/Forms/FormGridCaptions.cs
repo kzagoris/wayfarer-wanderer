@@ -17,15 +17,18 @@ public sealed record FormGridBands(
     IReadOnlyList<bool> RowsGrow,
     IReadOnlyList<bool> ColumnsGrow);
 
-/// <summary>A caption pressed: a row's (or column's) index, with the keys held, and whether it was the menu's button.</summary>
-public sealed record FormCaptionPress(bool Rows, int Index, KeyModifiers Keys, bool Menu);
+/// <summary>A caption pressed: a row's (or column's) index, with the keys held, whether it was the menu's button, and the
+/// press itself (a drag of the chosen rows or columns begins from it).</summary>
+public sealed record FormCaptionPress(bool Rows, int Index, KeyModifiers Keys, bool Menu, PointerPressedEventArgs? Press = null);
 
 /// <summary>The row and column captions of the chosen GridLayoutManager container, over the form designer's canvas, as
 /// IntelliJ's GUI Designer shows them (<c>GridCaptionPanel</c>): a strip of column captions along the top of the grid's
 /// real box and one of row captions down its left, each caption as long as its row or column, numbered from 0, marked ↔
 /// (or ↕) where it can grow. The chosen captions are lit, and so are their rows or columns across the grid. Only the
 /// strips take the pointer: a press on one is <see cref="Pressed"/>, the menu's key or button <see cref="MenuAsked"/>,
-/// and Delete while they have the keys <see cref="DeleteAsked"/>.</summary>
+/// and Delete while they have the keys <see cref="DeleteAsked"/>. A press dragged along a strip moves the chosen rows or
+/// columns to the gap between two captions nearest the pointer (<see cref="GapAt"/>, lit by <see cref="GapLine"/>), the
+/// cursor the no-drop one where the move would be refused (<see cref="Refused"/>).</summary>
 public sealed class FormGridCaptions : Control, ICustomHitTest
 {
     /// <summary>How thick a strip is: as much as the room the canvas leaves round the frame.</summary>
@@ -58,6 +61,19 @@ public sealed class FormGridCaptions : Control, ICustomHitTest
     /// <summary>The chosen grid as it is laid out now, or null where no grid is chosen (or drawn): asked at every
     /// drawing and press, so the strips follow the frame's zoom and the text without being told.</summary>
     public Func<FormGridBands?>? Bands { get; set; }
+
+    /// <summary>Whether the move dragged would be refused: the cursor is then the no-drop one.</summary>
+    public bool Refused
+    {
+        get => refused;
+        set
+        {
+            refused = value;
+            Cursor = value ? new Cursor(StandardCursorType.No) : null;
+        }
+    }
+
+    private bool refused;
 
     /// <summary>Whether the chosen captions are rows (else columns).</summary>
     public bool ChosenRows { get; private set; }
@@ -150,6 +166,56 @@ public sealed class FormGridCaptions : Control, ICustomHitTest
         return null;
     }
 
+    /// <summary>The gap between two rows (or columns) nearest a point along the strip, as a caption drag drops at it: 0
+    /// before the first, the count after the last; null where no grid is chosen. Only the point's place along the strip
+    /// counts, so it may be off the strip. Of the lines of rows out of sight before the first one shown, the one before that
+    /// row is taken.</summary>
+    public int? GapAt(bool rows, Point at)
+    {
+        if (Bands?.Invoke() is not { } bands)
+        {
+            return null;
+        }
+        double[] edges = Edges(bands, rows);
+        if (edges.Length < 2)
+        {
+            return null;
+        }
+        double along = rows ? at.Y : at.X;
+        int nearest = 0;
+        for (int i = 1; i < edges.Length; i++)
+        {
+            if (Math.Abs(along - edges[i]) < Math.Abs(along - edges[nearest]))
+            {
+                nearest = i;
+            }
+        }
+        // Rows scrolled out of sight before the first shown have no length, so their lines are all at the strip's start:
+        // that line is the one before the first row shown, as the bar is drawn there.
+        int first = Enumerable.Range(0, edges.Length - 1).FirstOrDefault(i => edges[i + 1] > edges[i]);
+        return nearest < first && edges[nearest] == edges[first] ? first : nearest;
+    }
+
+    /// <summary>The bar lit across the strip and the grid where rows (or columns) dragged would go in at a gap, in the
+    /// captions' coordinates: <paramref name="thick"/> across, centred on the line between the two captions.</summary>
+    public Rect? GapLine(bool rows, int gap, double thick)
+    {
+        if (Bands?.Invoke() is not { } bands)
+        {
+            return null;
+        }
+        double[] edges = Edges(bands, rows);
+        if (gap < 0 || gap >= edges.Length)
+        {
+            return null;
+        }
+        Rect strip = rows ? RowStripOf(bands) : ColumnStripOf(bands);
+        double at = edges[gap] - (thick / 2);
+        return rows
+            ? new Rect(strip.X, at, bands.Box.Right - strip.X, thick)
+            : new Rect(at, strip.Y, thick, bands.Box.Bottom - strip.Y);
+    }
+
     public bool HitTest(Point point) => CaptionAt(point) is not null;
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
@@ -161,7 +227,7 @@ public sealed class FormGridCaptions : Control, ICustomHitTest
             return;
         }
         Focus();
-        Pressed?.Invoke(this, new FormCaptionPress(caption.Rows, caption.Index, e.KeyModifiers, pressed.IsRightButtonPressed));
+        Pressed?.Invoke(this, new FormCaptionPress(caption.Rows, caption.Index, e.KeyModifiers, pressed.IsRightButtonPressed, e));
         e.Handled = true;
     }
 

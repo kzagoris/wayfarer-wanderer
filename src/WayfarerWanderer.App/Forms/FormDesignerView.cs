@@ -21,6 +21,9 @@ public sealed record FormCarried(FormPaletteEntry? Entry, FormNode? Node);
 /// child's box then, both in the design's units.</summary>
 public sealed record FormSpanDrag(FormNode Node, DesignerHandle Handle, Point From, Rect Box);
 
+/// <summary>Chosen rows (or columns) of a GridLayoutManager container dragged by their captions.</summary>
+public sealed record FormCellsDrag(FormNode Grid, bool Rows, IReadOnlyList<int> Indices);
+
 /// <summary>A component's field name changed by the designer (set or removed in the Property editor, or given as a
 /// component went in): the node as the text now reads, the name it had (null for none) and the one it has (null for
 /// none). The bound class follows it (<see cref="FormBoundClass"/>).</summary>
@@ -44,7 +47,9 @@ public sealed record FormBindingChange(FormNode Node, string? Was, string? Now)
 /// the component's menu (<see cref="MenuFor"/>: Create Listener…), and Ctrl+O on the designer's sides asks for a listener
 /// of the chosen component, as in IntelliJ's GUI Designer. The chosen GridLayoutManager panel (or the one holding the
 /// chosen component) has row and column captions round its box (<see cref="Captions"/>), whose rows and columns are
-/// chosen, inserted, split and deleted from them. A chosen child of such a grid has eight selection handles
+/// chosen, inserted, split and deleted from them, and moved by dragging their captions along the strip to a gap between
+/// two (IntelliJ's <c>GridCaptionPanel</c> drag, <c>GridChangeUtil.moveCells</c>), a line lit there, a move that would
+/// cut a component in two or change nothing refused with the no-drop cursor. A chosen child of such a grid has eight selection handles
 /// (<see cref="Handles"/>) that snap to whole cells as they are dragged, the range lit and named
 /// (<c>JTextField: 2 rows × 2 columns</c>) and set as one undo step on release; a range over another component is
 /// refused with the no-drop cursor (IntelliJ's <c>ResizeProcessor</c>).</summary>
@@ -58,6 +63,11 @@ public sealed class FormDesignerView
     private readonly Visual surface;
     private readonly DragGesture<FormCarried> gesture;
     private readonly DragGesture<FormSpanDrag> spanGesture;
+    private readonly DragGesture<FormCellsDrag> cellsGesture;
+
+    /// <summary>A press on one of several chosen captions, which chooses it alone when let go without a drag (so a drag
+    /// from it moves them all).</summary>
+    private (bool Rows, int Index)? pressedAlone;
     private TextDocument? document;
     private FormNode? selected;
     private bool applying;
@@ -88,6 +98,17 @@ public sealed class FormDesignerView
             {
                 SpanShown = null;
                 Handles.Release();
+            }
+        };
+
+        cellsGesture = new DragGesture<FormCellsDrag>(surface, Overlay, CellsZoneAt, DropCells);
+        cellsGesture.DraggingChanged += (_, drag) =>
+        {
+            IsDragging = drag.Dragging;
+            if (!drag.Dragging)
+            {
+                MoveShown = null;
+                Captions.Refused = false;
             }
         };
 
@@ -206,6 +227,8 @@ public sealed class FormDesignerView
                 {
                     gesture.Cancel();
                     spanGesture.Cancel();
+                    cellsGesture.Cancel();
+                    pressedAlone = null;
                     e.Handled = true;
                 }
             }, RoutingStrategies.Tunnel);
@@ -239,6 +262,31 @@ public sealed class FormDesignerView
         Captions.MenuAsked += (_, _) => OpenCaptionMenu();
         Captions.DeleteAsked += (_, _) => IdeErrors.Observe(DeleteChosenCellsAsync());
         Captions.AddHandler(InputElement.KeyDownEvent, OnSideKeyDown, RoutingStrategies.Bubble);
+        Captions.AddHandler(InputElement.PointerMovedEvent, (_, e) => cellsGesture.Continue(e), RoutingStrategies.Bubble, handledEventsToo: true);
+        Captions.AddHandler(InputElement.PointerReleasedEvent, (_, e) =>
+        {
+            (bool Rows, int Index)? alone = pressedAlone;
+            pressedAlone = null;
+            if (cellsGesture.End(e))
+            {
+                e.Handled = true;
+            }
+            else if (alone is { } click)
+            {
+                ChooseCells(click.Rows, click.Index);
+            }
+            Captions.Refused = false;
+            if (e.Pointer.Captured == Captions)
+            {
+                // A drag cancelled while the button was held still has the pointer.
+                e.Pointer.Capture(null);
+            }
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
+        Captions.AddHandler(InputElement.PointerCaptureLostEvent, (_, _) =>
+        {
+            pressedAlone = null;
+            cellsGesture.Cancel();
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
         canvas.Model.Changed += (_, _) => Captions.InvalidateVisual();
         canvas.SizeChanged += (_, _) => Captions.InvalidateVisual();
 
@@ -293,6 +341,10 @@ public sealed class FormDesignerView
     /// <summary>What a span handle's drag lights up, in IntelliJ's words (<c>JTextField: 2 rows × 2 columns</c>), while it
     /// does; null where none is dragged or the range is refused.</summary>
     public string? SpanShown { get; private set; }
+
+    /// <summary>Where a caption drag would move the rows or columns, in words (<c>Move row 2 before row 0</c>), while it
+    /// does; null where none is dragged or the move is refused.</summary>
+    public string? MoveShown { get; private set; }
 
     /// <summary>The GridLayoutManager container whose captions show: the one chosen, or the one holding the component
     /// chosen; null for none.</summary>
@@ -769,6 +821,9 @@ public sealed class FormDesignerView
     /// <summary>The text read again, and the tree and Property editor shown from it.</summary>
     private void Read()
     {
+        // A caption drag's indices are the text's as it was pressed: any change (a Delete on the strips mid-drag, an
+        // undo) ends it, so the release cannot move what has taken those indices since.
+        cellsGesture.Cancel();
         Model = document is null ? null : FormDocumentModel.Parse(document.Snapshot.ToString());
         FollowCaret();
     }
@@ -878,8 +933,19 @@ public sealed class FormDesignerView
     }
 
     /// <summary>A caption pressed: chosen alone, Ctrl+click (Cmd on the Mac) adding or taking it away, Shift+click
-    /// choosing those from the last chosen to it; the menu's button choosing it alone unless it is chosen already.</summary>
+    /// choosing those from the last chosen to it; the menu's button choosing it alone unless it is chosen already. A left
+    /// press then begins a drag of the chosen rows or columns, where the pressed one is among them; on one of several
+    /// chosen, it is chosen alone only when let go without a drag.</summary>
     private void PressCaption(FormCaptionPress press)
+    {
+        ChooseFromCaption(press);
+        if (!press.Menu && press.Press is { } pressed && CaptionedGrid is { } grid && cellsRows == press.Rows && cells.Contains(press.Index))
+        {
+            cellsGesture.Begin(new FormCellsDrag(grid, cellsRows, [.. cells]), pressed, Captions);
+        }
+    }
+
+    private void ChooseFromCaption(FormCaptionPress press)
     {
         if (CaptionedGrid is not { } grid)
         {
@@ -901,6 +967,11 @@ public sealed class FormDesignerView
             cells.Clear();
             cells.UnionWith(Enumerable.Range(Math.Min(cellsAnchor, press.Index), Math.Abs(cellsAnchor - press.Index) + 1));
             ShowCells();
+            return;
+        }
+        if (same && cells.Count > 1 && cells.Contains(press.Index) && (press.Keys & (KeyModifiers.Shift | toggle)) == 0)
+        {
+            pressedAlone = (press.Rows, press.Index);
             return;
         }
         if (same && press.Keys.HasFlag(toggle))
@@ -1040,6 +1111,58 @@ public sealed class FormDesignerView
         if (Model is { } model && SpanAt(drag, at) is { Refused: false } span)
         {
             Apply(FormTextEdits.SetSpan(model, span.Node, span.Range.Row, span.Range.Column, span.Range.RowSpan, span.Range.ColumnSpan));
+        }
+    }
+
+    /// <summary>The gap a caption drag would drop the rows or columns at with the pointer at a point of the surface, the
+    /// move it would make (null where refused: it would cut a component in two, or change nothing) and the line lit
+    /// there, in the surface's coordinates; null where the grid is no longer captioned.</summary>
+    private (int Gap, FormEdit? Edit, Rect Line)? CellsAt(FormCellsDrag drag, Point at)
+    {
+        // Off the strip counts, as far as the canvas goes: a release over the palette or outside the designer moves nothing.
+        if (Model is not { } model || CaptionedGrid is not { } grid || !SameGrid(drag.Grid, grid)
+            || surface.TranslatePoint(at, Canvas) is not { } inCanvas || !new Rect(Canvas.Bounds.Size).Contains(inCanvas)
+            || surface.TranslatePoint(at, Captions) is not { } inCaptions || Captions.GapAt(drag.Rows, inCaptions) is not { } gap
+            || Captions.GapLine(drag.Rows, gap, LineBar) is not { } line)
+        {
+            return null;
+        }
+        return (gap, FormTextEdits.MoveCells(model, grid, drag.Rows, drag.Indices, gap), Surface(Captions, line));
+    }
+
+    /// <summary>What a caption drag lights up: the line between the captions the rows or columns would go in at, named;
+    /// nothing, and the no-drop cursor, where the move is refused.</summary>
+    private DropZone? CellsZoneAt(FormCellsDrag drag, Point at)
+    {
+        if (CellsAt(drag, at) is not { Edit: not null } move || CaptionedGrid is not { } grid)
+        {
+            Captions.Refused = true;
+            MoveShown = null;
+            return null;
+        }
+        Captions.Refused = false;
+        string word = drag.Rows ? "row" : "column";
+        (int rowCount, int columnCount) = FormTextEdits.CountsOf(grid);
+        int count = drag.Rows ? rowCount : columnCount;
+        string what = drag.Indices.Count == 1 ? $"{word} {Text(drag.Indices[0])}" : $"{word}s {string.Join(", ", drag.Indices.Select(Text))}";
+        string where = move.Gap < count ? $"before {word} {Text(move.Gap)}" : $"after {word} {Text(count - 1)}";
+        MoveShown = $"Move {what} {where}";
+        return new DropZone(move.Line, MoveShown);
+    }
+
+    /// <summary>A caption drag let go: the rows or columns moved in one undo step, and chosen where they went, unless the
+    /// move is refused.</summary>
+    private void DropCells(FormCellsDrag drag, Point at)
+    {
+        if (CellsAt(drag, at) is not { Edit: { } edit } move || CaptionedGrid is not { } grid)
+        {
+            return;
+        }
+        (int rowCount, int columnCount) = FormTextEdits.CountsOf(grid);
+        int[]? map = FormTextEdits.CellsMoved(drag.Rows ? rowCount : columnCount, drag.Indices, move.Gap);
+        if (ApplyToCells(edit) && map is not null)
+        {
+            ChooseCells(drag.Rows, [.. drag.Indices.Select(i => map[i])]);
         }
     }
 

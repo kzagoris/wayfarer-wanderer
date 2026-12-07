@@ -483,6 +483,24 @@ after the extraction.
   (`FormTextEdits.SpanIsFree`) lights nothing and shows the no-drop cursor; let go there, nothing happens. On release
   `FormTextEdits.SetSpan` writes row, column, row-span and col-span as one undo step (`Resize JButton`), the component
   staying chosen. A press on the body away from the handles still moves the component.
+- Moving rows and columns (2026-12-07, `docs/swing-grid-editing.md` step 4, IntelliJ's `GridCaptionPanel` drag →
+  `GridChangeUtil.moveCells`): a left press on a caption chooses it as before and, where the pressed caption is
+  chosen, begins a third `DragGesture<FormCellsDrag>` over the same `DropOverlay`, the strips taking the pointer. A
+  plain press on one of several chosen keeps them all and chooses it alone only when let go without a drag, so a drag
+  from it moves them all. Along the strip, the drop place is the line between two captions nearest the pointer
+  (`FormGridCaptions.GapAt`: 0 before the first, the count after the last), lit as an 8 px bar across the strip and the
+  grid (`GapLine`), named `Move row 1 before row 0` / `Move rows 0, 1 after row 2` (`FormDesignerView.MoveShown`).
+  `FormTextEdits.CellsMoved` gives the new order (the moved ones side by side at the gap, in their order) and
+  `MoveCells` renumbers the moved components and the ones passed over, as one undo step (`Move row`, `Move 2 rows`),
+  the counts unchanged, the moved rows or columns chosen where they went. A spanning component moves by its rows as a
+  whole; a move is refused (null, no-drop cursor `FormGridCaptions.Refused`, nothing lit, nothing done on release)
+  where its rows would no longer lie side by side (the gap cuts it, or some of its rows move and others stay), or where
+  nothing would change. IntelliJ's `moveCell` moves a component by its start cell alone and can leave such a span
+  straddling rows it no longer covers; Wayfarer refuses that instead. The pointer may leave the strip but not the
+  canvas: over the palette or outside the designer the move is refused and a release there does nothing. In a grid
+  whose first rows are scrolled out of sight, the strip's start is the line before the first row shown. Any change to
+  the text during the drag (a Delete on the strips, an undo) ends it, so a release never moves rows by indices that
+  have shifted since the press.
 - Redraw: a designer edit, and any Undo/Redo, calls `DrawNow` at once. Text typed (or written by another tool)
   still waits out typing's pause, as Step 3's test asks.
 - Not done here: a picture compared with the mockup (none was taken this session); XY and FormLayout containers take no drops; a nested form is not on the palette.

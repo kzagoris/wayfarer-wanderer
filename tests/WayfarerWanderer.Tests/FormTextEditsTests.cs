@@ -521,6 +521,74 @@ public sealed class FormTextEditsTests
     }
 
     [Fact]
+    public void RowsAndColumnsMovedToAGapRenumberWhatIsInThemAndWhatTheyPassOver()
+    {
+        FormDocumentModel model = FormDocumentModel.Parse(Login);
+        FormNode grid = model.Root!;
+        string swapped = Login
+            .Replace("<grid row=\"0\"", "<grid row=\"9\"", StringComparison.Ordinal)
+            .Replace("<grid row=\"1\"", "<grid row=\"0\"", StringComparison.Ordinal)
+            .Replace("<grid row=\"9\"", "<grid row=\"1\"", StringComparison.Ordinal);
+
+        // Row 1 up before row 0, and row 0 down past row 1, come to the same text.
+        FormEdit up = FormTextEdits.MoveCells(model, grid, rows: true, [1], 0)!;
+        Assert.Equal(swapped, Apply(Login, up));
+        Assert.Equal("Move row", up.Words);
+        Assert.Equal(grid.NameStart, up.Select);
+        Assert.Equal(swapped, Apply(Login, FormTextEdits.MoveCells(model, grid, rows: true, [0], 2)!));
+
+        // Column 0 right past column 1: the label and the field change places, the button spanning both stays.
+        FormEdit right = FormTextEdits.MoveCells(model, grid, rows: false, [0], 2)!;
+        Assert.Equal(Login
+            .Replace("<grid row=\"0\" column=\"0\"", "<grid row=\"0\" column=\"9\"", StringComparison.Ordinal)
+            .Replace("<grid row=\"0\" column=\"1\"", "<grid row=\"0\" column=\"0\"", StringComparison.Ordinal)
+            .Replace("<grid row=\"0\" column=\"9\"", "<grid row=\"0\" column=\"1\"", StringComparison.Ordinal),
+            Apply(Login, right));
+        Assert.Equal("Move column", right.Words);
+
+        // A gap beside the moved row changes nothing.
+        Assert.Null(FormTextEdits.MoveCells(model, grid, rows: true, [0], 0));
+        Assert.Null(FormTextEdits.MoveCells(model, grid, rows: true, [0], 1));
+        Assert.Null(FormTextEdits.MoveCells(model, grid, rows: true, [0, 1], 2));
+        Assert.Null(FormTextEdits.MoveCells(model, grid, rows: true, [2], 0));
+        Assert.Null(FormTextEdits.MoveCells(model, grid, rows: true, [0], 3));
+    }
+
+    [Fact]
+    public void SeveralRowsMoveSideBySideAndAMoveCuttingAComponentInTwoIsRefused()
+    {
+        // Two rows down past an empty third: everything moves down one.
+        string grown = Apply(Login, FormTextEdits.InsertCells(FormDocumentModel.Parse(Login), FormDocumentModel.Parse(Login).Root!, rows: true, 2)!);
+        FormDocumentModel model = FormDocumentModel.Parse(grown);
+        FormEdit both = FormTextEdits.MoveCells(model, model.Root!, rows: true, [1, 0], 3)!;
+        Assert.Equal(grown
+            .Replace("<grid row=\"1\"", "<grid row=\"2\"", StringComparison.Ordinal)
+            .Replace("<grid row=\"0\"", "<grid row=\"1\"", StringComparison.Ordinal), Apply(grown, both));
+        Assert.Equal("Move 2 rows", both.Words);
+
+        // Rows 0 and 2 apart, moved to the end: side by side after row 1, in their order (row 1 first, then 0, then 2).
+        Assert.Equal(new[] { 1, 0, 2 }, FormTextEdits.CellsMoved(3, [2, 0], 3));
+        Assert.Equal(new[] { 0, 2, 1 }, FormTextEdits.CellsMoved(3, [1], 3));
+        Assert.Equal(new[] { 1, 2, 0 }, FormTextEdits.CellsMoved(3, [0, 1], 3));
+        Assert.Null(FormTextEdits.CellsMoved(3, [0, 1], 0));
+
+        // Column 1 split: the field spans columns 1 and 2, the button all three.
+        string split = Apply(Login, FormTextEdits.SplitCell(FormDocumentModel.Parse(Login), FormDocumentModel.Parse(Login).Root!, rows: false, 1)!);
+        model = FormDocumentModel.Parse(split);
+        FormNode grid = model.Root!;
+        // Column 0 to between 1 and 2 cuts the field; column 2 to the start takes half of it.
+        Assert.Null(FormTextEdits.MoveCells(model, grid, rows: false, [0], 2));
+        Assert.Null(FormTextEdits.MoveCells(model, grid, rows: false, [2], 0));
+        // Column 0 to the end passes over the field whole, and the button keeps all three.
+        Assert.Equal(split
+            .Replace("<grid row=\"0\" column=\"0\"", "<grid row=\"0\" column=\"2\"", StringComparison.Ordinal)
+            .Replace("<grid row=\"0\" column=\"1\"", "<grid row=\"0\" column=\"0\"", StringComparison.Ordinal),
+            Apply(split, FormTextEdits.MoveCells(model, grid, rows: false, [0], 3)!));
+        // Not a GridLayoutManager's.
+        Assert.Null(FormTextEdits.MoveCells(model, model.Nodes.Single(n => n.Binding == "user"), rows: true, [0], 1));
+    }
+
+    [Fact]
     public void DeletingTakesTheElementsLinesAndTheLastChildLeavesEmptyChildren()
     {
         FormDocumentModel model = FormDocumentModel.Parse(Main);

@@ -511,6 +511,75 @@ public static class FormTextEdits
         return Made(edits, null, 0, $"Delete {what}", grid.NameStart);
     }
 
+    /// <summary>Where each of a grid's rows (or columns) goes when some of them are moved to a place between two (a gap:
+    /// 0 before the first, <paramref name="count"/> after the last), as IntelliJ's caption drag moves them
+    /// (<c>GridChangeUtil.moveCells</c>): the moved ones side by side at the gap in their order, the others keeping
+    /// theirs. Indexed by the old index, giving the new; null where nothing would change or the indices are not the
+    /// grid's.</summary>
+    public static int[]? CellsMoved(int count, IEnumerable<int> moved, int gap)
+    {
+        ArgumentNullException.ThrowIfNull(moved);
+        int[] chosen = [.. moved.Distinct().Order()];
+        if (chosen.Length == 0 || chosen[0] < 0 || chosen[^1] >= count || gap < 0 || gap > count)
+        {
+            return null;
+        }
+        HashSet<int> set = [.. chosen];
+        IEnumerable<int> order = Enumerable.Range(0, gap).Where(i => !set.Contains(i))
+            .Concat(chosen)
+            .Concat(Enumerable.Range(gap, count - gap).Where(i => !set.Contains(i)));
+        int[] map = new int[count];
+        int at = 0;
+        foreach (int old in order)
+        {
+            map[old] = at++;
+        }
+        return Enumerable.Range(0, count).All(i => map[i] == i) ? null : map;
+    }
+
+    /// <summary>Moves rows (or columns) of a GridLayoutManager container to a gap between two, with every component in
+    /// them, as dragging their captions does in IntelliJ (<c>processCellsMoved</c> → <c>GridChangeUtil.moveCells</c>):
+    /// the moved ones renumbered to the gap, side by side in their order, and the ones passed over renumbered the other
+    /// way. A component spanning several rows moves by its rows as a whole; the move is refused (null) where its rows
+    /// would no longer lie side by side (it spans the gap, or some of its rows move and others stay), and where nothing
+    /// would change. The counts stay; the container is chosen after.</summary>
+    public static FormEdit? MoveCells(FormDocumentModel model, FormNode grid, bool rows, IEnumerable<int> indices, int gap)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        ArgumentNullException.ThrowIfNull(grid);
+        ArgumentNullException.ThrowIfNull(indices);
+        (int rowCount, int columnCount) = CountsOf(grid);
+        int[] chosen = [.. indices.Distinct().Order()];
+        if (HoldsOf(grid) != FormHolds.Grid || CellsMoved(rows ? rowCount : columnCount, chosen, gap) is not { } map)
+        {
+            return null;
+        }
+        Writer w = new(model);
+        List<TextEdit> edits = [];
+        string at = rows ? "row" : "column";
+        foreach (FormNode child in grid.Children)
+        {
+            if (child.Constraints?.Grid is not { } constraint)
+            {
+                continue;
+            }
+            (int start, int spans) = Along(child, rows);
+            int[] now = [.. Enumerable.Range(start, spans).Select(i => i < map.Length ? map[i] : i)];
+            int first = now.Min();
+            if (now.Max() - first + 1 != spans)
+            {
+                // Cut in two by the move: IntelliJ would leave it straddling rows it no longer covers.
+                return null;
+            }
+            if (first != start)
+            {
+                SetAttributes(w, constraint.Attributes, constraint.Span.NameStart + 4, GridOrder, edits, (at, Number(first)));
+            }
+        }
+        string what = chosen.Length == 1 ? at : string.Create(CultureInfo.InvariantCulture, $"{chosen.Length} {at}s");
+        return Made(edits, null, 0, $"Move {what}", grid.NameStart);
+    }
+
     /// <summary>Whether each row (or column) of a GridLayoutManager container can grow, as IntelliJ marks it with ↕ (or ↔):
     /// a component in it alone (a span of one) wants to grow that way (its <c>vsize-policy</c>, or <c>hsize-policy</c>,
     /// has Want Grow, 4).</summary>

@@ -1190,6 +1190,287 @@ public sealed class FormDesignerTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task CaptionsDraggedAlongTheirStripMoveTheRowsOrColumnsWithWhatIsInThemInOneUndoStep()
+    {
+        // The login grid with an empty row 2: rows 10–40, 50–80 and 85–115, columns 10–90 and 100–190; the captions'
+        // lines between them at 45 and 82.5 down, and 95 across.
+        string tall = Login.Replace("row-count=\"2\"", "row-count=\"3\"", StringComparison.Ordinal);
+        stub.Placed["27dc6"] = new PreviewBox(0, 0, 0, 0, 200, 120) { Rows = [new(10, 40), new(50, 80), new(85, 115)], Columns = [new(10, 90), new(100, 190)] };
+        stub.Placed["1abe1"] = new PreviewBox(0, 0, 10, 10, 60, 30);
+        stub.Placed["f1e1d"] = new PreviewBox(0, 0, 100, 10, 90, 30);
+        stub.Placed["0b0b0"] = new PreviewBox(0, 0, 10, 50, 180, 30);
+        EditorWindow window = await OpenAsync(tall);
+        try
+        {
+            FormDesignerView designer = window.FormDesigner;
+            TextDocument text = window.Editor.Document;
+            designer.Choose(designer.Model!.Nodes.Single(n => n.Binding == "user"));
+            Settle(window);
+            Point RowGap(double y) => new(Caption(designer, true, 0, window).X, OnCanvas(designer, new Point(0, y), window).Y);
+            Point ColumnGap(double x) => new(OnCanvas(designer, new Point(x, 0), window).X, Caption(designer, false, 0, window).Y);
+            void Drag(Point from, Point to, bool letGo = true)
+            {
+                window.MouseDown(from, MouseButton.Left, RawInputModifiers.None);
+                window.MouseMove(from + new Point(0, 8), RawInputModifiers.LeftMouseButton);
+                window.MouseMove(to, RawInputModifiers.LeftMouseButton);
+                if (letGo)
+                {
+                    window.MouseUp(to, MouseButton.Left, RawInputModifiers.None);
+                    Settle(window);
+                }
+            }
+
+            // Row 1's caption, pressed (choosing it) and dragged up to the top: the line lit before row 0, named; let go,
+            // the button goes to row 0 and the label and the field down to row 1, as one edit, row 0 then chosen.
+            Drag(Caption(designer, true, 1, window), RowGap(2), letGo: false);
+            Assert.True(designer.IsDragging);
+            Assert.Equal("rows 1", Chosen(designer));
+            Assert.Equal("Move row 1 before row 0", designer.MoveShown);
+            Assert.True(designer.Overlay.IsVisible);
+            Assert.False(designer.Captions.Refused);
+            window.MouseUp(RowGap(2), MouseButton.Left, RawInputModifiers.None);
+            Settle(window);
+            Assert.False(designer.IsDragging);
+            Assert.False(designer.Overlay.IsVisible);
+            Assert.Null(designer.MoveShown);
+            string up = tall
+                .Replace("<grid row=\"0\"", "<grid row=\"9\"", StringComparison.Ordinal)
+                .Replace("<grid row=\"1\"", "<grid row=\"0\"", StringComparison.Ordinal)
+                .Replace("<grid row=\"9\"", "<grid row=\"1\"", StringComparison.Ordinal);
+            Assert.Equal(up, text.Snapshot.ToString());
+            Assert.Equal("Move row", window.StatusText);
+            Assert.Equal("rows 0", Chosen(designer));
+            Assert.Equal("JTextField user", designer.Selected?.Label);
+            Assert.Equal(up, stub.Requests[^1].Xaml);
+            text.Undo();
+            Assert.Equal(tall, text.Snapshot.ToString());
+            Assert.False(text.CanUndo);
+
+            // Row 0 down past the last: the button and the empty row move up one, the label and the field go last.
+            Drag(Caption(designer, true, 0, window), RowGap(118), letGo: false);
+            Assert.Equal("Move row 0 after row 2", designer.MoveShown);
+            window.MouseUp(RowGap(118), MouseButton.Left, RawInputModifiers.None);
+            Settle(window);
+            Assert.Equal(tall
+                .Replace("<grid row=\"1\"", "<grid row=\"0\"", StringComparison.Ordinal)
+                .Replace("<grid row=\"0\" column=\"0\" row-span=\"1\" col-span=\"1\"", "<grid row=\"2\" column=\"0\" row-span=\"1\" col-span=\"1\"", StringComparison.Ordinal)
+                .Replace("<grid row=\"0\" column=\"1\"", "<grid row=\"2\" column=\"1\"", StringComparison.Ordinal),
+                text.Snapshot.ToString());
+            Assert.Equal("rows 2", Chosen(designer));
+            text.Undo();
+            Assert.False(text.CanUndo);
+
+            // Rows 0 and 1 chosen, the press on row 0 keeping both, dragged past the last: both move down one, together.
+            window.MouseDown(Caption(designer, true, 0, window), MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(Caption(designer, true, 0, window), MouseButton.Left, RawInputModifiers.None);
+            window.MouseDown(Caption(designer, true, 1, window), MouseButton.Left, RawInputModifiers.Shift);
+            window.MouseUp(Caption(designer, true, 1, window), MouseButton.Left, RawInputModifiers.Shift);
+            Assert.Equal("rows 0,1", Chosen(designer));
+            Drag(Caption(designer, true, 0, window), RowGap(118), letGo: false);
+            Assert.Equal("rows 0,1", Chosen(designer));
+            Assert.Equal("Move rows 0, 1 after row 2", designer.MoveShown);
+            window.MouseUp(RowGap(118), MouseButton.Left, RawInputModifiers.None);
+            Settle(window);
+            Assert.Equal(tall
+                .Replace("<grid row=\"1\"", "<grid row=\"2\"", StringComparison.Ordinal)
+                .Replace("<grid row=\"0\"", "<grid row=\"1\"", StringComparison.Ordinal), text.Snapshot.ToString());
+            Assert.Equal("Move 2 rows", window.StatusText);
+            Assert.Equal("rows 1,2", Chosen(designer));
+
+            // A click without a drag on one of the two chosen chooses it alone, and moves nothing.
+            window.MouseDown(Caption(designer, true, 2, window), MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(Caption(designer, true, 2, window), MouseButton.Left, RawInputModifiers.None);
+            Settle(window);
+            Assert.Equal("rows 2", Chosen(designer));
+            Assert.False(designer.IsDragging);
+            text.Undo();
+            Assert.Equal(tall, text.Snapshot.ToString());
+            Assert.False(text.CanUndo);
+
+            // Column 0 right past column 1: the label and the field change places; the button spanning both stays.
+            Drag(Caption(designer, false, 0, window), ColumnGap(198), letGo: false);
+            Assert.Equal("columns 0", Chosen(designer));
+            Assert.Equal("Move column 0 after column 1", designer.MoveShown);
+            window.MouseUp(ColumnGap(198), MouseButton.Left, RawInputModifiers.None);
+            Settle(window);
+            string swapped = tall
+                .Replace("<grid row=\"0\" column=\"0\"", "<grid row=\"0\" column=\"9\"", StringComparison.Ordinal)
+                .Replace("<grid row=\"0\" column=\"1\"", "<grid row=\"0\" column=\"0\"", StringComparison.Ordinal)
+                .Replace("<grid row=\"0\" column=\"9\"", "<grid row=\"0\" column=\"1\"", StringComparison.Ordinal);
+            Assert.Equal(swapped, text.Snapshot.ToString());
+            Assert.Equal("Move column", window.StatusText);
+            Assert.Equal("columns 1", Chosen(designer));
+
+            // And back left, before column 0.
+            Drag(Caption(designer, false, 1, window), ColumnGap(2));
+            Assert.Equal(tall, text.Snapshot.ToString());
+            Assert.Equal("columns 0", Chosen(designer));
+            text.Undo();
+            text.Undo();
+            Assert.Equal(tall, text.Snapshot.ToString());
+            Assert.False(text.CanUndo);
+
+            // Column 0 to the line beside it changes nothing: refused, the no-drop cursor, nothing lit; let go, no edit.
+            Drag(Caption(designer, false, 0, window), ColumnGap(95), letGo: false);
+            Assert.True(designer.IsDragging);
+            Assert.True(designer.Captions.Refused);
+            Assert.Null(designer.MoveShown);
+            Assert.False(designer.Overlay.IsVisible);
+            window.MouseUp(ColumnGap(95), MouseButton.Left, RawInputModifiers.None);
+            Settle(window);
+            Assert.False(designer.Captions.Refused);
+            Assert.Equal(tall, text.Snapshot.ToString());
+            Assert.False(text.CanUndo);
+
+            // The button spanning rows 1 and 2: row 2 dragged to the top would cut it in two, so it is refused.
+            string spanned = tall.Replace("row=\"1\" column=\"0\" row-span=\"1\"", "row=\"1\" column=\"0\" row-span=\"2\"", StringComparison.Ordinal);
+            Assert.True(designer.Apply(FormTextEdits.SetSpan(designer.Model!, designer.Model!.Nodes.Single(n => n.Binding == "ok"), 1, 0, 2, 2)));
+            Settle(window);
+            Assert.Equal(spanned, text.Snapshot.ToString());
+            Drag(Caption(designer, true, 2, window), RowGap(2), letGo: false);
+            Assert.True(designer.Captions.Refused);
+            Assert.False(designer.Overlay.IsVisible);
+            window.MouseUp(RowGap(2), MouseButton.Left, RawInputModifiers.None);
+            Settle(window);
+            Assert.Equal(spanned, text.Snapshot.ToString());
+            Assert.Equal("rows 2", Chosen(designer));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task ACaptionDragLetGoOffTheCanvasMovesNothing()
+    {
+        string tall = Login.Replace("row-count=\"2\"", "row-count=\"3\"", StringComparison.Ordinal);
+        stub.Placed["27dc6"] = new PreviewBox(0, 0, 0, 0, 200, 120) { Rows = [new(10, 40), new(50, 80), new(85, 115)], Columns = [new(10, 90), new(100, 190)] };
+        stub.Placed["1abe1"] = new PreviewBox(0, 0, 10, 10, 60, 30);
+        stub.Placed["f1e1d"] = new PreviewBox(0, 0, 100, 10, 90, 30);
+        stub.Placed["0b0b0"] = new PreviewBox(0, 0, 10, 50, 180, 30);
+        EditorWindow window = await OpenAsync(tall);
+        try
+        {
+            FormDesignerView designer = window.FormDesigner;
+            TextDocument text = window.Editor.Document;
+            designer.Choose(designer.Model!.Nodes.Single(n => n.Binding == "user"));
+            Settle(window);
+
+            // Row 1 dragged over the palette, level with row 0: off the canvas, refused; let go there, nothing moves.
+            Point from = Caption(designer, true, 1, window);
+            Point palette = new(Center(designer.Palette, window).X, Caption(designer, true, 0, window).Y - 10);
+            window.MouseDown(from, MouseButton.Left, RawInputModifiers.None);
+            window.MouseMove(from + new Point(0, -8), RawInputModifiers.LeftMouseButton);
+            window.MouseMove(palette, RawInputModifiers.LeftMouseButton);
+            Assert.True(designer.IsDragging);
+            Assert.True(designer.Captions.Refused);
+            Assert.Null(designer.MoveShown);
+            Assert.False(designer.Overlay.IsVisible);
+            window.MouseUp(palette, MouseButton.Left, RawInputModifiers.None);
+            Settle(window);
+            Assert.False(designer.IsDragging);
+            Assert.Equal(tall, text.Snapshot.ToString());
+            Assert.False(text.CanUndo);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task InAGridWhoseFirstRowsAreScrolledOutOfSightADragToTheTopGoesBeforeTheFirstRowShown()
+    {
+        // Four rows, the first two above the viewport's top; the label and the field in row 2, the button in row 3.
+        string four = Login
+            .Replace("row-count=\"2\"", "row-count=\"4\"", StringComparison.Ordinal)
+            .Replace("<grid row=\"1\"", "<grid row=\"3\"", StringComparison.Ordinal)
+            .Replace("<grid row=\"0\"", "<grid row=\"2\"", StringComparison.Ordinal);
+        stub.Placed["27dc6"] = new PreviewBox(0, 0, 0, 0, 200, 120) { Rows = [new(-140, -80), new(-70, -10), new(0, 55), new(65, 120)], Columns = [new(10, 90), new(100, 190)] };
+        stub.Placed["1abe1"] = new PreviewBox(0, 0, 10, 10, 60, 30);
+        stub.Placed["f1e1d"] = new PreviewBox(0, 0, 100, 10, 90, 30);
+        stub.Placed["0b0b0"] = new PreviewBox(0, 0, 10, 70, 180, 30);
+        EditorWindow window = await OpenAsync(four);
+        try
+        {
+            FormDesignerView designer = window.FormDesigner;
+            TextDocument text = window.Editor.Document;
+            designer.Choose(designer.Model!.Nodes.Single(n => n.Binding == "ok"));
+            Settle(window);
+            Assert.Equal(0, designer.Captions.CaptionOf(true, 0)!.Value.Height, 3);
+            Assert.Equal(0, designer.Captions.CaptionOf(true, 1)!.Value.Height, 3);
+
+            // Row 3 dragged to the strip's top: the bar is before row 2, the first shown, and so is the move.
+            Point from = Caption(designer, true, 3, window);
+            Point top = designer.Captions.TranslatePoint(new Point(designer.Captions.RowStrip!.Value.Center.X, designer.Captions.RowStrip!.Value.Top + 1), window)!.Value;
+            window.MouseDown(from, MouseButton.Left, RawInputModifiers.None);
+            window.MouseMove(from + new Point(0, -8), RawInputModifiers.LeftMouseButton);
+            window.MouseMove(top, RawInputModifiers.LeftMouseButton);
+            Assert.Equal("Move row 3 before row 2", designer.MoveShown);
+            window.MouseUp(top, MouseButton.Left, RawInputModifiers.None);
+            Settle(window);
+            Assert.Equal(Login
+                .Replace("row-count=\"2\"", "row-count=\"4\"", StringComparison.Ordinal)
+                .Replace("<grid row=\"1\"", "<grid row=\"2\"", StringComparison.Ordinal)
+                .Replace("<grid row=\"0\"", "<grid row=\"3\"", StringComparison.Ordinal), text.Snapshot.ToString());
+            Assert.Equal("rows 2", Chosen(designer));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task ACaptionDragStopsWhenTheGridChangesUnderIt()
+    {
+        // Row 1 empty, the button in row 2: rows 10–40, 50–80 and 85–115.
+        string gapped = Login
+            .Replace("row-count=\"2\"", "row-count=\"3\"", StringComparison.Ordinal)
+            .Replace("<grid row=\"1\"", "<grid row=\"2\"", StringComparison.Ordinal);
+        stub.Placed["27dc6"] = new PreviewBox(0, 0, 0, 0, 200, 120) { Rows = [new(10, 40), new(50, 80), new(85, 115)], Columns = [new(10, 90), new(100, 190)] };
+        stub.Placed["1abe1"] = new PreviewBox(0, 0, 10, 10, 60, 30);
+        stub.Placed["f1e1d"] = new PreviewBox(0, 0, 100, 10, 90, 30);
+        stub.Placed["0b0b0"] = new PreviewBox(0, 0, 10, 85, 180, 30);
+        EditorWindow window = await OpenAsync(gapped);
+        try
+        {
+            FormDesignerView designer = window.FormDesigner;
+            TextDocument text = window.Editor.Document;
+            designer.Choose(designer.Model!.Nodes.Single(n => n.Binding == "user"));
+            Settle(window);
+
+            // The empty row 1 dragged towards the top, then deleted by its key mid-drag: the drag ends there, so the
+            // release moves nothing (the button, now row 1, stays).
+            Point from = Caption(designer, true, 1, window);
+            Point top = OnCanvas(designer, new Point(0, 2), window).WithX(from.X);
+            window.MouseDown(from, MouseButton.Left, RawInputModifiers.None);
+            window.MouseMove(from + new Point(0, -8), RawInputModifiers.LeftMouseButton);
+            window.MouseMove(top, RawInputModifiers.LeftMouseButton);
+            Assert.Equal("Move row 1 before row 0", designer.MoveShown);
+            window.KeyPress(Key.Delete, RawInputModifiers.None, PhysicalKey.Delete, null);
+            Settle(window);
+            string deleted = Login;
+            Assert.Equal(deleted, text.Snapshot.ToString());
+            Assert.False(designer.IsDragging);
+            Assert.False(designer.Overlay.IsVisible);
+            window.MouseMove(top + new Point(0, 1), RawInputModifiers.LeftMouseButton);
+            window.MouseUp(top, MouseButton.Left, RawInputModifiers.None);
+            Settle(window);
+            Assert.Equal(deleted, text.Snapshot.ToString());
+            Assert.False(designer.Captions.Refused);
+            text.Undo();
+            Assert.Equal(gapped, text.Snapshot.ToString());
+            Assert.False(text.CanUndo);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
     public async Task EachOfTheEightHandlesGrowsTheSpanThatWayAndShrinksItBackAsOneUndoStepEach()
     {
         // A three by three grid with the field alone in its middle cell: rows 0–40, 40–80, 80–120; columns 0–66,

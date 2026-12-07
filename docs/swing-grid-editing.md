@@ -108,7 +108,7 @@ lights the chosen rows or columns, the right-click menu has IntelliJ's four acti
 the components alone in a row or column (span 1; a spanning component counts for none, a simplification of IntelliJ's
 `DimensionInfo`). The edits are `FormTextEdits.InsertCells`, `SplitCell` and `DeleteCells`. Not done from IntelliJ's
 captions: the property sheet does not show a chosen row or column (GridLayoutManager rows have no properties of their
-own; that matters for FormLayout), and header drags (step 4) and line drags (step 6) are still to come.
+own; that matters for FormLayout), and line drags (step 6) are still to come (header drags are step 4, below).
 
 **Step 3 is done (2026-12-07).** A chosen child of a GridLayoutManager grid has eight selection handles
 (`Designer/DesignerHandles`, a layer over the canvas). Dragged, a handle's edges snap to whole cells of the same bands
@@ -119,6 +119,17 @@ its span). The range is lit with IntelliJ's words
 one undo step. A range over another component lights nothing, shows the no-drop cursor, and is not applied. Not done
 from IntelliJ: handles round components in other layouts (they would resize nothing in Wayfarer, so they are not
 drawn), and the handles do not show the component's new size live while dragged (only the range is lit).
+
+**Step 4 is done (2026-12-07).** A caption pressed and dragged along its strip moves the chosen rows or columns, with
+everything in them, to the line between two captions nearest the pointer (`FormGridCaptions.GapAt`), an 8 px bar lit
+there and named (`Move row 1 before row 0`, `Move rows 0, 1 after row 2`). A press on one of several chosen keeps them
+all for the drag and chooses it alone when let go without one; Ctrl/Shift choosing, the menu and Delete are as in step
+2. `FormTextEdits.MoveCells` renumbers the moved components and the passed-over ones in one undo step, the moved rows
+or columns chosen after. Where IntelliJ's `moveCell` moves a spanning component by its start cell alone (which can
+leave it straddling rows it no longer covers), Wayfarer refuses any move that would split a component's rows apart
+(the gap cuts through it, or only some of its rows move), and a move that changes nothing; both show the no-drop
+cursor and light nothing. So does a drag off the canvas (the pointer may leave the strip, not the canvas); a change of
+the text mid-drag ends the drag.
 
 The list below is how it stood before step 1. Of its last three points, the headers, Insert/Split/Delete and span
 handles are now done; GridBag grids are still open.
@@ -153,7 +164,7 @@ Each step can ship on its own and is testable headless, like the existing design
    `DeleteCells` (asks first when it holds components, through the view, like `FieldAsked`), each one undo step.
 3. **Span handles** (done). Handles on the chosen grid child that snap to cells, with a refused cursor on overlap. Edit via
    `SetGrid` (row, column, row-span, col-span) in one step.
-4. **Move rows and columns by dragging headers.** `FormTextEdits.MoveCells`, renumbering the moved and passed-over
+4. **Move rows and columns by dragging headers** (done). `FormTextEdits.MoveCells`, renumbering the moved and passed-over
    components.
 5. **GridBagLayout as a grid.** `FormHolds.GridBag` uses the grid paths (cells, inserts, headers, spans), keeping the
    `<gridbag>` weights. Check that `jvm/form-compiler` and `jvm/form-previewer` already read GridBag from the `<grid>`
