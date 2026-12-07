@@ -321,6 +321,204 @@ public sealed class FormTextEditsTests
         Assert.DoesNotContain("FormLayout", FormCatalog.LayoutManagers);
     }
 
+    /// <summary>A login grid of two rows and two columns: a label and a text field that wants to grow in row 0, a button
+    /// spanning both columns of row 1.</summary>
+    private const string Login = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <form xmlns="http://www.intellij.com/uidesigner/form/" version="1" bind-to-class="Login">
+          <grid id="27dc6" binding="contentPane" layout-manager="GridLayoutManager" row-count="2" column-count="2" same-size-horizontally="false" same-size-vertically="false" hgap="-1" vgap="-1">
+            <margin top="0" left="0" bottom="0" right="0"/>
+            <constraints>
+              <xy x="20" y="20" width="500" height="400"/>
+            </constraints>
+            <properties/>
+            <border type="none"/>
+            <children>
+              <component id="1abe1" class="javax.swing.JLabel">
+                <constraints>
+                  <grid row="0" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
+                </constraints>
+                <properties>
+                  <text value="Username"/>
+                </properties>
+              </component>
+              <component id="f1e1d" class="javax.swing.JTextField" binding="user">
+                <constraints>
+                  <grid row="0" column="1" row-span="1" col-span="1" vsize-policy="0" hsize-policy="6" anchor="8" fill="1" indent="0" use-parent-layout="false">
+                    <preferred-size width="150" height="-1"/>
+                  </grid>
+                </constraints>
+                <properties/>
+              </component>
+              <component id="0b0b0" class="javax.swing.JButton" binding="ok">
+                <constraints>
+                  <grid row="1" column="0" row-span="1" col-span="2" vsize-policy="0" hsize-policy="3" anchor="0" fill="1" indent="0" use-parent-layout="false"/>
+                </constraints>
+                <properties>
+                  <text value="OK"/>
+                </properties>
+              </component>
+            </children>
+          </grid>
+        </form>
+
+        """;
+
+    private const string LoginLabel = """
+              <component id="1abe1" class="javax.swing.JLabel">
+                <constraints>
+                  <grid row="0" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
+                </constraints>
+                <properties>
+                  <text value="Username"/>
+                </properties>
+              </component>
+
+        """;
+
+    private const string LoginButton = """
+              <component id="0b0b0" class="javax.swing.JButton" binding="ok">
+                <constraints>
+                  <grid row="1" column="0" row-span="1" col-span="2" vsize-policy="0" hsize-policy="3" anchor="0" fill="1" indent="0" use-parent-layout="false"/>
+                </constraints>
+                <properties>
+                  <text value="OK"/>
+                </properties>
+              </component>
+
+        """;
+
+    [Fact]
+    public void AnEmptyRowOrColumnInsertedShiftsWhatIsAtOrPastItAndWidensWhatSpansAcrossIt()
+    {
+        FormDocumentModel model = FormDocumentModel.Parse(Login);
+        FormNode grid = model.Root!;
+
+        // Before column 1: the field moves on, the button spanning both columns spans the new one too.
+        FormEdit before = FormTextEdits.InsertCells(model, grid, rows: false, 1)!;
+        Assert.Equal(Login
+            .Replace("row-count=\"2\" column-count=\"2\"", "row-count=\"2\" column-count=\"3\"", StringComparison.Ordinal)
+            .Replace("<grid row=\"0\" column=\"1\"", "<grid row=\"0\" column=\"2\"", StringComparison.Ordinal)
+            .Replace("row=\"1\" column=\"0\" row-span=\"1\" col-span=\"2\"", "row=\"1\" column=\"0\" row-span=\"1\" col-span=\"3\"", StringComparison.Ordinal),
+            Apply(Login, before));
+        Assert.Equal("Insert column", before.Words);
+        Assert.Equal(grid.NameStart, before.Select);
+
+        // After the last row: an empty row, nothing else moves.
+        FormEdit after = FormTextEdits.InsertCells(model, grid, rows: true, 2)!;
+        Assert.Equal(Login.Replace("row-count=\"2\"", "row-count=\"3\"", StringComparison.Ordinal), Apply(Login, after));
+        Assert.Equal("Insert row", after.Words);
+
+        // Before row 0: everything moves down.
+        string top = Apply(Login, FormTextEdits.InsertCells(model, grid, rows: true, 0)!);
+        Assert.Equal(Login
+            .Replace("row-count=\"2\"", "row-count=\"3\"", StringComparison.Ordinal)
+            .Replace("<grid row=\"1\"", "<grid row=\"2\"", StringComparison.Ordinal)
+            .Replace("<grid row=\"0\"", "<grid row=\"1\"", StringComparison.Ordinal), top);
+
+        // Not past the end, and not into a panel that is no GridLayoutManager.
+        Assert.Null(FormTextEdits.InsertCells(model, grid, rows: true, 3));
+        Assert.Null(FormTextEdits.InsertCells(model, grid, rows: false, -1));
+        Assert.Null(FormTextEdits.InsertCells(model, model.Nodes.Single(n => n.Binding == "user"), rows: true, 0));
+    }
+
+    [Fact]
+    public void SplittingAColumnInsertsOneAfterItAndWidensWhateverEndsInIt()
+    {
+        FormDocumentModel model = FormDocumentModel.Parse(Login);
+        FormNode grid = model.Root!;
+
+        // Column 0: the label ends in it and spans the new column 1; the field moves to 2; the button spanning both
+        // reaches over the new one too.
+        FormEdit first = FormTextEdits.SplitCell(model, grid, rows: false, 0)!;
+        Assert.Equal(Login
+            .Replace("row-count=\"2\" column-count=\"2\"", "row-count=\"2\" column-count=\"3\"", StringComparison.Ordinal)
+            .Replace("row=\"0\" column=\"0\" row-span=\"1\" col-span=\"1\"", "row=\"0\" column=\"0\" row-span=\"1\" col-span=\"2\"", StringComparison.Ordinal)
+            .Replace("<grid row=\"0\" column=\"1\"", "<grid row=\"0\" column=\"2\"", StringComparison.Ordinal)
+            .Replace("row=\"1\" column=\"0\" row-span=\"1\" col-span=\"2\"", "row=\"1\" column=\"0\" row-span=\"1\" col-span=\"3\"", StringComparison.Ordinal),
+            Apply(Login, first));
+        Assert.Equal("Split column", first.Words);
+        Assert.Equal(grid.NameStart, first.Select);
+
+        // Column 1: the field and the button end in it; the label does not move.
+        string second = Apply(Login, FormTextEdits.SplitCell(model, grid, rows: false, 1)!);
+        Assert.Equal(Login
+            .Replace("row-count=\"2\" column-count=\"2\"", "row-count=\"2\" column-count=\"3\"", StringComparison.Ordinal)
+            .Replace("row=\"0\" column=\"1\" row-span=\"1\" col-span=\"1\"", "row=\"0\" column=\"1\" row-span=\"1\" col-span=\"2\"", StringComparison.Ordinal)
+            .Replace("row=\"1\" column=\"0\" row-span=\"1\" col-span=\"2\"", "row=\"1\" column=\"0\" row-span=\"1\" col-span=\"3\"", StringComparison.Ordinal),
+            second);
+
+        // Row 0: the label and the field span the new row 1, the button moves to row 2.
+        string row = Apply(Login, FormTextEdits.SplitCell(model, grid, rows: true, 0)!);
+        Assert.Equal(Login
+            .Replace("row-count=\"2\"", "row-count=\"3\"", StringComparison.Ordinal)
+            .Replace("row=\"0\" column=\"0\" row-span=\"1\"", "row=\"0\" column=\"0\" row-span=\"2\"", StringComparison.Ordinal)
+            .Replace("row=\"0\" column=\"1\" row-span=\"1\"", "row=\"0\" column=\"1\" row-span=\"2\"", StringComparison.Ordinal)
+            .Replace("<grid row=\"1\"", "<grid row=\"2\"", StringComparison.Ordinal), row);
+        Assert.Null(FormTextEdits.SplitCell(model, grid, rows: true, 2));
+    }
+
+    [Fact]
+    public void DeletingRowsOrColumnsTakesTheComponentsInThemShrinksThoseSpanningAndKeepsOneAtLeast()
+    {
+        FormDocumentModel model = FormDocumentModel.Parse(Login);
+        FormNode grid = model.Root!;
+
+        // Column 0 holds the label alone: it goes with it, the field moves back, the button spans one column.
+        Assert.Equal(["JLabel"], FormTextEdits.HeldIn(grid, rows: false, [0]).Select(n => n.Label));
+        FormEdit column = FormTextEdits.DeleteCells(model, grid, rows: false, [0])!;
+        Assert.Equal(Login
+            .Replace(LoginLabel, string.Empty, StringComparison.Ordinal)
+            .Replace("row-count=\"2\" column-count=\"2\"", "row-count=\"2\" column-count=\"1\"", StringComparison.Ordinal)
+            .Replace("<grid row=\"0\" column=\"1\"", "<grid row=\"0\" column=\"0\"", StringComparison.Ordinal)
+            .Replace("row=\"1\" column=\"0\" row-span=\"1\" col-span=\"2\"", "row=\"1\" column=\"0\" row-span=\"1\" col-span=\"1\"", StringComparison.Ordinal),
+            Apply(Login, column));
+        Assert.Equal("Delete column", column.Words);
+        Assert.Equal(grid.NameStart, column.Select);
+
+        // Row 1 holds the button, which spans the row's whole width.
+        Assert.Equal(["JButton ok"], FormTextEdits.HeldIn(grid, rows: true, [1]).Select(n => n.Label));
+        Assert.Equal(Login
+            .Replace(LoginButton, string.Empty, StringComparison.Ordinal)
+            .Replace("row-count=\"2\"", "row-count=\"1\"", StringComparison.Ordinal),
+            Apply(Login, FormTextEdits.DeleteCells(model, grid, rows: true, [1])!));
+
+        // An empty row, inserted then deleted, gives the text back; nothing is held in it.
+        string grown = Apply(Login, FormTextEdits.InsertCells(model, grid, rows: true, 1)!);
+        model = FormDocumentModel.Parse(grown);
+        Assert.Empty(FormTextEdits.HeldIn(model.Root!, rows: true, [1]));
+        FormEdit empty = FormTextEdits.DeleteCells(model, model.Root!, rows: true, [1])!;
+        Assert.Equal(Login, Apply(grown, empty));
+        Assert.Equal("Delete row", empty.Words);
+
+        // Two rows, taking every child: the panel's children written empty, one row left.
+        grown = Apply(Login, FormTextEdits.InsertCells(FormDocumentModel.Parse(Login), grid, rows: true, 2)!);
+        model = FormDocumentModel.Parse(grown);
+        FormEdit both = FormTextEdits.DeleteCells(model, model.Root!, rows: true, [0, 1])!;
+        string bare = Apply(grown, both);
+        Assert.Contains("row-count=\"1\" column-count=\"2\"", bare, StringComparison.Ordinal);
+        Assert.Contains("    <border type=\"none\"/>\n    <children/>\n  </grid>\n</form>\n", bare, StringComparison.Ordinal);
+        Assert.Equal("Delete 2 rows", both.Words);
+
+        // A grid keeps one row and one column.
+        model = FormDocumentModel.Parse(Login);
+        Assert.Null(FormTextEdits.DeleteCells(model, model.Root!, rows: true, [0, 1]));
+        Assert.Null(FormTextEdits.DeleteCells(model, model.Root!, rows: false, [1, 0]));
+        Assert.Null(FormTextEdits.DeleteCells(model, model.Root!, rows: false, [2]));
+        Assert.Null(FormTextEdits.DeleteCells(FormDocumentModel.Parse(OneField), FormDocumentModel.Parse(OneField).Root!, rows: true, [0]));
+    }
+
+    [Fact]
+    public void ARowOrColumnGrowsWhereAComponentInItAloneWantsToGrow()
+    {
+        FormDocumentModel model = FormDocumentModel.Parse(Login);
+        // The field (hsize-policy 6: can and want grow) is alone in column 1; the button spanning both counts for neither.
+        Assert.Equal([false, true], FormTextEdits.CellsGrow(model.Root!, rows: false));
+        Assert.Equal([false, false], FormTextEdits.CellsGrow(model.Root!, rows: true));
+        string tall = Login.Replace("row=\"1\" column=\"0\" row-span=\"1\" col-span=\"2\" vsize-policy=\"0\"", "row=\"1\" column=\"0\" row-span=\"1\" col-span=\"2\" vsize-policy=\"7\"", StringComparison.Ordinal);
+        Assert.Equal([false, true], FormTextEdits.CellsGrow(FormDocumentModel.Parse(tall).Root!, rows: true));
+    }
+
     [Fact]
     public void DeletingTakesTheElementsLinesAndTheLastChildLeavesEmptyChildren()
     {

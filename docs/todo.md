@@ -123,7 +123,7 @@ Left for later (the handoff's §7), roughly in order of use:
 - **Nested forms edited in place** (drawn, but not on the palette and not editable inside the outer form).
 - **Bundled strings**: `resource-bundle` text is drawn from the bundle on the classpath; editing it in the Property
   editor is not done.
-- Smaller gaps from Steps 4–5: deleting an emptied row or column; drops into XY and FormLayout containers; Create
+- Smaller gaps from Steps 4–5: drops into XY and FormLayout containers; Create
   Listener for nested forms and spacers; a renamed field's uses in classes other than the bound one; pictures of the
   New GUI Form and Create Listener dialogs.
 - A combo box's field is written raw (`private JComboBox comboBox1;`), as Step 5 chose for IntelliJ parity, so JDT warns

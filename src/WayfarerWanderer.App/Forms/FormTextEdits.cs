@@ -399,6 +399,149 @@ public static class FormTextEdits
         }
     }
 
+    /// <summary>Inserts an empty row (or column) into a GridLayoutManager container before an index (0 to its count), as
+    /// IntelliJ's <i>Insert row before this</i> and <i>after this</i> do (<c>insertGridCells</c>): the children at or past
+    /// it renumbered one on, those spanning across it spanning one more, and the count grown. The container is chosen
+    /// after.</summary>
+    public static FormEdit? InsertCells(FormDocumentModel model, FormNode grid, bool rows, int index)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        ArgumentNullException.ThrowIfNull(grid);
+        (int rowCount, int columnCount) = CountsOf(grid);
+        if (HoldsOf(grid) != FormHolds.Grid || index < 0 || index > (rows ? rowCount : columnCount))
+        {
+            return null;
+        }
+        Writer w = new(model);
+        List<TextEdit> edits = [];
+        Shift(w, grid, rows ? "row" : "column", rows ? "row-span" : "col-span", index, null, edits);
+        Grow(w, grid, rows ? rowCount + 1 : rowCount, rows ? columnCount : columnCount + 1, edits);
+        return Made(edits, null, 0, rows ? "Insert row" : "Insert column", grid.NameStart);
+    }
+
+    /// <summary>Splits a GridLayoutManager container's row (or column) in two, as IntelliJ's <i>Split row</i> does
+    /// (<c>GridChangeUtil.splitCell</c>): a new one inserted after it, and every child whose span ends in it spanning one
+    /// more, so the form looks the same with one more row to fill. The container is chosen after.</summary>
+    public static FormEdit? SplitCell(FormDocumentModel model, FormNode grid, bool rows, int index)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        ArgumentNullException.ThrowIfNull(grid);
+        (int rowCount, int columnCount) = CountsOf(grid);
+        if (HoldsOf(grid) != FormHolds.Grid || index < 0 || index >= (rows ? rowCount : columnCount))
+        {
+            return null;
+        }
+        HashSet<FormNode> ending = [.. grid.Children.Where(c => c.Constraints?.Grid is not null && Along(c, rows).Start + Along(c, rows).Span == index + 1)];
+        Writer w = new(model);
+        List<TextEdit> edits = [];
+        Shift(w, grid, rows ? "row" : "column", rows ? "row-span" : "col-span", index + 1, null, edits, ending);
+        Grow(w, grid, rows ? rowCount + 1 : rowCount, rows ? columnCount : columnCount + 1, edits);
+        return Made(edits, null, 0, rows ? "Split row" : "Split column", grid.NameStart);
+    }
+
+    /// <summary>The children of a GridLayoutManager container that deleting rows (or columns) takes with them: those lying
+    /// wholly in them.</summary>
+    public static IReadOnlyList<FormNode> HeldIn(FormNode grid, bool rows, IEnumerable<int> indices)
+    {
+        ArgumentNullException.ThrowIfNull(grid);
+        ArgumentNullException.ThrowIfNull(indices);
+        HashSet<int> gone = [.. indices];
+        return [.. grid.Children.Where(c => c.Constraints?.Grid is not null
+            && Enumerable.Range(Along(c, rows).Start, Along(c, rows).Span).All(gone.Contains))];
+    }
+
+    /// <summary>Deletes rows (or columns) of a GridLayoutManager container, as IntelliJ's <i>Delete row</i> does
+    /// (<c>FormEditingUtil.deleteRowOrColumn</c>): the children lying wholly in them deleted (<see cref="HeldIn"/>; the
+    /// designer asks first), those spanning into them spanning less, those past them renumbered back, and the count
+    /// shrunk. Null where none of the indices is the grid's, or the grid would be left without a row (or column). The
+    /// container is chosen after.</summary>
+    public static FormEdit? DeleteCells(FormDocumentModel model, FormNode grid, bool rows, IEnumerable<int> indices)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        ArgumentNullException.ThrowIfNull(grid);
+        ArgumentNullException.ThrowIfNull(indices);
+        (int rowCount, int columnCount) = CountsOf(grid);
+        int count = rows ? rowCount : columnCount;
+        int[] gone = [.. indices.Where(i => i >= 0 && i < count).Distinct().Order()];
+        if (HoldsOf(grid) != FormHolds.Grid || gone.Length == 0 || count - gone.Length < 1)
+        {
+            return null;
+        }
+        Writer w = new(model);
+        List<TextEdit> edits = [];
+        string at = rows ? "row" : "column";
+        string span = rows ? "row-span" : "col-span";
+        IReadOnlyList<FormNode> held = HeldIn(grid, rows, gone);
+        foreach (FormNode child in grid.Children)
+        {
+            if (child.Constraints?.Grid is not { } constraint || held.Contains(child))
+            {
+                continue;
+            }
+            (int start, int spans) = Along(child, rows);
+            int before = gone.Count(i => i < start);
+            int inside = gone.Count(i => i >= start && i < start + spans);
+            List<(string, string?)> values = [];
+            if (before > 0)
+            {
+                values.Add((at, Number(start - before)));
+            }
+            if (inside > 0)
+            {
+                values.Add((span, Number(spans - inside)));
+            }
+            if (values.Count > 0)
+            {
+                SetAttributes(w, constraint.Attributes, constraint.Span.NameStart + 4, GridOrder, edits, [.. values]);
+            }
+        }
+        if (held.Count > 0 && held.Count == grid.Children.Count
+            && w.Inside(w.ElementAt(grid.Span.Start)!).FirstOrDefault(e => e.Name == "children") is { } children
+            && OnlyWhitespaceOutside(w.Text, children, TextRange.FromBounds(held[0].Span.Start, held[^1].Span.End)))
+        {
+            // Every child gone: the container's <children/> written empty, as deleting its last one leaves it.
+            edits.Add(new TextEdit(children.Start, children.End - children.Start, "<children/>"));
+        }
+        else
+        {
+            edits.AddRange(held.Select(node => Taken(w, node)));
+        }
+        Grow(w, grid, rows ? rowCount - gone.Length : rowCount, rows ? columnCount : columnCount - gone.Length, edits);
+        string what = gone.Length == 1 ? at : string.Create(CultureInfo.InvariantCulture, $"{gone.Length} {at}s");
+        return Made(edits, null, 0, $"Delete {what}", grid.NameStart);
+    }
+
+    /// <summary>Whether each row (or column) of a GridLayoutManager container can grow, as IntelliJ marks it with ↕ (or ↔):
+    /// a component in it alone (a span of one) wants to grow that way (its <c>vsize-policy</c>, or <c>hsize-policy</c>,
+    /// has Want Grow, 4).</summary>
+    public static bool[] CellsGrow(FormNode grid, bool rows)
+    {
+        ArgumentNullException.ThrowIfNull(grid);
+        (int rowCount, int columnCount) = CountsOf(grid);
+        bool[] grows = new bool[rows ? rowCount : columnCount];
+        foreach (FormNode child in grid.Children)
+        {
+            if (child.Constraints?.Grid is not { } constraint)
+            {
+                continue;
+            }
+            (int start, int spans) = Along(child, rows);
+            int policy = constraint.Number(rows ? "vsize-policy" : "hsize-policy") ?? 3;
+            if (spans == 1 && start < grows.Length && (policy & 4) != 0)
+            {
+                grows[start] = true;
+            }
+        }
+        return grows;
+    }
+
+    /// <summary>A child's row (or column) and its span that way.</summary>
+    private static (int Start, int Span) Along(FormNode child, bool rows)
+    {
+        (int row, int column, int rowSpan, int columnSpan) = CellOf(child);
+        return rows ? (row, rowSpan) : (column, columnSpan);
+    }
+
     /// <summary>Sets a component's field name (<c>binding</c>), or removes it for null or empty; IntelliJ's mark of a
     /// name it made up (<c>default-binding</c>) goes either way. Null for a name that is no Java identifier or is another
     /// component's.</summary>

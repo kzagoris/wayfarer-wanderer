@@ -72,6 +72,7 @@ public sealed partial class EditorWindow
 
         FormDesigner = new FormDesignerView(Editor, FormPreview, designerLayout.Area);
         FormDesigner.Edited += (_, words) => StatusText = words;
+        FormDesigner.ConfirmDelete = (title, question) => ConfirmAsync(title, question, "Delete");
         designerLayout.AddSides(FormDesigner.Left, FormDesigner.Right);
         designerLayout.AddOverlay(FormDesigner.Overlay);
 

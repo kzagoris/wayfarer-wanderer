@@ -117,6 +117,101 @@ public sealed class FormDesignerTests : IDisposable
 
         """;
 
+    /// <summary>A login grid of two rows and two columns: a label and a text field that wants to grow in row 0, a button
+    /// spanning both columns of row 1.</summary>
+    private const string Login = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <form xmlns="http://www.intellij.com/uidesigner/form/" version="1" bind-to-class="Main">
+          <grid id="27dc6" binding="panel1" layout-manager="GridLayoutManager" row-count="2" column-count="2" same-size-horizontally="false" same-size-vertically="false" hgap="-1" vgap="-1">
+            <margin top="0" left="0" bottom="0" right="0"/>
+            <constraints>
+              <xy x="20" y="20" width="500" height="400"/>
+            </constraints>
+            <properties/>
+            <border type="none"/>
+            <children>
+              <component id="1abe1" class="javax.swing.JLabel">
+                <constraints>
+                  <grid row="0" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
+                </constraints>
+                <properties>
+                  <text value="Username"/>
+                </properties>
+              </component>
+              <component id="f1e1d" class="javax.swing.JTextField" binding="user">
+                <constraints>
+                  <grid row="0" column="1" row-span="1" col-span="1" vsize-policy="0" hsize-policy="6" anchor="8" fill="1" indent="0" use-parent-layout="false">
+                    <preferred-size width="150" height="-1"/>
+                  </grid>
+                </constraints>
+                <properties/>
+              </component>
+              <component id="0b0b0" class="javax.swing.JButton" binding="ok">
+                <constraints>
+                  <grid row="1" column="0" row-span="1" col-span="2" vsize-policy="0" hsize-policy="3" anchor="0" fill="1" indent="0" use-parent-layout="false"/>
+                </constraints>
+                <properties>
+                  <text value="OK"/>
+                </properties>
+              </component>
+            </children>
+          </grid>
+        </form>
+
+        """;
+
+    /// <summary>A grid of one row: a label in column 0, and in column 1 a panel with a grid of its own holding OK and Cancel.</summary>
+    private const string TwoGrids = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <form xmlns="http://www.intellij.com/uidesigner/form/" version="1" bind-to-class="Main">
+          <grid id="27dc6" binding="panel1" layout-manager="GridLayoutManager" row-count="1" column-count="2" same-size-horizontally="false" same-size-vertically="false" hgap="-1" vgap="-1">
+            <margin top="0" left="0" bottom="0" right="0"/>
+            <constraints>
+              <xy x="20" y="20" width="500" height="400"/>
+            </constraints>
+            <properties/>
+            <border type="none"/>
+            <children>
+              <component id="1abe1" class="javax.swing.JLabel">
+                <constraints>
+                  <grid row="0" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
+                </constraints>
+                <properties>
+                  <text value="Name"/>
+                </properties>
+              </component>
+              <grid id="a0a0a" layout-manager="GridLayoutManager" row-count="1" column-count="2" same-size-horizontally="false" same-size-vertically="false" hgap="-1" vgap="-1">
+                <margin top="0" left="0" bottom="0" right="0"/>
+                <constraints>
+                  <grid row="0" column="1" row-span="1" col-span="1" vsize-policy="3" hsize-policy="3" anchor="0" fill="3" indent="0" use-parent-layout="false"/>
+                </constraints>
+                <properties/>
+                <border type="none"/>
+                <children>
+                  <component id="0b0b0" class="javax.swing.JButton" binding="ok">
+                    <constraints>
+                      <grid row="0" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="3" anchor="0" fill="1" indent="0" use-parent-layout="false"/>
+                    </constraints>
+                    <properties>
+                      <text value="OK"/>
+                    </properties>
+                  </component>
+                  <component id="c0c0c" class="javax.swing.JButton" binding="cancel">
+                    <constraints>
+                      <grid row="0" column="1" row-span="1" col-span="1" vsize-policy="0" hsize-policy="3" anchor="0" fill="1" indent="0" use-parent-layout="false"/>
+                    </constraints>
+                    <properties>
+                      <text value="Cancel"/>
+                    </properties>
+                  </component>
+                </children>
+              </grid>
+            </children>
+          </grid>
+        </form>
+
+        """;
+
     private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-form-designer-").FullName);
     private readonly StubTransport stub = new();
     private string? trusted;
@@ -615,6 +710,427 @@ public sealed class FormDesignerTests : IDisposable
             window.Close();
         }
     }
+
+    [AvaloniaFact]
+    public async Task TheChosenGridsColumnCaptionsAreChosenByClicksAndTheirMenuInsertsAndSplitsAsOneUndoStepEach()
+    {
+        PlaceLogin();
+        EditorWindow window = await OpenAsync(Login);
+        try
+        {
+            FormDesignerView designer = window.FormDesigner;
+            TextDocument text = window.Editor.Document;
+            FormGridCaptions captions = designer.Captions;
+            designer.Choose(designer.Model!.Nodes.Single(n => n.Binding == "user"));
+            Settle(window);
+
+            // The field's grid is captioned: a strip of two columns along its top, two rows down its left, each as long
+            // as the previewer's cells; the field's column marked as one that grows.
+            Assert.Same(designer.Model!.Root, designer.CaptionedGrid);
+            FormGridBands bands = Assert.IsType<FormGridBands>(captions.Bands!());
+            Assert.Equal(2, bands.Columns.Count);
+            Assert.Equal(2, bands.Rows.Count);
+            Assert.Equal([false, true], bands.ColumnsGrow);
+            Assert.Equal([false, false], bands.RowsGrow);
+            Rect columnStrip = captions.ColumnStrip!.Value;
+            Assert.Equal(bands.Box.Top, columnStrip.Bottom, 3);
+            Assert.Equal(FormGridCaptions.Thick, columnStrip.Height, 3);
+            Assert.Equal(bands.Box.Left, captions.RowStrip!.Value.Right, 3);
+
+            // A click chooses column 1; Ctrl+click adds column 0; a click alone chooses column 0 alone; Shift+click
+            // reaches to column 1. The component chosen stays chosen.
+            window.MouseDown(Caption(designer, false, 1, window), MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(Caption(designer, false, 1, window), MouseButton.Left, RawInputModifiers.None);
+            Assert.Equal("columns 1", Chosen(designer));
+            Assert.False(designer.IsDragging);
+            window.MouseDown(Caption(designer, false, 0, window), MouseButton.Left, RawInputModifiers.Control);
+            window.MouseUp(Caption(designer, false, 0, window), MouseButton.Left, RawInputModifiers.Control);
+            Assert.Equal([0, 1], designer.ChosenCells.Indices);
+            window.MouseDown(Caption(designer, false, 0, window), MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(Caption(designer, false, 0, window), MouseButton.Left, RawInputModifiers.None);
+            Assert.Equal([0], designer.ChosenCells.Indices);
+            window.MouseDown(Caption(designer, false, 1, window), MouseButton.Left, RawInputModifiers.Shift);
+            window.MouseUp(Caption(designer, false, 1, window), MouseButton.Left, RawInputModifiers.Shift);
+            Assert.Equal([0, 1], designer.ChosenCells.Indices);
+            Assert.Equal([0, 1], captions.Chosen);
+            Assert.Equal("JTextField user", designer.Selected?.Label);
+            Assert.Equal(Login, text.Snapshot.ToString());
+
+            // A row's caption chooses rows instead.
+            window.MouseDown(Caption(designer, true, 1, window), MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(Caption(designer, true, 1, window), MouseButton.Left, RawInputModifiers.None);
+            Assert.Equal("rows 1", Chosen(designer));
+
+            // Right-click on column 1: chosen alone, and its menu in IntelliJ's words.
+            RightClick(window, Caption(designer, false, 1, window));
+            Assert.Equal("columns 1", Chosen(designer));
+            ContextMenu menu = Assert.IsType<ContextMenu>(designer.OpenedMenu);
+            Assert.Equal(["Insert column before this", "Insert column after this", "Split column", "Delete column"], Headers(menu));
+
+            // Insert column before this: the field moves on, the button spanning both columns spans the new one too.
+            Click(Item(menu, "Insert column before this"));
+            menu.Close();
+            Settle(window);
+            string inserted = Login
+                .Replace("row-count=\"2\" column-count=\"2\"", "row-count=\"2\" column-count=\"3\"", StringComparison.Ordinal)
+                .Replace("<grid row=\"0\" column=\"1\"", "<grid row=\"0\" column=\"2\"", StringComparison.Ordinal)
+                .Replace("row=\"1\" column=\"0\" row-span=\"1\" col-span=\"2\"", "row=\"1\" column=\"0\" row-span=\"1\" col-span=\"3\"", StringComparison.Ordinal);
+            Assert.Equal(inserted, text.Snapshot.ToString());
+            Assert.Equal("Insert column", window.StatusText);
+            Assert.Equal("JTextField user", designer.Selected?.Label);
+            Assert.Empty(designer.ChosenCells.Indices);
+            Assert.Equal(inserted, stub.Requests[^1].Xaml);
+            Assert.Equal(3, captions.Bands!()!.Columns.Count);
+
+            // One Undo, by the keys, with the captions holding them.
+            Assert.True(captions.IsFocused);
+            window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+            Settle(window);
+            Assert.Equal(Login, text.Snapshot.ToString());
+            Assert.False(text.CanUndo);
+
+            // Split column 0: the label and the button reach over the new column 1, the field moves to column 2.
+            RightClick(window, Caption(designer, false, 0, window));
+            menu = Assert.IsType<ContextMenu>(designer.OpenedMenu);
+            Click(Item(menu, "Split column"));
+            menu.Close();
+            Settle(window);
+            Assert.Equal(Login
+                .Replace("row-count=\"2\" column-count=\"2\"", "row-count=\"2\" column-count=\"3\"", StringComparison.Ordinal)
+                .Replace("row=\"0\" column=\"0\" row-span=\"1\" col-span=\"1\"", "row=\"0\" column=\"0\" row-span=\"1\" col-span=\"2\"", StringComparison.Ordinal)
+                .Replace("<grid row=\"0\" column=\"1\"", "<grid row=\"0\" column=\"2\"", StringComparison.Ordinal)
+                .Replace("row=\"1\" column=\"0\" row-span=\"1\" col-span=\"2\"", "row=\"1\" column=\"0\" row-span=\"1\" col-span=\"3\"", StringComparison.Ordinal),
+                text.Snapshot.ToString());
+            Assert.Equal("Split column", window.StatusText);
+            text.Undo();
+            Assert.Equal(Login, text.Snapshot.ToString());
+            Assert.False(text.CanUndo);
+
+            // Two rows chosen: Insert row after this goes after the last, Split is for one alone, Delete names both.
+            window.MouseDown(Caption(designer, true, 0, window), MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(Caption(designer, true, 0, window), MouseButton.Left, RawInputModifiers.None);
+            window.MouseDown(Caption(designer, true, 1, window), MouseButton.Left, RawInputModifiers.Shift);
+            window.MouseUp(Caption(designer, true, 1, window), MouseButton.Left, RawInputModifiers.Shift);
+            RightClick(window, Caption(designer, true, 1, window));
+            menu = Assert.IsType<ContextMenu>(designer.OpenedMenu);
+            Assert.Equal("rows 0,1", Chosen(designer));
+            Assert.Equal(["Insert row before this", "Insert row after this", "Split row", "Delete rows"], Headers(menu));
+            Assert.False(Item(menu, "Split row").IsEnabled);
+            Assert.False(Item(menu, "Delete rows").IsEnabled);
+            Click(Item(menu, "Insert row after this"));
+            menu.Close();
+            Settle(window);
+            Assert.Equal(Login.Replace("row-count=\"2\"", "row-count=\"3\"", StringComparison.Ordinal), text.Snapshot.ToString());
+            text.Undo();
+            Assert.False(text.CanUndo);
+
+            // The form itself chosen: its root grid is captioned.
+            designer.Choose(designer.Model!.Form!);
+            Settle(window);
+            Assert.Same(designer.Model!.Root, designer.CaptionedGrid);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task DeleteOnTheCaptionsAsksFirstWhereComponentsGoWithTheColumnAndRefusesTheLastRow()
+    {
+        PlaceLogin();
+        EditorWindow window = await OpenAsync(Login);
+        try
+        {
+            FormDesignerView designer = window.FormDesigner;
+            TextDocument text = window.Editor.Document;
+            designer.Choose(designer.Model!.Nodes.Single(n => n.Binding == "ok"));
+            Settle(window);
+
+            // Column 0 holds the label: Delete asks first, and Cancel leaves the form as it was.
+            window.MouseDown(Caption(designer, false, 0, window), MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(Caption(designer, false, 0, window), MouseButton.Left, RawInputModifiers.None);
+            Assert.True(designer.Captions.IsFocused);
+            window.KeyPress(Key.Delete, RawInputModifiers.None, PhysicalKey.Delete, null);
+            Control asked = Assert.IsAssignableFrom<Control>(window.Asking);
+            Assert.Contains("Delete Column", Words(asked));
+            Assert.Contains("Column 0 holds JLabel. Delete the column and the component?", Words(asked));
+            // The Project tool window shows, so the shared popup hands the keys to its rows as it closes: the
+            // designer takes them back.
+            Assert.True(window.Explorer.RowList.IsEffectivelyVisible);
+            Click(Buttons(asked).First(b => Equals(b.Content, "Cancel")));
+            Settle(window);
+            Assert.Null(window.Asking);
+            Assert.Equal(Login, text.Snapshot.ToString());
+            Assert.True(designer.Captions.IsFocused);
+
+            // Asked again and agreed: the label goes with the column, the field moves back, the button spans one.
+            window.KeyPress(Key.Delete, RawInputModifiers.None, PhysicalKey.Delete, null);
+            Click(Buttons(Assert.IsAssignableFrom<Control>(window.Asking)).First(b => Equals(b.Content, "Delete")));
+            Settle(window);
+            string deleted = Login
+                .Replace("""
+                          <component id="1abe1" class="javax.swing.JLabel">
+                            <constraints>
+                              <grid row="0" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
+                            </constraints>
+                            <properties>
+                              <text value="Username"/>
+                            </properties>
+                          </component>
+
+                    """, string.Empty, StringComparison.Ordinal)
+                .Replace("row-count=\"2\" column-count=\"2\"", "row-count=\"2\" column-count=\"1\"", StringComparison.Ordinal)
+                .Replace("<grid row=\"0\" column=\"1\"", "<grid row=\"0\" column=\"0\"", StringComparison.Ordinal)
+                .Replace("row=\"1\" column=\"0\" row-span=\"1\" col-span=\"2\"", "row=\"1\" column=\"0\" row-span=\"1\" col-span=\"1\"", StringComparison.Ordinal);
+            Assert.Equal(deleted, text.Snapshot.ToString());
+            Assert.Equal("Delete column", window.StatusText);
+            Assert.Equal("JButton ok", designer.Selected?.Label);
+            // Undo by the keys undoes the form's edit, not a file deletion in the Project tool window.
+            Assert.True(designer.Captions.IsFocused);
+            window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+            Settle(window);
+            Assert.Equal(Login, text.Snapshot.ToString());
+            Assert.False(text.CanUndo);
+
+            // An empty column goes at once, without asking: inserted, then deleted, the text as it was.
+            designer.ChooseCells(rows: false, 1);
+            Assert.True(designer.InsertCells(after: true));
+            Settle(window);
+            Assert.Contains("column-count=\"3\"", text.Snapshot.ToString(), StringComparison.Ordinal);
+            window.MouseDown(Caption(designer, false, 2, window), MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(Caption(designer, false, 2, window), MouseButton.Left, RawInputModifiers.None);
+            window.KeyPress(Key.Delete, RawInputModifiers.None, PhysicalKey.Delete, null);
+            Settle(window);
+            Assert.Null(window.Asking);
+            Assert.Equal(Login, text.Snapshot.ToString());
+            Assert.Equal("Delete column", window.StatusText);
+            text.Undo();
+            text.Undo();
+            Assert.Equal(Login, text.Snapshot.ToString());
+            Assert.False(text.CanUndo);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task ARowSwingGivesNoHeightStillHasACaptionToChooseAndDeleteFrom()
+    {
+        // Once a third row goes in, the previewer gives it no height, at the grid's very bottom, as GridLayoutManager
+        // lays out an empty row.
+        PlaceLogin();
+        stub.Placed["27dc6"] = new PreviewBox(0, 0, 0, 0, 200, 120) { Rows = [new(10, 40), new(50, 120), new(120, 120)], Columns = [new(10, 90), new(100, 190)] };
+        EditorWindow window = await OpenAsync(Login);
+        try
+        {
+            FormDesignerView designer = window.FormDesigner;
+            TextDocument text = window.Editor.Document;
+            designer.Choose(designer.Model!.Nodes.Single(n => n.Binding == "ok"));
+            Settle(window);
+            RightClick(window, Caption(designer, true, 1, window));
+            ContextMenu menu = Assert.IsType<ContextMenu>(designer.OpenedMenu);
+            Click(Item(menu, "Insert row after this"));
+            menu.Close();
+            Settle(window);
+            string grown = Login.Replace("row-count=\"2\"", "row-count=\"3\"", StringComparison.Ordinal);
+            Assert.Equal(grown, text.Snapshot.ToString());
+
+            // The collapsed row still has a caption of its own, inside the strip, the one above it giving up the room.
+            Rect strip = designer.Captions.RowStrip!.Value;
+            Rect last = designer.Captions.CaptionOf(true, 2)!.Value;
+            Assert.True(last.Height >= FormGridCaptions.Least, $"{last.Height}");
+            Assert.Equal(strip.Bottom, last.Bottom, 3);
+            Assert.Equal(last.Top, designer.Captions.CaptionOf(true, 1)!.Value.Bottom, 3);
+
+            // Clicked, it is chosen; Delete takes it at once (nothing is in it), and the text is as it was.
+            window.MouseDown(Caption(designer, true, 2, window), MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(Caption(designer, true, 2, window), MouseButton.Left, RawInputModifiers.None);
+            Assert.Equal("rows 2", Chosen(designer));
+            window.KeyPress(Key.Delete, RawInputModifiers.None, PhysicalKey.Delete, null);
+            Settle(window);
+            Assert.Null(window.Asking);
+            Assert.Equal(Login, text.Snapshot.ToString());
+            window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+            Settle(window);
+            Assert.Equal(grown, text.Snapshot.ToString());
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task CaptionsOfAGridCutOffByAViewportStayInsideWhatShows()
+    {
+        // The previewer clips the grid's box to what shows (a scroll pane's viewport) but gives its rows as laid out:
+        // row 1 runs past the box's bottom, row 2 lies wholly beyond it.
+        PlaceLogin();
+        stub.Placed["27dc6"] = new PreviewBox(0, 0, 0, 0, 200, 120) { Rows = [new(0, 60), new(70, 130), new(140, 200)], Columns = [new(10, 90), new(100, 190)] };
+        string tall = Login.Replace("row-count=\"2\"", "row-count=\"3\"", StringComparison.Ordinal);
+        EditorWindow window = await OpenAsync(tall);
+        try
+        {
+            FormDesignerView designer = window.FormDesigner;
+            designer.Choose(designer.Model!.Nodes.Single(n => n.Binding == "ok"));
+            Settle(window);
+            Rect strip = designer.Captions.RowStrip!.Value;
+            Assert.Equal(strip.Bottom, designer.Captions.CaptionOf(true, 1)!.Value.Bottom, 3);
+            Assert.Equal(0, designer.Captions.CaptionOf(true, 2)!.Value.Height, 3);
+            for (int i = 0; i < 3; i++)
+            {
+                Assert.True(designer.Captions.CaptionOf(true, i)!.Value.Bottom <= strip.Bottom + 0.001);
+            }
+
+            // Drawing and the pointer agree: the strip's last pixels are row 1's.
+            Point bottom = designer.Captions.TranslatePoint(new Point(strip.Center.X, strip.Bottom - 1), window)!.Value;
+            window.MouseDown(bottom, MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(bottom, MouseButton.Left, RawInputModifiers.None);
+            Assert.Equal("rows 1", Chosen(designer));
+            Assert.Equal((true, 1), designer.Captions.CaptionAt(new Point(strip.Center.X, strip.Bottom)));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task ADeleteAgreedToAfterTheCaptionedGridChangedDeletesNothing()
+    {
+        stub.Placed["27dc6"] = new PreviewBox(0, 0, 0, 0, 200, 120) { Rows = [new(10, 110)], Columns = [new(10, 60), new(70, 190)] };
+        stub.Placed["1abe1"] = new PreviewBox(0, 0, 10, 40, 50, 30);
+        stub.Placed["a0a0a"] = new PreviewBox(0, 0, 70, 10, 120, 100) { Rows = [new(10, 110)], Columns = [new(70, 120), new(130, 190)] };
+        stub.Placed["0b0b0"] = new PreviewBox(0, 0, 70, 40, 50, 30);
+        stub.Placed["c0c0c"] = new PreviewBox(0, 0, 130, 40, 60, 30);
+        EditorWindow window = await OpenAsync(TwoGrids);
+        try
+        {
+            FormDesignerView designer = window.FormDesigner;
+            TextDocument text = window.Editor.Document;
+            designer.Choose(designer.Model!.Nodes.Single(n => n.Id == "1abe1"));
+            Settle(window);
+            Assert.Same(designer.Model!.Root, designer.CaptionedGrid);
+
+            // While Delete asks about the outer grid's column 0 (the label), the inner grid's button is chosen; the
+            // answer comes yes. Nothing goes: not the label, and not the inner grid's column 0 (its OK button).
+            List<string> asked = [];
+            designer.ConfirmDelete = (_, question) =>
+            {
+                asked.Add(question);
+                designer.Choose(designer.Model!.Nodes.Single(n => n.Binding == "ok"));
+                return Task.FromResult(true);
+            };
+            window.MouseDown(Caption(designer, false, 0, window), MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(Caption(designer, false, 0, window), MouseButton.Left, RawInputModifiers.None);
+            window.KeyPress(Key.Delete, RawInputModifiers.None, PhysicalKey.Delete, null);
+            Settle(window);
+            Assert.Equal(["Column 0 holds JLabel. Delete the column and the component?"], asked);
+            Assert.Equal("a0a0a", designer.CaptionedGrid?.Id);
+            Assert.Equal(TwoGrids, text.Snapshot.ToString());
+            Assert.False(text.CanUndo);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task DeleteIsRefusedWhereTheGridWouldBeLeftWithoutARow()
+    {
+        EditorWindow window = await OpenAsync(OneField);
+        try
+        {
+            FormDesignerView designer = window.FormDesigner;
+            TextDocument text = window.Editor.Document;
+            designer.Choose(designer.Model!.Nodes.Single(n => n.Binding == "results"));
+            Settle(window);
+            window.MouseDown(Caption(designer, true, 0, window), MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(Caption(designer, true, 0, window), MouseButton.Left, RawInputModifiers.None);
+            Assert.Equal("rows 0", Chosen(designer));
+            window.KeyPress(Key.Delete, RawInputModifiers.None, PhysicalKey.Delete, null);
+            Settle(window);
+            Assert.Null(window.Asking);
+            Assert.Equal(OneField, text.Snapshot.ToString());
+            Assert.False(text.CanUndo);
+            Assert.Equal("A grid keeps at least one row", window.StatusText);
+            RightClick(window, Caption(designer, true, 0, window));
+            Assert.False(Item(Assert.IsType<ContextMenu>(designer.OpenedMenu), "Delete row").IsEnabled);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task ANestedGridIsCaptionedRoundItsOwnBoxAndAPanelOfAnotherLayoutIsNot()
+    {
+        stub.Placed["b0b0b"] = new PreviewBox(0, 0, 40, 30, 150, 80) { Rows = [new(30, 110)], Columns = [new(40, 190)] };
+        stub.Placed["d3e4f"] = new PreviewBox(0, 0, 50, 50, 30, 20);
+        EditorWindow window = await OpenAsync(GridInBorder);
+        try
+        {
+            FormDesignerView designer = window.FormDesigner;
+            designer.Choose(designer.Model!.Nodes.Single(n => n.Binding == "runMe"));
+            Settle(window);
+            Assert.Equal("b0b0b", designer.CaptionedGrid?.Id);
+            Rect box = designer.Captions.Bands!()!.Box;
+            Rect view = designer.Canvas.ViewRectOf(new Rect(40, 30, 150, 80));
+            Point at = designer.Canvas.TranslatePoint(view.TopLeft, designer.Captions)!.Value;
+            Assert.Equal(at.X, box.X, 3);
+            Assert.Equal(at.Y, box.Y, 3);
+            Assert.Equal(at.Y - FormGridCaptions.Thick, designer.Captions.ColumnStrip!.Value.Y, 3);
+
+            designer.Choose(designer.Model!.Root!);
+            Settle(window);
+            Assert.Null(designer.CaptionedGrid);
+            Assert.Null(designer.Captions.ColumnStrip);
+            Assert.False(designer.Captions.HitTest(new Point(at.X + 10, at.Y - 5)));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    /// <summary>The login form's boxes and cells: rows 10–40 and 50–90, columns 10–90 and 100–190.</summary>
+    private void PlaceLogin()
+    {
+        stub.Placed["27dc6"] = new PreviewBox(0, 0, 0, 0, 200, 120) { Rows = [new(10, 40), new(50, 90)], Columns = [new(10, 90), new(100, 190)] };
+        stub.Placed["1abe1"] = new PreviewBox(0, 0, 10, 10, 60, 30);
+        stub.Placed["f1e1d"] = new PreviewBox(0, 0, 100, 10, 90, 30);
+        stub.Placed["0b0b0"] = new PreviewBox(0, 0, 10, 50, 180, 40);
+    }
+
+    /// <summary>The middle of a row's (or column's) caption as the window has it.</summary>
+    private static Point Caption(FormDesignerView designer, bool rows, int index, Visual window) =>
+        designer.Captions.TranslatePoint(designer.Captions.CaptionOf(rows, index)!.Value.Center, window)!.Value;
+
+    /// <summary>The rows or columns chosen on the captions: <c>columns 0,1</c>.</summary>
+    private static string Chosen(FormDesignerView designer) =>
+        $"{(designer.ChosenCells.Rows ? "rows" : "columns")} {string.Join(",", designer.ChosenCells.Indices)}";
+
+    private static void RightClick(EditorWindow window, Point at)
+    {
+        window.MouseDown(at, MouseButton.Right, RawInputModifiers.None);
+        window.MouseUp(at, MouseButton.Right, RawInputModifiers.None);
+        Settle(window);
+    }
+
+    private static string[] Headers(ContextMenu menu) => [.. menu.Items.OfType<MenuItem>().Select(i => (string)i.Header!)];
+
+    private static MenuItem Item(ContextMenu menu, string header) => menu.Items.OfType<MenuItem>().Single(i => (string?)i.Header == header);
+
+    private static void Click(Control control) => control.RaiseEvent(new RoutedEventArgs(control is MenuItem ? MenuItem.ClickEvent : Button.ClickEvent));
+
+    private static IEnumerable<Button> Buttons(Control asked) => asked.GetLogicalDescendants().OfType<Button>();
+
+    private static string[] Words(Control asked) => [.. asked.GetLogicalDescendants().OfType<TextBlock>().Select(t => t.Text ?? string.Empty)];
 
     /// <summary>The window on the folder (trusted first, so no banner moves what is measured), the form shown in Design.</summary>
     private async Task<EditorWindow> OpenAsync(string form)

@@ -99,8 +99,19 @@ row-span and col-span. A range that would overlap another component shows the no
 (`FormPlace.Beside`, `FormTextEdits.SpreadOf`), and row and column lines are both 8 px bars with the words in a tag
 beside them (`DropOverlay`). A span insert goes in at the component's span start or end (row or column), not the
 hovered cell's, so beside a component spanning two columns it lands past both. Over a component's body the grid offers
-nothing, and that no-drop is final: the search does not climb to an outer container. The list below is how it stood
-before step 1. Its last three points are still open.
+nothing, and that no-drop is final: the search does not climb to an outer container.
+
+**Step 2 is done (2026-12-07).** `FormGridCaptions` draws the column and row strips round the captioned grid's real
+box, from the same bands as the drops (`FormDropTargets.BandsOf`). Click, Ctrl+click and Shift+click choose, the canvas
+lights the chosen rows or columns, the right-click menu has IntelliJ's four actions, and Delete on a strip deletes
+(refused at the last row or column; asking first where components would go with it). Grow markers follow Want Grow of
+the components alone in a row or column (span 1; a spanning component counts for none, a simplification of IntelliJ's
+`DimensionInfo`). The edits are `FormTextEdits.InsertCells`, `SplitCell` and `DeleteCells`. Not done from IntelliJ's
+captions: the property sheet does not show a chosen row or column (GridLayoutManager rows have no properties of their
+own; that matters for FormLayout), and header drags (step 4) and line drags (step 6) are still to come.
+
+The list below is how it stood before step 1. Of its last three points, the headers and Insert/Split/Delete are now
+done; span handles and GridBag grids are still open.
 
 
 - `Forms/FormDropTargets.InGrid` already inserts rows **and** columns on a canvas drop (tested in
@@ -119,13 +130,13 @@ before step 1. Its last three points are still open.
 
 Each step can ship on its own and is testable headless, like the existing designer tests.
 
-1. **Cell-edge drop rule and equal feedback.** Rewrite `FormDropTargets.InGrid` on IntelliJ's rule: find the cell from
+1. **Cell-edge drop rule and equal feedback** (done). Rewrite `FormDropTargets.InGrid` on IntelliJ's rule: find the cell from
    the row and column bands (already computed), use a 4 px band along each cell edge in design units (column checked
    last), and treat free space more than 15 px past a component inside its cell as span insert. Keep the empty-cell
    and empty-panel cases. Draw column lines like row lines (same thickness, arrowheads) and label both with the
    IntelliJ words: `panel1 (row 0, after col 0)`. New `FormPlaceKind`, or a flag on `NewRow`/`NewColumn`, for span
    insert. `FormTextEdits.Insert` then gives the neighbours one more span instead of shifting.
-2. **Row and column headers.** Two strips on the canvas round the chosen grid's real box, laid out from the same bands.
+2. **Row and column headers** (done). Two strips on the canvas round the chosen grid's real box, laid out from the same bands.
    Click and Shift/Ctrl+click choose, the canvas highlights, and a right-click menu offers *Insert before*, *Insert
    after*, *Split* and *Delete* (row or column wording by strip). Delete key on a strip. Grow markers from
    `hsize-policy`/`vsize-policy` (Want Grow). New pure edits in `FormTextEdits`: `InsertCells`, `SplitCell`,

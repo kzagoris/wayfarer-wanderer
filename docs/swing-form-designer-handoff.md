@@ -401,7 +401,11 @@ after the extraction.
   `NewRow`, `NewColumn`, `Region`, `Index`), `Delete`, `Move`, `Step` (Alt+Up/Down), `SetBinding`, `SetCustomCreate`,
   `SetProperty`, `SetItems` (`<model><item value="…"/></model>`), `SetFont`, `SetContainerAttribute`, `SetMargin`,
   `SetBorderTitle`, `SetGrid`, `SetSize`, `SetLayoutManager`, plus `HoldsOf`, `PlaceIn`, `Occupant`, `CountsOf`,
-  `NewId` and `SuggestBinding`. Details:
+  `NewId` and `SuggestBinding`. Since 2026-12-07 (`docs/swing-grid-editing.md`, step 2) also `InsertCells` (an empty
+  row or column: the children at or past it shift, those spanning across it widen), `SplitCell` (insert after, then
+  every child whose span ends in the split one spans one more), `DeleteCells` (the children wholly inside go, spans
+  across shrink, those past it shift back; never below one row or column), `HeldIn` (what a delete takes) and
+  `CellsGrow` (a row or column with a span-1 child whose size policy has Want Grow). Details:
   - The text is scanned once per edit (`FxmlElements.Scan`) to find `<children>`, `<properties>`, sizes and margins;
     `FormDocumentModel` is unchanged. Indentation is the file's own level (the root's indent under `<form>`), else two
     spaces; the line ending is the file's.
@@ -409,8 +413,8 @@ after the extraction.
     the form has a `bind-to-class`. Setting a field name drops `default-binding`. Attribute order: `id`, `class`,
     `binding`, `custom-create`, `default-binding`, then the layout's attributes.
   - A new row or column renumbers the siblings at or past it, widens those spanning it, and grows
-    `row-count`/`column-count`. A cell drop grows the counts where the cell is past them. Delete keeps the empty
-    row; a container's last child going leaves `<children/>`; the last property going leaves `<properties/>`; the last
+    `row-count`/`column-count`. A cell drop grows the counts where the cell is past them. Deleting a component keeps
+    its emptied row (delete the row from its caption); a container's last child going leaves `<children/>`; the last property going leaves `<properties/>`; the last
     size going closes `<grid …/>` again.
   - Properties go in by name (IntelliJ's order). Values are escaped (`&amp; &lt; &gt; &quot;`), with non-ASCII (`→`) kept.
   - A move inside its own grid changes the constraints alone (spans back to 1); in its own BorderLayout, the region
@@ -448,10 +452,25 @@ after the extraction.
   `Apply`: one `CodeEditor.ApplyEdits` undo step, the caret on the edited node, then `Edited(words)` for the status
   bar. Events for Step 5: `BindingChanged(FormBindingChange(Node, Was, Now))` is raised on a field name set or
   removed, and on a drop that bound a new component; `CustomCreateChanged(node, on)`. `Ids` lets tests fix new ids.
+- `Forms/FormGridCaptions` (2026-12-07, `docs/swing-grid-editing.md` step 2): IntelliJ's `GridCaptionPanel`s, a
+  layer over the canvas (`DesignerPreviewPane.AddLayer`, under the error banner) that draws a 16 px column strip along
+  the top and a row strip down the left of the captioned grid's real box (`FormDesignerView.CaptionedGrid`: the chosen
+  GridLayoutManager panel, or the one holding the chosen component). Captions are laid out from
+  `FormDropTargets.BandsOf`, the same bands the drops use, meeting halfway across each gap and kept inside the box as
+  it shows (a grid cut off by a scroll pane's viewport: rows past it get no caption). A row or column Swing gives no
+  room (an empty one) still gets an 8 px caption (`FormGridCaptions.Least`), taken from the longer ones, so a row just
+  inserted can be chosen and deleted. Numbered from 0; ↔ / ↕ on those `CellsGrow` marks. Only the strips take the pointer (`ICustomHitTest`), so a press on one never starts a
+  component drag. Click chooses a row or column, Ctrl+click toggles, Shift+click takes the range; the chosen captions
+  and their rows or columns across the grid are lit. Right-click opens *Insert row/column before this*, *… after
+  this*, *Split row/column* (one chosen alone), *Delete row(s)/column(s)* (disabled where none would be left). Delete
+  on the strips deletes; one holding components asks first through `FormDesignerView.ConfirmDelete` (the window's
+  confirm popup: "Column 0 holds JLabel. Delete the column and the component?"). A yes counts only if the file, its
+  text and the captioned grid are all as they were when it asked; the keys come back to the strips after the popup
+  (which otherwise hands them to the Project tool window's rows, where Ctrl+Z would undo a file deletion). Each edit
+  is one undo step and keeps the chosen component chosen; Undo/Redo keys work on the strips.
 - Redraw: a designer edit, and any Undo/Redo, calls `DrawNow` at once. Text typed (or written by another tool)
   still waits out typing's pause, as Step 3's test asks.
-- Not done here: a picture compared with the mockup (none was taken this session); deleting an emptied row or column;
-  XY and FormLayout containers take no drops; a nested form is not on the palette.
+- Not done here: a picture compared with the mockup (none was taken this session); XY and FormLayout containers take no drops; a nested form is not on the palette.
 
 ### Step 5 — Bound class
 

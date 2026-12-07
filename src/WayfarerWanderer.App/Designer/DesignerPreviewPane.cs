@@ -25,6 +25,7 @@ public class DesignerPreviewPane : DockPanel
 
     private readonly TextBlock status = new() { Classes = { StyleClasses.Caption }, VerticalAlignment = VerticalAlignment.Center };
     private readonly FrameView frame;
+    private readonly Panel body;
     private readonly Border errorBanner;
     private readonly Border notesBanner;
     private readonly TextBlock errorText = new() { TextWrapping = TextWrapping.Wrap, Classes = { StyleClasses.Caption } };
@@ -160,7 +161,7 @@ public class DesignerPreviewPane : DockPanel
         notesBanner.Bind(Border.BackgroundProperty, notesBanner.GetResourceObservable(TokenKeys.Banner));
         notesBanner.Bind(Border.BorderBrushProperty, notesBanner.GetResourceObservable(TokenKeys.Divider));
 
-        Panel body = new() { Children = { frame, emptyText, errorBanner }, ClipToBounds = true };
+        body = new Panel { Children = { frame, emptyText, errorBanner }, ClipToBounds = true };
         body.Bind(Panel.BackgroundProperty, body.GetResourceObservable(TokenKeys.Panel));
         Children.Add(header);
         Children.Add(noticeBanner);
@@ -254,6 +255,14 @@ public class DesignerPreviewPane : DockPanel
             title.Text = value ? "Canvas" : "Preview";
             ShowProperties();
         }
+    }
+
+    /// <summary>Lays a control over the frame, in the frame's room and under the error and the why-nothing-draws words: a
+    /// designer's own marks on its canvas (the Swing designer's row and column captions).</summary>
+    public void AddLayer(Control layer)
+    {
+        ArgumentNullException.ThrowIfNull(layer);
+        body.Children.Insert(body.Children.IndexOf(frame) + 1, layer);
     }
 
     /// <summary>A point of the pane as a point of the design, or null off the frame.</summary>

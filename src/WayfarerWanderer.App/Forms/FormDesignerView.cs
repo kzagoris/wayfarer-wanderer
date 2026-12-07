@@ -38,7 +38,9 @@ public sealed record FormBindingChange(FormNode Node, string? Was, string? Now)
 /// or on the canvas itself to move them, to the same places (<see cref="DragGesture{T}"/> over a
 /// <see cref="DropOverlay"/>). A right-click on a row or the canvas opens
 /// the component's menu (<see cref="MenuFor"/>: Create Listener…), and Ctrl+O on the designer's sides asks for a listener
-/// of the chosen component, as in IntelliJ's GUI Designer.</summary>
+/// of the chosen component, as in IntelliJ's GUI Designer. The chosen GridLayoutManager panel (or the one holding the
+/// chosen component) has row and column captions round its box (<see cref="Captions"/>), whose rows and columns are
+/// chosen, inserted, split and deleted from them.</summary>
 public sealed class FormDesignerView
 {
     /// <summary>How thick the bar lit where a row or column goes in is, in the surface's units: IntelliJ's 4 each side of
@@ -51,6 +53,13 @@ public sealed class FormDesignerView
     private TextDocument? document;
     private FormNode? selected;
     private bool applying;
+
+    /// <summary>The grid whose rows or columns are chosen on the captions, the chosen ones, whether they are rows, and the
+    /// one a Shift+click reaches from.</summary>
+    private FormNode? cellsGrid;
+    private readonly SortedSet<int> cells = [];
+    private bool cellsRows;
+    private int cellsAnchor;
 
     /// <param name="editor">The editor whose text and caret the designer edits and follows.</param>
     /// <param name="canvas">The preview pane the canvas is.</param>
@@ -141,7 +150,7 @@ public sealed class FormDesignerView
         // The press still picks it (the frame's click), so a press without a drag chooses it alone.
         canvas.AddHandler(InputElement.PointerPressedEvent, (_, e) =>
         {
-            if (CanvasNodeAt(e.GetPosition(canvas)) is { Parent.Kind: not FormNodeKind.Form } node)
+            if (!ReferenceEquals(e.Source, Captions) && CanvasNodeAt(e.GetPosition(canvas)) is { Parent.Kind: not FormNodeKind.Form } node)
             {
                 gesture.Begin(new FormCarried(null, node), e);
             }
@@ -181,6 +190,16 @@ public sealed class FormDesignerView
                 }
             }, RoutingStrategies.Tunnel);
         }
+
+        // The chosen grid's row and column captions, over the canvas.
+        canvas.AddLayer(Captions);
+        Captions.Bands = CaptionBands;
+        Captions.Pressed += (_, press) => PressCaption(press);
+        Captions.MenuAsked += (_, _) => OpenCaptionMenu();
+        Captions.DeleteAsked += (_, _) => IdeErrors.Observe(DeleteChosenCellsAsync());
+        Captions.AddHandler(InputElement.KeyDownEvent, OnSideKeyDown, RoutingStrategies.Bubble);
+        canvas.Model.Changed += (_, _) => Captions.InvalidateVisual();
+        canvas.SizeChanged += (_, _) => Captions.InvalidateVisual();
 
         Tree.Chosen += (_, node) => Choose(node);
         Tree.DeleteAsked += (_, node) => Delete(node);
@@ -223,6 +242,35 @@ public sealed class FormDesignerView
 
     /// <summary>The Property editor, laid out right of the canvas.</summary>
     public DockPanel Right { get; }
+
+    /// <summary>The chosen grid's row and column captions, laid over the canvas.</summary>
+    public FormGridCaptions Captions { get; } = new();
+
+    /// <summary>The GridLayoutManager container whose captions show: the one chosen, or the one holding the component
+    /// chosen; null for none.</summary>
+    public FormNode? CaptionedGrid
+    {
+        get
+        {
+            FormNode? node = selected?.Kind == FormNodeKind.Form ? Model?.Root : selected;
+            if (node is null)
+            {
+                return null;
+            }
+            if (FormTextEdits.HoldsOf(node) == FormHolds.Grid)
+            {
+                return node;
+            }
+            return node.Parent is { } parent && FormTextEdits.HoldsOf(parent) == FormHolds.Grid ? parent : null;
+        }
+    }
+
+    /// <summary>The rows (or columns) chosen on the captions.</summary>
+    public (bool Rows, IReadOnlyList<int> Indices) ChosenCells => (cellsRows, [.. cells]);
+
+    /// <summary>Asks a yes or no (a title and a question) before rows or columns go with the components in them: true to
+    /// go on. Where none is given they are not deleted.</summary>
+    public Func<string, string, Task<bool>>? ConfirmDelete { get; set; }
 
     /// <summary>The layer lighting up where a drag would drop, which the window puts over the surface.</summary>
     public DropOverlay Overlay { get; } = new();
@@ -483,6 +531,90 @@ public sealed class FormDesignerView
         }
     }
 
+    /// <summary>Chooses rows (or columns) of the captioned grid, as clicks on their captions do.</summary>
+    public void ChooseCells(bool rows, params int[] indices)
+    {
+        ArgumentNullException.ThrowIfNull(indices);
+        cells.Clear();
+        cellsRows = rows;
+        cellsGrid = CaptionedGrid;
+        if (cellsGrid is not null)
+        {
+            (int rowCount, int columnCount) = FormTextEdits.CountsOf(cellsGrid);
+            cells.UnionWith(indices.Where(i => i >= 0 && i < (rows ? rowCount : columnCount)));
+        }
+        cellsAnchor = cells.Count > 0 ? cells.Min : 0;
+        ShowCells();
+    }
+
+    /// <summary>Inserts an empty row (or column, as the chosen captions are) before the first chosen or after the last.</summary>
+    public bool InsertCells(bool after)
+    {
+        if (Model is not { } model || CaptionedGrid is not { } grid || cells.Count == 0)
+        {
+            return false;
+        }
+        int index = after ? cells.Max + 1 : cells.Min;
+        return ApplyToCells(FormTextEdits.InsertCells(model, grid, cellsRows, index));
+    }
+
+    /// <summary>Splits the one chosen row (or column) in two.</summary>
+    public bool SplitCell() =>
+        Model is { } model && CaptionedGrid is { } grid && cells.Count == 1 && ApplyToCells(FormTextEdits.SplitCell(model, grid, cellsRows, cells.Min));
+
+    /// <summary>Deletes the chosen rows (or columns): at once where they are empty, else once <see cref="ConfirmDelete"/>
+    /// agrees, the components in them with them. Refused (in the status) where the grid would be left without one.</summary>
+    public async Task<bool> DeleteChosenCellsAsync()
+    {
+        if (Model is not { } model || CaptionedGrid is not { } grid || cells.Count == 0)
+        {
+            return false;
+        }
+        bool rows = cellsRows;
+        string word = rows ? "row" : "column";
+        int[] chosen = [.. cells];
+        (int rowCount, int columnCount) = FormTextEdits.CountsOf(grid);
+        if ((rows ? rowCount : columnCount) - chosen.Length < 1)
+        {
+            Edited?.Invoke(this, $"A grid keeps at least one {word}");
+            return false;
+        }
+        IReadOnlyList<FormNode> held = FormTextEdits.HeldIn(grid, rows, chosen);
+        if (held.Count > 0)
+        {
+            string where = chosen.Length == 1
+                ? string.Create(CultureInfo.InvariantCulture, $"{(rows ? "Row" : "Column")} {chosen[0]} holds")
+                : $"{(rows ? "Rows" : "Columns")} {string.Join(", ", chosen[..^1].Select(Text))} and {Text(chosen[^1])} hold";
+            string components = held.Count == 1 ? held[0].Label : $"{Text(held.Count)} components ({string.Join(", ", held.Select(h => h.Label))})";
+            string question = $"{where} {components}. Delete the {word}{(chosen.Length == 1 ? string.Empty : "s")} and the component{(held.Count == 1 ? string.Empty : "s")}?";
+            string title = chosen.Length == 1 ? $"Delete {(rows ? "Row" : "Column")}" : $"Delete {(rows ? "Rows" : "Columns")}";
+            string text = model.Text;
+            TextDocument? asking = document;
+            bool agreed = ConfirmDelete is { } confirm && await confirm(title, question);
+            // The window's popup hands the keys to the Project tool window's rows as it closes, after giving its answer:
+            // they come back to the captions once it has, so Undo by the keys undoes this edit.
+            await Task.Yield();
+            if (Captions.IsEffectivelyVisible)
+            {
+                Captions.Focus();
+            }
+            if (!agreed)
+            {
+                return false;
+            }
+            if (!ReferenceEquals(document, asking) || Model?.Text != text || CaptionedGrid is not { } same || !SameGrid(grid, same) || same.NameStart != grid.NameStart)
+            {
+                // The text, the file or the captioned grid changed while asking: what was asked about is not what the
+                // indices would delete now.
+                Edited?.Invoke(this, $"Not deleted: the form changed while asking");
+                return false;
+            }
+            model = Model;
+            grid = same;
+        }
+        return ApplyToCells(FormTextEdits.DeleteCells(model, grid, rows, chosen));
+    }
+
     /// <summary>Makes an edit in the editor's text as one undo step, its node's name then holding the caret.</summary>
     public bool Apply(FormEdit? edit)
     {
@@ -598,15 +730,35 @@ public sealed class FormDesignerView
         if (Model is null || document is null || !ReferenceEquals(editor.Document, document))
         {
             selected = null;
+            FollowCells();
             Tree.Show(null, null);
             Inspector.Show(null);
             return;
         }
         selected = Model.NodeHolding(editor.Selections.Primary.Caret) ?? Model.Form ?? Model.Root;
+        FollowCells();
         Fields = BoundFields?.Invoke(Model);
         Tree.Show(Model, selected, Fields);
         Inspector.BoundFields = Fields;
         Inspector.Show(selected);
+    }
+
+    /// <summary>The chosen captions follow the captioned grid: let go where another grid (or none) is captioned, and cut to
+    /// the rows or columns it has.</summary>
+    private void FollowCells()
+    {
+        FormNode? grid = CaptionedGrid;
+        if (!SameGrid(cellsGrid, grid))
+        {
+            cells.Clear();
+        }
+        cellsGrid = grid;
+        if (grid is not null && cells.Count > 0)
+        {
+            (int rowCount, int columnCount) = FormTextEdits.CountsOf(grid);
+            cells.RemoveWhere(i => i >= (cellsRows ? rowCount : columnCount));
+        }
+        ShowCells();
     }
 
     private void OnSideKeyDown(object? sender, KeyEventArgs e)
@@ -633,12 +785,12 @@ public sealed class FormDesignerView
     }
 
     /// <summary>Opens a component's menu at the pointer, on a control; whether one opened.</summary>
-    private bool OpenMenu(Control on, FormNode? node)
+    private bool OpenMenu(Control on, FormNode? node) =>
+        node is not null && node.Kind != FormNodeKind.Form && MenuFor?.Invoke(node) is { Count: > 0 } items && ShowMenu(on, items);
+
+    /// <summary>Opens a menu of items at the pointer, on a control.</summary>
+    private bool ShowMenu(Control on, IReadOnlyList<Control> items)
     {
-        if (node is null || node.Kind == FormNodeKind.Form || MenuFor?.Invoke(node) is not { Count: > 0 } items)
-        {
-            return false;
-        }
         OpenedMenu?.Close();
         ContextMenu menu = new() { ItemsSource = items, Placement = PlacementMode.Pointer };
         menu.Closed += (_, _) =>
@@ -652,6 +804,120 @@ public sealed class FormDesignerView
         menu.Open(on);
         return true;
     }
+
+    /// <summary>The captioned grid as the captions lay it out now (null for none, or one the frame has no box of): its
+    /// rows and columns from the same cells the drops use, in the captions' coordinates.</summary>
+    private FormGridBands? CaptionBands()
+    {
+        if (Model is null || !Canvas.IsEffectivelyVisible || Canvas.Zoom <= 0 || CaptionedGrid is not { } grid
+            || DrawnOf(grid) is not { } drawn || BoxOf(grid) is not { } box)
+        {
+            return null;
+        }
+        ((double Start, double End)[] rows, (double Start, double End)[] columns) = FormDropTargets.BandsOf(grid, box, BoxOf, drawn.Box.Rows, drawn.Box.Columns);
+        double zoom = Canvas.Zoom;
+        Point origin = Canvas.ViewRectOf(default).TopLeft;
+        origin = Canvas.TranslatePoint(origin, Captions) ?? origin;
+        double X(double x) => origin.X + (x * zoom);
+        double Y(double y) => origin.Y + (y * zoom);
+        return new FormGridBands(
+            new Rect(new Point(X(box.Left), Y(box.Top)), new Point(X(box.Right), Y(box.Bottom))),
+            [.. rows.Select(r => (Y(r.Start), Y(r.End)))],
+            [.. columns.Select(c => (X(c.Start), X(c.End)))],
+            FormTextEdits.CellsGrow(grid, rows: true),
+            FormTextEdits.CellsGrow(grid, rows: false));
+    }
+
+    /// <summary>A caption pressed: chosen alone, Ctrl+click (Cmd on the Mac) adding or taking it away, Shift+click
+    /// choosing those from the last chosen to it; the menu's button choosing it alone unless it is chosen already.</summary>
+    private void PressCaption(FormCaptionPress press)
+    {
+        if (CaptionedGrid is not { } grid)
+        {
+            return;
+        }
+        KeyModifiers toggle = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        bool same = cellsRows == press.Rows && SameGrid(cellsGrid, grid);
+        cellsGrid = grid;
+        if (press.Menu)
+        {
+            if (!same || !cells.Contains(press.Index))
+            {
+                ChooseCells(press.Rows, press.Index);
+            }
+            return;
+        }
+        if (same && press.Keys.HasFlag(KeyModifiers.Shift) && cells.Count > 0)
+        {
+            cells.Clear();
+            cells.UnionWith(Enumerable.Range(Math.Min(cellsAnchor, press.Index), Math.Abs(cellsAnchor - press.Index) + 1));
+            ShowCells();
+            return;
+        }
+        if (same && press.Keys.HasFlag(toggle))
+        {
+            if (!cells.Remove(press.Index))
+            {
+                cells.Add(press.Index);
+            }
+            cellsAnchor = press.Index;
+            ShowCells();
+            return;
+        }
+        ChooseCells(press.Rows, press.Index);
+    }
+
+    /// <summary>The captions' menu over the chosen rows or columns, in IntelliJ's words (<c>getCaptionActions</c>).</summary>
+    private void OpenCaptionMenu()
+    {
+        if (CaptionedGrid is not { } grid || cells.Count == 0)
+        {
+            return;
+        }
+        string word = cellsRows ? "row" : "column";
+        (int rowCount, int columnCount) = FormTextEdits.CountsOf(grid);
+        MenuItem Item(string header, bool enabled, Action run)
+        {
+            MenuItem item = new() { Header = header, IsEnabled = enabled };
+            item.Click += (_, _) => run();
+            return item;
+        }
+        MenuItem delete = Item(cells.Count == 1 ? $"Delete {word}" : $"Delete {word}s", (cellsRows ? rowCount : columnCount) - cells.Count >= 1,
+            () => IdeErrors.Observe(DeleteChosenCellsAsync()));
+        delete.InputGesture = new KeyGesture(Key.Delete);
+        ShowMenu(Captions,
+        [
+            Item($"Insert {word} before this", true, () => InsertCells(after: false)),
+            Item($"Insert {word} after this", true, () => InsertCells(after: true)),
+            Item($"Split {word}", cells.Count == 1, () => SplitCell()),
+            new Separator(),
+            delete,
+        ]);
+    }
+
+    /// <summary>Makes an edit of the captioned grid's rows or columns, the node chosen before staying chosen where it is
+    /// still there; the chosen captions let go.</summary>
+    private bool ApplyToCells(FormEdit? edit)
+    {
+        if (edit is null)
+        {
+            return false;
+        }
+        if (selected is { } chosen && edit.Edits.All(e => e.Length == 0 || chosen.NameStart < e.Start || chosen.NameStart >= e.Start + e.Length))
+        {
+            edit = edit with { Select = Shifted(edit.Edits, chosen.NameStart) };
+        }
+        cells.Clear();
+        ShowCells();
+        return Apply(edit);
+    }
+
+    /// <summary>The chosen captions lit.</summary>
+    private void ShowCells() => Captions.Show(cellsRows, [.. cells]);
+
+    /// <summary>Whether two nodes are the same grid as the text has stood: by id, else by where their names are.</summary>
+    private static bool SameGrid(FormNode? a, FormNode? b) =>
+        a is not null && b is not null && (a.Id is { Length: > 0 } id ? id == b.Id : a.NameStart == b.NameStart);
 
     private DropZone? PlaceAt(FormCarried carried, Point at) =>
         TargetAt(at, carried.Node, carried.Entry?.Name) is { } target ? new DropZone(target.Zone, target.Labelled ? target.Words : null) : null;

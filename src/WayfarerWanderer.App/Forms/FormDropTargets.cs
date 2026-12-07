@@ -59,21 +59,7 @@ public static class FormDropTargets
         }
         double edge = Edge / Math.Max(zoom, 0.01);
         double clear = Clear / Math.Max(zoom, 0.01);
-        (int rows, int columns) = FormTextEdits.CountsOf(grid);
-        List<(FormNode Node, Rect Box)> drawn = [];
-        foreach (FormNode child in grid.Children)
-        {
-            if (child.Constraints?.Grid is not null && boxOf(child) is { } childBox)
-            {
-                drawn.Add((child, childBox));
-            }
-        }
-        (double Start, double End)[] rowBands = rowCells?.Count == rows
-            ? [.. rowCells.Select(b => (b.Start, b.End))]
-            : Bands(rows, drawn.Select(d => (FormTextEdits.CellOf(d.Node).Row, FormTextEdits.CellOf(d.Node).RowSpan, d.Box.Top, d.Box.Bottom)), box.Top, box.Bottom);
-        (double Start, double End)[] columnBands = columnCells?.Count == columns
-            ? [.. columnCells.Select(b => (b.Start, b.End))]
-            : Bands(columns, drawn.Select(d => (FormTextEdits.CellOf(d.Node).Column, FormTextEdits.CellOf(d.Node).ColumnSpan, d.Box.Left, d.Box.Right)), box.Left, box.Right);
+        ((double Start, double End)[] rowBands, (double Start, double End)[] columnBands) = BandsOf(grid, box, boxOf, rowCells, columnCells);
         int row = Pick(rowBands, at.Y);
         int column = Pick(columnBands, at.X);
         Rect cell = new(columnBands[column].Start, rowBands[row].Start,
@@ -164,6 +150,33 @@ public static class FormDropTargets
         return isRow
             ? (place, new Rect(cell.Left, Between(rowBands, index, box.Top, box.Bottom), cell.Width, 0), FormZoneKind.RowLine)
             : (place, new Rect(Between(columnBands, index, box.Left, box.Right), cell.Top, 0, cell.Height), FormZoneKind.ColumnLine);
+    }
+
+    /// <summary>Each row's and column's stretch of a GridLayoutManager container, whose box is given and whose children's
+    /// boxes <paramref name="boxOf"/> gives, in the design's units: the previewer's cells (<paramref name="rowCells"/>,
+    /// <paramref name="columnCells"/>) where it gave as many as the grid has, else found from the children's boxes. The
+    /// drop rule and the row and column captions both lay the grid out from these.</summary>
+    public static ((double Start, double End)[] Rows, (double Start, double End)[] Columns) BandsOf(FormNode grid, Rect box, Func<FormNode, Rect?> boxOf,
+        IReadOnlyList<PreviewBand>? rowCells = null, IReadOnlyList<PreviewBand>? columnCells = null)
+    {
+        ArgumentNullException.ThrowIfNull(grid);
+        ArgumentNullException.ThrowIfNull(boxOf);
+        (int rows, int columns) = FormTextEdits.CountsOf(grid);
+        List<(FormNode Node, Rect Box)> drawn = [];
+        foreach (FormNode child in grid.Children)
+        {
+            if (child.Constraints?.Grid is not null && boxOf(child) is { } childBox)
+            {
+                drawn.Add((child, childBox));
+            }
+        }
+        (double Start, double End)[] rowBands = rowCells?.Count == rows
+            ? [.. rowCells.Select(b => (b.Start, b.End))]
+            : Bands(rows, drawn.Select(d => (FormTextEdits.CellOf(d.Node).Row, FormTextEdits.CellOf(d.Node).RowSpan, d.Box.Top, d.Box.Bottom)), box.Top, box.Bottom);
+        (double Start, double End)[] columnBands = columnCells?.Count == columns
+            ? [.. columnCells.Select(b => (b.Start, b.End))]
+            : Bands(columns, drawn.Select(d => (FormTextEdits.CellOf(d.Node).Column, FormTextEdits.CellOf(d.Node).ColumnSpan, d.Box.Left, d.Box.Right)), box.Left, box.Right);
+        return (rowBands, columnBands);
     }
 
     /// <summary>The BorderLayout region a point is in (a quarter of the container's box at each side, the middle
