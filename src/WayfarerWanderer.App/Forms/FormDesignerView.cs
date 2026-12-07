@@ -41,8 +41,9 @@ public sealed record FormBindingChange(FormNode Node, string? Was, string? Now)
 /// of the chosen component, as in IntelliJ's GUI Designer.</summary>
 public sealed class FormDesignerView
 {
-    /// <summary>How thick the bar lit where a row goes in is, in the surface's units.</summary>
-    private const double SlotBar = 22;
+    /// <summary>How thick the bar lit where a row or column goes in is, in the surface's units: IntelliJ's 4 each side of
+    /// the line.</summary>
+    private const double LineBar = 8;
 
     private readonly CodeEditor editor;
     private readonly Visual surface;
@@ -746,10 +747,12 @@ public sealed class FormDesignerView
             }
             switch (FormTextEdits.HoldsOf(container))
             {
-                case FormHolds.Grid when FormDropTargets.InGrid(container, box, BoxOf, design, moving) is { } gridTarget:
-                    return Zoned(pane, gridTarget.Place, gridTarget.Zone, gridTarget.Kind, carried);
                 case FormHolds.Grid:
-                    continue;
+                    // A grid's no-drop (over a component's body, or an insert cutting through a span) is final, as in
+                    // IntelliJ: an outer container would offer a place the pointer is not at, such as an empty West.
+                    return FormDropTargets.InGrid(container, box, BoxOf, design, moving, DrawnOf(container)?.Box.Rows, DrawnOf(container)?.Box.Columns, pane.ViewRectOf(new Rect(0, 0, 1, 1)).Width) is { } gridTarget
+                        ? Zoned(pane, gridTarget.Place, gridTarget.Zone, gridTarget.Kind, carried)
+                        : null;
                 case FormHolds.Border when FormDropTargets.InBorder(container, box, design, moving) is { } region:
                     return Target(region.Place, Surface(pane, pane.ViewRectOf(region.Zone)), carried, true);
                 case FormHolds.Flow or FormHolds.ToolBar:
@@ -768,14 +771,15 @@ public sealed class FormDesignerView
         return null;
     }
 
-    /// <summary>A target lighting up an area of the design, or a bar along a line of it.</summary>
+    /// <summary>A target lighting up an area of the design, or a bar along a line of it: a row's and a column's alike,
+    /// as thick as IntelliJ draws them, named in a tag beside them.</summary>
     private FormDropTarget Zoned(DesignerPreviewPane pane, FormPlace place, Rect zone, FormZoneKind kind, string carried)
     {
         Rect view = pane.ViewRectOf(zone);
         return kind switch
         {
-            FormZoneKind.RowLine => Target(place, Surface(pane, new Rect(view.X, view.Y - (SlotBar / 2), view.Width, SlotBar)), carried, true),
-            FormZoneKind.ColumnLine => Target(place, Surface(pane, new Rect(view.X - 3, view.Y, 6, view.Height)), carried, false),
+            FormZoneKind.RowLine => Target(place, Surface(pane, new Rect(view.X, view.Y - (LineBar / 2), view.Width, LineBar)), carried, true),
+            FormZoneKind.ColumnLine => Target(place, Surface(pane, new Rect(view.X - (LineBar / 2), view.Y, LineBar, view.Height)), carried, true),
             _ => Target(place, Surface(pane, view), carried, true),
         };
     }
@@ -788,11 +792,11 @@ public sealed class FormDesignerView
         of.TranslatePoint(rect.TopLeft, surface) is { } topLeft ? new Rect(topLeft, rect.Size) : rect;
 
     /// <summary>The frame's box of a node, in the design's units, or null where the frame has none.</summary>
-    private Rect? BoxOf(FormNode node)
-    {
-        DesignerElement? drawn = Canvas.Model.Elements.FirstOrDefault(e => e.NameStart == node.NameStart);
-        return drawn is null ? null : new Rect(drawn.Box.X, drawn.Box.Y, drawn.Box.Width, drawn.Box.Height);
-    }
+    private Rect? BoxOf(FormNode node) =>
+        DrawnOf(node) is { } drawn ? new Rect(drawn.Box.X, drawn.Box.Y, drawn.Box.Width, drawn.Box.Height) : null;
+
+    /// <summary>The frame's element of a node (its box, and a grid's cells), or null where the frame has none.</summary>
+    private DesignerElement? DrawnOf(FormNode node) => Canvas.Model.Elements.FirstOrDefault(e => e.NameStart == node.NameStart);
 
     /// <summary>The node of the deepest element the canvas draws under a point of it, or null off the frame's elements.</summary>
     private FormNode? CanvasNodeAt(Point inCanvas) =>

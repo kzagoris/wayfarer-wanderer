@@ -81,6 +81,19 @@ class FormPreviewerProcessTest {
             return notes;
         }
 
+        /** An element's rows' or columns' cells, each {start, end}; null where the element has none. */
+        List<double[]> bands(int element, String name) {
+            Map<?, ?> box = (Map<?, ?>) ((List<?>) members.get("elements")).get(element);
+            if (!(box.get(name) instanceof List<?> list)) {
+                return null;
+            }
+            List<double[]> bands = new ArrayList<>();
+            for (Object band : list) {
+                bands.add(new double[] {number((Map<?, ?>) band, "start"), number((Map<?, ?>) band, "end")});
+            }
+            return bands;
+        }
+
         Integer integer(String name) {
             return members.get(name) instanceof Double value ? value.intValue() : null;
         }
@@ -110,6 +123,29 @@ class FormPreviewerProcessTest {
         assertTrue(boxes.get(2)[3] > boxes.get(1)[3] + boxes.get(1)[5]);
         assertNull(reply.members().get("notes"));
         assertFalse(Files.exists(marker));
+    }
+
+    @Test
+    void aGridLayoutManagerPanelSendsItsRowsAndColumnsCells() throws Exception {
+        Reply reply = draw(fixture("Main.form"), FIXTURES.resolve("Main.form"), 1, 0, 0);
+        assertEquals("frame", reply.kind(), String.valueOf(reply.members()));
+        List<double[]> boxes = reply.boxes();
+        List<double[]> rows = reply.bands(0, "rows");
+        List<double[]> columns = reply.bands(0, "columns");
+        // The panel's two rows and one column, as GridLayoutManager laid them out: the column the panel's width, each
+        // row holding its component, the second under the first.
+        assertEquals(2, rows.size());
+        assertEquals(1, columns.size());
+        assertEquals(0, columns.get(0)[0]);
+        assertEquals(500, columns.get(0)[1]);
+        for (int i = 0; i < 2; i++) {
+            double[] box = boxes.get(i + 1);
+            assertTrue(rows.get(i)[0] <= box[3] && rows.get(i)[1] >= box[3] + box[5], "row " + i + " holds its component");
+        }
+        assertTrue(rows.get(1)[0] >= rows.get(0)[1]);
+        // A component that is no container has none.
+        assertNull(reply.bands(1, "rows"));
+        assertNull(reply.bands(1, "columns"));
     }
 
     @Test

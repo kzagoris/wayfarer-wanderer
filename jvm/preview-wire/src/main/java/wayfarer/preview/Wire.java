@@ -36,8 +36,20 @@ final class Wire {
         }
     }
 
-    /** An element's start tag (line and column from 1, at its name) and its box in the design's units. */
-    record Box(int line, int column, double x, double y, double width, double height) {
+    /**
+     * An element's start tag (line and column from 1, at its name) and its box in the design's units; for a grid
+     * container, also its rows' and columns' cells (each from its start to its end, gaps between them left out), in the
+     * same units, null for any other element.
+     */
+    record Box(int line, int column, double x, double y, double width, double height, List<Band> rows, List<Band> columns) {
+
+        Box(int line, int column, double x, double y, double width, double height) {
+            this(line, column, x, y, width, height, null, null);
+        }
+    }
+
+    /** A grid row's (top to bottom) or column's (left to right) stretch in the design's units. */
+    record Band(double start, double end) {
     }
 
     /** Something the frame was drawn without, with the line of the element it is about where it has one. */
@@ -131,6 +143,8 @@ final class Wire {
                 Json.number(out, box.width());
                 out.append(",\"height\":");
                 Json.number(out, box.height());
+                bands(out, "rows", box.rows());
+                bands(out, "columns", box.columns());
                 out.append('}');
             }
             out.append(']');
@@ -159,6 +173,22 @@ final class Wire {
             out.append(']');
         }
         return out.append('}').toString();
+    }
+
+    /** A member listing bands, as {@code ,"rows":[{"start":0,"end":24},…]}; nothing for none. */
+    private static void bands(StringBuilder out, String name, List<Band> bands) {
+        if (bands == null) {
+            return;
+        }
+        out.append(",\"").append(name).append("\":[");
+        for (int i = 0; i < bands.size(); i++) {
+            out.append(i == 0 ? "{\"start\":" : ",{\"start\":");
+            Json.number(out, bands.get(i).start());
+            out.append(",\"end\":");
+            Json.number(out, bands.get(i).end());
+            out.append('}');
+        }
+        out.append(']');
     }
 
     /** A reply written as its line, whole, whichever thread answers. */

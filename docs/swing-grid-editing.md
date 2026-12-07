@@ -1,0 +1,143 @@
+# Swing designer: rows and columns by mouse
+
+How IntelliJ's GUI Designer lets you build a grid layout with the mouse, read from its source, and what Wayfarer's
+`.form` designer needs to work the same way. The mockup is `docs/mockups/swing-grid-editing.png` (HTML beside it).
+
+Source read (2026-12-07): `JetBrains/intellij-community`, `plugins/ui-designer/src/com/intellij/uiDesigner/`, mainly
+`radComponents/RadAbstractGridLayoutManager.java`, `designSurface/GridInsertLocation.java`,
+`designSurface/GridSpanInsertProcessor.java`, `designSurface/GridCaptionPanel.java`, `designSurface/ResizeProcessor.java`,
+`GridChangeUtil.java`, `FormEditingUtil.java`, `actions/{InsertBefore,InsertAfter,Split,Delete}Action.java`, and
+`resources/messages/UIDesignerBundle.properties`.
+
+## What IntelliJ does
+
+IntelliJ has no "add column" button in the property sheet. You make columns with the mouse in five ways, and all of
+them work for every grid-like layout: `RadGridLayoutManager` (GridLayoutManager), `RadGridBagLayoutManager` and
+`RadFormLayoutManager` all extend `RadAbstractGridLayoutManager`. A GridBagLayout child in a `.form` keeps the same
+`<grid row column row-span col-span>` constraints, plus `<gridbag weightx weighty>`.
+
+### 1. Drop on a cell's edge: insert a row or column
+
+`RadAbstractGridLayoutManager.getDropLocation(container, point)`:
+
+1. Find the cell under the point from the grid's real cell coordinates and sizes (`getGridCellCoords` /
+   `getGridCellSizes`). Cells are columns × rows, not component boxes.
+2. `EPSILON = 4` px. Within 4 px of the cell's top edge the mode is `RowBefore`, within 4 px of its bottom `RowAfter`.
+   Then, overriding that, within 4 px of its left edge it is `ColumnBefore` and within 4 px of its right `ColumnAfter`.
+   In a corner the column wins.
+3. `normalize()`: `RowBefore` row *n* > 0 becomes `RowAfter` row *n*−1 (and the same for columns), so the line
+   between two cells is one place whichever side you come from.
+4. Feedback (`GridInsertLocation.placeFeedback`): an 8 px bar (`w = 4` each side of the grid line) with arrowheads
+   (`INSERT_ARROW_SIZE = 3`), drawn along the grid line and as long as the cells the dragged component would fill. A
+   tooltip names the place: `panel1 (row 0, after col 0)`, `panel1 (col 1, before row 2)`. Rows and columns get the
+   same kind of feedback and the same words.
+5. Dropping after the last column, where the container has room, shows a rectangle the size of the component in the
+   free space past the grid instead of a line. The same happens after the last row.
+6. A drop that would cut through a component spanning the line is refused (`isInsertInsideComponent`).
+7. `processDrop` inserts the row or column (`insertGridCells`), which shifts the components at or after it and widens
+   the ones that span across it, then drops the component into the new cell.
+
+### 2. Drop in the space beside a component: "span insert"
+
+This happens when the point is inside a cell but not near its edge, and the cell's component doesn't fill it. Nothing
+is inserted on the component itself. But if the point is in free space more than `INSERT_RECT_MIN_SIZE = 15` px past
+the component's box (left, right, above or below), that is an insert there. Example: a JButton at the left of a wide
+cell, with the pointer to its right, means `ColumnAfter`.
+
+The feedback is a filled rectangle over that free space, not a line. On drop, `GridSpanInsertProcessor` inserts the
+column (or row) and gives the other components in that row or column one more span. Everything else stays where it
+was, and the new component appears where the space was. This only happens when another component shares the row or
+column (`spanInsertMode`). Otherwise it is a plain insert.
+
+### 3. Row and column headers (captions)
+
+`GuiEditor` puts two `GridCaptionPanel`s on the design surface: a column strip along the top and a row strip down the
+left side. They show the grid of the chosen container, or of the container holding the chosen component.
+
+- Each row or column is a cell in the strip, sized like the real row or column. A **↔ / ↕ marker** shows the ones that
+  can grow (`paintCaptionDecoration` → `drawGrowMarker`).
+- **Click** chooses a row or column. Shift and Ctrl+click choose more. The canvas highlights what is chosen, and the
+  property sheet shows the row's or column's properties (for FormLayout, its size spec).
+- **Right-click** opens `getCaptionActions()`: *Insert row/column before this*, *Insert row/column after this*,
+  *Split row/column*, *Delete row/column(s)*.
+- **Delete** on the strip deletes the chosen rows or columns (`MyDeleteProvider`). It is refused when the grid would
+  drop below its minimum (one).
+- **Drag a header** to move rows or columns, with everything in them (`MyDnDSource` / `MyDnDTarget` →
+  `processCellsMoved` → `GridChangeUtil.moveCells`).
+- **Drag the line between two headers** to resize, where the layout allows it (`canResizeCells`). For
+  GridLayoutManager this sets the preferred size of the components that sit in that row or column alone.
+
+### 4. Insert, Split and Delete
+
+- *Insert before/after* (`insertGridCells(container, index, isRow, isBefore, false)`): an empty row or column. The
+  components at or after it shift, and the ones spanning across it widen.
+- *Split* (`GridChangeUtil.splitCell`): insert **after**, then add one span to every component whose span **ends** in
+  the split row or column. The form looks the same, and the grid has one more column, which you then fill with a span
+  handle (5) or a drop (1). This is how you "split a column in two" by mouse.
+- *Delete* (`FormEditingUtil.deleteRowOrColumn`): an empty row or column goes at once. One that holds components asks
+  first ("delete N components?"), then deletes them and the row or column. Spans across it shrink.
+
+### 5. Span by dragging the selection handles
+
+`ResizeProcessor`: when the chosen component's parent is a grid, its eight handles snap to whole cells. Feedback is the
+cell range, with a tooltip like `JTextField: 2 rows × 2 columns` (`resize.feedback`). On release it sets row, column,
+row-span and col-span. A range that would overlap another component shows the no-drop cursor and is not applied
+(`isGridSpanDropAllowed`).
+
+### Also relevant, from the same designer
+
+- *Surround With* (Ctrl+Alt+T) wraps the chosen components in a new JPanel with their grid kept. *Flatten* does the
+  reverse. These are how nested layouts are made by mouse.
+- *Expand / Shrink Selection* (Ctrl+W / Ctrl+Shift+W) climbs to the container, so you can choose a grid from a
+  component and get its headers.
+- *Show Grid* toggles the dashed cell lines of the chosen container.
+
+## Where Wayfarer is today
+
+**Step 1 is done (2026-12-07).** The previewer sends each GridLayoutManager panel's cells (`PreviewBox.Rows` and
+`Columns`), `FormDropTargets.InGrid` follows IntelliJ's rule on them, span inserts widen the neighbours
+(`FormPlace.Beside`, `FormTextEdits.SpreadOf`), and row and column lines are both 8 px bars with the words in a tag
+beside them (`DropOverlay`). A span insert goes in at the component's span start or end (row or column), not the
+hovered cell's, so beside a component spanning two columns it lands past both. Over a component's body the grid offers
+nothing, and that no-drop is final: the search does not climb to an outer container. The list below is how it stood
+before step 1. Its last three points are still open.
+
+
+- `Forms/FormDropTargets.InGrid` already inserts rows **and** columns on a canvas drop (tested in
+  `FormTextEditsTests` and the Login walkthrough). It decides from the hovered **component's** box (the nearest side by
+  fraction), not from the cell's edges. That is hard to predict: most of a component's area gives a column, and only
+  the exact middle gives a row.
+- `FormDesignerView.Zoned` draws a column insert as a **6 px bar with no words** (`labelled: false`), while a row
+  insert is the thick labelled "+ Drop X here (new row N)" bar. So column inserts are easy to miss.
+- Tree drops (`TreeTargetAt` → `Beside`) and palette clicks only ever add a **new row** in a grid.
+- No row or column headers. No Insert, Split or Delete for a row or column. No span handles. Deleting an emptied row
+  or column is still open in `docs/todo.md`.
+- GridBagLayout containers are handled as **ordered children** (`FormHolds.GridBag` → `FormPlace.At(container, -1)`),
+  even though their children carry `<grid row column …>`. IntelliJ edits them as grids.
+
+## What to build, in order
+
+Each step can ship on its own and is testable headless, like the existing designer tests.
+
+1. **Cell-edge drop rule and equal feedback.** Rewrite `FormDropTargets.InGrid` on IntelliJ's rule: find the cell from
+   the row and column bands (already computed), use a 4 px band along each cell edge in design units (column checked
+   last), and treat free space more than 15 px past a component inside its cell as span insert. Keep the empty-cell
+   and empty-panel cases. Draw column lines like row lines (same thickness, arrowheads) and label both with the
+   IntelliJ words: `panel1 (row 0, after col 0)`. New `FormPlaceKind`, or a flag on `NewRow`/`NewColumn`, for span
+   insert. `FormTextEdits.Insert` then gives the neighbours one more span instead of shifting.
+2. **Row and column headers.** Two strips on the canvas round the chosen grid's real box, laid out from the same bands.
+   Click and Shift/Ctrl+click choose, the canvas highlights, and a right-click menu offers *Insert before*, *Insert
+   after*, *Split* and *Delete* (row or column wording by strip). Delete key on a strip. Grow markers from
+   `hsize-policy`/`vsize-policy` (Want Grow). New pure edits in `FormTextEdits`: `InsertCells`, `SplitCell`,
+   `DeleteCells` (asks first when it holds components, through the view, like `FieldAsked`), each one undo step.
+3. **Span handles.** Handles on the chosen grid child that snap to cells, with a refused cursor on overlap. Edit via
+   `SetGrid` (row, column, row-span, col-span) in one step.
+4. **Move rows and columns by dragging headers.** `FormTextEdits.MoveCells`, renumbering the moved and passed-over
+   components.
+5. **GridBagLayout as a grid.** `FormHolds.GridBag` uses the grid paths (cells, inserts, headers, spans), keeping the
+   `<gridbag>` weights. Check that `jvm/form-compiler` and `jvm/form-previewer` already read GridBag from the `<grid>`
+   constraints (the fixture `gridbag/GridBagForm.form` suggests so).
+6. Later: *Surround With JPanel* / *Flatten*, *Expand Selection* to the container, and header line drags to resize.
+
+Tests for each step follow `FormDesignerTests` and `FormTextEditsTests`: a real pointer drag, the text after, and one
+Undo back.

@@ -1,4 +1,5 @@
 using Avalonia;
+using Passenger.Core;
 using Passenger.Text;
 using WayfarerWanderer.App.Forms;
 
@@ -687,6 +688,121 @@ public sealed class FormTextEditsTests
         Assert.Equal("North", FormDropTargets.InBorder(borderRoot, all, new Point(100, 10), null)?.Place.Region);
         Assert.Equal("East", FormDropTargets.InBorder(borderRoot, all, new Point(190, 60), null)?.Place.Region);
         Assert.Equal("Center", FormDropTargets.InBorder(borderRoot, all, new Point(100, 60), null)?.Place.Region);
+    }
+
+    [Fact]
+    public void DropTargetsInAGridFollowIntelliJsCellEdges()
+    {
+        // panel1's two rows and one column as the previewer gives them, a gap between the rows; the field fills its row's
+        // width, the button sits at the left of its row.
+        FormDocumentModel model = FormDocumentModel.Parse(Main);
+        FormNode root = model.Root!;
+        Dictionary<string, Rect> boxes = new() { ["a1b2c"] = new Rect(0, 10, 500, 20), ["d3e4f"] = new Rect(0, 50, 80, 25) };
+        Rect? BoxOf(FormNode node) => node.Id is { } id && boxes.TryGetValue(id, out Rect box) ? box : null;
+        Rect all = new(0, 0, 500, 120);
+        PreviewBand[] rows = [new(0, 40), new(45, 120)];
+        PreviewBand[] columns = [new(0, 500)];
+        (FormPlace Place, Rect Zone, FormZoneKind Kind)? At(double x, double y, FormNode? moving = null, double zoom = 1) =>
+            FormDropTargets.InGrid(root, all, BoxOf, new Point(x, y), moving, rows, columns, zoom);
+
+        // Within 4 of a cell's top or bottom: a new row there, the line as long as the cell is wide.
+        (FormPlace place, Rect zone, FormZoneKind kind) = At(250, 2)!.Value;
+        Assert.Equal((FormPlaceKind.NewRow, 0, FormZoneKind.RowLine), (place.Kind, place.Row, kind));
+        Assert.Equal(new Rect(0, 0, 500, 0), zone);
+        Assert.Equal((FormPlaceKind.NewRow, 1), (At(250, 38)!.Value.Place.Kind, At(250, 38)!.Value.Place.Row));
+        // In the gap between two rows: the next row's top edge, so the same new row 1, its line in the gap's middle.
+        (place, zone, _) = At(250, 42)!.Value;
+        Assert.Equal((FormPlaceKind.NewRow, 1, 42.5), (place.Kind, place.Row, zone.Y));
+
+        // Within 4 of a cell's left or right: a new column in that row, the line as tall as the cell.
+        (place, zone, kind) = At(2, 30)!.Value;
+        Assert.Equal((FormPlaceKind.NewColumn, 0, 0, FormZoneKind.ColumnLine), (place.Kind, place.Row, place.Column, kind));
+        Assert.Equal(new Rect(0, 0, 0, 40), zone);
+        // In a corner the column wins, as in IntelliJ.
+        (place, _, kind) = At(498, 38)!.Value;
+        Assert.Equal((FormPlaceKind.NewColumn, 0, 1, FormZoneKind.ColumnLine), (place.Kind, place.Row, place.Column, kind));
+
+        // Over a component away from its cell's edges: no place. Its own cell, as it is dragged: the cell.
+        Assert.Null(At(250, 20));
+        Assert.Null(At(40, 62));
+        FormNode field = model.Nodes.Single(n => n.Binding == "results");
+        (place, _, kind) = At(250, 20, field)!.Value;
+        Assert.Equal((FormPlaceKind.Cell, 0, 0, FormZoneKind.Area), (place.Kind, place.Row, place.Column, kind));
+
+        // The edge is 4 screen pixels: at twice the size, 3 units from the edge is no longer on it.
+        Assert.Equal(FormPlaceKind.NewRow, At(250, 37)!.Value.Place.Kind);
+        Assert.Null(At(250, 37, zoom: 2));
+    }
+
+    [Fact]
+    public void ASpanInsertBesideAComponentSpreadsItsNeighboursOverTheNewColumn()
+    {
+        FormDocumentModel model = FormDocumentModel.Parse(Main);
+        FormNode root = model.Root!;
+        FormNode field = model.Nodes.Single(n => n.Binding == "results");
+        FormNode button = model.Nodes.Single(n => n.Binding == "runMe");
+        Dictionary<string, Rect> boxes = new() { ["a1b2c"] = new Rect(0, 10, 500, 20), ["d3e4f"] = new Rect(0, 50, 80, 25) };
+        Rect? BoxOf(FormNode node) => node.Id is { } id && boxes.TryGetValue(id, out Rect box) ? box : null;
+        Rect all = new(0, 0, 500, 120);
+        PreviewBand[] rows = [new(0, 40), new(45, 120)];
+        PreviewBand[] columns = [new(0, 500)];
+
+        // More than 15 right of the button, in its cell: a new column 1 in its row, lit as the free space there.
+        (FormPlace place, Rect zone, FormZoneKind kind) = FormDropTargets.InGrid(root, all, BoxOf, new Point(300, 62), null, rows, columns)!.Value;
+        Assert.Equal((FormPlaceKind.NewColumn, 1, 1, FormZoneKind.Area), (place.Kind, place.Row, place.Column, kind));
+        Assert.Same(button, place.Beside);
+        Assert.Equal(new Rect(80, 45, 420, 75), zone);
+        Assert.Equal([field], FormTextEdits.SpreadOf(root, place));
+
+        // Dropped: the field spans the new column over the button's, the button stays, nothing else moves.
+        FormDocumentModel after = FormDocumentModel.Parse(Apply(Main, FormTextEdits.Insert(model, place, FormCatalog.Entry("JLabel")!, Ids("00001"))!));
+        Assert.Equal(2, after.Root!.ColumnCount);
+        Assert.Equal((0, 0, 1, 2), FormTextEdits.CellOf(after.Nodes.Single(n => n.Binding == "results")));
+        Assert.Equal((1, 0, 1, 1), FormTextEdits.CellOf(after.Nodes.Single(n => n.Binding == "runMe")));
+        Assert.Equal((1, 1, 1, 1), FormTextEdits.CellOf(after.All.Single(n => n.Id == "00001")));
+
+        // Free space under the button, with nothing else in its column but it: a plain new row, drawn as a line.
+        (place, _, kind) = FormDropTargets.InGrid(root, all, BoxOf, new Point(40, 110), null, rows, columns)!.Value;
+        Assert.Equal((FormPlaceKind.NewRow, 2, FormZoneKind.RowLine), (place.Kind, place.Row, kind));
+        Assert.Null(place.Beside);
+
+        // Left of a button at its row's right end: a new column 0 before it, the field staying in column 0 and spanning
+        // both, the button moving to column 1.
+        boxes["d3e4f"] = new Rect(420, 50, 80, 25);
+        (place, zone, kind) = FormDropTargets.InGrid(root, all, BoxOf, new Point(100, 62), null, rows, columns)!.Value;
+        Assert.Equal((FormPlaceKind.NewColumn, 1, 0, FormZoneKind.Area), (place.Kind, place.Row, place.Column, kind));
+        Assert.Equal(new Rect(0, 45, 420, 75), zone);
+        after = FormDocumentModel.Parse(Apply(Main, FormTextEdits.Insert(model, place, FormCatalog.Entry("JLabel")!, Ids("00002"))!));
+        Assert.Equal((0, 0, 1, 2), FormTextEdits.CellOf(after.Nodes.Single(n => n.Binding == "results")));
+        Assert.Equal((1, 1, 1, 1), FormTextEdits.CellOf(after.Nodes.Single(n => n.Binding == "runMe")));
+        Assert.Equal((1, 0, 1, 1), FormTextEdits.CellOf(after.All.Single(n => n.Id == "00002")));
+
+        // A field spanning rows 0 and 1 but drawn at the top of row 0, the button beside it in column 1 of row 1: below
+        // the field, still in row 0, the new row goes in past the field's span (row 2), not inside it (row 1).
+        string tall = Main
+            .Replace("""<grid row="0" column="0" row-span="1" """, """<grid row="0" column="0" row-span="2" """, StringComparison.Ordinal)
+            .Replace("""<grid row="1" column="0" """, """<grid row="1" column="1" """, StringComparison.Ordinal)
+            .Replace("""column-count="1" """, """column-count="2" """, StringComparison.Ordinal);
+        FormDocumentModel tallModel = FormDocumentModel.Parse(tall);
+        FormNode tallRoot = tallModel.Root!;
+        boxes["a1b2c"] = new Rect(0, 0, 100, 30);
+        boxes["d3e4f"] = new Rect(100, 80, 100, 30);
+        PreviewBand[] tallRows = [new(0, 80), new(80, 120)];
+        PreviewBand[] tallColumns = [new(0, 100), new(100, 200)];
+        (place, zone, kind) = FormDropTargets.InGrid(tallRoot, new Rect(0, 0, 200, 120), BoxOf, new Point(50, 60), null, tallRows, tallColumns)!.Value;
+        Assert.Equal((FormPlaceKind.NewRow, 2, 0, FormZoneKind.Area), (place.Kind, place.Row, place.Column, kind));
+        Assert.Same(tallModel.Nodes.Single(n => n.Binding == "results"), place.Beside);
+        Assert.Equal(new Rect(0, 30, 100, 90), zone);
+        after = FormDocumentModel.Parse(Apply(tall, FormTextEdits.Insert(tallModel, place, FormCatalog.Entry("JLabel")!, Ids("00003"))!));
+        Assert.Equal(3, after.Root!.RowCount);
+        Assert.Equal((0, 0, 2, 1), FormTextEdits.CellOf(after.Nodes.Single(n => n.Binding == "results")));
+        Assert.Equal((1, 1, 2, 1), FormTextEdits.CellOf(after.Nodes.Single(n => n.Binding == "runMe")));
+        Assert.Equal((2, 0, 1, 1), FormTextEdits.CellOf(after.All.Single(n => n.Id == "00003")));
+
+        // The button itself moved beside the field: it leaves the row it would have spread over, so nothing spreads.
+        FormDocumentModel moved = FormDocumentModel.Parse(Apply(Main, FormTextEdits.Move(model, button, FormPlace.NewColumn(root, 0, 1) with { Beside = field })!));
+        Assert.Equal((0, 0, 1, 1), FormTextEdits.CellOf(moved.Nodes.Single(n => n.Binding == "results")));
+        Assert.Equal((0, 1, 1, 1), FormTextEdits.CellOf(moved.Nodes.Single(n => n.Binding == "runMe")));
     }
 
     [Fact]

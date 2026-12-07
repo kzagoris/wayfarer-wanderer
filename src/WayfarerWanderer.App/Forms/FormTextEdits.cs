@@ -49,6 +49,12 @@ public enum FormPlaceKind
 /// <see cref="Region"/>, or an <see cref="Index"/> among the children (-1 for the end).</summary>
 public sealed record FormPlace(FormNode Container, FormPlaceKind Kind, int Row, int Column, string? Region, int Index)
 {
+    /// <summary>For a new row or column dropped in the free space beside a component in its cell (IntelliJ's span
+    /// insert), that component: the others in its column (for a row) or row (for a column) whose span ends at the new
+    /// one (or, before it, starts there) span over it instead of moving, so nothing but the new component shows a
+    /// change. Null for a plain insert.</summary>
+    public FormNode? Beside { get; init; }
+
     public static FormPlace Cell(FormNode container, int row, int column) => new(container, FormPlaceKind.Cell, row, column, null, -1);
 
     public static FormPlace NewRow(FormNode container, int row, int column) => new(container, FormPlaceKind.NewRow, row, column, null, -1);
@@ -851,7 +857,7 @@ public static class FormTextEdits
                         {
                             return false;
                         }
-                        Shift(w, container, "row", "row-span", row, moving, edits);
+                        Shift(w, container, "row", "row-span", row, moving, edits, SpreadOf(container, grid with { Row = row }, moving));
                         Grow(w, container, rows + 1, Math.Max(columns, column + 1), edits);
                         return true;
                     case FormPlaceKind.NewColumn:
@@ -860,7 +866,7 @@ public static class FormTextEdits
                         {
                             return false;
                         }
-                        Shift(w, container, "column", "col-span", column, moving, edits);
+                        Shift(w, container, "column", "col-span", column, moving, edits, SpreadOf(container, grid with { Column = column }, moving));
                         Grow(w, container, Math.Max(rows, row + 1), columns + 1, edits);
                         return true;
                     default:
@@ -948,8 +954,56 @@ public static class FormTextEdits
         return false;
     }
 
-    /// <summary>A grid's children at or past an index renumbered one on, and those spanning across it spanning one more.</summary>
-    private static void Shift(Writer w, FormNode grid, string at, string span, int index, FormNode? except, List<TextEdit> edits)
+    /// <summary>The children of a grid that span over a new row or column going in beside <see cref="FormPlace.Beside"/>
+    /// (IntelliJ's <c>GridSpanInsertProcessor</c>): those outside the new component's column (for a row) or row (for a
+    /// column) whose span ends where the new one goes in, where the component beside it ends there too; or those that
+    /// start there, where it starts there. Empty for a plain insert, or where none share the component's line.</summary>
+    public static IReadOnlySet<FormNode> SpreadOf(FormNode grid, FormPlace place, FormNode? moving = null)
+    {
+        ArgumentNullException.ThrowIfNull(grid);
+        ArgumentNullException.ThrowIfNull(place);
+        HashSet<FormNode> spread = [];
+        if (place.Beside is not { } beside || ReferenceEquals(beside, moving) || place.Kind is not (FormPlaceKind.NewRow or FormPlaceKind.NewColumn))
+        {
+            return spread;
+        }
+        bool rows = place.Kind == FormPlaceKind.NewRow;
+        (int Start, int End, int CrossStart, int CrossEnd) Range(FormNode node)
+        {
+            (int r, int c, int rs, int cs) = CellOf(node);
+            return rows ? (r, r + rs, c, c + cs) : (c, c + cs, r, r + rs);
+        }
+        int index = rows ? place.Row : place.Column;
+        int cross = rows ? place.Column : place.Row;
+        (int start, int end, _, _) = Range(beside);
+        bool after = end == index;
+        bool before = start == index;
+        if (!after && !before)
+        {
+            return spread;
+        }
+        foreach (FormNode child in grid.Children)
+        {
+            if (ReferenceEquals(child, beside) || ReferenceEquals(child, moving) || child.Constraints?.Grid is null)
+            {
+                continue;
+            }
+            (int childStart, int childEnd, int crossStart, int crossEnd) = Range(child);
+            if (cross >= crossStart && cross < crossEnd)
+            {
+                continue;
+            }
+            if ((after && childEnd == index) || (before && childStart == index))
+            {
+                spread.Add(child);
+            }
+        }
+        return spread;
+    }
+
+    /// <summary>A grid's children at or past an index renumbered one on, and those spanning across it spanning one more;
+    /// those in <paramref name="spread"/> stay where they are and span one more.</summary>
+    private static void Shift(Writer w, FormNode grid, string at, string span, int index, FormNode? except, List<TextEdit> edits, IReadOnlySet<FormNode>? spread = null)
     {
         foreach (FormNode child in grid.Children)
         {
@@ -959,7 +1013,11 @@ public static class FormTextEdits
             }
             int place = Math.Max(0, constraint.Number(at) ?? 0);
             int spans = Math.Max(1, constraint.Number(span) ?? 1);
-            if (place >= index)
+            if (spread?.Contains(child) == true)
+            {
+                SetAttributes(w, constraint.Attributes, constraint.Span.NameStart + 4, GridOrder, edits, (span, Number(spans + 1)));
+            }
+            else if (place >= index)
             {
                 SetAttributes(w, constraint.Attributes, constraint.Span.NameStart + 4, GridOrder, edits, (at, Number(place + 1)));
             }

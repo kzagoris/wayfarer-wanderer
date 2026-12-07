@@ -422,11 +422,15 @@ after the extraction.
   - `SetLayoutManager` rewrites the layout's attributes as IntelliJ writes them new, keeps `<margin>` for
     GridLayoutManager only, and rewrites every child's constraints. Grid ↔ GridBag keeps the cells; anything else
     becomes one column of rows, the regions in turn, flow order, or cards.
-- `Forms/FormDropTargets`: the grid's row and column stretches come from the real `PreviewBox`es (rows that nothing
-  shows share the room left evenly). A point in an empty cell lights the cell. Over a component it lights a row line
-  or a column line on the side the point is nearest. Past the last row or column it lights a line there. An empty
-  panel's first drop is always cell 0,0. BorderLayout splits the box into quarters by region; FlowLayout and tool
-  bars go by box middles.
+- `Forms/FormDropTargets`: the grid's cells come from the previewer (`PreviewBox.Rows`/`Columns`, GridLayoutManager's
+  `getYs`/`getHeights`), else from the real boxes (rows that nothing shows share the room left evenly). Since
+  2026-12-07 it follows IntelliJ's rule (`docs/swing-grid-editing.md`, step 1): within 4 screen pixels of a cell's
+  edge a new row or column (the column in a corner), in free space more than 15 past a component in its cell a span
+  insert (`FormPlace.Beside`, the neighbours spanning the new row or column; it goes in at the component's span
+  start or end, so beside one spanning two columns it lands past both), an empty cell lights the cell, and over a
+  component nothing. A grid's no-drop is final: `FormDesignerView.CanvasTargetAt` does not hand the point on to an
+  outer container (which could offer, say, an empty West the pointer is not at). An empty panel's first drop is
+  always cell 0,0. BorderLayout splits the box into quarters by region; FlowLayout and tool bars go by box middles.
 - `Designer/DesignerPalette<TEntry>` (`IDesignerPaletteEntry`) is the FXML palette, made generic. `FxmlPalette` and
   the new `FormPalette` are one-line subclasses, and the FXML tests pass unchanged.
 - `Forms/FormComponentTree` (moved out of `FormDesignerView.cs`): Delete (never the form's row), Alt+Up/Down,

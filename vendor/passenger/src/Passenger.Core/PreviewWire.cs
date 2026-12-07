@@ -61,8 +61,29 @@ public sealed record PreviewReply
 public sealed record PreviewNote(string Message, int? Line = null);
 
 /// <summary>An element of the file the frame draws: where its start tag is (line and column from 1, as XML readers count,
-/// at its name) and its box in the frame, in the design's units (the frame's pixels over its scale).</summary>
-public sealed record PreviewBox(int Line, int Column, double X, double Y, double Width, double Height);
+/// at its name) and its box in the frame, in the design's units (the frame's pixels over its scale). A grid container
+/// also gives its rows' (top to bottom) and columns' (left to right) cells as its layout placed them, gaps left out;
+/// null for anything else.</summary>
+public sealed record PreviewBox(int Line, int Column, double X, double Y, double Width, double Height)
+{
+    public IReadOnlyList<PreviewBand>? Rows { get; init; }
+
+    public IReadOnlyList<PreviewBand>? Columns { get; init; }
+
+    /// <summary>The same element, box and cells (the cells compared band by band, so one frame equals another drawn the
+    /// same).</summary>
+    public bool Equals(PreviewBox? other) =>
+        other is not null && (Line, Column, X, Y, Width, Height) == (other.Line, other.Column, other.X, other.Y, other.Width, other.Height)
+        && Same(Rows, other.Rows) && Same(Columns, other.Columns);
+
+    public override int GetHashCode() => HashCode.Combine(Line, Column, X, Y, Width, Height, Rows?.Count ?? -1, Columns?.Count ?? -1);
+
+    private static bool Same(IReadOnlyList<PreviewBand>? a, IReadOnlyList<PreviewBand>? b) =>
+        a is null ? b is null : b is not null && a.SequenceEqual(b);
+}
+
+/// <summary>A grid row's or column's stretch, from its start to its end, in the design's units.</summary>
+public sealed record PreviewBand(double Start, double End);
 
 public static class PreviewKinds
 {

@@ -1,4 +1,5 @@
 using Avalonia;
+using Passenger.Core;
 
 namespace WayfarerWanderer.App.Forms;
 
@@ -15,16 +16,39 @@ public enum FormZoneKind
 /// and the words that say it.</summary>
 public sealed record FormDropTarget(FormPlace Place, Rect Zone, string Words, bool Labelled);
 
-/// <summary>Where a point of the design drops into a container, found from the previewer's real boxes: a
-/// GridLayoutManager's empty cell, or a new row or column next to the component the point is over (on the side of it the
-/// point is nearest) or past the rows and columns drawn; a BorderLayout's region by the part of the container the point
-/// is in; a place among a FlowLayout's or a tool bar's children; the end of the others. Each gives the zone to light up
-/// in the design's units: an area, or a line (of no width or height) where a row or column goes in.</summary>
+/// <summary>Where a point of the design drops into a container, found from the previewer's real boxes. In a
+/// GridLayoutManager it follows IntelliJ's GUI Designer (<c>RadAbstractGridLayoutManager.getDropLocation</c>): the cell
+/// under the point, then a new row or column where the point is within <see cref="Edge"/> of that cell's edge (a column
+/// over a row in a corner), or in the free space more than <see cref="Clear"/> past the component in the cell (a span
+/// insert, <see cref="FormPlace.Beside"/>), else the cell itself where it is empty. A BorderLayout's region is found by
+/// the part of the container the point is in; a place among a FlowLayout's or a tool bar's children; the end of the
+/// others. Each gives the zone to light up in the design's units: an area, or a line (of no width or height) where a
+/// row or column goes in.</summary>
 public static class FormDropTargets
 {
+    /// <summary>How near a cell's edge, in screen pixels, a point inserts a row or column there (IntelliJ's
+    /// <c>EPSILON</c>).</summary>
+    public const double Edge = 4;
+
+    /// <summary>How much free space, in screen pixels, past a component in its cell a point must be for a row or column
+    /// to go in there (IntelliJ's <c>INSERT_RECT_MIN_SIZE</c>).</summary>
+    public const double Clear = 15;
+
+    private enum Insert
+    {
+        RowBefore,
+        RowAfter,
+        ColumnBefore,
+        ColumnAfter,
+    }
+
     /// <summary>Where a point drops into a GridLayoutManager container, whose box is given and whose children's boxes
-    /// <paramref name="boxOf"/> gives (null for one not drawn); <paramref name="moving"/> is passed over as it leaves.</summary>
-    public static (FormPlace Place, Rect Zone, FormZoneKind Kind)? InGrid(FormNode grid, Rect box, Func<FormNode, Rect?> boxOf, Point at, FormNode? moving)
+    /// <paramref name="boxOf"/> gives (null for one not drawn); <paramref name="moving"/> is passed over as it leaves.
+    /// The rows' and columns' cells are the previewer's (<paramref name="rowCells"/>, <paramref name="columnCells"/>)
+    /// where it gave as many as the grid has, else found from the children's boxes. <paramref name="zoom"/> is the
+    /// screen pixels a unit of the design is drawn at.</summary>
+    public static (FormPlace Place, Rect Zone, FormZoneKind Kind)? InGrid(FormNode grid, Rect box, Func<FormNode, Rect?> boxOf, Point at, FormNode? moving,
+        IReadOnlyList<PreviewBand>? rowCells = null, IReadOnlyList<PreviewBand>? columnCells = null, double zoom = 1)
     {
         ArgumentNullException.ThrowIfNull(grid);
         ArgumentNullException.ThrowIfNull(boxOf);
@@ -33,6 +57,8 @@ public static class FormDropTargets
             // The first drop into an empty panel takes its first cell, wherever it lands.
             return (FormPlace.Cell(grid, 0, 0), box, FormZoneKind.Area);
         }
+        double edge = Edge / Math.Max(zoom, 0.01);
+        double clear = Clear / Math.Max(zoom, 0.01);
         (int rows, int columns) = FormTextEdits.CountsOf(grid);
         List<(FormNode Node, Rect Box)> drawn = [];
         foreach (FormNode child in grid.Children)
@@ -42,39 +68,102 @@ public static class FormDropTargets
                 drawn.Add((child, childBox));
             }
         }
-        (double Start, double End)[] rowBands = Bands(rows, drawn.Select(d => (FormTextEdits.CellOf(d.Node).Row, FormTextEdits.CellOf(d.Node).RowSpan, d.Box.Top, d.Box.Bottom)), box.Top, box.Bottom);
-        (double Start, double End)[] columnBands = Bands(columns, drawn.Select(d => (FormTextEdits.CellOf(d.Node).Column, FormTextEdits.CellOf(d.Node).ColumnSpan, d.Box.Left, d.Box.Right)), box.Left, box.Right);
-        int row = Find(rowBands, at.Y, out bool inRow);
-        int column = Find(columnBands, at.X, out bool inColumn);
-        if (inRow && inColumn)
+        (double Start, double End)[] rowBands = rowCells?.Count == rows
+            ? [.. rowCells.Select(b => (b.Start, b.End))]
+            : Bands(rows, drawn.Select(d => (FormTextEdits.CellOf(d.Node).Row, FormTextEdits.CellOf(d.Node).RowSpan, d.Box.Top, d.Box.Bottom)), box.Top, box.Bottom);
+        (double Start, double End)[] columnBands = columnCells?.Count == columns
+            ? [.. columnCells.Select(b => (b.Start, b.End))]
+            : Bands(columns, drawn.Select(d => (FormTextEdits.CellOf(d.Node).Column, FormTextEdits.CellOf(d.Node).ColumnSpan, d.Box.Left, d.Box.Right)), box.Left, box.Right);
+        int row = Pick(rowBands, at.Y);
+        int column = Pick(columnBands, at.X);
+        Rect cell = new(columnBands[column].Start, rowBands[row].Start,
+            Math.Max(0, columnBands[column].End - columnBands[column].Start), Math.Max(0, rowBands[row].End - rowBands[row].Start));
+        double dy = at.Y - cell.Top;
+        double dx = at.X - cell.Left;
+        Insert? insert = null;
+        if (dy < edge)
         {
-            Rect cell = new(columnBands[column].Start, rowBands[row].Start, columnBands[column].End - columnBands[column].Start, rowBands[row].End - rowBands[row].Start);
+            insert = Insert.RowBefore;
+        }
+        else if (cell.Height - dy < edge)
+        {
+            insert = Insert.RowAfter;
+        }
+        if (dx < edge)
+        {
+            insert = Insert.ColumnBefore;
+        }
+        else if (cell.Width - dx < edge)
+        {
+            insert = Insert.ColumnAfter;
+        }
+        FormNode? beside = null;
+        Rect own = default;
+        if (insert is null)
+        {
             if (FormTextEdits.Occupant(grid, row, column, moving) is not { } occupant)
             {
                 return (FormPlace.Cell(grid, row, column), cell, FormZoneKind.Area);
             }
-            Rect over = boxOf(occupant) is { Width: > 0, Height: > 0 } own ? own : cell;
-            (int r, int c, int rs, int cs) = FormTextEdits.CellOf(occupant);
-            double fx = Math.Clamp((at.X - over.X) / over.Width, 0, 1);
-            double fy = Math.Clamp((at.Y - over.Y) / over.Height, 0, 1);
-            if (Math.Min(fy, 1 - fy) <= Math.Min(fx, 1 - fx))
+            own = boxOf(occupant) is { Width: > 0, Height: > 0 } drawnBox ? drawnBox : cell;
+            if (at.Y < own.Top - clear)
             {
-                int newRow = fy < 0.5 ? r : r + rs;
-                FormPlace place = FormPlace.NewRow(grid, newRow, column);
-                return FormTextEdits.GridPlaceIsFree(grid, place, moving) ? (place, RowLine(box, rowBands, newRow), FormZoneKind.RowLine) : null;
+                insert = Insert.RowBefore;
             }
-            int newColumn = fx < 0.5 ? c : c + cs;
-            FormPlace colPlace = FormPlace.NewColumn(grid, row, newColumn);
-            return FormTextEdits.GridPlaceIsFree(grid, colPlace, moving) ? (colPlace, ColumnLine(box, columnBands, newColumn), FormZoneKind.ColumnLine) : null;
+            else if (at.Y > own.Bottom + clear)
+            {
+                insert = Insert.RowAfter;
+            }
+            if (at.X < own.Left - clear)
+            {
+                insert = Insert.ColumnBefore;
+            }
+            else if (at.X > own.Right + clear)
+            {
+                insert = Insert.ColumnAfter;
+            }
+            if (insert is null)
+            {
+                // Over the component itself: no place, as in IntelliJ.
+                return null;
+            }
+            beside = occupant;
         }
-        if (inColumn || !inRow)
+        bool isRow = insert is Insert.RowBefore or Insert.RowAfter;
+        // At a cell's edge the new row or column goes in at that edge; beside a component, at its span's start or end
+        // (IntelliJ's span insert), which a component spanning several cells puts past the hovered one.
+        (int spanRow, int spanColumn, int rowSpan, int columnSpan) = beside is null ? (row, column, 1, 1) : FormTextEdits.CellOf(beside);
+        int index = insert switch
         {
-            int under = Math.Clamp(column, 0, columns - 1);
-            FormPlace place = FormPlace.NewRow(grid, row, inColumn ? column : under);
-            return FormTextEdits.GridPlaceIsFree(grid, place, moving) ? (place, RowLine(box, rowBands, row), FormZoneKind.RowLine) : null;
+            Insert.RowBefore => spanRow,
+            Insert.RowAfter => spanRow + rowSpan,
+            Insert.ColumnBefore => spanColumn,
+            _ => spanColumn + columnSpan,
+        };
+        FormPlace place = (isRow ? FormPlace.NewRow(grid, index, column) : FormPlace.NewColumn(grid, row, index)) with { Beside = beside };
+        if (!FormTextEdits.GridPlaceIsFree(grid, place, moving))
+        {
+            return null;
         }
-        FormPlace insertCol = FormPlace.NewColumn(grid, row, column);
-        return FormTextEdits.GridPlaceIsFree(grid, insertCol, moving) ? (insertCol, ColumnLine(box, columnBands, column), FormZoneKind.ColumnLine) : null;
+        if (beside is not null && FormTextEdits.SpreadOf(grid, place, moving).Count > 0)
+        {
+            // The free space the new component takes, the neighbours spanning over its new row or column: in the
+            // component's cells along the insert, the hovered cell across it.
+            (double top, double bottom) = isRow ? Spanned(rowBands, spanRow, rowSpan) : (cell.Top, cell.Bottom);
+            (double left, double right) = isRow ? (cell.Left, cell.Right) : Spanned(columnBands, spanColumn, columnSpan);
+            Rect space = insert switch
+            {
+                Insert.RowBefore => new Rect(left, top, right - left, Math.Max(0, own.Top - top)),
+                Insert.RowAfter => new Rect(left, own.Bottom, right - left, Math.Max(0, bottom - own.Bottom)),
+                Insert.ColumnBefore => new Rect(left, top, Math.Max(0, own.Left - left), bottom - top),
+                _ => new Rect(own.Right, top, Math.Max(0, right - own.Right), bottom - top),
+            };
+            return (place, space, FormZoneKind.Area);
+        }
+        place = place with { Beside = null };
+        return isRow
+            ? (place, new Rect(cell.Left, Between(rowBands, index, box.Top, box.Bottom), cell.Width, 0), FormZoneKind.RowLine)
+            : (place, new Rect(Between(columnBands, index, box.Left, box.Right), cell.Top, 0, cell.Height), FormZoneKind.ColumnLine);
     }
 
     /// <summary>The BorderLayout region a point is in (a quarter of the container's box at each side, the middle
@@ -199,31 +288,27 @@ public static class FormDropTargets
         return bands;
     }
 
-    /// <summary>The band a value is in (inside), else the index a new band there would take.</summary>
-    private static int Find((double Start, double End)[] bands, double value, out bool inside)
+    /// <summary>The band a value falls in as IntelliJ finds a cell: the first that ends past it, else the last. A value
+    /// in the gap before a band is that band's, before its start.</summary>
+    private static int Pick((double Start, double End)[] bands, double value)
     {
         for (int i = 0; i < bands.Length; i++)
         {
-            if (value >= bands[i].Start && value <= bands[i].End && bands[i].End > bands[i].Start)
+            if (value < bands[i].End)
             {
-                inside = true;
-                return i;
-            }
-            if (value < bands[i].Start)
-            {
-                inside = false;
                 return i;
             }
         }
-        inside = false;
-        return bands.Length;
+        return bands.Length - 1;
     }
 
-    private static Rect RowLine(Rect box, (double Start, double End)[] bands, int row) =>
-        new(box.X, Between(bands, row, box.Top, box.Bottom), box.Width, 0);
-
-    private static Rect ColumnLine(Rect box, (double Start, double End)[] bands, int column) =>
-        new(Between(bands, column, box.Left, box.Right), box.Y, 0, box.Height);
+    /// <summary>From the start of the first band of a span to the end of its last, the span cut to the bands there are.</summary>
+    private static (double Start, double End) Spanned((double Start, double End)[] bands, int at, int span)
+    {
+        int first = Math.Clamp(at, 0, bands.Length - 1);
+        int last = Math.Clamp(at + Math.Max(1, span) - 1, first, bands.Length - 1);
+        return (bands[first].Start, Math.Max(bands[first].Start, bands[last].End));
+    }
 
     /// <summary>Where a new band at an index goes: between the bands either side of it.</summary>
     private static double Between((double Start, double End)[] bands, int index, double low, double high) =>

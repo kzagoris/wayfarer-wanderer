@@ -45,6 +45,7 @@ final class FormRenderer implements Preview.Drawing<Wire.Request> {
     /** Maximum pixels in one rendered PNG (4096 × 4096 = 16 MP, ~64 MiB ARGB) so a large request cannot OOM the JVM. */
     private static final long MAX_PIXELS = 16_777_216L;
     private static final String GET_ROOT = "$$$getRootComponent$$$";
+    private static final String GRID_LAYOUT_MANAGER = "com.intellij.uiDesigner.core.GridLayoutManager";
 
     private final FormStandIns standIns = new FormStandIns();
 
@@ -166,7 +167,10 @@ final class FormRenderer implements Preview.Drawing<Wire.Request> {
             if (box == null) {
                 continue;
             }
-            boxes.add(new Wire.Box(part.element().line, part.element().column + 1, box.x, box.y, box.width, box.height));
+            List<Wire.Band> rows = component instanceof Container container ? cells(container, root, true) : null;
+            List<Wire.Band> columns = rows == null ? null : cells((Container) component, root, false);
+            boxes.add(new Wire.Box(part.element().line, part.element().column + 1, box.x, box.y, box.width, box.height,
+                columns == null ? null : rows, columns));
         }
         return Wire.Reply.frame(sequence, Png.encode(pixels, pixelsWide, pixelsHigh), scale, boxes, compiled.notes());
     }
@@ -193,6 +197,32 @@ final class FormRenderer implements Preview.Drawing<Wire.Request> {
             value = value.getClass().getMethod(GET_ROOT).invoke(value);
         }
         return value instanceof Component component ? component : null;
+    }
+
+    /** A GridLayoutManager container's rows' (or columns') cells as its last layout placed them, in {@code root}
+     *  coordinates, gaps left out; null for a container with another layout, or one not laid out yet. Read by name, as
+     *  IntelliJ's own designer reads them ({@code getYs}, {@code getHeights}), whichever loader the runtime came from. */
+    private static List<Wire.Band> cells(Container container, Component root, boolean rows) {
+        Object layout = container.getLayout();
+        if (layout == null || !GRID_LAYOUT_MANAGER.equals(layout.getClass().getName())) {
+            return null;
+        }
+        try {
+            int[] starts = (int[]) layout.getClass().getMethod(rows ? "getYs" : "getXs").invoke(layout);
+            int[] sizes = (int[]) layout.getClass().getMethod(rows ? "getHeights" : "getWidths").invoke(layout);
+            if (starts == null || sizes == null || starts.length != sizes.length || starts.length == 0) {
+                return null;
+            }
+            java.awt.Point origin = container == root ? new java.awt.Point() : SwingUtilities.convertPoint(container, 0, 0, root);
+            double offset = rows ? origin.y : origin.x;
+            List<Wire.Band> bands = new ArrayList<>(starts.length);
+            for (int i = 0; i < starts.length; i++) {
+                bands.add(new Wire.Band(offset + starts[i], offset + starts[i] + sizes[i]));
+            }
+            return bands;
+        } catch (ReflectiveOperationException | ClassCastException error) {
+            return null;
+        }
     }
 
     /** The component's visible rectangle in {@code root} coordinates, clipped to every ancestor container up to

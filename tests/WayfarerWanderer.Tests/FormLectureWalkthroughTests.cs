@@ -241,8 +241,7 @@ public sealed class FormLectureWalkthroughTests
         FormNode panel = designer.Model.Root;
         FormNode field = await lecture.DropAsync("JTextField", Lecture.Center(lecture.BoxOf(panel)), "cell 0, 0", boxes: 2);
         lecture.Type(field, FormInspector.FieldName, "results");
-        Rect fieldBox = lecture.BoxOf(lecture.Node("results"));
-        FormNode button = await lecture.DropAsync("JButton", new Point(fieldBox.Center.X, fieldBox.Bottom - 1), "new row 1", boxes: 3);
+        FormNode button = await lecture.DropAsync("JButton", lecture.Under(lecture.Node("results")), "new row 1", boxes: 3);
         lecture.Type(button, FormInspector.FieldName, "runMe");
         lecture.Type(lecture.Node("runMe"), "text", "Run Me");
         await lecture.DrawnAsync(boxes: 3);
@@ -282,13 +281,11 @@ public sealed class FormLectureWalkthroughTests
         FormNode user = await lecture.DropAsync("JLabel", Lecture.Center(lecture.BoxOf(designer.Model.Root!)), "cell 0, 0", boxes: 2);
         lecture.Type(user, "text", "Username:");
         await lecture.DrawnAsync(boxes: 2);
-        Rect userBox = lecture.BoxOf(lecture.Labelled("Username:"));
-        FormNode name = await lecture.DropAsync("JTextField", new Point(userBox.Right - 1, userBox.Center.Y), "new column 1", boxes: 3);
+        FormNode name = await lecture.DropAsync("JTextField", lecture.RightOf(lecture.Labelled("Username:")), "new column 1", boxes: 3);
         lecture.Type(name, FormInspector.FieldName, "usernameField");
 
         // Password's label in a new row under it, its field in the empty cell beside it.
-        userBox = lecture.BoxOf(lecture.Labelled("Username:"));
-        FormNode pass = await lecture.DropAsync("JLabel", new Point(userBox.Center.X, userBox.Bottom - 1), "new row 1", boxes: 4);
+        FormNode pass = await lecture.DropAsync("JLabel", lecture.Under(lecture.Labelled("Username:")), "new row 1", boxes: 4);
         lecture.Type(pass, "text", "Password:");
         await lecture.DrawnAsync(boxes: 4);
         Rect passBox = lecture.BoxOf(lecture.Labelled("Password:"));
@@ -297,8 +294,7 @@ public sealed class FormLectureWalkthroughTests
         lecture.Type(secret, FormInspector.FieldName, "passwordField");
 
         // Login under the password's label (a new row), Reset in the empty cell beside it.
-        passBox = lecture.BoxOf(lecture.Labelled("Password:"));
-        FormNode login = await lecture.DropAsync("JButton", new Point(passBox.Center.X, passBox.Bottom - 1), "new row 2", boxes: 6);
+        FormNode login = await lecture.DropAsync("JButton", lecture.Under(lecture.Labelled("Password:")), "new row 2", boxes: 6);
         lecture.Type(login, FormInspector.FieldName, "loginButton");
         lecture.Type(lecture.Node("loginButton"), "text", "Login");
         await lecture.DrawnAsync(boxes: 6);
@@ -409,18 +405,15 @@ public sealed class FormLectureWalkthroughTests
         lecture.Type(label, FormInspector.FieldName, "displayLabel");
         lecture.Type(lecture.Node("displayLabel"), "text", "0");
         await lecture.DrawnAsync(boxes: 2);
-        Rect labelBox = lecture.BoxOf(lecture.Node("displayLabel"));
-        FormNode plus = await lecture.DropAsync("JButton", new Point(labelBox.Center.X, labelBox.Bottom - 1), "new row 1", boxes: 3);
+        FormNode plus = await lecture.DropAsync("JButton", lecture.Under(lecture.Node("displayLabel")), "new row 1", boxes: 3);
         lecture.Type(plus, FormInspector.FieldName, "plusButton");
         lecture.Type(lecture.Node("plusButton"), "text", "+");
         await lecture.DrawnAsync(boxes: 3);
-        Rect plusBox = lecture.BoxOf(lecture.Node("plusButton"));
-        FormNode minus = await lecture.DropAsync("JButton", new Point(plusBox.Center.X, plusBox.Bottom - 1), "new row 2", boxes: 4);
+        FormNode minus = await lecture.DropAsync("JButton", lecture.Under(lecture.Node("plusButton")), "new row 2", boxes: 4);
         lecture.Type(minus, FormInspector.FieldName, "minusButton");
         lecture.Type(lecture.Node("minusButton"), "text", "-");
         await lecture.DrawnAsync(boxes: 4);
-        Rect minusBox = lecture.BoxOf(lecture.Node("minusButton"));
-        FormNode reset = await lecture.DropAsync("JButton", new Point(minusBox.Center.X, minusBox.Bottom - 1), "new row 3", boxes: 5);
+        FormNode reset = await lecture.DropAsync("JButton", lecture.Under(lecture.Node("minusButton")), "new row 3", boxes: 5);
         lecture.Type(reset, FormInspector.FieldName, "resetButton");
         lecture.Type(lecture.Node("resetButton"), "text", "Reset");
         await lecture.DrawnAsync(boxes: 5);
@@ -469,18 +462,15 @@ public sealed class FormLectureWalkthroughTests
         FormNode name = await lecture.DropAsync("JTextField", Lecture.Center(lecture.BoxOf(designer.Model.Root!)), "cell 0, 0", boxes: 2);
         lecture.Type(name, FormInspector.FieldName, "nameField");
         await lecture.DrawnAsync(boxes: 2);
-        Rect nameBox = lecture.BoxOf(lecture.Node("nameField"));
-        FormNode greet = await lecture.DropAsync("JButton", new Point(nameBox.Center.X, nameBox.Bottom - 1), "new row 1", boxes: 3);
+        FormNode greet = await lecture.DropAsync("JButton", lecture.Under(lecture.Node("nameField")), "new row 1", boxes: 3);
         lecture.Type(greet, FormInspector.FieldName, "greetBtn");
         lecture.Type(lecture.Node("greetBtn"), "text", "Χαιρετισμός");
         await lecture.DrawnAsync(boxes: 3);
-        Rect greetBox = lecture.BoxOf(lecture.Node("greetBtn"));
-        FormNode clear = await lecture.DropAsync("JButton", new Point(greetBox.Center.X, greetBox.Bottom - 1), "new row 2", boxes: 4);
+        FormNode clear = await lecture.DropAsync("JButton", lecture.Under(lecture.Node("greetBtn")), "new row 2", boxes: 4);
         lecture.Type(clear, FormInspector.FieldName, "clearBtn");
         lecture.Type(lecture.Node("clearBtn"), "text", "Καθαρισμός");
         await lecture.DrawnAsync(boxes: 4);
-        Rect clearBox = lecture.BoxOf(lecture.Node("clearBtn"));
-        FormNode message = await lecture.DropAsync("JLabel", new Point(clearBox.Center.X, clearBox.Bottom - 1), "new row 3", boxes: 5);
+        FormNode message = await lecture.DropAsync("JLabel", lecture.Under(lecture.Node("clearBtn")), "new row 3", boxes: 5);
         lecture.Type(message, FormInspector.FieldName, "messageLabel");
         lecture.Type(lecture.Node("messageLabel"), "text", " ");
         await lecture.DrawnAsync(boxes: 5);
@@ -530,21 +520,18 @@ public sealed class FormLectureWalkthroughTests
         FormNode input = await lecture.DropAsync("JTextField", Lecture.Center(lecture.BoxOf(designer.Model.Root!)), "cell 0, 0", boxes: 2);
         lecture.Type(input, FormInspector.FieldName, "inputField");
         await lecture.DrawnAsync(boxes: 2);
-        Rect inputBox = lecture.BoxOf(lecture.Node("inputField"));
-        FormNode box = await lecture.DropAsync("JComboBox", new Point(inputBox.Center.X, inputBox.Bottom - 1), "new row 1", boxes: 3);
+        FormNode box = await lecture.DropAsync("JComboBox", lecture.Under(lecture.Node("inputField")), "new row 1", boxes: 3);
         Assert.Equal("comboBox1", box.Binding);
         Assert.Contains("    private JComboBox comboBox1;\n", lecture.Text("TempConverter.java"), StringComparison.Ordinal);
         lecture.Type(box, FormInspector.FieldName, "directionBox");
         lecture.Type(lecture.Node("directionBox"), FormInspector.Items, "Celsius → Fahrenheit\nFahrenheit → Celsius");
         await lecture.DrawnAsync(boxes: 3);
         Assert.Equal(["Celsius → Fahrenheit", "Fahrenheit → Celsius"], lecture.Node("directionBox").Properties.Single(p => p.Name == "model").Items);
-        Rect comboBox = lecture.BoxOf(lecture.Node("directionBox"));
-        FormNode convert = await lecture.DropAsync("JButton", new Point(comboBox.Center.X, comboBox.Bottom - 1), "new row 2", boxes: 4);
+        FormNode convert = await lecture.DropAsync("JButton", lecture.Under(lecture.Node("directionBox")), "new row 2", boxes: 4);
         lecture.Type(convert, FormInspector.FieldName, "convertBtn");
         lecture.Type(lecture.Node("convertBtn"), "text", "Μετατροπή");
         await lecture.DrawnAsync(boxes: 4);
-        Rect convertBox = lecture.BoxOf(lecture.Node("convertBtn"));
-        FormNode result = await lecture.DropAsync("JLabel", new Point(convertBox.Center.X, convertBox.Bottom - 1), "new row 3", boxes: 5);
+        FormNode result = await lecture.DropAsync("JLabel", lecture.Under(lecture.Node("convertBtn")), "new row 3", boxes: 5);
         lecture.Type(result, FormInspector.FieldName, "resultLabel");
         lecture.Type(lecture.Node("resultLabel"), "text", "Αποτέλεσμα: ");
         await lecture.DrawnAsync(boxes: 5);
@@ -878,6 +865,24 @@ public sealed class FormLectureWalkthroughTests
         }
 
         public static Rect Rect(PreviewBox box) => new(box.X, box.Y, box.Width, box.Height);
+
+        /// <summary>Just inside the middle of the bottom edge of a component's cell: where IntelliJ puts a new row under
+        /// it.</summary>
+        public Point Under(FormNode node) => new(CellOf(node).Center.X, CellOf(node).Bottom - 1);
+
+        /// <summary>Just inside the middle of the right edge of a component's cell: where IntelliJ puts a new column right
+        /// of it.</summary>
+        public Point RightOf(FormNode node) => new(CellOf(node).Right - 1, CellOf(node).Center.Y);
+
+        /// <summary>A grid child's cells, as the previewer's frame gives its grid's rows and columns.</summary>
+        public Rect CellOf(FormNode node)
+        {
+            FormNode grid = node.Parent!;
+            PreviewBox drawn = Assert.Single(Last!.Elements!, b => b.Line == grid.Span.Line && b.Column == grid.Span.Column + 1);
+            Assert.True(drawn.Rows is not null && drawn.Columns is not null, "the previewer gave the grid no cells");
+            (int r, int c, int rs, int cs) = FormTextEdits.CellOf(node);
+            return new Rect(drawn.Columns![c].Start, drawn.Rows![r].Start, drawn.Columns[c + cs - 1].End - drawn.Columns[c].Start, drawn.Rows[r + rs - 1].End - drawn.Rows[r].Start);
+        }
 
         public static Point Center(Rect box) => box.Center;
 

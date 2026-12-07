@@ -47,7 +47,11 @@ public sealed class FormPreviewWireTests
         };
         (string frameLine, PreviewReply frame) = await previewer.DrawAsync(unbuilt, cancel);
         Assert.True(frame.Kind == PreviewKinds.Frame, frameLine[..Math.Min(frameLine.Length, 400)]);
-        Assert.Equal(new PreviewBox(3, 4, 0, 0, 320, 120), frame.Elements![0]);
+        Assert.Equal(new PreviewBox(3, 4, 0, 0, 320, 120), frame.Elements![0] with { Rows = null, Columns = null });
+        // The GridLayoutManager panel's cells: two rows and one column, as its layout placed them.
+        Assert.Equal(2, frame.Elements[0].Rows!.Count);
+        Assert.Equal(new PreviewBand(0, 320), Assert.Single(frame.Elements[0].Columns!));
+        Assert.Null(frame.Elements[2].Rows);
         Assert.Equal(19, frame.Elements[2].Line);
         PreviewNote note = Assert.Single(frame.Notes!);
         Assert.StartsWith("lab.RoundButton is not on the module's classpath", note.Message, StringComparison.Ordinal);

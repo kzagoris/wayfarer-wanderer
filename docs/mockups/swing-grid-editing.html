@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Wayfarer Wanderer — Swing designer: rows and columns by mouse (after IntelliJ)</title>
+<style>
+:root {
+  --night: #0c1719; --night-2: #122124; --night-3: #192d31; --teal: #103d40;
+  --line: #243c41; --line-2: #335258; --snow: #eef4f4; --fog: #9cb3b6; --muted: #698185;
+  --amber: #ffbe50; --amber-soft: rgba(255,190,80,.16); --err: #f07a7a; --ok: #8ee09c;
+  --metal: #eeeeee; --metal-line: #b8cfe5; --metal-ink: #333333; --grid: #7aa7d6;
+  --mono: "JetBrains Mono", "Cascadia Mono", ui-monospace, monospace;
+  --sans: "Inter", "Segoe UI", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 26px 30px 30px; background: var(--night); color: var(--snow); font: 12.5px/1.45 var(--sans); width: 1440px; }
+h1 { font-size: 21px; font-weight: 800; letter-spacing: -.02em; margin: 0 0 4px; }
+h1 em { font-style: normal; color: var(--amber); }
+.lede { margin: 0 0 18px; color: var(--fog); font-size: 13px; max-width: 1180px; }
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+.card { background: var(--night-2); border: 1px solid var(--line-2); border-radius: 12px; padding: 14px 16px 14px; }
+.card h2 { margin: 0 0 2px; font-size: 14px; display: flex; gap: 8px; align-items: baseline; }
+.step { font: 600 11px/1 var(--mono); padding: 3px 7px; border-radius: 5px; background: var(--teal); border: 1px solid rgba(255,190,80,.45); color: var(--amber); }
+.src { font: 11px/1.3 var(--mono); color: var(--muted); margin: 0 0 10px; }
+.stage { position: relative; height: 250px; background: #0f1d20; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.note { margin: 10px 0 0; color: var(--fog); font-size: 12px; }
+.note b { color: var(--snow); font-weight: 600; }
+
+/* Metal form */
+.form { position: absolute; background: var(--metal); border: 1px solid #9aa; }
+.lbl { position: absolute; color: var(--metal-ink); font: 12px/22px "Segoe UI", sans-serif; }
+.tf { position: absolute; height: 22px; background: #fff; border: 1px solid #7a8a99; }
+.btn { position: absolute; height: 24px; border: 1px solid #7a8a99; border-radius: 2px; background: linear-gradient(#fdfdfd, #d8e3ee); color: var(--metal-ink); font: 12px/22px "Segoe UI", sans-serif; text-align: center; }
+.cell { position: absolute; border: 1px dashed var(--grid); }
+.sel { outline: 2px solid #3d7fd6; outline-offset: 1px; }
+.hdl { position: absolute; width: 7px; height: 7px; background: #3d7fd6; border: 1px solid #fff; }
+
+/* Feedback */
+.vbar { position: absolute; width: 6px; background: var(--amber); border-radius: 2px; box-shadow: 0 0 0 1px rgba(0,0,0,.25); }
+.hbar { position: absolute; height: 6px; background: var(--amber); border-radius: 2px; box-shadow: 0 0 0 1px rgba(0,0,0,.25); }
+.vbar::before, .vbar::after, .hbar::before, .hbar::after { content: ""; position: absolute; border: 6px solid transparent; }
+.vbar::before { top: -10px; left: -3px; border-top-color: var(--amber); border-bottom: 0; }
+.vbar::after { bottom: -10px; left: -3px; border-bottom-color: var(--amber); border-top: 0; }
+.hbar::before { left: -10px; top: -3px; border-left-color: var(--amber); border-right: 0; }
+.hbar::after { right: -10px; top: -3px; border-right-color: var(--amber); border-left: 0; }
+.area { position: absolute; background: var(--amber-soft); border: 2px solid var(--amber); border-radius: 3px; }
+.hot { position: absolute; background: repeating-linear-gradient(45deg, rgba(255,190,80,.38) 0 3px, transparent 3px 6px); }
+.tip { position: absolute; background: var(--night); color: var(--amber); border: 1px solid rgba(255,190,80,.6); font: 11px/1 var(--mono); padding: 5px 7px; border-radius: 5px; white-space: nowrap; }
+.ghost { position: absolute; height: 22px; border: 1px dashed #333; background: rgba(255,255,255,.55); color: #333; font: 11px/20px "Segoe UI", sans-serif; padding: 0 6px; }
+.cursor { position: absolute; width: 0; height: 0; border-left: 7px solid transparent; border-right: 7px solid transparent; border-bottom: 14px solid #fff; transform: rotate(-30deg); filter: drop-shadow(0 1px 1px #000); }
+.anno { position: absolute; color: var(--fog); font: 10.5px/1.25 var(--mono); }
+.anno.amber { color: var(--amber); }
+
+/* Captions (row/column headers) */
+.cap { position: absolute; background: #1a2c30; border: 1px solid var(--line-2); }
+.capcell { position: absolute; border-right: 1px solid var(--line-2); border-bottom: 1px solid var(--line-2); color: var(--fog); font: 10px/1 var(--mono); display: flex; align-items: center; justify-content: center; }
+.capcell.on { background: rgba(61,127,214,.55); color: #fff; }
+.grow { color: var(--amber); }
+.menu { position: absolute; background: var(--night-3); border: 1px solid var(--line-2); border-radius: 7px; padding: 4px; box-shadow: 0 10px 28px rgba(0,0,0,.6); font-size: 12px; min-width: 196px; }
+.menu div { padding: 5px 10px; border-radius: 4px; display: flex; justify-content: space-between; gap: 14px; }
+.menu div span { color: var(--muted); font: 10.5px var(--mono); }
+.menu div.on { background: var(--teal); color: var(--amber); }
+.menu hr { border: 0; border-top: 1px solid var(--line); margin: 3px 4px; }
+.arrow { position: absolute; color: var(--amber); font: 700 22px/1 var(--sans); }
+.mini-h { position: absolute; color: var(--muted); font: 600 10.5px/1 var(--sans); letter-spacing: .06em; text-transform: uppercase; }
+</style>
+</head>
+<body>
+<h1>Swing designer — <em>rows and columns by mouse</em>, the way IntelliJ's GUI Designer does it</h1>
+<p class="lede">Six gestures read from IntelliJ's UI Designer source (<span style="font-family:var(--mono)">plugins/ui-designer</span>, GridLayoutManager forms). We already have 1 and 2 for rows only. The column zone is a thin bar with no words, and nothing besides a drop can add, split or delete a row or column. 3–6 are new.</p>
+
+<div class="grid">
+
+<!-- 1. Cell edge → insert row/column -->
+<div class="card">
+  <h2><span class="step">1</span> Drop on a cell's edge → new row or column</h2>
+  <p class="src">RadAbstractGridLayoutManager.getDropLocation · EPSILON = 4 px</p>
+  <div class="stage">
+    <div class="form" style="left:30px;top:30px;width:330px;height:150px"></div>
+    <div class="cell" style="left:44px;top:44px;width:110px;height:54px"></div>
+    <div class="cell" style="left:154px;top:44px;width:192px;height:54px"></div>
+    <div class="cell" style="left:44px;top:98px;width:110px;height:68px"></div>
+    <div class="cell" style="left:154px;top:98px;width:192px;height:68px"></div>
+    <!-- hot bands: the 4px (here drawn wider) edge strips of the hovered cell -->
+    <div class="hot" style="left:44px;top:44px;width:110px;height:7px"></div>
+    <div class="hot" style="left:44px;top:91px;width:110px;height:7px"></div>
+    <div class="hot" style="left:44px;top:44px;width:7px;height:54px"></div>
+    <div class="hot" style="left:147px;top:44px;width:7px;height:54px"></div>
+    <div class="lbl" style="left:56px;top:60px">Username</div>
+    <div class="tf" style="left:164px;top:60px;width:170px"></div>
+    <div class="lbl" style="left:56px;top:120px">Password</div>
+    <div class="tf" style="left:164px;top:120px;width:170px"></div>
+    <div class="vbar" style="left:151px;top:44px;height:54px"></div>
+    <div class="cursor" style="left:146px;top:70px"></div>
+    <div class="tip" style="left:120px;top:196px">+ JComboBox → panel1 (row 0, after col 0)</div>
+    <div class="anno" style="left:8px;top:8px">hatched = the cell's edge bands</div>
+  </div>
+  <p class="note">The <b>cell's</b> edges decide, not the component's: a 4 px band along each edge of the cell under the pointer. The column bands are checked last, so in a corner the column wins. The words say which row and column, for <b>columns as well as rows</b>.</p>
+</div>
+
+<!-- 2. Empty space beside a component → span insert -->
+<div class="card">
+  <h2><span class="step">2</span> Drop in the space beside a component</h2>
+  <p class="src">GridInsertLocation (span insert) · GridSpanInsertProcessor · INSERT_RECT_MIN_SIZE = 15</p>
+  <div class="stage">
+    <div class="form" style="left:30px;top:30px;width:330px;height:150px"></div>
+    <div class="cell" style="left:44px;top:44px;width:302px;height:54px"></div>
+    <div class="cell" style="left:44px;top:98px;width:302px;height:68px"></div>
+    <div class="btn" style="left:56px;top:58px;width:90px">Save</div>
+    <div class="tf" style="left:56px;top:120px;width:278px"></div>
+    <div class="area" style="left:163px;top:47px;width:180px;height:48px"></div>
+    <div class="ghost" style="left:200px;top:60px">JButton</div>
+    <div class="cursor" style="left:232px;top:80px"></div>
+    <div class="tip" style="left:124px;top:196px">+ JButton → panel1 (row 0, after col 0)</div>
+    <div class="anno amber" style="left:60px;top:8px">space right of “Save” &gt; 15 px → a column there</div>
+  </div>
+  <p class="note">Space wider than 15 px past the component, inside its cell, is a drop zone for a <b>new column (or row) right there</b>. The neighbours in that column get one more span, so the text field below still reaches across and <b>nothing else moves</b>.</p>
+</div>
+
+<!-- 3. Caption strips + menu -->
+<div class="card">
+  <h2><span class="step">3</span> Row and column headers on the chosen grid</h2>
+  <p class="src">GridCaptionPanel · RadGridLayoutManager.getCaptionActions</p>
+  <div class="stage">
+    <!-- column caption -->
+    <div class="cap" style="left:58px;top:16px;width:300px;height:18px"></div>
+    <div class="capcell" style="left:58px;top:16px;width:100px;height:18px">0</div>
+    <div class="capcell on" style="left:158px;top:16px;width:200px;height:18px">1 <span class="grow">&nbsp;↔</span></div>
+    <!-- row caption -->
+    <div class="cap" style="left:38px;top:34px;width:20px;height:140px"></div>
+    <div class="capcell" style="left:38px;top:34px;width:20px;height:60px">0</div>
+    <div class="capcell" style="left:38px;top:94px;width:20px;height:80px">1</div>
+    <div class="form" style="left:58px;top:34px;width:300px;height:140px"></div>
+    <div class="cell" style="left:58px;top:34px;width:100px;height:60px"></div>
+    <div class="cell" style="left:158px;top:34px;width:200px;height:60px;background:rgba(61,127,214,.13)"></div>
+    <div class="cell" style="left:58px;top:94px;width:100px;height:80px"></div>
+    <div class="cell" style="left:158px;top:94px;width:200px;height:80px;background:rgba(61,127,214,.13)"></div>
+    <div class="lbl" style="left:68px;top:52px">Username</div>
+    <div class="tf" style="left:168px;top:52px;width:178px"></div>
+    <div class="lbl" style="left:68px;top:118px">Password</div>
+    <div class="tf" style="left:168px;top:118px;width:178px"></div>
+    <div class="menu" style="left:196px;top:40px">
+      <div>Insert column before this</div>
+      <div>Insert column after this</div>
+      <div class="on">Split column</div>
+      <hr>
+      <div>Delete column <span>Delete</span></div>
+    </div>
+    <div class="anno" style="left:8px;top:196px">click = choose the column · Shift/Ctrl+click = more<br>right-click = menu · drag a header = move it</div>
+  </div>
+  <p class="note">When a grid panel (or anything in it) is chosen, a strip along its top and one down its left side show its columns and rows. They make columns <b>as easy to reach as rows</b>. <b>↔</b> marks a column that grows.</p>
+</div>
+
+<!-- 4. Split -->
+<div class="card">
+  <h2><span class="step">4</span> Split column: one column becomes two</h2>
+  <p class="src">GridChangeUtil.splitCell — insert after, widen whatever ends in it</p>
+  <div class="stage">
+    <div class="mini-h" style="left:14px;top:10px">before</div>
+    <div class="form" style="left:14px;top:28px;width:170px;height:120px"></div>
+    <div class="cell" style="left:20px;top:34px;width:158px;height:52px"></div>
+    <div class="cell" style="left:20px;top:86px;width:158px;height:56px"></div>
+    <div class="btn" style="left:30px;top:48px;width:138px">OK</div>
+    <div class="tf" style="left:30px;top:104px;width:138px"></div>
+    <div class="arrow" style="left:194px;top:72px">→</div>
+    <div class="mini-h" style="left:222px;top:10px">after Split column 0</div>
+    <div class="form" style="left:222px;top:28px;width:170px;height:120px"></div>
+    <div class="cell" style="left:228px;top:34px;width:79px;height:52px"></div>
+    <div class="cell" style="left:307px;top:34px;width:79px;height:52px"></div>
+    <div class="cell" style="left:228px;top:86px;width:79px;height:56px"></div>
+    <div class="cell" style="left:307px;top:86px;width:79px;height:56px"></div>
+    <div class="btn" style="left:238px;top:48px;width:138px">OK</div>
+    <div class="tf" style="left:238px;top:104px;width:138px"></div>
+    <div class="anno" style="left:228px;top:156px">OK, field: col-span 1 → 2</div>
+    <div class="anno amber" style="left:14px;top:182px">then drag a component's handle in to free half (5),<br>or drop on the new column's edge (1)</div>
+  </div>
+  <p class="note">Split adds a column right after this one and widens every component that <b>ends</b> in it by one, so the form looks the same and you have one more column. <b>Split row</b> does the same for rows. Insert before/after adds an empty row or column without widening anything.</p>
+</div>
+
+<!-- 5. Handles → span -->
+<div class="card">
+  <h2><span class="step">5</span> Drag a handle across cells → span</h2>
+  <p class="src">ResizeProcessor.getGridSpanGridRect · isGridSpanDropAllowed</p>
+  <div class="stage">
+    <div class="form" style="left:30px;top:30px;width:330px;height:150px"></div>
+    <div class="cell" style="left:44px;top:44px;width:100px;height:54px"></div>
+    <div class="cell" style="left:144px;top:44px;width:100px;height:54px"></div>
+    <div class="cell" style="left:244px;top:44px;width:102px;height:54px"></div>
+    <div class="cell" style="left:44px;top:98px;width:100px;height:68px"></div>
+    <div class="cell" style="left:144px;top:98px;width:100px;height:68px"></div>
+    <div class="cell" style="left:244px;top:98px;width:102px;height:68px"></div>
+    <div class="lbl" style="left:54px;top:60px">Notes</div>
+    <div class="tf sel" style="left:154px;top:60px;width:80px"></div>
+    <div class="hdl" style="left:149px;top:56px"></div><div class="hdl" style="left:231px;top:56px"></div>
+    <div class="hdl" style="left:149px;top:79px"></div><div class="hdl" style="left:231px;top:79px"></div>
+    <div class="hdl" style="left:231px;top:67px"></div>
+    <div class="area" style="left:146px;top:46px;width:198px;height:118px"></div>
+    <div class="cursor" style="left:330px;top:150px"></div>
+    <div class="tip" style="left:120px;top:196px">JTextField: 2 rows × 2 columns</div>
+  </div>
+  <p class="note">The chosen component's corner and edge handles snap to <b>whole cells</b>. Dragging one sets row, column, row-span and col-span. A stretch that would cover another component is refused (no-drop cursor).</p>
+</div>
+
+<!-- 6. Header drag → move, Delete -->
+<div class="card">
+  <h2><span class="step">6</span> Drag a header → move a row or column</h2>
+  <p class="src">GridCaptionPanel DnD · GridChangeUtil.moveCells · deleteRowOrColumn</p>
+  <div class="stage">
+    <div class="cap" style="left:58px;top:16px;width:300px;height:18px"></div>
+    <div class="capcell" style="left:58px;top:16px;width:100px;height:18px">0</div>
+    <div class="capcell" style="left:158px;top:16px;width:100px;height:18px">1</div>
+    <div class="capcell on" style="left:258px;top:16px;width:100px;height:18px">2</div>
+    <div class="form" style="left:58px;top:34px;width:300px;height:110px"></div>
+    <div class="cell" style="left:58px;top:34px;width:100px;height:110px"></div>
+    <div class="cell" style="left:158px;top:34px;width:100px;height:110px"></div>
+    <div class="cell" style="left:258px;top:34px;width:100px;height:110px;background:rgba(61,127,214,.13)"></div>
+    <div class="btn" style="left:70px;top:76px;width:76px">Back</div>
+    <div class="btn" style="left:170px;top:76px;width:76px">Next</div>
+    <div class="btn" style="left:270px;top:76px;width:76px">Cancel</div>
+    <div class="vbar" style="left:55px;top:34px;height:110px"></div>
+    <div class="anno amber" style="left:20px;top:156px">dragging header 2 → before column 0</div>
+    <div class="anno" style="left:20px;top:184px">Delete on a chosen header removes the row/column<br>(an empty one goes at once; one holding components asks<br>first and deletes them; the grid's last one cannot go)</div>
+  </div>
+  <p class="note">Rows and columns are moved by their headers, carrying everything in them. This is also the fix for “deleting an emptied row or column” in <b>docs/todo.md</b>.</p>
+</div>
+
+</div>
+</body>
+</html>
