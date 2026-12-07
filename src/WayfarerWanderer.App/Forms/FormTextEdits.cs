@@ -743,6 +743,32 @@ public static class FormTextEdits
         return Made(edits, null, 0, values.Length == 1 ? $"Set {values[0].Name}" : "Set constraints", node.NameStart);
     }
 
+    /// <summary>Gives a GridLayoutManager child a new cell range (row, column, row span and column span) in one edit, as
+    /// IntelliJ's span handles do (<c>ResizeProcessor</c>). Null where the range is the one it has, leaves the grid (the
+    /// handles never grow it), or overlaps another child (<c>isGridSpanDropAllowed</c>). The child stays chosen.</summary>
+    public static FormEdit? SetSpan(FormDocumentModel model, FormNode node, int row, int column, int rowSpan, int columnSpan)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        ArgumentNullException.ThrowIfNull(node);
+        if (node.Parent is not { } grid || HoldsOf(grid) != FormHolds.Grid || node.Constraints?.Grid is null
+            || CellOf(node) == (row, column, rowSpan, columnSpan) || !SpanIsFree(grid, row, column, rowSpan, columnSpan, node))
+        {
+            return null;
+        }
+        return SetGrid(model, node, ("row", Number(row)), ("column", Number(column)), ("row-span", Number(rowSpan)), ("col-span", Number(columnSpan)))
+            is { } edit ? edit with { Words = $"Resize {node.SimpleName}" } : null;
+    }
+
+    /// <summary>Whether a cell range lies inside a GridLayoutManager container's rows and columns and no child other than
+    /// <paramref name="except"/> is in any of its cells.</summary>
+    public static bool SpanIsFree(FormNode grid, int row, int column, int rowSpan, int columnSpan, FormNode? except = null)
+    {
+        ArgumentNullException.ThrowIfNull(grid);
+        (int rows, int columns) = CountsOf(grid);
+        return row >= 0 && column >= 0 && rowSpan >= 1 && columnSpan >= 1 && row + rowSpan <= rows && column + columnSpan <= columns
+            && !OverlapsSibling(grid, row, column, rowSpan, columnSpan, except);
+    }
+
     /// <summary>Sets a component's minimum, preferred or maximum size in its grid constraint (<c>&lt;preferred-size
     /// width="150" height="-1"/&gt;</c>), or removes it for null or -1 × -1.</summary>
     public static FormEdit? SetSize(FormDocumentModel model, FormNode node, string which, FormSize? size)
@@ -1080,7 +1106,7 @@ public static class FormTextEdits
         return true;
     }
 
-    private static bool OverlapsSibling(FormNode grid, int row, int column, int rowSpan, int columnSpan, FormNode except)
+    private static bool OverlapsSibling(FormNode grid, int row, int column, int rowSpan, int columnSpan, FormNode? except)
     {
         foreach (FormNode child in grid.Children)
         {

@@ -17,6 +17,10 @@ namespace WayfarerWanderer.App.Forms;
 /// <summary>What a form designer drag carries: a palette entry to insert, or a component of the form to move.</summary>
 public sealed record FormCarried(FormPaletteEntry? Entry, FormNode? Node);
 
+/// <summary>A GridLayoutManager child's selection handle dragged: the child, the handle, where the press was and the
+/// child's box then, both in the design's units.</summary>
+public sealed record FormSpanDrag(FormNode Node, DesignerHandle Handle, Point From, Rect Box);
+
 /// <summary>A component's field name changed by the designer (set or removed in the Property editor, or given as a
 /// component went in): the node as the text now reads, the name it had (null for none) and the one it has (null for
 /// none). The bound class follows it (<see cref="FormBoundClass"/>).</summary>
@@ -40,7 +44,10 @@ public sealed record FormBindingChange(FormNode Node, string? Was, string? Now)
 /// the component's menu (<see cref="MenuFor"/>: Create Listener…), and Ctrl+O on the designer's sides asks for a listener
 /// of the chosen component, as in IntelliJ's GUI Designer. The chosen GridLayoutManager panel (or the one holding the
 /// chosen component) has row and column captions round its box (<see cref="Captions"/>), whose rows and columns are
-/// chosen, inserted, split and deleted from them.</summary>
+/// chosen, inserted, split and deleted from them. A chosen child of such a grid has eight selection handles
+/// (<see cref="Handles"/>) that snap to whole cells as they are dragged, the range lit and named
+/// (<c>JTextField: 2 rows × 2 columns</c>) and set as one undo step on release; a range over another component is
+/// refused with the no-drop cursor (IntelliJ's <c>ResizeProcessor</c>).</summary>
 public sealed class FormDesignerView
 {
     /// <summary>How thick the bar lit where a row or column goes in is, in the surface's units: IntelliJ's 4 each side of
@@ -50,6 +57,7 @@ public sealed class FormDesignerView
     private readonly CodeEditor editor;
     private readonly Visual surface;
     private readonly DragGesture<FormCarried> gesture;
+    private readonly DragGesture<FormSpanDrag> spanGesture;
     private TextDocument? document;
     private FormNode? selected;
     private bool applying;
@@ -72,6 +80,16 @@ public sealed class FormDesignerView
         Canvas = canvas;
         gesture = new DragGesture<FormCarried>(surface, Overlay, PlaceAt, DropCarried);
         gesture.DraggingChanged += (_, drag) => IsDragging = drag.Dragging;
+        spanGesture = new DragGesture<FormSpanDrag>(surface, Overlay, SpanZoneAt, DropSpan);
+        spanGesture.DraggingChanged += (_, drag) =>
+        {
+            IsDragging = drag.Dragging;
+            if (!drag.Dragging)
+            {
+                SpanShown = null;
+                Handles.Release();
+            }
+        };
 
         // The palette over the tree, sharing the height (the tree a little more), the hairline between them dragged.
         Left = new Grid { MinWidth = 180, RowDefinitions = new RowDefinitions("4*,1,5*") };
@@ -150,7 +168,8 @@ public sealed class FormDesignerView
         // The press still picks it (the frame's click), so a press without a drag chooses it alone.
         canvas.AddHandler(InputElement.PointerPressedEvent, (_, e) =>
         {
-            if (!ReferenceEquals(e.Source, Captions) && CanvasNodeAt(e.GetPosition(canvas)) is { Parent.Kind: not FormNodeKind.Form } node)
+            if (!ReferenceEquals(e.Source, Captions) && !ReferenceEquals(e.Source, Handles)
+                && CanvasNodeAt(e.GetPosition(canvas)) is { Parent.Kind: not FormNodeKind.Form } node)
             {
                 gesture.Begin(new FormCarried(null, node), e);
             }
@@ -186,10 +205,32 @@ public sealed class FormDesignerView
                 if (e.Key == Key.Escape && IsDragging)
                 {
                     gesture.Cancel();
+                    spanGesture.Cancel();
                     e.Handled = true;
                 }
             }, RoutingStrategies.Tunnel);
         }
+
+        // The chosen grid child's span handles, over the canvas and the captions (a layer added later goes under).
+        canvas.AddLayer(Handles);
+        Handles.Box = HandlesBox;
+        Handles.Pressed += (_, press) => PressHandle(press);
+        Handles.AddHandler(InputElement.PointerMovedEvent, (_, e) => spanGesture.Continue(e), RoutingStrategies.Bubble, handledEventsToo: true);
+        Handles.AddHandler(InputElement.PointerReleasedEvent, (_, e) =>
+        {
+            if (spanGesture.End(e))
+            {
+                e.Handled = true;
+            }
+            Handles.Release();
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
+        Handles.AddHandler(InputElement.PointerCaptureLostEvent, (_, _) =>
+        {
+            spanGesture.Cancel();
+            Handles.Release();
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
+        canvas.Model.Changed += (_, _) => Handles.InvalidateVisual();
+        canvas.SizeChanged += (_, _) => Handles.InvalidateVisual();
 
         // The chosen grid's row and column captions, over the canvas.
         canvas.AddLayer(Captions);
@@ -245,6 +286,13 @@ public sealed class FormDesignerView
 
     /// <summary>The chosen grid's row and column captions, laid over the canvas.</summary>
     public FormGridCaptions Captions { get; } = new();
+
+    /// <summary>The chosen grid child's selection handles, laid over the canvas.</summary>
+    public DesignerHandles Handles { get; } = new();
+
+    /// <summary>What a span handle's drag lights up, in IntelliJ's words (<c>JTextField: 2 rows × 2 columns</c>), while it
+    /// does; null where none is dragged or the range is refused.</summary>
+    public string? SpanShown { get; private set; }
 
     /// <summary>The GridLayoutManager container whose captions show: the one chosen, or the one holding the component
     /// chosen; null for none.</summary>
@@ -346,6 +394,7 @@ public sealed class FormDesignerView
             document.Changed -= OnTextChanged;
         }
         gesture.Cancel();
+        spanGesture.Cancel();
         document = text;
         if (document is not null)
         {
@@ -912,8 +961,87 @@ public sealed class FormDesignerView
         return Apply(edit);
     }
 
-    /// <summary>The chosen captions lit.</summary>
-    private void ShowCells() => Captions.Show(cellsRows, [.. cells]);
+    /// <summary>The chosen captions lit, and the handles drawn round what is chosen now.</summary>
+    private void ShowCells()
+    {
+        Captions.Show(cellsRows, [.. cells]);
+        Handles.InvalidateVisual();
+    }
+
+    /// <summary>The chosen node where it is a drawn child of a GridLayoutManager container, whose handles span it.</summary>
+    private FormNode? Spanned =>
+        selected is { Kind: not FormNodeKind.Form, Constraints.Grid: not null, Parent: { } parent } node && FormTextEdits.HoldsOf(parent) == FormHolds.Grid ? node : null;
+
+    /// <summary>The handles' box: the chosen grid child's, as the canvas draws it, in the handles' coordinates.</summary>
+    private Rect? HandlesBox()
+    {
+        if (Model is null || !Canvas.IsEffectivelyVisible || Canvas.Zoom <= 0 || Spanned is not { } node || BoxOf(node) is not { } box)
+        {
+            return null;
+        }
+        Rect view = Canvas.ViewRectOf(box);
+        return Canvas.TranslatePoint(view.TopLeft, Handles) is { } at ? new Rect(at, view.Size) : view;
+    }
+
+    /// <summary>A handle pressed: a span drag begins from it, the handles taking the pointer.</summary>
+    private void PressHandle(DesignerHandlePress press)
+    {
+        if (Spanned is not { } node || BoxOf(node) is not { } box)
+        {
+            return;
+        }
+        spanGesture.Begin(new FormSpanDrag(node, press.Handle, DesignOf(press.Press.GetPosition(Canvas)), box), press.Press, Handles);
+    }
+
+    /// <summary>A point of the canvas in the design's units, off the frame too.</summary>
+    private Point DesignOf(Point inCanvas)
+    {
+        Point origin = Canvas.ViewRectOf(default).TopLeft;
+        double zoom = Math.Max(Canvas.Zoom, 0.01);
+        return new Point((inCanvas.X - origin.X) / zoom, (inCanvas.Y - origin.Y) / zoom);
+    }
+
+    /// <summary>The cell range a span drag reaches with the pointer at a point of the surface, the range's stretch in the
+    /// surface's coordinates, and whether it is refused (another component in it); null where the child or its grid is
+    /// gone or not drawn.</summary>
+    private (FormNode Node, (int Row, int Column, int RowSpan, int ColumnSpan) Range, Rect Zone, bool Refused)? SpanAt(FormSpanDrag drag, Point at)
+    {
+        if (Model is not { } model || model.NodeNamedAt(drag.Node.NameStart) is not { Parent: { } grid } node || FormTextEdits.HoldsOf(grid) != FormHolds.Grid
+            || BoxOf(grid) is not { } gridBox || surface.TranslatePoint(at, Canvas) is not { } inCanvas)
+        {
+            return null;
+        }
+        ((double Start, double End)[] rows, (double Start, double End)[] columns) = FormDropTargets.BandsOf(grid, gridBox, BoxOf, DrawnOf(grid)?.Box.Rows, DrawnOf(grid)?.Box.Columns);
+        (int Row, int Column, int RowSpan, int ColumnSpan) range = FormDropTargets.SpanDragged(FormTextEdits.CellOf(node), drag.Box, drag.Handle, DesignOf(inCanvas) - drag.From, rows, columns,
+            FormDropTargets.Edge / Math.Max(Canvas.Zoom, 0.01));
+        Rect zone = Surface(Canvas, Canvas.ViewRectOf(FormDropTargets.RangeBox(range, rows, columns)));
+        return (node, range, zone, !FormTextEdits.SpanIsFree(grid, range.Row, range.Column, range.RowSpan, range.ColumnSpan, node));
+    }
+
+    /// <summary>What a span drag lights up: the cell range, named as IntelliJ's <c>resize.feedback</c> names it; nothing,
+    /// and the no-drop cursor, where it is refused.</summary>
+    private DropZone? SpanZoneAt(FormSpanDrag drag, Point at)
+    {
+        if (SpanAt(drag, at) is not { } span || span.Refused)
+        {
+            Handles.Refused = true;
+            SpanShown = null;
+            return null;
+        }
+        Handles.Refused = false;
+        SpanShown = string.Create(CultureInfo.InvariantCulture,
+            $"{span.Node.SimpleName}: {span.Range.RowSpan} {(span.Range.RowSpan == 1 ? "row" : "rows")} × {span.Range.ColumnSpan} {(span.Range.ColumnSpan == 1 ? "column" : "columns")}");
+        return new DropZone(span.Zone, SpanShown);
+    }
+
+    /// <summary>A span drag let go: the child given the range in one undo step, unless it is refused or unchanged.</summary>
+    private void DropSpan(FormSpanDrag drag, Point at)
+    {
+        if (Model is { } model && SpanAt(drag, at) is { Refused: false } span)
+        {
+            Apply(FormTextEdits.SetSpan(model, span.Node, span.Range.Row, span.Range.Column, span.Range.RowSpan, span.Range.ColumnSpan));
+        }
+    }
 
     /// <summary>Whether two nodes are the same grid as the text has stood: by id, else by where their names are.</summary>
     private static bool SameGrid(FormNode? a, FormNode? b) =>

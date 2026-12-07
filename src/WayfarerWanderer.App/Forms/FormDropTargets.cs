@@ -1,5 +1,6 @@
 using Avalonia;
 using Passenger.Core;
+using WayfarerWanderer.App.Designer;
 
 namespace WayfarerWanderer.App.Forms;
 
@@ -179,6 +180,59 @@ public static class FormDropTargets
         return (rowBands, columnBands);
     }
 
+    /// <summary>The cell range a GridLayoutManager child's selection handle gives, dragged by <paramref name="by"/> from
+    /// the child's box (in the design's units), as IntelliJ's span handles snap to whole cells (<c>ResizeProcessor</c>):
+    /// each edge the handle moves goes to the row or column its new place is in (a start edge to the band it is before
+    /// the end of, an end edge to the last band it is past the start of), the far edge staying put, so the range keeps
+    /// at least one cell and never leaves the grid's <paramref name="rowBands"/> and <paramref name="columnBands"/>
+    /// (from <see cref="BandsOf"/>). Rows (or columns) the pointer has moved no more than <paramref name="slop"/>
+    /// across (or along) keep their span, so a corner dragged one way changes that way's span alone.</summary>
+    public static (int Row, int Column, int RowSpan, int ColumnSpan) SpanDragged((int Row, int Column, int RowSpan, int ColumnSpan) cell, Rect box,
+        DesignerHandle handle, Vector by, (double Start, double End)[] rowBands, (double Start, double End)[] columnBands, double slop = 0)
+    {
+        ArgumentNullException.ThrowIfNull(rowBands);
+        ArgumentNullException.ThrowIfNull(columnBands);
+        (int top, int bottom) = Ends(cell.Row, cell.RowSpan, rowBands.Length);
+        (int left, int right) = Ends(cell.Column, cell.ColumnSpan, columnBands.Length);
+        // An axis the pointer has not moved along (within the slop) keeps its span: a component painted short of its
+        // cells (top-aligned in two rows) would otherwise shrink to the cells its box is in.
+        bool across = Math.Abs(by.Y) > slop;
+        bool along = Math.Abs(by.X) > slop;
+        if (across && handle.HasFlag(DesignerHandle.Top))
+        {
+            top = Math.Min(Pick(rowBands, box.Top + by.Y), bottom);
+        }
+        if (across && handle.HasFlag(DesignerHandle.Bottom))
+        {
+            bottom = Math.Max(PickEnd(rowBands, box.Bottom + by.Y), top);
+        }
+        if (along && handle.HasFlag(DesignerHandle.Left))
+        {
+            left = Math.Min(Pick(columnBands, box.Left + by.X), right);
+        }
+        if (along && handle.HasFlag(DesignerHandle.Right))
+        {
+            right = Math.Max(PickEnd(columnBands, box.Right + by.X), left);
+        }
+        return (top, left, bottom - top + 1, right - left + 1);
+
+        static (int First, int Last) Ends(int at, int span, int count)
+        {
+            int first = Math.Clamp(at, 0, Math.Max(0, count - 1));
+            return (first, Math.Clamp(at + span - 1, first, Math.Max(first, count - 1)));
+        }
+    }
+
+    /// <summary>A cell range's stretch of the design: from the start of its first row and column to the end of its last.</summary>
+    public static Rect RangeBox((int Row, int Column, int RowSpan, int ColumnSpan) range, (double Start, double End)[] rowBands, (double Start, double End)[] columnBands)
+    {
+        ArgumentNullException.ThrowIfNull(rowBands);
+        ArgumentNullException.ThrowIfNull(columnBands);
+        (double top, double bottom) = Spanned(rowBands, range.Row, range.RowSpan);
+        (double left, double right) = Spanned(columnBands, range.Column, range.ColumnSpan);
+        return new Rect(left, top, right - left, bottom - top);
+    }
+
     /// <summary>The BorderLayout region a point is in (a quarter of the container's box at each side, the middle
     /// Center) and that region's part of the box; null where another component holds it.</summary>
     public static (FormPlace Place, Rect Zone)? InBorder(FormNode container, Rect box, Point at, FormNode? moving)
@@ -313,6 +367,20 @@ public static class FormDropTargets
             }
         }
         return bands.Length - 1;
+    }
+
+    /// <summary>The band an end edge at a value falls in: the last that starts at or before it, else the first. A value in
+    /// the gap past a band is that band's, past its end.</summary>
+    private static int PickEnd((double Start, double End)[] bands, double value)
+    {
+        for (int i = bands.Length - 1; i > 0; i--)
+        {
+            if (value >= bands[i].Start)
+            {
+                return i;
+            }
+        }
+        return 0;
     }
 
     /// <summary>From the start of the first band of a span to the end of its last, the span cut to the bands there are.</summary>

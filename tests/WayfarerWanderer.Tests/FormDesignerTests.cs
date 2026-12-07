@@ -10,6 +10,7 @@ using Passenger.Core;
 using Passenger.Text;
 using SkiaSharp;
 using WayfarerWanderer.App;
+using WayfarerWanderer.App.Designer;
 using WayfarerWanderer.App.Forms;
 using WayfarerWanderer.App.Previews;
 using WayfarerWanderer.App.Shell;
@@ -1097,6 +1098,188 @@ public sealed class FormDesignerTests : IDisposable
             window.Close();
         }
     }
+
+    [AvaloniaFact]
+    public async Task ASpanHandleDraggedIntoTheNextRowSpansItInOneUndoStepAndOneOverAnotherComponentIsRefused()
+    {
+        // The login grid with an empty row 2: rows 10–40, 50–80 and 85–115, columns 10–90 and 100–190.
+        string tall = Login.Replace("row-count=\"2\"", "row-count=\"3\"", StringComparison.Ordinal);
+        stub.Placed["27dc6"] = new PreviewBox(0, 0, 0, 0, 200, 120) { Rows = [new(10, 40), new(50, 80), new(85, 115)], Columns = [new(10, 90), new(100, 190)] };
+        stub.Placed["1abe1"] = new PreviewBox(0, 0, 10, 10, 60, 30);
+        stub.Placed["f1e1d"] = new PreviewBox(0, 0, 100, 10, 90, 30);
+        stub.Placed["0b0b0"] = new PreviewBox(0, 0, 10, 50, 180, 30);
+        EditorWindow window = await OpenAsync(tall);
+        try
+        {
+            FormDesignerView designer = window.FormDesigner;
+            TextDocument text = window.Editor.Document;
+
+            // The panel chosen has no handles; its button has eight, round its box.
+            designer.Choose(designer.Model!.Root!);
+            Settle(window);
+            Assert.Null(designer.Handles.HandleOf(DesignerHandle.Bottom));
+            designer.Choose(designer.Model!.Nodes.Single(n => n.Binding == "ok"));
+            Settle(window);
+            Assert.All(DesignerHandles.All, h => Assert.NotNull(designer.Handles.HandleOf(h)));
+            Point bottomMiddle = OnCanvas(designer, new Point(100, 80), window);
+            Assert.Equal(bottomMiddle.X, Handle(designer, DesignerHandle.Bottom, window).X, 3);
+            Assert.Equal(bottomMiddle.Y, Handle(designer, DesignerHandle.Bottom, window).Y, 3);
+
+            // Its bottom handle dragged into row 2: the two rows lit and named, then set as one edit.
+            Point from = Handle(designer, DesignerHandle.Bottom, window);
+            Point to = OnCanvas(designer, new Point(100, 100), window);
+            window.MouseDown(from, MouseButton.Left, RawInputModifiers.None);
+            window.MouseMove(from + new Point(0, 8), RawInputModifiers.LeftMouseButton);
+            window.MouseMove(to, RawInputModifiers.LeftMouseButton);
+            Assert.True(designer.IsDragging);
+            Assert.True(designer.Overlay.IsVisible);
+            Assert.Equal("JButton: 2 rows × 2 columns", designer.SpanShown);
+            Assert.False(designer.Handles.Refused);
+            window.MouseUp(to, MouseButton.Left, RawInputModifiers.None);
+            Settle(window);
+            Assert.False(designer.IsDragging);
+            Assert.False(designer.Overlay.IsVisible);
+            Assert.Null(designer.SpanShown);
+            string spanned = tall.Replace("row=\"1\" column=\"0\" row-span=\"1\" col-span=\"2\"", "row=\"1\" column=\"0\" row-span=\"2\" col-span=\"2\"", StringComparison.Ordinal);
+            Assert.Equal(spanned, text.Snapshot.ToString());
+            Assert.Equal("Resize JButton", window.StatusText);
+            Assert.Equal("JButton ok", designer.Selected?.Label);
+            Assert.Equal(spanned, stub.Requests[^1].Xaml);
+            text.Undo();
+            Assert.Equal(tall, text.Snapshot.ToString());
+            Assert.False(text.CanUndo);
+
+            // The field's bottom handle dragged into row 1, where the button is: refused, the no-drop cursor, nothing lit;
+            // let go there, nothing changes.
+            designer.Choose(designer.Model!.Nodes.Single(n => n.Binding == "user"));
+            Settle(window);
+            from = Handle(designer, DesignerHandle.Bottom, window);
+            Point over = OnCanvas(designer, new Point(145, 60), window);
+            window.MouseDown(from, MouseButton.Left, RawInputModifiers.None);
+            window.MouseMove(from + new Point(0, 8), RawInputModifiers.LeftMouseButton);
+            window.MouseMove(over, RawInputModifiers.LeftMouseButton);
+            Assert.True(designer.IsDragging);
+            Assert.True(designer.Handles.Refused);
+            Assert.Null(designer.SpanShown);
+            Assert.False(designer.Overlay.IsVisible);
+            window.MouseUp(over, MouseButton.Left, RawInputModifiers.None);
+            Settle(window);
+            Assert.False(designer.Handles.Refused);
+            Assert.Equal(tall, text.Snapshot.ToString());
+            Assert.False(text.CanUndo);
+
+            // A press on the button's body still moves it, not spans it: its handles stay out of the way.
+            designer.Choose(designer.Model!.Nodes.Single(n => n.Binding == "ok"));
+            Settle(window);
+            Point body = OnCanvas(designer, new Point(60, 65), window);
+            window.MouseDown(body, MouseButton.Left, RawInputModifiers.None);
+            window.MouseMove(body + new Point(0, 8), RawInputModifiers.LeftMouseButton);
+            window.MouseMove(OnCanvas(designer, new Point(100, 100), window), RawInputModifiers.LeftMouseButton);
+            Assert.True(designer.IsDragging);
+            Assert.Null(designer.SpanShown);
+            Assert.Equal("+ Drop JButton here (cell 2, 0)", designer.TargetAt(window.TranslatePoint(OnCanvas(designer, new Point(50, 100), window), (Visual)designer.Overlay.Parent!)!.Value, designer.Selected)?.Words);
+            window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            window.MouseUp(OnCanvas(designer, new Point(100, 100), window), MouseButton.Left, RawInputModifiers.None);
+            Settle(window);
+            Assert.Equal(tall, text.Snapshot.ToString());
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task EachOfTheEightHandlesGrowsTheSpanThatWayAndShrinksItBackAsOneUndoStepEach()
+    {
+        // A three by three grid with the field alone in its middle cell: rows 0–40, 40–80, 80–120; columns 0–66,
+        // 66–133, 133–200; the field drawn at 70, 45, 60 × 30.
+        string middle = OneField
+            .Replace("row-count=\"1\" column-count=\"1\"", "row-count=\"3\" column-count=\"3\"", StringComparison.Ordinal)
+            .Replace("row=\"0\" column=\"0\"", "row=\"1\" column=\"1\"", StringComparison.Ordinal);
+        stub.Placed["27dc6"] = new PreviewBox(0, 0, 0, 0, 200, 120) { Rows = [new(0, 40), new(40, 80), new(80, 120)], Columns = [new(0, 66), new(66, 133), new(133, 200)] };
+        stub.Placed["a1b2c"] = new PreviewBox(0, 0, 70, 45, 60, 30);
+        EditorWindow window = await OpenAsync(middle);
+        try
+        {
+            FormDesignerView designer = window.FormDesigner;
+            TextDocument text = window.Editor.Document;
+            designer.Choose(designer.Model!.Nodes.Single(n => n.Binding == "results"));
+            Settle(window);
+            (DesignerHandle Handle, (int, int, int, int) Grown, string Words)[] cases =
+            [
+                (DesignerHandle.TopLeft, (0, 0, 2, 2), "JTextField: 2 rows × 2 columns"),
+                (DesignerHandle.Top, (0, 1, 2, 1), "JTextField: 2 rows × 1 column"),
+                (DesignerHandle.TopRight, (0, 1, 2, 2), "JTextField: 2 rows × 2 columns"),
+                (DesignerHandle.Right, (1, 1, 1, 2), "JTextField: 1 row × 2 columns"),
+                (DesignerHandle.BottomRight, (1, 1, 2, 2), "JTextField: 2 rows × 2 columns"),
+                (DesignerHandle.Bottom, (1, 1, 2, 1), "JTextField: 2 rows × 1 column"),
+                (DesignerHandle.BottomLeft, (1, 0, 2, 2), "JTextField: 2 rows × 2 columns"),
+                (DesignerHandle.Left, (1, 0, 1, 2), "JTextField: 1 row × 2 columns"),
+            ];
+            foreach ((DesignerHandle handle, (int, int, int, int) grown, string words) in cases)
+            {
+                // Out by 45 each way the handle moves (into the outer row or column), then in by 10 (back to the middle).
+                Vector Toward(double by) => new(
+                    handle.HasFlag(DesignerHandle.Left) ? -by : handle.HasFlag(DesignerHandle.Right) ? by : 0,
+                    handle.HasFlag(DesignerHandle.Top) ? -by : handle.HasFlag(DesignerHandle.Bottom) ? by : 0);
+                Assert.Equal(words, Drag(handle, Toward(45)));
+                Assert.Equal(grown, FormTextEdits.CellOf(designer.Model!.Nodes.Single(n => n.Binding == "results")));
+                Assert.Equal("JTextField results", designer.Selected?.Label);
+                Assert.Equal("JTextField: 1 row × 1 column", Drag(handle, Toward(-10)));
+                Assert.Equal(middle, text.Snapshot.ToString());
+                text.Undo();
+                Assert.NotEqual(middle, text.Snapshot.ToString());
+                text.Undo();
+                Assert.Equal(middle, text.Snapshot.ToString());
+            }
+            Assert.False(text.CanUndo);
+
+            // Dragged far past the grid, a corner stops at its last row and column.
+            Assert.Equal("JTextField: 2 rows × 2 columns", Drag(DesignerHandle.BottomRight, new Vector(100, 100)));
+            Assert.Equal((1, 1, 2, 2), FormTextEdits.CellOf(designer.Model!.Nodes.Single(n => n.Binding == "results")));
+            Assert.Contains("row-count=\"3\" column-count=\"3\"", text.Snapshot.ToString(), StringComparison.Ordinal);
+        }
+        finally
+        {
+            window.Close();
+        }
+
+        // A handle pressed, moved by a design's vector (past the drag's threshold first), and let go: what it lit.
+        string? Drag(DesignerHandle handle, Vector by)
+        {
+            FormDesignerView designer = window.FormDesigner;
+            Point from = Handle(designer, handle, window);
+            Point to = from + (by * designer.Canvas.Zoom);
+            window.MouseDown(from, MouseButton.Left, RawInputModifiers.None);
+            window.MouseMove(from + (by * designer.Canvas.Zoom * 3), RawInputModifiers.LeftMouseButton);
+            window.MouseMove(to, RawInputModifiers.LeftMouseButton);
+            string? shown = designer.SpanShown;
+            window.MouseUp(to, MouseButton.Left, RawInputModifiers.None);
+            Settle(window);
+            return shown;
+        }
+    }
+
+    [AvaloniaFact]
+    public void OnANarrowComponentEachHandlesMiddleTakesThatHandleNotACornerReachingOverIt()
+    {
+        // Drawn 10 wide (or 4 × 4, zoomed out): the corners' squares and reach cover the top and bottom middles.
+        foreach (Rect box in new[] { new Rect(20, 20, 10, 30), new Rect(20, 20, 4, 4) })
+        {
+            DesignerHandles handles = new() { Box = () => box };
+            Assert.All(DesignerHandles.All, h => Assert.Equal(h, handles.HandleAt(handles.HandleOf(h)!.Value.Center)));
+        }
+        // Off the middles, the nearest handle still wins; past every reach, none.
+        DesignerHandles narrow = new() { Box = () => new Rect(20, 20, 10, 30) };
+        Assert.Equal(DesignerHandle.TopLeft, narrow.HandleAt(new Point(18, 19)));
+        Assert.Equal(DesignerHandle.Top, narrow.HandleAt(new Point(25.5, 21)));
+        Assert.Equal(DesignerHandle.None, narrow.HandleAt(new Point(25, 28)));
+    }
+
+    /// <summary>The middle of a selection handle as the window has it.</summary>
+    private static Point Handle(FormDesignerView designer, DesignerHandle handle, Visual window) =>
+        designer.Handles.TranslatePoint(designer.Handles.HandleOf(handle)!.Value.Center, window)!.Value;
 
     /// <summary>The login form's boxes and cells: rows 10–40 and 50–90, columns 10–90 and 100–190.</summary>
     private void PlaceLogin()

@@ -110,8 +110,18 @@ the components alone in a row or column (span 1; a spanning component counts for
 captions: the property sheet does not show a chosen row or column (GridLayoutManager rows have no properties of their
 own; that matters for FormLayout), and header drags (step 4) and line drags (step 6) are still to come.
 
-The list below is how it stood before step 1. Of its last three points, the headers and Insert/Split/Delete are now
-done; span handles and GridBag grids are still open.
+**Step 3 is done (2026-12-07).** A chosen child of a GridLayoutManager grid has eight selection handles
+(`Designer/DesignerHandles`, a layer over the canvas). Dragged, a handle's edges snap to whole cells of the same bands
+(`FormDropTargets.SpanDragged`: a start edge goes to the row or column it is before the end of, an end edge to the last
+one it is past the start of; at least one cell, never out of the grid; an axis the pointer has not moved along keeps
+its span). The range is lit with IntelliJ's words
+(`JTextField: 2 rows × 2 columns`), and on release `FormTextEdits.SetSpan` sets row, column, row-span and col-span in
+one undo step. A range over another component lights nothing, shows the no-drop cursor, and is not applied. Not done
+from IntelliJ: handles round components in other layouts (they would resize nothing in Wayfarer, so they are not
+drawn), and the handles do not show the component's new size live while dragged (only the range is lit).
+
+The list below is how it stood before step 1. Of its last three points, the headers, Insert/Split/Delete and span
+handles are now done; GridBag grids are still open.
 
 
 - `Forms/FormDropTargets.InGrid` already inserts rows **and** columns on a canvas drop (tested in
@@ -141,7 +151,7 @@ Each step can ship on its own and is testable headless, like the existing design
    after*, *Split* and *Delete* (row or column wording by strip). Delete key on a strip. Grow markers from
    `hsize-policy`/`vsize-policy` (Want Grow). New pure edits in `FormTextEdits`: `InsertCells`, `SplitCell`,
    `DeleteCells` (asks first when it holds components, through the view, like `FieldAsked`), each one undo step.
-3. **Span handles.** Handles on the chosen grid child that snap to cells, with a refused cursor on overlap. Edit via
+3. **Span handles** (done). Handles on the chosen grid child that snap to cells, with a refused cursor on overlap. Edit via
    `SetGrid` (row, column, row-span, col-span) in one step.
 4. **Move rows and columns by dragging headers.** `FormTextEdits.MoveCells`, renumbering the moved and passed-over
    components.

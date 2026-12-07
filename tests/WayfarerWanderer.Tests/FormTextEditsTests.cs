@@ -1,6 +1,7 @@
 using Avalonia;
 using Passenger.Core;
 using Passenger.Text;
+using WayfarerWanderer.App.Designer;
 using WayfarerWanderer.App.Forms;
 
 namespace WayfarerWanderer.Tests;
@@ -1090,6 +1091,86 @@ public sealed class FormTextEditsTests
     }
 
     /// <summary>Gives the ids given, in turn.</summary>
+    [Fact]
+    public void ASpanSetsRowColumnAndBothSpansInOneEditInsideTheGridAndOverNoOtherComponent()
+    {
+        string tall = Login.Replace("row-count=\"2\"", "row-count=\"3\"", StringComparison.Ordinal);
+        FormDocumentModel model = FormDocumentModel.Parse(tall);
+        FormNode button = model.Nodes.Single(n => n.Binding == "ok");
+        FormNode field = model.Nodes.Single(n => n.Binding == "user");
+
+        // The button grown into the empty row 2: its row span alone changes, the count stays.
+        FormEdit grown = FormTextEdits.SetSpan(model, button, 1, 0, 2, 2)!;
+        Assert.Equal(tall.Replace("row=\"1\" column=\"0\" row-span=\"1\" col-span=\"2\"", "row=\"1\" column=\"0\" row-span=\"2\" col-span=\"2\"", StringComparison.Ordinal),
+            Apply(tall, grown));
+        Assert.Equal("Resize JButton", grown.Words);
+        Assert.Equal(button.NameStart, grown.Select);
+
+        // Moved and shrunk at once (a top left handle): row, column and both spans in the one edit.
+        Assert.Equal(tall.Replace("row=\"1\" column=\"0\" row-span=\"1\" col-span=\"2\"", "row=\"2\" column=\"1\" row-span=\"1\" col-span=\"1\"", StringComparison.Ordinal),
+            Apply(tall, FormTextEdits.SetSpan(model, button, 2, 1, 1, 1)!));
+
+        // Over another component, out of the grid, unchanged, or not in a GridLayoutManager: nothing.
+        Assert.Null(FormTextEdits.SetSpan(model, field, 0, 1, 2, 1));
+        Assert.False(FormTextEdits.SpanIsFree(model.Root!, 0, 1, 2, 1, field));
+        Assert.Null(FormTextEdits.SetSpan(model, button, 1, 0, 3, 2));
+        Assert.Null(FormTextEdits.SetSpan(model, button, 1, 1, 1, 2));
+        Assert.Null(FormTextEdits.SetSpan(model, button, 1, 0, 1, 2));
+        Assert.Null(FormTextEdits.SetSpan(model, button, -1, 0, 1, 2));
+        Assert.Null(FormTextEdits.SetSpan(model, model.Root!, 0, 0, 1, 1));
+    }
+
+    [Fact]
+    public void AHandleDraggedSnapsItsEdgesToTheRowsAndColumnsTheyReachAndNeverLeavesTheGrid()
+    {
+        // Rows 10–40, 50–90 and 100–110; columns 10–90 and 100–190; the button in row 1 spanning both columns.
+        (double, double)[] rows = [(10, 40), (50, 90), (100, 110)];
+        (double, double)[] columns = [(10, 90), (100, 190)];
+        (int, int, int, int) button = (1, 0, 1, 2);
+        Rect box = new(10, 50, 180, 40);
+        (int, int, int, int) Dragged(DesignerHandle handle, double x, double y) =>
+            FormDropTargets.SpanDragged(button, box, handle, new Vector(x, y), rows, columns);
+
+        // Each edge to the row or column it reaches: grown, shrunk.
+        Assert.Equal((1, 0, 2, 2), Dragged(DesignerHandle.Bottom, 0, 15));
+        Assert.Equal((1, 0, 1, 2), Dragged(DesignerHandle.Bottom, 0, 5));
+        Assert.Equal((0, 0, 2, 2), Dragged(DesignerHandle.Top, 0, -45));
+        Assert.Equal((1, 0, 1, 1), Dragged(DesignerHandle.Right, -100, 0));
+        Assert.Equal((1, 1, 1, 1), Dragged(DesignerHandle.Left, 95, 0));
+        Assert.Equal((1, 0, 2, 1), Dragged(DesignerHandle.BottomRight, -100, 55));
+        Assert.Equal((0, 1, 2, 1), Dragged(DesignerHandle.TopLeft, 95, -45));
+        // A start edge in the gap before a column is still that column's; an end edge in the gap past one, that one's.
+        Assert.Equal((1, 0, 1, 2), Dragged(DesignerHandle.Left, 75, 0));
+        Assert.Equal((1, 1, 1, 1), Dragged(DesignerHandle.Left, 85, 0));
+        Assert.Equal((1, 0, 1, 1), Dragged(DesignerHandle.Right, -95, 0));
+        // Never past the far edge (one cell at least) nor out of the grid.
+        Assert.Equal((1, 1, 1, 1), Dragged(DesignerHandle.Left, 500, 0));
+        Assert.Equal((1, 0, 1, 2), Dragged(DesignerHandle.Top, 0, 500));
+        Assert.Equal((1, 0, 1, 2), Dragged(DesignerHandle.Bottom, 0, -500));
+        Assert.Equal((0, 0, 2, 2), Dragged(DesignerHandle.Top, 0, -500));
+        Assert.Equal((1, 0, 2, 2), Dragged(DesignerHandle.Bottom, 0, 500));
+        Assert.Equal((1, 0, 1, 2), Dragged(DesignerHandle.Right, 500, 0));
+        Assert.Equal(new Rect(10, 50, 180, 60), FormDropTargets.RangeBox((1, 0, 2, 2), rows, columns));
+    }
+
+    [Fact]
+    public void ACornerDraggedAlongOneAxisKeepsTheSpanOfTheOtherWhereThePaintedComponentDoesNotFillItsCells()
+    {
+        // A top-aligned button spanning rows 0–1 and columns 0–1, painted only in the top of row 0.
+        (double, double)[] rows = [(10, 40), (50, 90)];
+        (double, double)[] columns = [(10, 60), (70, 120), (130, 190)];
+        Rect painted = new(10, 10, 100, 25);
+
+        // Straight right (or with a hand's wobble under the slop): the columns grow, the two rows stay.
+        Assert.Equal((0, 0, 2, 3), FormDropTargets.SpanDragged((0, 0, 2, 2), painted, DesignerHandle.BottomRight, new Vector(40, 0), rows, columns));
+        Assert.Equal((0, 0, 2, 3), FormDropTargets.SpanDragged((0, 0, 2, 2), painted, DesignerHandle.BottomRight, new Vector(40, 1.5), rows, columns, slop: 4));
+        Assert.Equal((0, 0, 2, 3), FormDropTargets.SpanDragged((0, 0, 2, 2), painted, DesignerHandle.TopRight, new Vector(40, -1.5), rows, columns, slop: 4));
+        // Straight down from a corner: the rows follow the pointer, the columns stay.
+        Assert.Equal((0, 0, 1, 2), FormDropTargets.SpanDragged((0, 0, 2, 2), painted, DesignerHandle.BottomRight, new Vector(0, 5), rows, columns));
+        // A side handle moved across its axis changes nothing.
+        Assert.Equal((0, 0, 2, 2), FormDropTargets.SpanDragged((0, 0, 2, 2), painted, DesignerHandle.Bottom, new Vector(60, 0), rows, columns));
+    }
+
     private static Func<string> Ids(params string[] ids)
     {
         Queue<string> left = new(ids);

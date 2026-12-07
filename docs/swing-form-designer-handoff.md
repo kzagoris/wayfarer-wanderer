@@ -468,6 +468,21 @@ after the extraction.
   text and the captioned grid are all as they were when it asked; the keys come back to the strips after the popup
   (which otherwise hands them to the Project tool window's rows, where Ctrl+Z would undo a file deletion). Each edit
   is one undo step and keeps the chosen component chosen; Undo/Redo keys work on the strips.
+- Span handles (2026-12-07, `docs/swing-grid-editing.md` step 3, IntelliJ's `ResizeProcessor`): `Designer/DesignerHandles`
+  is a layer over the canvas (shared, not form-specific; FXML does not use it yet) drawing eight 7 px handles round a
+  box, taking the pointer on them alone (`ICustomHitTest`; where reaches overlap, on a narrow box or a zoomed-out
+  canvas, the nearest handle wins), with each handle's resize cursor and the no-drop cursor
+  while `Refused`. `FormDesignerView` gives it the chosen node's box where that node is a child of a GridLayoutManager
+  grid (no handles on the panel itself or in other layouts), and drags from a handle with a second
+  `DragGesture<FormSpanDrag>` over the same `DropOverlay`. `FormDropTargets.SpanDragged` snaps each moved edge to
+  whole cells of `BandsOf` (a start edge to the band it is before the end of, an end edge to the last band it is past
+  the start of; at least one cell, never out of the grid; an axis the pointer has moved no more than 4 screen pixels
+  along keeps its span, so a corner dragged straight right leaves the rows of a component painted short of its cells
+  alone), and the overlay lights the range (`RangeBox`) named
+  `JTextField: 2 rows × 2 columns` (`FormDesignerView.SpanShown`). A range over another component
+  (`FormTextEdits.SpanIsFree`) lights nothing and shows the no-drop cursor; let go there, nothing happens. On release
+  `FormTextEdits.SetSpan` writes row, column, row-span and col-span as one undo step (`Resize JButton`), the component
+  staying chosen. A press on the body away from the handles still moves the component.
 - Redraw: a designer edit, and any Undo/Redo, calls `DrawNow` at once. Text typed (or written by another tool)
   still waits out typing's pause, as Step 3's test asks.
 - Not done here: a picture compared with the mockup (none was taken this session); XY and FormLayout containers take no drops; a nested form is not on the palette.
