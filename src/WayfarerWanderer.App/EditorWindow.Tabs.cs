@@ -302,6 +302,7 @@ public sealed partial class EditorWindow
         Editor.Document = new TextDocument();
         Editor.Highlighter = null;
         Editor.IsVisible = false;
+        FollowFindBar();
         SourcePath = null;
         followed = null;
         ShowBlameOf(null);

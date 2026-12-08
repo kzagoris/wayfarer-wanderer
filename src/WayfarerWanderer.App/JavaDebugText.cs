@@ -68,8 +68,10 @@ public static class JavaDebugText
 
     /// <summary>Inline values: after each line of the stopped method, from its first line to the one it stopped on, the
     /// value of each of the frame's variables that line names. A name after a dot (a field of something else) or before a
-    /// parenthesis (a method) is not the variable.</summary>
-    public static IReadOnlyList<LineAnnotation> InlineValues(TextSnapshot text, int stopLine, IReadOnlyDictionary<string, string> values)
+    /// parenthesis (a method) is not the variable. Those a step changed (<paramref name="changed"/>, by name) are marked so,
+    /// as IntelliJ colours them.</summary>
+    public static IReadOnlyList<LineAnnotation> InlineValues(TextSnapshot text, int stopLine, IReadOnlyDictionary<string, string> values,
+        IReadOnlySet<string>? changed = null)
     {
         if (values.Count == 0 || stopLine < 0 || stopLine >= text.LineCount) return [];
         int first = MethodStart(text, stopLine);
@@ -80,9 +82,22 @@ public static class JavaDebugText
             List<string> named = [];
             foreach (string name in Names(text.GetLineText(line), ref comment))
                 if (values.ContainsKey(name) && !named.Contains(name)) named.Add(name);
-            foreach (string name in named) found.Add(new LineAnnotation(line, $"{name}: {Cut(values[name])}", LineAnnotationLook.Muted));
+            foreach (string name in named)
+                found.Add(new LineAnnotation(line, $"{name}: {Cut(values[name])}",
+                    changed?.Contains(name) == true ? LineAnnotationLook.Changed : LineAnnotationLook.Muted));
         }
         return found;
+    }
+
+    /// <summary>The variables whose value differs from the one <paramref name="before"/> held, the last stop's in the same
+    /// method: none where there was none (the method's first stop), and none newly in scope, which had no value to change.</summary>
+    public static IReadOnlySet<string> ChangedSince(IReadOnlyDictionary<string, string>? before, IReadOnlyDictionary<string, string> now)
+    {
+        HashSet<string> changed = new(StringComparer.Ordinal);
+        if (before is null) return changed;
+        foreach ((string name, string value) in now)
+            if (before.TryGetValue(name, out string? was) && was != value) changed.Add(name);
+        return changed;
     }
 
     /// <summary>The line the method enclosing a line declares itself on: going back over balanced braces, the first block

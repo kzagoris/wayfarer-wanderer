@@ -183,6 +183,10 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     /// scrolls.</summary>
     public bool WheelZoom { get; init; }
 
+    /// <summary>"Middle click": what a middle click on the editor's text does with no modifier held, the keymap's gesture at
+    /// first (Go to Declaration, a column's drag), or autoscroll.</summary>
+    public MiddleClick MiddleClick { get; init; }
+
     /// <summary>Reformat changed Java and Kotlin files before an explicit Save or Save All.</summary>
     public bool ReformatOnSave { get; init; }
 
@@ -671,6 +675,13 @@ public enum DiffPlace
 {
     Window,
     Tab,
+}
+
+/// <summary>What a middle click on the editor's text does with no modifier held, in the order Settings lists them.</summary>
+public enum MiddleClick
+{
+    Gesture,
+    Autoscroll,
 }
 
 /// <summary>When the sound cues play, in the order Settings lists them.</summary>

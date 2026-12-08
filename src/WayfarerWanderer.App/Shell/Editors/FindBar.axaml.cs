@@ -1,0 +1,656 @@
+// From Passenger 018932bc src/Passenger.App/Editors/FindBar.axaml.cs, MIT (notices/Passenger/LICENSE).
+// Cut: a table's cells searched in its place, a diff's other side marked too, agents' refusal and the screen reader's
+// announcement, which Wayfarer has no copy of; its words are C# literals, not resources.
+using System.Globalization;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+using Passenger.Core;
+using Passenger.Editor;
+using Passenger.Text;
+using WayfarerWanderer.App.Shell.ToolWindows;
+
+namespace WayfarerWanderer.App.Shell.Editors;
+
+/// <summary>Find and replace in the open file. Matches are found as the query is typed and drawn in the editor; the one
+/// nearest after the caret is selected, and the count says which of how many. Past the matches a search keeps, those about
+/// the caret are kept, found again about each step, so every match is reached. A regex too slow for the UI thread's moment
+/// is searched again off it, the count saying so meanwhile; a read-only file's replace row is greyed. Its options are
+/// <see cref="OptionToggles"/>', their keys heard while it has the keys.</summary>
+public partial class FindBar : UserControl
+{
+    /// <summary>The bar's room round its rows.</summary>
+    public static readonly Thickness BarPadding = new(Gaps.Normal, Gaps.Small);
+
+    /// <summary>The room the query's option toggles take over its right end, and a step clear of them.</summary>
+    private const double OptionsRoom = 128;
+
+    /// <summary>The query's room: its words where every search field's start, clear at its right of the toggles over it.</summary>
+    public static readonly Thickness QueryPadding = new(FieldInsets.Padding.Left, FieldInsets.Padding.Top, OptionsRoom, FieldInsets.Padding.Bottom);
+
+    /// <summary>The toggles a tight step in from the field's right edge.</summary>
+    public static readonly Thickness OptionsMargin = new(0, 0, Gaps.Tight, 0);
+
+    /// <summary>The query's and the replacement's width where the bar has room for it.</summary>
+    public const double FieldWidth = 380;
+
+    /// <summary>The room a field keeps to type in, a few words', however narrow the bar: what follows it takes a row below.</summary>
+    public const double TypingRoom = 120;
+
+    public static readonly Thickness CountMargin = new(0, 0, Gaps.Normal, 0);
+
+    /// <summary>A row's parts laid out by the shared row that wraps (ToolFlow): its field first, <see cref="FieldWidth"/> wide
+    /// where there is room and down to its typing room where not, what follows it after it, or on a row below.</summary>
+    private static void Flowing(Panel row, Control field, double typing, params Control[] after)
+    {
+        row.Children.Clear();
+        ToolFlow.SetFills(field, new ToolLayout.Fills(typing, FieldWidth));
+        ToolFlow flow = new() { Spacing = Gaps.Normal, Children = { field } };
+        flow.Children.AddRange(after);
+        row.Children.Add(flow);
+    }
+
+    private CodeEditor? editor;
+    private TextDocument? document;
+    private SearchResult result = SearchResult.None;
+
+    /// <summary>The text <see cref="result"/> was found in, which an edit leaves behind until it is searched again.</summary>
+    private TextSnapshot? searched;
+
+    /// <summary>Whether a search off the UI thread is out, and whether the text changed again since it began.</summary>
+    private bool finding;
+    private bool findAgain;
+
+    /// <summary>Whether the search off the UI thread selects the match it lands on: one typed, which stopped on it.</summary>
+    private bool jumpApart;
+    private int current = -1;
+
+    /// <summary>Why the file shown takes no replacement (it is read-only), or null.</summary>
+    private string? unchangeable;
+
+    /// <summary>The stretch In Selection keeps the search inside, carried through the text's changes, while it is on.</summary>
+    private AnchoredRange? scope;
+
+    /// <summary>Whether In Selection is being turned off by the bar itself (another file, the bar closed), searching nothing.</summary>
+    private bool unscoping;
+
+    /// <summary>What Replace All came to, said in the count's place while the text is the one it left (<see cref="toldOf"/>)
+    /// and the search the one it ran, so the search its own edits bring does not wipe it; null when it stands no longer.</summary>
+    private string? told;
+    private TextSnapshot? toldOf;
+
+    public FindBar()
+    {
+        InitializeComponent();
+        // The bar is one the keys go through, from the query to its buttons.
+        ToolButtons.Give(PreviousButton, IconKeys.ArrowUp, "Previous occurrence", keys: true);
+        ToolButtons.Give(NextButton, IconKeys.ArrowDown, "Next occurrence", keys: true);
+        ToolButtons.Give(CloseButton, IconKeys.Close, "Close", keys: true, glyph: true);
+        Query.PlaceholderText = "Find";
+        AutomationProperties.SetName(Query, "Find");
+        AutomationProperties.SetName(ReplaceWith, "Replace");
+        // A narrow editor keeps each field room to type in, what follows it taking a row below.
+        Flowing(QueryRow, QueryRoom, QueryPadding.Left + TypingRoom + QueryPadding.Right, CountRow, ToolFlow.Spring(), CloseButton);
+        Flowing(ReplaceRow, ReplaceWith, FieldInsets.Padding.Left + TypingRoom + FieldInsets.Padding.Right, ReplaceButtons);
+        IsVisible = false;
+        OptionToggles.Give(MatchCase, OptionToggles.MatchCase);
+        OptionToggles.Give(WholeWords, OptionToggles.Words);
+        OptionToggles.Give(UseRegex, OptionToggles.Regex);
+        OptionToggles.Give(InSelection, OptionToggles.InSelection);
+        // The arrows do what Find Previous and Find Next do, so their tips name those actions' keys.
+        ActionTips.Set(PreviousButton, AppActions.FindPrevious, "Previous occurrence");
+        ActionTips.Set(NextButton, AppActions.FindNext, "Next occurrence");
+        // On the way down, so an option's key never types into the field it is pressed in.
+        AddHandler(KeyDownEvent, (_, e) => OptionToggles.Hear(e, (OptionToggles.MatchCase, MatchCase), (OptionToggles.Words, WholeWords), (OptionToggles.Regex, UseRegex),
+            (OptionToggles.InSelection, InSelection)), RoutingStrategies.Tunnel);
+        TypedText.Hear(Query, SearchAnew);
+        MatchCase.IsCheckedChanged += (_, _) => SearchAnew();
+        WholeWords.IsCheckedChanged += (_, _) => SearchAnew();
+        UseRegex.IsCheckedChanged += (_, _) => SearchAnew();
+        InSelection.IsCheckedChanged += (_, _) => Scope(InSelection.IsChecked == true);
+        NextButton.Click += (_, _) => Next();
+        PreviousButton.Click += (_, _) => Previous();
+        CloseButton.Click += (_, _) => Close();
+        ReplaceButton.Click += (_, _) => ReplaceCurrent();
+        ReplaceAllButton.Click += (_, _) => ReplaceAll();
+        // On the way down, before the text box takes Enter and Escape for itself.
+        Query.AddHandler(KeyDownEvent, OnFieldKeyDown, RoutingStrategies.Tunnel);
+        ReplaceBoxes.Take(ReplaceWith);
+        ReplaceWith.AddHandler(KeyDownEvent, OnFieldKeyDown, RoutingStrategies.Tunnel);
+    }
+
+    /// <summary>What the count beside the arrows says: "2/5", "0 results", a bad regex's error, what Replace All came to.</summary>
+    public string CountText => Count.Text ?? string.Empty;
+
+    /// <summary>The text the bar follows, or null.</summary>
+    public TextDocument? Attached => document;
+
+    /// <summary>The query's field: for tests.</summary>
+    public TextBox QueryBox => Query;
+
+    /// <summary>The replacement's field: for tests.</summary>
+    public TextBox ReplaceBox => ReplaceWith;
+
+    /// <summary>Whether the replace row shows.</summary>
+    public bool ReplaceShown => ReplaceRow.IsVisible;
+
+    public SearchQuery CurrentQuery => new(Query.Text ?? string.Empty, MatchCase.IsChecked == true, WholeWords.IsChecked == true, UseRegex.IsChecked == true);
+
+    /// <summary>Follows whichever document the editor shows; called as a file is shown and as its read-only state changes.
+    /// A file shown read-only says why (<paramref name="readOnly"/>) on its replace row, greyed.</summary>
+    public void Attach(CodeEditor shown, string? readOnly = null)
+    {
+        if (document != shown.Document)
+        {
+            Unscope();
+        }
+        editor = shown;
+        unchangeable = readOnly;
+        ReplaceWith.IsEnabled = ReplaceButton.IsEnabled = ReplaceAllButton.IsEnabled = Replaces;
+        ToolTip.SetTip(ReplaceRow, unchangeable);
+        if (document is not null)
+        {
+            document.Changed -= OnDocumentChanged;
+        }
+        document = shown.Document;
+        document.Changed += OnDocumentChanged;
+        if (IsVisible)
+        {
+            Search(jump: false);
+        }
+    }
+
+    /// <summary>Hides the bar and lets go of the editor's text, as the last tab closes: nothing the file holds keeps the
+    /// bar alive.</summary>
+    public void Detach()
+    {
+        IsVisible = false;
+        Unscope();
+        if (document is not null)
+        {
+            document.Changed -= OnDocumentChanged;
+        }
+        document = null;
+        editor?.SetHighlights([], -1);
+        Untell();
+        result = SearchResult.None;
+        searched = null;
+        current = -1;
+    }
+
+    /// <summary>Opens the bar (with the replace row if <paramref name="replace"/>), its query the selection when that is on
+    /// one line, or the word under the caret.</summary>
+    public void Open(bool replace) => Open(replace, seeded: true);
+
+    /// <summary>Incremental Search: the bar opened with nothing in it, its matches found from the caret on as the query is
+    /// typed.</summary>
+    public void OpenEmpty()
+    {
+        TypedText.Set(Query, string.Empty);
+        Untell();
+        Open(replace: false, seeded: false);
+    }
+
+    /// <summary>Find in Selection: In Selection turned over, the bar opened (keeping its query) where it was closed.</summary>
+    public void ToggleInSelection()
+    {
+        if (editor is null)
+        {
+            return;
+        }
+        if (!IsVisible)
+        {
+            Open(replace: false, seeded: false);
+        }
+        InSelection.IsChecked = InSelection.IsChecked != true;
+    }
+
+    /// <summary>Find Word at Caret and its previous: the selection on one line, or the word at the caret, looked for again
+    /// from where it stands, the bar shown with it as its query and the editor keeping the keys, so Find Next and Find
+    /// Previous go on with it.</summary>
+    public void FindAtCaret(bool forward)
+    {
+        if (editor is null || Seeding(editor) is not { } at)
+        {
+            return;
+        }
+        IsVisible = true;
+        // The copy at the caret chosen, the one the search lands on and the step goes on from.
+        editor.Select(at);
+        string seed = editor.Document.Snapshot.GetText(at);
+        if (seed != Query.Text)
+        {
+            TypedText.Set(Query, seed);
+            Search(jump: false);
+        }
+        Step(forward);
+    }
+
+    private void Open(bool replace, bool seeded)
+    {
+        if (editor is null)
+        {
+            return;
+        }
+        IsVisible = true;
+        ReplaceRow.IsVisible = replace;
+        TextRange? at = seeded ? Seeding(editor) : null;
+        if (at is { } word && editor.Selections.Primary.IsEmpty)
+        {
+            // The copy the caret is on chosen, wherever in the word it stands, so the search lands on it first.
+            editor.Select(word);
+        }
+        string? seed = at is { } range ? editor.Document.Snapshot.GetText(range) : null;
+        if (seed is not null && seed != Query.Text)
+        {
+            TypedText.Set(Query, seed);
+            SearchAnew();
+        }
+        else
+        {
+            Search(jump: false);
+        }
+        // A control shown this moment is not laid out yet and refuses the focus; it takes it once it is.
+        Dispatcher.UIThread.Post(() =>
+        {
+            Query.Focus();
+            Query.SelectAll();
+        }, DispatcherPriority.Loaded);
+    }
+
+    /// <summary>What the bar's query is seeded from: the selection when it is on one line, or the word under the caret;
+    /// null for neither.</summary>
+    private static TextRange? Seeding(CodeEditor editor)
+    {
+        TextSnapshot text = editor.Document.Snapshot;
+        Selection primary = editor.Selections.Primary;
+        if (!primary.IsEmpty && text.GetLineFromOffset(primary.Start) == text.GetLineFromOffset(primary.End))
+        {
+            return primary.Range;
+        }
+        if (primary.IsEmpty)
+        {
+            TextRange word = TextNavigation.WordAt(text, primary.Caret);
+            if (word.Length > 0 && WordCharacters.IsWord(text[word.Start]))
+            {
+                return word;
+            }
+        }
+        return null;
+    }
+
+    public void Close()
+    {
+        IsVisible = false;
+        Unscope();
+        Untell();
+        editor?.SetHighlights([], -1);
+        editor?.Focus();
+    }
+
+    public void Next() => Step(forward: true);
+
+    public void Previous() => Step(forward: false);
+
+    /// <summary>In Selection turned on or off: on, the stretch it keeps the search inside is the selection as it stands, or
+    /// the caret's line where nothing is chosen.</summary>
+    private void Scope(bool on)
+    {
+        scope?.Remove();
+        scope = null;
+        if (on && editor is not null && document is not null)
+        {
+            Selection primary = editor.Selections.Primary;
+            TextSnapshot text = document.Snapshot;
+            LineSpan line = text.GetLine(text.GetLineFromOffset(primary.Caret));
+            scope = document.MarkAt(primary.IsEmpty ? new TextRange(line.Start, line.Length) : primary.Range);
+        }
+        if (!unscoping)
+        {
+            SearchAnew();
+        }
+    }
+
+    /// <summary>In Selection turned off by the bar itself, as it closes or follows another file, searching nothing.</summary>
+    private void Unscope()
+    {
+        scope?.Remove();
+        scope = null;
+        // Matches kept from while it was on are the stretch's alone: what acts on a match next searches again.
+        searched = null;
+        unscoping = true;
+        InSelection.IsChecked = false;
+        unscoping = false;
+    }
+
+    /// <summary>A search's matches, those inside In Selection's stretch alone while it is on.</summary>
+    private SearchResult Scoped(SearchResult found) => scope is null ? found : found.Within(scope.Range);
+
+    /// <summary>Where the matches a search keeps (<see cref="TextSearch.MaxMatches"/>) are kept about: In Selection's
+    /// stretch's start while it is on, else the caret's.</summary>
+    private int Near(CodeEditor shown) => scope?.Range.Start ?? shown.Selections.Primary.Start;
+
+    /// <summary>A search whose matches, past those it keeps, are the ones about <paramref name="near"/>: the match at or
+    /// after it, or before it (<paramref name="forward"/> false), among them, and the text's first or last where the
+    /// search comes round to it.</summary>
+    private static SearchResult Find(TextSnapshot text, SearchQuery query, TimeSpan within, int near, bool forward)
+    {
+        SearchResult found = TextSearch.FindAll(text, query, within, TextSearch.MaxMatches, near);
+        if (found.Stopped || found.Matches.Count == 0)
+        {
+            return found;
+        }
+        bool round = forward ? found.Before > 0 && found.Matches[^1].Start < near : found.Truncated && found.Matches[0].Start >= near;
+        return round ? TextSearch.FindAll(text, query, within, TextSearch.MaxMatches, forward ? 0 : text.Length) : found;
+    }
+
+    /// <summary>The search changed (its query or an option): what Replace All came to no longer stands.</summary>
+    private void SearchAnew()
+    {
+        Untell();
+        Search(jump: true);
+    }
+
+    private void Search(bool jump)
+    {
+        if (editor is null || !IsVisible)
+        {
+            return;
+        }
+        TextSnapshot text = editor.Document.Snapshot;
+        SearchResult found = Find(text, CurrentQuery, TextSearch.AtOnce, Near(editor), forward: true);
+        Found(found, text, jump);
+        if (found.Stopped)
+        {
+            jumpApart |= jump;
+            SearchApart();
+        }
+    }
+
+    /// <summary>Shows what a search of a text found, the match at or after the caret the current one.</summary>
+    private void Found(SearchResult found, TextSnapshot text, bool jump)
+    {
+        result = Scoped(found);
+        searched = text;
+        current = -1;
+        if (editor is not null && result.Matches.Count > 0)
+        {
+            Selection primary = editor.Selections.Primary;
+            current = result.NextFrom(primary.Start);
+            if (jump)
+            {
+                editor.Select(result.Matches[current]);
+            }
+        }
+        Show();
+    }
+
+    private void Step(bool forward)
+    {
+        Untell();
+        FindNow();
+        if (editor is null || result.Matches.Count == 0)
+        {
+            return;
+        }
+        Selection primary = editor.Selections.Primary;
+        if (scope is null && (result.Truncated || result.Before > 0))
+        {
+            // Not every match is kept: those about where the step goes from are found, so it reaches each in turn.
+            TextSnapshot text = editor.Document.Snapshot;
+            SearchResult around = Find(text, CurrentQuery, TextSearch.AtOnce, forward ? primary.End : primary.Start, forward);
+            if (!around.Stopped && around.Matches.Count > 0)
+            {
+                result = around;
+                searched = text;
+            }
+        }
+        current = forward ? result.NextFrom(primary.End) : result.PreviousFrom(primary.Start);
+        // An empty match (a line's start) the caret already stands on is passed, or Next would stay on it.
+        if (forward && primary.IsEmpty && result.Matches[current] is { Length: 0 } here && here.Start == primary.End)
+        {
+            current = (current + 1) % result.Matches.Count;
+        }
+        editor.Select(result.Matches[current]);
+        Show();
+    }
+
+    /// <summary>Whether the text shown takes a replacement: not a read-only file's.</summary>
+    private bool Replaces => unchangeable is null;
+
+    private void ReplaceCurrent()
+    {
+        if (editor is null || !Replaces)
+        {
+            return;
+        }
+        FindNow();
+        if (current < 0 || current >= result.Matches.Count)
+        {
+            return;
+        }
+        TextRange match = result.Matches[current];
+        Selection primary = editor.Selections.Primary;
+        if (primary.Start != match.Start || primary.End != match.End)
+        {
+            editor.Select(match);
+            return;
+        }
+        // Found again for the text as it stands (FindNow), so its matches and groups are this text's.
+        string replacement = result.Replacement(current, ReplaceWith.Text ?? string.Empty);
+        int after = match.Start + replacement.Length;
+        editor.ApplyEdits([new TextEdit(match.Start, match.Length, replacement)], SelectionSet.Single(after));
+        Step(forward: true);
+    }
+
+    /// <summary>Replaces every match, never only some: a regex too slow for the UI thread's moment is searched off it, and
+    /// its matches replaced once found if the text is still the one searched.</summary>
+    private void ReplaceAll() => ReplaceAll(CurrentQuery, ReplaceWith.Text ?? string.Empty);
+
+    private void ReplaceAll(SearchQuery query, string replacement)
+    {
+        if (editor is null || !Replaces)
+        {
+            return;
+        }
+        Untell();
+        TextSnapshot text = editor.Document.Snapshot;
+        SearchResult found = Scoped(TextSearch.FindAll(text, query, TextSearch.AtOnce, int.MaxValue));
+        if (found.Stopped)
+        {
+            IdeErrors.Observe(ReplaceAllApartAsync(editor, text, query, replacement));
+            return;
+        }
+        (IReadOnlyList<TextEdit> edits, string? why) = Replacing(found, replacement);
+        Replace(editor, edits, why);
+    }
+
+    /// <summary>Every match's replacement as an edit, or why none is made: the text it makes would be too long, said
+    /// before any is made.</summary>
+    private static (IReadOnlyList<TextEdit> Edits, string? Why) Replacing(SearchResult found, string replacement) =>
+        Refusals.TooLongReplaced(found, replacement) is { } why ? ([], why) : (found.Replacements(replacement), null);
+
+    private async Task ReplaceAllApartAsync(CodeEditor shown, TextSnapshot text, SearchQuery query, string replacement)
+    {
+        Count.Text = "Searching…";
+        TextRange? within = scope?.Range;
+        // Each match's groups are found again where it stood, as long as the search took: off the UI thread too.
+        (SearchResult found, (IReadOnlyList<TextEdit> edits, string? why)) = await BackgroundWork.Run(() =>
+        {
+            SearchResult all = TextSearch.FindAll(text, query, TextSearch.Apart, int.MaxValue);
+            SearchResult searched = within is { } stretch ? all.Within(stretch) : all;
+            return (searched, searched.Stopped ? ([], null) : Replacing(searched, replacement));
+        });
+        if (editor != shown || !IsVisible || !Replaces)
+        {
+            return;
+        }
+        if (!ReferenceEquals(shown.Document.Snapshot, text))
+        {
+            // Edited while it was searched: the text as it stands is replaced in.
+            ReplaceAll(query, replacement);
+            return;
+        }
+        if (found.Stopped)
+        {
+            Tell($"{found.Problem?.Shown} Nothing was replaced.", shown);
+            return;
+        }
+        Replace(shown, edits, why);
+    }
+
+    private void Replace(CodeEditor shown, IReadOnlyList<TextEdit> edits, string? why)
+    {
+        if (why is not null)
+        {
+            Tell($"Nothing was replaced: {why}.", shown);
+            return;
+        }
+        shown.ApplyEdits(edits);
+        Tell(string.Create(CultureInfo.CurrentCulture, $"Replaced {edits.Count:N0}"), shown);
+    }
+
+    /// <summary>Says what Replace All came to in the count's place, where it stays until the search or the text changes.</summary>
+    private void Tell(string said, CodeEditor shown)
+    {
+        told = said;
+        toldOf = shown.Document.Snapshot;
+        Count.Text = said;
+    }
+
+    /// <summary>What Replace All came to while it stands, or null once the text it left is no longer the one shown.</summary>
+    private string? Told()
+    {
+        if (told is not null && !ReferenceEquals(editor?.Document.Snapshot, toldOf))
+        {
+            Untell();
+        }
+        return told;
+    }
+
+    private void Untell()
+    {
+        told = null;
+        toldOf = null;
+    }
+
+    private void Show()
+    {
+        editor?.SetHighlights(result.Matches, current);
+        ShowCount();
+    }
+
+    /// <summary>The count, what Replace All came to while it stands, or that a regex too slow for the UI thread is being
+    /// searched off it.</summary>
+    private void ShowCount() =>
+        Count.Text = Told() ?? (result.Stopped && finding ? "Searching…"
+            : Counted(result.Problem?.Shown, result.Matches.Count, result.Truncated, scope is null ? result.Before : 0));
+
+    /// <summary>The count's words: the match shown among <paramref name="count"/> kept, after <paramref name="before"/>
+    /// the text has ahead of them.</summary>
+    private string Counted(string? problem, int count, bool truncated, int before = 0) =>
+        problem ?? (string.IsNullOrEmpty(Query.Text) ? string.Empty
+            : count == 0 ? "0 results"
+            : string.Create(CultureInfo.CurrentCulture, $"{before + current + 1:N0}/{before + count:N0}{(truncated ? "+" : "")}"));
+
+    /// <summary>The text changed under an open bar: its matches move with the edit (the editor's highlights are carried by
+    /// the text), and the text as it stands is searched off the UI thread, since a search reads the whole file and a key
+    /// should cost what it changed.</summary>
+    private void OnDocumentChanged(object? sender, DocumentChangedEventArgs e)
+    {
+        if (!IsVisible || editor is null)
+        {
+            return;
+        }
+        SearchApart();
+    }
+
+    /// <summary>Starts the search off the UI thread, or has the one out search again once it lands.</summary>
+    private void SearchApart()
+    {
+        if (finding)
+        {
+            findAgain = true;
+            return;
+        }
+        finding = true;
+        if (result.Stopped)
+        {
+            ShowCount();
+        }
+        IdeErrors.Observe(FindAgainAsync());
+    }
+
+    /// <summary>Searches the text as it stands off the UI thread, again while it changed meanwhile, one search at a time;
+    /// a search lands only for the text and query still shown, and not when one on the UI thread found them all first.</summary>
+    private async Task FindAgainAsync()
+    {
+        try
+        {
+            do
+            {
+                findAgain = false;
+                if (editor is not { } shown || !IsVisible)
+                {
+                    return;
+                }
+                TextSnapshot text = shown.Document.Snapshot;
+                SearchQuery query = CurrentQuery;
+                int near = Near(shown);
+                SearchResult found = await BackgroundWork.Run(() => Find(text, query, TextSearch.Apart, near, forward: true));
+                if (!findAgain && editor == shown && IsVisible && ReferenceEquals(shown.Document.Snapshot, text)
+                    && !(ReferenceEquals(searched, text) && !result.Stopped) && query == CurrentQuery)
+                {
+                    Found(found, text, jump: jumpApart);
+                    jumpApart = false;
+                }
+            }
+            while (findAgain);
+        }
+        finally
+        {
+            finding = false;
+            jumpApart = false;
+            if (result.Stopped && IsVisible)
+            {
+                // No longer searching: a regex that stopped off the UI thread too says so.
+                ShowCount();
+            }
+        }
+    }
+
+    /// <summary>Searches the text again on the UI thread unless the matches are its own: what acts on a match (the next one,
+    /// a replace) acts on the text as it stands, even while a search off it is still out.</summary>
+    private void FindNow()
+    {
+        if (editor is not null && !ReferenceEquals(searched, editor.Document.Snapshot))
+        {
+            Search(jump: false);
+        }
+    }
+
+    private void OnFieldKeyDown(object? sender, KeyEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case Key.Enter when sender == ReplaceWith && ReplaceBoxes.Breaks(e):
+                // The Replace box's line break, which its own handler puts in.
+                break;
+            case Key.Enter when sender == ReplaceWith && Replaces:
+                ReplaceCurrent();
+                e.Handled = true;
+                break;
+            case Key.Enter:
+                Step(forward: !e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+                e.Handled = true;
+                break;
+            case Key.Escape:
+                Close();
+                e.Handled = true;
+                break;
+        }
+    }
+}

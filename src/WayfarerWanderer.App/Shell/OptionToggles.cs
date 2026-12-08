@@ -21,6 +21,9 @@ public static class OptionToggles
 
     public static Option Regex { get; } = new("Regex", null, new Keystroke(Key.X, KeyModifiers.Alt));
 
+    /// <summary>The find bar's search kept inside the selection made as it was turned on.</summary>
+    public static Option InSelection { get; } = new("In selection", IconKeys.Selection, new Keystroke(Key.L, KeyModifiers.Alt));
+
     /// <summary>A directory's subdirectories searched too.</summary>
     public static Option Recursively { get; } = new("Recursively", IconKeys.Structure, new Keystroke(Key.Y, KeyModifiers.Alt));
 

@@ -54,6 +54,8 @@ public sealed partial class EditorWindow
         AddEdit(EditorKeys.Redo, "Redo", box => box.Redo(), redo: true);
         AddEdit(EditorKeys.SelectAll, "Select All", box => box.SelectAll());
         AddFolding();
+        AddEditing();
+        AddFind();
 
         // Undo and Redo take the Explorer's last Delete back, or do it again, where its rows have the keys.
         void AddEdit(string id, string title, Action<TextBox> inBox, bool? redo = null) =>
@@ -90,6 +92,45 @@ public sealed partial class EditorWindow
             })
             {
                 WhyNot = _ => Editor.IsVisible ? null : Refusals.NoFile,
+                InEditor = true,
+            });
+        }
+    }
+
+    /// <summary>The editor's own edits and modes that have no place of their own elsewhere, in Find Action and the keymap:
+    /// split a line, swap the characters at the caret, complete a word from the file's, delete to a line's start or end,
+    /// paste without formatting, and overwrite and column selection turned on and off (Edit places the latter two).</summary>
+    private void AddEditing()
+    {
+        HashSet<string> editing =
+        [
+            EditorKeys.SplitLine, EditorKeys.Transpose, EditorKeys.ExpandWord, EditorKeys.ExpandWordBackward, EditorKeys.DeleteToLineStart,
+            EditorKeys.DeleteToLineEnd, EditorKeys.PasteAsPlainText, EditorKeys.ToggleOverwrite, EditorKeys.ToggleColumnMode,
+        ];
+        foreach ((string id, Words title) in EditorKeys.All.Where(a => editing.Contains(a.Id)))
+        {
+            // Paste as Plain Text pastes into the text box that has the keys, as Paste does.
+            Actions.Registry.Add(new IdeAction(id, title.Shown, "Editor", context =>
+            {
+                if (id == EditorKeys.PasteAsPlainText)
+                {
+                    EditText(context, id, box => box.Paste());
+                    return;
+                }
+                Editor.Focus();
+                Editor.TryExecute(id);
+            })
+            {
+                WhyNot = context => id == EditorKeys.PasteAsPlainText && context.Focused is TextBox ? null
+                    : !Editor.IsVisible ? Refusals.NoFile
+                    : EditorKeys.IsChange(id) && Editor.IsReadOnly ? Editor.ReadOnlyWhy?.Shown ?? "The file is read-only"
+                    : null,
+                IsChecked = id switch
+                {
+                    EditorKeys.ToggleOverwrite => _ => Editor.Overwrite,
+                    EditorKeys.ToggleColumnMode => _ => Editor.ColumnMode,
+                    _ => null,
+                },
                 InEditor = true,
             });
         }

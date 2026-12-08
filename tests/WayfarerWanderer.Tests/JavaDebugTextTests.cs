@@ -1,3 +1,4 @@
+using Passenger.Editor;
 using Passenger.Text;
 using WayfarerWanderer.App;
 
@@ -65,5 +66,18 @@ public sealed class JavaDebugTextTests
             "8:local: 6",
             "10:local: 6", "10:count: 9",
         ], shown);
+    }
+
+    [Fact]
+    public void AValueAStepChangedIsMarkedChanged()
+    {
+        Dictionary<string, string> before = new() { ["factor"] = "3", ["local"] = "6" };
+        Dictionary<string, string> now = new() { ["factor"] = "3", ["local"] = "7", ["count"] = "9" };
+        IReadOnlySet<string> changed = JavaDebugText.ChangedSince(before, now);
+        Assert.Equal(["local"], changed);
+        Assert.Empty(JavaDebugText.ChangedSince(null, now));
+
+        var looks = JavaDebugText.InlineValues(Text, stopLine: 10, now, changed).Where(a => a.Line == 10).Select(a => (a.Text.Shown, a.Look)).ToList();
+        Assert.Equal([("local: 7", LineAnnotationLook.Changed), ("count: 9", LineAnnotationLook.Muted)], looks);
     }
 }

@@ -36,9 +36,20 @@ public static class MainMenuPlaces
         [EditorKeys.Cut] = [new("Edit", 1, 0)],
         [EditorKeys.Copy] = [new("Edit", 1, 1)],
         [EditorKeys.Paste] = [new("Edit", 1, 2)],
+        [EditorKeys.PasteAsPlainText] = [new("Edit", 1, 3)],
         [EditorKeys.SelectAll] = [new("Edit", 2, 0)],
-        [AppActions.FindInFiles] = [new("Edit", 3, 0)],
-        [AppActions.ReplaceInFiles] = [new("Edit", 3, 1)],
+        [EditorKeys.ToggleColumnMode] = [new("Edit", 2, 1)],
+        // Edit's Find (3, 0), as IntelliJ IDEA's: the file shown's, then the folder's.
+        [AppActions.Find] = [new("Edit/Find", 0, 0)],
+        [AppActions.Replace] = [new("Edit/Find", 0, 1)],
+        [AppActions.FindNext] = [new("Edit/Find", 0, 2)],
+        [AppActions.FindPrevious] = [new("Edit/Find", 0, 3)],
+        [AppActions.FindWordAtCaret] = [new("Edit/Find", 0, 4)],
+        [AppActions.FindPreviousWordAtCaret] = [new("Edit/Find", 0, 5)],
+        [AppActions.FindInSelection] = [new("Edit/Find", 0, 6)],
+        [AppActions.IncrementalSearch] = [new("Edit/Find", 0, 7)],
+        [AppActions.FindInFiles] = [new("Edit/Find", 1, 0)],
+        [AppActions.ReplaceInFiles] = [new("Edit/Find", 1, 1)],
 
         // View: Tool Windows (0, 0) lists the dock's windows as it opens.
         [AppActions.ReadAsText] = [new("View", 1, 0)],

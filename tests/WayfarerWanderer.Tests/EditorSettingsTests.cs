@@ -110,7 +110,8 @@ public sealed class EditorSettingsTests
             Assert.Contains("Always select opened file", dialog.Shown);
             dialog.Query = "autoscroll";
             Dispatcher.UIThread.RunJobs();
-            Assert.Equal([SettingsDialog.Appearance], dialog.Pages);
+            // The Project view's Autoscroll from Source, and the editor's middle click that autoscrolls.
+            Assert.Equal([SettingsDialog.Appearance, SettingsDialog.EditorPage], dialog.Pages);
             Assert.Equal(["Always select opened file"], dialog.Shown);
             dialog.Query = "";
             Dispatcher.UIThread.RunJobs();

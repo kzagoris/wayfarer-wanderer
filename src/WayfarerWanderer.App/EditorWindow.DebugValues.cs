@@ -18,6 +18,11 @@ public sealed partial class EditorWindow
 {
     private ValueCard? valueCard;
     private TextDocument? annotated;
+
+    /// <summary>The values each method's frame showed at the last stop in it, and those that stop's step changed, by the
+    /// session, type and method: a step's changes stay marked as another frame is looked at and this one again, until the
+    /// next stop in the method.</summary>
+    private readonly Dictionary<(JvmDebugSession? Session, string Type, string Method), (Dictionary<string, string> Values, IReadOnlySet<string> Changed)> stopValues = [];
     private int hovers;
 
     /// <summary>The card a hover or Quick Evaluate shows: for tests.</summary>
@@ -154,8 +159,23 @@ public sealed partial class EditorWindow
         Dictionary<string, string> values = new(StringComparer.Ordinal);
         foreach (JvmDebugVariable local in locals)
             if (local.Name != "this") values[local.Name] = local.Value;
-        decorations.SetLineAnnotations(JavaDebugText.InlineValues(source.Document.Snapshot, frame.Line - 1, values));
+        decorations.SetLineAnnotations(JavaDebugText.InlineValues(source.Document.Snapshot, frame.Line - 1, values, ChangedAtStop(frame, values)));
         annotated = source.Document;
+    }
+
+    /// <summary>The values a step changed in <paramref name="frame"/>'s method: against its last stop, or as that stop said
+    /// where these are its values again (another frame looked at, then this one).</summary>
+    private IReadOnlySet<string> ChangedAtStop(JvmDebugFrame frame, Dictionary<string, string> values)
+    {
+        JvmDebugSession? session = DebugTool.Session;
+        foreach (var key in stopValues.Keys.Where(k => k.Session != session).ToList()) stopValues.Remove(key);
+        (JvmDebugSession?, string, string) method = (session, frame.Type, frame.Method);
+        stopValues.TryGetValue(method, out var last);
+        if (last.Values is { } before && before.Count == values.Count && before.All(p => values.TryGetValue(p.Key, out string? v) && v == p.Value))
+            return last.Changed;
+        IReadOnlySet<string> changed = JavaDebugText.ChangedSince(last.Values, values);
+        stopValues[method] = (values, changed);
+        return changed;
     }
 
     private void ForgetInlineValues()

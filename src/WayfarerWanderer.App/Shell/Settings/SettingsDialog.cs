@@ -261,6 +261,7 @@ public sealed partial class SettingsDialog : IdeWindow
         Add(Declared.ReformatOnSave);
         Add(Declared.ShowWhitespaces);
         Add(Declared.WheelZoom);
+        Add(Declared.MiddleClick);
 
         Add(Declared.FoldComments);
         Add(Declared.FoldXmlTags);

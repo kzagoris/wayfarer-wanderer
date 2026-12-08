@@ -235,6 +235,7 @@ public sealed partial class EditorWindow
             Editor.IsReadOnly = false;
             Editor.ReadOnlyWhy = null;
         }
+        FollowFindBar();
         readOnlyButton.IsVisible = document?.IsReadOnly == true;
         ToolTip.SetTip(readOnlyButton, document is { IsReadOnly: true } ? $"{document.Name} is read-only. Click to make it writable" : null);
         shownCaret = default;

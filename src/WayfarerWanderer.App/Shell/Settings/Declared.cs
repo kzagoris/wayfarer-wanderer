@@ -248,6 +248,12 @@ public static class Declared
         new(D.EditorPage, $"Change font size with {KeyWords.Held(Passenger.Editor.Keystroke.Command, "Mouse Wheel")}",
             "zoom font size mouse wheel scroll ctrl control command cmd"));
 
+    public static readonly ChoiceSetting<MiddleClick> MiddleClick = new(s => s.MiddleClick, (s, v) => s with { MiddleClick = v },
+        [(WayfarerWanderer.App.Shell.Settings.MiddleClick.Gesture, "Keymap's gesture"), (WayfarerWanderer.App.Shell.Settings.MiddleClick.Autoscroll, "Autoscroll")],
+        new(D.EditorPage, "Middle click", "middle click mouse button autoscroll auto scroll pan go to declaration column selection gesture",
+            "Autoscroll marks where you press and scrolls the text toward the pointer, faster the farther it goes, until a click or a key; "
+            + "held and dragged, until you let go. A middle click with a modifier key held does what the keymap gives it either way."));
+
     public static readonly ToggleSetting FoldComments = new(s => s.FoldComments, (s, v) => s with { FoldComments = v },
         new(D.CodeFoldingPage, "Comments", $"{D.FoldingWords} block comments xml json",
             "Fold by default: what folds as a file opens. Comments over several lines, in XML and JSON."));

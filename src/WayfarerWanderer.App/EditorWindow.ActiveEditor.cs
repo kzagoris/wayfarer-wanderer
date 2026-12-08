@@ -101,6 +101,7 @@ public sealed partial class EditorWindow
         Editor.ClosesTags = next.CloseTags;
         Editor.WrapIndent = next.SoftWrapIndent;
         Editor.ZoomsWithWheel = next.WheelZoom;
+        Editor.MiddleClickScrolls = next.MiddleClick == MiddleClick.Autoscroll;
         bool hinted = ShowsHints;
         Editor.ShowParameterHints = next.ParameterHints;
         Editor.ShowTypeHints = next.TypeHints;
