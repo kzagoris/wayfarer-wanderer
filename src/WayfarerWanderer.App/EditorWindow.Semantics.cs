@@ -61,7 +61,7 @@ public sealed partial class EditorWindow
         // running) the rename waits. Completion only suggests, so it stays.
         // In a .fxml file, Rename on an fx:id or a #handler renames it in the view and in its controller.
         Actions.Add(new(RenameAction, "Rename Symbol…", () => (SemanticAvailable() && Session?.IsStale == false) || FxmlRenameAvailable(),
-            () => UnawaitedWork.Observe(FxmlRenameAvailable() ? RenameFxmlAsync() : RunSemanticAsync(RenameAsync))) { KeysOf = Shell.AppActions.Rename });
+            () => UnawaitedWork.Observe(FxmlRenameAvailable() ? RenameFxmlAsync() : RunSemanticAsync(StartInlineRenameAsync))) { KeysOf = Shell.AppActions.Rename });
         Actions.Add(new(UndoRenameAction, "Undo Workspace Rename", () => !semanticBusy && lastRename != null && Session?.IsTrusted == true,
             () => UnawaitedWork.Observe(RunSemanticAsync(UndoRenameAsync))));
         AddHandler(KeyDownEvent, (_, args) =>
@@ -79,6 +79,11 @@ public sealed partial class EditorWindow
             // The editor's keys: elsewhere (the Debug window's evaluate box and variables) they are the focused control's.
             if (args.Source is Avalonia.Visual source && source != Editor && !Avalonia.VisualTree.VisualExtensions.IsVisualAncestorOf(Editor, source))
                 return;
+            if (TakeInlineRenameKey(args))
+            {
+                args.Handled = true;
+                return;
+            }
             string? bound = keys.ActionFor(new Passenger.Editor.Shortcut(Passenger.Editor.Keystroke.From(args)));
             // The keymaps bind Complete Code by the shell's id (Ctrl+Space, and Ctrl+I in VS Code's).
             if (bound is CompleteAction or Shell.AppActions.Complete || (bound is null && args.Key == Key.Space && args.KeyModifiers == KeyModifiers.Control))
@@ -87,7 +92,11 @@ public sealed partial class EditorWindow
                 args.Handled = Actions.TryExecute(RenameAction);
         }, RoutingStrategies.Tunnel);
         Editor.Typed += (_, text) => OnTypedForCompletion(text);
-        Editor.SelectionChanged += (_, _) => { if (completing is not null) NarrowCompletion(); };
+        Editor.SelectionChanged += (_, _) =>
+        {
+            if (completing is not null) NarrowCompletion();
+            FollowInlineRename();
+        };
         Editor.LostFocus += (_, _) => { if (!IsActive) CloseCompletion(); };
         Deactivated += (_, _) => CloseCompletion();
     }
@@ -96,6 +105,7 @@ public sealed partial class EditorWindow
 
     private void ResetSemanticSession()
     {
+        EndInlineRename(putCaretBack: false);
         CloseCompletion();
         CloseQuickDoc();
         ClearDiagnostics();
@@ -456,7 +466,7 @@ public sealed partial class EditorWindow
             OnTypedForAssist(assist, text);
             return;
         }
-        if (semanticBusy || !SemanticAvailable()) return;
+        if (semanticBusy || inlineRename is not null || !SemanticAvailable()) return;
         char last = text[^1];
         if (completing is not null)
         {
@@ -699,26 +709,23 @@ public sealed partial class EditorWindow
         return dialog;
     }
 
-    private async Task RenameAsync()
+    /// <summary>Renames the symbol at a place in a file across the workspace through its language server, writing every
+    /// touched file (each saved already) as one change Undo Workspace Rename takes back. Applied at once, but after a
+    /// review of its edits where the mixed Java and Kotlin rename could not be coordinated; each file's edits applied, or
+    /// null when the review was declined.</summary>
+    private async Task<IReadOnlyDictionary<string, TextEdit[]>?> RenameSymbolAsync(string path, TextPosition caret, string newName)
     {
         var token = semanticLifetime.Token;
-        var snapshot = Session!.Snapshot!;
-        var path = SourcePath!;
-        var caret = Editor.CaretPosition;
+        var snapshot = Session!.Snapshot;
+        string root = Session.Root;
         var versions = OpenSourcePaths.ToDictionary(p => p, p => FindOpenDocument(p)!.Version, PathNames.Comparer);
-        string initialName = SelectedWord() ?? string.Empty;
-        TextBox name = new() { Text = initialName, PlaceholderText = "New symbol name", VerticalAlignment = VerticalAlignment.Top, [Avalonia.Automation.AutomationProperties.NameProperty] = "New symbol name" };
-        var prompt = ChoiceDialog("Rename Symbol", name, "Preview", out var preview);
-        prompt.Height = 150;
-        preview.IsEnabled = !string.IsNullOrWhiteSpace(initialName);
-        name.TextChanged += (_, _) => preview.IsEnabled = !string.IsNullOrWhiteSpace(name.Text);
-        if (!await prompt.ShowDialog<bool>(this) || string.IsNullOrWhiteSpace(name.Text)) return;
         Validate();
         var client = await LanguageClientAsync(path, token);
-        var result = await client.RequestAsync("textDocument/rename", new { textDocument = DocumentId(path), position = Point(caret), newName = name.Text }, token);
+        var result = await client.RequestAsync("textDocument/rename", new { textDocument = DocumentId(path), position = Point(caret), newName }, token);
         Validate();
-        var files = JvmSemanticEdits.Documents(result, snapshot.Root, p => sentSources.TryGetValue(p, out var value) ? value.Version : null);
+        var files = JvmSemanticEdits.Documents(result, root, p => sentSources.TryGetValue(p, out var value) ? value.Version : null);
         List<SemanticFileChange> changes = [];
+        Dictionary<string, TextEdit[]> applied = new(PathNames.Comparer);
         List<string> lines = [];
         foreach (var (file, edits) in files)
         {
@@ -732,11 +739,12 @@ public sealed partial class EditorWindow
             foreach (var change in replacements)
             {
                 var location = source.GetPosition(change.Start);
-                lines.Add($"{Path.GetRelativePath(snapshot.Root, file)}  {location.Line + 1}:{location.Column + 1}  {source.GetText(change.Start, change.Length)} → {change.Text}");
+                lines.Add($"{Path.GetRelativePath(root, file)}  {location.Line + 1}:{location.Column + 1}  {source.GetText(change.Start, change.Length)} → {change.Text}");
             }
             changes.Add(new(file, disk, source.Apply(replacements).ToString(), bytes));
+            applied[file] = replacements;
         }
-        var mixed = snapshot.Modules.SelectMany(m => m.SourceRoots)
+        var mixed = (snapshot?.Modules ?? []).SelectMany(m => m.SourceRoots)
             .Where(s => Directory.Exists(s.Path)).SelectMany(s => Directory.EnumerateFiles(s.Path, "*", new EnumerationOptions { RecurseSubdirectories = true }))
             .Select(Language).Where(l => l != null).Distinct().Take(2).Count() == 2;
         if (mixed)
@@ -744,7 +752,7 @@ public sealed partial class EditorWindow
             string? note = null;
             try
             {
-                MixedMethodRename coordinator = new(snapshot.Root);
+                MixedMethodRename coordinator = new(root);
                 if (coordinator.Mixed)
                 {
                     Dictionary<string, List<TextEdit>> rawEdits = new(PathNames.Comparer);
@@ -753,7 +761,7 @@ public sealed partial class EditorWindow
                         var source = TextSnapshot.From(FileText.Load(file)!.Text);
                         rawEdits[file] = [.. edits.EnumerateArray().Select(e => JvmSemanticEdits.Edit(source, e.GetProperty("range"), e.GetProperty("newText").GetString()!)).OrderBy(e => e.Start)];
                     }
-                    note = await coordinator.CoordinateAsync(rawEdits, name.Text!, async (targetFile, pos) =>
+                    note = await coordinator.CoordinateAsync(rawEdits, newName, async (targetFile, pos) =>
                     {
                         var targetClient = await LanguageClientAsync(targetFile, token);
                         return await targetClient.RequestAsync("textDocument/definition", new { textDocument = DocumentId(targetFile), position = Point(pos) }, token);
@@ -762,6 +770,7 @@ public sealed partial class EditorWindow
                     {
                         coordinator.Revalidate();
                         changes.Clear();
+                        applied.Clear();
                         lines.Clear();
                         foreach (var (file, replacements) in rawEdits)
                         {
@@ -772,9 +781,10 @@ public sealed partial class EditorWindow
                             foreach (var change in ordered)
                             {
                                 var location = source.GetPosition(change.Start);
-                                lines.Add($"{Path.GetRelativePath(snapshot.Root, file)}  {location.Line + 1}:{location.Column + 1}  {source.GetText(change.Start, change.Length)} → {change.Text}");
+                                lines.Add($"{Path.GetRelativePath(root, file)}  {location.Line + 1}:{location.Column + 1}  {source.GetText(change.Start, change.Length)} → {change.Text}");
                             }
                             changes.Add(new(file, disk, source.Apply(ordered).ToString(), bytes));
+                            applied[file] = ordered;
                         }
                     }
                 }
@@ -786,18 +796,19 @@ public sealed partial class EditorWindow
             if (note is not null && changes.Count > 1)
             {
                 lines.Insert(0, $"Note: {note} Review edits carefully before applying.");
+                var review = ChoiceDialog("Review Rename", new ListBox { ItemsSource = lines }, "Apply", out _);
+                if (!await review.ShowDialog<bool>(this)) return null;
             }
         }
-        var review = ChoiceDialog("Review Rename", new ListBox { ItemsSource = lines }, "Apply", out _);
-        if (!await review.ShowDialog<bool>(this)) return;
         Validate();
         ApplyRename(changes, false);
         lastRename = changes;
+        return applied;
 
         void Validate()
         {
             token.ThrowIfCancellationRequested();
-            WorkspaceTrust.Check(snapshot.Root);
+            WorkspaceTrust.Check(root);
             if (!ReferenceEquals(Session?.Snapshot, snapshot) || SourcePath != path || OpenSourcePaths.Count != versions.Count ||
                 versions.Any(kv => FindOpenDocument(kv.Key)?.Version != kv.Value))
                 throw new InvalidOperationException("The workspace changed. Request a new preview.");

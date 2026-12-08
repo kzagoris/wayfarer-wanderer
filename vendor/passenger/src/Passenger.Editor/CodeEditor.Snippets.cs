@@ -45,6 +45,48 @@ public sealed partial class CodeEditor
         StepField(1);
     }
 
+    /// <summary>Selects places already in the text as one variable, boxed and carried as a template's are, so what is typed
+    /// fills every one, as an inline rename does; the first given is the primary selection. Wayfarer's.</summary>
+    public void EditTogether(IReadOnlyList<TextRange> places)
+    {
+        EndSnippet();
+        if (places.Count == 0)
+        {
+            return;
+        }
+        List<AnchoredRange> anchored = [.. places.Select(r => document.RangeAt(r, AnchorGravity.Before, AnchorGravity.After))];
+        snippet = new Session([anchored], document.RangeAt(places[0], AnchorGravity.Before, AnchorGravity.After, empty: AnchorGravity.After));
+        StepField(1);
+    }
+
+    /// <summary>The places of the variable being filled in as they stand now, the primary selection's first; none outside
+    /// a template. Wayfarer's.</summary>
+    public IReadOnlyList<TextRange> SnippetPlaces
+    {
+        get
+        {
+            if (snippet is not { Current: >= 0 } session)
+            {
+                return [];
+            }
+            List<TextRange> places = [.. session.Fields[session.Current].Select(r => r.Range)];
+            int caret = selections.Primary.Caret;
+            int primary = places.FindIndex(r => r.Start <= caret && caret <= r.End);
+            if (primary > 0)
+            {
+                (places[0], places[primary]) = (places[primary], places[0]);
+            }
+            return places;
+        }
+    }
+
+    /// <summary>Ends the template being filled in, leaving its text and the carets as they stand. Wayfarer's.</summary>
+    public void StopSnippet()
+    {
+        EndSnippet();
+        Redraw();
+    }
+
     /// <summary>Ends the template being filled in, if one is, its places no longer carried.</summary>
     private void EndSnippet()
     {
