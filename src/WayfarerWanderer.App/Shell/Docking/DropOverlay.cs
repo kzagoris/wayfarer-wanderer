@@ -1,19 +1,30 @@
 // From Passenger 8a1df7e4 src/Passenger.App/Docking/DropOverlay.cs, MIT (notices/Passenger/LICENSE).
+// Taken from v0.5.1: a place's name centred in a box of its own. Left at the stamp: the move to Words; Wayfarer keeps
+// its thin bar's tag.
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Layout;
 using Avalonia.Media;
 
 namespace WayfarerWanderer.App.Shell.Docking;
 
 /// <summary>The layer over a frame (the tool windows', the editors') that lights up where a drag would drop what it
-/// carries: an accent outline over the place, naming what goes there when there is a name to give, inside the outline
-/// where it fits, else in a tag beside it (a thin bar where a row or column goes in, as IntelliJ's designer shows its
+/// carries: an accent outline over the place, naming what goes there when there is a name to give, on a popup's ground in
+/// its middle where it fits, so the name reads clear of the tabs and words under it, else in a tag beside it (a thin bar where a row or column goes in, as IntelliJ's designer shows its
 /// insert tooltip). It takes no pointer, and stands above the hairline dividers, which stand above the panes.</summary>
 public sealed class DropOverlay : Canvas
 {
     // Ringed as broad as the focus ring, which marks where the keys go as this marks where the drop would.
     private readonly Border zone = new() { BorderThickness = new Thickness(FocusRing.RingWidth), Classes = { StyleClasses.Box } };
-    private readonly TextBlock label = new() { Classes = { StyleClasses.Strong }, Margin = new Thickness(Gaps.Wide, Gaps.Normal) };
+    private readonly TextBlock label = new() { Classes = { StyleClasses.Strong }, TextAlignment = TextAlignment.Center };
+    private readonly Border named = new()
+    {
+        Classes = { StyleClasses.Box },
+        Padding = new Thickness(Gaps.Wide, Gaps.Normal),
+        Margin = new Thickness(Gaps.Normal),
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center,
+    };
     private readonly Border tag = new() { BorderThickness = new Thickness(FocusRing.RingWidth), Classes = { StyleClasses.Box } };
     private readonly TextBlock tagLabel = new() { Classes = { StyleClasses.Strong }, Margin = new Thickness(Gaps.Wide, Gaps.Normal) };
 
@@ -22,7 +33,9 @@ public sealed class DropOverlay : Canvas
         IsHitTestVisible = false;
         IsVisible = false;
         ZIndex = 2;
-        zone.Child = label;
+        named.Child = label;
+        named.Bind(Border.BackgroundProperty, named.GetResourceObservable(TokenKeys.Popup));
+        zone.Child = named;
         zone.Bind(Border.BorderBrushProperty, zone.GetResourceObservable(TokenKeys.Accent));
         zone.Bind(Border.BackgroundProperty, zone.GetResourceObservable(TokenKeys.DropZone));
         tag.Child = tagLabel;
@@ -45,7 +58,7 @@ public sealed class DropOverlay : Canvas
         zone.Height = inner.Height;
         bool fits = name is null || Fits(name, inner.Size);
         label.Text = fits ? name : null;
-        label.IsVisible = fits && name is not null;
+        named.IsVisible = fits && name is not null;
         tag.IsVisible = !fits;
         if (!fits)
         {
@@ -78,14 +91,14 @@ public sealed class DropOverlay : Canvas
 
     public void Hide() => IsVisible = false;
 
-    /// <summary>Whether a name fits inside an outline of a size, with the label's margins and the ring.</summary>
+    /// <summary>Whether a name fits inside an outline of a size, on its ground with its margins, and the ring.</summary>
     private bool Fits(string name, Size inside)
     {
         // A hidden control measures as nothing: shown to be measured, hidden again by Show where it does not fit.
         label.Text = name;
-        label.IsVisible = true;
-        label.Measure(Size.Infinity);
+        named.IsVisible = true;
+        named.Measure(Size.Infinity);
         double ring = 2 * FocusRing.RingWidth;
-        return label.DesiredSize.Width + ring <= inside.Width && label.DesiredSize.Height + ring <= inside.Height;
+        return named.DesiredSize.Width + ring <= inside.Width && named.DesiredSize.Height + ring <= inside.Height;
     }
 }

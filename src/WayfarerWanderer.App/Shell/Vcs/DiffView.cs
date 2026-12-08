@@ -1,4 +1,6 @@
 // From Passenger 494009d7 src/Passenger.App/Vcs/DiffView.cs, MIT (notices/Passenger/LICENSE): without Find, which Wayfarer's editor has not yet.
+// Taken from v0.5.1: sides a drag on the strip between them resizes. Left at the stamp: following HEAD, and the move to
+// Words.
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -11,8 +13,8 @@ using Passenger.Vcs;
 namespace WayfarerWanderer.App.Shell.Vcs;
 
 /// <summary>The side-by-side diff: the last commit's text on the left (read-only), the file as it is on the right (the
-/// open file's own text, so an edit there is an edit to it), each change tinted on both sides and joined by a band
-/// between them, the words that changed inside its lines marked stronger, the two kept level as either scrolls. A band's
+/// open file's own text, so an edit there is an edit to it), each change tinted on both sides and joined by a band on
+/// the strip between them, which a drag moves, the words that changed inside its lines marked stronger, the two kept level as either scrolls. A band's
 /// arrow puts that change back in the open file's text, or writes it to a file not open, as Rollback Lines does to the
 /// change at the caret (<see cref="RollBackAtCaretAsync"/>); F7 and Shift+F7 (F8 and Shift+F8 too off the Mac) go to the
 /// next and previous one; F4 asks for its file at the caret's line (Jump to Source); Settings (its keys
@@ -87,23 +89,19 @@ public sealed class DiffView : DockPanel, IOwnKeys
                 }
             }, AppActions.RollbackLines, band => HeldAt(band.Index), AppActions.Stage) { Width = 36 };
 
-        Grid sides = new() { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,*"), RowDefinitions = new RowDefinitions("Auto,*") };
+        Grid sides = new() { ColumnDefinitions = new ColumnDefinitions("*,Auto,*"), RowDefinitions = new RowDefinitions("Auto,*") };
         Left.ReadOnlyWhy = Refusals.ReadOnly(named.Left);
         Right.ReadOnlyWhy = editable ? null : Refusals.ReadOnly(named.Right);
         sides.Children.Add(DiffLines.Title(named.Left, 0));
-        sides.Children.Add(DiffLines.Title(named.Right, 3));
+        sides.Children.Add(DiffLines.Title(named.Right, 2));
         Grid.SetRow(Left, 1);
-        Grid.SetRow(bands, 1);
-        Grid.SetColumn(bands, 1);
         Grid.SetRow(Right, 1);
-        Grid.SetColumn(Right, 3);
-        Grid.SetColumn(hunkBoxes, 2);
-        Grid.SetRow(hunkBoxes, 1);
+        Grid.SetColumn(Right, 2);
+        Grid.SetColumn(hunkBoxes, 1);
         hunkBoxes.SizeChanged += (_, _) => PlaceHunkBoxes();
-        sides.Children.Add(hunkBoxes);
         sides.Children.Add(Left);
-        sides.Children.Add(bands);
         sides.Children.Add(Right);
+        DiffLines.Divide(sides, new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto"), Children = { bands, hunkBoxes } }, 1);
         leftNone = NoFilePane(Left, "New file");
         rightNone = NoFilePane(Right, "Deleted file");
         sides.Children.Add(leftNone);

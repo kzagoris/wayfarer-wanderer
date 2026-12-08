@@ -1,4 +1,5 @@
 // From Passenger 8a1df7e4 src/Passenger.App/Settings/SettingsPreview.cs, MIT (notices/Passenger/LICENSE).
+// Taken from v0.5.1: filled folder icons previewed. Left at the stamp: the previews of settings Wayfarer has not.
 namespace WayfarerWanderer.App.Shell.Settings;
 
 /// <summary>What an open Settings dialog changes of the look, shown before Apply over the settings in force (<see
@@ -56,6 +57,7 @@ public sealed class SettingsPreview : IDisposable
         ColourScheme = Shown(from.ColourScheme, to.ColourScheme, saved.ColourScheme),
         FollowSystemContrast = Shown(from.FollowSystemContrast, to.FollowSystemContrast, saved.FollowSystemContrast),
         StatePalette = Shown(from.StatePalette, to.StatePalette, saved.StatePalette),
+        FilledFolderIcons = Shown(from.FilledFolderIcons, to.FilledFolderIcons, saved.FilledFolderIcons),
         EditorFontFamily = Shown(from.EditorFontFamily, to.EditorFontFamily, saved.EditorFontFamily),
         EditorFontSize = Shown(from.EditorFontSize, to.EditorFontSize, saved.EditorFontSize),
         EditorLineSpacing = Shown(from.EditorLineSpacing, to.EditorLineSpacing, saved.EditorLineSpacing),

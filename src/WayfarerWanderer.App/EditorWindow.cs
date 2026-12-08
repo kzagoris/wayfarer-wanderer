@@ -295,6 +295,7 @@ public sealed partial class EditorWindow : Window
             return true;
         };
         Explorer.FileOpened += (_, path) => OpenFromExplorer(path);
+        AddErrorFiles();
         ToolDock.Add(new ToolWindow(ToolWindowIds.Explorer, "Project", IconKeys.Explorer, Explorer, ToolAnchor.LeftTop)
         {
             Action = AppActions.FocusExplorer,

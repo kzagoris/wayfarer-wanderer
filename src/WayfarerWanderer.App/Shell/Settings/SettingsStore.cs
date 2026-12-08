@@ -1,4 +1,6 @@
 // From Passenger 8a1df7e4 src/Passenger.App/Settings/SettingsStore.cs, MIT (notices/Passenger/LICENSE).
+// Taken from v0.5.1: the folder icons filled again as their setting changes. Left at the stamp: the settings Wayfarer
+// has not, and the move to Words.
 using WayfarerWanderer.App.Shell.State;
 using WayfarerWanderer.App.Shell.Workspace;
 using Passenger.Core;
@@ -232,6 +234,10 @@ public sealed class SettingsStore : IDisposable
         if (Avalonia.Application.Current is { } coloured && (before is null || before.StatePalette != after.StatePalette))
         {
             Themes.UseStates(coloured, after.StatePalette);
+        }
+        if (before is null || before.FilledFolderIcons != after.FilledFolderIcons)
+        {
+            Explorer.FileIcons.FillPlainFolders(after.FilledFolderIcons);
         }
         FontsInForce(after);
         if (Avalonia.Application.Current is { } careted && (before is null || before.CaretWidth != after.CaretWidth))

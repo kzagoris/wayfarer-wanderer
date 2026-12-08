@@ -1,5 +1,8 @@
 // From Passenger 494009d7 src/Passenger.App/Docking/DockHost.cs, MIT (notices/Passenger/LICENSE), without the
 // attached agents' calls.
+// Taken from v0.5.1: a place's next tab shown as its window closes, moves or changes mode, and why Maximize is refused.
+// Left at the stamp: the wide layout, the drag gesture's rework, the second hidden place, tool windows in the editor's
+// tabs, and the move to Words.
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
@@ -914,8 +917,8 @@ public sealed class DockHost : Grid
     }
 
     /// <summary>Closes a window: hidden as <see cref="Hide"/> hides it, and, while <see cref="ClosesOffStripe"/>, taken off its
-    /// stripe and its place's tabs until it is opened again (its place kept for then). Under titled tabs, one shown in its
-    /// place leaves the tab beside it shown there, the next in its order, else the one before, so the place stays open.</summary>
+    /// stripe and its place's tabs until it is opened again (its place kept for then), leaving its place to the tab beside
+    /// it (<see cref="TabLeftShown"/>).</summary>
     public void Close(string id)
     {
         if (!closesOffStripe)
@@ -923,16 +926,28 @@ public sealed class DockHost : Grid
             Hide(id);
             return;
         }
-        ToolWindow window = this[id];
-        List<ToolWindow> tabbed = titledTabs && window is { IsShown: true, Mode: ToolMode.Docked } && window != peeked
-            ? [.. OnStripes.Where(w => w.Anchor == window.Anchor && w.Mode == ToolMode.Docked && w != window).OrderBy(w => w.Order)]
-            : [];
-        ToolWindow? beside = tabbed.FirstOrDefault(w => w.Order > window.Order) ?? tabbed.LastOrDefault();
+        ToolWindow? beside = TabLeftShown(this[id]);
         SetOnStripe(id, false);
         if (beside is not null)
         {
             Show(beside.Id);
         }
+    }
+
+    /// <summary>Under titled tabs, the tab a window shown docked in its place leaves it to as it goes (closed, moved to
+    /// another place or out of the places): the next in its order, else the one before, so the place stays open; null
+    /// where none other is tabbed there.</summary>
+    private ToolWindow? TabLeftShown(ToolWindow leaving)
+    {
+        if (!titledTabs || leaving is not { IsShown: true, Mode: ToolMode.Docked } || leaving == peeked)
+        {
+            return null;
+        }
+        List<ToolWindow> tabbed = [.. OnStripes.Where(w => w.Anchor == leaving.Anchor && w.Mode == ToolMode.Docked && w != leaving).OrderBy(w => w.Order)];
+        // The tab beside it as the person sees them: among those in sight, where any is.
+        List<ToolWindow> seen = [.. tabbed.Where(panes[leaving.Anchor].InSight)];
+        List<ToolWindow> from = seen.Count > 0 ? seen : tabbed;
+        return from.FirstOrDefault(w => w.Order > leaving.Order) ?? from.LastOrDefault();
     }
 
     /// <summary>A window's stripe icon, as its stripe's checklist sets it whatever <see cref="ClosesOffStripe"/> says: taken
@@ -994,7 +1009,7 @@ public sealed class DockHost : Grid
     }
 
     /// <summary>Puts a window in its place, over the IDE in a window of its own, or in an independent window (its View
-    /// Mode); it stays open if it was.</summary>
+    /// Mode); it stays open if it was, the place it leaves to the tab beside it (<see cref="TabLeftShown"/>).</summary>
     public void SetMode(ToolWindow window, ToolMode mode)
     {
         if (window.Mode == mode)
@@ -1002,11 +1017,16 @@ public sealed class DockHost : Grid
             return;
         }
         bool shown = window.IsShown;
+        ToolWindow? beside = TabLeftShown(window);
         if (shown)
         {
             Hide(window.Id);
         }
         window.Mode = mode;
+        if (beside is not null)
+        {
+            beside.IsShown = true;
+        }
         if (shown)
         {
             Show(window.Id);
@@ -1026,7 +1046,7 @@ public sealed class DockHost : Grid
             Restore();
             return;
         }
-        if ((window ?? Active) is not { IsShown: true, Mode: ToolMode.Docked } target || target == peeked)
+        if (WhyNotMaximized(window) is not null || (window ?? Active) is not { } target)
         {
             return;
         }
@@ -1049,6 +1069,15 @@ public sealed class DockHost : Grid
     }
 
     public bool IsMaximized => maximized is not null;
+
+    /// <summary>Why Maximize can't give <paramref name="window"/> (the active one where none is named) the frame: none is
+    /// open, or the one named floats or shows over the editors; null where it can, and while one is maximized, which it
+    /// gives back.</summary>
+    public string? WhyNotMaximized(ToolWindow? window = null) =>
+        maximized is not null ? null
+        : window is null && Active is not { IsShown: true } ? Refusals.NoToolWindowOpen
+        : (window ?? Active) is { IsShown: true, Mode: ToolMode.Docked } docked && docked != peeked ? null
+        : Refusals.Unmaximized;
 
     /// <summary>Hides every docked window open, or opens them again in their places (Ctrl+Shift+F12).</summary>
     public void ToggleHideAll() => ToggleHidden(ref hiddenAll, _ => true);
@@ -1208,10 +1237,12 @@ public sealed class DockHost : Grid
     internal IEnumerable<(ToolWindow Window, Control Place)> ShownAt(IEnumerable<ToolAnchor> places) =>
         places.Select(anchor => panes[anchor]).Where(pane => pane.Window is not null && pane.IsEffectivelyVisible).Select(pane => (pane.Window!, (Control)pane));
 
-    /// <summary>Moves a window to another place (at an index among its buttons there), shown if it was.</summary>
+    /// <summary>Moves a window to another place (at an index among its buttons there), shown if it was, the place it leaves
+    /// to the tab beside it (<see cref="TabLeftShown"/>).</summary>
     public void Move(ToolWindow window, ToolAnchor anchor, int? index = null)
     {
         bool shown = window.IsShown;
+        ToolWindow? beside = window.Anchor != anchor ? TabLeftShown(window) : null;
         Remember();
         List<ToolWindow> there = [.. windows.Where(w => w.Anchor == anchor && w != window).OrderBy(w => w.Order)];
         there.Insert(Math.Clamp(index ?? there.Count, 0, there.Count), window);
@@ -1222,6 +1253,10 @@ public sealed class DockHost : Grid
         }
         Renumber();
         window.IsShown = false;
+        if (beside is not null)
+        {
+            beside.IsShown = true;
+        }
         if (shown)
         {
             Show(window.Id);

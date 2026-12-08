@@ -733,6 +733,7 @@ public sealed partial class EditorWindow
 
     private void RefreshProblemsViews()
     {
+        FollowErrorFiles();
         int count;
         if (problemsTool is { } tool)
         {

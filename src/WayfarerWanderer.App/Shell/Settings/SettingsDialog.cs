@@ -1,6 +1,8 @@
 // From Passenger 91ab762a src/Passenger.App/Settings/SettingsDialog.cs, MIT (notices/Passenger/LICENSE): its Appearance,
 // System Settings, Trusted Folders, Editor, Code Folding, Terminal, Version Control, Keymap, MCP Server and Diagnostics
 // pages; the .NET, template, code style and tool pages cut.
+// Taken from v0.5.1: Fill icons on plain folders on Appearance. Left at the stamp: the pages and settings Wayfarer has
+// not, and the move to Words.
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -226,6 +228,7 @@ public sealed partial class SettingsDialog : IdeWindow
         Add(Declared.ClosedToolWindows);
         Add(Declared.FindResults);
         Add(Declared.AlwaysSelectOpenedFile);
+        Add(Declared.FilledFolderIcons);
 
         Add(Declared.EditorFontFamily);
         Add(Declared.EditorFontSize);

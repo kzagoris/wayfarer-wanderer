@@ -1,4 +1,6 @@
 <!-- From Passenger 8a1df7e4 src/Passenger.App/Theme/Tokens.axaml, MIT (notices/Passenger/LICENSE). -->
+<!-- Taken from v0.5.1: the chosen mark's Selected read. Left at the stamp: the tokens of parts Wayfarer has not
+     taken. -->
 <ResourceDictionary xmlns="https://github.com/avaloniaui"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -87,7 +89,7 @@
             <SolidColorBrush x:Key="Passenger.TextMuted" Color="#9AA5BA" read:Text="Panel Frame Field Popup List Hover Hover/Frame Selected RowSelected Editor.Background Banner Button Welcome.Tile" />
             <SolidColorBrush x:Key="Passenger.TextDisabled" Color="#576178" read:None="what cannot be used now, which WCAG exempts" />
             <SolidColorBrush x:Key="Passenger.DisabledBorder" Color="#262E3E" read:None="what cannot be used now, which WCAG exempts" />
-            <SolidColorBrush x:Key="Passenger.Icon" Color="#B9C3D7" read:Mark="Panel Frame Popup Editor.Background" />
+            <SolidColorBrush x:Key="Passenger.Icon" Color="#B9C3D7" read:Mark="Panel Frame Popup Editor.Background Selected" />
             <SolidColorBrush x:Key="Passenger.Link" Color="#80A8FF" read:Text="Panel Frame Popup Editor.Background" />
             <SolidColorBrush x:Key="Passenger.LinkHover" Color="#A6C2FF" read:Text="Panel" />
             <SolidColorBrush x:Key="Passenger.AccentText" Color="#103D40" read:Text="Accent AccentHover AccentPressed Welcome.Badge" />

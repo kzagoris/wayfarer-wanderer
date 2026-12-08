@@ -1,4 +1,7 @@
 // From Passenger 494009d7 src/Passenger.App/ToolWindows/CommitView.cs, MIT (notices/Passenger/LICENSE).
+// Taken from v0.5.1: a group kept across a refresh only with its depth and name, and the branch line's count and
+// resolve kept whole as it narrows. Left at the stamp: Amend greyed (Phase 3), Stashes, several repositories, the
+// message history, Next Difference across files, and the move to Words.
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -97,13 +100,16 @@ public sealed class CommitRow(FileChange change, bool chosen, bool? staged = nul
 
 /// <summary>A row the Commit window's files sit under, a group or a folder: every file under it, the rows right under it,
 /// whether it is open, and whether every file under it goes in (true), none (false) or some (null).</summary>
-public abstract class CommitBranch(string key, int depth, IReadOnlyList<CommitRow> rows, IReadOnlyList<ITreeRow> children) : Observable, ITreeRow
+public abstract class CommitBranch(string key, string name, int depth, IReadOnlyList<CommitRow> rows, IReadOnlyList<ITreeRow> children) : Observable, ITreeRow
 {
     private bool? isChosen;
     private bool isExpanded = true;
 
     /// <summary>What it is kept open or closed by, as the list is filled again.</summary>
     public string Key { get; } = key;
+
+    /// <summary>What it shows: a group's name, a folder's, or the names of the folders it stands for with '/' between them.</summary>
+    public string Name { get; } = name;
 
     public int Depth { get; } = depth;
 
@@ -153,19 +159,12 @@ public abstract class CommitBranch(string key, int depth, IReadOnlyList<CommitRo
 }
 
 /// <summary>A group of the Commit window's files: Changes, Unversioned Files or Merge Conflicts.</summary>
-public sealed class CommitGroup(string name, IReadOnlyList<CommitRow> rows, IReadOnlyList<ITreeRow> children) : CommitBranch(name, 0, rows, children)
-{
-    public string Name { get; } = name;
-}
+public sealed class CommitGroup(string name, IReadOnlyList<CommitRow> rows, IReadOnlyList<ITreeRow> children) : CommitBranch(name, name, 0, rows, children);
 
 /// <summary>A folder of a group's files as Group by Directory lists them, by its path from the repository's top; a folder
 /// holding only one folder is one row with it ("src/App").</summary>
 public sealed class CommitFolder(string key, string name, int depth, IReadOnlyList<CommitRow> rows, IReadOnlyList<ITreeRow> children)
-    : CommitBranch(key, depth, rows, children)
-{
-    /// <summary>Its name, or the names of the folders it stands for with '/' between them.</summary>
-    public string Name { get; } = name;
-}
+    : CommitBranch(key, name, depth, rows, children);
 
 /// <summary>The Commit window: the changed files under Changes and the new ones under Unversioned Files, each with a box
 /// for whether it goes in (changes are in and new files out until chosen), and files in conflict above them under Merge
@@ -1052,10 +1051,11 @@ public sealed class CommitView : DockPanel, IOwnKeys
             return children;
         }
 
-        // The row shown before for the same group or folder with the same rows under it, so it stays selected.
+        // The row shown before for the same group or folder shown alike (its depth, name and rows), so it stays selected.
         T Kept<T>(T made)
             where T : CommitBranch =>
-            was.TryGetValue(made.Key, out CommitBranch? before) && before is T same && same.Rows.SequenceEqual(made.Rows) && same.Children.SequenceEqual(made.Children)
+            was.TryGetValue(made.Key, out CommitBranch? before) && before is T same && same.Depth == made.Depth && same.Name == made.Name
+                && same.Rows.SequenceEqual(made.Rows) && same.Children.SequenceEqual(made.Children)
                 ? same : made;
     }
 
@@ -1207,7 +1207,9 @@ public sealed class CommitView : DockPanel, IOwnKeys
         count.Classes.Add(StyleClasses.Muted);
         Button resolve = new() { Classes = { StyleClasses.Link }, Content = "Resolve", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Gaps.Normal, 0, 0, 0) };
         resolve.Click += (_, _) => ResolveRequested?.Invoke(this, EventArgs.Empty);
-        StackPanel branchLine = new() { Orientation = Orientation.Horizontal, Children = { folderIcon, branchName, count, resolve } };
+        ShrinkingRow.SetKeepsWidth(count, true);
+        ShrinkingRow.SetKeepsWidth(resolve, true);
+        ShrinkingRow branchLine = new() { Children = { folderIcon, branchName, count, resolve } };
         ChangedFileRow shown = new() { Line = { Margin = default } };
         Panel content = new() { Children = { branchLine, shown.Line } };
         DockPanel.SetDock(toggle, Dock.Left);
@@ -1239,6 +1241,16 @@ public sealed class CommitView : DockPanel, IOwnKeys
                 file.IsChosen = box.IsChecked == true;
             }
         };
+        // A folder's icon drawn again as Settings fills plain folders or empties them, while its row is shown.
+        EventHandler restyled = (_, _) =>
+        {
+            if (row.DataContext is CommitFolder shownFolder)
+            {
+                folderIcon.Data = Explorer.FileIcons.ForFolder(shownFolder.Name[(shownFolder.Name.LastIndexOf('/') + 1)..], shownFolder.IsExpanded);
+            }
+        };
+        row.AttachedToVisualTree += (_, _) => Explorer.FileIcons.FoldersRestyled += restyled;
+        row.DetachedFromVisualTree += (_, _) => Explorer.FileIcons.FoldersRestyled -= restyled;
         return row.Showing<ITreeRow>(item =>
         {
             setting = true;

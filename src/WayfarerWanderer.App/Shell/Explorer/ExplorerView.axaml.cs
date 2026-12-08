@@ -1,6 +1,8 @@
 // From Passenger 494009d7 src/Passenger.App/Explorer/ExplorerView.axaml.cs, MIT (notices/Passenger/LICENSE): the Solution
 // view, single-click opening and file nesting cut. Wayfarer reads the folder's files for the filter itself, as it has
 // no index, and watches the folder so the rows follow what the build and other programs write.
+// Taken from v0.5.1: a row's name waved where it holds errors, and the folder icons redrawn as Settings fills them.
+// Left at the stamp: the Solution view's changes and the move to Words.
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -132,6 +134,9 @@ public partial class ExplorerView : UserControl
             FollowDisk();
         };
         DetachedFromVisualTree += (_, _) => StopWatching();
+        EventHandler restyled = (_, _) => Tree.RedrawFolderIcons();
+        AttachedToVisualTree += (_, _) => FileIcons.FoldersRestyled += restyled;
+        DetachedFromVisualTree += (_, _) => FileIcons.FoldersRestyled -= restyled;
     }
 
     /// <summary>A file chosen with a double-click or Enter.</summary>
@@ -550,12 +555,16 @@ public partial class ExplorerView : UserControl
         }
     }
 
-    /// <summary>A row for whichever file or folder the list hands its container: its chevron, icon, name and detail.</summary>
+    /// <summary>What a screen reader hears of a row whose name the error's wave underlines.</summary>
+    private const string ErrorsWords = "Has errors";
+
+    /// <summary>A row for whichever file or folder the list hands its container: its chevron, icon, name (waved where it
+    /// has errors) and detail.</summary>
     private Control Row()
     {
         RowGlyphs glyphs = new();
         glyphs.ChevronPressed += OnChevronPressed;
-        TextBlock name = new() { VerticalAlignment = VerticalAlignment.Center };
+        ErrorName name = new() { VerticalAlignment = VerticalAlignment.Center };
         TextBlock detail = new() { Classes = { StyleClasses.Muted, StyleClasses.Caption }, Margin = new Thickness(Gaps.Normal, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         StackPanel row = new() { Orientation = Orientation.Horizontal, Height = ListRow.Height, Children = { glyphs, name, detail } };
         return row.Showing<ExplorerNode>(node =>
@@ -567,6 +576,8 @@ public partial class ExplorerView : UserControl
             glyphs.Icon = node.Icon;
             glyphs.IconTint = node.IconTint;
             name.Text = node.Name;
+            name.HasErrors = node.HasErrors;
+            Avalonia.Automation.AutomationProperties.SetHelpText(name, node.HasErrors ? ErrorsWords : null);
             detail.Text = node.Detail;
         });
     }

@@ -1,5 +1,7 @@
 // From Passenger 91ab762a src/Passenger.App/Settings/Declared.cs, MIT (notices/Passenger/LICENSE): the settings Wayfarer's
 // Settings shows, its Code Folding page XML's and JSON's two; the rest cut.
+// Taken from v0.5.1: Display scale down to 75%, and Fill icons on plain folders. Left at the stamp: the settings for
+// what Wayfarer has not (language, wide layout, signposts and the rest), and the move to Words.
 using Passenger.Core;
 using Passenger.Vcs;
 using D =WayfarerWanderer.App.Shell.Settings.SettingsDialog;
@@ -40,10 +42,21 @@ public static class Declared
             "The font of the window's words: menus, tool windows, tabs, dialogs and popups. The system font is Segoe UI on Windows, "
             + "San Francisco on macOS and the desktop's sans-serif on Linux. Code keeps the editor's font."));
 
-    public static readonly SizeSetting DisplayScale = new(s => s.DisplayScale, (s, v) => s with { DisplayScale = double.IsFinite(v) ? v : 1 }, [1, 1.25, 1.5, 1.75, 2, 2.5, 3],
-        new(D.Appearance, "Display scale", "display scale zoom font size bigger larger interface ui accessibility dpi hidpi 4k monitor percent",
+    /// <summary>The least display scale: there, on a screen the system draws at 100%, the lowercase of the type ramp's
+    /// smallest steps (<see cref="TypeRamp.Badge"/>'s bold m, <see cref="TypeRamp.Caption"/>'s e, a and s) still stands five
+    /// pixels high, each stroke and counter a pixel of its own; any smaller and their counters fill in.</summary>
+    public const double LeastDisplayScale = 0.75;
+
+    public static readonly SizeSetting DisplayScale = new(s => s.DisplayScale, (s, v) => s with { DisplayScale = double.IsFinite(v) ? v : 1 },
+        [LeastDisplayScale, 0.8, 0.9, 1, 1.25, 1.5, 1.75, 2, 2.5, 3],
+        new(D.Appearance, "Display scale", "display scale zoom font size bigger larger smaller interface ui accessibility dpi hidpi 4k monitor percent",
             "How large the window draws everything: menus, tool windows, tabs, dialogs, popups, editors and icons, on top of the "
-            + "system's own display scaling. 100% is Wayfarer's own size; 125% or 150% suits a dense screen."));
+            + "system's own display scaling. 100% is Wayfarer's own size; 125% or 150% suits a dense screen, and 80% or 90% fits "
+            + $"more on a large one. It {BelowLeastScale}."), BelowLeastScale);
+
+    /// <summary>Why the display scale goes no lower than the type ramp's least, which its note and its refusal both say.</summary>
+    private static string BelowLeastScale =>
+        $"goes no lower than {SizeSetting.Percent(LeastDisplayScale)}: below it the smallest words lose their letters' shapes on a screen the system does not scale";
 
     public static readonly ToggleSetting CheckForUpdates = new(s => s.CheckForUpdates, (s, v) => s with { CheckForUpdates = v },
         new(D.SystemPage, "Check for updates automatically", "release update download restart startup launch",
@@ -156,6 +169,11 @@ public static class Declared
         new(D.Appearance, "Always select opened file", "project explorer tree follow track sync locate active file tab autoscroll from source",
             "The Project tool window selects the active file as a tab is switched to or a file opened. Off, it keeps the chosen row until "
             + "Select Opened File asks for the active file. The Project window's options menu turns this on and off too."));
+
+    public static readonly ToggleSetting FilledFolderIcons = new(s => s.FilledFolderIcons, (s, v) => s with { FilledFolderIcons = v },
+        new(D.Appearance, "Fill icons on plain folders", "folder folders icon icons filled fill solid outline outlined plain module project explorer tree commit",
+            "A plain folder's icon is drawn filled rather than outlined in the Project window and the Commit window, and a module's "
+            + "folder's, filled otherwise, outlined, so neither passes for the other."));
 
     public static readonly NumberSetting EditorFontSize = new(s => s.CodeSize(), (s, v) => s with { EditorFontSize = v },
         AppSettings.MinFontSize, AppSettings.MaxFontSize, 1, new(D.EditorPage, "Font size", "font size text zoom",

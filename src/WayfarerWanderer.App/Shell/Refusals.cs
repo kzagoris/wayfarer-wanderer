@@ -1,6 +1,7 @@
 // From Passenger 494009d7 src/Passenger.App/Refusals.cs, MIT (notices/Passenger/LICENSE): the refusals of what Wayfarer
 // has (Git's views and commands, the search, the editor's files, the tool windows, the Welcome screen's list); .NET's,
 // Godot's, Aspire's, the debugger's, the agents' and the other refusals of what Wayfarer cut, cut with them.
+// Taken from v0.5.1: the refusal when no tool window is open. Left at the stamp: the move to Words.
 using System.Globalization;
 using Passenger.Core;
 using Passenger.Text;
@@ -168,6 +169,9 @@ public static class Refusals
 
     /// <summary>Maximize of a tool window that floats or is shown over the editors for a moment.</summary>
     public const string Unmaximized = "Only a docked tool window is maximized";
+
+    /// <summary>Maximize Tool Window with every tool window hidden.</summary>
+    public const string NoToolWindowOpen = "No tool window is open";
 
     /// <summary>An agent's settings_set trying to turn Enable MCP server on or off.</summary>
     public const string McpServerIsThePersons = "Enable MCP server is the person's to change in Settings, never an agent's";

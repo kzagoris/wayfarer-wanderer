@@ -1,4 +1,6 @@
 // From Passenger 494009d7 src/Passenger.App/ToolWindows/BranchesPanel.cs, MIT (notices/Passenger/LICENSE).
+// Left at the stamp: changes in the way, worktrees, tags, remotes and push (Phase 3), and the move to Words; its New
+// Branch fix is for a window-wide action Wayfarer has not.
 using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Controls;

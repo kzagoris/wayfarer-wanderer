@@ -1,5 +1,7 @@
 // What Git needs of Passenger 494009d7 src/Passenger.App/Workspace/OpenDocument.cs, MIT (notices/Passenger/LICENSE): a file
 // open in the editor, its text, how it was read, its change bars and blame, and taking what is on disk again.
+// Left at the stamp: v0.5.1's changes are for what Wayfarer cut (DB Deck, debugger pins, assets, Annotate's faster
+// labels on the blame column) or the move to Words.
 using System.Text;
 using Passenger.Editor;
 using Passenger.Text;

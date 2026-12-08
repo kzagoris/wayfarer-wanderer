@@ -4,6 +4,7 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Passenger.Core;
@@ -303,6 +304,68 @@ public sealed class ExplorerTests : IDisposable
             window.SettingsKept.Update(_ => new AppSettings());
             window.Close();
             File.Delete(outside);
+        }
+    }
+
+    /// <summary>Passenger 0.5.1: a file with errors and every folder over it are marked, and the marks go as the errors do.</summary>
+    [AvaloniaFact]
+    public void FilesWithErrorsAndTheFoldersHoldingThemAreMarked()
+    {
+        ExplorerTree tree = new();
+        ErrorFiles errors = new();
+        tree.FollowErrors(errors);
+        tree.Load(root, Snapshot());
+        string main = Path.Combine(root, "app", "src", "main", "java", "demo", "Main.java");
+        tree.Expand(tree.Rows.Single(r => r.Name == "app"));
+
+        errors.Set([(main, true)]);
+        Assert.True(tree.Rows[0].HasErrors);
+        Assert.True(tree.Rows.Single(r => r.Name == "app").HasErrors);
+        Assert.False(tree.Rows.Single(r => r.Name == "pom.xml" && r.Depth == 1).HasErrors);
+        Assert.True(errors.Holds(main));
+        Assert.True(errors.Above(Path.Combine(root, "app", "src")));
+
+        errors.Set([(main, false)]);
+        Assert.DoesNotContain(tree.Rows, r => r.HasErrors);
+        Assert.False(errors.Above(root));
+
+        // A folder closed as the errors change shows them once it opens again.
+        ExplorerNode app = tree.Rows.Single(r => r.Name == "app");
+        tree.Collapse(app);
+        errors.Set([(main, true)]);
+        tree.Expand(app);
+        Assert.True(tree.Rows.Single(r => r.Name == "src" && r.Depth == 2).HasErrors);
+        tree.Collapse(app);
+        errors.Set([(main, false)]);
+        tree.Expand(app);
+        Assert.False(tree.Rows.Single(r => r.Name == "src" && r.Depth == 2).HasErrors);
+    }
+
+    /// <summary>Passenger 0.5.1 (#2295): Settings fills plain folders' icons, a module's folder then outlined.</summary>
+    [AvaloniaFact]
+    public void PlainFoldersAreFilledWhereSettingsSays()
+    {
+        ExplorerTree tree = new();
+        tree.Load(root, Snapshot());
+        ExplorerNode module = tree.Rows.Single(r => r.Name == "app");
+        tree.Expand(module);
+        ExplorerNode plain = tree.Rows.Single(r => r.Name == "src");
+        Geometry Icon(string key) => (Geometry)Application.Current!.FindResource(key)!;
+        try
+        {
+            Assert.Same(Icon(Passenger.IconKeys.Explorer), plain.Icon);
+            Assert.Same(Icon(Passenger.IconKeys.SolutionFolderOpen), module.Icon);
+            int redrawn = 0;
+            plain.PropertyChanged += (_, e) => redrawn += e.PropertyName == nameof(ExplorerNode.Icon) ? 1 : 0;
+            FileIcons.FillPlainFolders(true);
+            tree.RedrawFolderIcons();
+            Assert.True(redrawn > 0);
+            Assert.Same(Icon(Passenger.IconKeys.SolutionFolder), plain.Icon);
+            Assert.Same(Icon(Passenger.IconKeys.FolderOpen), module.Icon);
+        }
+        finally
+        {
+            FileIcons.FillPlainFolders(false);
         }
     }
 

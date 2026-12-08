@@ -1,6 +1,7 @@
 // From Passenger 91ab762a src/Passenger.App/Settings/AppSettings.cs, MIT (notices/Passenger/LICENSE): the .NET, web, Godot,
 // and Discord settings cut, with C#'s FormatOnType, WhenDebuggerStops, AskBeforeRerun and the Browser (and its
 // former debugBrowser name) that came with 0.4.2.
+// Taken from v0.5.1: FilledFolderIcons. Left at the stamp: the settings Wayfarer has not.
 using System.Text.Json.Nodes;
 using WayfarerWanderer.App.Shell.State;
 using Passenger.Vcs;
@@ -411,6 +412,10 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     /// <summary>"Show files with the same names as nested": the Solution view nests files by their nesting rules
     /// (Counter.razor.cs under Counter.razor), on until the Explorer's File Nesting... turns it off.</summary>
     public bool NestFiles { get; init; } = true;
+
+    /// <summary>Whether a plain folder's icon is drawn filled rather than as an outline, a module's folder's then as the
+    /// outline, so neither passes for the other.</summary>
+    public bool FilledFolderIcons { get; init; }
 
     /// <summary>The Explorer's Always Select Opened File: the file shown chosen in it as another is shown or opened, on
     /// until its options turn it off.</summary>

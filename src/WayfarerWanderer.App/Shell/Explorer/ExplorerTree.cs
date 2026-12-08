@@ -1,6 +1,8 @@
 // From Passenger 494009d7 src/Passenger.App/Explorer/ExplorerTree.cs, MIT (notices/Passenger/LICENSE): its File System view,
 // with the solution, project, dependency, nesting and version control parts cut. Wayfarer marks the folders the
 // JVM import names (modules and their source roots) in their place.
+// Taken from v0.5.1: the folders that hold a file with errors marked, and names that tie ordered by NameOrder. Left at
+// the stamp: the solution and project parts, and the move to Words.
 using Avalonia;
 using Avalonia.Media;
 using Passenger.Core;
@@ -45,6 +47,25 @@ public sealed class ExplorerTree
 
     public TreeRows<ExplorerNode> Rows { get; } = [];
 
+    private ErrorFiles? errors;
+
+    /// <summary>Marks the files with errors and what holds them, as <paramref name="files"/> has them from now on: every row
+    /// loaded marked again, those under a closed folder too, so a folder opened later shows its files as they stand.</summary>
+    public void FollowErrors(ErrorFiles files)
+    {
+        errors = files;
+        files.Changed += (_, _) =>
+        {
+            if (Root is not null)
+            {
+                foreach (ExplorerNode row in Loaded(Root, _ => true))
+                {
+                    Mark(row);
+                }
+            }
+        };
+    }
+
     public ExplorerNode? Root { get; private set; }
 
     /// <summary>The paths cut and waiting to be pasted, by canonical path, whose rows (and all under them) are dimmed.</summary>
@@ -63,7 +84,23 @@ public sealed class ExplorerTree
         }
     }
 
-    private void Mark(ExplorerNode node) => node.IsCut = cut.Count > 0 && node.Path is { } at && IsCut(at);
+    /// <summary>Has every folder's icon loaded drawn again, as plain folders' look changes.</summary>
+    public void RedrawFolderIcons()
+    {
+        if (Root is not null)
+        {
+            foreach (ExplorerNode row in Loaded(Root, n => n.Kind == NodeKind.Folder))
+            {
+                row.RedrawIcon();
+            }
+        }
+    }
+
+    private void Mark(ExplorerNode node)
+    {
+        node.HasErrors = errors?.Marks(node) == true;
+        node.IsCut = cut.Count > 0 && node.Path is { } at && IsCut(at);
+    }
 
     /// <summary>Whether a path was cut or is inside a folder that was, found by its own folders: every row is marked, and
     /// compared with each of thousands of files cut, each row would cost them all.</summary>
@@ -397,7 +434,7 @@ public sealed class ExplorerTree
             entries = [.. new DirectoryInfo(folder).EnumerateFileSystemInfos()
                 .Where(ShownEntry)
                 .OrderBy(e => e is FileInfo)
-                .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)];
+                .ThenBy(e => e.Name, NameOrder.Instance)];
         }
         catch (Exception error) when (error is UnauthorizedAccessException or IOException)
         {
@@ -596,6 +633,15 @@ public sealed class ExplorerNode : Observable, ITreeRow
 
     private bool isCut;
 
+    /// <summary>Whether the row stands for a file with errors or a folder holding one (<see cref="ErrorFiles.Marks"/>).</summary>
+    public bool HasErrors
+    {
+        get => hasErrors;
+        set => Set(ref hasErrors, value);
+    }
+
+    private bool hasErrors;
+
     /// <summary>The top row: the folder opened, which is never moved, renamed or deleted from inside itself.</summary>
     public bool IsTop => Depth == 0;
 
@@ -609,6 +655,9 @@ public sealed class ExplorerNode : Observable, ITreeRow
     public Thickness Indent => new(Depth * Gaps.Indent, 0, 0, 0);
     public double Opacity => IsDimmed || IsCut ? ListRow.Dimmed : 1;
     public Geometry Icon => FileIcons.For(this);
+
+    /// <summary>Its icon drawn again, as Settings changed how folders look.</summary>
+    internal void RedrawIcon() => Raise(nameof(Icon));
     public string IconTint => FileIcons.TintFor(this);
 
     /// <summary>Whether a path lies inside this node's folder.</summary>

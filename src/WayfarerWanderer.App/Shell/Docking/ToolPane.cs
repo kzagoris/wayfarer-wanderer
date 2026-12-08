@@ -1,4 +1,8 @@
 // From Passenger 494009d7 src/Passenger.App/Docking/ToolPane.cs, MIT (notices/Passenger/LICENSE).
+// Taken from v0.5.1: the focused tool window's header marked, its tabs settled on a band at its foot as many as are in
+// sight, the header's parts held elsewhere as it narrows, and Maximize's refusal asked of the host. Left at the stamp:
+// tool windows in the editor's tabs, the wide layout, the foot listing the windows, hiding on a click elsewhere, and
+// the move to Words.
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -12,21 +16,18 @@ using Avalonia.VisualTree;
 namespace WayfarerWanderer.App.Shell.Docking;
 
 /// <summary>One place's window: its header (title, its own action's button, a tree's Expand All and Collapse All, Move
-/// to and Hide in a menu, a hide button) over its content. The header drags the window elsewhere. In a narrow one, what
-/// follows the title gives way, then goes whole, then the title gives way down to a few letters, then the buttons go
-/// whole, Close and Hide first (Options holds both), then the window's own: nothing is cut or drawn over another
+/// to and Hide in a menu, a hide button) over its content. The header drags the window elsewhere. In a narrow one, it
+/// gives way as it is read, from its end back: what follows the title narrows first (a view switch's words, its tabs);
+/// then Close and Hide go, Options holding both, before the title gives a letter; then the title narrows down to a few
+/// letters, then what follows it goes whole, then the window's own buttons go: nothing is cut or drawn over another
 /// (<see cref="ToolbarRow"/>), and the place is never narrower than that (<see cref="LeastWidth"/>).</summary>
 internal sealed class ToolPane : DockPanel
 {
-    /// <summary>Refusals.Unmaximized's words, until Refusals is caught up with v0.4.2: Maximize of a tool window that
-    /// floats or is shown over the editors for a moment.</summary>
-    private const string Unmaximized = "Only a docked tool window is maximized";
-
     private readonly DockHost host;
     private readonly TextBlock title = new() { Classes = { StyleClasses.ToolTitle }, VerticalAlignment = VerticalAlignment.Center };
     private readonly ContentControl body = new();
-    // What the window puts after its title (its tabs, the Explorer's view switch) narrows before the title does, down to
-    // its own least, then goes whole.
+    // What the window puts after its title (its tabs, the Explorer's view switch) narrows before the title does, down to its
+    // own least (a switch's few letters, the open tab), then goes whole once the title is at its least.
     private readonly ContentControl tools = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Gaps.Normal, 0, 0, 0), [ShrinkingRow.GoesWholeProperty] = true };
     private readonly Border header;
     private readonly ToolbarRow headerRow;
@@ -129,13 +130,17 @@ internal sealed class ToolPane : DockPanel
                 host.Hide(window.Id);
             }
         };
-        foreach (Button going in (Button[])[expandAll, collapseAll, dock, hide, close])
+        foreach (Button going in (Button[])[expandAll, collapseAll])
         {
             ShrinkingRow.SetGoesWhole(going, true);
         }
-        // Whole while what follows it can go, then down to a few letters and its ellipsis before a button goes.
+        // Options holds each, so each goes before the title gives a letter.
+        foreach (Button held in (Button[])[dock, hide, close])
+        {
+            ShrinkingRow.SetHeldElsewhere(held, true);
+        }
+        // Down to a few letters and its ellipsis before what follows it goes, so a longer language keeps every tool.
         title[ShrinkingRow.LeastProperty] = 32;
-        ShrinkingRow.SetGivesWayLast(title, true);
         buttons = new ShrinkingRow
         {
             [DockProperty] = Dock.Right,
@@ -149,8 +154,9 @@ internal sealed class ToolPane : DockPanel
         {
             Classes = { StyleClasses.ToolHeader },
             [DockProperty] = Dock.Top,
-            Child = headerRow,
         };
+        // Marked while the window has the keys (Shell.axaml).
+        ChosenMark.Hold(header, headerRow);
         header.PointerPressed += (_, e) =>
         {
             if (Window is not { } window || (e.Source is Visual source && source.FindAncestorOfType<Button>(includeSelf: true) is not null))
@@ -193,6 +199,10 @@ internal sealed class ToolPane : DockPanel
             Child = tabRow,
         };
         tabStrip.Styles.Add(TurnedOver(tabStrip));
+        // A band of the frame under the tabs parts them from the window below.
+        Border band = new() { Classes = { StyleClasses.ToolFootBand }, [DockProperty] = Dock.Bottom };
+        band.Bind(IsVisibleProperty, tabStrip.GetObservable(IsVisibleProperty));
+        Children.Add(band);
         Children.Add(tabStrip);
         Children.Add(new Panel { Children = { body, new ThemeBackdrop(BackgroundPlaces.ToolWindows) } });
         Classes.Add(StyleClasses.ToolPane);
@@ -333,14 +343,22 @@ internal sealed class ToolPane : DockPanel
         IsVisible = window is not null;
     }
 
-    /// <summary>Titled tabs along its foot for the windows docked in its place, in their order, the one shown joined to it;
-    /// none while fewer than two dock there. A tab opens its window as a click on its stripe icon does, and drags it; each
-    /// takes the keys by Tab, Enter or Space opening its window, and is a button of its name to a screen reader.</summary>
+    /// <summary>Which of its tabs stood whole as its foot was last laid out, so they stay where they stand as the person
+    /// chooses among them.</summary>
+    private readonly TabsInSight sight = new();
+
+    /// <summary>Whether a window's tab stood whole along the foot as it was last laid out.</summary>
+    public bool InSight(ToolWindow window) => sight.Has(window);
+
+    /// <summary>Titled tabs along its foot for the windows docked in its place, in their order, the one shown joined to it,
+    /// those in sight kept as the person chooses among them (<see cref="TabsInSight"/>); none while fewer than two dock
+    /// there. A tab opens its window as a click on its stripe icon does, and drags it; each takes the keys by Tab, Enter or
+    /// Space opening its window, and is a button of its name to a screen reader.</summary>
     public void ShowTabs(IReadOnlyList<ToolWindow> docked)
     {
         bool shown = docked.Count > 1;
         tabStrip.IsVisible = shown;
-        tabRow.Hold(shown ? [.. docked.Select(TabOf)] : []);
+        tabRow.Hold(shown ? [.. docked.Select(w => (w, (Control)TabOf(w)))] : [], sight);
         foreach ((ToolWindow window, Border tab) in tabs)
         {
             tab.Classes.Set(StyleClasses.Active, window == Window);
@@ -350,14 +368,15 @@ internal sealed class ToolPane : DockPanel
     }
 
     /// <summary>The theme's tab turned over for a place's foot: the room and the corners it keeps at its top taken to its
-    /// foot, so a tab that rises from the editor below it hangs here from the window above it.</summary>
+    /// foot, and none at its top, so a tab that rises from the editor below it hangs here from the window above it, the
+    /// open one joined to it.</summary>
     private static Style TurnedOver(Border strip)
     {
         Style tab = new(x => x.OfType<Border>().Class(StyleClasses.Tab));
         tab.Setters.Add(new Setter(MarginProperty, strip.GetResourceObservable(TokenKeys.TabMargin,
-            margin => margin is Thickness given ? new Thickness(given.Left, given.Bottom, given.Right, given.Top) : margin).ToBinding()));
+            margin => margin is Thickness given ? new Thickness(given.Left, 0, given.Right, given.Top) : margin).ToBinding()));
         tab.Setters.Add(new Setter(Border.CornerRadiusProperty, strip.GetResourceObservable(TokenKeys.TabRadius,
-            radius => radius is CornerRadius given ? new CornerRadius(given.BottomLeft, given.BottomRight, given.TopRight, given.TopLeft) : radius).ToBinding()));
+            radius => radius is CornerRadius given ? new CornerRadius(0, 0, given.TopRight, given.TopLeft) : radius).ToBinding()));
         return tab;
     }
 
@@ -463,7 +482,7 @@ internal sealed class ToolPane : DockPanel
                     host.SetMode(window, each.Item1);
                 }
             })));
-        MenuItem maximize = ToolWindows.ListMenus.Item(host.IsMaximized ? "Restore Size" : "Maximize", () => host.ToggleMaximize(Window), Floating is null && !Peeking ? null : Unmaximized);
+        MenuItem maximize = ToolWindows.ListMenus.Item(host.IsMaximized ? "Restore Size" : "Maximize", () => host.ToggleMaximize(Window), host.WhyNotMaximized(Window));
         MenuItem hide = ToolWindows.ListMenus.Item("Hide", () =>
         {
             if (Window is { } window)

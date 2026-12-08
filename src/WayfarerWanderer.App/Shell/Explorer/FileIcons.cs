@@ -1,5 +1,7 @@
 // From Passenger 494009d7 src/Passenger.App/Explorer/FileIcons.cs, MIT (notices/Passenger/LICENSE): the solution and project
 // kinds cut, a JVM module's folder drawn filled in their place.
+// Taken from v0.5.1: plain folders' icons filled where Settings says. Left at the stamp: VS Code icon themes and named
+// icons (Phase 4), and the .NET kinds.
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
@@ -7,16 +9,41 @@ using Avalonia.Media;
 namespace WayfarerWanderer.App.Shell.Explorer;
 
 /// <summary>The icon and tint a file or folder is drawn with: <see cref="FileIconSet"/>'s shape and colour for its name, a
-/// folder the set draws nothing apart for as a folder, and a module's folder as a filled one, so it stands out from the
-/// folders it holds. A tint is a theme key, which the icon looks up as it is drawn (RowIcon's ForegroundKey, RowGlyphs'
-/// IconTint), so it follows the theme as it changes.</summary>
+/// folder the set draws nothing apart for as a folder, and a module's folder in the other of a folder's two looks,
+/// outlined and filled, so it stands out from the folders it holds (<see cref="FolderLook"/>; Settings fills plain
+/// folders, <see cref="FillPlainFolders"/>). A tint is a theme key, which the icon looks up as it is drawn (RowIcon's
+/// ForegroundKey, RowGlyphs' IconTint), so it follows the theme as it changes.</summary>
 public static class FileIcons
 {
+    /// <summary>Whether a plain folder's icon is drawn filled rather than outlined, a module's folder's then outlined.</summary>
+    public static bool FillsPlainFolders { get; private set; }
+
+    /// <summary>Told as plain folders' look changes, for the icons shown to be drawn again.</summary>
+    public static event EventHandler? FoldersRestyled;
+
+    /// <summary>Draws plain folders' icons filled or outlined in every window, each folder's icon drawn again.</summary>
+    public static void FillPlainFolders(bool filled)
+    {
+        if (filled != FillsPlainFolders)
+        {
+            FillsPlainFolders = filled;
+            FoldersRestyled?.Invoke(null, EventArgs.Empty);
+        }
+    }
+
     public static Geometry For(ExplorerNode node) => Look(node) is { } look
         ? Find<Geometry>(Shaped(look))
-        : Find<Geometry>(node.JvmFolder == JvmFolder.Module
-            ? node.IsExpanded ? IconKeys.SolutionFolderOpen : IconKeys.SolutionFolder
-            : node.IsExpanded ? IconKeys.FolderOpen : IconKeys.Explorer);
+        : Find<Geometry>(FolderLook(node.IsExpanded, filled: (node.JvmFolder == JvmFolder.Module) != FillsPlainFolders));
+
+    /// <summary>A folder's icon in one of its two looks, outlined (a plain folder's, unless Settings fills them) or filled
+    /// (a module's folder's, unless Settings fills plain ones).</summary>
+    private static string FolderLook(bool open, bool filled) => (open, filled) switch
+    {
+        (false, false) => IconKeys.Explorer,
+        (true, false) => IconKeys.FolderOpen,
+        (false, true) => IconKeys.SolutionFolder,
+        (true, true) => IconKeys.SolutionFolderOpen,
+    };
 
     public static string TintFor(ExplorerNode node) => Look(node) is { } look
         ? Tint(look)
@@ -28,7 +55,7 @@ public static class FileIcons
     /// <summary>A folder's icon by its name, as the Explorer draws a folder on disk.</summary>
     public static Geometry ForFolder(string name, bool open) => FileIconSet.ForFolder(name) is { } look
         ? Find<Geometry>(Shaped(look))
-        : Find<Geometry>(open ? IconKeys.FolderOpen : IconKeys.Explorer);
+        : Find<Geometry>(FolderLook(open, FillsPlainFolders));
 
     public static string TintForFolder(string name) => FileIconSet.ForFolder(name) is { } look ? Tint(look) : TokenKeys.File_Folder;
 
