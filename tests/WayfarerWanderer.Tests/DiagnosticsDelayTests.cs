@@ -136,6 +136,211 @@ public sealed class DiagnosticsDelayTests
     }
 
     [AvaloniaFact]
+    public async Task DefaultHoldsEditedLineWithoutTimingOutUntilTheCaretLeavesIt()
+    {
+        string root = Directory.CreateTempSubdirectory("wayfarer-diag-until-leave-").FullName;
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.Show();
+        try
+        {
+            window.SettingsKept.Update(s => s with { DiagnosticsDelay = 0, EditedLineDiagnosticsDelay = 50 });
+            Dispatcher.UIThread.RunJobs();
+            string java = Path.Combine(root, "Main.java");
+            File.WriteAllText(java, Source);
+            window.OpenSource(java);
+            Dispatcher.UIThread.RunJobs();
+            int end = window.Editor.Document.Snapshot.GetLine(1).End;
+            window.Editor.Select(new TextRange(end, end));
+            window.Editor.Type(" ");
+            Dispatcher.UIThread.RunJobs();
+
+            // Default UntilLeave: stays held past the delay value while the caret remains on the line.
+            window.ApplyDiagnostics(java, [Unresolved(java, "missing", 1, 12)]);
+            Assert.Empty(window.Editor.Decorations.Markers);
+            Assert.True(window.HoldsDiagnostics);
+            await Task.Delay(150);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Empty(window.Editor.Decorations.Markers);
+            Assert.True(window.HoldsDiagnostics);
+
+            // Moving to another line reveals it immediately.
+            window.Editor.Select(new TextRange(0, 0));
+            Dispatcher.UIThread.RunJobs();
+            Assert.Single(window.Editor.Decorations.Markers);
+            Assert.False(window.HoldsDiagnostics);
+        }
+        finally
+        {
+            window.SettingsKept.Update(_ => new AppSettings());
+            window.Close();
+            Directory.Delete(root, true);
+        }
+    }
+
+    [AvaloniaFact]
+    public void ExplicitSaveRevealsHeldErrorsOnTheCurrentLine()
+    {
+        string root = Directory.CreateTempSubdirectory("wayfarer-diag-save-").FullName;
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.Show();
+        try
+        {
+            string java = Path.Combine(root, "Main.java");
+            File.WriteAllText(java, Source);
+            window.OpenSource(java);
+            Dispatcher.UIThread.RunJobs();
+            int end = window.Editor.Document.Snapshot.GetLine(1).End;
+            window.Editor.Select(new TextRange(end, end));
+            window.Editor.Type(" ");
+            Dispatcher.UIThread.RunJobs();
+
+            window.ApplyDiagnostics(java, [Unresolved(java, "missing", 1, 12)]);
+            Assert.Empty(window.Editor.Decorations.Markers);
+            Assert.True(window.HoldsDiagnostics);
+
+            Assert.True(window.Actions.TryExecute(WayfarerWanderer.App.EditorActions.SaveSource));
+            Dispatcher.UIThread.RunJobs();
+            Assert.Single(window.Editor.Decorations.Markers);
+            Assert.False(window.HoldsDiagnostics);
+        }
+        finally
+        {
+            window.SettingsKept.Update(_ => new AppSettings());
+            window.Close();
+            Directory.Delete(root, true);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task PressingEnterMovesHoldToNewLineAndPreviousLineWaitsForDiagnosticsDelay()
+    {
+        string root = Directory.CreateTempSubdirectory("wayfarer-diag-enter-").FullName;
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.Show();
+        try
+        {
+            window.SettingsKept.Update(s => s with { DiagnosticsDelay = 60 });
+            Dispatcher.UIThread.RunJobs();
+            string java = Path.Combine(root, "Main.java");
+            File.WriteAllText(java, Source);
+            window.OpenSource(java);
+            Dispatcher.UIThread.RunJobs();
+            int end = window.Editor.Document.Snapshot.GetLine(1).End;
+            window.Editor.Select(new TextRange(end, end));
+            window.Editor.Type(" ");
+            Dispatcher.UIThread.RunJobs();
+
+            JvmDiagnostic firstLine = Unresolved(java, "missing", 1, 12);
+            window.ApplyDiagnostics(java, [firstLine]);
+            Assert.Empty(window.Editor.Decorations.Markers);
+
+            using (window.HoldDiagnosticsPause())
+            {
+                Assert.True(window.Editor.TryExecute(Passenger.Editor.EditorActions.NewLine));
+                Dispatcher.UIThread.RunJobs();
+
+                // While DiagnosticsDelay is still running, the previous line's error still waits.
+                JvmDiagnostic secondLine = Unresolved(java, "other", 2, 4);
+                window.ApplyDiagnostics(java, [firstLine, secondLine]);
+                Assert.Empty(window.Editor.Decorations.Markers);
+                Assert.True(window.HoldsDiagnostics);
+            }
+
+            // Once DiagnosticsDelay settles, the previous line's error shows while the new line stays held.
+            await Settled(() => window.Editor.Decorations.Markers.Count == 1);
+            Assert.Equal(["missing cannot be resolved to a variable"], window.Editor.Decorations.Markers.Select(m => m.Said));
+            Assert.True(window.HoldsDiagnostics);
+        }
+        finally
+        {
+            window.SettingsKept.Update(_ => new AppSettings());
+            window.Close();
+            Directory.Delete(root, true);
+        }
+    }
+
+    [AvaloniaFact]
+    public void EnterSplittingBracesKeepsHoldOnTheNewInnerLine()
+    {
+        string root = Directory.CreateTempSubdirectory("wayfarer-diag-split-").FullName;
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.Show();
+        try
+        {
+            window.SettingsKept.Update(s => s with { DiagnosticsDelay = 0 });
+            Dispatcher.UIThread.RunJobs();
+            string java = Path.Combine(root, "Main.java");
+            File.WriteAllText(java, "class Main {\n    void run() {}\n}\n");
+            window.OpenSource(java);
+            Dispatcher.UIThread.RunJobs();
+            TextDocument document = window.Editor.Document;
+            int between = document.Snapshot.ToString().IndexOf("{}", StringComparison.Ordinal) + 1;
+            window.Editor.Select(new TextRange(between, 0));
+            Assert.True(window.Editor.TryExecute(Passenger.Editor.EditorActions.NewLine));
+            Dispatcher.UIThread.RunJobs();
+
+            // Caret landed on line 2 (between '{' on line 1 and '}' on line 3): new error on line 2 stays held.
+            Assert.Equal(2, window.Editor.CaretPosition.Line);
+            window.ApplyDiagnostics(java, [Unresolved(java, "missing", 2, 4)]);
+            Assert.Empty(window.Editor.Decorations.Markers);
+            Assert.True(window.HoldsDiagnostics);
+
+            // Leaving the inner line reveals it.
+            window.Editor.Select(new TextRange(0, 0));
+            Dispatcher.UIThread.RunJobs();
+            Assert.Single(window.Editor.Decorations.Markers);
+            Assert.False(window.HoldsDiagnostics);
+        }
+        finally
+        {
+            window.SettingsKept.Update(_ => new AppSettings());
+            window.Close();
+            Directory.Delete(root, true);
+        }
+    }
+
+    [AvaloniaFact]
+    public void CompletionEditHoldsNewErrorsOnTheCaretLine()
+    {
+        string root = Directory.CreateTempSubdirectory("wayfarer-diag-complete-").FullName;
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.Show();
+        try
+        {
+            window.SettingsKept.Update(s => s with { DiagnosticsDelay = 0 });
+            Dispatcher.UIThread.RunJobs();
+            string java = Path.Combine(root, "Main.java");
+            File.WriteAllText(java, Source);
+            window.OpenSource(java);
+            Dispatcher.UIThread.RunJobs();
+            TextDocument document = window.Editor.Document;
+            int end = document.Snapshot.GetLine(1).End;
+            window.Editor.Select(new TextRange(end, 0));
+
+            // Completion inserts via document.Edit + GoTo + HoldCaretLineAsEdited (outside CodeEditor.IsEditingAtCarets).
+            document.Edit([new TextEdit(end, 0, " + ")], SelectionSet.Single(end), SelectionSet.Single(end + 3));
+            window.Editor.GoTo(document.Snapshot.GetPosition(end + 3));
+            window.HoldCaretLineAsEdited();
+            Dispatcher.UIThread.RunJobs();
+
+            window.ApplyDiagnostics(java, [Unresolved(java, "missing", 1, 12)]);
+            Assert.Empty(window.Editor.Decorations.Markers);
+            Assert.True(window.HoldsDiagnostics);
+
+            window.Editor.Select(new TextRange(0, 0));
+            Dispatcher.UIThread.RunJobs();
+            Assert.Single(window.Editor.Decorations.Markers);
+            Assert.False(window.HoldsDiagnostics);
+        }
+        finally
+        {
+            window.SettingsKept.Update(_ => new AppSettings());
+            window.Close();
+            Directory.Delete(root, true);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task TheEditedLinesWaitRunsOutAndNoneHoldsItLongerThanTheFile()
     {
         string root = Directory.CreateTempSubdirectory("wayfarer-diag-line-delay-").FullName;
@@ -143,7 +348,7 @@ public sealed class DiagnosticsDelayTests
         window.Show();
         try
         {
-            window.SettingsKept.Update(s => s with { DiagnosticsDelay = 0, EditedLineDiagnosticsDelay = 100 });
+            window.SettingsKept.Update(s => s with { DiagnosticsDelay = 0, ProblemsHeldUntil = ProblemHoldWait.AfterDelay, EditedLineDiagnosticsDelay = 100 });
             Dispatcher.UIThread.RunJobs();
             string java = Path.Combine(root, "Main.java");
             File.WriteAllText(java, Source);
@@ -160,13 +365,22 @@ public sealed class DiagnosticsDelayTests
             await Settled(() => window.Editor.Decorations.Markers.Count == 1);
             Assert.False(window.HoldsDiagnostics);
 
-            // 0: the line typed on waits no longer than the rest of the file.
+            // 0 in AfterDelay mode: the line typed on waits no longer than the rest of the file.
             window.SettingsKept.Update(s => s with { EditedLineDiagnosticsDelay = 0 });
             Dispatcher.UIThread.RunJobs();
             window.Editor.Type(" ");
             Dispatcher.UIThread.RunJobs();
             window.ApplyDiagnostics(java, [Unresolved(java, "missing", 1, 12), Unresolved(java, "other", 1, 12)]);
             Assert.Equal(2, window.Editor.Decorations.Markers.Count);
+            Assert.False(window.HoldsDiagnostics);
+
+            // Off: the line typed on waits no longer than the rest of the file even with a non-zero delay.
+            window.SettingsKept.Update(s => s with { ProblemsHeldUntil = ProblemHoldWait.Off, EditedLineDiagnosticsDelay = 3000 });
+            Dispatcher.UIThread.RunJobs();
+            window.Editor.Type(" ");
+            Dispatcher.UIThread.RunJobs();
+            window.ApplyDiagnostics(java, [Unresolved(java, "missing", 1, 12), Unresolved(java, "other", 1, 12), Unresolved(java, "third", 1, 12)]);
+            Assert.Equal(3, window.Editor.Decorations.Markers.Count);
             Assert.False(window.HoldsDiagnostics);
         }
         finally
@@ -288,11 +502,16 @@ public sealed class DiagnosticsDelayTests
         {
             dialog.Page = SettingsDialog.EditorPage;
             Assert.Contains("Error highlighting delay", dialog.Shown);
+            Assert.Contains("Hold new problems where you are typing", dialog.Shown);
             Assert.Contains("Error highlighting delay where you are typing", dialog.Shown);
             Assert.Contains("Hold new problems while typing in", dialog.Shown);
             Assert.Contains("What waits where you are typing", dialog.Shown);
+            Assert.Equal(ProblemHoldWait.UntilLeave, window.SettingsKept.Value.ProblemsHeldUntil);
+            Assert.Equal(ProblemHoldScope.Line, window.SettingsKept.Value.ProblemsHeldIn);
             Assert.Equal(AppSettings.DefaultEditedLineDiagnosticsDelay, window.SettingsKept.Value.EditedLineDiagnosticsDelay);
             Assert.Equal(AppSettings.DefaultDiagnosticsDelay, window.SettingsKept.Value.DiagnosticsDelay);
+            Assert.False(Declared.EditedLineDiagnosticsDelay.Row!.When!.Holds(window.SettingsKept.Value));
+            Assert.True(Declared.EditedLineDiagnosticsDelay.Row!.When!.Holds(window.SettingsKept.Value with { ProblemsHeldUntil = ProblemHoldWait.AfterDelay }));
             dialog.Change(s => s with { DiagnosticsDelay = 0 });
             dialog.Ok();
             Dispatcher.UIThread.RunJobs();

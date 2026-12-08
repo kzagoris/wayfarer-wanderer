@@ -275,16 +275,16 @@ public sealed partial class CodeEditor
         try
         {
             document.Edit(plan.Edits, selections, plan.Selections, StepOf(plan.Kind));
+            KeepSplitBlocks(plan);
+            FollowMoves(foldsBefore, plan);
+            // A caret the edit leaves where a row wraps stands after the text it typed, at the end of the row before.
+            nextWrapLeaning = CaretsAtWraps(plan.Selections);
+            SetSelections(plan.Selections, reveal: true);
         }
         finally
         {
             editing = false;
         }
-        KeepSplitBlocks(plan);
-        FollowMoves(foldsBefore, plan);
-        // A caret the edit leaves where a row wraps stands after the text it typed, at the end of the row before.
-        nextWrapLeaning = CaretsAtWraps(plan.Selections);
-        SetSelections(plan.Selections, reveal: true);
     }
 
     private void Move(Func<Selection, int> to, bool extend)

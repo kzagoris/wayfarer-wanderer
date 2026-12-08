@@ -12,10 +12,11 @@ namespace WayfarerWanderer.App;
 /// <summary>Live language-server diagnostics: maps <c>textDocument/publishDiagnostics</c> onto the open editor's squiggles
 /// and error stripe, the Problems tool window, and the status bar's inspection widget. While typing in the shown file, a
 /// diagnostic the server has not given before waits until typing pauses (Settings' error highlighting delay), and one it
-/// no longer gives clears at once. One where the caret types waits longer still, until the caret leaves or the edited
-/// line's delay runs out: a statement half written is not yet a mistake. Where is the line typed on, or (Settings' Hold new
-/// problems while typing in) the block of a method typed in, an <c>if</c>'s or a lambda's, and while the file's brackets
-/// don't balance, every new syntax error; and what waits is the whole problem, or only its message after the line's code.
+/// no longer gives clears at once. One where the caret types waits until the caret leaves or an explicit Save (or until the
+/// edited line's delay runs out, when Settings chooses a delay): a statement half written is not yet a mistake. Where is
+/// the line typed on (or, by Settings' Hold new problems while typing in, the block of a method typed in, an <c>if</c>'s or
+/// a lambda's), plus a syntax error right after it over whitespace and, while the file's brackets don't balance, every new
+/// syntax error; and what waits is the whole problem, or only its message after the line's code.
 /// Each answer is placed in the text it was found in, carried to where that text has moved since; an answer for a text
 /// older than the one the server was last sent is dropped, the newer one's on its way. While an open file has errors, the
 /// warnings of its last answer without any stay (see <see cref="WithGoodWarnings"/>). A statement's chain of syntax
@@ -58,11 +59,14 @@ public sealed partial class EditorWindow
 
     private TimeSpan diagnosticsDelay = TimeSpan.FromMilliseconds(AppSettings.DefaultDiagnosticsDelay);
 
-    /// <summary>Waits, after typing on <see cref="editedLines"/>, before what the server newly found there shows, unless the
-    /// caret leaves them first.</summary>
+    /// <summary>Waits, after typing on <see cref="editedLines"/>, before what the server newly found there shows when
+    /// <see cref="holdWait"/> is <see cref="ProblemHoldWait.AfterDelay"/>, unless the caret leaves them first.</summary>
     private Debounce? editedLinePause;
 
     private TimeSpan editedLineDelay = TimeSpan.FromMilliseconds(AppSettings.DefaultEditedLineDiagnosticsDelay);
+
+    /// <summary>Settings' Hold new problems where you are typing: until the caret leaves, after a delay, or not at all.</summary>
+    private ProblemHoldWait holdWait = ProblemHoldWait.UntilLeave;
 
     /// <summary>The lines (from zero) of the shown file the last change ended on: where the caret types.</summary>
     private HashSet<int> editedLines = [];
@@ -76,7 +80,7 @@ public sealed partial class EditorWindow
     private TextSnapshot? blockText;
 
     /// <summary>Settings' Hold new problems while typing in, and what of them waits.</summary>
-    private ProblemHoldScope holdScope = ProblemHoldScope.Block;
+    private ProblemHoldScope holdScope = ProblemHoldScope.Line;
     private ProblemHoldPart holdPart = ProblemHoldPart.Problems;
 
     /// <summary>The shown file's problems on show whose message waits (<see cref="ProblemHoldPart.Messages"/>).</summary>
@@ -126,19 +130,31 @@ public sealed partial class EditorWindow
         return editedLinePause.HoldOpen();
     }
 
-    /// <summary>Settings' edited line delay taken: what waits on the edited line under the former delay shows now.</summary>
-    private void FollowEditedLineDelay(int milliseconds)
+    /// <summary>Settings' edited-line hold taken: what waits on the edited line under the former setting shows now.</summary>
+    private void FollowEditedLineHold(ProblemHoldWait wait, int milliseconds)
     {
         TimeSpan delay = TimeSpan.FromMilliseconds(Math.Max(0, milliseconds));
-        if (delay == editedLineDelay && editedLinePause is not null)
+        if (wait == holdWait && delay == editedLineDelay && editedLinePause is not null)
         {
             return;
         }
+        holdWait = wait;
         editedLineDelay = delay;
         editedLinePause?.Stop();
         editedLinePause = new Debounce(delay, LeaveEditedLineAsync);
         LeaveEditedLine();
     }
+
+    /// <summary>Whether Settings asks to hold new problems where the caret types.</summary>
+    private bool ShouldHoldEditedLines() =>
+        holdWait == ProblemHoldWait.UntilLeave
+        || (holdWait == ProblemHoldWait.AfterDelay && editedLineDelay > TimeSpan.Zero && editedLinePause is not null);
+
+    /// <summary>Whether an edited-line hold is currently active (until the caret leaves, or until its delay runs out).</summary>
+    private bool IsHoldingEditedLines() =>
+        editedLines.Count > 0
+        && (holdWait == ProblemHoldWait.UntilLeave
+            || (holdWait == ProblemHoldWait.AfterDelay && editedLinePause is { IsWaiting: true }));
 
     /// <summary>Settings' Hold new problems while typing in taken: what waits under the former shows now, as it is held
     /// again under the new.</summary>
@@ -155,14 +171,73 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>The caret moved off the lines typed on, or out of the block typed in: what waited there shows, as typing
-    /// elsewhere has paused.</summary>
+    /// elsewhere has paused. When the move is part of a caret edit (e.g. Enter splitting <c>{}</c>), syncs the held lines
+    /// to where the carets landed instead of cancelling the hold.</summary>
     private void AddEditedLineHold() => Editor.SelectionChanged += (_, _) =>
     {
-        if (editedLinePause is { IsWaiting: true } && editedLines.Count > 0 && CaretLine() is { } caret && !Holds(caret, caret))
+        if (Editor.IsEditingAtCarets)
+        {
+            if (ShouldHoldEditedLines() && typedText is not null && ReferenceEquals(Editor.Document, typedText)
+                && typedPath is { } path && Language(path) is not null)
+            {
+                SyncEditedLinesToCarets();
+            }
+            return;
+        }
+        if (IsHoldingEditedLines() && CaretLine() is { } caret && !Holds(caret, caret))
         {
             LeaveEditedLine();
         }
     };
+
+    private void SyncEditedLinesToCarets()
+    {
+        if (typedText is null || !ReferenceEquals(Editor.Document, typedText))
+        {
+            return;
+        }
+        TextSnapshot now = typedText.Snapshot;
+        HashSet<int> lines = [];
+        foreach (Selection selection in Editor.Selections.Items)
+        {
+            lines.Add(now.GetPosition(Math.Min(selection.Caret, now.Length)).Line);
+        }
+        editedLines = lines;
+        editedAt = Math.Min(Editor.Selections.Primary.Caret, now.Length);
+        blockText = null;
+    }
+
+    /// <summary>Marks the caret's current line(s) as edited (e.g. after accepting code completion) so new problems there wait
+    /// just as if the text had been typed directly.</summary>
+    internal void HoldCaretLineAsEdited()
+    {
+        if (!ShouldHoldEditedLines() || typedText is null || !ReferenceEquals(Editor.Document, typedText)
+            || typedPath is not { } path || Language(path) is null)
+        {
+            return;
+        }
+        SyncEditedLinesToCarets();
+        if (holdWait == ProblemHoldWait.AfterDelay)
+        {
+            editedLinePause?.Restart();
+        }
+    }
+
+    /// <summary>An explicit Save or Save All reveals held errors and warnings in the saved file immediately, even if the
+    /// caret is still on the edited line or typing has not yet paused.</summary>
+    private void ReleaseHeldDiagnosticsOnSave(bool all)
+    {
+        if (typedPath is not { } path)
+        {
+            return;
+        }
+        if (!all && (SourcePath is not { } active || !PathNames.Same(active, path)))
+        {
+            return;
+        }
+        diagnosticsPause?.Stop();
+        LeaveEditedLine();
+    }
 
     private Task LeaveEditedLineAsync()
     {
@@ -209,9 +284,9 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>Whether the brackets of the shown file don't balance, as a block typed is still open: where every new
-    /// syntax error waits with those of the block.</summary>
+    /// syntax error waits while typing holds the line or block.</summary>
     private bool BracketsOpen() =>
-        holdScope == ProblemHoldScope.Block && typedText is not null && ReferenceEquals(Editor.Document, typedText)
+        typedText is not null && ReferenceEquals(Editor.Document, typedText)
         && Editor.Highlighter is ICodeBlocks blocks && blocks.BracketsClosed(typedText.Snapshot) == false;
 
     /// <summary>The lines (from zero) a change ends its edits on, in the text it made: the line a key typed on, the new line
@@ -262,13 +337,16 @@ public sealed partial class EditorWindow
         {
             diagnosticsPause?.Restart();
         }
-        if (editedLineDelay > TimeSpan.Zero && editedLinePause is not null)
+        if (ShouldHoldEditedLines())
         {
             if (Editor.IsEditingAtCarets && ReferenceEquals(Editor.Document, typedText))
             {
                 (editedLines, editedAt) = EndLines(e);
                 blockText = null;
-                editedLinePause.Restart();
+                if (holdWait == ProblemHoldWait.AfterDelay)
+                {
+                    editedLinePause?.Restart();
+                }
             }
             else if (editedLines.Count > 0)
             {
@@ -285,7 +363,7 @@ public sealed partial class EditorWindow
     /// <summary>Whether lines of <paramref name="path"/> were typed on with the caret still there (or in the block typed
     /// in) and their wait not over; a change made away from the caret (a format, a rename) holds no line.</summary>
     private bool EditingLinesIn(string path) =>
-        editedLinePause is { IsWaiting: true } && editedLines.Count > 0 && typedPath is { } typed && PathNames.Same(typed, path)
+        IsHoldingEditedLines() && typedPath is { } typed && PathNames.Same(typed, path)
         && CaretLine() is { } caret && Holds(caret, caret);
 
     /// <summary>The line (from zero) of the shown file the caret is on; null when the editor shows another text.</summary>
@@ -300,7 +378,7 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>Whether <paramref name="item"/>, found in the text of <paramref name="version"/>, stands on an edited line
-    /// of the shown file now, or in the block typed in.</summary>
+    /// of the shown file now, in the block typed in, or as a syntax error immediately after an edited line over whitespace.</summary>
     private bool OnEditedLine(string path, JvmDiagnostic item, int? version)
     {
         if (typedText is null)
@@ -310,14 +388,60 @@ public sealed partial class EditorWindow
         TextSnapshot now = typedText.Snapshot;
         int startLine = item.StartLine;
         int endLine = item.EndLine;
+        int startOffset = -1;
         if (sentTexts.GetValueOrDefault(path) is { } sent && ReferenceEquals(sent.Document, typedText)
             && (version is null || version == sent.Version))
         {
             TextRange range = RangeOf(sent.Snapshot, item);
-            startLine = now.GetPosition(Math.Clamp(sent.MapOffset(range.Start), 0, now.Length)).Line;
+            startOffset = Math.Clamp(sent.MapOffset(range.Start), 0, now.Length);
+            startLine = now.GetPosition(startOffset).Line;
             endLine = now.GetPosition(Math.Clamp(sent.MapOffset(range.End), 0, now.Length)).Line;
         }
-        return Holds(startLine, endLine);
+        else if (now.LineCount > 0)
+        {
+            int clampedLine = Math.Clamp(startLine, 0, now.LineCount - 1);
+            int clampedCol = Math.Clamp(item.StartColumn, 0, now.GetLine(clampedLine).Length);
+            startOffset = now.GetOffset(new TextPosition(clampedLine, clampedCol));
+        }
+        return Holds(startLine, endLine)
+            || (ProblemHolds.IsSyntax(item) && startOffset >= 0 && FollowsEditedLineOverSpace(now, startOffset));
+    }
+
+    /// <summary>Whether only whitespace lies between the end of an edited line and <paramref name="startOffset"/> (e.g. a
+    /// syntax error reported on the first token of the following line while the edited line is half written).</summary>
+    private bool FollowsEditedLineOverSpace(TextSnapshot now, int startOffset)
+    {
+        if (editedLines.Count == 0 || startOffset <= 0 || now.LineCount == 0)
+        {
+            return false;
+        }
+        int target = Math.Min(startOffset, now.Length);
+        foreach (int line in editedLines)
+        {
+            if (line < 0 || line >= now.LineCount)
+            {
+                continue;
+            }
+            int lineEnd = now.GetLine(line).End;
+            if (lineEnd > target)
+            {
+                continue;
+            }
+            bool onlySpace = true;
+            for (int at = lineEnd; at < target; at++)
+            {
+                if (!char.IsWhiteSpace(now[at]))
+                {
+                    onlySpace = false;
+                    break;
+                }
+            }
+            if (onlySpace)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private Task ShowHeldDiagnosticsAsync()

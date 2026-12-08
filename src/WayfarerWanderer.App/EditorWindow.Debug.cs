@@ -160,6 +160,7 @@ public sealed partial class EditorWindow
         {
             if (!all) SaveSource();
             else if (SaveAllModified() is { } refused) StatusText = refused;
+            ReleaseHeldDiagnosticsOnSave(all);
             return;
         }
 
@@ -183,6 +184,7 @@ public sealed partial class EditorWindow
                 break;
             }
         }
+        ReleaseHeldDiagnosticsOnSave(all);
         if (results.Count > 0) StatusText = string.Join(" · ", results);
     }
 

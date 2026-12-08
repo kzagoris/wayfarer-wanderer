@@ -1,6 +1,6 @@
 ---
 name: wayfarer-release
-description: Publish a Wayfarer Wanderer release through the Release workflow, write its user-facing notes from git history, bring the README (version, downloads, features, pictures) up to a release, or verify published downloads.
+description: Publish a Wayfarer Wanderer release through the Release workflow, write its user-facing notes from git history, bring the README (version, downloads, features, pictures) up to a release, verify published downloads, deploy the website, or draft a release tweet and card image.
 ---
 
 Work from the repository root on `main`. For notes alone, do the notes step. For a release, do every step: a release
@@ -120,3 +120,21 @@ new version and release links:
 
 This runs `hugo --minify && cf deploy ./public` using `site/cloudflare.config.ts`. Verify the live site at
 `https://wayfarer-wanderer-ide.net` shows `X.Y.Z`.
+
+## Tweet
+
+After the release and site are live, draft a release tweet and a `1600×900` release card PNG (drafts only; never post
+automatically):
+
+- **Voice and rules:** read `../tweet-space/AGENTS.md`, `../tweet-space/tweets.md`, and the skills under
+  `../tweet-space/.agents/skills/` (`social`, `twitter-algorithm-optimizer`, `humanizer`). Match the author's voice in
+  `tweets.md` (direct, developer-to-developer, no hype, no em dashes, no emoji bullets) and keep each draft under 280
+  characters with specific tool/feature names up front.
+- **Formatting:** wrap every draft and the first reply in plain fenced ` ```text ` code blocks (never Markdown
+  blockquotes). Keep external links (`https://wayfarer-wanderer-ide.net` and the GitHub release URL) in the first reply
+  rather than the main post.
+- **Release card PNG:** render a `1600×900` `.png` to `artifacts/release-X.Y.Z/wayfarer-X.Y.Z-tweet.png` using headless
+  `chromium --headless --disable-gpu --no-sandbox --hide-scrollbars --window-size=1600,900 --screenshot=...` from an
+  HTML card matching `site/static/img/og-card.png` (Deep Teal `#103D40`, dark night `#071316`, Amber `#FFBE50`, the
+  Wayfarer SVG mark, `vX.Y.Z` badge, headline highlights, and real screenshots from `docs/readme/` or
+  `site/static/img/` embedded as base64 data URIs). Read the PNG to check layout and legibility before presenting it.

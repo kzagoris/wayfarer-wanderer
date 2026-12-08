@@ -125,15 +125,21 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     /// file typed in; those it no longer finds clear at once. 0 shows them as they come.</summary>
     public int DiagnosticsDelay { get; init; } = DefaultDiagnosticsDelay;
 
-    /// <summary>How long, in milliseconds, new errors and warnings on the line being typed on wait after typing there, unless
-    /// the caret leaves the line first: a statement half written is not yet a mistake. Other lines wait only
-    /// <see cref="DiagnosticsDelay"/>. 0 holds the line no longer than the rest of the file.</summary>
+    /// <summary>"Hold new problems where you are typing": whether new errors and warnings where the caret types wait until
+    /// the caret leaves (or an explicit Save), wait at most <see cref="EditedLineDiagnosticsDelay"/>, or wait no longer than
+    /// the rest of the file.</summary>
+    public ProblemHoldWait ProblemsHeldUntil { get; init; } = ProblemHoldWait.UntilLeave;
+
+    /// <summary>How long, in milliseconds, new errors and warnings where the caret types wait after typing there when
+    /// <see cref="ProblemsHeldUntil"/> is <see cref="ProblemHoldWait.AfterDelay"/>, unless the caret leaves first: a
+    /// statement half written is not yet a mistake. Other lines wait only <see cref="DiagnosticsDelay"/>. 0 holds the line
+    /// no longer than the rest of the file.</summary>
     public int EditedLineDiagnosticsDelay { get; init; } = DefaultEditedLineDiagnosticsDelay;
 
-    /// <summary>"Hold new problems while typing in": where new problems wait while the caret types, as long as
-    /// <see cref="EditedLineDiagnosticsDelay"/> at most: the block of a method typed in (an <c>if</c>'s, a lambda's, and every
-    /// new syntax error while the file's brackets don't balance), or the line typed on alone.</summary>
-    public ProblemHoldScope ProblemsHeldIn { get; init; } = ProblemHoldScope.Block;
+    /// <summary>"Hold new problems while typing in": where new problems wait while the caret types: the line typed on
+    /// alone, or the block of a method typed in (an <c>if</c>'s, a lambda's). While the file's brackets don't balance,
+    /// new syntax errors anywhere wait too.</summary>
+    public ProblemHoldScope ProblemsHeldIn { get; init; } = ProblemHoldScope.Line;
 
     /// <summary>"What waits there": the whole problem, or only its message after the line's code, its underline showing
     /// after <see cref="DiagnosticsDelay"/>.</summary>
@@ -622,11 +628,19 @@ public enum BuildResultsMode
     Never,
 }
 
+/// <summary>The choices for "Hold new problems where you are typing", in the order Settings lists them.</summary>
+public enum ProblemHoldWait
+{
+    UntilLeave,
+    AfterDelay,
+    Off,
+}
+
 /// <summary>The choices for "Hold new problems while typing in", in the order Settings lists them.</summary>
 public enum ProblemHoldScope
 {
-    Block,
     Line,
+    Block,
 }
 
 /// <summary>The choices for what of a problem waits where the caret types, in the order Settings lists them.</summary>

@@ -31,28 +31,27 @@ public sealed class ProblemHoldTests
     {
         await WithJava(Java, async (window, java) =>
         {
-            using (window.HoldEditedLinePause())
-            {
-                await TypeAtEndOf(window, 3);
-                JvmDiagnostic header = Unresolved(java, "total", 2, 12);
-                JvmDiagnostic inBlock = Unresolved(java, "a", 4, 16);
-                JvmDiagnostic below = Unresolved(java, "b", 6, 12);
+            window.SettingsKept.Update(s => s with { ProblemsHeldIn = ProblemHoldScope.Block });
+            Dispatcher.UIThread.RunJobs();
+            await TypeAtEndOf(window, 3);
+            JvmDiagnostic header = Unresolved(java, "total", 2, 12);
+            JvmDiagnostic inBlock = Unresolved(java, "a", 4, 16);
+            JvmDiagnostic below = Unresolved(java, "b", 6, 12);
 
-                // The block's lines wait, its header's included; the line below it shows.
-                window.ApplyDiagnostics(java, [header, inBlock, below]);
-                Assert.Equal(["b cannot be resolved to a variable"], Said(window));
-                Assert.True(window.HoldsDiagnostics);
+            // The block's lines wait, its header's included; the line below it shows.
+            window.ApplyDiagnostics(java, [header, inBlock, below]);
+            Assert.Equal(["b cannot be resolved to a variable"], Said(window));
+            Assert.True(window.HoldsDiagnostics);
 
-                // The caret goes to another line of the block: they still wait.
-                Caret(window, 4);
-                Assert.True(window.HoldsDiagnostics);
-                Assert.Single(window.Editor.Decorations.Markers);
+            // The caret goes to another line of the block: they still wait.
+            Caret(window, 4);
+            Assert.True(window.HoldsDiagnostics);
+            Assert.Single(window.Editor.Decorations.Markers);
 
-                // Out of the block: they show.
-                Caret(window, 6);
-                Assert.Equal(3, window.Editor.Decorations.Markers.Count);
-                Assert.False(window.HoldsDiagnostics);
-            }
+            // Out of the block: they show.
+            Caret(window, 6);
+            Assert.Equal(3, window.Editor.Decorations.Markers.Count);
+            Assert.False(window.HoldsDiagnostics);
         });
     }
 
@@ -61,29 +60,58 @@ public sealed class ProblemHoldTests
     {
         await WithJava(Java, async (window, java) =>
         {
-            using (window.HoldEditedLinePause())
-            {
-                await TypeAtEndOf(window, 6);
-                window.ApplyDiagnostics(java, [Unresolved(java, "a", 4, 16), Unresolved(java, "b", 6, 12)]);
-                Assert.Equal(["a cannot be resolved to a variable"], Said(window));
-                Assert.True(window.HoldsDiagnostics);
-            }
+            window.SettingsKept.Update(s => s with { ProblemsHeldIn = ProblemHoldScope.Block });
+            Dispatcher.UIThread.RunJobs();
+            await TypeAtEndOf(window, 6);
+            window.ApplyDiagnostics(java, [Unresolved(java, "a", 4, 16), Unresolved(java, "b", 6, 12)]);
+            Assert.Equal(["a cannot be resolved to a variable"], Said(window));
+            Assert.True(window.HoldsDiagnostics);
         });
     }
 
     [AvaloniaFact]
-    public async Task HoldingTheLineAloneLeavesTheRestOfTheBlockAsBefore()
+    public async Task HoldingTheLineAloneIsDefaultAndLeavesTheRestOfTheBlockUnheld()
     {
         await WithJava(Java, async (window, java) =>
         {
-            window.SettingsKept.Update(s => s with { ProblemsHeldIn = ProblemHoldScope.Line });
-            Dispatcher.UIThread.RunJobs();
-            using (window.HoldEditedLinePause())
-            {
-                await TypeAtEndOf(window, 3);
-                window.ApplyDiagnostics(java, [Unresolved(java, "total", 3, 12), Unresolved(java, "a", 4, 16)]);
-                Assert.Equal(["a cannot be resolved to a variable"], Said(window));
+            Assert.Equal(ProblemHoldScope.Line, window.SettingsKept.Value.ProblemsHeldIn);
+            await TypeAtEndOf(window, 3);
+            window.ApplyDiagnostics(java, [Unresolved(java, "total", 3, 12), Unresolved(java, "a", 4, 16)]);
+            Assert.Equal(["a cannot be resolved to a variable"], Said(window));
+
+            // Moving to the next line inside the if block reveals the previous line's error immediately.
+            Caret(window, 4);
+            Assert.Equal(2, window.Editor.Decorations.Markers.Count);
+            Assert.False(window.HoldsDiagnostics);
+        });
+    }
+
+    [AvaloniaFact]
+    public async Task SyntaxErrorImmediatelyAfterEditedLineOverWhitespaceWaitsUntilLeavingLine()
+    {
+        const string source = """
+            class Main {
+                void run(int total) {
+                    int x =
+                    return;
+                }
             }
+
+            """;
+        await WithJava(source, async (window, java) =>
+        {
+            await TypeAtEndOf(window, 2);
+            JvmDiagnostic syntaxNextLine = new(java, 3, 8, 3, 14, JvmDiagnosticSeverity.Error,
+                "Syntax error on token \"return\", invalid Expression", "1610612940");
+            JvmDiagnostic semanticNextLine = Unresolved(java, "total", 3, 8);
+            window.ApplyDiagnostics(java, [syntaxNextLine, semanticNextLine]);
+            Assert.Equal(["total cannot be resolved to a variable"], Said(window));
+            Assert.True(window.HoldsDiagnostics);
+
+            Caret(window, 3);
+            Assert.Equal(2, window.ProblemsTool.Items.Count);
+            Assert.Equal(["Syntax error on token \"return\", invalid Expression"], Said(window));
+            Assert.False(window.HoldsDiagnostics);
         });
     }
 
@@ -102,18 +130,15 @@ public sealed class ProblemHoldTests
             """;
         await WithJava(open, async (window, java) =>
         {
-            using (window.HoldEditedLinePause())
-            {
-                await TypeAtEndOf(window, 3);
-                JvmDiagnostic unclosed = new(java, 6, 0, 6, 1, JvmDiagnosticSeverity.Error,
-                    "Syntax error, insert \"}\" to complete ClassBody", "1610612976");
-                window.ApplyDiagnostics(java, [unclosed, Unresolved(java, "Main", 0, 6)]);
-                Assert.Equal(["Main cannot be resolved to a variable"], Said(window));
-                Assert.True(window.HoldsDiagnostics);
+            await TypeAtEndOf(window, 3);
+            JvmDiagnostic unclosed = new(java, 6, 0, 6, 1, JvmDiagnosticSeverity.Error,
+                "Syntax error, insert \"}\" to complete ClassBody", "1610612976");
+            window.ApplyDiagnostics(java, [unclosed, Unresolved(java, "Main", 0, 6)]);
+            Assert.Equal(["Main cannot be resolved to a variable"], Said(window));
+            Assert.True(window.HoldsDiagnostics);
 
-                Caret(window, 0);
-                Assert.Equal(2, window.Editor.Decorations.Markers.Count);
-            }
+            Caret(window, 0);
+            Assert.Equal(2, window.Editor.Decorations.Markers.Count);
         });
     }
 
@@ -122,31 +147,28 @@ public sealed class ProblemHoldTests
     {
         await WithJava(Java, async (window, java) =>
         {
-            window.SettingsKept.Update(s => s with { ProblemsHeldPart = ProblemHoldPart.Messages });
+            window.SettingsKept.Update(s => s with { ProblemsHeldIn = ProblemHoldScope.Block, ProblemsHeldPart = ProblemHoldPart.Messages });
             Dispatcher.UIThread.RunJobs();
-            using (window.HoldEditedLinePause())
-            {
-                await TypeAtEndOf(window, 3);
-                JvmDiagnostic inBlock = Unresolved(java, "a", 4, 16);
-                JvmDiagnostic below = Unresolved(java, "b", 6, 12);
+            await TypeAtEndOf(window, 3);
+            JvmDiagnostic inBlock = Unresolved(java, "a", 4, 16);
+            JvmDiagnostic below = Unresolved(java, "b", 6, 12);
 
-                // Underlined, listed, but the words wait where the caret types; elsewhere they show.
-                window.ApplyDiagnostics(java, [inBlock, below]);
-                Assert.Equal(2, window.Editor.Decorations.Markers.Count);
-                Assert.Equal(2, window.ProblemsTool.Items.Count);
-                Assert.Equal(["a cannot be resolved to a variable"], window.Editor.Decorations.Markers.Where(m => m.MessageHeld).Select(m => m.Said));
+            // Underlined, listed, but the words wait where the caret types; elsewhere they show.
+            window.ApplyDiagnostics(java, [inBlock, below]);
+            Assert.Equal(2, window.Editor.Decorations.Markers.Count);
+            Assert.Equal(2, window.ProblemsTool.Items.Count);
+            Assert.Equal(["a cannot be resolved to a variable"], window.Editor.Decorations.Markers.Where(m => m.MessageHeld).Select(m => m.Said));
 
-                // The next answer still holds them: a squiggle on show is not a message shown.
-                window.Editor.Type(" ");
-                await ColoursRead(window);
-                window.ApplyDiagnostics(java, [inBlock, below]);
-                Assert.Single(window.Editor.Decorations.Markers, m => m.MessageHeld);
+            // The next answer still holds them: a squiggle on show is not a message shown.
+            window.Editor.Type(" ");
+            await ColoursRead(window);
+            window.ApplyDiagnostics(java, [inBlock, below]);
+            Assert.Single(window.Editor.Decorations.Markers, m => m.MessageHeld);
 
-                // Out of the block: the message shows.
-                Caret(window, 7);
-                Assert.DoesNotContain(window.Editor.Decorations.Markers, m => m.MessageHeld);
-                Assert.False(window.HoldsDiagnostics);
-            }
+            // Out of the block: the message shows.
+            Caret(window, 7);
+            Assert.DoesNotContain(window.Editor.Decorations.Markers, m => m.MessageHeld);
+            Assert.False(window.HoldsDiagnostics);
         });
     }
 

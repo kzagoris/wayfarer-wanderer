@@ -190,23 +190,37 @@ public static class Declared
             "How long typing must pause before new errors and warnings are underlined in the file you are typing in. "
             + "Those you fix clear at once. 0 underlines them as soon as the language server finds them."), "ms");
 
+    public static readonly ChoiceSetting<ProblemHoldWait> ProblemsHeldUntil = new(s => s.ProblemsHeldUntil, (s, v) => s with { ProblemsHeldUntil = v },
+        [(ProblemHoldWait.UntilLeave, "Until you leave"), (ProblemHoldWait.AfterDelay, "After a delay"), (ProblemHoldWait.Off, "Same as the rest of the file")],
+        new(D.EditorPage, "Hold new problems where you are typing", "errors warnings diagnostics problems squiggles underline red wavy highlighting typing hold wait leave caret cursor edited line save noise java kotlin",
+            "When new errors and warnings where you are typing show: after the caret leaves the line (or block) or you explicitly save, after the delay below, or after the error highlighting delay like the rest of the file."));
+
     public static readonly NumberSetting EditedLineDiagnosticsDelay = new(s => s.EditedLineDiagnosticsDelay,
         (s, v) => s with { EditedLineDiagnosticsDelay = (int)Math.Round(v) }, 0, 10000, 500,
         new(D.EditorPage, "Error highlighting delay where you are typing", "errors warnings diagnostics problems squiggles underline red wavy highlighting typing pause delay wait debounce current line block caret cursor edited noise java kotlin",
             "How long new errors and warnings where you are typing (the line, or the block) wait after you stop typing, unless you move out first. "
-            + "The rest of the file waits only the error highlighting delay. 0 treats where you type like the rest of the file."), "ms");
+            + "The rest of the file waits only the error highlighting delay. 0 treats where you type like the rest of the file.")
+        {
+            When = new(s => s.ProblemsHeldUntil == ProblemHoldWait.AfterDelay, "Hold new problems where you are typing is not After a delay"),
+        }, "ms");
 
     public static readonly ChoiceSetting<ProblemHoldScope> ProblemsHeldIn = new(s => s.ProblemsHeldIn, (s, v) => s with { ProblemsHeldIn = v },
-        [(ProblemHoldScope.Block, "The block you are typing in"), (ProblemHoldScope.Line, "The line you are typing on")],
+        [(ProblemHoldScope.Line, "The line you are typing on"), (ProblemHoldScope.Block, "The block you are typing in")],
         new(D.EditorPage, "Hold new problems while typing in", "errors warnings diagnostics problems squiggles typing hold wait block scope braces if for while try catch lambda line caret noise java kotlin",
-            "In a block inside a method (an if, a for, a try, a lambda), new problems wait until the caret leaves the block, and while the file's braces don't balance, new syntax errors anywhere wait too. "
-            + "Directly in a method's body or a class, the line waits alone."));
+            "On the line alone, or across a block inside a method (an if, a for, a try, a lambda) until the caret leaves it. "
+            + "While the file's braces don't balance, new syntax errors anywhere wait too.")
+        {
+            When = new(s => s.ProblemsHeldUntil != ProblemHoldWait.Off, "Hold new problems where you are typing is Same as the rest of the file"),
+        });
 
     public static readonly ChoiceSetting<ProblemHoldPart> ProblemsHeldPart = new(s => s.ProblemsHeldPart, (s, v) => s with { ProblemsHeldPart = v },
         [(ProblemHoldPart.Problems, "The whole problem"), (ProblemHoldPart.Messages, "Only its message at the end of the line")],
         new(D.EditorPage, "What waits where you are typing", "errors warnings diagnostics problems squiggles underline message end of line error lens hold wait typing noise java kotlin",
             "The whole problem: no underline, stripe mark or Problems entry until it shows. "
-            + "Only its message: the underline shows after the error highlighting delay, and the words after the code wait."));
+            + "Only its message: the underline shows after the error highlighting delay, and the words after the code wait.")
+        {
+            When = new(s => s.ProblemsHeldUntil != ProblemHoldWait.Off, "Hold new problems where you are typing is Same as the rest of the file"),
+        });
 
     public static readonly ChoiceSetting<Passenger.Editor.LineEndMessages> ProblemsAtLineEnd = new(s => s.ProblemsAtLineEnd, (s, v) => s with { ProblemsAtLineEnd = v },
         [(Passenger.Editor.LineEndMessages.ErrorsAndWarnings, "Errors and warnings"), (Passenger.Editor.LineEndMessages.Errors, "Errors"),

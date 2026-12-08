@@ -602,6 +602,7 @@ public sealed partial class EditorWindow
                 var (edits, after) = CompletionModel.Edits(snapshot, item, session.WordStart, caret);
                 session.Document.Edit(edits, SelectionSet.Single(caret), SelectionSet.Single(after));
                 Editor.GoTo(session.Document.Snapshot.GetPosition(after));
+                HoldCaretLineAsEdited();
             }
         }
         catch (InvalidDataException error)
@@ -661,6 +662,7 @@ public sealed partial class EditorWindow
         SelectionSet after = CaretAfterCompletion(before, edits, item);
         session.Document.Edit(edits, before, after);
         Editor.GoTo(session.Document.Snapshot.GetPosition(after.Primary.Caret));
+        HoldCaretLineAsEdited();
         return true;
     }
 
