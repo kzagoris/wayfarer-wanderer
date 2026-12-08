@@ -2,7 +2,6 @@ using System.Text;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
-using Avalonia.Input.Platform;
 using Avalonia.Media;
 using Avalonia.Media.Fonts.Tables.Cmap;
 using Avalonia.Threading;
@@ -123,23 +122,23 @@ public sealed partial class TerminalView : Control
     {
         bool mac = OperatingSystem.IsMacOS();
         KeyModifiers clipboard = mac ? KeyModifiers.Meta : KeyModifiers.Control | KeyModifiers.Shift;
-        MenuItem copy = new() { Header = "Copy", InputGesture = new KeyGesture(Key.C, clipboard) };
+        MenuItem copy = new() { [ShownWords.HeaderProperty] = TerminalWords.Copy, InputGesture = new KeyGesture(Key.C, clipboard) };
         copy.Click += (_, _) => Core.UnawaitedWork.Observe(CopyAsync());
-        MenuItem paste = new() { Header = "Paste", InputGesture = new KeyGesture(Key.V, clipboard) };
+        MenuItem paste = new() { [ShownWords.HeaderProperty] = TerminalWords.Paste, InputGesture = new KeyGesture(Key.V, clipboard) };
         paste.Click += (_, _) => Core.UnawaitedWork.Observe(PasteAsync());
-        MenuItem clear = new() { Header = "Clear Buffer", InputGesture = mac ? new KeyGesture(Key.K, KeyModifiers.Meta) : null };
+        MenuItem clear = new() { [ShownWords.HeaderProperty] = TerminalWords.ClearBuffer, InputGesture = mac ? new KeyGesture(Key.K, KeyModifiers.Meta) : null };
         clear.Click += (_, _) => ClearBuffer();
         ContextMenu menu = new() { Items = { copy, paste, new Separator(), clear } };
         menu.Opening += (_, _) =>
         {
             copy.IsEnabled = SelectedText.Length > 0;
-            ToolTip.SetTip(copy, copy.IsEnabled ? null : NothingSelected);
+            ShownWords.Set(copy, ToolTip.TipProperty, copy.IsEnabled ? null : NothingSelected);
         };
         return menu;
     }
 
     /// <summary>Why Copy in the terminal's menu is greyed while nothing is selected, in the host's words, which its tip says.</summary>
-    public string? NothingSelected { get; set; }
+    public Core.Words? NothingSelected { get; set; }
 
     /// <summary>Finds the links in a line's text (the rows a wrapped line takes, joined): where each starts in it, how
     /// long it is, what it opens (which only the host reads), and whether it is hidden until Cmd or Ctrl is held. Null for
@@ -282,7 +281,7 @@ public sealed partial class TerminalView : Control
                 TerminalLine row = screen.LineAt(line);
                 int from = line == startLine ? startColumn : 0;
                 int to = line == endLine ? endColumn + 1 : row.Cells.Length;
-                text.Append(row.Text(from, to));
+                text.Append(row.Text(from, to, wrapping: line < endLine && row.Wrapped));
                 if (line < endLine && !row.Wrapped)
                 {
                     text.Append('\n');
@@ -801,7 +800,7 @@ public sealed partial class TerminalView : Control
             return;
         }
         if (TerminalKeys.Of(e.Key, mods, e.PhysicalKey, e.KeySymbol, session.Screen.ApplicationCursorKeys, session.Screen.NewLineMode, session.Screen.KeyboardFlags, altSendsEscape: !mac,
-            beginNamed: OperatingSystem.IsWindows()) is { } sequence)
+            beginNamed: OperatingSystem.IsWindows(), conPty: OperatingSystem.IsWindows()) is { } sequence)
         {
             Typed();
             session.Write(sequence);
@@ -822,16 +821,16 @@ public sealed partial class TerminalView : Control
     /// <summary>Copies the selection to the clipboard.</summary>
     public async Task CopyAsync()
     {
-        if (SelectedText is { Length: > 0 } text && TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+        if (SelectedText is { Length: > 0 } text)
         {
-            await clipboard.SetTextAsync(text);
+            await ClipboardText.CopyAsync(this, text);
         }
     }
 
     /// <summary>Types the clipboard's text into the shell.</summary>
     public async Task PasteAsync()
     {
-        if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard && await clipboard.TryGetTextAsync() is { Length: > 0 } text)
+        if (await ClipboardText.ReadAsync(this) is { Length: > 0 } text)
         {
             Typed();
             session?.Paste(text);

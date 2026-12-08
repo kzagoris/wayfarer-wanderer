@@ -170,7 +170,7 @@ public sealed partial class EditorWindow
         ShowProblemsWidget();
             ShowBreadcrumbs();
         };
-        Editor.AddHandler(CodeEditor.TypingRefusedEvent, (_, _) => StatusText = Editor.ReadOnlyWhy);
+        Editor.AddHandler(CodeEditor.TypingRefusedEvent, (_, _) => StatusText = Editor.ReadOnlyWhy?.Shown);
         Actions.Registry.Work.Changed += (_, change) =>
         {
             statusWorking.IsVisible = Actions.Registry.Work.Latest is not null;

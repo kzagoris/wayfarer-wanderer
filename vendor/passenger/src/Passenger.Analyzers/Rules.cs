@@ -130,15 +130,113 @@ internal static class Rules
     public static readonly DiagnosticDescriptor CultureNumber = new(
         "PSG0011",
         "A number is written in the machine's culture",
-        "This {0} is written in the culture of the machine it runs on, so a German one reads 1,5 for 1.5 and 1.234 for 1,234: say it to a person through Numbers (Said, Fixed), or write it for a program with the invariant culture",
+        "This {0} is written in the culture of the machine it runs on, so a German one reads 1,5 for 1.5 and 1.234 for 1,234, and a Swedish one \u221242 for -42: say it to a person through Numbers (Said, Fixed), or write it for a program or an agent with the invariant culture",
         Category,
         DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
         description: "A number the IDE writes reads alike on every machine: its digits are the IDE's own, a comma between "
             + "thousands and a point before a fraction, as sizes and whiles are said, whatever culture the system runs in. "
             + "Numbers says a count or a measure to a person; a number written for a program (a command line, a file) is "
-            + "formatted with the invariant culture. A whole number with no format sets nothing apart and passes, as does a "
-            + "provider the code chose itself (content shown as its own program shows it, a program's values in its culture).");
+            + "formatted with the invariant culture. A whole number that cannot be negative (unsigned, or a constant), with no "
+            + "format, sets nothing apart and passes, as does one in hexadecimal or binary and a provider the code chose itself "
+            + "(content shown as its own program shows it, a program's values in its culture); one that can be negative takes its "
+            + "minus sign from the culture, U+2212 in Swedish, Norwegian and Finnish, which is no minus a program reads.");
+
+    public static readonly DiagnosticDescriptor UnextractedWord = new(
+        "PSG0012",
+        "Words a person reads are written in the code",
+        "{0}: say it through a resource's Words (a .resx beside its home class){1}",
+        Category,
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: false,
+        description: "Every word a person reads comes from a resource, so it can be read in their language: a literal given "
+            + "where Words go or to a control's words would stay English, and Words joined into a string are said in one "
+            + "language and break the sentence a translation keeps whole, as Words said in one language and made Words again keep "
+            + "that language for every reader, and Words said as the code runs (Shown) given to a control's words stay in that "
+            + "language as another is put in force, and English written for agents and logs (a member marked [EnglishOnly]: "
+            + "Numbers.Said, Plural.Of) or an enum's value named, made Words or a control's words, read alike in every "
+            + "language. Turned on for src/ in .editorconfig; code whose words are English by design (an agent's answer) is "
+            + "marked [VerbatimWords] where it is. A sweep's passenger_words_sweep there (messages, verbatim) asks for an "
+            + "exception's message made Words, given to Words.Verbatim too, and any other string made Words as it is.");
+
+    public static readonly DiagnosticDescriptor WordsComparedWithString = new(
+        "PSG0013",
+        "Words are compared with a string",
+        "{0} compares Words with a string: it holds only while the Words are verbatim, so compare their English (.English), or Words made as they are",
+        Category,
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "A string compared with Words (by a comparison's method, or == and !=) is made Words (verbatim) or compared as an object, so the check compiles "
+            + "and holds only while the Words compared are verbatim too: once they are a resource's, it fails, and only when "
+            + "run. A check of what Words say compares their English; one of which words they are compares Words made the "
+            + "same way.");
+
+    public static readonly DiagnosticDescriptor WordsForAgents = new(
+        "PSG0014",
+        "Words an agent reads are said in the person's language",
+        "{0}: an agent reads English, so say their English (.English)",
+        Category,
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: false,
+        description: "An agent's answer is English whatever language the window is in, so tools and scripts read one language: "
+            + "Words made a string (by an interpolation, a +, ToString, a join or as an object) or read as Shown say the person's "
+            + "language, and an agent would read it. Turned on in .editorconfig for the code answering agents.");
+
+    public static readonly DiagnosticDescriptor WordsGivenAsObject = new(
+        "PSG0015",
+        "Words are given to a control as an object",
+        "{0} takes Words as an object, shown in the language of the moment and never said again: give them through ShownWords",
+        Category,
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "A control's Content, Header or tip is an object, so Words given to it compile, and the control shows them "
+            + "by ToString in the language of that moment: a change of language leaves them as they were, and a screen reader, "
+            + "which names a control by its content's text, hears nothing. ShownWords says them into the control as text and "
+            + "says them again as the language changes.");
+
+    public static readonly DiagnosticDescriptor UnwordedFailure = new(
+        "PSG0016",
+        "A failure is made with words in one language",
+        "This {0} is made with \"{1}\": throw a worded failure (IWordedFailure) with a resource's words, which the window says in the person's language, or mark the place [VerbatimWords] where only an agent, a log or another program reads it",
+        Category,
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: false,
+        description: "What fails reaches a person (a status, a refusal, a dialog, the Problems window, another's answer the "
+            + "window says), and an exception made with a message written in the code keeps it in one language: a worded "
+            + "failure (IWordedFailure) keeps its words, which the window says in the person's language and an agent's answer "
+            + "and a log in English. A failure of a call made wrongly (an argument's exception) passes, as does one only a bug "
+            + "reaches (UnreachableException), whose English a bug report reads, and one made in a place marked [VerbatimWords] "
+            + "(an agent's answer, a log, another program's protocol). Turned on for src/ in .editorconfig, as PSG0012 is.");
+
+    public static readonly DiagnosticDescriptor WordsThroughString = new(
+        "PSG0017",
+        "Words a person reads reach their words through a string",
+        "{0} reaches words a person reads by way of {1}: {2}",
+        Category,
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: false,
+        description: "PSG0012 sees words written where Words go; words kept first in a string (a record's field, a tuple's "
+            + "element, a variable, a parameter, a method's return, a list, what a delegate returns) and made Words, given to a "
+            + "control or listed by one further on pass it, and stay English. This follows such a string through the "
+            + "compilation to where it becomes a person's words, and reports the words where they are written: a sentence, "
+            + "English written for agents and logs (a member marked [EnglishOnly]: Numbers.Said, Plural.Of), an enum's value "
+            + "named, or a type's own ToString. Text with no space in it (a name, a path, an identifier) is no sentence and "
+            + "passes, as do words kept in a place marked [VerbatimWords]: another program's own, which it says as written in "
+            + "every language (Godot's parser's errors, ported). Turned on for src/ in .editorconfig, as PSG0012 is.",
+        customTags: [WellKnownDiagnosticTags.CompilationEnd]);
+
+    public static readonly DiagnosticDescriptor LinkChain = new(
+        "PSG0018",
+        "A link's chain is followed past FileLinks",
+        "{0} follows a link's whole chain in one call, which on Windows goes round forever where a target is rooted on no drive (\\run): follow it through FileLinks.End, one link at a time",
+        Category,
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "The runtime's ResolveLinkTarget asked for a link's final target follows, on Windows, a link whose target "
+            + "is rooted on no drive (an extracted Linux root's var\\run to \\run) back to the link itself with no limit, and "
+            + "never returns. FileLinks.End follows a chain one link at a time, each target from its link's folder as the disk "
+            + "names it and one rooted on no drive from that folder's volume, and takes a chain past its limit for links that go "
+            + "round. One link read alone (LinkTarget, or ResolveLinkTarget with returnFinalTarget the constant false) passes.");
 
     public static readonly DiagnosticDescriptor KeysUnread = new(
         "PSG9001",
@@ -152,6 +250,22 @@ internal static class Rules
         "PSG9002",
         "A style classes file is not read",
         "{0}'s classes are not all in {1}: {2}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor WordsUnread = new(
+        "PSG9003",
+        "A words file is not read",
+        "{0}'s words are not all read: {1}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor WordsOutOfStep = new(
+        "PSG9004",
+        "A translation is out of step with its English",
+        "{0}: {1}",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);

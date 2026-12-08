@@ -22,14 +22,22 @@ public sealed record DotnetProcess(int Id, string Name, string CommandLine, stri
     public bool HotReload { get; init; }
 
     /// <summary>What a person should know before attaching (a Release build's code, a container's processor emulated), or null.</summary>
-    public string? Note { get; init; }
+    public Words? Note { get; init; }
 
     /// <summary>Why no debugger can attach to it (its runtime's diagnostics turned off), or null when one can.</summary>
-    public string? WhyNot { get; init; }
+    public Words? WhyNot { get; init; }
 
-    /// <summary>What the program is to a person: the .dll the dotnet host runs ("Shop.Api" for "dotnet Shop.Api.dll"),
-    /// else the executable's name without its extension.</summary>
-    public string Program => IsHosted && Assembly is { } dll ? Named(dll) : Executable;
+    /// <summary>The executable's full path as the system gives it, or null where it gives none (a container's program,
+    /// another user's).</summary>
+    public string? ExecutablePath { get; init; }
+
+    /// <summary>What a person knows the program by where its host is known to name it otherwise than its executable does (a
+    /// Unity editor by its project), or null.</summary>
+    public string? Known { get; init; }
+
+    /// <summary>What the program is to a person: what it is <see cref="Known"/> by, the .dll the dotnet host runs ("Shop.Api"
+    /// for "dotnet Shop.Api.dll"), else the executable's name without its extension.</summary>
+    public string Program => Known ?? (IsHosted && Assembly is { } dll ? Named(dll) : Executable);
 
     /// <summary>The program's own assembly as its command line names it, a path or a name in its working folder: the .dll
     /// the dotnet host or Passenger's helper host (<see cref="ChildProcesses.HelperHost"/>) runs, the one the helper host
@@ -77,10 +85,11 @@ public sealed record DotnetProcess(int Id, string Name, string CommandLine, stri
     /// <summary>A .dll's name without its folder (of any system's) or its extension.</summary>
     private static string Named(string dll) => dll[(dll.LastIndexOfAny(['/', '\\']) + 1)..^4];
 
-    /// <summary>Whether a search typed into Attach to Process finds it: in its name, its process id, its user, its command
-    /// line or its container's name.</summary>
+    /// <summary>Whether a search typed into Attach to Process finds it: in its name, what it is known by, its process id, its
+    /// user, its command line or its container's name.</summary>
     public bool Matches(string search) => search.Length == 0
         || Name.Contains(search, StringComparison.OrdinalIgnoreCase)
+        || Known?.Contains(search, StringComparison.OrdinalIgnoreCase) == true
         || Container?.Contains(search, StringComparison.OrdinalIgnoreCase) == true
         || Id.ToString(CultureInfo.InvariantCulture).Contains(search, StringComparison.Ordinal)
         || User.Contains(search, StringComparison.OrdinalIgnoreCase)
@@ -232,34 +241,64 @@ public static partial class DotnetProcesses
         return ProcStat.Of(id) is { State: not 'Z' } stat ? stat.Started : null;
     }
 
-    /// <summary>The processes of process group <paramref name="group"/> now, on macOS and Linux; none elsewhere. Linux keeps
-    /// no list of a group's processes, so there each process /proc lists is asked its group, a call that reads no file and
-    /// allocates nothing.</summary>
-    internal static unsafe IReadOnlyList<int> InGroup(int group)
+    /// <summary>The processes of process group <paramref name="group"/> now, on macOS and Linux; none elsewhere.</summary>
+    internal static IReadOnlyList<int> InGroup(int group)
+    {
+        HashSet<int> found = [];
+        InGroups([group], found);
+        return [.. found];
+    }
+
+    /// <summary>Adds the processes of each of <paramref name="groups"/> now to <paramref name="found"/>, on macOS and Linux;
+    /// none elsewhere. Asked again and again (<see cref="Lifeline"/>'s look each second), so nothing is made for it: macOS
+    /// lists a group's processes onto the stack; Linux keeps no list of them, so there each process /proc lists is asked
+    /// its group, once for all the groups, a call that reads no file.</summary>
+    internal static void InGroups(ReadOnlySpan<int> groups, HashSet<int> found)
     {
         if (OperatingSystem.IsMacOS())
         {
-            const int GroupOnly = 2;
-            int[] ids = new int[1024];
-            fixed (int* buffer = ids)
+            Span<int> room = stackalloc int[256];
+            foreach (int group in groups)
             {
-                int bytes = ProcListPids(GroupOnly, (uint)group, buffer, ids.Length * sizeof(int));
-                return bytes <= 0 ? [] : [.. ids.Take(Math.Min(bytes / sizeof(int), ids.Length)).Where(id => id > 0)];
+                GroupInto(group, room, found);
             }
+            return;
         }
-        if (!OperatingSystem.IsLinux())
+        if (!OperatingSystem.IsLinux() || groups.IsEmpty)
         {
-            return [];
+            return;
         }
-        List<int> found = [];
         foreach (int id in Processes)
         {
-            if (id > 0 && GroupOf(id) == group)
+            if (id > 0 && groups.Contains(GroupOf(id)))
             {
                 found.Add(id);
             }
         }
-        return found;
+    }
+
+    /// <summary>A macOS group's processes, listed into <paramref name="room"/> and added to <paramref name="found"/>; a group
+    /// that fills it is listed again into room four times as large.</summary>
+    private static unsafe void GroupInto(int group, Span<int> room, HashSet<int> found)
+    {
+        const int GroupOnly = 2;
+        int bytes;
+        fixed (int* buffer = room)
+        {
+            bytes = ProcListPids(GroupOnly, (uint)group, buffer, room.Length * sizeof(int));
+        }
+        if (bytes >= room.Length * sizeof(int) && room.Length < 64 * 1024)
+        {
+            GroupInto(group, new int[room.Length * 4], found);
+            return;
+        }
+        foreach (int id in room[..Math.Clamp(bytes / sizeof(int), 0, room.Length)])
+        {
+            if (id > 0)
+            {
+                found.Add(id);
+            }
+        }
     }
 
     /// <summary>The id of each process /proc lists, read from each folder's name where it lies; 0 for every other name.</summary>
@@ -269,28 +308,70 @@ public static partial class DotnetProcesses
 
     /// <summary>A variable of the environment a process started with, as the system keeps it (KERN_PROCARGS2 on macOS, /proc
     /// on Linux), which it gives for a process of the same user; null where the process has none, or it cannot be read (gone,
-    /// another user's, a program of the system's own, Windows).</summary>
+    /// another user's, a program of the system's own, Windows). Asked of each process Passenger's groups hold, so no string
+    /// is made but the value's.</summary>
     public static string? VariableOf(int id, string name)
     {
-        IReadOnlyList<string> environment;
-        try
-        {
-            environment = OperatingSystem.IsMacOS() ? MacStarted(id).Environment
-                : OperatingSystem.IsLinux() ? File.ReadAllText($"/proc/{id}/environ").Split('\0', StringSplitOptions.RemoveEmptyEntries)
-                : [];
-        }
-        catch (Exception unread) when (unread is IOException or UnauthorizedAccessException)
+        if (RentedEnvironment(id, out Range entries) is not { } buffer)
         {
             return null;
         }
-        foreach (string variable in environment)
+        try
         {
-            if (variable.Length > name.Length && variable[name.Length] == '=' && variable.StartsWith(name, StringComparison.Ordinal))
+            return ValueIn(buffer.AsSpan()[entries], name);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    /// <summary>The value of the first variable named <paramref name="name"/> among <paramref name="entries"/>, an
+    /// environment's variables each ending with a NUL (up to an empty one); null where none is.</summary>
+    internal static string? ValueIn(ReadOnlySpan<byte> entries, string name)
+    {
+        int most = Encoding.UTF8.GetMaxByteCount(name.Length) + 1;
+        Span<byte> prefix = most <= 256 ? stackalloc byte[most] : new byte[most];
+        int length = Encoding.UTF8.GetBytes(name, prefix);
+        prefix[length++] = (byte)'=';
+        while (!entries.IsEmpty)
+        {
+            int end = entries.IndexOf((byte)0);
+            ReadOnlySpan<byte> entry = end < 0 ? entries : entries[..end];
+            if (entry.IsEmpty)
             {
-                return variable[(name.Length + 1)..];
+                break;
             }
+            if (entry.StartsWith(prefix[..length]))
+            {
+                return Encoding.UTF8.GetString(entry[length..]);
+            }
+            entries = end < 0 ? default : entries[(end + 1)..];
         }
         return null;
+    }
+
+    /// <summary>The environment a process started with, its variables each ending with a NUL, at <paramref name="entries"/>
+    /// in a buffer rented from the shared pool and sized to the system's record of it, which the caller gives back: null
+    /// where it cannot be read (gone, another user's, Windows).</summary>
+    private static byte[]? RentedEnvironment(int id, out Range entries)
+    {
+        entries = default;
+        if (OperatingSystem.IsMacOS())
+        {
+            if (MacStartedRented(id, out int size) is not { } record)
+            {
+                return null;
+            }
+            entries = (size - EnvironmentIn(record.AsSpan(0, size)).Length)..size;
+            return record;
+        }
+        if (!OperatingSystem.IsLinux() || LinuxEnvironmentRented(id, out int length) is not { } environment)
+        {
+            return null;
+        }
+        entries = ..length;
+        return environment;
     }
 
     /// <summary>Whether this <see cref="System.Diagnostics.Process"/> started its process: a zombie of its own is .NET's to
@@ -327,11 +408,11 @@ public static partial class DotnetProcesses
     /// other program may read it, even a program of its own user's, its executable signed with the hardened runtime and
     /// without the get-task-allow entitlement, as an app notarized for release is (Godot's own builds among them). Null
     /// where it may be read or it cannot be asked.</summary>
-    public static unsafe string? WhyUnreadable(int id)
+    public static unsafe Words? WhyUnreadable(int id)
     {
         if (OperatingSystem.IsWindows())
         {
-            return Runs32Bit(id) ? $"process {id} {RunsAs32Bit}, whose runtime's reader of its memory this 64-bit {Product.Name} cannot load" : null;
+            return Runs32Bit(id) ? Unreadable32Bit(id.ToString(CultureInfo.InvariantCulture)) : null;
         }
         if (!OperatingSystem.IsMacOS())
         {
@@ -344,9 +425,8 @@ public static partial class DotnetProcesses
         }
         string? executable = Libc.ExecutableOf(id);
         // An app's executable is its bundle's, which is what is signed.
-        string named = executable is null ? $"process {id}" : PathNames.Shown(MacBundles.Of(executable) ?? executable, null);
-        return $"{named} is signed with macOS's hardened runtime and without the com.apple.security.get-task-allow entitlement, so macOS lets no other "
-            + "program read its memory: signed again with that entitlement (as a native debugger needs), or run on Linux or Windows, it can be";
+        Words named = executable is null ? ProcessNumbered(id.ToString(CultureInfo.InvariantCulture)) : PathNames.Shown(MacBundles.Of(executable) ?? executable, null);
+        return UnreadableHardened(named);
     }
 
     /// <summary>csops' question of a process's code signing flags (CS_OPS_STATUS), and the flags of the hardened runtime
@@ -379,7 +459,7 @@ public static partial class DotnetProcesses
 
     private static string? RuntimeLinux(int id)
     {
-        foreach (string line in File.ReadLines($"/proc/{id}/maps"))
+        foreach (string line in File.ReadLines(string.Create(CultureInfo.InvariantCulture, $"/proc/{id}/maps")))
         {
             // A mapped file's path is the line's last field and its only slashes.
             if (line.EndsWith("/libcoreclr.so", StringComparison.Ordinal))
@@ -592,45 +672,157 @@ public static partial class DotnetProcesses
         }
     }
 
-    /// <summary>Each process whose runtime has its files (<see cref="RuntimeFiles"/>) in this process's temporary folder, its
-    /// diagnostic socket or its debugger's pipe, with the start they are named for: asked by those names, as
-    /// <see cref="Candidates"/> asks, so the folder's other files are never read, and of each process only while it is new
-    /// to the looks (<see cref="RuntimeFileLooks"/>), so a look costs the listing alone. None on Windows.</summary>
-    internal static IReadOnlyList<(int Id, long Started)> WithRuntimeFiles()
+    /// <summary>Adds to <paramref name="found"/> each process whose runtime has its files (<see cref="RuntimeFiles"/>) in this
+    /// process's temporary folder, its diagnostic socket or its debugger's pipe, with the start they are named for: asked by
+    /// those names, as <see cref="Candidates"/> asks, so the folder's other files are never read, and of each process only
+    /// while it is new to the looks (<see cref="RuntimeFileLooks"/>), so a look costs the listing alone. None on Windows.</summary>
+    internal static void WithRuntimeFiles(List<(int Id, long Started)> found)
     {
         if (OperatingSystem.IsWindows())
         {
-            return [];
+            return;
         }
-        List<(int Id, long Started)> found = [];
+        string temporary = Path.GetTempPath();
         lock (FileLooks)
         {
-            FileLooks.Look(ListedInto(ref listing), found);
+            FileLooks.Look(ListedInto(ref listing), temporary, found);
         }
-        return found;
     }
 
-    private static readonly RuntimeFileLooks FileLooks = new(StartKey, HoldsRuntimeFiles);
+    private static readonly RuntimeFileLooks FileLooks = new(StartKey, HoldsRuntimeFiles, LineageFolderOf);
 
     /// <summary>The buffer each look lists the processes into, made larger as the machine runs more (under <see cref="FileLooks"/>).</summary>
     private static int[] listing = [];
 
-    /// <summary>Whether a process's runtime has its diagnostic socket or its debugger's pipe in the temporary folder.</summary>
-    private static bool HoldsRuntimeFiles(int id, long started)
+    /// <summary>Whether a process's runtime has its diagnostic socket or its debugger's pipe in <paramref name="temporary"/>,
+    /// this process's temporary folder, or in <paramref name="own"/>, the one its environment names (<see cref="LineageFolderOf"/>).</summary>
+    private static bool HoldsRuntimeFiles(int id, long started, string temporary, string? own) =>
+        Holds(temporary, id, started) || own is not null && Holds(own, id, started);
+
+    /// <summary>Whether a process's runtime files are in <paramref name="folder"/>, each path written in UTF-8 on the stack
+    /// and asked of the system as it is, so a look's question of a process new to it makes no string.</summary>
+    private static unsafe bool Holds(string folder, int id, long started)
     {
-        string folder = Path.GetTempPath();
-        return File.Exists(Path.Combine(folder, string.Create(CultureInfo.InvariantCulture, $"dotnet-diagnostic-{id}-{started}-socket")))
-            || File.Exists(Path.Combine(folder, string.Create(CultureInfo.InvariantCulture, $"clr-debug-pipe-{id}-{started}-in")));
+        Span<byte> path = stackalloc byte[1024];
+        string apart = folder.EndsWith('/') ? string.Empty : "/";
+        foreach ((string name, string end) in (ReadOnlySpan<(string, string)>)[("dotnet-diagnostic", "socket"), ("clr-debug-pipe", "in")])
+        {
+            if (!System.Text.Unicode.Utf8.TryWrite(path, CultureInfo.InvariantCulture, $"{folder}{apart}{name}-{id}-{started}-{end}\0", out _))
+            {
+                // A folder too long for the stack's room is asked as a string.
+                if (File.Exists(Path.Combine(folder, string.Create(CultureInfo.InvariantCulture, $"{name}-{id}-{started}-{end}"))))
+                {
+                    return true;
+                }
+                continue;
+            }
+            fixed (byte* named = path)
+            {
+                if (Libc.Access(named, Libc.IsThere) == 0)
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /// <summary>What a variable of a Passenger's lineage starts with in an environment (<see cref="Lifeline.LineageVariable"/>).</summary>
+    private static readonly byte[] LineagePrefix = Encoding.UTF8.GetBytes(Lifeline.LineageVariable + "=");
+
+    private static readonly byte[] TemporaryPrefix = "TMPDIR="u8.ToArray();
+
+    /// <summary>The temporary folder a process of a Passenger's lineage names in its environment as it started (TMPDIR), where
+    /// its runtime keeps its files: null for one of no lineage or naming none, and one unreadable (another user's). Read
+    /// once for each process the looks list, so read in a buffer kept, no string made but the folder's.</summary>
+    internal static string? LineageFolderOf(int id)
+    {
+        if (RentedEnvironment(id, out Range entries) is not { } buffer)
+        {
+            return null;
+        }
+        try
+        {
+            return LineageFolderIn(buffer.AsSpan()[entries]);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    /// <summary>The folder the first TMPDIR names among <paramref name="entries"/>, an environment's variables each ending with
+    /// a NUL (up to an empty one), as <see cref="VariableOf"/> reads it, where a lineage's variable is among them too; null
+    /// otherwise.</summary>
+    internal static string? LineageFolderIn(ReadOnlySpan<byte> entries)
+    {
+        bool lineage = false;
+        ReadOnlySpan<byte> folder = default;
+        while (!entries.IsEmpty)
+        {
+            int end = entries.IndexOf((byte)0);
+            ReadOnlySpan<byte> entry = end < 0 ? entries : entries[..end];
+            if (entry.IsEmpty)
+            {
+                break;
+            }
+            lineage |= entry.StartsWith(LineagePrefix);
+            folder = folder.IsEmpty && entry.StartsWith(TemporaryPrefix) ? entry[TemporaryPrefix.Length..] : folder;
+            entries = end < 0 ? default : entries[(end + 1)..];
+        }
+        return lineage && !folder.IsEmpty ? Encoding.UTF8.GetString(folder) : null;
+    }
+
+    /// <summary>A Linux process's environment as it started, whole, in a buffer rented from the shared pool (a larger one
+    /// taken while it fills one), which the caller gives back: its length in <paramref name="length"/>; null for one gone or
+    /// unreadable.</summary>
+    private static byte[]? LinuxEnvironmentRented(int id, out int length)
+    {
+        length = 0;
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(16 * 1024);
+        try
+        {
+            using FileStream environ = new(string.Create(CultureInfo.InvariantCulture, $"/proc/{id}/environ"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 0);
+            for (int got; (got = environ.Read(buffer, length, buffer.Length - length)) > 0;)
+            {
+                length += got;
+                if (length == buffer.Length)
+                {
+                    byte[] larger = ArrayPool<byte>.Shared.Rent(2 * buffer.Length);
+                    buffer.AsSpan(0, length).CopyTo(larger);
+                    ArrayPool<byte>.Shared.Return(buffer);
+                    buffer = larger;
+                }
+            }
+            return buffer;
+        }
+        catch (Exception unread) when (unread is IOException or UnauthorizedAccessException)
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+            return null;
+        }
     }
 
     /// <summary>Every process the system lists now, on macOS and Linux, in <paramref name="into"/>, made larger where it
-    /// cannot hold them; on macOS the listing makes nothing once it can.</summary>
+    /// cannot hold them; the listing makes nothing once it can, but on Linux /proc's walk.</summary>
     private static unsafe ReadOnlySpan<int> ListedInto(ref int[] into)
     {
         if (!OperatingSystem.IsMacOS())
         {
-            into = [.. Listed()];
-            return into;
+            int count = 0;
+            foreach (int id in Processes)
+            {
+                if (id <= 0)
+                {
+                    continue;
+                }
+                if (count == into.Length)
+                {
+                    Array.Resize(ref into, Math.Max(256, 2 * into.Length));
+                }
+                into[count++] = id;
+            }
+            return into.AsSpan(0, count);
         }
         const int AllProcesses = 1;
         // Room for those started since the system said how many there are.
@@ -725,47 +917,85 @@ public static partial class DotnetProcesses
         }
         uint uid = *(uint*)(info + BsdUidOffset);
         IReadOnlyList<string> arguments = MacStarted(id).Arguments;
-        string name = Libc.ExecutableOf(id) is { } path ? Path.GetFileName(path)
+        string? executable = Libc.ExecutableOf(id);
+        string name = executable is not null ? Path.GetFileName(executable)
             : arguments.Count > 0 ? Path.GetFileName(arguments[0])
             : id.ToString(CultureInfo.InvariantCulture);
-        return new DotnetProcess(id, name, Joined(arguments), UserName(uid), uid == Libc.EffectiveUserId());
+        return new DotnetProcess(id, name, Joined(arguments), UserName(uid), uid == Libc.EffectiveUserId()) { ExecutablePath = executable };
     }
 
     /// <summary>A process's arguments and environment as it started, from KERN_PROCARGS2 (<see cref="Started"/>); none where
     /// the system gives none.</summary>
-    private static unsafe (IReadOnlyList<string> Arguments, IReadOnlyList<string> Environment) MacStarted(int id)
+    private static (IReadOnlyList<string> Arguments, IReadOnlyList<string> Environment) MacStarted(int id)
     {
-        const int CtlKern = 1;
-        const int KernArgMax = 8;
-        const int KernProcArgs2 = 49;
-        int* query = stackalloc int[3];
-        query[0] = CtlKern;
-        query[1] = KernArgMax;
-        int most = 0;
-        nuint size = sizeof(int);
-        if (SysCtl(query, 2, (byte*)&most, &size, null, 0) != 0 || most <= 0)
+        if (MacStartedRented(id, out int length) is not { } buffer)
         {
             return ([], []);
         }
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(most);
         try
         {
-            query[1] = KernProcArgs2;
-            query[2] = id;
-            size = (nuint)most;
-            fixed (byte* into = buffer)
-            {
-                if (SysCtl(query, 3, into, &size, null, 0) != 0)
-                {
-                    return ([], []);
-                }
-            }
-            return Started(buffer.AsSpan(0, (int)size));
+            return Started(buffer.AsSpan(0, length));
         }
         finally
         {
             ArrayPool<byte>.Shared.Return(buffer);
         }
+    }
+
+    private const int CtlKern = 1;
+
+    /// <summary>KERN_PROCARGS2's record of how a process started (<see cref="Started"/>), its length in
+    /// <paramref name="length"/>, in a buffer rented from the shared pool, which the caller gives back; null where the system
+    /// gives none. Asked first with no buffer, the system says the record's own size, so a read takes that much room rather
+    /// than the most any record may hold (KERN_ARGMAX, a megabyte).</summary>
+    private static unsafe byte[]? MacStartedRented(int id, out int length)
+    {
+        const int KernProcArgs2 = 49;
+        int* query = stackalloc int[3];
+        query[0] = CtlKern;
+        query[1] = KernProcArgs2;
+        query[2] = id;
+        nuint size = 0;
+        length = 0;
+        if (SysCtl(query, 3, null, &size, null, 0) != 0 || size == 0 || size > int.MaxValue)
+        {
+            return null;
+        }
+        byte[] buffer = ArrayPool<byte>.Shared.Rent((int)size);
+        fixed (byte* into = buffer)
+        {
+            size = (nuint)buffer.Length;
+            if (SysCtl(query, 3, into, &size, null, 0) == 0 && size > 0)
+            {
+                length = (int)size;
+                return buffer;
+            }
+        }
+        ArrayPool<byte>.Shared.Return(buffer);
+        return null;
+    }
+
+    /// <summary>The environment's variables in a record of how a process started (<see cref="Started"/>): what follows its
+    /// executable's path, the padding and its arguments.</summary>
+    internal static ReadOnlySpan<byte> EnvironmentIn(ReadOnlySpan<byte> record)
+    {
+        if (record.Length < sizeof(int))
+        {
+            return default;
+        }
+        int count = BitConverter.ToInt32(record);
+        int at = Past(record, sizeof(int));
+        while (at < record.Length && record[at] == 0)
+        {
+            at++;
+        }
+        for (int argument = 0; argument < count && at < record.Length; argument++)
+        {
+            at = Past(record, at);
+        }
+        return record[at..];
+
+        static int Past(ReadOnlySpan<byte> record, int at) => record[at..].IndexOf((byte)0) is >= 0 and int length ? at + length + 1 : record.Length;
     }
 
     /// <summary>KERN_PROCARGS2's record of how a process started: its count of arguments, the executable's path, padding,
@@ -813,16 +1043,18 @@ public static partial class DotnetProcesses
 
     private static DotnetProcess? ReadLinux(int id, long? started)
     {
-        string folder = $"/proc/{id}";
+        string folder = string.Create(CultureInfo.InvariantCulture, $"/proc/{id}");
         if (started is long expected && ProcStat.Of(id)?.Started != expected)
         {
             return null;
         }
         string[] arguments = File.ReadAllText($"{folder}/cmdline").Split('\0', StringSplitOptions.RemoveEmptyEntries);
         string name;
+        string? executable = null;
         try
         {
-            name = Path.GetFileName(new FileInfo($"{folder}/exe").LinkTarget ?? File.ReadAllText($"{folder}/comm").Trim());
+            executable = new FileInfo($"{folder}/exe").LinkTarget;
+            name = Path.GetFileName(executable ?? File.ReadAllText($"{folder}/comm").Trim());
         }
         catch (Exception unreadable) when (unreadable is IOException or UnauthorizedAccessException)
         {
@@ -837,7 +1069,7 @@ public static partial class DotnetProcesses
                 break;
             }
         }
-        return new DotnetProcess(id, name, Joined(arguments), UserName(uid), uid == Libc.EffectiveUserId());
+        return new DotnetProcess(id, name, Joined(arguments), UserName(uid), uid == Libc.EffectiveUserId()) { ExecutablePath = executable };
     }
 
     /// <summary>Arguments as one command line, as a command is shown (<see cref="ChildProcesses.Quote"/>).</summary>
@@ -878,20 +1110,11 @@ public static partial class DotnetProcesses
             // Protected, or another user's the system will not describe: listed by its id, as the debugger may still be let in.
             return new DotnetProcess(id, id.ToString(CultureInfo.InvariantCulture), string.Empty, string.Empty, false);
         }
-        string name = Kernel32.ExecutableOf(process) is { } path ? Path.GetFileName(path) : $"{id}";
+        string? executable = Kernel32.ExecutableOf(process);
+        string name = executable is not null ? Path.GetFileName(executable) : string.Create(CultureInfo.InvariantCulture, $"{id}");
         (string user, bool mine) = Owner(process);
-        return new DotnetProcess(id, name, WindowsCommandLine(process) ?? string.Empty, user, mine)
-        {
-            WhyNot = Kernel32.Runs32Bit(process) == true ? Undebugged32Bit : null,
-        };
+        return new DotnetProcess(id, name, WindowsCommandLine(process) ?? string.Empty, user, mine) { ExecutablePath = executable };
     }
-
-    /// <summary>How a 32-bit program runs on 64-bit Windows, as what Passenger cannot do with one says it.</summary>
-    public const string RunsAs32Bit = "runs as a 32-bit (x86) program";
-
-    /// <summary>Why the debugger attaches to no 32-bit program: the runtime's debugging library it loads is of the program's
-    /// own processor, and Passenger's debugger is a 64-bit program.</summary>
-    public const string Undebugged32Bit = $"it {RunsAs32Bit}, and the debugger, a 64-bit program, loads only a 64-bit runtime's debugging library";
 
     /// <summary>Whether a process runs as a 32-bit program on 64-bit Windows (an x86 program's apphost, or the x86 dotnet);
     /// false where it does not, it is gone or Windows will not say, and off Windows.</summary>

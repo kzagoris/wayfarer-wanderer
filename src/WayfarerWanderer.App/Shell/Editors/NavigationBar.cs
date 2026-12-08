@@ -174,7 +174,7 @@ public sealed class NavigationBar
         {
             return;
         }
-        int innermost = outline.InnermostAt(editor.CaretPosition.Line);
+        int innermost = outline.InnermostAt(editor.CaretPosition);
         if (innermost != awaited)
         {
             awaited = innermost;
@@ -184,9 +184,9 @@ public sealed class NavigationBar
 
     /// <summary>Where the caret's line is in an outline: the rows holding it, outermost first, and the row whose own rows
     /// the last mark lists, where the innermost holds rows (the file's top, -1, where none holds the line).</summary>
-    private static (int[] Path, int? Listed) Where(Outline<SymbolRow> outline, int line)
+    private static (int[] Path, int? Listed) Where(Outline<SymbolRow> outline, TextPosition caret)
     {
-        int innermost = outline.InnermostAt(line);
+        int innermost = outline.InnermostAt(caret);
         int depth = 0;
         for (int i = innermost; i >= 0; i = outline.ParentOf(i))
         {
@@ -204,7 +204,7 @@ public sealed class NavigationBar
     /// <summary>The path to where the caret is, the bar's buttons left as they are where it is the one shown.</summary>
     private void ShowPath(bool force = false)
     {
-        (int[] at, int? lists) = outlined && outline.Rows.Count > 0 ? Where(outline, editor.CaretPosition.Line) : ([], null);
+        (int[] at, int? lists) = outlined && outline.Rows.Count > 0 ? Where(outline, editor.CaretPosition) : ([], null);
         awaited = at.Length > 0 ? at[^1] : -1;
         if (!force && lists == listed && at.Length == path.Length && at.AsSpan().SequenceEqual(pathAt) && Same(at))
         {
@@ -308,7 +308,7 @@ public sealed class NavigationBar
         {
             return false;
         }
-        (int[] at, int? lists) = Where(outline, editor.CaretPosition.Line);
+        (int[] at, int? lists) = Where(outline, editor.CaretPosition);
         if (lists is { } parent)
         {
             Offer(outline, parent, -1, editor, byKeys: false);

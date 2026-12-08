@@ -27,11 +27,14 @@ public sealed partial class Vim
         VimMode mode = Mode;
         bool block = mode == VimMode.VisualBlock;
         changeExtent = Extent(text, view);
+        lastOperated = Operated(op, changeExtent.Value, text, view);
         RememberVisual(text, view);
         int tab = view.Indent.TabWidth;
         (int left, int right) = block ? BlockSpan(text, regions[0], view) : (0, 0);
         int top = text.GetLineFromOffset(regions[0].Low);
         int bottom = text.GetLineFromOffset(regions[0].High);
+        // The line the block's cursor stands on, read before a character its edge cuts is made spaces, which moves offsets.
+        int cursorLine = text.GetLineFromOffset(regions[0].Cursor);
         List<Region> taken = regions;
         Mode = VimMode.Normal;
         shownVisual = null;
@@ -71,10 +74,17 @@ public sealed partial class Vim
                 ? (overLines ? keptBlockLeft : 0,
                     stretch.Cursor >= stretch.Anchor || !lines ? CaretColumn(text, stretch.High, tab) : !overLines ? CaretColumn(text, stretch.Cursor, tab) : 0)
             : (TextNavigation.VisualColumn(text, stretch.Low, tab), CaretColumn(text, stretch.High, tab));
-        // A tab the block's edge cuts in two (r: any tab it takes) is first made the spaces it shows.
-        EditPlan? split = block && !lines && (op is "I" or "A" or "r" || basic is "d" or "c" or "y")
-            ? SplitTabs(text, top, bottom, left, right, tab, cutsLeft: op != "A", cutsRight: op != "I", inside: op == "r")
+        // A tab or other character of several columns the block's edge cuts in two (r: any it takes) is first made the spaces it shows.
+        EditPlan? split = block && !lines && (op is "I" or "A" or "r" or "p" or "P" or "<" || basic is "d" or "c" or "y")
+            ? SplitCells(text, top, bottom, left, right, tab, cutsLeft: op != "A", cutsRight: op is not ("I" or "<"), inside: op == "r", tabsLeftAlone: op == "I")
             : null;
+        if (split is not null && op == "r" && BlockPiece(text, top, left, right, tab) is { } cutTop && TextNavigation.VisualColumn(text, cutTop.Start, tab) < left)
+        {
+            // r leaves the cursor where the character its edge cut in two began, as Vim's does.
+            VimResult replaced = AfterSplit(split, Acted(text.Apply(split.Edits)), text, keepsText: false, tab);
+            int at = TextEditing.MapOffset(cutTop.Start, split.Edits, afterInsertions: false);
+            return replaced.Edits is [.., var lastPlan] ? replaced with { Edits = [.. replaced.Edits.Take(replaced.Edits.Count - 1), lastPlan with { Selections = SelectionSet.Single(at) }] } : replaced;
+        }
         return split is null ? Acted(text) : AfterSplit(split, Acted(text.Apply(split.Edits)), text, keepsText: basic == "y" && op is not ("I" or "A" or "r"), tab);
 
         VimResult Acted(TextSnapshot text)
@@ -86,6 +96,10 @@ public sealed partial class Vim
             if (op is "J" or "gJ")
             {
                 Remember(acting);
+                // A join is undone to the stretch's start: a line's start over lines but where the cursor stands on the first.
+                int began = block ? VimMotions.OffsetAtColumn(text, top, left, tab) : mode != VimMode.VisualLine ? stretch.Low
+                    : stretch.Cursor < stretch.Anchor ? stretch.Cursor : text.GetLineStart(top);
+                undoCursor = commandCaret is null ? null : CursorOf(text, began);
                 int n = Math.Max(2, taken.Max(r => text.GetLineFromOffset(r.High)) - taken.Min(r => text.GetLineFromOffset(r.Low)) + 1);
                 SelectionSet starts = SelectionSet.Create([.. taken.Select(r => Selection.At(r.Low))], 0);
                 if (Join(text, starts, block ? Math.Max(2, bottom - top + 1) : n, view, spaced: op == "J", Options.JoinSpaces) is { } joined)
@@ -140,8 +154,9 @@ public sealed partial class Vim
             {
                 if (basic is not ("y" or "c"))
                 {
-                    // Taking nothing, the change is still the one . makes again.
+                    // Taking nothing, the change is still the one . makes again, and a step of undo.
                     Remember(acting);
+                    stepTaken = true;
                 }
                 // A block with nothing in its columns still yanks and changes, and over more than one line deletes, a piece for each line.
                 if (block && basic == "y")
@@ -157,24 +172,105 @@ public sealed partial class Vim
             if (op is ">" or "<")
             {
                 Remember(acting);
-                return block ? ShiftBlock(text, stretches, Math.Max(command.Count, 1), op == ">", view, top, left) : Shift(text, carets, stretches, op == ">", view, Math.Max(command.Count, 1));
+                stepTaken = true;
+                VimResult shifted = block ? ShiftBlock(text, stretches, Math.Max(command.Count, 1), op == ">", view, top, left) : Shift(text, carets, stretches, op == ">", view, Math.Max(command.Count, 1));
+                VisualMarks(op, text, shifted);
+                return shifted;
             }
             if (op == "r")
             {
                 Remember(acting);
-                return ReplaceIn(text, stretches, carets, command.Argument!, view);
+                stepTaken = true;
+                VimResult replaced = ReplaceIn(text, stretches, carets, command.Argument!, view);
+                if (replaced.Edits is [{ Edits: [{ } firstPut, ..] edits }])
+                {
+                    // Vim's undo keeps every line the stretch spans, as an operator's.
+                    undoLines = block && !lines ? new UndoLines(top, bottom) : new UndoLines(stretches.Min(s => s.First), UndoBottom(text, stretches));
+                    // [ and . on the first character replaced, ] where the stretch ends, a block's right edge on its last line.
+                    TextSnapshot after = text.Apply(edits);
+                    Stretch end = stretches.MaxBy(s => s.End);
+                    LandAt('[', after, firstPut.Start);
+                    LandAt(']', after, block && !lines ? VimMotions.OffsetAtColumn(after, bottom, right, tab)
+                        : lines ? LastCharacter(after, bottom) : Math.Max(TextEditing.MapOffset(end.Start, edits, false), VimMotions.StepBack(after, TextEditing.MapOffset(end.End, edits, true))));
+                    LandAt('.', after, firstPut.Start);
+                }
+                return replaced;
             }
             if (op is "p" or "P")
             {
-                return PutOver(acting, op == "P", text, stretches, carets, block, view, (top, bottom, left, right), block ? text.GetLineFromOffset(taken[0].Cursor) : bottom);
+                // With nothing to put, the stretch is deleted alone.
+                bool deletes = !VimRegisters.IsClipboard(command.Register) && command.Register != '_' && Registers.Get(command.Register) is null;
+                VimResult put = PutOver(acting, op == "P", text, stretches, carets, block, view, (top, bottom, left, right), block ? cursorLine : bottom);
+                if (deletes)
+                {
+                    VisualMarks("d", text, put);
+                }
+                return put;
             }
-            return Act(acting, basic, stretches, text, carets, view, block && !lines, (top, bottom, left, right));
+            VimResult acted = Act(acting, basic, stretches, text, carets, view, block && !lines, (top, bottom, left, right));
+            if (basic == "c" && mode == VimMode.VisualLine && bottom > top && commandCaret is not null)
+            {
+                // A change of lines is undone to its second line, in the column the cursor stood at where it stood above the stretch's start.
+                undoCursor = new UndoCursor(top + 1, stretch.Cursor < stretch.Anchor ? stretch.Cursor - text.GetLineStart(top) : 0);
+            }
+            if (basic == "=" && !acted.MessageIsError)
+            {
+                // = marks [ and ] at the stretch's ends: over lines from the line it began on, a block's at its top left and bottom right.
+                Region over = taken[0];
+                (int from, int to) = block && !lines ? (VimMotions.OffsetAtColumn(text, top, left, tab), VimMotions.OffsetAtColumn(text, bottom, right, tab))
+                    : lines ? (VimMotions.LineOf(text, over.Anchor).Start, over.Cursor) : (over.Anchor, over.Cursor);
+                LandAt('[', text, Math.Min(from, to));
+                LandAt(']', text, Math.Max(from, to));
+                LaysOutFrom(acted, text, Math.Min(from, to));
+            }
+            else if (basic != "c")
+            {
+                VisualMarks(basic, text, acted);
+            }
+            return acted;
+
+            // [ ] and . about what the operator took, as the same operator's over a motion sets them; a block's from its top left.
+            void VisualMarks(string acting, TextSnapshot text, VimResult result)
+            {
+                if (!block || lines)
+                {
+                    Region first = taken[0];
+                    // Over lines a delete or shift begins in the column of a cursor above the start, of the caret where . made it again.
+                    int column = replaying ? first.Low - VimMotions.LineOf(text, first.Low).Start
+                        : text.GetLineFromOffset(first.Cursor) < text.GetLineFromOffset(first.Anchor) ? first.Cursor - VimMotions.LineOf(text, first.Cursor).Start : 0;
+                    TakenMarks(acting, [.. stretches.OrderBy(s => s.Start)], text, result, lines ? column : null);
+                    return;
+                }
+                TextSnapshot after = (result.Edits ?? []).Aggregate(text, (made, plan) => made.Apply(plan.Edits));
+                if (acting != "y")
+                {
+                    // Vim's undo keeps every line of the block, whatever it changed of each.
+                    undoLines = new UndoLines(top, bottom);
+                }
+                int corner = VimMotions.OffsetAtColumn(after, top, left, tab);
+                LandAt('[', after, corner);
+                if (acting == "d")
+                {
+                    LandAt(']', after, VimMotions.OffsetAtColumn(after, bottom, left, tab));
+                    LandAt('.', after, Settled(after, corner, breakEnds));
+                    return;
+                }
+                LandAt(']', after, acting is ">" or "<" ? LastCharacter(after, bottom)
+                    : right == int.MaxValue ? LastCharacter(text, bottom) : VimMotions.OffsetAtColumn(text, bottom, right, tab));
+                if (acting is ">" or "<" || (acting != "y" && result.Edits is { Count: > 0 }))
+                {
+                    // A block's shift marks . where it changed nothing too.
+                    LandAt('.', top, 0);
+                }
+            }
         }
     }
 
-    /// <summary>The tabs of a block's lines that its left or right edge cuts in two (with <paramref name="inside"/>, every
-    /// tab it takes) made as many spaces as the cells they show; null where there are none.</summary>
-    private static EditPlan? SplitTabs(TextSnapshot text, int top, int bottom, int left, int right, int tab, bool cutsLeft, bool cutsRight, bool inside)
+    /// <summary>The tabs and other characters of several columns (wide ones, control characters' marks) of a block's
+    /// lines that its left or right edge cuts in two (with <paramref name="inside"/>, every such it takes; with <paramref
+    /// name="tabsLeftAlone"/>, only tabs at the left) made as many spaces as the cells they show; null where there are none.</summary>
+    private static EditPlan? SplitCells(TextSnapshot text, int top, int bottom, int left, int right, int tab, bool cutsLeft, bool cutsRight, bool inside,
+        bool tabsLeftAlone = false)
     {
         List<TextEdit> edits = [];
         for (int line = top; line <= bottom; line++)
@@ -183,17 +279,14 @@ public sealed partial class Vim
             {
                 continue;
             }
-            for (int p = piece.Start; p < piece.End; p = TextNavigation.NextGrapheme(text, p))
+            for (int p = piece.Start, next, from = TextNavigation.VisualColumn(text, p, tab), to; p < piece.End; p = next, from = to)
             {
-                if (text[p] != '\t')
+                next = TextNavigation.NextGrapheme(text, p);
+                to = TextNavigation.ColumnAfter(text, p, next, from, tab);
+                if ((text[p] == '\t' || to - from > 1)
+                    && (inside || (cutsLeft && from < left && (text[p] == '\t' || !tabsLeftAlone)) || (cutsRight && right != int.MaxValue && to > right + 1)))
                 {
-                    continue;
-                }
-                int from = TextNavigation.VisualColumn(text, p, tab);
-                int to = TextNavigation.VisualColumn(text, p + 1, tab);
-                if (inside || (cutsLeft && from < left) || (cutsRight && right != int.MaxValue && to > right + 1))
-                {
-                    edits.Add(new TextEdit(p, 1, new string(' ', to - from)));
+                    edits.Add(new TextEdit(p, next - p, new string(' ', to - from)));
                 }
             }
         }
@@ -216,6 +309,20 @@ public sealed partial class Vim
             : result with { Edits = [split with { Selections = result.Selections ?? split.Selections }], Selections = null };
     }
 
+    /// <summary>What a visual operator takes as a count before v, V or CTRL-V takes it again (<see cref="lastOperated"/>): in
+    /// the mode it acts in, over lines to the last cell its last character takes, a tab's too.</summary>
+    private VisualExtent Operated(string op, VisualExtent taken, TextSnapshot text, IVimView view)
+    {
+        Region r = regions[Math.Clamp(visualPrimary, 0, regions.Count - 1)];
+        int tab = view.Indent.TabWidth;
+        return taken with
+        {
+            Mode = op is "S" or "R" || (Mode != VimMode.VisualBlock && op is "D" or "X" or "Y" or "C") || (Mode == VimMode.Visual && op is "I" or "A") ? VimMode.VisualLine : Mode,
+            Columns = Mode == VimMode.Visual && taken.Lines > 0 ? TextNavigation.VisualColumn(text, r.High, tab) + CellsOf(text, r.High, tab) - 1 : taken.Columns,
+            ToEnd = taken.ToEnd || (Mode == VimMode.VisualBlock && op is "D" or "C"),
+        };
+    }
+
     /// <summary>How much the primary stretch takes, for . to take again.</summary>
     private VisualExtent Extent(TextSnapshot text, IVimView view)
     {
@@ -227,9 +334,9 @@ public sealed partial class Vim
             return new VisualExtent(Mode, lines, right == int.MaxValue ? 0 : right - left, blockColumns.ToEnd);
         }
         int tab = view.Indent.TabWidth;
-        // Within a line, the cells from the first character's first to the last one's last, a tab counting all it shows.
+        // In a line, the cells from the first character's first to the last's last; over lines the last's last, a tab's first.
         int columns = lines == 0 ? TextNavigation.VisualColumn(text, r.High, tab) + CellsOf(text, r.High, tab) - 1 - TextNavigation.VisualColumn(text, r.Low, tab)
-            : TextNavigation.VisualColumn(text, r.High, tab);
+            : TextNavigation.VisualColumn(text, r.High, tab) + (r.High < text.Length && text[r.High] == '\t' ? 0 : CellsOf(text, r.High, tab) - 1);
         // A stretch $ took to its lines' ends takes . to them too.
         bool toEnd = Mode == VimMode.Visual && visualAims.Length == regions.Count && visualAims[Math.Clamp(visualPrimary, 0, regions.Count - 1)] == int.MaxValue;
         return new VisualExtent(Mode, lines, columns, toEnd);
@@ -255,9 +362,14 @@ public sealed partial class Vim
         LineSpan end = text.GetLine(line);
         if (extent.Lines == 0 && !extent.ToEnd)
         {
-            // As many cells on from the caret's character's last (a tab's), to the character holding the last of them.
-            int last = TextNavigation.VisualColumn(text, caret, tab) + CellsOf(text, caret, tab) - 1 + extent.Columns;
+            // As many cells on from the caret's column (a tab's last), to the character holding the last of them.
+            int last = TextNavigation.VisualColumn(text, caret, tab) + (caret < end.End && text[caret] == '\t' ? CellsOf(text, caret, tab) - 1 : 0) + extent.Columns;
             return new Region(caret, TextNavigation.VisualColumn(text, end.End, tab) <= last ? end.End : Math.Max(caret, VimMotions.OffsetAtColumn(text, line, last, tab)));
+        }
+        if (extent.Lines == 0 && CaretColumn(text, caret, tab) >= 2)
+        {
+            // A line's stretch $ took to its end is taken again from past the line's second column as its start to the caret.
+            return new Region(end.Start, caret);
         }
         // Past the last line's end, the stretch takes its line break.
         return new Region(caret, extent.ToEnd || TextNavigation.VisualColumn(text, end.End, tab) <= extent.Columns ? end.End : VimMotions.OffsetAtColumn(text, line, extent.Columns, tab));
@@ -350,8 +462,9 @@ public sealed partial class Vim
                 int column = CaretColumn(text, cursor, tab);
                 int aim = aimed >= 0 ? aimed : column;
                 LineSpan cursorLine = VimMotions.LineOf(text, cursor);
-                // On one line the cursor's own column counts, past a one-character line's end too.
+                // On one line the cursor's own column counts, past a one-character line's end too, a character of several columns its last.
                 bool onIt = cursorLine.Line == anchorLine.Line ? CaretColumn(text, r.Cursor, tab) == 0
+                        && (r.Cursor >= cursorLine.End || TextNavigation.ColumnAfter(text, r.Cursor, TextNavigation.NextGrapheme(text, r.Cursor), 0, tab) == 1)
                     : kept.Left <= TextNavigation.VisualColumn(text, cursorLine.End, tab) && (aim == kept.Left || (aim > kept.Left && column < kept.Left));
                 // Back over lines A passes the first character where the kept columns start past it, or after $ differ.
                 bool afterFirst = above && (aim == int.MaxValue ? kept.Left != kept.Right : kept.Left != 0) && anchorLine.Length > 0;
@@ -372,11 +485,13 @@ public sealed partial class Vim
                     };
                 }
             }
-            return Insert(text, SelectionSet.Create(inserts, 0), command, how);
+            return Insert(text, SelectionSet.Create(inserts, 0), command, how, view);
         }
         List<TextEdit> pads = [];
         List<int> places = [];
         List<int> padded = [];
+        List<int> cutPads = [];
+        blockCutRest = null;
         for (int line = top; line <= bottom; line++)
         {
             LineSpan span = text.GetLine(line);
@@ -386,8 +501,23 @@ public sealed partial class Vim
                 // A line ending just where the block begins takes it at its end; one ending before is passed over.
                 if (width >= left)
                 {
-                    places.Add(width == left ? span.End : BlockPiece(text, line, left, right, tab)!.Value.Start);
+                    int place = width == left ? span.End : BlockPiece(text, line, left, right, tab)!.Value.Start;
+                    int cutPad = place < span.End && TextNavigation.VisualColumn(text, place, tab) is var cut && cut < left ? left - cut : 0;
+                    if (cutPad > 0 && line == top)
+                    {
+                        // Where it cuts one on its first line, the text goes before that character there, the lines below taking what is typed past the columns cut.
+                        blockCutRest = PlacesBelowCut(text, top + 1, bottom, left, right, tab) is { } below ? (cutPad, below) : null;
+                        (places, padded, cutPads) = ([place], [0], [0]);
+                        break;
+                    }
+                    if (cutPad > 0)
+                    {
+                        // A character of several columns the block's edge cuts stays whole after the text, spaces before it to the edge.
+                        pads.Add(new TextEdit(place, 0, new string(' ', cutPad)));
+                    }
+                    places.Add(place);
                     padded.Add(0);
+                    cutPads.Add(cutPad);
                 }
                 continue;
             }
@@ -417,20 +547,21 @@ public sealed partial class Vim
         }
         blockCorner = BlockPiece(text, top, left, right, tab)?.Start ?? text.GetLine(top).End;
         blockPads = [.. padded];
+        blockCutPads = cutPads.Any(pad => pad > 0) ? [.. cutPads] : null;
         if (pads.Count == 0)
         {
-            return Insert(text, SelectionSet.Create([.. places.Select(Selection.At)], 0), command, how);
+            return Insert(text, SelectionSet.Create([.. places.Select(Selection.At)], 0), command, how, view);
         }
         List<Selection> carets = [];
         foreach (int place in places)
         {
             carets.Add(Selection.At(TextEditing.MapOffset(place, pads, true)));
         }
-        return InsertAfter(text, new EditPlan(pads, SelectionSet.Create(carets, 0), EditKind.Other), command, how);
+        return InsertAfter(text, new EditPlan(pads, SelectionSet.Create(carets, 0), EditKind.Other), command, how, view);
     }
 
     /// <summary>. after I or A over characters or lines: what they typed typed again at each caret, as <see cref="InsertAgain"/> says.</summary>
-    private VimResult InsertedAgain(TextSnapshot text, SelectionSet carets, VisualExtent extent, Command command)
+    private VimResult InsertedAgain(TextSnapshot text, SelectionSet carets, VisualExtent extent, Command command, IVimView view)
     {
         SelectionSet places = carets.With(c =>
         {
@@ -445,7 +576,7 @@ public sealed partial class Vim
             // A goes past that character where the last visual change kept two columns, on it where it kept one.
             return Selection.At(keptBlockLeft != keptBlockRight ? Math.Min(CharEnd(text, at), text.GetLine(line).End) : at);
         });
-        return Insert(text, places, command, extent.Again == InsertAgain.AtCursor ? "I" : "A");
+        return Insert(text, places, command, extent.Again == InsertAgain.AtCursor ? "I" : "A", view);
     }
 
     /// <summary>r in visual mode: every character the stretches take, line breaks aside, made the one typed.</summary>
@@ -478,6 +609,29 @@ public sealed partial class Vim
         TextSnapshot after = text.Apply(edits);
         SelectionSet landed = carets.With(c => Selection.At(Settled(after, TextEditing.MapOffset(c.Caret, edits, false), breakEnds)));
         return new VimResult(true, Edits: [new EditPlan(edits, landed, EditKind.Other)]);
+    }
+
+    /// <summary>Where a block's I goes in on each line from <paramref name="first"/> to <paramref name="last"/>, as the line
+    /// and the offset in it, passing over lines that end before the block; null where the block's edge cuts a character there.</summary>
+    private static (int Line, int Offset)[]? PlacesBelowCut(TextSnapshot text, int first, int last, int left, int right, int tab)
+    {
+        List<(int Line, int Offset)> places = [];
+        for (int line = first; line <= last; line++)
+        {
+            LineSpan span = text.GetLine(line);
+            int width = TextNavigation.VisualColumn(text, span.End, tab);
+            if (width < left)
+            {
+                continue;
+            }
+            int place = width == left ? span.End : BlockPiece(text, line, left, right, tab)!.Value.Start;
+            if (place < span.End && TextNavigation.VisualColumn(text, place, tab) < left)
+            {
+                return null;
+            }
+            places.Add((line, place - span.Start));
+        }
+        return [.. places];
     }
 
     /// <summary>A block's &gt; and &lt; by columns. &gt; lays the blanks around its left edge out again (in spaces, or tabs
@@ -572,9 +726,25 @@ public sealed partial class Vim
         }
         Remember(command with { Keys = keep ? ["\"", "_", "d"] : ["d"], Count = 0 });
         stretches.Sort((a, b) => a.Start.CompareTo(b.Start));
+        int times = Math.Clamp(command.Count, 1, Math.Max(1, MostRepeatedText / Math.Max(1, value.Text.Length)));
+        // What is put over takes the marks of lines it takes whole away with them, as a delete does, an uppercase one below what it puts.
+        int linesPut = block || !stretches.TrueForAll(s => s.Lines) ? 0 : (value.Text.AsSpan().Count('\n') + (value.Linewise ? 0 : 1)) * times;
+        jumpMarkGone |= EraseMarks(text, stretches, change: false, view, keepsUppercase: true, linesPut);
+        if (!block && stretches is [{ Lines: false } joining] && joining.End > joining.Start && VimMotions.LineOf(text, joining.End) is var joined
+            && joined.Start == joining.End && joined.Line > joining.First)
+        {
+            // The line a stretch's last break joins keeps its marks where a delete would leave them, whatever is put there.
+            int joinedAt = joining.Start - text.GetLineStart(joining.First);
+            foreach (char name in Erased)
+            {
+                if (view.Mark(name, text) is { } at && at >= joined.Start && at <= joined.End)
+                {
+                    LandAt(name, joining.First, joinedAt + at - joined.Start);
+                }
+            }
+        }
         VimRegister replaced = TakenBy(text, stretches, block, over, view.Indent.TabWidth);
         string eol = view.LineEnding;
-        int times = Math.Clamp(command.Count, 1, Math.Max(1, MostRepeatedText / Math.Max(1, value.Text.Length)));
         if (block && intoEmptied && value.Linewise)
         {
             // Over an emptied text a block's P puts lines in its line's place, its p below it less a last empty one.
@@ -602,6 +772,18 @@ public sealed partial class Vim
             // P over a block whose top line's part ran to that line's end, past text it leaves, puts the lines below that line.
             Stretch first = stretches[0];
             bool belowTop = keep && first.First == over.Top && first.End > first.Start && first.End == text.GetLine(over.Top).End && first.Start > text.GetLine(over.Top).Start;
+            if (!keep && below == over.Bottom)
+            {
+                // Vim keeps p's lines below a block as the block's delete and the put below it: undo's ] one past, redo's . on the last line put.
+                undoLines = over.Top == over.Bottom ? new UndoLines(over.Top, over.Bottom) { UndoPast = 1, RedoPast = 1, RedoDot = UndoDot.Next }
+                    : new UndoLines(over.Top, over.Bottom) { UndoPast = 1, RedoDot = UndoDot.Last };
+            }
+            else if (keep)
+            {
+                // P's lines above a block, its delete and the put: ] at the block's lines, a line past them over one line.
+                int past = over.Top == over.Bottom ? 1 : 0;
+                undoLines = new UndoLines(over.Top, over.Bottom) { UndoPast = past, RedoPast = past };
+            }
             return PutLinesBy(value, keep, keep && !belowTop, text, stretches, over.Top, belowTop ? over.Top : below, eol, replaced, times);
         }
         if (value.Blockwise && (block || stretches.TrueForAll(s => !s.Lines)))
@@ -615,7 +797,17 @@ public sealed partial class Vim
             {
                 Registers.Delete(null, replaced, always: false);
             }
-            return new VimResult(true, Edits: [new EditPlan(deletes, SelectionSet.Single(corner), EditKind.Other), .. put.Edits ?? []]);
+            if (!intoEmptied)
+            {
+                // Vim keeps it as the delete and the put: ] past the lines kept as far as the block's rows reach, past characters by them all.
+                int rows = value.Parts.Count;
+                (int first, int last) = block ? (over.Top, over.Bottom) : (stretches[0].First, stretches[^1].Last);
+                int past = block ? Math.Max(0, rows - (last - first)) : rows;
+                undoLines = new UndoLines(first, last) { UndoPast = past, RedoPast = past };
+            }
+            // Over an emptied text's line, taking nothing, it leaves the text emptied unless it writes there.
+            IReadOnlyList<EditPlan> deleted = deletes.Count == 0 && intoEmptied ? [] : [new EditPlan(deletes, SelectionSet.Single(corner), EditKind.Other)];
+            return new VimResult(true, Edits: [.. deleted, .. put.Edits ?? []]);
         }
         if (block && !value.Text.Contains('\n', StringComparison.Ordinal))
         {
@@ -624,6 +816,15 @@ public sealed partial class Vim
             List<TextEdit> pieces = [.. stretches.Select(t => new TextEdit(t.Start, t.End - t.Start, each))];
             TextSnapshot filled = text.Apply(pieces);
             int lastOfFirst = stretches[0].Start + Math.Max(0, each.Length - 1);
+            if (over.Top == over.Bottom && !intoEmptied)
+            {
+                // Over one line Vim keeps it as the delete and the put: ] a line past both ways.
+                undoLines = new UndoLines(over.Top, over.Bottom) { UndoPast = 1, RedoPast = 1 };
+            }
+            // [ and ] about the first line's text, . where the last line's begins.
+            LandAt('[', filled, stretches[0].Start);
+            LandAt(']', filled, lastOfFirst);
+            LandAt('.', filled, TextEditing.MapOffset(pieces[^1].Start, pieces, false));
             if (!keep && replaced.Text.Length > 0 && !intoEmptied)
             {
                 Registers.Delete(null, replaced, always: false);
@@ -634,6 +835,8 @@ public sealed partial class Vim
         List<int> landed = [];
         bool dealt = stretches.Count > 1 && value.Parts.Count == stretches.Count && !block;
         int shift = 0;
+        // Where the first stretch's text was put, its own line's start over lines.
+        (int From, int To)? putAt = null;
         for (int i = 0; i < stretches.Count; i++)
         {
             Stretch s = stretches[i];
@@ -670,9 +873,25 @@ public sealed partial class Vim
             }
             edits.Add(new TextEdit(s.Start, s.End - s.Start, put));
             landed.Add(s.Start + shift + landing);
+            int lead = put.StartsWith(eol, StringComparison.Ordinal) && (value.Linewise || s.Lines) && put.Length > eol.Length ? eol.Length : 0;
+            int trail = put.EndsWith(eol, StringComparison.Ordinal) && put.Length > lead + eol.Length && (value.Linewise || s.Lines) ? eol.Length : 0;
+            putAt ??= (s.Start + lead, s.Start + put.Length - trail);
             shift += put.Length - (s.End - s.Start);
         }
         TextSnapshot after = text.Apply(edits);
+        if (stretches is [{ } only] && !block && !intoEmptied)
+        {
+            // Vim keeps a put over a stretch as its delete and the put: ] past the lines kept (two over lines), lines put over characters redone on the line they go on.
+            int past = only.Lines ? 2 : 1;
+            undoLines = new UndoLines(only.First, only.Last) { UndoPast = past, RedoPast = past, RedoDot = !only.Lines && value.Linewise ? UndoDot.Next : UndoDot.First };
+        }
+        if (putAt is { } placed)
+        {
+            // [ and . where the text went in, ] on its last character.
+            LandAt('[', after, placed.From);
+            LandAt(']', after, placed.To > placed.From ? Math.Max(VimMotions.LineOf(after, placed.To).Start, VimMotions.StepBack(after, placed.To)) : placed.From);
+            LandAt('.', after, placed.From);
+        }
         bool lines = value.Linewise || stretches[0].Lines;
         List<Selection> putCarets = [.. landed.Select(p => Selection.At(!lines ? Settled(after, p, breakEnds)
             : VimMotions.FirstNonBlank(after, after.GetLineFromOffset(Math.Min(p, after.Length)), breakEnds)))];
@@ -705,6 +924,10 @@ public sealed partial class Vim
         }
         TextSnapshot after = text.Apply(edits);
         int first = after.GetLineFromOffset(Math.Min(TextEditing.MapOffset(at, edits, false) + (above || end.BreakLength > 0 ? 0 : eol.Length), after.Length));
+        // [ and . at the first line put, ] at the last one's last character.
+        LandAt('[', first, 0);
+        LandAt(']', after, LastCharacter(after, first + (lines.Length - lines.Replace(eol, string.Empty, StringComparison.Ordinal).Length) / eol.Length - 1));
+        LandAt('.', first, 0);
         if (!keep && replaced.Text.Length > 0 && !intoEmptied)
         {
             Registers.Delete(null, replaced, always: false);
@@ -729,6 +952,7 @@ public sealed partial class Vim
         int last = VimMotions.LastLine(text, breakEnds);
         int firstAt = 0;
         int lastAt = 0;
+        int lastEnd = 0;
         int shift = 0;
         string added = string.Empty;
         int addedLines = 0;
@@ -757,11 +981,18 @@ public sealed partial class Vim
                 else
                 {
                     at = span.Start;
+                    int cutAt = at;
                     while (at < span.End && TextNavigation.VisualColumn(text, at, tab) < column)
                     {
+                        cutAt = at;
                         at = TextNavigation.NextGrapheme(text, at);
                     }
                     (lead, followed) = (string.Empty, true);
+                    if (at <= span.End && TextNavigation.VisualColumn(text, at, tab) > column && text[cutAt] != '\t')
+                    {
+                        // A character of several columns the column cuts goes after the block whole, spaces before it to the column.
+                        (at, lead) = (cutAt, new string(' ', column - TextNavigation.VisualColumn(text, cutAt, tab)));
+                    }
                 }
             }
             string put = lead + string.Concat(Enumerable.Repeat(padded, times - 1)) + (followed ? padded : value.Parts[i]);
@@ -777,6 +1008,7 @@ public sealed partial class Vim
                 firstAt = at + shift + lead.Length;
             }
             lastAt = at + shift + lead.Length;
+            lastEnd = at + shift + put.Length;
             shift += put.Length;
         }
         if (addedLines > 0)
@@ -788,9 +1020,16 @@ public sealed partial class Vim
                 firstAt = text.Length + added.IndexOf(value.Parts[0], StringComparison.Ordinal);
             }
             lastAt = text.Length + shift + added.Length - value.Parts[^1].Length;
+            lastEnd = text.Length + shift + added.Length;
         }
         TextSnapshot after = text.Apply(edits);
-        int landing = cursorAfter ? Settled(after, Math.Min(lastAt + (width * times), VimMotions.LineOf(after, lastAt).End), breakEnds) : Settled(after, firstAt, breakEnds);
+        // [ where the block went in on its first line, ] on its last line's last character, . at its first line's start.
+        LandAt('[', after, firstAt);
+        LandAt(']', after, lastEnd > lastAt ? VimMotions.StepBack(after, lastEnd) : lastAt);
+        LandAt('.', home.Line, 0);
+        // gp and gP land past the last line's piece as put, its characters with their padding, whatever columns they show.
+        int putLength = value.Parts[^1].Length + Math.Max(0, width - widths[^1]);
+        int landing = cursorAfter ? Settled(after, Math.Min(lastAt + (putLength * times), VimMotions.LineOf(after, lastAt).End), breakEnds) : Settled(after, firstAt, breakEnds);
         return new VimResult(true, Edits: [new EditPlan(edits, SelectionSet.Single(landing), EditKind.Other)]);
     }
 }

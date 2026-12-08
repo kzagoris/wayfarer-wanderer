@@ -12,7 +12,7 @@ namespace WayfarerWanderer.App.Shell;
 public static class Refusals
 {
     /// <summary>The folder open is not trusted, so Wayfarer runs none of its code (<see cref="WorkspaceTrust"/>).</summary>
-    public static string Untrusted => WorkspaceTrust.Untrusted;
+    public static string Untrusted => WorkspaceTrust.Untrusted.Shown;
 
     /// <summary>The window has no folder open.</summary>
     public const string NoFolder = "No folder is open";
@@ -21,10 +21,10 @@ public static class Refusals
     public const string NoFile = "No file is open";
 
     /// <summary>A regex stopped at its time limit, wherever that cuts an answer short (<see cref="TextSearch.RegexStopped"/>).</summary>
-    public const string RegexStopped = TextSearch.RegexStopped;
+    public static string RegexStopped => TextSearch.RegexStopped.Shown;
 
     /// <summary><see cref="RegexStopped"/> naming where it stopped: a file, or what it was matching.</summary>
-    public static string RegexStoppedIn(string where) => TextSearch.RegexStoppedIn(where);
+    public static string RegexStoppedIn(string where) => TextSearch.RegexStoppedIn(where).Shown;
 
     /// <summary>Why no match of a search is replaced: replacing every one would make the text longer than a replacement
     /// may (<see cref="SearchResult.TooLong"/>), worked out before any is made; null when it would not.</summary>

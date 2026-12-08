@@ -388,7 +388,7 @@ public sealed partial class EditorWindow
         {
             WhyNot = _ => Vcs.WhyNotCreate,
         });
-        Actions.Registry.Add(new IdeAction(AppActions.CommitSigning, SigningFailure.SetUp, "Git", _ => IdeErrors.Observe(ShowCommitSigningAsync()))
+        Actions.Registry.Add(new IdeAction(AppActions.CommitSigning, SigningFailure.SetUp.Shown, "Git", _ => IdeErrors.Observe(ShowCommitSigningAsync()))
         {
             WhyNot = _ => Vcs.Repository is null ? Vcs.NoRepository : null,
         });

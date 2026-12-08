@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="NotFound" xml:space="preserve">
+    <value>No .NET command line found: install the .NET SDK, or set DOTNET_ROOT to where it is.</value>
+    <comment>Why nothing that runs dotnet can start: no .NET installation was found on this machine.</comment>
+  </data>
+  <data name="VersionNotStarted" xml:space="preserve">
+    <value>dotnet --version could not start: {why}</value>
+    <comment>Why something failed, said as a sentence of its own or after a colon. dotnet --version is a command, as written; {why} why, a sentence.</comment>
+  </data>
+  <data name="VersionFailed" xml:space="preserve">
+    <value>dotnet --version failed: {said}</value>
+    <comment>Why something failed, said as a sentence of its own or after a colon. dotnet --version is a command, as written; {said} what it said.</comment>
+  </data>
+</root>

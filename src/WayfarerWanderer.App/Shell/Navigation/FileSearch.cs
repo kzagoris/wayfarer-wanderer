@@ -176,7 +176,7 @@ public static class FileSearch
     public const string ReadOnlyWhy = "read-only";
 
     /// <summary>Why a file a regex ran too long in is left as it was.</summary>
-    public const string StoppedWhy = Refusals.RegexStopped;
+    public static string StoppedWhy => Refusals.RegexStopped;
 
     /// <summary>Why a link, or a file a link in the folder leads out of it to, is left as it was.</summary>
     public const string OutsideWhy = "a link, or outside the folder where a link leads";
@@ -377,7 +377,7 @@ public static class FileSearch
             {
                 return (ChangedWhy, null);
             }
-            return (null, FileText.SaveOver(plan.Path, file, after).Converted);
+            return (null, FileText.SaveOver(plan.Path, file, after).Converted?.Shown);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {

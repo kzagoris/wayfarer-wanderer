@@ -134,17 +134,25 @@ public sealed partial class CodeEditor
         return new LineView(span, new LongLine(this, text, span.Start, span.Length, Measures()));
     }
 
+    /// <summary>The last of the run of neighbouring rows from the <paramref name="first"/>: each starting where the one before
+    /// it ends, its line break included.</summary>
+    private static int Neighbours(List<LineView> lines, int first)
+    {
+        int last = first;
+        while (last + 1 < lines.Count && lines[last + 1].Span.Start == lines[last].Span.EndIncludingBreak)
+        {
+            last++;
+        }
+        return last;
+    }
+
     /// <summary>Whole rows formatted with their colours, which are asked for once for each run of neighbouring rows: those
     /// of the list from <paramref name="from"/> on.</summary>
     private void FormatWhole(TextSnapshot text, List<LineView> lines, int from = 0)
     {
         for (int i = from; i < lines.Count;)
         {
-            int j = i;
-            while (j + 1 < lines.Count && lines[j + 1].Span.Start == lines[j].Span.EndIncludingBreak)
-            {
-                j++;
-            }
+            int j = Neighbours(lines, i);
             int start = lines[i].Span.Start;
             IReadOnlyList<SyntaxSpan> spans = Colours(text, start, lines[j].Span.EndIncludingBreak - start);
             int index = 0;
@@ -153,7 +161,7 @@ public sealed partial class CodeEditor
                 RowSpan span = lines[k].Span;
                 LineRun[] runs = Runs(spans, ref index, span.Start, span.End);
                 string content = text.GetText(span.Start, span.Length);
-                FormatKey key = new(content, runs);
+                FormatKey key = new(content, runs, 0);
                 lines[k].Text = views.Formatted(key) ?? views.Add(key, Format(content, runs, null));
                 lines[k].Runs = runs;
                 lines[k].Use(views.Frame);
@@ -163,7 +171,8 @@ public sealed partial class CodeEditor
     }
 
     /// <summary>A long line's window: from the kept boundary before the columns on screen to the one after them, so a
-    /// little scrolling keeps it, and between graphemes, so it is laid out as the whole line would be there.</summary>
+    /// little scrolling keeps it, and between graphemes, so it is laid out as the whole line would be there, its tabs
+    /// reaching the line's stops from where it starts among them.</summary>
     private void FormatWindow(TextSnapshot text, LineView view, int from, int to)
     {
         RowSpan span = view.Span;
@@ -174,8 +183,10 @@ public sealed partial class CodeEditor
         int index = 0;
         LineRun[] runs = Runs(spans, ref index, span.Start + start, span.Start + end);
         string content = text.GetText(span.Start + start, end - start);
-        FormatKey key = new(content, runs);
-        view.Window(start, end, measure.XOf(start), views.Formatted(key) ?? views.Add(key, Format(content, runs, null)));
+        Int128 at = measure.UnitsAt(start);
+        Int128 phase = content.Contains('\t') ? at % Measures().TabEvery : 0;
+        FormatKey key = new(content, runs, phase);
+        view.Window(start, end, ToDouble(at), views.Formatted(key) ?? views.Add(key, Format(content, runs, null, phase, window: true)));
         view.Use(views.Frame);
     }
 
@@ -251,15 +262,22 @@ public sealed partial class CodeEditor
         return made == runs.Length;
     }
 
-    private TextLine Format(string content, LineRun[] runs, TextRunProperties? only)
+    /// <summary>A row of text laid out in its colours, its tabs reaching their stops from <paramref name="origin"/> units at
+    /// its first character (a long line's window's place among them, its graphemes cut as the line's measure cuts them).</summary>
+    private TextLine Format(string content, LineRun[] runs, TextRunProperties? only, Int128 origin = default, bool window = false)
     {
         TextRunProperties plain = only ?? Run(TokenKind.Text);
-        ITextSource source = runs.Length == 0 ? new SingleRun(content, plain) : new ColouredRuns(content, runs, plain, Run);
+        controlMarks ??= RunWith(palette.Syntax(TokenKind.Comment));
+        TabRuns? tabs = content.Contains('\t') ? new TabRuns(content, Measures(), origin, window) : null;
+        ITextSource source = runs.Length == 0 ? new SingleRun(content, plain, controlMarks, tabs) : new ColouredRuns(content, runs, plain, Run, controlMarks, tabs);
         CharactersFormatted += content.Length;
-        TextLine line = TextFormatter.Current.FormatLine(source, 0, double.PositiveInfinity, new LineProperties(plain, metrics.CharWidth * Indent.TabWidth))!;
+        TextLine line = TextFormatter.Current.FormatLine(source, 0, double.PositiveInfinity, new LineProperties(plain, TabStop))!;
         RunsFormatted += line.TextRuns.Count;
         return line;
     }
+
+    /// <summary>How far apart the tab stops are.</summary>
+    private double TabStop => metrics.CharWidth * Math.Max(1, Indent.TabWidth);
 
     private double Measure(string text)
     {
@@ -281,18 +299,20 @@ public sealed partial class CodeEditor
     /// <summary>A coloured stretch of one line, in its columns.</summary>
     private readonly record struct LineRun(int Start, int Length, TokenKind Kind);
 
-    /// <summary>What a formatted line shows: its text and colours, its hash worked out once, so finding or dropping it
-    /// never hashes the text again.</summary>
+    /// <summary>What a formatted line shows: its text and colours and where among the tab stops it starts, its hash worked
+    /// out once, so finding or dropping it never hashes the text again.</summary>
     private readonly struct FormatKey : IEquatable<FormatKey>
     {
         private readonly int hash;
 
-        public FormatKey(string text, LineRun[] runs)
+        public FormatKey(string text, LineRun[] runs, Int128 tabs)
         {
             Text = text;
             Runs = runs;
+            Tabs = tabs;
             HashCode combined = new();
             combined.Add(text);
+            combined.Add(tabs);
             foreach (LineRun run in runs)
             {
                 combined.Add(run);
@@ -303,8 +323,12 @@ public sealed partial class CodeEditor
         public string Text { get; }
         public LineRun[] Runs { get; }
 
+        /// <summary>How far past a stop the text starts, in <see cref="Unit"/>s: none but for a long line's window with a tab.</summary>
+        public Int128 Tabs { get; }
+
         public bool Equals(FormatKey other) =>
             hash == other.hash
+            && Tabs == other.Tabs
             && (ReferenceEquals(Text, other.Text) || Text == other.Text)
             && (ReferenceEquals(Runs, other.Runs) || Runs.AsSpan().SequenceEqual(other.Runs));
 
@@ -323,8 +347,50 @@ public sealed partial class CodeEditor
         private int replaced;
         private Address[]? addresses;
         private Func<string, object?>? addressesBy;
+        private bool? reordered;
 
         public TextLine Line { get; } = line;
+
+        /// <summary>Whether the formatter laid any of the line's characters out of their order, as it lays right-to-left text
+        /// and the digits and marks it carries: read from the line's runs the first time it is asked.</summary>
+        public bool Reordered => reordered ??= AnyReordered(Line.TextRuns);
+
+        /// <summary>The stretches the line draws the characters from one column to another in, left to right, each moved
+        /// right by <paramref name="x"/>, into <paramref name="boxes"/>.</summary>
+        public void Bounds(int from, int to, double x, List<(double From, double To)> boxes)
+        {
+            IReadOnlyList<TextBounds> bounds = Line.GetTextBounds(from, to - from);
+            for (int i = 0; i < bounds.Count; i++)
+            {
+                Rect box = bounds[i].Rectangle;
+                boxes.Add((x + box.Left, x + box.Right));
+            }
+        }
+
+        /// <summary>Where a character from one column to the next ends as the line draws it, moved right by
+        /// <paramref name="x"/>: its right edge, or its left where it runs right to left.</summary>
+        public double EdgeAfter(int from, int to, double x)
+        {
+            IReadOnlyList<TextBounds> bounds = Line.GetTextBounds(from, to - from);
+            if (bounds.Count == 0)
+            {
+                return x + DistanceOf(to);
+            }
+            TextBounds drawn = bounds[0];
+            return x + (drawn.FlowDirection == FlowDirection.RightToLeft ? drawn.Rectangle.Left : drawn.Rectangle.Right);
+        }
+
+        private static bool AnyReordered(IReadOnlyList<TextRun> runs)
+        {
+            for (int i = 0; i < runs.Count; i++)
+            {
+                if (runs[i] is ShapedTextRun { BidiLevel: not 0 })
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
 
         /// <summary>The addresses in the line's comments and strings, in its columns, as <paramref name="by"/> takes them:
         /// found the first time they are asked for.</summary>
@@ -428,15 +494,53 @@ public sealed partial class CodeEditor
                 : Long.XOf(column);
         }
 
-        /// <summary>The caret's column nearest an x.</summary>
-        public int ColumnAt(double x)
+        /// <summary>The caret's column nearest an x, and whether the x is on the trailing side of the character before it
+        /// (<paramref name="back"/>), where the caret stands against that character.</summary>
+        public int ColumnAt(double x, out bool back)
         {
             if (Long is null || (Text is not null && x >= X && x <= X + Text.Line.WidthIncludingTrailingWhitespace))
             {
                 CharacterHit hit = Text!.Line.GetCharacterHitFromDistance(x - X);
+                back = hit.TrailingLength > 0;
                 return From + hit.FirstCharacterIndex + hit.TrailingLength;
             }
+            back = false;
             return Long.ColumnAt(x);
+        }
+
+        /// <summary>Where the character from one column to the next ends as the row draws it, on its side of a change of
+        /// direction; a long line's outside its window by its measure.</summary>
+        public double EdgeAfter(int from, int to) =>
+            Long is null ? Text!.EdgeAfter(from, to, 0)
+            : Text is not null && from >= From && to <= To ? Text.EdgeAfter(from - From, to - From, X)
+            : Long.XOf(to);
+
+        /// <summary>Whether the row's formatted text is laid out of its order: right-to-left text in it.</summary>
+        public bool Reordered => Text is { Reordered: true };
+
+        /// <summary>The stretches the characters from one column to another are drawn in, left to right, into
+        /// <paramref name="boxes"/>: as the formatted row lays them out, a long line's outside its window by its measure.</summary>
+        public void Bounds(int from, int to, List<(double From, double To)> boxes)
+        {
+            if (Long is null)
+            {
+                Text!.Bounds(from, to, 0, boxes);
+                return;
+            }
+            int start = Math.Clamp(from, From, To);
+            int end = Math.Clamp(to, start, To);
+            if (from < start)
+            {
+                boxes.Add((Long.XOf(from), Long.XOf(Math.Min(start, to))));
+            }
+            if (end > start)
+            {
+                Text!.Bounds(start - From, end - From, X, boxes);
+            }
+            if (to > end && to > from)
+            {
+                boxes.Add((Long.XOf(Math.Max(end, from)), Long.XOf(to)));
+            }
         }
 
         public void Draw(DrawingContext context, double left, double top) => Text!.Line.Draw(context, new Point(left + X, top));
@@ -515,10 +619,7 @@ public sealed partial class CodeEditor
                 return;
             }
             TextSnapshot before = change.Before;
-            int first = edits[0].Start;
-            int last = edits[^1].Start + edits[^1].Length;
-            int shift = change.After.Length - before.Length;
-            int lines = change.After.LineCount - before.LineCount;
+            (int first, int last, int shift, int lines) = Reach(change);
             spare.Clear();
             foreach ((int start, LineView view) in byLine)
             {
@@ -692,11 +793,7 @@ public sealed partial class CodeEditor
             {
                 for (int i = 0; i < shown.Count;)
                 {
-                    int j = i;
-                    while (j + 1 < shown.Count && shown[j + 1].Span.Start == shown[j].Span.EndIncludingBreak)
-                    {
-                        j++;
-                    }
+                    int j = Neighbours(shown, i);
                     int start = shown[i].Span.Start;
                     IReadOnlyList<SyntaxSpan> spans = colours(snapshot, start, shown[j].Span.EndIncludingBreak - start);
                     int index = 0;
@@ -778,18 +875,21 @@ public sealed partial class CodeEditor
     /// <summary>A width in <see cref="Unit"/>s.</summary>
     private static Int128 Fixed(double pixels) => pixels < 2048 ? (long)(pixels * Unit) : (Int128)(pixels * Unit);
 
+    /// <summary>A width in <see cref="Unit"/>s in pixels.</summary>
+    private static double ToDouble(Int128 units) => (double)units / Unit;
+
     /// <summary>The length of the grapheme at a place: one for printable ASCII that no mark follows.</summary>
     private static int Grapheme(ReadOnlySpan<char> chars, int at) =>
         chars[at] is >= ' ' and <= '~' && (at + 1 == chars.Length || chars[at + 1] < '\u0080') ? 1
         : Math.Max(1, StringInfo.GetNextTextElementLength(chars[at..]));
 
     /// <summary>Where a long line's columns fall, without formatting it: each grapheme's width as the formatter lays it alone
-    /// (a tab's fixed width), summed exactly, and a grapheme boundary kept with its x about every <see cref="Step"/> columns,
-    /// so a column's x or an x's column reads a step or so at most. An edit inside the line reads it again only from the
-    /// boundary kept before the edit to the first one after it that the graphemes fall on again, and moves those after by
-    /// what it changed, so the measure is the one a fresh read makes, whatever edits made the line. Printable ASCII in a
-    /// monospaced font keeps none: a column's x is a product. Only shaping across graphemes (Arabic's joined letters) lays a
-    /// line out otherwise.</summary>
+    /// (a tab's to the next stop), summed exactly, and a grapheme boundary kept with its x about every <see cref="Step"/>
+    /// columns, so a column's x or an x's column reads a step or so at most. An edit inside the line reads it again only
+    /// from the boundary kept before the edit to the first one after it that the graphemes fall on again, and moves those
+    /// after by what it changed, up to the first tab, which takes in what is not whole stops, so the measure is the one a
+    /// fresh read makes, whatever edits made the line. Printable ASCII in a monospaced font keeps none: a column's x is a
+    /// product. Only shaping across graphemes (Arabic's joined letters) lays a line out otherwise.</summary>
     private sealed class LongLine
     {
         public const int Step = 256;
@@ -803,19 +903,20 @@ public sealed partial class CodeEditor
         /// <summary>Printable ASCII's one width, or -1 where they differ.</summary>
         private readonly Int128 uniform;
 
-        private readonly Int128 tab;
         private TextSnapshot text;
         private int start;
 
-        /// <summary>The kept boundaries, rising from the line's start, and their x; null while the line is printable ASCII in
-        /// one width.</summary>
+        /// <summary>The kept boundaries, rising from the line's start, their x, and whether a tab stands between each and the
+        /// next (the last, the line's end); null while the line is printable ASCII in one width.</summary>
         private int[]? kept;
         private Int128[] keptX = [];
+        private bool[] keptTabs = [];
         private int count;
 
         /// <summary>What an edit writes the kept boundaries into, swapped with them after it.</summary>
         private int[] nextKept = [];
         private Int128[] nextX = [];
+        private bool[] nextTabs = [];
         private int written;
 
         private Int128 width;
@@ -828,8 +929,7 @@ public sealed partial class CodeEditor
             this.start = start;
             Length = length;
             this.advances = advances;
-            uniform = double.IsNaN(advances.Uniform) ? -1 : Fixed(advances.Uniform);
-            tab = Fixed(advances.Tab);
+            uniform = advances.UniformUnits;
             bool plain = uniform >= 0;
             if (plain)
             {
@@ -844,8 +944,9 @@ public sealed partial class CodeEditor
             {
                 kept = new int[(length / Step) + 1];
                 keptX = new Int128[kept.Length];
+                keptTabs = new bool[kept.Length];
                 count = kept.Length;
-                width = Scan(kept, keptX);
+                width = Scan(kept, keptX, keptTabs);
             }
             codeEnd = CodeEnd();
             Settle();
@@ -915,15 +1016,18 @@ public sealed partial class CodeEditor
             return step <= Length / Step ? BoundaryFrom(step * Step) : Length;
         }
 
-        public double XOf(int column)
+        public double XOf(int column) => ToDouble(UnitsAt(column));
+
+        /// <summary>A column's x in <see cref="Unit"/>s.</summary>
+        public Int128 UnitsAt(int column)
         {
             column = Math.Clamp(column, 0, Length);
             if (kept is null)
             {
-                return ToDouble(column * uniform);
+                return column * uniform;
             }
             int k = Before(column);
-            return ToDouble(Walk(kept[k], keptX[k], column, -1).X);
+            return Walk(kept[k], keptX[k], column, -1).X;
         }
 
         /// <summary>The caret's column nearest an x: after the grapheme under it when past its middle.</summary>
@@ -973,6 +1077,7 @@ public sealed partial class CodeEditor
             count = (before / Step) + 1;
             kept = new int[count];
             keptX = new Int128[count];
+            keptTabs = new bool[count];
             for (int k = 0; k < count; k++)
             {
                 kept[k] = k * Step;
@@ -982,22 +1087,28 @@ public sealed partial class CodeEditor
 
         /// <summary>The kept boundaries carried through edits: those before each edit kept, the line read again from the last of
         /// them to the first old one after the edit that the graphemes fall on again, and the rest moved by what the edits
-        /// changed. What is read again keeps a boundary every step, and one left a step or less from the next is dropped.</summary>
+        /// changed, but for a stretch between two of them with a tab, read again where what they changed is no whole number
+        /// of stops, its tab taking in the rest. What is read again keeps a boundary every step, and one left a step or less
+        /// from the next is dropped.</summary>
         private void Remeasure(IReadOnlyList<TextEdit> edits, int first, int last, int was)
         {
             int[] cols = kept!;
             Int128[] xs = keptX;
+            bool[] tabs = keptTabs;
             int n = count;
             if (nextKept.Length < n + 2)
             {
                 nextKept = new int[n + (n / 2) + 2];
                 nextX = new Int128[nextKept.Length];
+                nextTabs = new bool[nextKept.Length];
             }
             written = 0;
-            Put(0, 0);
+            Put(0, 0, false);
             int i = 1;
             int moved = 0;
             Int128 movedX = 0;
+            // The old boundary the last reading met, whose x it gave: the stretch before it is read.
+            int met = 0;
             bool ended = false;
             Span<char> chars = stackalloc char[(2 * Step) + Overrun];
             int e = first;
@@ -1007,11 +1118,11 @@ public sealed partial class CodeEditor
                 // A boundary rests on the characters before it and the one or two after it.
                 while (i < n && cols[i] + 2 <= editAt)
                 {
-                    Put(cols[i] + moved, xs[i] + movedX);
-                    i++;
+                    Copy(i++);
                 }
                 int column = nextKept[written - 1];
                 Int128 x = nextX[written - 1];
+                nextTabs[written - 1] = false;
                 int lastKept = column;
                 int reach = edits[e].End - was;
                 int after = moved + edits[e].Text.Length - edits[e].Length;
@@ -1042,15 +1153,17 @@ public sealed partial class CodeEditor
                     {
                         while (written > 1 && column - nextKept[written - 2] <= Step)
                         {
+                            nextTabs[written - 2] |= nextTabs[written - 1];
                             written--;
                         }
                         moved = after;
                         movedX = x - xs[i];
+                        met = i;
                         break;
                     }
                     if (column - lastKept >= Step)
                     {
-                        Put(column, x);
+                        Put(column, x, false);
                         lastKept = column;
                     }
                     if (column + Overrun > readAt + read && readAt + read < Length)
@@ -1061,32 +1174,50 @@ public sealed partial class CodeEditor
                         editor.CharactersMeasured += read;
                     }
                     int size = Piece(chars[..read], column - readAt);
-                    x += Of(chars.Slice(column - readAt, size));
+                    ReadOnlySpan<char> grapheme = chars.Slice(column - readAt, size);
+                    nextTabs[written - 1] |= grapheme is ['\t'];
+                    x += Advance(grapheme, x);
                     column += size;
                 }
             }
-            for (; i < n; i++)
+            while (i < n)
             {
-                Put(cols[i] + moved, xs[i] + movedX);
+                Copy(i++);
             }
             if (!ended)
             {
-                width += movedX;
+                width = Stops(movedX) || !nextTabs[written - 1] ? width + movedX : Walk(nextKept[written - 1], nextX[written - 1], Length, -1).X;
             }
             (kept, nextKept) = (nextKept, cols);
             (keptX, nextX) = (nextX, xs);
+            (keptTabs, nextTabs) = (nextTabs, tabs);
             count = written;
+
+            // The old boundary k moved, the stretch before it read again where its tab takes in a shift of no whole stops.
+            void Copy(int k)
+            {
+                if (k > met && tabs[k - 1] && !Stops(movedX))
+                {
+                    movedX = Walk(nextKept[written - 1], nextX[written - 1], cols[k] + moved, -1).X - xs[k];
+                }
+                Put(cols[k] + moved, xs[k] + movedX, tabs[k]);
+            }
         }
 
-        private void Put(int column, Int128 x)
+        /// <summary>Whether a shift is whole stops, which leaves every tab after it as wide.</summary>
+        private bool Stops(Int128 shift) => shift % advances.TabEvery == 0;
+
+        private void Put(int column, Int128 x, bool tabbed)
         {
             if (written == nextKept.Length)
             {
                 Array.Resize(ref nextKept, nextKept.Length * 2);
                 Array.Resize(ref nextX, nextKept.Length);
+                Array.Resize(ref nextTabs, nextKept.Length);
             }
             nextKept[written] = column;
             nextX[written] = x;
+            nextTabs[written] = tabbed;
             written++;
         }
 
@@ -1101,11 +1232,7 @@ public sealed partial class CodeEditor
             {
                 return column;
             }
-            int read = Math.Min(Length, column + Overrun) - from;
-            Span<char> chars = read <= (2 * Step) + (2 * Overrun) ? stackalloc char[(2 * Step) + (2 * Overrun)] : new char[read];
-            chars = chars[..read];
-            text.CopyTo(start + from, chars);
-            editor.CharactersMeasured += read;
+            Span<char> chars = Read(from, column, stackalloc char[(2 * Step) + (2 * Overrun)]);
             int i = 0;
             while (from + i < column)
             {
@@ -1114,21 +1241,28 @@ public sealed partial class CodeEditor
             return from + i;
         }
 
+        /// <summary>The line's characters from a column to another and the overrun after it, in the buffer given where they fit
+        /// it, counted as measured.</summary>
+        private Span<char> Read(int from, int to, Span<char> buffer)
+        {
+            int read = Math.Min(Length, to + Overrun) - from;
+            Span<char> chars = read <= buffer.Length ? buffer[..read] : new char[read];
+            text.CopyTo(start + from, chars);
+            editor.CharactersMeasured += read;
+            return chars;
+        }
+
         /// <summary>Reads on a grapheme at a time from a kept boundary and its x toward <paramref name="to"/>: the x of the
         /// grapheme that holds it (its own, at a boundary), or, should the x <paramref name="find"/> (unless negative) come
         /// first, the boundary nearest that.</summary>
         private (Int128 X, int Column) Walk(int from, Int128 x, int to, Int128 find)
         {
-            int read = Math.Min(Length, to + Overrun) - from;
-            Span<char> chars = read <= (2 * Step) + (2 * Overrun) ? stackalloc char[(2 * Step) + (2 * Overrun)] : new char[read];
-            chars = chars[..read];
-            text.CopyTo(start + from, chars);
-            editor.CharactersMeasured += read;
+            Span<char> chars = Read(from, to, stackalloc char[(2 * Step) + (2 * Overrun)]);
             int i = 0;
             while (from + i < to)
             {
                 int length = Piece(chars, i);
-                Int128 advance = Of(chars.Slice(i, length));
+                Int128 advance = Advance(chars.Slice(i, length), x);
                 if (find >= 0 && find < x + advance)
                 {
                     return (x, (find - x) * 2 >= advance ? from + i + length : from + i);
@@ -1143,8 +1277,8 @@ public sealed partial class CodeEditor
             return (x, from + i);
         }
 
-        /// <summary>The whole line read a block at a time, keeping the boundaries; its width.</summary>
-        private Int128 Scan(int[] marks, Int128[] xs)
+        /// <summary>The whole line read a block at a time, keeping the boundaries and where tabs stand between them; its width.</summary>
+        private Int128 Scan(int[] marks, Int128[] xs, bool[] tabbed)
         {
             const int Block = 4096;
             char[] rented = ArrayPool<char>.Shared.Rent(Block + Overrun);
@@ -1192,7 +1326,9 @@ public sealed partial class CodeEditor
                             }
                         }
                         int length = Piece(chars, i);
-                        x += Of(chars.Slice(i, length));
+                        ReadOnlySpan<char> grapheme = chars.Slice(i, length);
+                        tabbed[next - 1] |= grapheme is ['\t'];
+                        x += Advance(grapheme, x);
                         i += length;
                     }
                     column += i;
@@ -1212,14 +1348,13 @@ public sealed partial class CodeEditor
 
         /// <summary>The grapheme at a place, cut at <see cref="Overrun"/> characters: <paramref name="chars"/> reach that far
         /// past it or to the line's end.</summary>
-        private static int Piece(ReadOnlySpan<char> chars, int at) => Grapheme(chars[..Math.Min(chars.Length, at + Overrun)], at);
+        public static int Piece(ReadOnlySpan<char> chars, int at) => Grapheme(chars[..Math.Min(chars.Length, at + Overrun)], at);
 
-        private Int128 Of(ReadOnlySpan<char> grapheme) =>
-            grapheme is ['\t'] ? tab
+        /// <summary>A grapheme's width where it starts <paramref name="x"/> units along the line.</summary>
+        private Int128 Advance(ReadOnlySpan<char> grapheme, Int128 x) =>
+            grapheme is ['\t'] ? advances.TabFrom(x)
             : uniform >= 0 && grapheme is [>= ' ' and <= '~'] ? uniform
             : Fixed(advances.Of(grapheme));
-
-        private static double ToDouble(Int128 units) => (double)units / Unit;
 
         /// <summary>Where the line's code ends, before the spaces after it, read back from its end a block at a time.</summary>
         private int CodeEnd()
@@ -1244,9 +1379,9 @@ public sealed partial class CodeEditor
     }
 
     /// <summary>How wide each grapheme is in the editor's font as the formatter lays it alone, measured the first time it is
-    /// met and kept; printable ASCII's one width when they share it (a monospaced font), and a tab's fixed width (the
-    /// formatter's tab, which does not go to a stop). A copy for the thread pool measures nothing: what it has no width
-    /// for it gathers (<see cref="Lacking"/>) for the window's thread to measure.</summary>
+    /// met and kept; printable ASCII's one width when they share it (a monospaced font); and how wide a tab is from where it
+    /// starts (<see cref="TabFrom"/>). A copy for the thread pool measures nothing: what it has no width for it gathers
+    /// (<see cref="Lacking"/>) for the window's thread to measure.</summary>
     private sealed class Advances
     {
         /// <summary>The most graphemes a copy gathers that it has no width for.</summary>
@@ -1257,13 +1392,18 @@ public sealed partial class CodeEditor
         private readonly Dictionary<string, double>.AlternateLookup<ReadOnlySpan<char>> lookup;
         private readonly Func<string, double>? measure;
 
-        public Advances(Func<string, double> measure, double tab)
+        /// <summary>The least a tab is wide: half a character, so one just short of a stop still parts what it stands between.</summary>
+        private readonly Int128 tabLeast;
+
+        public Advances(Func<string, double> measure, double tab, double charWidth)
         {
             this.measure = measure;
             measured = new(StringComparer.Ordinal);
             lookup = measured.GetAlternateLookup<ReadOnlySpan<char>>();
             Array.Fill(ascii, double.NaN);
             Tab = tab;
+            TabEvery = Int128.Max(1, Fixed(tab));
+            tabLeast = Fixed(charWidth / 2);
             double first = Of(" ");
             bool same = true;
             for (char c = '!'; c <= '~'; c++)
@@ -1271,6 +1411,7 @@ public sealed partial class CodeEditor
                 same &= Math.Abs(Of([c]) - first) < 1e-9;
             }
             Uniform = same ? first : double.NaN;
+            UniformUnits = same ? Fixed(first) : -1;
         }
 
         private Advances(Advances from)
@@ -1279,13 +1420,39 @@ public sealed partial class CodeEditor
             measured = new(from.measured, StringComparer.Ordinal);
             lookup = measured.GetAlternateLookup<ReadOnlySpan<char>>();
             Tab = from.Tab;
+            TabEvery = from.TabEvery;
+            tabLeast = from.tabLeast;
             Uniform = from.Uniform;
+            UniformUnits = from.UniformUnits;
             Widest = from.Widest;
             Lacking = [];
         }
 
         public double Uniform { get; }
+
+        /// <summary>Printable ASCII's one width in <see cref="Unit"/>s, or -1 where they differ.</summary>
+        public Int128 UniformUnits { get; }
+
+        /// <summary>How far apart the tab stops are, in pixels.</summary>
         public double Tab { get; }
+
+        /// <summary>How far apart the tab stops are, in <see cref="Unit"/>s.</summary>
+        public Int128 TabEvery { get; }
+
+        /// <summary>The widest a tab is, in <see cref="Unit"/>s.</summary>
+        public Int128 TabWidest => TabEvery + tabLeast;
+
+        /// <summary>How wide a tab starting <paramref name="x"/> units into its row is: to the next stop, or the one after
+        /// where that is nearer than half a character. A shift of whole stops before it leaves it as wide.</summary>
+        public Int128 TabFrom(Int128 x)
+        {
+            Int128 width = TabEvery - (x % TabEvery);
+            return width < tabLeast ? width + TabEvery : width;
+        }
+
+        /// <summary>A grapheme's width in <see cref="Unit"/>s (a tab's is <see cref="TabFrom"/>'s).</summary>
+        public Int128 UnitsOf(ReadOnlySpan<char> grapheme) =>
+            UniformUnits >= 0 && grapheme is [>= ' ' and <= '~'] ? UniformUnits : Fixed(Of(grapheme));
 
         /// <summary>The widest a character of the graphemes measured is: a grapheme's width over its length.</summary>
         public double Widest { get; private set; }
@@ -1338,18 +1505,165 @@ public sealed partial class CodeEditor
         }
     }
 
-    private sealed class SingleRun(string text, TextRunProperties props) : ITextSource
+    /// <summary>A line's text in one look, each control character its mark (<see cref="ControlRun"/>) in <paramref
+    /// name="marks"/>' look, and its tabs reaching their stops where <paramref name="tabs"/> are given.</summary>
+    private sealed class SingleRun(string text, TextRunProperties props, TextRunProperties? marks = null, TabRuns? tabs = null) : ITextSource
     {
-        public TextRun GetTextRun(int textSourceIndex) =>
-            textSourceIndex >= text.Length ? new TextEndOfParagraph() : new TextCharacters(text.AsMemory(textSourceIndex), props);
+        public TextRun GetTextRun(int textSourceIndex)
+        {
+            if (textSourceIndex >= text.Length)
+            {
+                return new TextEndOfParagraph();
+            }
+            if (ControlRun.At(text, textSourceIndex, marks ?? props) is { } control)
+            {
+                return control;
+            }
+            if (tabs?.At(textSourceIndex, text.Length, props) is { } tab)
+            {
+                return tab;
+            }
+            int end = ControlRun.Before(text, textSourceIndex, text.Length);
+            end = tabs?.Before(textSourceIndex, end) ?? end;
+            return new TextCharacters(text.AsMemory(textSourceIndex, end - textSourceIndex), props);
+        }
+    }
+
+    /// <summary>A row's tabs, each reaching the next stop from where it starts (<see cref="Advances.TabFrom"/>), what comes
+    /// before it measured as the line's columns are, from <paramref name="origin"/> units at the row's first character (a
+    /// long line's window's place among the stops, its graphemes <paramref name="cut"/> as <see cref="LongLine"/> cuts
+    /// them): read along the row as the formatter asks for its runs. A tab starting on a stop is as wide as the formatter
+    /// draws one and stays in the text around it; the tabs from one that does not are a run of their own, at the line's own
+    /// direction, as a tab is, so they stand between right-to-left runs as the text has them.</summary>
+    private sealed class TabRuns(string text, Advances measure, Int128 origin, bool cut)
+    {
+        private readonly Int128 from = origin;
+        private int at;
+        private int stepped;
+        private Int128 x = origin;
+        private Typeface faceOf;
+        private GlyphTypeface? face;
+
+        /// <summary>Where the text from a place up to <paramref name="end"/> meets a tab off its stop, else that end.</summary>
+        public int Before(int from, int end)
+        {
+            WalkTo(from);
+            while (at < end)
+            {
+                if (text[at] == '\t' && x % measure.TabEvery != 0)
+                {
+                    return at;
+                }
+                Step();
+            }
+            return end;
+        }
+
+        /// <summary>The tabs from a place up to <paramref name="end"/>, as many as follow one another, as a run in a look
+        /// where the first starts off its stop; else null.</summary>
+        public ShapedTextRun? At(int index, int end, TextRunProperties look)
+        {
+            if (text[index] != '\t')
+            {
+                return null;
+            }
+            WalkTo(index);
+            if (x % measure.TabEvery == 0)
+            {
+                return null;
+            }
+            int count = 1;
+            while (index + count < end && text[index + count] == '\t')
+            {
+                count++;
+            }
+            if (face is null || faceOf != look.Typeface)
+            {
+                faceOf = look.Typeface;
+                face = look.Typeface.GlyphTypeface;
+            }
+            ushort blank = face.CharacterToGlyphMap[' '];
+            ShapedBuffer glyphs = new(text.AsMemory(index, count), count, face, look.FontRenderingEmSize, 0);
+            for (int i = 0; i < count; i++)
+            {
+                Int128 width = measure.TabFrom(x);
+                glyphs[i] = new GlyphInfo(blank, i, ToDouble(width));
+                x += width;
+            }
+            at = index + count;
+            stepped = at;
+            return new ShapedTextRun(glyphs, look);
+        }
+
+        /// <summary>Reads on to a place: from the row's start again where it lies before the grapheme last read, which a
+        /// formatter asking in order never has it do.</summary>
+        private void WalkTo(int index)
+        {
+            if (index <= stepped && index < at)
+            {
+                at = 0;
+                stepped = 0;
+                x = from;
+            }
+            while (at < index)
+            {
+                Step();
+            }
+        }
+
+        private void Step()
+        {
+            stepped = at;
+            if (text[at] == '\t')
+            {
+                x += measure.TabFrom(x);
+                at++;
+                return;
+            }
+            int size = cut ? LongLine.Piece(text, at) : Grapheme(text, at);
+            x += measure.UnitsOf(text.AsSpan(at, size));
+            at += size;
+        }
+    }
+
+    /// <summary>A control character drawn as its mark (<see cref="ControlCharacters"/>), as wide as the mark's columns: the
+    /// line's one character it stands for, where the formatter would break the line at it or draw a box. Its run is the
+    /// mark's glyphs as the formatter shapes them (in the face that has them), at the line's own direction, as a tab's is,
+    /// so it stands where its character does beside right-to-left text; its one character is the mark's first, which no
+    /// formatter takes for a break or a blank.</summary>
+    private static class ControlRun
+    {
+        /// <summary>The run of the control character at a place of a line's text, in a look; null where it is none.</summary>
+        public static ShapedTextRun? At(string text, int at, TextRunProperties look)
+        {
+            if (ControlCharacters.MarkOf(text[at]) is not { } shown)
+            {
+                return null;
+            }
+            // A mark is ASCII or one character, so the formatter shapes it as one run in one face.
+            using TextLine mark = TextFormatter.Current.FormatLine(new SingleRun(shown, look), 0, double.PositiveInfinity, new LineProperties(look, 0))!;
+            ShapedTextRun drawn = mark.TextRuns.OfType<ShapedTextRun>().Single();
+            ShapedBuffer from = drawn.ShapedBuffer;
+            ShapedBuffer glyphs = new(shown.AsMemory(0, 1), from.Length, from.GlyphTypeface, from.FontRenderingEmSize, 0);
+            for (int i = 0; i < from.Length; i++)
+            {
+                glyphs[i] = new GlyphInfo(from[i].GlyphIndex, 0, from[i].GlyphAdvance, from[i].GlyphOffset);
+            }
+            return new ShapedTextRun(glyphs, drawn.Properties);
+        }
+
+        /// <summary>Where the text from a place up to <paramref name="end"/> meets its first control character, else that end.</summary>
+        public static int Before(string text, int at, int end) => ControlCharacters.FirstMarked(text.AsSpan(at, end - at)) is var found && found >= 0 ? at + found : end;
     }
 
     /// <summary>A line's text in its colours, each stretch of one look (neighbouring runs whose kinds are drawn alike, and
     /// the plain text between them) one run, and plain blanks between them in the look of the run before (indentation in
     /// the look after) where that draws a blank as plain text does, so a line is as few glyph runs as it has looks: what
     /// each frame records, shapes and draws again for every line on screen. The formatter asks for its runs in order, so
-    /// the search for the run at a place goes on from the last one found rather than from the first.</summary>
-    private sealed class ColouredRuns(string text, LineRun[] runs, TextRunProperties plain, Func<TokenKind, TextRunProperties> colour) : ITextSource
+    /// the search for the run at a place goes on from the last one found rather than from the first. Its tabs reach their
+    /// stops where <paramref name="tabs"/> are given.</summary>
+    private sealed class ColouredRuns(string text, LineRun[] runs, TextRunProperties plain, Func<TokenKind, TextRunProperties> colour, TextRunProperties marks,
+        TabRuns? tabs) : ITextSource
     {
         private int next;
         private int asked;
@@ -1360,6 +1674,10 @@ public sealed partial class CodeEditor
             {
                 return new TextEndOfParagraph();
             }
+            if (ControlRun.At(text, textSourceIndex, marks) is { } control)
+            {
+                return control;
+            }
             if (textSourceIndex < asked)
             {
                 next = 0;
@@ -1368,6 +1686,11 @@ public sealed partial class CodeEditor
             int i = Past(next, textSourceIndex);
             TextRunProperties look = LookAt(i, textSourceIndex);
             int end = EndAt(i, textSourceIndex);
+            if (tabs?.At(textSourceIndex, end, look) is { } tab)
+            {
+                next = i;
+                return tab;
+            }
             if (ReferenceEquals(look, plain) && end < text.Length && Blank(textSourceIndex, end))
             {
                 int after = Past(i, end);
@@ -1390,6 +1713,8 @@ public sealed partial class CodeEditor
                 end = stop;
             }
             next = i;
+            end = ControlRun.Before(text, textSourceIndex, end);
+            end = tabs?.Before(textSourceIndex, end) ?? end;
             return new TextCharacters(text.AsMemory(textSourceIndex, end - textSourceIndex), look);
         }
 

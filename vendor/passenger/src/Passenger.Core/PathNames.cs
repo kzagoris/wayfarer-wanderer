@@ -47,7 +47,10 @@ public static partial class PathNames
 
     /// <summary>Whether a folder ignores case in its entries' names, as it said when first asked; one not there answers as
     /// the nearest folder above it that is.</summary>
-    public static bool CaseIgnoredIn(string folder) => Volumes is { } volumes && volumes.IgnoresCaseIn(folder);
+    public static bool CaseIgnoredIn(string folder) => CaseIgnoredIn(folder.AsSpan());
+
+    /// <inheritdoc cref="CaseIgnoredIn(string)"/>
+    public static bool CaseIgnoredIn(ReadOnlySpan<char> folder) => Volumes is { } volumes && volumes.IgnoresCaseIn(folder);
 
     /// <summary>The path as the file system names it. Of a path that is not there (yet, or any more), the part that is
     /// there is resolved and the names below it are kept as given. A path the system names as given is itself, no copy.</summary>
@@ -99,6 +102,32 @@ public static partial class PathNames
             && (volumes is null ? path[..top.Length].SequenceEqual(top) : volumes.Same(path[..top.Length], top));
     }
 
+    /// <summary>The folders a path lies under (<see cref="IsUnder(string, string)"/>), nearest first, each as the path spells
+    /// it without the separator after it (the root of "/a" empty, of "C:\a" "C:"), made nothing: for a look-up by each.</summary>
+    public static FoldersAbove Above(ReadOnlySpan<char> path) => new(path.TrimEnd(Separators));
+
+    /// <summary>The folders over a path (<see cref="Above"/>), one at a time.</summary>
+    public ref struct FoldersAbove(ReadOnlySpan<char> trimmed)
+    {
+        private readonly ReadOnlySpan<char> path = trimmed;
+        private int end = trimmed.Length;
+
+        public ReadOnlySpan<char> Current { get; private set; }
+
+        public readonly FoldersAbove GetEnumerator() => this;
+
+        public bool MoveNext()
+        {
+            end = end <= 0 ? -1 : path[..end].LastIndexOfAny(Separators);
+            if (end < 0)
+            {
+                return false;
+            }
+            Current = path[..end];
+            return true;
+        }
+    }
+
     /// <summary>Whether two spellings name one place, as <see cref="Comparer"/> compares them.</summary>
     private static bool Alike(ReadOnlySpan<char> path, ReadOnlySpan<char> other) =>
         Volumes is { } volumes ? volumes.Same(path, other) : path.SequenceEqual(other);
@@ -133,6 +162,37 @@ public static partial class PathNames
 
     /// <summary>Where a path is once a file or folder moved: the new place when it was that or under it, else itself.</summary>
     public static string Moved(string path, string from, string to) => Within(path, from) ? to + path[from.Length..] : path;
+
+    /// <summary>Carries what is kept by the path of a file, or of each file in a folder, to where it moved.</summary>
+    public static void MoveKeys<T>(Dictionary<string, T> kept, string from, string to)
+    {
+        foreach (KeyValuePair<string, T> moving in kept.Where(k => Within(k.Key, from)).ToList())
+        {
+            kept.Remove(moving.Key);
+            kept[Moved(moving.Key, from, to)] = moving.Value;
+        }
+    }
+
+    /// <summary>Where a path is once files and folders moved, the moves taken in turn as they were made: one may move again
+    /// what one before it moved.</summary>
+    public static string AfterMoves(string path, IReadOnlyList<(string From, string To)> moves)
+    {
+        foreach ((string from, string to) in moves)
+        {
+            path = Moved(path, from, to);
+        }
+        return path;
+    }
+
+    /// <summary>Where a path was before files and folders moved (<see cref="AfterMoves"/> undone, the last move first).</summary>
+    public static string BeforeMoves(string path, IReadOnlyList<(string From, string To)> moves)
+    {
+        for (int i = moves.Count - 1; i >= 0; i--)
+        {
+            path = Moved(path, moves[i].To, moves[i].From);
+        }
+        return path;
+    }
 
     /// <summary>A path as the IDE shows it to a person: from the open folder when it is inside it ("src/App/App.cs"), the
     /// folder itself by its name, and anywhere else (or with no folder open) whole, which says where it is.</summary>

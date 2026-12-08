@@ -105,7 +105,7 @@ public class WelcomeTests
             Assert.Equal(FirstStartView.Screen.Keymap, page.Shown);
             Assert.Equal(["Visual Studio", "VS Code", "IntelliJ IDEA", "Emacs"],
                 page.Tiles.Select(t => Avalonia.Automation.AutomationProperties.GetName(t)));
-            Assert.Contains(Passenger.Editor.Shortcut.Parse("control X , control F").Display(),
+            Assert.Contains(Passenger.Editor.Shortcut.Parse("control X , control F").Display().Shown,
                 page.Tiles[3].GetVisualDescendantsOfType<TextBlock>().Select(t => t.Text));
             page.ChooseKeymap(Passenger.Editor.KeymapPreset.Emacs);
             Assert.Null(window.FirstStart);

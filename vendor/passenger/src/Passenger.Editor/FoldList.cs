@@ -1,4 +1,5 @@
 using System.Collections;
+using Passenger.Core;
 using Passenger.Text;
 
 namespace Passenger.Editor;
@@ -59,22 +60,16 @@ public sealed class FoldList : IReadOnlyList<FoldRegion>
         return new FoldList(made, all.Length);
     }
 
-    /// <summary>The regions carried through edits (sorted and apart, in this list's offsets), each offset as one after text
-    /// inserted at it is carried: the runs the edits reach moved region by region, those wholly before them kept and those
-    /// wholly after them shifted whole.</summary>
+    /// <summary>The regions carried through edits (sorted and apart, in this list's offsets), a start as one after text
+    /// inserted at it is carried and an end as one before it, so what is typed where a region ends is past it: the runs the
+    /// edits reach moved region by region, those wholly before them kept and those wholly after them shifted whole.</summary>
     public FoldList Through(IReadOnlyList<TextEdit> edits)
     {
         if (edits.Count == 0 || Count == 0)
         {
             return this;
         }
-        int from = edits[0].Start;
-        int to = edits[^1].Start + edits[^1].Length;
-        int shift = 0;
-        foreach (TextEdit edit in edits)
-        {
-            shift += edit.Text.Length - edit.Length;
-        }
+        (int from, int to, int shift) = TextEdit.Reach(edits);
         Run[] moved = new Run[runs.Length];
         for (int k = 0; k < runs.Length; k++)
         {
@@ -125,6 +120,29 @@ public sealed class FoldList : IReadOnlyList<FoldRegion>
             }
         }
         return made is null ? this : new FoldList(made, Count);
+    }
+
+    /// <summary>These regions with those folded in <paramref name="before"/> folded again where they start (<see cref="FoldedAt"/>),
+    /// the person's own apart; and each of those no region starts at now, which a comment's region holds whole (its code
+    /// commented out folded), kept there folded as a comment, so it stays folded until opened or its code is code again.</summary>
+    public FoldList Refolded(IReadOnlyList<FoldRegion> before)
+    {
+        List<int> starts = [];
+        List<FoldRegion>? kept = null;
+        for (int i = 0; i < before.Count; i++)
+        {
+            if (before[i] is not { Folded: true, Kind: not FoldKind.Own } folded)
+            {
+                continue;
+            }
+            starts.Add(folded.Start);
+            int at = Sorted.FirstAtOrAfter(this, static r => r.Start, folded.Start);
+            if ((at == Count || this[at].Start != folded.Start) && at > 0 && this[at - 1] is { Kind: FoldKind.Comment } comment && comment.End >= folded.End)
+            {
+                (kept ??= []).Add(folded with { Kind = FoldKind.Comment });
+            }
+        }
+        return (kept is null ? this : Of([.. this, .. kept])).FoldedAt(starts);
     }
 
     /// <summary>The first folded region at or after an index, or <see cref="Count"/>: runs with none folded are passed over
@@ -208,7 +226,7 @@ public sealed class FoldList : IReadOnlyList<FoldRegion>
                 moved[i] = region with
                 {
                     Start = TextEditing.MapOffset(region.Start, edits, afterInsertions: true),
-                    End = TextEditing.MapOffset(region.End, edits, afterInsertions: true),
+                    End = TextEditing.MapOffset(region.End, edits, afterInsertions: false),
                 };
             }
             return Of(moved);

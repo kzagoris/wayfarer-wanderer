@@ -11,11 +11,20 @@ public sealed partial class Vim
     public const int MostReplayed = 100_000;
 
     /// <summary>What each caret of replace mode typed over, newest last: the text it replaced, empty where it went past
-    /// the line's end, or a line break's length marked by a negative number.</summary>
+    /// the line's end or put an indent's blank, or for a line break "\n" and the blanks after the caret it took.</summary>
     private List<List<string>> replaced = [];
 
-    /// <summary>The replace session under way: the command that began it, its count and what it typed.</summary>
-    private (Command Command, StringBuilder Typed)? replacing;
+    /// <summary>For each caret of replace mode, the blanks the last line break put before it as the new line's indent,
+    /// while nothing else was typed on that line, less those Backspace took back; 0 with none.</summary>
+    private int[] autoIndents = [];
+
+    /// <summary>For each caret of replace mode, whether Backspace took back a blank of the indent the last line break put
+    /// (<see cref="autoIndents"/>), so Escape leaves a last blank of it.</summary>
+    private bool[] indentsTakenBack = [];
+
+    /// <summary>The replace session under way: the command that began it, its count and what it typed, and where its first
+    /// caret began, for [ (<see cref="LeaveReplace"/>).</summary>
+    private (Command Command, StringBuilder Typed, (int Line, int Column) Began)? replacing;
 
     /// <summary>The keys recorded so far and the register they go to, while q records.</summary>
     private (char Register, List<string> Keys)? recording;
@@ -26,16 +35,21 @@ public sealed partial class Vim
     /// <summary>The register keys are being recorded into, for the status bar; null while nothing records.</summary>
     public char? Recording => recording?.Register;
 
-    private VimResult EnterReplace(Command command, SelectionSet selections)
+    private VimResult EnterReplace(Command command, TextSnapshot text, SelectionSet selections, IVimView view)
     {
         Mode = VimMode.Replace;
+        OpenAtCarets(text, selections, view);
         replaced = [.. selections.Items.Select(_ => new List<string>())];
-        replacing = (command, new StringBuilder());
+        (autoIndents, indentsTakenBack) = (new int[selections.Count], new bool[selections.Count]);
+        int first = selections.Items.Min(c => c.Caret);
+        int line = text.GetLineFromOffset(first);
+        replacing = (command, new StringBuilder(), (line, first - text.GetLineStart(line)));
         return new VimResult(true, selections);
     }
 
     /// <summary>A key in replace mode: a character typed over the one at each caret (or added at a line's end), Enter a
-    /// line break added, Backspace putting back what the last key typed over, Escape back to normal mode.</summary>
+    /// line break added, the new line indented as Vim's autoindent indents it (<see cref="TypeOver"/>), Backspace putting
+    /// back what the last key typed over, Escape back to normal mode.</summary>
     private VimResult PressReplace([IdentifierOf(typeof(VimKeys))] string key, TextSnapshot text, SelectionSet selections, IVimView view)
     {
         if (key == VimKeys.Escape)
@@ -45,6 +59,7 @@ public sealed partial class Vim
         if (replaced.Count != selections.Count)
         {
             replaced = [.. selections.Items.Select(_ => new List<string>())];
+            (autoIndents, indentsTakenBack) = (new int[selections.Count], new bool[selections.Count]);
         }
         if (key == VimKeys.Backspace)
         {
@@ -72,17 +87,35 @@ public sealed partial class Vim
             LineSpan line = VimMotions.LineOf(text, caret);
             if (typed == "\n")
             {
-                edits.Add(new TextEdit(caret, 0, view.LineEnding));
-                replaced[i].Add("\n");
-                landings.Add(view.LineEnding.Length);
+                // The new line takes the indent before the caret, the blanks after it going; a bare indent the last break put goes too.
+                int rest = caret;
+                while (rest < line.End && text[rest] is ' ' or '\t')
+                {
+                    rest++;
+                }
+                bool bare = autoIndents[i] > 0 && caret - line.Start == autoIndents[i] && TextNavigation.IndentEnd(text, line) >= caret;
+                string indent = text.GetText(line.Start, Math.Min(TextNavigation.IndentEnd(text, line), caret) - line.Start);
+                int from = bare ? line.Start : caret;
+                edits.Add(new TextEdit(from, rest - from, view.LineEnding + indent));
+                replaced[i].Add("\n" + text.GetText(caret, rest - caret));
+                replaced[i].AddRange(Enumerable.Repeat(string.Empty, indent.Length));
+                landings.Add(view.LineEnding.Length + indent.Length);
+                (autoIndents[i], indentsTakenBack[i]) = (indent.Length, false);
                 continue;
             }
+            (autoIndents[i], indentsTakenBack[i]) = (0, false);
             int end = caret < line.End ? TextNavigation.NextGrapheme(text, caret) : caret;
             replaced[i].Add(text.GetText(caret, end - caret));
             edits.Add(new TextEdit(caret, end - caret, typed));
             landings.Add(typed.Length);
         }
-        return new VimResult(true, Edits: [Placed(text, edits, landings, selections.PrimaryIndex)]);
+        EditPlan plan = Placed(text, edits, landings, selections.PrimaryIndex);
+        // . where it typed; a break's at the line's end, or past it where nothing came after on an indented line.
+        TextEdit first = plan.Edits[0];
+        LineSpan on = VimMotions.LineOf(text, first.Start);
+        bool broke = typed == "\n" && first.Start == on.End && Math.Min(TextNavigation.IndentEnd(text, on), first.Start) > on.Start;
+        LandAt('.', text.Apply(plan.Edits), broke ? first.Start + first.Text.Length : first.Start);
+        return new VimResult(true, Edits: [plan]);
     }
 
     /// <summary>Backspace in replace mode: what the last character typed over put back at each caret, the caret before it;
@@ -98,16 +131,27 @@ public sealed partial class Vim
             List<string> stack = replaced[i];
             if (stack.Count == 0)
             {
-                moved.Add(Selection.At(Math.Max(VimMotions.StepBack(text, caret), VimMotions.LineOf(text, caret).Start)));
+                // With nothing typed over, Backspace goes back alone, from a line's start to the end of the line before, where [ goes too.
+                LineSpan on = VimMotions.LineOf(text, caret);
+                bool up = caret == on.Start && on.Line > 0;
+                moved.Add(Selection.At(up ? text.GetLine(on.Line - 1).End : Math.Max(VimMotions.StepBack(text, caret), on.Start)));
+                if (up && replacing is { } session && session.Began.Line >= on.Line)
+                {
+                    replacing = session with { Began = (on.Line - 1, text.GetLine(on.Line - 1).Length) };
+                }
                 continue;
             }
             string was = stack[^1];
             stack.RemoveAt(stack.Count - 1);
+            // A blank of the indent the last line break put, nothing typed after it, taken back leaves the rest of it that indent.
+            bool indentBlank = autoIndents[i] > 0 && was.Length == 0;
+            (autoIndents[i], indentsTakenBack[i]) = (indentBlank ? autoIndents[i] - 1 : 0, indentBlank);
             int back = VimMotions.StepBack(text, caret);
-            if (was == "\n")
+            if (was.StartsWith('\n'))
             {
+                // A line break taken back puts back the blanks it took after the caret.
                 LineSpan before = text.GetLine(Math.Max(0, text.GetLineFromOffset(caret) - 1));
-                edits.Add(new TextEdit(before.End, caret - before.End, string.Empty));
+                edits.Add(new TextEdit(before.End, caret - before.End, was[1..]));
                 landings.Add(0);
                 continue;
             }
@@ -118,7 +162,19 @@ public sealed partial class Vim
         {
             return new VimResult(true, SelectionSet.Create(moved, Math.Min(selections.PrimaryIndex, moved.Count - 1)));
         }
-        return new VimResult(true, Edits: [Placed(text, edits, landings, selections.PrimaryIndex)]);
+        EditPlan plan = Placed(text, edits, landings, selections.PrimaryIndex);
+        TextEdit first = plan.Edits[0];
+        if (first.Text.Length > 0 || text.GetText(first.Start, first.Length).IndexOf('\n', StringComparison.Ordinal) < 0)
+        {
+            // . where a character was put back or taken; where a line break alone was taken, at the caret's place before, the line after it.
+            LandAt('.', text.Apply(plan.Edits), first.Start);
+        }
+        else
+        {
+            int line = text.GetLineFromOffset(first.End);
+            LandAt('.', line, first.End - text.GetLineStart(line));
+        }
+        return new VimResult(true, Edits: [plan]);
     }
 
     /// <summary>Edits made one step of the session's undo, each caret <paramref name="landings"/> past its edit's start.</summary>
@@ -146,7 +202,7 @@ public sealed partial class Vim
     private VimResult LeaveReplace(TextSnapshot text, SelectionSet selections, IVimView view)
     {
         Mode = VimMode.Normal;
-        (Command Command, StringBuilder Typed)? session = replacing;
+        (Command Command, StringBuilder Typed, (int Line, int Column) Began)? session = replacing;
         replacing = null;
         List<EditPlan> plans = [];
         string typed = session?.Typed.ToString() ?? string.Empty;
@@ -166,6 +222,21 @@ public sealed partial class Vim
         if (session is { } begun && !replaying)
         {
             lastChange = new ChangeMade(begun.Command.Keys, begun.Command.Count, typed);
+        }
+        // An indent a line break put, with nothing typed after it, goes as Escape leaves replace mode, but a last blank Backspace left of it.
+        bool[] going = [.. autoIndents.Select((blanks, i) => blanks > 1 || (blanks == 1 && !indentsTakenBack[i]))];
+        if (going.Any(goes => goes)
+            && Unindented(text, SelectionSet.Create([.. selections.Items.Where((_, i) => i < going.Length && going[i])], 0)) is { } unindented)
+        {
+            plans.Add(unindented);
+            (text, selections) = (text.Apply(unindented.Edits), TextEditing.MapThrough(selections, unindented.Edits));
+        }
+        Stopped(text, selections);
+        if (session is { } ended)
+        {
+            // [ where the session began, ] where it stopped.
+            LandAt('[', ended.Began.Line, ended.Began.Column);
+            LandAt(']', text, selections.Items.Min(c => c.Caret));
         }
         SelectionSet back = selections.With(c => Selection.At(Settled(text, Math.Max(VimMotions.StepBack(text, c.Caret), VimMotions.LineOf(text, c.Caret).Start), breakEnds)));
         if (plans.Count == 0)

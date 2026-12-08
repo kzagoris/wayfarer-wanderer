@@ -11,15 +11,15 @@ namespace WayfarerWanderer.App.Shell;
 /// names them here.</summary>
 public static class KeyWords
 {
-    public static string Of(Keystroke key) => key.Display();
+    public static string Of(Keystroke key) => key.Display().Shown;
 
     public static string Of(Key key, KeyModifiers modifiers = KeyModifiers.None) => Of(new Keystroke(key, modifiers));
 
     /// <summary>A chord ("⌘K, ⌘C") or a double tap ("⇧⇧") as one key's are.</summary>
-    public static string Of(Shortcut shortcut) => shortcut.Display();
+    public static string Of(Shortcut shortcut) => shortcut.Display().Shown;
 
     /// <summary>A click with its modifiers ("⌥Click", "Ctrl+Click").</summary>
-    public static string Of(MouseShortcut gesture) => gesture.Display();
+    public static string Of(MouseShortcut gesture) => gesture.Display().Shown;
 
     /// <summary>An action's first shortcut in a keymap, or null while it has none.</summary>
     public static string? Of(Keymap keymap, string action) => keymap.ShortcutsFor(action).FirstOrDefault() is { } shortcut ? Of(shortcut) : null;
@@ -29,5 +29,5 @@ public static class KeyWords
 
     /// <summary>Modifiers held with what no key names (the mouse's wheel), or held alone: "⌘", "Ctrl", "⌘Mouse Wheel",
     /// "Ctrl+Mouse Wheel".</summary>
-    public static string Held(KeyModifiers modifiers, string with = "") => Keystroke.Shown(modifiers, with);
+    public static string Held(KeyModifiers modifiers, string with = "") => Keystroke.Shown(modifiers, with).Shown;
 }

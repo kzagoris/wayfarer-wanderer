@@ -28,3 +28,46 @@ dotnet_style_require_accessibility_modifiers = for_non_interface_members:warning
 # (THIRD_PARTY_NOTICES.md): analyzers and the comment rules pass over them, as over the generators' own output.
 [src/Passenger.Debugger.Interop/**.cs]
 generated_code = true
+
+# Passenger's own wrapping of those interfaces, held to the analyzers as the rest of its code is.
+[src/Passenger.Debugger.Interop/InterfaceWrappers.cs]
+generated_code = false
+
+# Roslyn metrics retain their upstream style (THIRD_PARTY_NOTICES.md).
+[src/Passenger.Roslyn.Extension/Roslyn/CodeMetrics/**.cs]
+generated_code = true
+
+# Words a person reads come from resources everywhere: written in the code they are refused (PSG0012), kept first in a
+# string they are followed to where they become words (PSG0017), and a failure's message is words (PSG0016) (#2122,
+# #2495). Code whose words are English by design says so where it is: a place marked [VerbatimWords], or a folder's
+# section below with its reason. An exception's message made Words is said through SystemFailures.Of, or
+# RefusedException.Of in the App, so .NET's common failures read in the person's language (#2494).
+[src/**.cs]
+dotnet_diagnostic.PSG0012.severity = warning
+dotnet_diagnostic.PSG0016.severity = warning
+dotnet_diagnostic.PSG0017.severity = warning
+passenger_words_sweep = messages
+
+# The code answering agents, whose words are English whatever language the window is in, by design (#2122, #2495): what
+# it writes, keeps in strings and fails with is an agent's English, and Words it makes a string must be their English
+# (PSG0014). Its questions to the person are the person's words.
+[src/Passenger.App/Mcp/**.cs]
+dotnet_diagnostic.PSG0012.severity = none
+dotnet_diagnostic.PSG0014.severity = warning
+dotnet_diagnostic.PSG0016.severity = none
+dotnet_diagnostic.PSG0017.severity = none
+
+[src/Passenger.App/Mcp/{AgentAdmissionDialog.cs,AgentToolDialog.cs}]
+dotnet_diagnostic.PSG0012.severity = warning
+dotnet_diagnostic.PSG0014.severity = none
+dotnet_diagnostic.PSG0017.severity = warning
+
+# The inspectors run inside the person's app and answer Passenger over their wire (Protocol.cs) in English, whatever
+# language the window is in: another program's words, which the window says as written (#2495).
+[src/Passenger.Inspector*/**.cs]
+dotnet_diagnostic.PSG0016.severity = none
+
+# A message pattern's own refusals, of a .resx written wrongly, which the build reports before any reader meets them: the
+# file is the analyzers' too, which carry no [VerbatimWords] (#2495).
+[src/Passenger.Core/MessagePattern.cs]
+dotnet_diagnostic.PSG0016.severity = none

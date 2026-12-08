@@ -1,6 +1,5 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Input.Platform;
 using Passenger.Core;
 using Passenger.Text;
 
@@ -20,6 +19,10 @@ public sealed partial class CodeEditor
         formattedKey = null;
         TextSnapshot text = document.Snapshot;
         if (RunChoiceKey(action) || RunSnippetKey(action) || RunFolding(action))
+        {
+            return true;
+        }
+        if (extend && columnMode && vim is null && ExtendColumn(action, text))
         {
             return true;
         }
@@ -131,16 +134,32 @@ public sealed partial class CodeEditor
             case EditorActions.Copy:
                 CopyToClipboard();
                 return true;
-            case EditorActions.Undo:
-                if (document.Undo() is { } before)
+            case EditorActions.Undo or EditorActions.Redo:
+                bool redo = action == EditorActions.Redo;
+                bool own = followingVim || vim is not { Mode: VimMode.Normal };
+                if (!own)
                 {
-                    SetSelectionsQuietly(before);
+                    vim?.Undoing(document.Snapshot, selections, VimView);
                 }
-                return true;
-            case EditorActions.Redo:
-                if (document.Redo() is { } after)
+                vimView?.Undoing(selections.Primary.Caret);
+                SelectionSet? carets = redo ? document.Redo() : document.Undo();
+                if (carets is not null)
                 {
-                    SetSelectionsQuietly(after);
+                    if (ReferenceEquals(text, document.Snapshot))
+                    {
+                        vimView?.HeardUnchanged(redo ? ChangeReason.Redo : ChangeReason.Undo, own);
+                    }
+                    if (!own && vimView?.Change is { } change && vim?.UndoneCaret(change, document.Snapshot, VimView) is int at)
+                    {
+                        // In normal mode the caret goes where Vim's undo and redo leave the cursor.
+                        carets = SelectionSet.Single(at);
+                    }
+                    SetSelectionsQuietly(carets);
+                }
+                vimView?.Undone(carets?.Primary.Caret);
+                if (!own)
+                {
+                    SayVimUndid(redo, done: carets is not null);
                 }
                 return true;
         }
@@ -150,7 +169,7 @@ public sealed partial class CodeEditor
             return IsEdit(action);
         }
         string eol = document.LineEnding;
-        if (action is EditorActions.NewLine or EditorActions.Indent or EditorActions.Paste)
+        if (action is EditorActions.NewLine or EditorActions.Indent or EditorActions.Paste or EditorActions.PasteAsPlainText)
         {
             LeaveEndTag();
             text = document.Snapshot;
@@ -182,10 +201,13 @@ public sealed partial class CodeEditor
                 Apply(TextEditing.StartNewLine(text, selections, eol, Indent, above: true));
                 return true;
             case EditorActions.Indent:
-                Apply(TextEditing.Indent(text, selections, Indent));
+                if (!StepsOverTypedCloser())
+                {
+                    Apply(TextEditing.Indent(text, selections, Indent, Folding.Hidden));
+                }
                 return true;
             case EditorActions.Outdent:
-                Apply(TextEditing.Outdent(text, selections, Indent));
+                Apply(TextEditing.Outdent(text, selections, Indent, Folding.Hidden));
                 return true;
             case EditorActions.Duplicate:
                 Apply(TextEditing.Duplicate(text, selections, eol, Folding.Hidden));
@@ -214,8 +236,26 @@ public sealed partial class CodeEditor
             case EditorActions.ToggleCase:
                 Apply(TextEditing.ToggleCase(text, selections));
                 return true;
+            case EditorActions.SplitLine:
+                Apply(TextEditing.SplitLine(text, selections, eol, Indent, Markup));
+                return true;
+            case EditorActions.DeleteToLineStart:
+                Apply(TextEditing.DeleteToLineStart(text, selections, Folding.Hidden));
+                return true;
+            case EditorActions.DeleteToLineEnd:
+                Apply(TextEditing.DeleteToLineEnd(text, selections, Folding.Hidden));
+                return true;
+            case EditorActions.Transpose:
+                Apply(TextEditing.Transpose(text, selections));
+                return true;
+            case EditorActions.ToggleOverwrite:
+                Overwrite = !Overwrite;
+                return true;
+            case EditorActions.ToggleColumnMode:
+                ColumnMode = !ColumnMode;
+                return true;
             case EditorActions.CutToLineEnd:
-                (EditPlan? plan, string removed) = TextEditing.CutToLineEnd(text, selections);
+                (EditPlan? plan, string removed) = TextEditing.CutToLineEnd(text, selections, Folding.Hidden);
                 if (plan is not null)
                 {
                     SetClipboard(removed, wholeLines: false);
@@ -227,7 +267,13 @@ public sealed partial class CodeEditor
                 Apply(TextEditing.Cut(text, selections, Folding.Hidden));
                 return true;
             case EditorActions.Paste:
-                BackgroundWork.Track(PasteFromClipboardAsync());
+                BackgroundWork.Track(PasteFromClipboardAsync(plain: false));
+                return true;
+            case EditorActions.PasteAsPlainText:
+                BackgroundWork.Track(PasteFromClipboardAsync(plain: true));
+                return true;
+            case EditorActions.ExpandWord or EditorActions.ExpandWordBackward:
+                ExpandWord(backward: action == EditorActions.ExpandWordBackward);
                 return true;
         }
         return false;
@@ -264,21 +310,33 @@ public sealed partial class CodeEditor
 
     private int PageLines => Math.Max(1, (int)(Viewport.Height / metrics.LineHeight) - 1);
 
+    /// <summary>Applies a plan an edit by the code's structure made (Move Statement's lines), as one undo step, what keeps
+    /// offsets in the text it moves going with it.</summary>
+    public void ApplyPlan(EditPlan plan)
+    {
+        document.BreakUndoGroup();
+        Apply(plan);
+        document.BreakUndoGroup();
+    }
+
     private void Apply(EditPlan? plan)
     {
         if (plan is null || IsReadOnly)
         {
             return;
         }
+        UnfoldEditedAfter(plan);
         IReadOnlyList<FoldRegion> foldsBefore = FoldRegions;
+        SelectionSet caretsBefore = selections;
         editing = true;
         try
         {
             document.Edit(plan.Edits, selections, plan.Selections, StepOf(plan.Kind));
             KeepSplitBlocks(plan);
+            KeepTypedClosers(plan);
             FollowMoves(foldsBefore, plan);
-            // A caret the edit leaves where a row wraps stands after the text it typed, at the end of the row before.
-            nextWrapLeaning = CaretsAtWraps(plan.Selections);
+            // Where a row wraps or the text turns, a caret the edit leaves stands beside the text it typed.
+            nextWrapLeaning = CaretsLeaningBack(caretsBefore, plan.Selections);
             SetSelections(plan.Selections, reveal: true);
         }
         finally
@@ -293,8 +351,8 @@ public sealed partial class CodeEditor
         SetSelections(selections.With(s => s.MoveTo(to(s), extend)), reveal: true);
     }
 
-    /// <summary>Up and Down go by rows, a wrapped line's included, and keep returning to the x a vertical run of moves
-    /// started from, even through shorter rows.</summary>
+    /// <summary>Up and Down go by rows of text, a wrapped line's included and the rows above lines passed by, and keep
+    /// returning to the x a vertical run of moves started from, even through shorter rows.</summary>
     private void MoveVertically(int rows, bool extend)
     {
         document.BreakUndoGroup();
@@ -304,7 +362,7 @@ public sealed partial class CodeEditor
         {
             (int row, double caretX) = Place(text, s.Caret, LeansBack(s.Caret));
             double x = double.IsNaN(s.PreferredX) ? caretX : s.PreferredX;
-            int target = row + rows;
+            int target = TextRowsAway(row, rows);
             int offset;
             if (target < 0)
             {
@@ -316,7 +374,7 @@ public sealed partial class CodeEditor
             }
             else
             {
-                offset = OffsetAtRow(text, target, x, out bool before);
+                offset = OffsetAtRow(text, target, x, out bool before, pastFolds: true);
                 if (before)
                 {
                     lean.Add(offset);
@@ -338,13 +396,13 @@ public sealed partial class CodeEditor
         }
         Selection edge = direction < 0 ? selections.Items[0] : selections.Items[^1];
         (int at, double caretX) = Place(text, edge.Caret, LeansBack(edge.Caret));
-        int row = at + direction;
+        int row = TextRowsAway(at, direction);
         if (row < 0 || row >= RowCount)
         {
             return;
         }
         double x = double.IsNaN(edge.PreferredX) ? caretX : edge.PreferredX;
-        int offset = OffsetAtRow(text, row, x, out bool before);
+        int offset = OffsetAtRow(text, row, x, out bool before, pastFolds: true);
         // The carets there stand where they did, the new one before its wrap when it lands at a row's end.
         HashSet<int> lean = [.. wrapLeaning];
         if (before)
@@ -359,8 +417,8 @@ public sealed partial class CodeEditor
     /// comment where it has none; the separate Comment and Uncomment actions (<paramref name="add"/> given) only ever
     /// add or only ever remove, unlike the toggle.</summary>
     private EditPlan? LineComments(TextSnapshot text, bool? add) =>
-        LineCommentPrefix is { } prefix ? TextEditing.ToggleLineComment(text, selections, prefix, add: add)
-        : BlockComment is { } block ? TextEditing.ToggleLineComment(text, selections, block.Start, block.End, add)
+        LineCommentPrefix is { } prefix ? TextEditing.ToggleLineComment(text, selections, prefix, add: add, folded: Folding.Hidden)
+        : BlockComment is { } block ? TextEditing.ToggleLineComment(text, selections, block.Start, block.End, add, Folding.Hidden)
         : null;
 
     private void CopyToClipboard()
@@ -372,22 +430,73 @@ public sealed partial class CodeEditor
     private void SetClipboard(string copied, bool wholeLines)
     {
         lineCopy = wholeLines ? copied : null;
-        if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
-        {
-            UnawaitedWork.Observe(clipboard.SetTextAsync(copied));
-        }
+        Copied?.Invoke(this, new CopiedText(copied, wholeLines));
+        UnawaitedWork.Observe(ClipboardText.CopyAsync(this, copied));
     }
 
-    private async Task PasteFromClipboardAsync()
+    /// <summary>The clipboard's text pasted at the carets, whole lines above the caret's line where this IDE copied it as
+    /// them; reindented as the language reindents a paste unless <paramref name="plain"/>.</summary>
+    private async Task PasteFromClipboardAsync(bool plain)
     {
-        if (TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard || await clipboard.TryGetTextAsync() is not { Length: > 0 } pasted)
+        if (await ClipboardText.ReadAsync(this) is not { Length: > 0 } pasted)
         {
             return;
         }
         string normalized = pasted.Replace("\r\n", "\n");
         bool wholeLines = lineCopy is not null && normalized == lineCopy.Replace("\r\n", "\n");
-        Apply(TextEditing.Paste(document.Snapshot, selections, pasted, wholeLines, document.LineEnding, ReindentsPaste ? Indent : null));
+        Apply(TextEditing.Paste(document.Snapshot, selections, pasted, wholeLines, document.LineEnding, ReindentsPaste && !plain ? Indent : null, Folding.Hidden));
+    }
+
+    /// <summary>Text pasted at the carets as Paste pastes the clipboard's, whole lines above the caret's line where it was
+    /// copied as them, and put on the clipboard; Paste from History's choice. A read-only editor refuses it.</summary>
+    public void PasteText(string pasted, bool wholeLines)
+    {
+        if (IsReadOnly)
+        {
+            return;
+        }
+        SetClipboard(pasted, wholeLines);
+        LeaveEndTag();
+        Apply(TextEditing.Paste(document.Snapshot, selections, pasted, wholeLines, document.LineEnding, ReindentsPaste ? Indent : null, Folding.Hidden));
+    }
+
+    /// <summary>Cyclic Expand Word's last step: where the word it finishes begins, as typed, the round of words it steps
+    /// through (<see cref="WordExpansion"/>), the one it shows (0 for the word as typed), and the text's version and caret
+    /// it left, so a press at once after steps on from there.</summary>
+    private sealed record Expansion(int Start, string Begun, IReadOnlyList<string> Words, int Index, int Version, int Caret);
+
+    private Expansion? expansion;
+
+    /// <summary>The other texts whose words Cyclic Expand Word offers after this one's above the caret: the other open files'.</summary>
+    public Func<IEnumerable<string>>? WordsElsewhere { get; set; }
+
+    /// <summary>The word begun at the caret finished as the next word of its round, or the one before; each press one more
+    /// step of the same undo, the word as typed coming round again after the last.</summary>
+    private void ExpandWord(bool backward)
+    {
+        if (selections.HasMultiple || !selections.Primary.IsEmpty)
+        {
+            return;
+        }
+        int caret = selections.Primary.Caret;
+        Expansion? going = expansion is { } last && last.Version == document.Version && last.Caret == caret ? last : null;
+        if (going is null)
+        {
+            if (WordExpansion.At(document.Snapshot.ToString(), caret, WordsElsewhere?.Invoke() ?? []) is not { Words.Count: > 0 } found)
+            {
+                return;
+            }
+            going = new Expansion(found.Start, found.Begun, found.Words, 0, 0, 0);
+        }
+        int round = going.Words.Count + 1;
+        int index = (((going.Index + (backward ? -1 : 1)) % round) + round) % round;
+        string word = index == 0 ? going.Begun : going.Words[index - 1];
+        Apply(new EditPlan([new TextEdit(going.Start, caret - going.Start, word)], SelectionSet.Single(going.Start + word.Length), EditKind.Joined));
+        expansion = going with { Index = index, Version = document.Version, Caret = going.Start + word.Length };
     }
 
     private static bool IsEdit(string action) => action.StartsWith("editor.", StringComparison.Ordinal);
 }
+
+/// <summary>Text an editor put on the clipboard, and whether it was whole lines, which a paste puts above the caret's line.</summary>
+public readonly record struct CopiedText(string Text, bool WholeLines);

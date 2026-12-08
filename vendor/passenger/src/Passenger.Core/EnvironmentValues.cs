@@ -4,6 +4,7 @@ namespace Passenger.Core;
 
 /// <summary>What Passenger's own environment variables give, read as a flag is: a value that is not what its variable takes
 /// is fatal, never passed over for the default.</summary>
+[VerbatimWords("a stand-in variable's value refused as Passenger starts, read in English by the developer or test run that set it")]
 public static class EnvironmentValues
 {
     /// <summary>The time <paramref name="variable"/> gives as a whole number of milliseconds above 0, or
@@ -20,6 +21,14 @@ public static class EnvironmentValues
                 ? TimeSpan.FromMilliseconds(milliseconds)
                 : throw new FormatException($"{variable} takes a whole number of milliseconds above 0, not '{given}'")
             : otherwise;
+
+    /// <summary>The count <paramref name="variable"/> gives as a whole number above 0, or null while it is unset or empty; any
+    /// other value throws a <see cref="FormatException"/> saying what the variable takes.</summary>
+    public static int? Count(string variable) => Environment.GetEnvironmentVariable(variable) is { Length: > 0 } given
+        ? int.TryParse(given, NumberStyles.None, CultureInfo.InvariantCulture, out int count) && count > 0
+            ? count
+            : throw new FormatException($"{variable} takes a whole number above 0, not '{given}'")
+        : null;
 
     /// <summary>The address <paramref name="variable"/> names in place of a host Passenger asks (a stand-in's), or null while
     /// it is unset or empty: https, or http to this machine alone (<see cref="WebAddress.Secure"/>), as what comes from it is

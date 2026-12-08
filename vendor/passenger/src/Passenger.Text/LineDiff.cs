@@ -1,3 +1,4 @@
+using System.Globalization;
 using Passenger.Core;
 
 namespace Passenger.Text;
@@ -193,9 +194,9 @@ public static class LineDiff
         // A hunk's lines from 1 as git writes them: one alone without its count, none as the line before them.
         static string Range(int from, int to) => (to - from) switch
         {
-            1 => $"{from + 1}",
-            0 => $"{from},0",
-            _ => $"{from + 1},{to - from}",
+            1 => string.Create(CultureInfo.InvariantCulture, $"{from + 1}"),
+            0 => string.Create(CultureInfo.InvariantCulture, $"{from},0"),
+            _ => string.Create(CultureInfo.InvariantCulture, $"{from + 1},{to - from}"),
         };
     }
 
@@ -203,7 +204,7 @@ public static class LineDiff
     /// end with one, in words ("Line separators changed: 3 lines from LF to CRLF; LF added at the end"), which a comparison
     /// of their lines alone never sees; null where none did. With <paramref name="storedAlike"/>, LF and CRLF count as one
     /// separator, so only one added or removed at the end is said.</summary>
-    public static string? SeparatorChanges(string before, string after, bool storedAlike)
+    public static Words? SeparatorChanges(string before, string after, bool storedAlike)
     {
         string[] a = Lines(before);
         string[] b = Lines(after);
@@ -212,7 +213,7 @@ public static class LineDiff
 
     /// <summary><see cref="SeparatorChanges(string, string, bool)"/> over each side's lines' separators as their texts end
     /// them: "LF", "CRLF", or empty for a last line that ends with none.</summary>
-    public static string? SeparatorChanges(IReadOnlyList<DiffHunk> hunks, int beforeLines, int afterLines, Func<int, string> before, Func<int, string> after,
+    public static Words? SeparatorChanges(IReadOnlyList<DiffHunk> hunks, int beforeLines, int afterLines, Func<int, string> before, Func<int, string> after,
         bool storedAlike)
     {
         List<(string From, string To, int Lines)> changed = [];
@@ -249,21 +250,21 @@ public static class LineDiff
         {
             Pair(i, j);
         }
-        List<string> said = [.. changed.Select(c => $"{Plural.Of(c.Lines, "line")} from {c.From} to {c.To}")];
+        List<Words> said = [.. changed.Select(c => TextWords.SeparatorLinesChanged(c.Lines, c.From, c.To))];
         // Whether a text ends with a separator is its last line's, whatever lines were added or removed before it.
         if (beforeLines > 0 && afterLines > 0)
         {
             switch ((before(beforeLines - 1), after(afterLines - 1)))
             {
                 case ("", { Length: > 0 } added):
-                    said.Add($"{added} added at the end");
+                    said.Add(TextWords.SeparatorAddedAtEnd(added));
                     break;
                 case ({ Length: > 0 } removed, ""):
-                    said.Add($"{removed} removed from the end");
+                    said.Add(TextWords.SeparatorRemovedFromEnd(removed));
                     break;
             }
         }
-        return said.Count == 0 ? null : "Line separators changed: " + string.Join("; ", said);
+        return said.Count == 0 ? null : TextWords.SeparatorsChanged(said.Aggregate(Clauses.Then));
     }
 
     /// <summary>Each of a text's <see cref="Lines"/>' separator, as <see cref="SeparatorChanges(IReadOnlyList{DiffHunk}, int, int, Func{int, string}, Func{int, string}, bool)"/> takes them.</summary>

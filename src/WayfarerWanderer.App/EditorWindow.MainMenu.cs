@@ -81,9 +81,9 @@ public sealed partial class EditorWindow
             EditorKeys.FoldAll, EditorKeys.FoldRecursively, EditorKeys.UnfoldDocComments, EditorKeys.FoldDocComments, EditorKeys.ToggleFold,
             .. EditorKeys.UnfoldToLevels, .. EditorKeys.UnfoldAllToLevels,
         ];
-        foreach ((string id, string title) in EditorKeys.All.Where(a => folding.Contains(a.Id)))
+        foreach ((string id, Words title) in EditorKeys.All.Where(a => folding.Contains(a.Id)))
         {
-            Actions.Registry.Add(new IdeAction(id, title, "Editor", _ =>
+            Actions.Registry.Add(new IdeAction(id, title.Shown, "Editor", _ =>
             {
                 Editor.Focus();
                 Editor.TryExecute(id);

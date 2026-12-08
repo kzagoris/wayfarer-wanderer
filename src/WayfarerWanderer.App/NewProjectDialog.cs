@@ -666,7 +666,7 @@ public sealed class NewProjectDialog : IdeWindow
     /// <summary>Asks whether git is installed, off the window's thread, the repository greyed saying so where it is not.</summary>
     private async Task AskGitAsync()
     {
-        gitMissing = await BackgroundWork.Run(Git.MissingAsync);
+        gitMissing = (await BackgroundWork.Run(Git.MissingAsync))?.Shown;
         ShowRepository();
     }
 

@@ -20,6 +20,10 @@ public sealed partial class CodeEditor
     private readonly FrameKept<(string Text, int Style), TextLine> labels = new();
     private readonly FrameKept<(int Number, bool Current), TextLine> numbers = new();
     private readonly Dictionary<TokenKind, TextRunProperties> runProperties = [];
+
+    /// <summary>The look control characters' marks are drawn in, upright in the comments' quiet colour, which every theme
+    /// gives readable on the editor's ground, made once per theme.</summary>
+    private TextRunProperties? controlMarks;
     private (TextRunProperties Current, TextRunProperties Other) numberRuns;
 
     /// <summary>The diff tints of the lines on screen, found again for each frame.</summary>
@@ -75,7 +79,7 @@ public sealed partial class CodeEditor
     /// <summary>The lines with a caret on them on screen, found again for each frame.</summary>
     private readonly HashSet<int> caretLines = [];
 
-    /// <summary>The lines with a caret on them between two offsets: those on screen.</summary>
+    /// <summary>The lines with a caret on them between two offsets: those on screen, a caret after a placeholder on its line.</summary>
     private HashSet<int> CaretLines(TextSnapshot text, int start, int end)
     {
         HashSet<int> lines = caretLines;
@@ -83,7 +87,8 @@ public sealed partial class CodeEditor
         IReadOnlyList<Selection> items = selections.Items;
         for (int i = FirstCaretFrom(start); i < items.Count && items[i].Caret <= end; i++)
         {
-            lines.Add(text.GetLineFromOffset(items[i].Caret));
+            int line = text.GetLineFromOffset(items[i].Caret);
+            lines.Add(IsHidden(line) && FoldBefore(text, items[i].Caret) is int shown ? shown : line);
         }
         return lines;
     }
@@ -114,7 +119,7 @@ public sealed partial class CodeEditor
                 continue;
             }
             double y = (row * metrics.LineHeight) - scroll.Y;
-            if (vim is { Mode: VimMode.Normal } && items[i].IsEmpty)
+            if ((vim is { Mode: VimMode.Normal } || (overwrite && vim is null)) && items[i].IsEmpty)
             {
                 DrawBlockCaret(context, text, items[i].Caret, row, x, y, left);
                 continue;
@@ -136,14 +141,13 @@ public sealed partial class CodeEditor
             {
                 continue;
             }
-            int from = Math.Max(s.Start, span.Start) - span.Start;
-            int to = Math.Min(s.End, span.End) - span.Start;
-            double x1 = left + XWith(view, gaps, from);
             // A selection that runs on through the line break fills to the edge.
-            double x2 = s.End > span.End ? width : left + XWith(view, gaps, to, afterHints: false);
-            if (x2 > x1)
+            foreach ((double x1, double x2) in Across(view, gaps, left, s.Start, s.End, s.End > span.End ? width : null))
             {
-                context.FillRectangle(brush, new Rect(x1, y, x2 - x1, metrics.LineHeight));
+                if (x2 > x1)
+                {
+                    context.FillRectangle(brush, new Rect(x1, y, x2 - x1, metrics.LineHeight));
+                }
             }
         }
     }
@@ -154,12 +158,12 @@ public sealed partial class CodeEditor
         IReadOnlyList<TextRange> ranges = Highlights;
         for (int i = Sorted.FirstAfter(ranges, static r => r.End, span.Start); i < ranges.Count && ranges[i].Start <= span.End; i++)
         {
-            int from = Math.Max(ranges[i].Start, span.Start) - span.Start;
-            int to = Math.Min(ranges[i].End, span.End) - span.Start;
-            double x1 = left + XWith(view, gaps, from);
-            double x2 = left + XWith(view, gaps, to, afterHints: false);
-            if (x2 > x1)
+            foreach ((double x1, double x2) in Across(view, gaps, left, ranges[i].Start, ranges[i].End))
             {
+                if (x2 <= x1)
+                {
+                    continue;
+                }
                 Rect box = new(x1, y + 1, x2 - x1, metrics.LineHeight - 2);
                 if (i == CurrentHighlight)
                 {
@@ -264,9 +268,33 @@ public sealed partial class CodeEditor
         DrawShape(context, null, palette.PenOf(palette.SoftWrapSign, 1), sign, left, top);
     }
 
+    /// <summary>The ranges the document's owner fades (<see cref="DocumentDecorations.Faded"/>), drawn as unnecessary code is:
+    /// the background laid over them, half see-through.</summary>
+    private void DrawFaded(DrawingContext context, LineView view, Gap[] gaps, double left, double y)
+    {
+        RowSpan span = view.Span;
+        foreach (TextRange range in decorations.Faded)
+        {
+            if (range.Start > span.End || (!span.IsLast && range.Start == span.End))
+            {
+                break;
+            }
+            if (range.End <= span.Start)
+            {
+                continue;
+            }
+            foreach ((double x1, double x2) in Across(view, gaps, left, range.Start, range.End))
+            {
+                context.FillRectangle(palette.Faded, new Rect(x1, y, Math.Max(0, x2 - x1), metrics.LineHeight));
+            }
+        }
+    }
+
     /// <summary>The line under an error, a warning or a suggestion, each its own shape as well as its colour
-    /// (<see cref="Underlines"/>); unnecessary code is faded by laying the background over it, half see-through.</summary>
-    private void DrawMarkers(DrawingContext context, LineView view, Gap[] gaps, double left, double y, double clipLeft, double clipRight)
+    /// (<see cref="Underlines"/>), on a line one reaches from the lines above from the line's code on, never through its
+    /// indent; unnecessary code is faded by laying the background over it, half see-through, and so is a marker's own
+    /// <see cref="Marker.Faded"/> text under its line.</summary>
+    private void DrawMarkers(DrawingContext context, TextSnapshot text, LineView view, Gap[] gaps, double left, double y, double clipLeft, double clipRight)
     {
         RowSpan span = view.Span;
         MarkerList markers = decorations.Markers;
@@ -284,33 +312,45 @@ public sealed partial class CodeEditor
             }
             int from = Math.Max(marker.Range.Start, span.Start) - span.Start;
             int to = Math.Min(marker.Range.End, span.End) - span.Start;
-            double x1 = left + XWith(view, gaps, from);
-            double x2 = left + XWith(view, gaps, to, afterHints: false);
-            if (x2 - x1 < metrics.CharWidth / 2)
+            if (marker.Range.Start < span.Start && span.Row == 0)
             {
-                // A zero-width diagnostic (a missing semicolon) still needs something to see.
-                x2 = x1 + metrics.CharWidth;
+                int code = TextNavigation.IndentEnd(text, text.GetLine(span.Line)) - span.Start;
+                if (code >= to)
+                {
+                    // A line it reaches only in its indent, or a blank one, has nothing of it to underline.
+                    continue;
+                }
+                from = code;
             }
-            if (marker.Kind == MarkerKind.Unnecessary)
-            {
-                context.FillRectangle(palette.Faded, new Rect(x1, y, x2 - x1, metrics.LineHeight));
-                continue;
-            }
+            ReadOnlySpan<(double From, double To)> boxes = Across(view, gaps, left, span.Start + from, span.Start + to);
             IBrush brush = marker.Kind switch
             {
                 MarkerKind.Error => palette.Error,
                 MarkerKind.Warning => palette.Warning,
                 _ => palette.Info,
             };
-            DrawUnderline(context, Underlines.Of(marker.Kind), brush, x1, x2, y + metrics.LineHeight - 3, clipLeft, clipRight);
+            foreach ((double x1, double right) in boxes)
+            {
+                // A zero-width diagnostic (a missing semicolon) still needs something to see.
+                double x2 = boxes.Length == 1 && right - x1 < metrics.CharWidth / 2 ? x1 + metrics.CharWidth : right;
+                if (marker.Kind == MarkerKind.Unnecessary || marker.Faded)
+                {
+                    context.FillRectangle(palette.Faded, new Rect(x1, y, x2 - x1, metrics.LineHeight));
+                }
+                if (marker.Kind != MarkerKind.Unnecessary)
+                {
+                    DrawUnderline(context, Underlines.Of(marker.Kind), brush, x1, x2, y + metrics.LineHeight - 3, clipLeft, clipRight);
+                }
+            }
         }
     }
 
-    /// <summary>A line's annotations after its code, a few spaces on, each in its look, then its marker's message
+    /// <summary>A line's annotations after its code, a few spaces on, each in its look; after a fold's chip, a space on, as
+    /// what the fold hides is said beside it (a stack trace's folded frames). Then its marker's message
     /// (<see cref="LineEndMessage"/>) where it has one.</summary>
-    private void DrawAnnotations(DrawingContext context, LineOrdered<LineAnnotation> annotations, int from, int to, LineAnnotation? message, double x, double y, RowSlot slot)
+    private void DrawAnnotations(DrawingContext context, LineOrdered<LineAnnotation> annotations, int from, int to, LineAnnotation? message, double x, double y, RowSlot slot, bool afterChip)
     {
-        x += metrics.CharWidth * 3;
+        x += metrics.CharWidth * (afterChip ? 1 : 3);
         for (int i = from; i < to; i++)
         {
             x = DrawAnnotation(context, annotations[i], x, y, slot);
@@ -328,17 +368,16 @@ public sealed partial class CodeEditor
     private double DrawAnnotation(DrawingContext context, LineAnnotation annotation, double x, double y, RowSlot slot)
     {
         bool ground = annotation.Look == LineAnnotationLook.ErrorOnGround;
-        bool error = ground || annotation.Look == LineAnnotationLook.Error;
-        bool warning = annotation.Look == LineAnnotationLook.Warning;
-        int look = error ? -4 : warning ? -5 : -3;
-        if (!labels.TryGet((annotation.Text, look), out TextLine? text))
-        {
-            text = labels.Add((annotation.Text, look), Format(annotation.Text, [], error ? annotationRuns.Error : warning ? annotationRuns.Warning : annotationRuns.Value));
-        }
+        bool chip = annotation.Look is LineAnnotationLook.Chip or LineAnnotationLook.ErrorChip;
+        TextLine text = AnnotationLabel(annotation);
         double top = y + (metrics.LineHeight - text.Height) / 2;
         if (ground)
         {
-            context.FillRectangle(palette.ErrorGround, new Rect(x - metrics.CharWidth / 2, y + 1, text.WidthIncludingTrailingWhitespace + metrics.CharWidth, metrics.LineHeight - 2), 3);
+            context.FillRectangle(palette.ErrorGround, new Rect(x - metrics.CharWidth / 2, y + 1, text.WidthIncludingTrailingWhitespace + metrics.CharWidth, metrics.LineHeight - 2), ChipRadius);
+        }
+        else if (chip)
+        {
+            DrawChip(context, x - metrics.CharWidth / 2, text.WidthIncludingTrailingWhitespace + metrics.CharWidth, y);
         }
         text.Draw(context, new Point(x, top));
         slot.Annotations.Add((annotation, new Rect(x - metrics.CharWidth / 2, (slot.Row * metrics.LineHeight) + y, text.WidthIncludingTrailingWhitespace + metrics.CharWidth, metrics.LineHeight)));
@@ -409,8 +448,41 @@ public sealed partial class CodeEditor
         }
         string said = worst.Said;
         int cut = said.AsSpan().IndexOfAny('\r', '\n');
-        return new LineAnnotation(line, (cut < 0 ? said : said[..cut]).Trim(),
+        return new LineAnnotation(line, Words.Verbatim((cut < 0 ? said : said[..cut]).Trim()),
             worst.Kind == MarkerKind.Error ? LineAnnotationLook.Error : LineAnnotationLook.Warning);
+    }
+
+    /// <summary>The chip words beside the code stand on (an inlay hint, a folded region's placeholder, an annotation of the
+    /// chip's look), one shape for each: from <paramref name="left"/>, <paramref name="width"/> wide, within the row whose
+    /// top is <paramref name="y"/>. Its box, which a click on it is read against.</summary>
+    private Rect DrawChip(DrawingContext context, double left, double width, double y)
+    {
+        Rect chip = new(left, y + ChipInset, width, metrics.LineHeight - (2 * ChipInset));
+        context.FillRectangle(palette.InlayHintBack, chip, ChipRadius);
+        return chip;
+    }
+
+    /// <summary>How far a chip stands in from its row's top and bottom.</summary>
+    private const double ChipInset = 2;
+
+    /// <summary>How round a chip's corners are, and those of a ground drawn under words beside the code.</summary>
+    private const float ChipRadius = 3;
+
+    /// <summary>An annotation's words, formatted in its look: a chip's upright in a folded placeholder's colour (an error
+    /// chip's in the error colour), an error's, a changed value's and a warning's in their own.</summary>
+    private TextLine AnnotationLabel(LineAnnotation annotation)
+    {
+        bool chip = annotation.Look == LineAnnotationLook.Chip;
+        bool errorChip = annotation.Look == LineAnnotationLook.ErrorChip;
+        bool error = annotation.Look is LineAnnotationLook.ErrorOnGround or LineAnnotationLook.Error;
+        bool changed = annotation.Look == LineAnnotationLook.Changed;
+        bool warning = annotation.Look == LineAnnotationLook.Warning;
+        int style = chip ? -8 : errorChip ? -9 : error ? -4 : changed ? -5 : warning ? -10 : -3;
+        string said = annotation.Text.Shown;
+        return labels.TryGet((said, style), out TextLine? text)
+            ? text
+            : labels.Add((said, style), Format(said, [], chip ? RunWith(palette.Annotation) : errorChip ? RunWith(palette.Error) : error ? annotationRuns.Error
+                : changed ? annotationRuns.Changed : warning ? annotationRuns.Warning : annotationRuns.Value));
     }
 
     /// <summary>An underline from x1 to x2 in its shape, drawn only where it can be seen: whole repeats of its pattern off
@@ -560,7 +632,7 @@ public sealed partial class CodeEditor
                 return runProperties[kind] = OwnRun(own);
             }
             IBrush brush = palette.Syntax(kind);
-            SyntaxStyle? style = palette.Style(kind);
+            SyntaxStyle? style = palette.Style(TokenKinds.StyledAs(kind));
             int set = style is not null ? 0 : kind switch
             {
                 TokenKind.UserInput or TokenKind.Italic => 1,
@@ -676,6 +748,9 @@ public sealed partial class CodeEditor
         public IBrush Faded { get; private init; } = None;
         public IBrush SearchCurrent { get; private init; } = None;
         public IBrush Annotation { get; private init; } = None;
+
+        /// <summary>A value after a line that changed since it was last shown.</summary>
+        public IBrush ChangedValue { get; private init; } = None;
         public IBrush Bookmark { get; private init; } = None;
         public IBrush DiffAdded { get; private init; } = None;
         public IBrush DiffModified { get; private init; } = None;
@@ -766,6 +841,7 @@ public sealed partial class CodeEditor
                 Faded = Fade(F(TokenKeys.Editor_Background), 0.5) ?? defaults.Faded,
                 SearchCurrent = F(TokenKeys.Editor_SearchCurrent) ?? defaults.SearchCurrent,
                 Annotation = F(TokenKeys.Editor_InlineValue) ?? defaults.Annotation,
+                ChangedValue = F(TokenKeys.Debug_Changed) ?? defaults.ChangedValue,
                 Bookmark = F(TokenKeys.Editor_Bookmark) ?? defaults.Bookmark,
                 DiffAdded = F(TokenKeys.Diff_Added) ?? defaults.DiffAdded,
                 DiffModified = F(TokenKeys.Diff_Modified) ?? defaults.DiffModified,

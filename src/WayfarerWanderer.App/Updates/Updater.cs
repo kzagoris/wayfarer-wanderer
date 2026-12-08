@@ -318,7 +318,8 @@ public abstract class Updater
 
     /// <summary>What a copy a package manager installed says of a newer release.</summary>
     public static UpdatedElsewhere Packaged(PackageManagerMark manager) =>
-        new($"This copy of Wayfarer is {manager.Said}: {manager.Updates}.", Download: false);
+        new($"This copy of Wayfarer is a package {manager.Manager ?? "a package manager"} installed: "
+            + $"{(manager.Command is { } command ? $"{command} updates it" : $"{manager.Manager ?? "the package manager"} updates it")}.", Download: false);
 
     /// <summary>The updater of the running copy, or null with why it cannot update itself: portable or a package manager's
     /// (<see cref="LeftElsewhere"/>), not where Wayfarer's installer, disk image or archive put it, or where it cannot

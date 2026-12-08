@@ -17,6 +17,12 @@ public sealed class ProcessLanguageTransport : ILanguageTransport
     private readonly Task reader;
     private readonly Task errors;
     private string lastError = "";
+    private readonly Lock heard = new();
+    private Action<string>? errorLine;
+    /// <summary>Error lines read before anyone listened: a server that writes why and exits at once (an expired build)
+    /// may do so before its client subscribes, so they wait for the first listener, at most <see cref="MostEarly"/>.</summary>
+    private readonly List<string> early = [];
+    private const int MostEarly = 200;
 
     public ProcessLanguageTransport(Process process)
     {
@@ -32,7 +38,24 @@ public sealed class ProcessLanguageTransport : ILanguageTransport
     public string LastError => Volatile.Read(ref lastError);
 
     public event Action<JsonElement>? Received;
-    public event Action<string>? ErrorLine;
+    public event Action<string>? ErrorLine
+    {
+        add
+        {
+            string[] waiting;
+            lock (heard)
+            {
+                errorLine += value;
+                waiting = [.. early];
+                early.Clear();
+            }
+            foreach (string line in waiting) value?.Invoke(line);
+        }
+        remove
+        {
+            lock (heard) errorLine -= value;
+        }
+    }
     public event Action? Ended;
 
     public async Task SendAsync(JsonElement message, CancellationToken cancel)
@@ -57,7 +80,13 @@ public sealed class ProcessLanguageTransport : ILanguageTransport
         {
             if (string.IsNullOrWhiteSpace(line)) continue;
             Volatile.Write(ref lastError, line);
-            ErrorLine?.Invoke(line);
+            Action<string>? listening;
+            lock (heard)
+            {
+                listening = errorLine;
+                if (listening is null && early.Count < MostEarly) early.Add(line);
+            }
+            listening?.Invoke(line);
         }
     }
 

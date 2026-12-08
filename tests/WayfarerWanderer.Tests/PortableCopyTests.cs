@@ -33,7 +33,7 @@ public sealed class PortableCopyTests
             Assert.Equal(programs, ThisCopy.FolderOf(programs));
 
             File.WriteAllText(Path.Combine(programs, ThisCopy.DataName), "not a folder");
-            FormatException refused = Assert.Throws<FormatException>(() => ThisCopy.Of(programs, []));
+            FormatException refused = Assert.ThrowsAny<FormatException>(() => ThisCopy.Of(programs, []));
             Assert.Contains("is no folder", refused.Message, StringComparison.Ordinal);
             Assert.DoesNotContain("Passenger", refused.Message, StringComparison.Ordinal);
         }

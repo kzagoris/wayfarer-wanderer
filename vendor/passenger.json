@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/Zaneris/passenger.git",
-  "commit": "494009d7ea485f5e030bfe33bac83bb5a239e3be",
+  "commit": "018932bc5b3021976ac819b8cd07d55a4e0121b1",
   "keep": [
     ".editorconfig",
     ".gitattributes",
@@ -13,6 +13,7 @@
     "global.json",
     "nuget.config",
     "src/BannedSymbols.txt",
+    "src/Words.targets",
     "src/Passenger.Analyzers/",
     "src/Passenger.Core/",
     "src/Passenger.Dap/",

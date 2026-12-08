@@ -38,7 +38,7 @@ public sealed partial class EditorWindow
         foreach (LineSeparator separator in LineSeparators.All)
         {
             // The file's own is checked, and choosing it again changes nothing.
-            Actions.Registry.Add(new IdeAction(LineSeparatorAction(separator), separator.Title(), "Line Separators", _ =>
+            Actions.Registry.Add(new IdeAction(LineSeparatorAction(separator), LineSeparatorTitle(separator), "Line Separators", _ =>
             {
                 if (ShownFile is { } file && file.Separator != separator)
                 {
@@ -51,6 +51,14 @@ public sealed partial class EditorWindow
             });
         }
     }
+
+    /// <summary>A line separator's action title, as File Properties › Line Separators lists it.</summary>
+    private static string LineSeparatorTitle(LineSeparator separator) => separator switch
+    {
+        LineSeparator.CRLF => $"CRLF - Windows ({separator.Escaped()})",
+        LineSeparator.CR => $"CR - Classic Mac OS ({separator.Escaped()})",
+        _ => $"LF - Unix and macOS ({separator.Escaped()})",
+    };
 
     private static string LineSeparatorAction(LineSeparator separator) => separator switch
     {

@@ -20,9 +20,6 @@ public static class SdkTemporary
     /// <summary>The kind of a state's own folder that holds each process's (<see cref="UserTemporary.Of"/>).</summary>
     public const string Kind = "sdk";
 
-    /// <summary>The variables a program takes its temporary folder from: on Windows TMP, else TEMP; elsewhere TMPDIR.</summary>
-    private static readonly string[] Variables = OperatingSystem.IsWindows() ? ["TMP", "TEMP"] : ["TMPDIR"];
-
     /// <summary>The SDK's commands that build none of the person's projects nor run a program of theirs, so start no compiler
     /// server: templates, workloads, solutions, references and packages, NuGet's own, and what the SDK tells of itself.</summary>
     private static readonly HashSet<string> Commands = new(StringComparer.Ordinal)
@@ -45,11 +42,8 @@ public static class SdkTemporary
     /// <summary><see cref="Give(ProcessStartInfo)"/> of a given folder.</summary>
     internal static ProcessStartInfo Give(ProcessStartInfo start, string folder)
     {
-        if (!(start.Environment.TryGetValue(NuGetScratch.Variable, out string? named) && !string.IsNullOrEmpty(named)) && NuGetScratch.Shared() is { } scratch)
-        {
-            start.Environment[NuGetScratch.Variable] = scratch;
-        }
-        foreach (string variable in Variables)
+        NuGetScratch.Give(start);
+        foreach (string variable in UserTemporary.Variables)
         {
             start.Environment[variable] = folder;
         }

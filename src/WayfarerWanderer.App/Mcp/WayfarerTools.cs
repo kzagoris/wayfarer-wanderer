@@ -150,7 +150,7 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
             window.SourcePath is { } shown ? Relative(shown) : null)
         {
             Trust = session is null ? null : session.IsTrusted ? "trusted"
-                : $"{WorkspaceTrust.Untrusted}: no import, no language server and no build until the person trusts it (Trust Project)",
+                : $"{WorkspaceTrust.Untrusted.English}: no import, no language server and no build until the person trusts it (Trust Project)",
             Import = session is null ? null : session.IsImporting ? "importing"
                 : snapshot is null ? "not read: the import failed, or the folder is not trusted"
                 : session.IsStale ? "stale: the build files changed since the last import that read them" : "read",

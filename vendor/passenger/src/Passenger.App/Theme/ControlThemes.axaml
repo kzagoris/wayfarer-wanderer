@@ -1,6 +1,8 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-                    xmlns:app="using:Passenger.App">
+                    xmlns:app="using:Passenger.App"
+                    xmlns:editor="using:Passenger.Editor"
+                    xmlns:theme="using:Passenger.App.Theme">
     <!-- Passenger's own themes for the controls it draws whole, in place of Fluent's: in App.axaml's resources, which a
          control finds before the Fluent theme's. Shell.axaml restyles the rest. -->
 
@@ -14,11 +16,22 @@
         </Setter>
     </ControlTheme>
 
+    <!-- Every PathIcon drawn by a RowIcon, where every icon is drawn: one control in its template where Fluent's is four,
+         its colours as the theme's look of its icons draws them, and an icon a theme gives in Passenger's place drawn whole. -->
+    <ControlTheme x:Key="{x:Type PathIcon}" TargetType="PathIcon">
+        <Setter Property="Template">
+            <ControlTemplate>
+                <app:RowIcon Data="{TemplateBinding Data}" Foreground="{TemplateBinding Foreground}"
+                             Width="{TemplateBinding Width}" Height="{TemplateBinding Height}" />
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+
     <!-- Every scrollbar: a thin rounded thumb over what scrolls, no arrows, no track until the pointer is over it, shown
          only while there is something to scroll (a ScrollViewer's Auto, the editor's own rule). A ScrollViewer lays what it
          shows under its upright bar (Fluent's AllowAutoHide, on by default), so that bar takes no room of its own; a
-         sideways bar, and a text box's upright one, take their own while they show (Shell.axaml), so no row or line is
-         ever under one. -->
+         sideways bar, and a text box's or a card's upright one, take their own while they show (Shell.axaml), so no row
+         or line is ever under one. -->
 
     <!-- How broad a bar is, and its thumb at rest and under the pointer; the editor's bar is broader, as it carries the
          error stripe's marks. -->
@@ -28,7 +41,11 @@
     <x:Double x:Key="Passenger.ScrollThumbHoverSize">8</x:Double>
     <CornerRadius x:Key="Passenger.ScrollThumbRadius">4</CornerRadius>
 
+    <!-- The thumb stands where its track's value puts it, never rounded to the pixel: a drag moves the value by the
+         pointer's own distance, reckoned from where the thumb stands, so a rounded place would set the two a little further
+         apart at each step, until the thumb slipped from under the pointer. -->
     <ControlTheme x:Key="Passenger.ScrollThumbTheme" TargetType="Thumb">
+        <Setter Property="UseLayoutRounding" Value="False" />
         <Setter Property="Background" Value="{DynamicResource Passenger.ScrollThumb}" />
         <Setter Property="CornerRadius" Value="{DynamicResource Passenger.ScrollThumbRadius}" />
         <Setter Property="Template">
@@ -69,10 +86,10 @@
                                Orientation="{TemplateBinding Orientation}"
                                IsDirectionReversed="True">
                             <Track.DecreaseButton>
-                                <RepeatButton Name="PART_PageUpButton" Theme="{StaticResource Passenger.ScrollPageTheme}" AutomationProperties.Name="Page up" />
+                                <RepeatButton Name="PART_PageUpButton" Theme="{StaticResource Passenger.ScrollPageTheme}" editor:ShownWords.Name="{x:Static theme:ThemeWords.PageUp}" />
                             </Track.DecreaseButton>
                             <Track.IncreaseButton>
-                                <RepeatButton Name="PART_PageDownButton" Theme="{StaticResource Passenger.ScrollPageTheme}" AutomationProperties.Name="Page down" />
+                                <RepeatButton Name="PART_PageDownButton" Theme="{StaticResource Passenger.ScrollPageTheme}" editor:ShownWords.Name="{x:Static theme:ThemeWords.PageDown}" />
                             </Track.IncreaseButton>
                             <Thumb Theme="{StaticResource Passenger.ScrollThumbTheme}"
                                    Width="{DynamicResource Passenger.ScrollThumbSize}"
@@ -96,10 +113,10 @@
                                ViewportSize="{TemplateBinding ViewportSize}"
                                Orientation="{TemplateBinding Orientation}">
                             <Track.DecreaseButton>
-                                <RepeatButton Name="PART_PageUpButton" Theme="{StaticResource Passenger.ScrollPageTheme}" AutomationProperties.Name="Page left" />
+                                <RepeatButton Name="PART_PageUpButton" Theme="{StaticResource Passenger.ScrollPageTheme}" editor:ShownWords.Name="{x:Static theme:ThemeWords.PageLeft}" />
                             </Track.DecreaseButton>
                             <Track.IncreaseButton>
-                                <RepeatButton Name="PART_PageDownButton" Theme="{StaticResource Passenger.ScrollPageTheme}" AutomationProperties.Name="Page right" />
+                                <RepeatButton Name="PART_PageDownButton" Theme="{StaticResource Passenger.ScrollPageTheme}" editor:ShownWords.Name="{x:Static theme:ThemeWords.PageRight}" />
                             </Track.IncreaseButton>
                             <Thumb Theme="{StaticResource Passenger.ScrollThumbTheme}"
                                    Height="{DynamicResource Passenger.ScrollThumbSize}"

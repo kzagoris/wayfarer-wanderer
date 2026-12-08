@@ -325,7 +325,7 @@ public sealed class SitePicturesTests
                 await UntilAsync(() => session.IsPaused, "first breakpoint hit", window, cancel);
                 Assert.True(window.Actions.TryExecute(EditorActions.Continue));
                 await UntilAsync(() => session.IsPaused && window.DebugTool.Variables.Contains("name = \"Wanderer\""), "second breakpoint hit", window, cancel);
-                await UntilAsync(() => window.Editor.LineAnnotations.Any(a => a.Line == 9 && a.Text.Contains("Hello, Wanderer", StringComparison.Ordinal)), "inline debugger values", window, cancel);
+                await UntilAsync(() => window.Editor.LineAnnotations.Any(a => a.Line == 9 && a.Text.Shown.Contains("Hello, Wanderer", StringComparison.Ordinal)), "inline debugger values", window, cancel);
                 await SettleAsync(window, 5);
                 SaveFrame(window, Path.Combine(folder, "debugger.png"));
 

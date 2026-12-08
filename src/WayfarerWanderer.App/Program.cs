@@ -49,7 +49,7 @@ public partial class EditorApplication : Application
         {
             if (item.InputGesture is { } keys && e.NameScope.Find<TextBlock>("PART_InputGestureText") is { } shown)
             {
-                shown.Text = new Keystroke(keys.Key, keys.KeyModifiers).Display();
+                shown.Text = new Keystroke(keys.Key, keys.KeyModifiers).Display().Shown;
             }
         });
     }

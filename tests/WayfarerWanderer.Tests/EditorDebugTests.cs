@@ -79,9 +79,9 @@ public sealed class EditorDebugTests
             await Until(() => window.DebugTool.Variables.Contains("app.greeting = \"Hello\""), "the watch");
 
             // Inline values after the lines of main that name its variables.
-            await Until(() => window.Editor.LineAnnotations.Any(a => a.Line == 8 && a.Text == "answer: 42"), "the inline values");
-            Assert.Contains(window.Editor.LineAnnotations, a => a.Line == 11 && a.Text == "answer: 42");
-            Assert.Contains(window.Editor.LineAnnotations, a => a.Line == 7 && a.Text.StartsWith("args: ", StringComparison.Ordinal));
+            await Until(() => window.Editor.LineAnnotations.Any(a => a.Line == 8 && a.Text.Shown == "answer: 42"), "the inline values");
+            Assert.Contains(window.Editor.LineAnnotations, a => a.Line == 11 && a.Text.Shown == "answer: 42");
+            Assert.Contains(window.Editor.LineAnnotations, a => a.Line == 7 && a.Text.Shown.StartsWith("args: ", StringComparison.Ordinal));
 
             // Set Value on a local, then on an array's element; the inline values follow.
             VariableNode answer = Assert.Single(window.DebugTool.VariableNodes, node => node.Name == "answer");
@@ -90,7 +90,7 @@ public sealed class EditorDebugTests
             answer.IsEditing = false;
             await window.DebugTool.SetValueAsync(answer, "answer + 1");
             Assert.Equal("43", answer.Value);
-            await Until(() => window.Editor.LineAnnotations.Any(a => a.Line == 8 && a.Text == "answer: 43"), "the inline value set");
+            await Until(() => window.Editor.LineAnnotations.Any(a => a.Line == 8 && a.Text.Shown == "answer: 43"), "the inline value set");
             VariableNode first = primes.Children[0];
             Assert.Equal("primes[0]", first.Expression);
             await window.DebugTool.SetValueAsync(first, "11");
@@ -210,7 +210,7 @@ public sealed class EditorDebugTests
             Assert.Equal("main:3, App", window.DebugTool.Frames[0]);
             Assert.Contains("answer = 42", window.DebugTool.Variables);
             Assert.Equal(2, window.Breakpoints.ExecutionLine);
-            await Until(() => window.Editor.LineAnnotations.Any(a => a.Line == 1 && a.Text == "answer: 42"), "the inline values");
+            await Until(() => window.Editor.LineAnnotations.Any(a => a.Line == 1 && a.Text.Shown == "answer: 42"), "the inline values");
             VariableNode self = Assert.Single(window.DebugTool.VariableNodes, node => node.Name == "this");
             self.IsExpanded = true;
             await window.DebugTool.EvaluateAsync("answer + 1");

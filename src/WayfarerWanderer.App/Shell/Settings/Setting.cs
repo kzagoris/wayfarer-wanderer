@@ -429,7 +429,7 @@ public abstract class FontChoices
 
         public override FontFamily? Named(string name) => CodeFonts.Named(name);
 
-        public override string? WhyNot(string name) => CodeFonts.WhyNot(name);
+        public override string? WhyNot(string name) => CodeFonts.WhyNot(name)?.Shown;
 
         public override string Unusable(string name) => !CodeFonts.IsInstalled(name) ? "not installed"
             : CodeFonts.IsReadable(name.Trim()) ? "not monospaced" : "unreadable";

@@ -356,7 +356,7 @@ public sealed class CommitView : DockPanel, IOwnKeys
                 signTurned = true;
             }
         };
-        Button setUp = new() { Classes = { StyleClasses.Link }, Content = SigningFailure.SetUp, VerticalAlignment = VerticalAlignment.Center };
+        Button setUp = new() { Classes = { StyleClasses.Link }, Content = SigningFailure.SetUp.Shown, VerticalAlignment = VerticalAlignment.Center };
         setUp.Click += (_, _) => ActionRequested?.Invoke(this, AppActions.CommitSigning);
         WrapPanel options = new() { Margin = new Thickness(ListRow.TextStart, Gaps.Tight, ListRow.TextStart, 0), ItemSpacing = Gaps.Group, Children = { amend, signOff, sign, setUp } };
         unsigned = new TextBlock { TextWrapping = TextWrapping.Wrap, IsVisible = false, Margin = new Thickness(ListRow.TextStart, Gaps.Hair, ListRow.TextStart, 0) };
@@ -778,7 +778,7 @@ public sealed class CommitView : DockPanel, IOwnKeys
             ? (movesMessage.Text is { } typed && typed.Trim().Length > 0 ? typed : movesWritten) : null;
         CommitResult made = staging ? await vcs.CommitAsync(Chosen, Message, Amend, push, signing: Signing, staged: true)
             : await vcs.CommitAsync(Chosen, Message, Amend, push, signing: Signing, partial: partial, movesFirst: first);
-        bool notSigned = !made.Commit.Succeeded && made.Commit.Message.StartsWith(SigningFailure.Unsigned, StringComparison.Ordinal);
+        bool notSigned = !made.Commit.Succeeded && SigningFailure.Begins(made.Commit.Message);
         unsigned.Text = notSigned ? made.Commit.Message : null;
         unsigned.IsVisible = notSigned;
         if (!made.Commit.Succeeded)
@@ -963,7 +963,7 @@ public sealed class CommitView : DockPanel, IOwnKeys
         // Nothing of the form can be used before there is a repository, and the window is its empty state's.
         form.IsVisible = vcs.Repository is not null;
         underWay.IsVisible = vcs.Merge.UnderWay is not null;
-        underWayText.Text = vcs.Merge.UnderWay;
+        underWayText.Text = vcs.Merge.UnderWay?.Shown;
         continueRebase.IsVisible = vcs.Merge.Operation is MergeOperation.Rebase;
         abort.Content = AbortOf(vcs.Merge.Operation)?.Title;
         // A merge under way gives the commit that finishes it the message git wrote for it, until it ends.
@@ -1309,7 +1309,7 @@ public sealed class CommitView : DockPanel, IOwnKeys
     private static void ShowFile(ChangedFileRow line, FileChange change, Git? repository, bool underFolders = false)
     {
         // A change with nothing to commit here says why in its folder's place.
-        line.Show(change, repository, change.Uncommittable ?? (underFolders ? string.Empty : null));
+        line.Show(change, repository, change.Uncommittable?.Shown ?? (underFolders ? string.Empty : null));
         ToolTip.SetTip(line.Line, change.From is { } from ? $"{change.Kind}: {from} -> {change.Path}"
             : change.Uncommittable is { } why ? $"{change.Kind}: {change.Path}\n{why}"
             : $"{change.Kind}: {change.Path}");

@@ -40,7 +40,7 @@ public sealed class GitAttributesAssist(Func<Git?> repository) : IFileAssist
         }
         else
         {
-            items.AddRange(GitAttributeNames.All.Select(a => new AssistItem(a.Name, 10, a.From, a.Said)));
+            items.AddRange(GitAttributeNames.All.Select(a => new AssistItem(a.Name, 10, a.From, a.Said.Shown)));
             items.AddRange(MacrosIn(text).Select(m => new AssistItem(m, 10, "this file's macro", $"A macro this file defines ([attr]{m})")));
         }
         return items;
@@ -67,11 +67,11 @@ public sealed class GitAttributesAssist(Func<Git?> repository) : IFileAssist
             IReadOnlySet<(string Kind, string Name)>? declared = repository() is { } git ? await git.DriversAsync() : null;
             cancel.ThrowIfCancellationRequested();
             return code + (GitAttributeNames.Problem(name, value, declared)
-                ?? ValuesOf(name, declared).FirstOrDefault(v => v.Value == value).Said ?? GitAttributeNames.Of(name)?.Said ?? "An attribute neither git nor Linguist reads");
+                ?? ValuesOf(name, declared).FirstOrDefault(v => v.Value == value).Said ?? GitAttributeNames.Of(name)?.Said.Shown ?? "An attribute neither git nor Linguist reads");
         }
         if (GitAttributeNames.Of(name) is { } attribute)
         {
-            List<string> said = [attribute.Said];
+            List<string> said = [attribute.Said.Shown];
             if (attribute.Values.Count > 0 && attribute.Driver is null)
             {
                 said.Add($"Takes {Plural.Either([.. attribute.Values.Select(v => v.Value)])}");
@@ -98,7 +98,7 @@ public sealed class GitAttributesAssist(Func<Git?> repository) : IFileAssist
             {
                 if (written is { Valued: true, Mark: '\0' } && GitAttributeNames.Problem(text[written.Start..written.End], text[written.ValueStart..written.ValueEnd], declared) is { } why)
                 {
-                    marks.Add(new Marker(TextRange.FromBounds(written.ValueStart, written.ValueEnd), MarkerKind.Warning, why));
+                    marks.Add(new Marker(TextRange.FromBounds(written.ValueStart, written.ValueEnd), MarkerKind.Warning, why.Shown));
                 }
             }
         }
@@ -113,7 +113,7 @@ public sealed class GitAttributesAssist(Func<Git?> repository) : IFileAssist
         {
             return [];
         }
-        IEnumerable<(string, string)> own = attribute.Values.Select(v => (v.Value, attribute.Driver is null ? v.Said : $"Git's own {attribute.Name} driver: {v.Said}"));
+        IEnumerable<(string, string)> own = attribute.Values.Select(v => (v.Value, attribute.Driver is null ? v.Said.Shown : $"Git's own {attribute.Name} driver: {v.Said.Shown}"));
         return attribute.Driver is { } kind && declared is not null
             ? own.Concat(declared.Where(d => d.Kind == kind).Select(d => (d.Name, $"A {kind} driver git's configuration declares ([{kind} \"{d.Name}\"])")).Order())
             : own;

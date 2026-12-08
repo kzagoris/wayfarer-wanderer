@@ -22,7 +22,7 @@ public readonly record struct Keystroke(Key Key, KeyModifiers Modifiers)
             }
             else if (key is not null)
             {
-                throw new FormatException($"'{text}' names two keys");
+                throw new MalformedException(KeymapWords.TwoKeys(Words.Verbatim(text)));
             }
             else if (Typing(part) is { } typing)
             {
@@ -34,7 +34,7 @@ public readonly record struct Keystroke(Key Key, KeyModifiers Modifiers)
                 key = ParseKey(part);
             }
         }
-        return new Keystroke(key ?? KeyOf(modifiers) ?? throw new FormatException($"'{text}' names no key"), modifiers);
+        return new Keystroke(key ?? KeyOf(modifiers) ?? throw new MalformedException(KeymapWords.NoKey(Words.Verbatim(text))), modifiers);
     }
 
     /// <summary>A keystroke as a command line writes one, its parts joined by + ("cmd+shift+L", "meta+,"), each part as
@@ -60,19 +60,8 @@ public readonly record struct Keystroke(Key Key, KeyModifiers Modifiers)
         part.Equals("plus", StringComparison.OrdinalIgnoreCase) ? Typing("+")
         : part.Length == 1 && !char.IsAsciiLetterOrDigit(part[0]) && UsKeyboard.Value.TryGetValue(part[0], out Keystroke typed) ? typed : null;
 
-    /// <summary>Each of Avalonia's keys by where it is on a US keyboard, the first place for a key on two.</summary>
-    private static readonly Lazy<Dictionary<Key, PhysicalKey>> UsKeys = new(() =>
-    {
-        Dictionary<Key, PhysicalKey> keys = [];
-        foreach (PhysicalKey physical in Enum.GetValues<PhysicalKey>())
-        {
-            if (physical != PhysicalKey.None)
-            {
-                keys.TryAdd(physical.ToQwertyKey(), physical);
-            }
-        }
-        return keys;
-    });
+    /// <summary>Each of Avalonia's keys by where it is on a US keyboard.</summary>
+    private static readonly Lazy<Dictionary<Key, PhysicalKey>> UsKeys = new(QwertyKeys.Places);
 
     /// <summary>Each character the main keys of a US keyboard type but its letters and digits, by the key and whether Shift
     /// is held, as Avalonia's keys are laid out on one (what a key typed on it gives as text, read the other way).</summary>
@@ -146,16 +135,19 @@ public readonly record struct Keystroke(Key Key, KeyModifiers Modifiers)
     /// beside the one that types the same character.</summary>
     public bool IsOnKeypad => Keypad(Key) is not null;
 
-    /// <summary>For menus and tooltips: ⌘⇧L on macOS, Ctrl+Shift+L elsewhere, a key named as Rider's keymaps name it
-    /// (the Mac symbols for Return, Escape, Tab and the keys around them), and every keypad key as they name the
-    /// keypad's / (NumPad /, ⌨/ on macOS), so none reads as a main key.</summary>
-    public string Display()
+    /// <summary>For menus and tooltips, said in the language words are said in: ⌘⇧L on macOS, Ctrl+Shift+L elsewhere
+    /// (Strg+Umschalt+L in German), each key and modifier named as that language's keyboards name it (<see cref="KeyNames"/>),
+    /// the Mac symbols for Return, Escape, Tab and the keys around them, and every keypad key as the keypad's / is named
+    /// (NumPad /, ⌨/ on macOS), so none reads as a main key.</summary>
+    public Words Display() => Display(OperatingSystem.IsMacOS());
+
+    /// <summary><see cref="Display()"/> with macOS's symbols, or the names every other system shows.</summary>
+    internal Words Display(bool mac)
     {
-        bool mac = OperatingSystem.IsMacOS();
-        string key = Key switch
+        Words key = Key switch
         {
             _ when IsModifierAlone => string.Empty,
-            _ when Keypad(Key) is { } typed => mac ? $"⌨{typed}" : $"NumPad {typed}",
+            _ when Keypad(Key) is { } typed => mac ? $"⌨{typed}" : KeyNames.NumPad(typed.ToString()),
             Key.OemPeriod => ".",
             Key.OemComma => ",",
             Key.OemQuestion => "/",
@@ -167,54 +159,70 @@ public readonly record struct Keystroke(Key Key, KeyModifiers Modifiers)
             Key.OemPlus => "=",
             Key.OemMinus => "-",
             Key.OemTilde => "`",
-            Key.Back => mac ? "⌫" : "Backspace",
-            Key.Return => mac ? "⏎" : "Enter",
-            Key.Escape => mac ? "⎋" : "Escape",
-            Key.Tab => mac ? "⇥" : "Tab",
-            Key.Delete => mac ? "⌦" : "Delete",
-            Key.Home => mac ? "↖" : "Home",
-            Key.End => mac ? "↘" : "End",
-            Key.PageUp => mac ? "⇞" : "Page Up",
-            Key.PageDown => mac ? "⇟" : "Page Down",
+            Key.Back => mac ? "⌫" : KeyNames.Backspace,
+            Key.Return => mac ? "⏎" : KeyNames.Enter,
+            Key.Escape => mac ? "⎋" : KeyNames.Escape,
+            Key.Tab => mac ? "⇥" : KeyNames.Tab,
+            Key.Delete => mac ? "⌦" : KeyNames.Delete,
+            Key.Home => mac ? "↖" : KeyNames.Home,
+            Key.End => mac ? "↘" : KeyNames.End,
+            Key.PageUp => mac ? "⇞" : KeyNames.PageUp,
+            Key.PageDown => mac ? "⇟" : KeyNames.PageDown,
+            Key.Insert => KeyNames.Insert,
+            Key.Space => KeyNames.Space,
+            Key.Pause => KeyNames.Pause,
+            Key.Cancel => KeyNames.Break,
+            Key.Apps => KeyNames.Menu,
+            Key.CapsLock => KeyNames.CapsLock,
+            Key.NumLock => KeyNames.NumLock,
+            Key.Scroll => KeyNames.ScrollLock,
+            Key.PrintScreen => KeyNames.PrintScreen,
             Key.Up => "↑",
             Key.Down => "↓",
             Key.Left => "←",
             Key.Right => "→",
             >= Key.D0 and <= Key.D9 => ((char)('0' + (Key - Key.D0))).ToString(),
-            _ => Key.ToString(),
+            _ => Words.Named(Key),
         };
-        return Shown(Modifiers, key);
+        return Shown(Modifiers, key, mac);
     }
 
     /// <summary>Modifiers before what they are held with, as menus show them: ⌃⌥⇧⌘ on macOS, "Ctrl+Alt+Shift+Win+"
-    /// elsewhere (no + after them when nothing follows).</summary>
-    public static string Shown(KeyModifiers modifiers, string with)
+    /// elsewhere, each in the language words are said in (no + after them when nothing follows).</summary>
+    public static Words Shown(KeyModifiers modifiers, Words with) => Shown(modifiers, with, OperatingSystem.IsMacOS());
+
+    /// <summary><see cref="Shown(KeyModifiers, Words)"/> with macOS's symbols, or the names every other system shows.</summary>
+    internal static Words Shown(KeyModifiers modifiers, Words with, bool mac)
     {
-        if (OperatingSystem.IsMacOS())
+        if (mac)
         {
-            return (modifiers.HasFlag(KeyModifiers.Control) ? "⌃" : "") + (modifiers.HasFlag(KeyModifiers.Alt) ? "⌥" : "")
-                + (modifiers.HasFlag(KeyModifiers.Shift) ? "⇧" : "") + (modifiers.HasFlag(KeyModifiers.Meta) ? "⌘" : "") + with;
+            return Words.Joined(string.Empty, [.. Named(modifiers, (KeyModifiers.Control, "⌃"), (KeyModifiers.Alt, "⌥"), (KeyModifiers.Shift, "⇧"),
+                (KeyModifiers.Meta, "⌘")).Select(Words.Verbatim), with]);
         }
-        List<string> parts = [];
-        if (modifiers.HasFlag(KeyModifiers.Control)) { parts.Add("Ctrl"); }
-        if (modifiers.HasFlag(KeyModifiers.Alt)) { parts.Add("Alt"); }
-        if (modifiers.HasFlag(KeyModifiers.Shift)) { parts.Add("Shift"); }
-        if (modifiers.HasFlag(KeyModifiers.Meta)) { parts.Add("Win"); }
-        if (with.Length > 0)
+        List<Words> parts = Named(modifiers, (KeyModifiers.Control, KeyNames.Ctrl), (KeyModifiers.Alt, KeyNames.Alt), (KeyModifiers.Shift, KeyNames.Shift),
+            (KeyModifiers.Meta, KeyNames.Win));
+        if (!with.IsEmpty)
         {
             parts.Add(with);
         }
-        return string.Join('+', parts);
+        return Words.Joined("+", parts);
     }
 
     /// <summary>Modifiers as the notation writes them, in its order ("meta control alt shift").</summary>
-    internal static List<string> Notation(KeyModifiers modifiers)
+    internal static List<string> Notation(KeyModifiers modifiers) =>
+        Named(modifiers, (KeyModifiers.Meta, "meta"), (KeyModifiers.Control, "control"), (KeyModifiers.Alt, "alt"), (KeyModifiers.Shift, "shift"));
+
+    /// <summary>The names of the modifiers held, in the order the names are given.</summary>
+    private static List<T> Named<T>(KeyModifiers modifiers, params ReadOnlySpan<(KeyModifiers Modifier, T Name)> names)
     {
-        List<string> parts = [];
-        if (modifiers.HasFlag(KeyModifiers.Meta)) { parts.Add("meta"); }
-        if (modifiers.HasFlag(KeyModifiers.Control)) { parts.Add("control"); }
-        if (modifiers.HasFlag(KeyModifiers.Alt)) { parts.Add("alt"); }
-        if (modifiers.HasFlag(KeyModifiers.Shift)) { parts.Add("shift"); }
+        List<T> parts = [];
+        foreach ((KeyModifiers modifier, T name) in names)
+        {
+            if (modifiers.HasFlag(modifier))
+            {
+                parts.Add(name);
+            }
+        }
         return parts;
     }
 
@@ -305,7 +313,7 @@ public readonly record struct Keystroke(Key Key, KeyModifiers Modifiers)
         { Length: 1 } digit when char.IsAsciiDigit(digit[0]) => Key.D0 + (digit[0] - '0'),
         // Only a key's name: Enum.TryParse would also take "1000" or "Left,Up" as some other key.
         _ when char.IsAsciiLetter(name[0]) && name.All(char.IsAsciiLetterOrDigit) && Enum.TryParse(name, true, out Key parsed) && parsed != Key.None => parsed,
-        _ => throw new FormatException($"unknown key '{name}'"),
+        _ => throw new MalformedException(KeymapWords.UnknownKey(Words.Verbatim(name))),
     };
 }
 
@@ -314,6 +322,7 @@ public readonly record struct Keystroke(Key Key, KeyModifiers Modifiers)
 public sealed record Shortcut(Keystroke First, Keystroke? Second = null)
 {
     /// <summary>"meta K , meta C" is a chord and "shift , shift" a double tap; anything else is one keystroke.</summary>
+    [VerbatimWords("a keymap's own binding refused, which only a keymap written wrongly reaches and a bug report reads")]
     public static Shortcut Parse(string text)
     {
         string[] halves = text.Split(',', StringSplitOptions.TrimEntries);
@@ -331,10 +340,13 @@ public sealed record Shortcut(Keystroke First, Keystroke? Second = null)
     /// <summary>Whether this is a double tap of one modifier alone, which a menu cannot show as its keys.</summary>
     public bool IsDoubleTap => First.IsModifierAlone && Second == First;
 
-    /// <summary>For menus and tooltips: "⌘K, ⌘C" for a chord (Ctrl+K, Ctrl+C elsewhere), "⇧⇧" for a double tap
-    /// ("Double Shift" elsewhere).</summary>
-    public string Display() => IsDoubleTap ? (OperatingSystem.IsMacOS() ? First.Display() + First.Display() : $"Double {First.Display()}")
-        : Second is { } second ? $"{First.Display()}, {second.Display()}" : First.Display();
+    /// <summary>For menus and tooltips, said in the language words are said in: "⌘K, ⌘C" for a chord (Ctrl+K, Ctrl+C
+    /// elsewhere), "⇧⇧" for a double tap ("Double Shift" elsewhere).</summary>
+    public Words Display() => Display(OperatingSystem.IsMacOS());
+
+    /// <summary><see cref="Display()"/> with macOS's symbols, or the names every other system shows.</summary>
+    internal Words Display(bool mac) => IsDoubleTap ? (mac ? Words.Joined(string.Empty, First.Display(mac), First.Display(mac)) : KeyNames.DoubleTap(First.Display(mac)))
+        : Second is { } second ? Words.Joined(", ", First.Display(mac), second.Display(mac)) : First.Display(mac);
 
     public string Notation() => Second is { } second ? $"{First.Notation()} , {second.Notation()}" : First.Notation();
 
@@ -348,6 +360,7 @@ public sealed record Shortcut(Keystroke First, Keystroke? Second = null)
 /// and button5 the side buttons, Back and Forward. <see cref="Clicks"/> is which click of a run of them it is.</summary>
 public readonly record struct MouseShortcut(MouseButton Button, KeyModifiers Modifiers, int Clicks = 1)
 {
+    [VerbatimWords("a keymap's own gesture refused, which only a keymap written wrongly reaches and a bug report reads")]
     public static MouseShortcut Parse(string text)
     {
         KeyModifiers modifiers = KeyModifiers.None;
@@ -385,20 +398,23 @@ public readonly record struct MouseShortcut(MouseButton Button, KeyModifiers Mod
         _ => MouseButton.None,
     }, e.KeyModifiers, e.ClickCount);
 
-    /// <summary>For menus, tips and Settings: ⌥Click, ⇧⌘Click, Middle Click, ⌥Double-Click, Back Button on macOS; Alt+Click,
-    /// Ctrl+Shift+Click elsewhere.</summary>
-    public string Display()
+    /// <summary>For menus, tips and Settings, said in the language words are said in: ⌥Click, ⇧⌘Click, Middle Click,
+    /// ⌥Double-Click, Back Button on macOS; Alt+Click, Ctrl+Shift+Click elsewhere.</summary>
+    public Words Display() => Display(OperatingSystem.IsMacOS());
+
+    /// <summary><see cref="Display()"/> with macOS's symbols, or the names every other system shows.</summary>
+    internal Words Display(bool mac)
     {
-        string click = Clicks > 1 ? "Double-Click" : "Click";
-        string press = Button switch
+        bool twice = Clicks > 1;
+        Words press = Button switch
         {
-            MouseButton.Middle => $"Middle {click}",
-            MouseButton.Right => $"Right {click}",
-            MouseButton.XButton1 => Clicks > 1 ? $"Back Button {click}" : "Back Button",
-            MouseButton.XButton2 => Clicks > 1 ? $"Forward Button {click}" : "Forward Button",
-            _ => click,
+            MouseButton.Middle => twice ? KeyNames.MiddleDoubleClick : KeyNames.MiddleClick,
+            MouseButton.Right => twice ? KeyNames.RightDoubleClick : KeyNames.RightClick,
+            MouseButton.XButton1 => twice ? KeyNames.BackButtonDoubleClick : KeyNames.BackButton,
+            MouseButton.XButton2 => twice ? KeyNames.ForwardButtonDoubleClick : KeyNames.ForwardButton,
+            _ => twice ? KeyNames.DoubleClick : KeyNames.Click,
         };
-        return Keystroke.Shown(Modifiers, press);
+        return Keystroke.Shown(Modifiers, press, mac);
     }
 
     /// <summary>The notation <see cref="Parse"/> reads ("alt button1", "meta button1 doubleClick"), as a person's keymap
@@ -457,12 +473,7 @@ public sealed class Keymap
             if (MouseShortcut.IsMouse(text))
             {
                 MouseShortcut gesture = MouseShortcut.Parse(text);
-                Dictionary<MouseShortcut, string> presses = PressesOf(action);
-                if (presses.TryGetValue(gesture, out string? had) && had != action)
-                {
-                    throw new InvalidOperationException($"{Name}: {text} is bound to both {had} and {action}");
-                }
-                presses[gesture] = action;
+                Claim(PressesOf(action), gesture, text, action);
                 List<MouseShortcut> own = MouseListOf(action);
                 if (!own.Contains(gesture))
                 {
@@ -471,11 +482,7 @@ public sealed class Keymap
                 continue;
             }
             Shortcut shortcut = Shortcut.Parse(text);
-            if (byShortcut.TryGetValue(shortcut, out string? taken) && taken != action)
-            {
-                throw new InvalidOperationException($"{Name}: {text} is bound to both {taken} and {action}");
-            }
-            byShortcut[shortcut] = action;
+            Claim(byShortcut, shortcut, text, action);
             if (!byAction.TryGetValue(action, out List<Shortcut>? list))
             {
                 byAction[action] = list = [];
@@ -483,6 +490,18 @@ public sealed class Keymap
             list.Add(shortcut);
         }
         return this;
+    }
+
+    /// <summary>Binds a key or gesture to an action, refused where the keymap binds it to another, as a keymap gives each one
+    /// action.</summary>
+    [VerbatimWords("a keymap binding one key twice, which only a keymap written wrongly reaches and a bug report reads")]
+    private void Claim<T>(Dictionary<T, string> bound, T key, string text, string action) where T : notnull
+    {
+        if (bound.TryGetValue(key, out string? taken) && taken != action)
+        {
+            throw new InvalidOperationException($"{Name}: {text} is bound to both {taken} and {action}");
+        }
+        bound[key] = action;
     }
 
     /// <summary>Gives an action exactly these shortcuts and mouse shortcuts, as a person's keymap does: its own go, and one
@@ -501,15 +520,7 @@ public sealed class Keymap
         {
             byAction[action] = own = [];
         }
-        foreach (Shortcut shortcut in shortcuts.Distinct())
-        {
-            if (byShortcut.TryGetValue(shortcut, out string? taken) && taken != action && byAction.TryGetValue(taken, out List<Shortcut>? theirs))
-            {
-                theirs.Remove(shortcut);
-            }
-            byShortcut[shortcut] = action;
-            own.Add(shortcut);
-        }
+        Take(action, shortcuts, byShortcut, byAction, own);
         Dictionary<MouseShortcut, string> presses = PressesOf(action);
         List<MouseShortcut> mine = MouseListOf(action);
         foreach (MouseShortcut gesture in mine)
@@ -517,20 +528,27 @@ public sealed class Keymap
             presses.Remove(gesture);
         }
         mine.Clear();
-        foreach (MouseShortcut gesture in gestures.Distinct())
-        {
-            if (presses.TryGetValue(gesture, out string? taken) && taken != action && mouseByAction.TryGetValue(taken, out List<MouseShortcut>? theirs))
-            {
-                theirs.Remove(gesture);
-            }
-            presses[gesture] = action;
-            mine.Add(gesture);
-        }
+        Take(action, gestures, presses, mouseByAction, mine);
         return this;
     }
 
-    /// <summary>An action's own bindings over a parent keymap's, in keymap notation ("control X , control F",
-    /// "control button1"): replaces what the action had and takes each key from any action that had it; none unbinds it.</summary>
+    /// <summary>Gives an action shortcuts of a kind, keys or mouse gestures, each taken from any other action that had it.</summary>
+    private static void Take<T>(string action, IEnumerable<T> shortcuts, Dictionary<T, string> byShortcut, Dictionary<string, List<T>> byAction, List<T> own)
+        where T : notnull
+    {
+        foreach (T shortcut in shortcuts.Distinct())
+        {
+            if (byShortcut.TryGetValue(shortcut, out string? taken) && taken != action && byAction.TryGetValue(taken, out List<T>? theirs))
+            {
+                theirs.Remove(shortcut);
+            }
+            byShortcut[shortcut] = action;
+            own.Add(shortcut);
+        }
+    }
+
+    /// <summary>Gives an action a keymap's own list in place of what its parent gave it, keys and mouse shortcuts alike as
+    /// Rider's keymap files list them (none takes them all away), each taken from any action that had it.</summary>
     public Keymap Own(string action, params string[] shortcuts) =>
         Set(action, shortcuts.Where(t => !MouseShortcut.IsMouse(t)).Select(Shortcut.Parse), shortcuts.Where(MouseShortcut.IsMouse).Select(MouseShortcut.Parse));
 
@@ -596,7 +614,8 @@ public sealed class Keymap
 }
 
 /// <summary>Turns key presses into actions, holding the first half of a chord until the second, and a modifier tapped
-/// alone until it is tapped again (<see cref="Shortcut.IsDoubleTap"/>) within half a second, a double-click's time.</summary>
+/// alone until it is tapped again (<see cref="Shortcut.IsDoubleTap"/>) within half a second, a double-click's time, its
+/// action run as the second tap is let go, so a modifier tapped and then held for a shortcut runs nothing.</summary>
 /// <param name="keymap">The keymap the keys run.</param>
 /// <param name="timestamps">The clock the taps are told apart by, in timestamps of Stopwatch's, its own unless
 /// given.</param>
@@ -615,6 +634,9 @@ public sealed class KeymapDispatcher(Keymap keymap, Func<long>? timestamps = nul
     /// <summary>A modifier pressed alone and let go, nothing pressed since, and when it was let go.</summary>
     private (Keystroke Stroke, long At)? tapped;
 
+    /// <summary>A modifier pressed alone again in time after its tap, nothing pressed since: a double tap once let go.</summary>
+    private Keystroke? doubled;
+
     public Keymap Keymap { get; set; } = keymap;
 
     /// <summary>A chord's first keystroke was pressed, or the wait for its second ended.</summary>
@@ -631,7 +653,8 @@ public sealed class KeymapDispatcher(Keymap keymap, Func<long>? timestamps = nul
         shifted = false;
         if (IsModifierOnly(stroke.Key))
         {
-            return Tap(e, out consumed);
+            Tap(e);
+            return null;
         }
         Heard(e);
         if (IsAltGrTyping(e))
@@ -674,45 +697,50 @@ public sealed class KeymapDispatcher(Keymap keymap, Func<long>? timestamps = nul
         {
             held = null;
             tapped = null;
+            doubled = null;
         }
     }
 
-    /// <summary>A key let go: a modifier pressed alone and let go with nothing between is a tap, a double tap's first.</summary>
-    public void Release(KeyEventArgs e)
+    /// <summary>A key let go: a modifier pressed alone and let go with nothing between is a tap, a double tap's first, or
+    /// its second, whose action it answers; null for any other.</summary>
+    public string? Release(KeyEventArgs e)
     {
-        if (held is { } stroke && Keystroke.Alone(e.Key, KeyModifiers.None) == stroke)
+        Keystroke? second = doubled;
+        doubled = null;
+        if (held is not { } stroke || Keystroke.Alone(e.Key, KeyModifiers.None) != stroke)
         {
-            tapped = (stroke, now());
+            held = null;
+            return null;
         }
         held = null;
+        if (second == stroke)
+        {
+            return Keymap.ActionFor(new Shortcut(stroke, stroke));
+        }
+        tapped = (stroke, now());
+        return null;
     }
 
-    /// <summary>A modifier's key pressed: the double tap's action when it follows its first tap in time, else the start
-    /// of a tap; a key held down repeats its press, which starts nothing.</summary>
-    private string? Tap(KeyEventArgs e, out bool consumed)
+    /// <summary>A modifier's key pressed: a double tap's second when it follows its first tap in time and the keymap gives
+    /// the double tap an action, else the start of a tap; a key held down repeats its press, which starts nothing.</summary>
+    private void Tap(KeyEventArgs e)
     {
-        consumed = false;
         if (Keystroke.Alone(e.Key, e.KeyModifiers) is not { } stroke)
         {
             held = null;
             tapped = null;
-            return null;
+            doubled = null;
+            return;
         }
         if (held == stroke)
         {
-            return null;
+            return;
         }
         (Keystroke Stroke, long At)? first = tapped;
         tapped = null;
-        if (first is { } tap && tap.Stroke == stroke && Stopwatch.GetElapsedTime(tap.At, now()) <= DoubleTap
-            && Keymap.ActionFor(new Shortcut(stroke, stroke)) is { } action)
-        {
-            held = null;
-            consumed = true;
-            return action;
-        }
+        doubled = first is { } tap && tap.Stroke == stroke && Stopwatch.GetElapsedTime(tap.At, now()) <= DoubleTap
+            && Keymap.ActionFor(new Shortcut(stroke, stroke)) is not null ? stroke : null;
         held = stroke;
-        return null;
     }
 
     /// <summary>Forgets a chord's first keystroke and a modifier's first tap, so the next key is a key of its own.</summary>
@@ -720,6 +748,7 @@ public sealed class KeymapDispatcher(Keymap keymap, Func<long>? timestamps = nul
     {
         held = null;
         tapped = null;
+        doubled = null;
         if (pending is not null)
         {
             pending = null;
@@ -754,6 +783,7 @@ public sealed class KeymapDispatcher(Keymap keymap, Func<long>? timestamps = nul
     /// <inheritdoc cref="LeftAltHeld"/>
     private const ulong RightCtrlHeld = 0x4;
 
-    internal static bool IsModifierOnly(Key key) => key is Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl
+    /// <summary>Whether a key is a modifier's alone, which types nothing.</summary>
+    public static bool IsModifierOnly(Key key) => key is Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl
         or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin;
 }

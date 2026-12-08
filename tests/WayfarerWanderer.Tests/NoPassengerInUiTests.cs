@@ -24,6 +24,7 @@ public sealed partial class NoPassengerInUiTests
         ("vendor/passenger/src/Passenger.Core/UpdateFolders.cs", "Passenger/", "the prefix of the libraries' names in a deps.json, read, not shown"),
         ("vendor/passenger/src/Passenger.Core/ShellPath.cs", "# The .NET SDK Passenger installed", "the marker of the .NET SDK's line in a shell profile, which must match what Passenger wrote"),
         ("vendor/passenger/src/Passenger.Editor/FallbackFonts.cs", "fonts:Passenger", "the scheme of the editor's fallback font source, a key"),
+        ("vendor/passenger/src/Passenger.Core/Words.cs", "Passenger", "the name Words.ProductNamed looks for in a resource's message, to say Product.Name in its place"),
         ("src/WayfarerWanderer.App/Shell/Theme/ThemeSources.cs", "Passenger", "the look's ID as settings kept it before it was named Wayfarer, read to move it"),
         ("src/WayfarerWanderer.App/Shell/Theme/ThemeResources.cs", "Passenger.", "the prefix of the theme's resource keys"),
         ("src/WayfarerWanderer.App/Shell/Theme/ThemeFiles.cs", "Passenger.", "the prefix of the theme's resource keys, looked for in a theme file's token names"),
@@ -40,7 +41,7 @@ public sealed partial class NoPassengerInUiTests
             string relative = Path.GetRelativePath(Root, file).Replace('\\', '/');
             string text = File.ReadAllText(file);
             IEnumerable<Literal> literals = file.EndsWith(".axaml", StringComparison.Ordinal) ? MarkupWords(text) : CSharpLiterals(text);
-            foreach (Literal literal in literals.Where(l => Shown().IsMatch(l.Text)))
+            foreach (Literal literal in literals.Where(l => Shown().IsMatch(l.Text) && !IsVerbatimNote(text, l.At)))
             {
                 if (Allowed.Any(a => a.File == relative && a.Literal == literal.Text))
                 {
@@ -56,8 +57,47 @@ public sealed partial class NoPassengerInUiTests
         Assert.True(unused.Length == 0, "Allowances no literal needs:\n" + string.Join("\n", unused));
     }
 
+    /// <summary>The vendored libraries' words live in .resx files (each a resource's English message), which Words reads and
+    /// says with the product named as Wayfarer named it (<see cref="Passenger.Core.Words.ProductNamed"/>): no message that
+    /// names Passenger says it once read, and one read whole says Wayfarer's name.</summary>
+    [Fact]
+    public void NoResourceMessageSaysPassengerOnceRead()
+    {
+        Assert.Equal("Wayfarer Wanderer", Passenger.Core.Product.Name);
+        List<string> said = [];
+        int naming = 0;
+        foreach (string file in ScannedFiles(".resx"))
+        {
+            string relative = Path.GetRelativePath(Root, file).Replace('\\', '/');
+            foreach (System.Xml.Linq.XElement data in System.Xml.Linq.XDocument.Load(file).Root!.Elements("data"))
+            {
+                string message = (string?)data.Element("value") ?? string.Empty;
+                if (!Shown().IsMatch(message))
+                {
+                    continue;
+                }
+                naming++;
+                string read = Passenger.Core.Words.ProductNamed(message);
+                if (Shown().IsMatch(read))
+                {
+                    said.Add($"{relative}: {data.Attribute("name")?.Value}: {read}");
+                }
+            }
+        }
+        Assert.True(naming > 0, "No resource message names Passenger: the scan reads no .resx");
+        Assert.True(said.Count == 0, "Resource messages that still say Passenger once read:\n" + string.Join("\n", said));
+        string untrusted = Passenger.Core.WorkspaceTrust.Untrusted.English;
+        Assert.Contains("Wayfarer Wanderer", untrusted, StringComparison.Ordinal);
+        Assert.DoesNotMatch(Shown(), untrusted);
+    }
+
+    /// <summary>Whether a literal is a <c>[VerbatimWords("…")]</c> attribute's note: why its words are said as written, for
+    /// the libraries' analyzers and their developers, never shown.</summary>
+    private static bool IsVerbatimNote(string code, int at) =>
+        code.AsSpan(0, at).TrimEnd().EndsWith("VerbatimWords(", StringComparison.Ordinal);
+
     /// <summary>Wayfarer's own source and the vendored libraries its projects reference, followed through their references.</summary>
-    private static IEnumerable<string> ScannedFiles()
+    private static IEnumerable<string> ScannedFiles(params string[] extensions)
     {
         HashSet<string> projects = new(StringComparer.OrdinalIgnoreCase);
         Queue<string> waiting = new(Directory.EnumerateFiles(Path.Combine(Root, "src"), "*.csproj", SearchOption.AllDirectories));
@@ -83,7 +123,8 @@ public sealed partial class NoPassengerInUiTests
                 {
                     continue;
                 }
-                if (file.EndsWith(".cs", StringComparison.Ordinal) || file.EndsWith(".axaml", StringComparison.Ordinal))
+                if (extensions.Length == 0 ? file.EndsWith(".cs", StringComparison.Ordinal) || file.EndsWith(".axaml", StringComparison.Ordinal)
+                    : extensions.Any(e => file.EndsWith(e, StringComparison.Ordinal)))
                 {
                     yield return file;
                 }

@@ -281,16 +281,8 @@ public sealed partial class TerminalView
     {
         Cell head = line.Cells[from];
         CellStyle style = head.Style;
-        bool inverse = style.Flags.HasFlag(CellFlags.Inverse);
-        IBrush fore = drawn.Ink ?? Colour(style.Fore, foreground);
-        IBrush back = Colour(style.Back, background);
-        if (inverse)
-        {
-            (fore, back) = (back, fore);
-        }
-        double x = Pad + (from * cellWidth);
-        Rect area = new(x, 0, (to - from) * cellWidth, cellHeight);
-        IBrush? fill = chosen ? selection : style.Back != CellStyle.Default || inverse ? back : null;
+        (IBrush fore, Rect area, IBrush? fill) = Painted(style, from, to, chosen, isLink: false, drawn.Ink);
+        double x = area.X;
         if (fill is not null)
         {
             drawn.Parts.Add(new Part(area, fill));
@@ -303,6 +295,22 @@ public sealed partial class TerminalView
         {
             drawn.Parts.Add(new Part(new Rect(x + (share.X * area.Width), share.Y * cellHeight, share.Width * area.Width, share.Height * cellHeight), fore));
         }
+    }
+
+    /// <summary>A run of cells' text colour, place and fill: its style's colours (its line's ink in place of the style's
+    /// text colour, where <see cref="LineColour"/> gave one), swapped where it is inverse, a link's colour for its text, and
+    /// its background filled where chosen, inverse or given one.</summary>
+    private (IBrush Fore, Rect Area, IBrush? Fill) Painted(CellStyle style, int from, int to, bool chosen, bool isLink, IBrush? ink)
+    {
+        bool inverse = style.Flags.HasFlag(CellFlags.Inverse);
+        IBrush fore = isLink && !inverse ? link : ink ?? Colour(style.Fore, foreground);
+        IBrush back = Colour(style.Back, background);
+        if (inverse)
+        {
+            (fore, back) = (back, fore);
+        }
+        Rect area = new(Pad + (from * cellWidth), 0, (to - from) * cellWidth, cellHeight);
+        return (fore, area, chosen ? selection : style.Back != CellStyle.Default || inverse ? back : null);
     }
 
     private bool Linked(int column)
@@ -320,16 +328,8 @@ public sealed partial class TerminalView
     private void ShapeRun(Drawn drawn, TerminalLine line, int from, int to, Typeface plain, bool chosen, bool alone, bool isLink)
     {
         CellStyle style = line.Cells[from].Style;
-        bool inverse = style.Flags.HasFlag(CellFlags.Inverse);
-        IBrush fore = isLink && !inverse ? link : drawn.Ink ?? Colour(style.Fore, foreground);
-        IBrush back = Colour(style.Back, background);
-        if (inverse)
-        {
-            (fore, back) = (back, fore);
-        }
-        double x = Pad + (from * cellWidth);
-        Rect area = new(x, 0, (to - from) * cellWidth, cellHeight);
-        IBrush? fill = chosen ? selection : style.Back != CellStyle.Default || inverse ? back : null;
+        (IBrush fore, Rect area, IBrush? fill) = Painted(style, from, to, chosen, isLink, drawn.Ink);
+        double x = area.X;
         ReadOnlyMemory<char> text = drawn.Write(line, from, to);
         if (style.Flags.HasFlag(CellFlags.Hidden) || text.Span.Trim().IsEmpty)
         {

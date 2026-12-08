@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 
@@ -42,9 +43,9 @@ public static partial class Dotnet
         catch (System.ComponentModel.Win32Exception unstarted)
         {
             // Not started (its folder deleted since, say): it names no SDK.
-            throw new InvalidOperationException($"dotnet --version could not start: {unstarted.Message}", unstarted);
+            throw new RefusedOperationException(VersionNotStarted(SystemFailures.Of(unstarted)), unstarted);
         }
-        return version.Answer?.Trim() ?? throw new InvalidOperationException($"dotnet --version failed: {version.Said}");
+        return version.Answer?.Trim() ?? throw new RefusedOperationException(VersionFailed(Words.Verbatim(version.Said)));
     }
 
     /// <summary>Whether an SDK's dotnet build, publish or clean of a file-based program takes MSBuild's own switches beside
@@ -63,7 +64,7 @@ public static partial class Dotnet
 
     /// <summary>The global.json dotnet reads in a folder (the nearest over it) with its last write and length; empty for none.</summary>
     public static string GlobalJsonOver(string folder) =>
-        GlobalJsonIn(folder) is { } file ? $"{file.FullName}\n{file.LastWriteTimeUtc.Ticks}\n{file.Length}" : string.Empty;
+        GlobalJsonIn(folder) is { } file ? string.Create(CultureInfo.InvariantCulture, $"{file.FullName}\n{file.LastWriteTimeUtc.Ticks}\n{file.Length}") : string.Empty;
 
     /// <summary>Whether a dotnet working in the folder takes nothing a folder not trusted chose: the folder is trusted, and so
     /// is the one holding the global.json the host reads there, the nearest over it, whoever put it there (which
@@ -110,16 +111,13 @@ public static partial class Dotnet
     /// for this machine's.</summary>
     public static IReadOnlyList<string>? PlacesStandIn { get; set; }
 
-    /// <summary>What <see cref="Host"/> throws with no .NET command line found.</summary>
-    public const string NotFound = "No .NET command line found: install the .NET SDK, or set DOTNET_ROOT to where it is.";
-
     /// <summary>The name of the .NET command line's program on this system.</summary>
     public static string HostName => OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet";
 
     /// <summary>The <c>dotnet</c> of the installation <see cref="Use"/> chose, else the one that runs this app
     /// (framework-dependent, its runtime three folders under the host), else one on DOTNET_ROOT or the PATH, else where the
     /// installers put it; for a folder, the one its projects take (<see cref="Find(string?)"/>).</summary>
-    public static string Host(string? folder = null) => HostSearch is { } standIn ? standIn() : Find(folder)?.Host ?? throw new FileNotFoundException(NotFound);
+    public static string Host(string? folder = null) => HostSearch is { } standIn ? standIn() : Find(folder)?.Host ?? throw new DotnetMissingException(NotFound);
 
     /// <summary>The <c>dotnet</c> <see cref="Host"/> runs and where it was found; null with none.</summary>
     public static DotnetFound? Find()
@@ -379,6 +377,12 @@ public enum DotnetPlace
 
     /// <summary>Installed in a folder a global.json's sdk paths name.</summary>
     GlobalJson,
+}
+
+/// <summary>No .NET installation was found to run a <c>dotnet</c> command: why, in each reader's language.</summary>
+public sealed class DotnetMissingException(Words why) : FileNotFoundException(why.English), IWordedFailure
+{
+    public Words Why { get; } = why;
 }
 
 /// <summary>A <c>dotnet</c> found, and how.</summary>

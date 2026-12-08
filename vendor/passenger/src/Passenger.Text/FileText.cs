@@ -106,6 +106,12 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
         : bytes.StartsWith((ReadOnlySpan<byte>)[0xFE, 0xFF]) ? Encoding.BigEndianUnicode
         : null;
 
+    /// <summary>A file's bytes as text in the encoding the BOM they start with says, left out, or else as UTF-8, a byte it
+    /// does not read becoming its replacement character, as a reader that looks for a BOM reads them: decoded at their
+    /// length into one string, with no buffer grown on the way.</summary>
+    public static string Decoded(ReadOnlySpan<byte> bytes) =>
+        Bom(bytes) is { } marked ? marked.GetString(bytes[Preamble(marked).Length..]) : Encoding.UTF8.GetString(bytes);
+
     /// <summary>A file's bytes read in an encoding, leaving out the BOM they start with when it is that encoding's; a
     /// byte it does not read becomes its replacement character.</summary>
     public static FileText Decode(byte[] bytes, Encoding encoding)
@@ -160,26 +166,16 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
         : new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 0);
 
     /// <summary>The bytes the last save of a file still landing lands, or null when none is.</summary>
-    private static byte[]? LandingBytes(string path)
-    {
-        lock (Landing)
-        {
-            if (Landing.Count == 0)
-            {
-                return null;
-            }
-        }
-        string target = Path.GetFullPath(AtomicFile.Target(path));
-        lock (Landing)
-        {
-            return Landing.TryGetValue(target, out (Task<Exception?> Last, int Count, byte[] Bytes) landing) ? landing.Bytes : null;
-        }
-    }
+    private static byte[]? LandingBytes(string path) => LandingOf(path)?.Bytes;
 
     /// <summary>The save of a file still landing last, which ends once it has, with what kept it from landing (or null);
     /// null when none is. A save Windows refuses while another program holds the file lands off the caller's thread, the
     /// saves of that file made meanwhile after it, in order.</summary>
-    public static Task<Exception?>? Landed(string path)
+    public static Task<Exception?>? Landed(string path) => LandingOf(path)?.Last;
+
+    /// <summary>A file's save still landing, by the file a link names; null when none is, asked without the file's target
+    /// where no save is landing at all.</summary>
+    private static (Task<Exception?> Last, int Count, byte[] Bytes)? LandingOf(string path)
     {
         lock (Landing)
         {
@@ -191,7 +187,7 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
         string target = Path.GetFullPath(AtomicFile.Target(path));
         lock (Landing)
         {
-            return Landing.TryGetValue(target, out (Task<Exception?> Last, int Count, byte[] Bytes) landing) ? landing.Last : null;
+            return Landing.TryGetValue(target, out (Task<Exception?> Last, int Count, byte[] Bytes) landing) ? landing : null;
         }
     }
 
@@ -256,13 +252,19 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
     public static event Action<string>? Writing;
 
     /// <summary>A file a save wrote, once it holds the bytes written: its path as given, what it held before (null when
-    /// there was no file, or it was too large to keep or could not be read) and the bytes. Local History keeps both.
-    /// Raised on the saving thread, or the pool's for a save that landed later (<see cref="Landed(string)"/>).</summary>
-    public static event Action<string, byte[]?, byte[]>? Wrote;
+    /// there was no file, or it was too large to keep or could not be read) and the bytes (null for a file written as it
+    /// was made, <see cref="WriteAsync"/>, too large to keep). Local History keeps both. Raised on the saving thread, or the
+    /// pool's for a save that landed later (<see cref="Landed(string)"/>).</summary>
+    public static event Action<string, byte[]?, byte[]?>? Wrote;
 
     /// <summary>A save's temporary file, holding the save's bytes, about to take its file's place: raised on the saving
     /// thread, for a test of what hears the temporary file while a slow disk keeps it there.</summary>
     public static event Action<string>? Placing;
+
+    /// <summary>Whether a path lies in a store of secrets a tool keeps (.NET's user secrets, Aspire's), as the App names them:
+    /// on macOS and Linux each folder a write makes there is only its owner's to enter, and each file written there, new or
+    /// not, only its owner's to read, as those tools make each. None where unset.</summary>
+    public static Func<string, bool>? Secret { get; set; }
 
     /// <summary>How large a file's content Local History keeps, and so reads before a save writes over it.</summary>
     public const int KeptLimit = 20 * 1024 * 1024;
@@ -282,35 +284,37 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
     public static bool IsSaving(ReadOnlySpan<char> path) => path.EndsWith(SaveSuffix, StringComparison.Ordinal);
 
     /// <summary>Writes through a temporary file beside the target, so a failed write never leaves a half-written one; a
-    /// symlink is written through to its target, the file keeps what it was (<see cref="Over"/>), one deleted since it
-    /// was opened is written anew, a read-only one refused. A text the encoding cannot hold is written as UTF-8, the
-    /// result saying so; a CR file (<paramref name="crBreaks"/>) has each break written as '\r'.</summary>
-    /// <param name="makeFolder">Whether a gone folder is made again for it (<see cref="FolderGoneException"/>).</param>
-    public static (FileText Written, string? Converted) Save(string path, string text, Encoding encoding, bool bom, bool crBreaks = false, bool makeFolder = true)
+    /// symlink is written through to its target, the file keeps what it was (<see cref="Over"/>) or is made only its owner's
+    /// (<paramref name="ownersAlone"/>, <see cref="ModeOf"/>), one new or deleted since it was opened is made, a read-only one
+    /// refused. A text the encoding cannot hold is written as UTF-8, the result saying so; a CR file (<paramref name="crBreaks"/>)
+    /// has each break written as '\r'. A folder gone is made again only given <paramref name="makeFolder"/> (<see cref="FolderGoneException"/>).</summary>
+    public static (FileText Written, Words? Converted) Save(string path, string text, Encoding encoding, bool bom, bool crBreaks = false, bool makeFolder = true,
+        bool ownersAlone = false)
     {
         string? unheld = Unheld(encoding, text);
         FileText written = unheld is null ? new FileText(text, encoding, bom, crBreaks) : new FileText(text, new UTF8Encoding(false), false, crBreaks);
         Writing?.Invoke(path);
-        Write(path, Encoded(text, written.Encoding, written.HasBom, crBreaks), written.Encoding, makeFolder);
+        Write(path, Encoded(text, written.Encoding, written.HasBom, crBreaks), written.Encoding, makeFolder, ownersAlone);
         return (written, Converted(path, encoding, bom, unheld));
     }
 
     /// <summary>What a save says of a text its encoding could not hold, written as UTF-8; null where it held it all.</summary>
-    private static string? Converted(string path, Encoding encoding, bool bom, string? unheld) =>
-        unheld is null ? null : $"{Path.GetFileName(path)} was saved as UTF-8: {FileEncoding.Of(encoding, bom).Name} cannot hold '{unheld}'";
+    private static Words? Converted(string path, Encoding encoding, bool bom, string? unheld) =>
+        unheld is null ? null : TextWords.SavedAsUtf8(Path.GetFileName(path), FileEncoding.Of(encoding, bom).Name, unheld);
 
     /// <summary>Writes a file the IDE makes as its .editorconfig asks, as <see cref="Save"/> writes: each of the text's breaks
     /// as <c>end_of_line</c> says (else '\n'), in the encoding <c>charset</c> names (else UTF-8 without a BOM).</summary>
-    public static (FileText Written, string? Converted) SaveNew(string path, string text)
+    /// <param name="ownersAlone">As <see cref="Save"/>'s.</param>
+    public static (FileText Written, Words? Converted) SaveNew(string path, string text, bool ownersAlone = false)
     {
         (string conventional, FileEncoding charset, bool crBreaks) = Conventional(path, text);
-        return Save(path, conventional, charset.Encoding, charset.Bom, crBreaks);
+        return Save(path, conventional, charset.Encoding, charset.Bom, crBreaks, ownersAlone: ownersAlone);
     }
 
     /// <summary>Writes a file the IDE makes, as <see cref="SaveNew"/> does, only where no file is there yet: one there
     /// already, or made by another program while this one is written, is left as it is. What was written, or null where a
     /// file was there.</summary>
-    public static (FileText Written, string? Converted)? SaveNewOnly(string path, string text)
+    public static (FileText Written, Words? Converted)? SaveNewOnly(string path, string text)
     {
         if (File.Exists(path) || new FileInfo(path).LinkTarget is not null)
         {
@@ -320,10 +324,11 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
         string? unheld = Unheld(charset.Encoding, conventional);
         FileText written = unheld is null ? new FileText(conventional, charset.Encoding, charset.Bom, crBreaks) : new FileText(conventional, new UTF8Encoding(false), false, crBreaks);
         byte[] bytes = Encoded(conventional, written.Encoding, written.HasBom, crBreaks);
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        string full = Path.GetFullPath(path);
+        MadeFolder(Path.GetDirectoryName(full)!);
         bool placed = false;
         Writing?.Invoke(path);
-        AtomicFile.Write(path, bytes, null, SaveSuffix, (temporary, at) => placed = AtomicFile.MoveNew(temporary, at));
+        AtomicFile.Write(path, bytes, ModeOf(full), SaveSuffix, (temporary, at) => placed = AtomicFile.MoveNew(temporary, at));
         if (!placed)
         {
             return null;
@@ -341,10 +346,73 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
         return (LineEndings.In(text, separator.Held()), conventions.Charset ?? FileEncoding.Utf8, separator == LineSeparator.CR);
     }
 
+    /// <summary>Writes a file whole as <paramref name="fill"/> makes its bytes in <paramref name="encoding"/> (an export's rows),
+    /// never held whole, as <see cref="Save"/> writes, through a temporary file put in its place where <paramref name="placing"/>,
+    /// told the bytes written, runs the put it is given (in a command of Undo), told where the file it replaces went if set
+    /// aside first (the Trash): a read-only file refused, its metadata kept, Local History told what it held and holds (<see
+    /// cref="KeptLimit"/>). A failure or a stop of the fill's is thrown, the file left as it was, as where the put never runs.</summary>
+    public static Task WriteAsync(string path, Encoding encoding, Func<Stream, Task> fill, Func<long, Action<string?>, Task> placing)
+    {
+        string target = Path.GetFullPath(AtomicFile.Target(path));
+        bool moved = false;
+        string? aside = null;
+        return AtomicFile.WriteAsync(target, fill, ModeOf(target), SaveSuffix, (temporary, at) =>
+        {
+            moved = true;
+            if (OperatingSystem.IsMacOS() && (aside ?? at) is var had && File.Exists(had))
+            {
+                MacFileMetadata.Copy(had, temporary, encoding);
+            }
+            Placing?.Invoke(temporary);
+            Over(temporary, at);
+        }, (written, put) => placing(written, setAside =>
+        {
+            aside = setAside;
+            Writing?.Invoke(path);
+            if (new FileInfo(target) is { Exists: true, IsReadOnly: true })
+            {
+                throw new ReadOnlyFileException(path);
+            }
+            byte[]? before = Wrote is not null && File.Exists(aside ?? target) ? Before(aside ?? target) : null;
+            put();
+            if (!moved && OperatingSystem.IsMacOS())
+            {
+                MacFileMetadata.Encoded(target, encoding);
+            }
+            Wrote?.Invoke(path, before, Wrote is not null ? Before(target) : null);
+        }));
+    }
+
+    /// <summary>A text's bytes and their encoding as the IDE writes a file whole with it (an export, <see cref="WriteAsync"/>):
+    /// over the file there as it was stored (<see cref="SaveOver"/>), else as its .editorconfig asks a new one
+    /// (<see cref="SaveNew"/>); a text the encoding cannot hold as UTF-8.</summary>
+    public static (byte[] Bytes, Encoding Encoding) Whole(string path, string text)
+    {
+        string written = text;
+        Encoding encoding;
+        bool bom;
+        bool crBreaks;
+        if (File.Exists(path) && Load(path) is { } had)
+        {
+            (encoding, bom, crBreaks) = (had.Encoding, had.HasBom, had.CrBreaks);
+        }
+        else
+        {
+            (string conventional, FileEncoding charset, bool breaks) = Conventional(path, text);
+            (written, encoding, bom, crBreaks) = (conventional, charset.Encoding, charset.Bom, breaks);
+        }
+        if (Unheld(encoding, written) is not null)
+        {
+            (encoding, bom) = (new UTF8Encoding(false), false);
+        }
+        return (Encoded(written, encoding, bom, crBreaks), encoding);
+    }
+
     /// <summary>Writes a file's new text as the file was stored (<paramref name="had"/>), as <see cref="Save"/> writes: its
     /// encoding and byte order mark, and a CR file's breaks as '\r'.</summary>
-    public static (FileText Written, string? Converted) SaveOver(string path, FileText had, string text) =>
-        Save(path, text, had.Encoding, had.HasBom, had.CrBreaks);
+    /// <param name="ownersAlone">As <see cref="Save"/>'s.</param>
+    public static (FileText Written, Words? Converted) SaveOver(string path, FileText had, string text, bool ownersAlone = false) =>
+        Save(path, text, had.Encoding, had.HasBom, had.CrBreaks, ownersAlone: ownersAlone);
 
     /// <summary>The line break its text holds, which what is added to it takes: "\r\n" where its first line ends so, else
     /// '\n' (a CR file's, held so).</summary>
@@ -363,7 +431,7 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
     public static void Restore(string path, byte[] bytes)
     {
         Writing?.Invoke(path);
-        Write(path, bytes, null, makeFolder: true);
+        Write(path, bytes, null, makeFolder: true, ownersAlone: false);
     }
 
     /// <summary>Whether a file (through a symlink, its target) is there and marked read-only, as Perforce and TFVC mark a
@@ -389,8 +457,47 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
         File.SetAttributes(target, File.GetAttributes(target) & ~FileAttributes.ReadOnly);
     }
 
+    private const UnixFileMode OwnersFile = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+
+    private const UnixFileMode OwnersFolder = OwnersFile | UnixFileMode.UserExecute;
+
+    private const UnixFileMode Others = UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute
+        | UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute;
+
+    /// <summary>The mode a write gives a file (a full path) on macOS and Linux: only its owner's to read and write where it lies
+    /// in a store of secrets (<see cref="Secret"/>), its writer asks so (<paramref name="ownersAlone"/>), or it is new in a
+    /// folder only its owner may enter, so it is as private as its folder from its making; else the mode it had, or none, the
+    /// system's default, for a new one. None on Windows, where a new file takes its folder's access and one written over keeps its own.</summary>
+    private static UnixFileMode? ModeOf(string target, bool ownersAlone = false)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return null;
+        }
+        if (ownersAlone || Secret?.Invoke(target) == true)
+        {
+            return OwnersFile;
+        }
+        return File.Exists(target) ? File.GetUnixFileMode(target)
+            : (File.GetUnixFileMode(Path.GetDirectoryName(target)!) & Others) == 0 ? OwnersFile : null;
+    }
+
+    /// <summary>Makes the folder a new file goes in, with each above it not there: in a store of secrets (<see cref="Secret"/>)
+    /// only its owner's to enter on macOS and Linux, as the tools that keep them make theirs.</summary>
+    private static void MadeFolder(string folder)
+    {
+        if (!OperatingSystem.IsWindows() && Secret?.Invoke(folder) == true)
+        {
+            Directory.CreateDirectory(folder, OwnersFolder);
+        }
+        else
+        {
+            Directory.CreateDirectory(folder);
+        }
+    }
+
     /// <param name="encoding">What the text was written in; null for bytes put back as a file had them.</param>
-    private static void Write(string path, byte[] bytes, Encoding? encoding, bool makeFolder)
+    private static void Write(string path, byte[] bytes, Encoding? encoding, bool makeFolder, bool ownersAlone)
     {
         bool there = File.Exists(path) || new FileInfo(path).LinkTarget is not null;
         string target = AtomicFile.Target(path);
@@ -401,15 +508,15 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
             {
                 throw new FolderGoneException(folder);
             }
-            Directory.CreateDirectory(folder);
+            MadeFolder(folder);
         }
         else if (new FileInfo(target) is { Exists: true, IsReadOnly: true })
         {
             // A move over it would replace it on macOS and Linux, where only its folder's permissions are asked.
             throw new ReadOnlyFileException(path);
         }
-        UnixFileMode? mode = !OperatingSystem.IsWindows() && File.Exists(target) ? File.GetUnixFileMode(target) : null;
         target = Path.GetFullPath(target);
+        UnixFileMode? mode = ModeOf(target, ownersAlone);
         lock (Landing)
         {
             if (Landing.TryGetValue(target, out (Task<Exception?> Last, int Count, byte[] Bytes) earlier))
@@ -444,7 +551,7 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
         AtomicFile.Write(target, bytes, mode, SaveSuffix, (temporary, at) =>
         {
             moved = true;
-            if (mode is not null && OperatingSystem.IsMacOS())
+            if (OperatingSystem.IsMacOS() && File.Exists(at))
             {
                 MacFileMetadata.Copy(at, temporary, encoding);
             }
@@ -553,8 +660,8 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
     }
 
     /// <summary>Puts the written file in the target's place: a move (<see cref="AtomicFile.Move"/>), but on Windows over a
-    /// target with what a move would lose (<see cref="WindowsFileMetadata.MoveKeeps"/>: its attributes, its own ACL, its
-    /// streams, Zone.Identifier's too), where ReplaceFile keeps them. The old file it sets aside meanwhile is named as a
+    /// target with what a move would lose (<see cref="WindowsFileMetadata.MoveKeeps"/>: its attributes, its streams,
+    /// Zone.Identifier's too, an owner or ACL of its own the written file could not be given), where ReplaceFile keeps them. The old file it sets aside meanwhile is named as a
     /// save's own (<see cref="IsSaving(string)"/>), never as a file come and gone, and deleted once the new one has its place.</summary>
     private static void Over(string temporary, string target)
     {
@@ -643,19 +750,33 @@ public sealed record FileText(string Text, Encoding Encoding, bool HasBom, bool 
     /// <summary>How the file stored as <paramref name="encoding"/>, with a BOM or without, differs from how this text is
     /// stored, in words: "Byte order mark added" or "removed", or "Encoding changed from UTF-8 to UTF-16 LE"; null where
     /// both store these characters as the same bytes.</summary>
-    public string? StoredChange(Encoding encoding, bool bom) =>
+    public Words? StoredChange(Encoding encoding, bool bom) =>
         IsStoredAs(encoding, bom) ? null
-        : encoding.CodePage == Encoding.CodePage ? (bom ? "Byte order mark added" : "Byte order mark removed")
-        : $"Encoding changed from {EncodingName} to {FileEncoding.Of(encoding, bom).Name}";
+        : encoding.CodePage == Encoding.CodePage ? (bom ? TextWords.ByteOrderMarkAdded : TextWords.ByteOrderMarkRemoved)
+        : TextWords.EncodingChanged(EncodingName, FileEncoding.Of(encoding, bom).Name);
 
     private byte[] Bytes(Encoding encoding, bool bom) => [.. bom ? Preamble(encoding) : [], .. encoding.GetBytes(Text)];
 }
 
 /// <summary>A save refused because the file's folder is no longer there (moved, renamed or deleted by another program),
 /// which only a save the person asked for makes again, so an autosave never brings back a folder moved away: an
-/// IOException, so every writer's failure says it.</summary>
-public sealed class FolderGoneException(string folder) : IOException($"its folder {Path.GetFileName(folder)} was moved or deleted, and only Save makes it again");
+/// IOException, so every writer's failure says it, its words kept (<see cref="Why"/>).</summary>
+public sealed class FolderGoneException(string folder) : IOException(TextWords.FolderGone(Path.GetFileName(folder)).English), IWordedFailure
+{
+    public Words Why { get; } = TextWords.FolderGone(Path.GetFileName(folder));
+}
 
 /// <summary>A write refused because the file is read-only (<see cref="FileText.IsReadOnly"/>), which only the person's
-/// Clear Read-Only Status makes writable: an IOException, so every writer's failure says it.</summary>
-public sealed class ReadOnlyFileException(string path) : IOException($"{Path.GetFileName(path)} is read-only");
+/// Clear Read-Only Status makes writable: an IOException, so every writer's failure says it, its words kept
+/// (<see cref="Why"/>).</summary>
+public sealed class ReadOnlyFileException(string path) : IOException(TextWords.FileReadOnly(Path.GetFileName(path)).English), IWordedFailure
+{
+    public Words Why { get; } = TextWords.FileReadOnly(Path.GetFileName(path));
+}
+
+/// <summary>A file Passenger was to read or change as text that does not read as text: an IOException, so every reader's
+/// failure says it, its words kept (<see cref="Why"/>).</summary>
+public sealed class NotTextFileException(string path) : IOException(TextWords.NotTextFile(Path.GetFileName(path)).English), IWordedFailure
+{
+    public Words Why { get; } = TextWords.NotTextFile(Path.GetFileName(path));
+}

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Passenger.Core;
 using Passenger.Text;
@@ -52,7 +53,7 @@ public sealed record VimRequest(VimRequestKind Kind, string? Path = null, int Co
 public sealed partial class Vim
 {
     /// <summary>The motions that jump: the place they leave is the mark ' and goes behind in the host's places.</summary>
-    private static readonly HashSet<string> Jumping = ["G", "gg", "%", "(", ")", "{", "}", "n", "N", "*", "#", "g*", "g#", "H", "M", "L", "'", "`"];
+    private static readonly HashSet<string> Jumping = ["G", "gg", "%", "(", ")", "{", "}", "[[", "]]", "[]", "][", "[(", "])", "[{", "]}", "n", "N", "*", "#", "g*", "g#", "H", "M", "L", "'", "`"];
 
     /// <summary>The command line under way: its prompt (: / ?), what is typed, the keys of the command it ends (a count,
     /// an operator) and the history entry Up and Down show.</summary>
@@ -113,7 +114,7 @@ public sealed partial class Vim
         List<string> keys = [.. pending];
         pending.Clear();
         int count = prompt == ':' && keys.Count > 0 ? int.Parse(string.Concat(keys), System.Globalization.CultureInfo.InvariantCulture) : 0;
-        string text = count > 1 ? $".,.+{count - 1}" : count == 1 ? "." : start;
+        string text = count > 1 ? string.Create(CultureInfo.InvariantCulture, $".,.+{count - 1}") : count == 1 ? "." : start;
         commandLine = (prompt, new StringBuilder(text), prompt == ':' ? [] : keys, 0);
         return VimResult.Held;
     }
@@ -180,7 +181,7 @@ public sealed partial class Vim
         {
             if (Registers.LastSearch is not { } last)
             {
-                return Said("E35: No previous regular expression");
+                return Said(VimWords.NoPreviousPattern);
             }
             pattern = last.Pattern;
         }
@@ -218,11 +219,11 @@ public sealed partial class Vim
         return -1;
     }
 
-    private static VimResult Said(string message, bool error = true) => new(true) { Message = message, MessageIsError = error };
+    private static VimResult Said(Words message, bool error = true) => new(true) { Message = message, MessageIsError = error };
 
     /// <summary>The query the editor's own find takes for a Vim pattern, case as the options and the pattern say; null
     /// with why where it can't be read.</summary>
-    private SearchQuery? QueryOf(string pattern, out string? problem, bool smartCase = true)
+    private SearchQuery? QueryOf(string pattern, out Words? problem, bool smartCase = true)
     {
         VimPattern read = VimPatterns.Translate(pattern, Options.IgnoreCase, smartCase && Options.SmartCase);
         problem = read.Problem;
@@ -230,7 +231,7 @@ public sealed partial class Vim
     }
 
     /// <summary>Every match of a query in the text, by the editor's own find, kept while the text and query stand.</summary>
-    private IReadOnlyList<TextRange>? Matches(TextSnapshot text, SearchQuery query, out string? problem)
+    private IReadOnlyList<TextRange>? Matches(TextSnapshot text, SearchQuery query, out Words? problem)
     {
         problem = null;
         if (found is { } kept && ReferenceEquals(kept.Text, text) && kept.Regex == query.Text && kept.MatchCase == query.MatchCase)
@@ -248,27 +249,29 @@ public sealed partial class Vim
     }
 
     /// <summary>n and N (and / and ? through them): the <paramref name="n"/>th match from the caret in the last search's
-    /// direction (the other for N), wrapping past the text's end where wrapscan allows, its offset applied.</summary>
+    /// direction (the other for N), wrapping past the text's end where wrapscan allows, its offset applied; from a closed
+    /// fold, from its end going forward and its start going back, so no match in it is found first.</summary>
     private VimTarget? SearchTarget(TextSnapshot text, int caret, int n, bool reverse)
     {
         searchSaid = null;
         if (Registers.LastSearch is not { } last)
         {
-            searchSaid = ("E35: No previous regular expression", true);
+            searchSaid = (VimWords.NoPreviousPattern, true);
             return null;
         }
-        if (QueryOf(last.Pattern, out string? problem) is not { } query || Matches(text, query, out problem) is not { } matches)
+        if (QueryOf(last.Pattern, out Words? problem) is not { } query || Matches(text, query, out problem) is not { } matches)
         {
-            searchSaid = (problem ?? "The pattern can't be read", true);
+            searchSaid = (problem ?? VimWords.PatternUnread, true);
             return null;
         }
         if (matches.Count == 0)
         {
-            searchSaid = ($"E486: Pattern not found: {last.Pattern}", true);
+            searchSaid = (VimWords.PatternNotFound(last.Pattern), true);
             return null;
         }
         bool back = last.Back != reverse;
         (char kind, int by) = OffsetOf(last.Offset);
+        caret = VimMotions.OutOfFold(text, caret, forward: !back, folded);
         int at = kind == 'e' ? caret - by : caret;
         int index = -1;
         // Past the first match the steps go round the matches, so a count of millions takes no more than one round.
@@ -281,11 +284,11 @@ public sealed partial class Vim
             {
                 if (!Options.WrapScan)
                 {
-                    searchSaid = ($"E{(back ? "384" : "385")}: Search hit {(back ? "TOP" : "BOTTOM")} without match for: {last.Pattern}", true);
+                    searchSaid = (back ? VimWords.SearchHitTopUnmatched(last.Pattern) : VimWords.SearchHitBottomUnmatched(last.Pattern), true);
                     return null;
                 }
                 next = back ? matches.Count - 1 : 0;
-                searchSaid = (back ? "search hit TOP, continuing at BOTTOM" : "search hit BOTTOM, continuing at TOP", false);
+                searchSaid = (back ? VimWords.SearchWrappedToBottom : VimWords.SearchWrappedToTop, false);
             }
             index = next;
         }
@@ -326,7 +329,7 @@ public sealed partial class Vim
     private static int LastOf(TextRange match) => Math.Max(match.Start, match.End - 1);
 
     /// <summary>What the last search said (a wrap, a pattern not found), for the status bar.</summary>
-    private (string Text, bool Error)? searchSaid;
+    private (Words Text, bool Error)? searchSaid;
 
     /// <summary>* and # (g* and g# without the word's edges): the keyword at or after the caret on its line searched for,
     /// forward or back, as the last search; on a line with none from the caret on, the run of other non-blanks at or
@@ -351,7 +354,7 @@ public sealed partial class Vim
             }
             if (start >= line.End)
             {
-                searchSaid = ("E348: No string under cursor", true);
+                searchSaid = (VimWords.NoStringUnderCursor, true);
                 return null;
             }
         }
@@ -394,8 +397,15 @@ public sealed partial class Vim
         char mark = name is "'" or "`" ? '\'' : name[0];
         if (view.Mark(mark, text) is not { } at)
         {
-            searchSaid = ("E20: Mark not set", true);
-            return mark == '\'' ? new VimTarget(0, exact ? VimMotionKind.Exclusive : VimMotionKind.Linewise) : null;
+            searchSaid = (view.MarkPastEnd(mark) ? VimWords.MarkInvalidLine : VimWords.MarkNotSet, true);
+            // Never set, '' and `` go to the text's start, as Vim's does; taken away with its line, nowhere.
+            return mark == '\'' && !jumpMarkGone ? new VimTarget(0, exact ? VimMotionKind.Exclusive : VimMotionKind.Linewise) : null;
+        }
+        if (mark is '<' or '>' && lastVisual is { Mode: VimMode.VisualLine })
+        {
+            // A stretch of whole lines begins at its first line's start and ends at its last line's end.
+            LineSpan line = VimMotions.LineOf(text, at);
+            at = mark == '<' ? line.Start : line.End;
         }
         return exact ? new VimTarget(Settled(text, at, breakEnds), VimMotionKind.Exclusive) : new VimTarget(VimMotions.FirstNonBlank(text, text.GetLineFromOffset(at), breakEnds), VimMotionKind.Linewise);
     }
@@ -408,7 +418,70 @@ public sealed partial class Vim
         {
             return VimResult.Held;
         }
-        view.SetMark(name == '`' ? '\'' : name, selections.Primary.Caret, text);
+        if (name is '\'' or '`')
+        {
+            SetJumpMark(selections.Primary.Caret, text, view);
+        }
+        else
+        {
+            view.SetMark(name, selections.Primary.Caret, text);
+        }
         return new VimResult(true, selections);
+    }
+
+    /// <summary>The mark ' set where a jump left, '' and `` going there again.</summary>
+    private void SetJumpMark(int at, TextSnapshot text, IVimView view)
+    {
+        view.SetMark('\'', at, text);
+        jumpMarkGone = false;
+    }
+
+    /// <summary>The mark keeping where ' stood before an operator over a jump set it afresh, till the operator's edits land
+    /// (<see cref="LandJump"/>); no key names it.</summary>
+    private const char JumpBefore = '\uE000';
+
+    /// <summary>An operator over a jump sets ' where its caret stood, as the jump alone does, keeping the ' before it
+    /// (<see cref="JumpBefore"/>) to stand again once the operator's edits land (<see cref="LandJump"/>).</summary>
+    private void JumpedOver(Command command, TextSnapshot text, int caret, IVimView view)
+    {
+        if (!Jumping.Contains(command.Name))
+        {
+            return;
+        }
+        if (intoEmptied)
+        {
+            // On an emptied text, given its line break for the command alone, ' lands on its one line once that is the text's.
+            LandAt('\'', 0, 0);
+            jumpMarkGone = false;
+            return;
+        }
+        if (!jumpMarkGone && view.Mark('\'', text) is { } before)
+        {
+            view.SetMark(JumpBefore, before, text);
+        }
+        else
+        {
+            view.EraseMark(JumpBefore);
+        }
+        SetJumpMark(caret, text, view);
+        jumpLanding = caret - VimMotions.LineOf(text, caret).Start;
+    }
+
+    /// <summary>An operator over a jump landed: where it left the caret on the ' it set (on an empty line, only from its
+    /// first column) or took that mark away with its line, the ' before it stands again, unless a delete took that too.</summary>
+    private void LandJump(TextSnapshot text, SelectionSet selections, IVimView view)
+    {
+        if (jumpLanding is not { } column)
+        {
+            return;
+        }
+        jumpLanding = null;
+        int caret = selections.Primary.Caret;
+        bool left = view.Mark('\'', text) is { } set && (set != caret || (column > 0 && VimMotions.LineOf(text, caret).Length == 0));
+        if (!left && view.Mark(JumpBefore, text) is { } before)
+        {
+            SetJumpMark(before, text, view);
+        }
+        view.EraseMark(JumpBefore);
     }
 }

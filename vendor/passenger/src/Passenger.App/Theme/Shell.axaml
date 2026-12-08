@@ -31,6 +31,9 @@
         <x:Double x:Key="MenuFlyoutSubItemPopupHorizontalOffset">0</x:Double>
         <!-- A text box's caret blink until Carets.UseBlink puts the system's in force in the application's resources. -->
         <x:TimeSpan x:Key="Passenger.TextBoxCaretBlink">0:0:0.53</x:TimeSpan>
+        <!-- The consoles' text size until SettingsStore puts the one in force in the application's resources
+             (OutputView.UseSize). -->
+        <x:Double x:Key="Passenger.ConsoleFontSize">13</x:Double>
     </Styles.Resources>
 
     <!-- Words are shown as written, a name's underscores too: Passenger gives no access keys, so no control takes an
@@ -65,6 +68,12 @@
     </Style>
     <Style Selector="Button:disabled">
         <Setter Property="Background" Value="{DynamicResource Passenger.Button}" />
+    </Style>
+    <!-- A button narrower than its words (a footer's answers one under another, DialogFooter's FittingRow; a form's button
+         in a narrow dialog) ends them in an ellipsis rather than cutting them at its edge, its tip saying them whole
+         (TrimmedTip). -->
+    <Style Selector="Button /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
     </Style>
     <!-- The presenter draws the button's own ground, edge and words in each state, where Fluent's lighten them. -->
     <Style Selector="Button:pointerover /template/ ContentPresenter#PART_ContentPresenter">
@@ -157,14 +166,12 @@
     <!-- A menu's words that are no command (ListMenus.Heading over a group of items, ListMenus.Notice in place of items):
          muted as words beside what a row says, never greyed as an item that cannot run now. Each names :disabled, the
          state the keys and the pointer pass them over in, under which Fluent greys an item's words, or Fluent's would
-         rank above it. A notice wraps in the menu's width. -->
+         rank above it. A notice's words are WrappingWords, wrapping in the menu's width. -->
     <Style Selector="MenuItem.menuHeading:disabled /template/ ContentPresenter#PART_HeaderPresenter">
         <Setter Property="Foreground" Value="{DynamicResource Passenger.TextMuted}" />
     </Style>
     <Style Selector="MenuItem.menuNotice:disabled /template/ ContentPresenter#PART_HeaderPresenter">
         <Setter Property="Foreground" Value="{DynamicResource Passenger.TextMuted}" />
-        <Setter Property="TextWrapping" Value="Wrap" />
-        <Setter Property="TextTrimming" Value="None" />
     </Style>
     <!-- A drop-down's list as a menu's: each choice on a rounded band inset from the list's rounded frame, as tall as
          every other row. Its colours are Fluent's drop-down keys, which FluentKeys.axaml gives as tokens: the popup's
@@ -192,12 +199,6 @@
     </Style>
     <Style Selector="StackPanel.footer > Button">
         <Setter Property="MinWidth" Value="80" />
-    </Style>
-    <!-- A footer's button whose words are wider than the dialog, its answers one under another, ends them in an ellipsis
-         rather than standing past the dialog's edge, as tall as the others (DialogFooter's FittingRow); a question's title
-         says them whole. -->
-    <Style Selector="StackPanel.footer > Button /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
     </Style>
     <!-- The bar a dialog's footer stands in under its page: on the frame's ground, told from the page by shade, with no
          rule between them. -->
@@ -313,6 +314,11 @@
         <Setter Property="Height" Value="{DynamicResource Passenger.ToolHeaderHeight}" />
         <Setter Property="Background" Value="Transparent" />
     </Style>
+    <!-- The tool window with the keys: its header on the chosen ground, the chosen mark along its top (after the marks'
+         own styles). -->
+    <Style Selector="DockPanel.toolPane:focus-within > Border.toolHeader">
+        <Setter Property="Background" Value="{DynamicResource Passenger.Selected}" />
+    </Style>
     <Style Selector="TextBlock.toolTitle">
         <Setter Property="FontSize" Value="14" />
         <Setter Property="FontWeight" Value="SemiBold" />
@@ -334,11 +340,15 @@
     <Style Selector="Border.sideTabs TextBlock.tabName">
         <Setter Property="TextTrimming" Value="CharacterEllipsis" />
     </Style>
-    <!-- A place's titled tool window tabs along its foot, on the window's own ground, so they read as its and the seam
-         below parts them from the window under it. -->
+    <!-- A place's titled tool window tabs along its foot, on the frame's ground, the open one on its window's, and a band
+         of the frame under them parting them from the window below. -->
     <Style Selector="Border.tabStrip.toolTabStrip">
-        <Setter Property="Padding" Value="4,0,0,0" />
-        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Background" Value="{DynamicResource Passenger.Frame}" />
+    </Style>
+    <Style Selector="Border.toolFootBand">
+        <Setter Property="Height" Value="{x:Static app:Gaps.Tight}" />
+        <Setter Property="Background" Value="{DynamicResource Passenger.Frame}" />
     </Style>
     <!-- Under titled tabs, the hidden tool windows' tabs along the frame's edge, on the frame as a stripe stands; their
          tabs' own styles follow the editor tab's, which they narrow. -->
@@ -526,6 +536,58 @@
     <Style Selector="NumericUpDown:focus-within">
         <Setter Property="BorderBrush" Value="{DynamicResource Passenger.Accent}" />
     </Style>
+    <!-- A check box's and a radio button's words wrap as every wrapping words do, only between words, a word wider than their
+         room ending in an ellipsis, whole in its tip: Fluent's templates (THIRD_PARTY_NOTICES.md) with their presenter's
+         words laid out as WrappingWords and no wrapping of its own for a control given as content, Fluent's states
+         restyling the parts by their names. -->
+    <Style Selector="CheckBox">
+        <Setter Property="Template">
+            <ControlTemplate TargetType="CheckBox">
+                <Grid Name="RootGrid" ColumnDefinitions="20,*">
+                    <Border Name="PART_Border" Grid.ColumnSpan="2" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}" />
+                    <Grid VerticalAlignment="Top" Height="{DynamicResource CheckBoxMinHeight}">
+                        <Border Name="NormalRectangle" Width="20" Height="20" UseLayoutRounding="False" CornerRadius="{TemplateBinding CornerRadius}"
+                                BorderBrush="{DynamicResource CheckBoxCheckBackgroundStrokeUnchecked}" Background="{DynamicResource CheckBoxCheckBackgroundFillUnchecked}"
+                                BorderThickness="{DynamicResource CheckBoxBorderThemeThickness}" />
+                        <Viewbox UseLayoutRounding="False">
+                            <Panel>
+                                <Panel Width="16" Height="16" />
+                                <Path Name="CheckGlyph" Opacity="0" Fill="{DynamicResource CheckBoxCheckGlyphForegroundUnchecked}" Stretch="Uniform"
+                                      VerticalAlignment="Center" FlowDirection="LeftToRight" />
+                            </Panel>
+                        </Viewbox>
+                    </Grid>
+                    <ContentPresenter Name="PART_ContentPresenter" Grid.Column="1" Content="{TemplateBinding Content, Converter={x:Static app:WrappingWords.OfContent}}"
+                                      Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                      VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                </Grid>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+    <Style Selector="RadioButton">
+        <Setter Property="Template">
+            <ControlTemplate TargetType="RadioButton">
+                <Border Name="RootBorder" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}">
+                    <Grid ColumnDefinitions="20,*">
+                        <Grid Height="{DynamicResource RadioButtonMinHeight}" VerticalAlignment="Top">
+                            <Ellipse Name="OuterEllipse" Width="20" Height="20" UseLayoutRounding="False" Fill="{DynamicResource RadioButtonOuterEllipseFill}"
+                                     Stroke="{DynamicResource RadioButtonOuterEllipseStroke}" StrokeThickness="{DynamicResource RadioButtonBorderThemeThickness}" />
+                            <Ellipse Name="CheckOuterEllipse" Width="20" Height="20" UseLayoutRounding="False" Opacity="0"
+                                     Fill="{DynamicResource RadioButtonOuterEllipseCheckedFill}" Stroke="{DynamicResource RadioButtonOuterEllipseCheckedStroke}"
+                                     StrokeThickness="{DynamicResource RadioButtonBorderThemeThickness}" />
+                            <Ellipse Name="CheckGlyph" Width="8" Height="8" UseLayoutRounding="False" Opacity="0" Fill="{DynamicResource RadioButtonCheckGlyphFill}"
+                                     Stroke="{DynamicResource RadioButtonCheckGlyphStroke}" />
+                        </Grid>
+                        <ContentPresenter Name="PART_ContentPresenter" Grid.Column="1" Content="{TemplateBinding Content, Converter={x:Static app:WrappingWords.OfContent}}"
+                                          Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}" Foreground="{TemplateBinding Foreground}" />
+                    </Grid>
+                </Border>
+            </ControlTemplate>
+        </Setter>
+    </Style>
     <!-- An unticked box's edge in its own token: Fluent's is far brighter than the fields beside it. -->
     <Style Selector="CheckBox:unchecked /template/ Border#NormalRectangle">
         <Setter Property="BorderBrush" Value="{DynamicResource Passenger.CheckBorder}" />
@@ -533,6 +595,11 @@
 
     <Style Selector="TextBlock.muted">
         <Setter Property="Foreground" Value="{DynamicResource Passenger.TextMuted}" />
+    </Style>
+    <!-- What a menu item says muted after its words (MenuChoice's detail: a local branch's upstream) in the keys' colour on
+         the chosen item's band, as its keys are: after the muted style, which it overrides. -->
+    <Style Selector="MenuItem:selected > app|ShrinkingRow > TextBlock.muted, MenuItem:pointerover > app|ShrinkingRow > TextBlock.muted">
+        <Setter Property="Foreground" Value="{DynamicResource Passenger.Menu.SelectedKeys}" />
     </Style>
     <!-- A call's signature its arguments no longer fit, among those that do (Parameter Info): there to read, set back. -->
     <Style Selector="Border.unfit">
@@ -546,24 +613,24 @@
     <Style Selector="TextBlock.error">
         <Setter Property="Foreground" Value="{DynamicResource Passenger.Error}" />
     </Style>
-    <!-- What a tool window or a list says while it has nothing to show: muted, centred, wrapping in a narrow pane rather
-         than cut at its edge. -->
+    <!-- What a tool window or a list says while it has nothing to show: muted and centred, its words wrapping in a narrow
+         pane as every wrapping words do (WrappingWords) rather than cut at its edge. -->
     <Style Selector="TextBlock.emptyText">
         <Setter Property="Foreground" Value="{DynamicResource Passenger.TextMuted}" />
         <Setter Property="HorizontalAlignment" Value="Center" />
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="TextAlignment" Value="Center" />
-        <Setter Property="TextWrapping" Value="Wrap" />
         <Setter Property="Margin" Value="16" />
     </Style>
     <!-- A sideways scrollbar takes a row of its own under what it scrolls while it shows, so the last row is never under it;
-         a text box's upright one a column of its own, so its lines wrap before it rather than running under it. Elsewhere
-         an upright bar lies over what it scrolls (ControlThemes.axaml). Each matches AllowAutoHide as Fluent's own spans
-         do, since a style with no such trigger ranks below theirs. -->
+         a text box's upright one, and a card's as it gives way in height (PopupFrame.Scrolled), a column of its own, so
+         their lines wrap before it rather than running under it. Elsewhere an upright bar lies over what it scrolls
+         (ControlThemes.axaml). Each matches AllowAutoHide as Fluent's own spans do, since a style with no such trigger
+         ranks below theirs. -->
     <Style Selector="ScrollViewer[AllowAutoHide=True] /template/ ScrollContentPresenter#PART_ContentPresenter">
         <Setter Property="Grid.RowSpan" Value="1" />
     </Style>
-    <Style Selector="TextBox /template/ ScrollViewer#PART_ScrollViewer[AllowAutoHide=True] /template/ ScrollContentPresenter#PART_ContentPresenter">
+    <Style Selector="TextBox /template/ ScrollViewer#PART_ScrollViewer[AllowAutoHide=True] /template/ ScrollContentPresenter#PART_ContentPresenter, ScrollViewer.clearOfBar[AllowAutoHide=True] /template/ ScrollContentPresenter#PART_ContentPresenter">
         <Setter Property="Grid.ColumnSpan" Value="1" />
     </Style>
     <!-- Words in a row that gives way when narrow (a list's row, the toolbar) end in an ellipsis, never cut mid-letter. -->
@@ -950,6 +1017,11 @@
     <Style Selector="Border.sideTabs Border.tab > Panel > app|ChosenMark">
         <Setter Property="Side" Value="Left" />
     </Style>
+    <!-- The tool window with the keys, along its header's top. -->
+    <Style Selector="DockPanel.toolPane:focus-within > Border.toolHeader > Panel > app|ChosenMark">
+        <Setter Property="IsVisible" Value="True" />
+        <Setter Property="Side" Value="Top" />
+    </Style>
     <!-- A row of a table laid out by hand, chosen. -->
     <Style Selector="Border.chosen">
         <Setter Property="Background" Value="{DynamicResource Passenger.RowSelected}" />
@@ -961,7 +1033,7 @@
         <Setter Property="Padding" Value="4,0" />
     </Style>
     <Style Selector="ListBox.tree ListBoxItem">
-        <Setter Property="Padding" Value="6,0" />
+        <Setter Property="Padding" Value="{x:Static app:ListRow.TreePadding}" />
         <Setter Property="MinHeight" Value="{x:Static app:ListRow.Height}" />
         <!-- A row's words midway down its band, where Fluent would leave a line shorter than the row at its top. -->
         <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -978,8 +1050,8 @@
     <Style Selector="ListBox.tree ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{DynamicResource Passenger.RowSelected}" />
     </Style>
-    <!-- Settings' pages under its search field: a page's name in line with the field's magnifier (the band as wide as the
-         field is SettingsDialog's). -->
+    <!-- Settings' pages under its search field: a top page's chevron column in line with the field's magnifier (the band as
+         wide as the field is SettingsDialog's). -->
     <Style Selector="ListBox.pages ListBoxItem">
         <Setter Property="Padding" Value="{x:Static app:FieldInsets.InLine}" />
     </Style>
@@ -1027,21 +1099,19 @@
     <Style Selector="Border.tab.active.elsewhere TextBlock.tabName">
         <Setter Property="Foreground" Value="{DynamicResource Passenger.Text}" />
     </Style>
-    <!-- A tool window's titled tab, open: on its window's ground as its strip is, its name in the text's colour, the
-         chosen mark along its top, toward the window it names. A tool window's tab takes no editor tab's shadow, which a
-         theme may draw as a line along one edge, a second mark on another side. -->
-    <Style Selector="Border.toolTabStrip Border.tab.active">
-        <Setter Property="Background" Value="Transparent" />
+    <!-- A tool window's titled tab, open, at a place's foot or along the edge: on its window's ground, joined to the window
+         with no line between, its name in the text's colour, the chosen mark along its foot (down a side, at its start). A
+         tool window's tab takes no editor tab's shadow, which a theme may draw as a line along one edge, a second mark on
+         another side. -->
+    <Style Selector="Border.toolTabStrip Border.tab.active, Border.edgeTabs Border.tab.active">
+        <Setter Property="Background" Value="{DynamicResource Passenger.Panel}" />
         <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
     </Style>
-    <Style Selector="Border.toolTabStrip Border.tab.active:pointerover">
-        <Setter Property="Background" Value="{DynamicResource Passenger.Hover}" />
+    <Style Selector="Border.toolTabStrip Border.tab.active:pointerover, Border.edgeTabs Border.tab.active:pointerover">
+        <Setter Property="Background" Value="{DynamicResource Passenger.Panel}" />
     </Style>
-    <Style Selector="Border.toolTabStrip Border.tab.active TextBlock.tabName">
+    <Style Selector="Border.toolTabStrip Border.tab.active TextBlock.tabName, Border.edgeTabs Border.tab.active TextBlock.tabName">
         <Setter Property="Foreground" Value="{DynamicResource Passenger.Text}" />
-    </Style>
-    <Style Selector="Border.toolTabStrip Border.tab > Panel > app|ChosenMark">
-        <Setter Property="Side" Value="Top" />
     </Style>
     <!-- A hidden tool window's tab along the frame's edge: apart from the next, its words clear of its ends and of the
          chosen mark, which stands at its start down a side as a stripe button's does, under it across the foot. -->
@@ -1051,9 +1121,6 @@
     </Style>
     <Style Selector="Border.edgeTabsDown Border.tab">
         <Setter Property="Padding" Value="0,8" />
-    </Style>
-    <Style Selector="Border.edgeTabs Border.tab.active">
-        <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
     </Style>
     <Style Selector="Border.edgeTabsDown Border.tab > Panel > app|ChosenMark">
         <Setter Property="Side" Value="Left" />
@@ -1070,6 +1137,20 @@
     </Style>
     <Style Selector="Border.tab:pointerover Ellipse.modified">
         <Setter Property="Opacity" Value="0" />
+    </Style>
+    <!-- The same dot at an icon button's top corner while work waits for its action (ToolButtons.Waiting: edits Hot Reload
+         has yet to apply). -->
+    <Style Selector="Button.tool Ellipse.modified">
+        <Setter Property="HorizontalAlignment" Value="Right" />
+        <Setter Property="VerticalAlignment" Value="Top" />
+        <Setter Property="Margin" Value="0,-4,-4,0" />
+    </Style>
+    <Style Selector="Button.tool.waiting Ellipse.modified">
+        <Setter Property="IsVisible" Value="True" />
+    </Style>
+    <!-- On the title bar, in the colour that stands out on the bar's own, as its focus ring does. -->
+    <Style Selector="Border.titleBar Button.tool Ellipse.modified">
+        <Setter Property="Fill" Value="{DynamicResource Passenger.TitleBar.Focus}" />
     </Style>
     <!-- A tab's × (a small button, ToolButtons.Small): shown on the tab under the pointer. -->
     <Style Selector="Button.tabClose">
@@ -1376,7 +1457,6 @@
         <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
     <Style Selector="TextBlock.welcomeTitle">
-        <Setter Property="TextWrapping" Value="WrapWithOverflow" />
         <Setter Property="FontSize" Value="28" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="Margin" Value="0,0,0,4" />
@@ -1460,16 +1540,16 @@
         <Setter Property="Background" Value="{DynamicResource Passenger.Editor.Background}" />
         <Setter Property="Foreground" Value="{DynamicResource Passenger.Text}" />
     </Style>
-    <!-- A little above the middle, where the eye takes a page's middle to be. -->
+    <!-- As wide on every question as a row of its cards, so its heading stands still between them (FirstStartView). -->
     <Style Selector="StackPanel.firstStartPage">
-        <Setter Property="MaxWidth" Value="960" />
-        <Setter Property="Margin" Value="32,20,32,32" />
-        <Setter Property="HorizontalAlignment" Value="Center" />
-        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Margin" Value="32" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="VerticalAlignment" Value="Top" />
     </Style>
     <Style Selector="Button.firstStartTile">
         <Setter Property="Padding" Value="8" />
         <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="VerticalAlignment" Value="Stretch" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="VerticalContentAlignment" Value="Top" />
         <Setter Property="CornerRadius" Value="{DynamicResource Passenger.CardRadius}" />
@@ -1495,8 +1575,12 @@
         <Setter Property="Orientation" Value="Horizontal" />
         <Setter Property="Spacing" Value="6" />
     </Style>
-    <Style Selector="Button.firstStartTile StackPanel.firstStartCaption">
+    <Style Selector="Grid.firstStartCaption">
         <Setter Property="Margin" Value="2,12,2,0" />
+    </Style>
+    <!-- A tile's tick before its name, a gap after it only while it shows. -->
+    <Style Selector="Grid.firstStartCaption > PathIcon.firstStartCheck">
+        <Setter Property="Margin" Value="0,0,6,0" />
     </Style>
     <Style Selector="PathIcon.firstStartCheck">
         <Setter Property="Width" Value="14" />
@@ -1513,7 +1597,8 @@
         <Setter Property="Margin" Value="2,2,2,2" />
         <Setter Property="Foreground" Value="{DynamicResource Passenger.TextMuted}" />
     </Style>
-    <!-- The small choice under Dark and Light to follow the system: a quiet button, ringed in the accent while in force. -->
+    <!-- A small choice under the tiles (following the system's dark or light, Vim mode over the keymaps): a quiet button,
+         ringed in the accent while in force. -->
     <Style Selector="Button.firstStartSystem">
         <Setter Property="Margin" Value="0,20,0,0" />
         <Setter Property="Padding" Value="12,0" />
@@ -1532,7 +1617,7 @@
     <Style Selector="DockPanel.firstStartFoot">
         <Setter Property="Margin" Value="0,32,0,0" />
     </Style>
-    <!-- Back and Keep the Defaults: links in the page's muted words, which the pointer brings up. -->
+    <!-- Back: a link in the page's muted words, which the pointer brings up. -->
     <Style Selector="Button.firstStartQuiet">
         <Setter Property="Foreground" Value="{DynamicResource Passenger.TextMuted}" />
     </Style>

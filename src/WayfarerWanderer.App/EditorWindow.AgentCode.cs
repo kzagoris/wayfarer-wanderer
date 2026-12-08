@@ -35,7 +35,7 @@ public sealed partial class EditorWindow
         }
         if (!session.IsTrusted)
         {
-            throw new InvalidOperationException($"{WorkspaceTrust.Untrusted}, so no language server reads it: the person trusts it first (Trust Project)");
+            throw new InvalidOperationException($"{WorkspaceTrust.Untrusted.English}, so no language server reads it: the person trusts it first (Trust Project)");
         }
         if (languageSessionInjected)
         {
@@ -392,7 +392,8 @@ public sealed partial class EditorWindow
         try
         {
             string text = source.Text.Snapshot.ToString();
-            (FileText written, string? converted) = FileText.SaveOver(source.Path, source.File, text);
+            (FileText written, Words? convertedWords) = FileText.SaveOver(source.Path, source.File, text);
+            string? converted = convertedWords?.Shown;
             source.Text.MarkSaved();
             source.OnSaved(written);
             NotifyDocumentSaved(source.Path, text);

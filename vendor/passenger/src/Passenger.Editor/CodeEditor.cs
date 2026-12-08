@@ -68,13 +68,17 @@ public sealed partial class CodeEditor : Control
     private bool updatingBars;
     private bool editing;
     private int? pendingGoTo;
+
+    /// <summary>Where <see cref="GoTo"/> last put the caret on screen: in which text, the caret, the view's top it went from,
+    /// its top since, and whether the jump left the view still (<see cref="PlaceFor"/>).</summary>
+    private (TextSnapshot Text, int Caret, double From, double Top, bool Still)? placed;
     private bool pendingEnd;
     private bool ligatures;
     private Metrics metrics;
     private Palette palette;
     private bool rainbowBraces = true;
     private IndentOptions indent = new();
-    private (TextRunProperties Value, TextRunProperties Error, TextRunProperties Warning) annotationRuns;
+    private (TextRunProperties Value, TextRunProperties Error, TextRunProperties Changed, TextRunProperties Warning) annotationRuns;
 
     public CodeEditor()
     {
@@ -123,7 +127,7 @@ public sealed partial class CodeEditor : Control
         numberRuns = (
             RunWith(palette.LineNumberCurrent),
             RunWith(palette.LineNumber));
-        annotationRuns = (ItalicRunWith(palette.Annotation), ItalicRunWith(palette.Error), ItalicRunWith(palette.Warning));
+        annotationRuns = (ItalicRunWith(palette.Annotation), ItalicRunWith(palette.Error), ItalicRunWith(palette.ChangedValue), ItalicRunWith(palette.Warning));
         CodeFonts.Follow(this, FontFamilyProperty);
         Carets.FollowBlink(this, CaretBlinkProperty);
         Carets.FollowWidth(this, CaretWidthProperty);
@@ -131,6 +135,9 @@ public sealed partial class CodeEditor : Control
 
     /// <summary>Raised when the view scrolls.</summary>
     public event EventHandler? ScrollChanged;
+
+    /// <summary>Text this editor put on the clipboard (a copy, a cut, Vim's yank), and whether it was whole lines.</summary>
+    public event EventHandler<CopiedText>? Copied;
 
     /// <summary>Raised when any caret or selection changes, by an edit or a move.</summary>
     public event EventHandler? SelectionChanged;
@@ -218,6 +225,9 @@ public sealed partial class CodeEditor : Control
 
     public void SetLineAnnotations(IReadOnlyList<LineAnnotation> annotations) => decorations.SetLineAnnotations(annotations);
 
+    /// <summary>The ranges drawn faded (<see cref="DocumentDecorations.Faded"/>).</summary>
+    public IReadOnlyList<TextRange> Faded => decorations.Faded;
+
     /// <summary>Reads decorations other than the ones shown, letting go of those if they were this editor's alone, and draws
     /// what they hold.</summary>
     private void Decorate(DocumentDecorations shown, bool owned)
@@ -239,11 +249,19 @@ public sealed partial class CodeEditor : Control
     }
 
     /// <summary>Draws what the decorations were set to: lines with hints drawn otherwise wrapped again, the rows of other
-    /// folds.</summary>
+    /// folds and rows above lines, which keep the view's place (<see cref="KeepPlace"/>).</summary>
     private void OnDecorationsChanged(object? sender, DecorationKind kind)
     {
+        if (wrapsShortOfFoldLabels && kind is DecorationKind.Folds or DecorationKind.Annotations)
+        {
+            FollowFoldLabelRoom();
+        }
         switch (kind)
         {
+            case DecorationKind.RowsAbove:
+                KeepPlace();
+                FollowInputMethod();
+                break;
             case DecorationKind.InlayHints:
                 HintList before = wrappedHints;
                 wrappedHints = decorations.InlayHints;
@@ -252,6 +270,10 @@ public sealed partial class CodeEditor : Control
                 break;
             case DecorationKind.Folds:
                 HideFoldPreview();
+                if (!foldingHere)
+                {
+                    KeepPlace();
+                }
                 UpdateScrollBars();
                 ScrollWithinRows();
                 FollowInputMethod();
@@ -398,7 +420,7 @@ public sealed partial class CodeEditor : Control
 
     /// <summary>Why the text refuses changes while <see cref="IsReadOnly"/>, in the host's words, which Vim mode says as it
     /// refuses one; null for none.</summary>
-    public string? ReadOnlyWhy { get; set; }
+    public Words? ReadOnlyWhy { get; set; }
 
     /// <summary>Raised from the editor, bubbling to its window, as it refuses text typed while <see cref="IsReadOnly"/> (a
     /// key's, an input method's), so the host says <see cref="ReadOnlyWhy"/> as it does for a key changing the
@@ -459,6 +481,7 @@ public sealed partial class CodeEditor : Control
         document.ChangedFirst -= OnChangedFirst;
         document.Changed -= OnDocumentChanged;
         ForgetSplitBlocks();
+        ForgetTypedClosers();
         document = value;
         document.ChangedFirst += OnChangedFirst;
         document.Changed += OnDocumentChanged;
@@ -467,6 +490,7 @@ public sealed partial class CodeEditor : Control
         EndSnippet();
         CancelChoices();
         pendingGoTo = null;
+        placed = null;
         usages.Clear();
         UsagesKept = false;
         inlineChanges.Clear();
@@ -538,9 +562,9 @@ public sealed partial class CodeEditor : Control
 
     private Size Viewport => new(Math.Max(0, Bounds.Width - GutterWidth), Bounds.Height);
 
-    /// <summary>Puts the primary caret at a line and column (from zero) and scrolls it into the middle
-    /// of the view, as opening a file at a position does; never past where the last line stands at the view's foot, so a
-    /// file that fits the view shows from its first line.</summary>
+    /// <summary>Puts the primary caret at a line and column (from zero) and scrolls only as far as the place needs
+    /// (<see cref="PlaceFor"/>), as every jump does: opening a file at a position, a declaration, a link, a search's match, a
+    /// debugger's stop.</summary>
     public void GoTo(TextPosition position)
     {
         int offset = document.Snapshot.GetOffset(position);
@@ -553,8 +577,47 @@ public sealed partial class CodeEditor : Control
     /// show that place too.</summary>
     public event EventHandler<int>? WentTo;
 
-    /// <summary>Scrolls an offset a third of the way down the view, as <see cref="GoTo"/> does; not laid out yet, the
-    /// first arrange does it, leaving the carets as they stand then (a selection made after the GoTo).</summary>
+    /// <summary>The rows a place a jump leaves the view still for stands clear of the view's top and foot, where there is
+    /// text beyond them.</summary>
+    private const int StillMargin = 2;
+
+    /// <summary>Whether an offset's row stands in a view whose top is at <paramref name="top"/>, clear of its edges by
+    /// <see cref="StillMargin"/> rows (fewer in a view too short for them).</summary>
+    private bool StandsInView(int offset, double top)
+    {
+        if (Bounds.Height <= 0 || pendingGoTo is not null || awaitedY is not null)
+        {
+            return false;
+        }
+        double row = RowOfOffset(document.Snapshot, offset, LeansBack(offset)).Row * metrics.LineHeight;
+        double usable = Viewport.Height - horizontal.DesiredSize.Height;
+        double margin = Math.Min(StillMargin * metrics.LineHeight, Math.Max(0, (usable - metrics.LineHeight) / 2));
+        double above = top > 0 ? margin : 0;
+        double below = top < MaxScrollY ? margin : 0;
+        return row >= top + above && row + metrics.LineHeight <= top + usable - below;
+    }
+
+    /// <summary>Where the view's top goes for a jump to an offset from a view whose top stood at <paramref name="from"/>, and
+    /// whether that leaves the view still: a text that fits the view at its top, its first line whole under what stands above
+    /// it (a diff's header); a place that already stands in the view, clear of its edges, where it is; elsewhere the place a
+    /// third of the way down (<see cref="ThirdDown"/>).</summary>
+    private (double Top, bool Still) PlaceFor(int offset, double from) =>
+        Fits ? (0, true) : StandsInView(offset, from) ? (from, true) : (ThirdDown(offset), false);
+
+    /// <summary>Whether the text's rows all fit the view, the horizontal scroll bar's room left out.</summary>
+    private bool Fits => RowCount * metrics.LineHeight <= Viewport.Height - horizontal.DesiredSize.Height;
+
+    /// <summary>The view's top that puts an offset a third of the way down, never past where the last line stands at the
+    /// view's foot.</summary>
+    private double ThirdDown(int offset)
+    {
+        double y = RowOfOffset(document.Snapshot, offset, LeansBack(offset)).Row * metrics.LineHeight;
+        double lastAtFoot = Math.Max(0, RowCount * metrics.LineHeight - Viewport.Height);
+        return Math.Min(y - Viewport.Height / 3, lastAtFoot);
+    }
+
+    /// <summary>Scrolls to show an offset as <see cref="GoTo"/> does (<see cref="PlaceFor"/>); not laid out yet, the first
+    /// arrange does it, leaving the carets as they stand then (a selection made after the GoTo).</summary>
     private void ScrollToPlace(int offset)
     {
         if (Bounds.Height <= 0)
@@ -562,12 +625,29 @@ public sealed partial class CodeEditor : Control
             pendingGoTo = offset;
             return;
         }
-        double y = RowOfOffset(document.Snapshot, offset, LeansBack(offset)).Row * metrics.LineHeight;
-        // A text that fits stays at its top, its first line whole under what stands above it (a diff's header).
-        bool fits = RowCount * metrics.LineHeight <= Viewport.Height - horizontal.DesiredSize.Height;
-        double lastAtFoot = Math.Max(0, RowCount * metrics.LineHeight - Viewport.Height);
-        ScrollTo(new Vector(scroll.X, fits ? 0 : Math.Min(y - Viewport.Height / 3, lastAtFoot)));
+        double from = scroll.Y;
+        (double top, bool still) = PlaceFor(offset, from);
+        ScrollTo(new Vector(scroll.X, top));
         Reveal(offset);
+        placed = (document.Snapshot, offset, from, scroll.Y, still);
+    }
+
+    /// <summary>Rows come or gone (folds landing, rows above lines), while neither the view, the caret nor the text has moved
+    /// since a <see cref="GoTo"/>: a view it left still is placed again as the jump would place it from where it went from
+    /// (<see cref="PlaceFor"/>), one it scrolled keeps the caret a third of the way down; else the view's top line stays.</summary>
+    private void KeepPlace()
+    {
+        if (placed is not { } at || !ReferenceEquals(at.Text, document.Snapshot) || at.Caret != selections.Primary.Caret || at.Top != scroll.Y || Bounds.Height <= 0)
+        {
+            KeepTopLine(() => { });
+            return;
+        }
+        double y = Math.Clamp(at.Still ? PlaceFor(at.Caret, at.From).Top : Fits ? 0 : ThirdDown(at.Caret), 0, MaxScrollY);
+        placed = at with { Top = y };
+        scroll = new Vector(scroll.X, y);
+        UpdateScrollBars();
+        Redraw();
+        ScrollChanged?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>Shows a document with the carets and scroll it was left at, as switching back to a
@@ -727,6 +807,7 @@ public sealed partial class CodeEditor : Control
             {
                 metrics = Metrics.Measure(Typeface, FontSize, LineSpacing);
                 RefreshStyle();
+                foldLabelRoom = wrapsShortOfFoldLabels ? FoldLabelRoom() : 0;
             });
         }
         else if (change.Property == CaretBlinkProperty)
@@ -766,6 +847,8 @@ public sealed partial class CodeEditor : Control
         keysHeard = null;
         pointer = null;
         DropReach();
+        EndAutoscroll();
+        ForgetEndingPress();
     }
 
     protected override void OnGotFocus(FocusChangedEventArgs e)
@@ -782,6 +865,7 @@ public sealed partial class CodeEditor : Control
         blink.Stop();
         // A gesture's key let go while another window has the keys goes unheard.
         DropReach();
+        EndAutoscroll();
         ownKeys?.Reset();
         document.BreakUndoGroup();
         Redraw();
@@ -810,6 +894,7 @@ public sealed partial class CodeEditor : Control
         selections = clamped;
         caretsText = document.Snapshot;
         FollowSplitBlocks();
+        FollowTypedClosers();
         CheckSnippet();
         if (reveal)
         {
@@ -843,7 +928,9 @@ public sealed partial class CodeEditor : Control
         double usable = viewport.Height - horizontal.DesiredSize.Height;
         if (top < y)
         {
-            y = top;
+            // Come up to a line's first row, the rows above it come into view with it.
+            int line = text.GetLineFromOffset(offset);
+            y = Rows.RowOf(line) == row ? Math.Max(0, top - (Rows.AboveOf(line) * metrics.LineHeight)) : top;
         }
         else if (top + metrics.LineHeight > y + usable)
         {
@@ -882,7 +969,8 @@ public sealed partial class CodeEditor : Control
         FollowUsages();
         FollowLinkEdits();
         HideFoldPreview();
-        vimView?.Rebase(e.After);
+        vimView?.Marks.Rebase(e.After, vimView.KeepsFinalLineBreak);
+        vimView?.Heard(e, own: followingVim || vim is not { Mode: VimMode.Normal });
         if (!editing)
         {
             leaning = [];
@@ -1033,10 +1121,11 @@ public sealed partial class CodeEditor : Control
         hintRun = null;
         runProperties.Clear();
         runLooks.Clear();
+        controlMarks = null;
         numberRuns = (
             RunWith(palette.LineNumberCurrent),
             RunWith(palette.LineNumber));
-        annotationRuns = (ItalicRunWith(palette.Annotation), ItalicRunWith(palette.Error), ItalicRunWith(palette.Warning));
+        annotationRuns = (ItalicRunWith(palette.Annotation), ItalicRunWith(palette.Error), ItalicRunWith(palette.ChangedValue), ItalicRunWith(palette.Warning));
         ForgetGutterLook();
         ForgetLines();
         // The stripe paints with the palette too, so it is drawn again with the next frame.

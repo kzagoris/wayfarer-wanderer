@@ -82,7 +82,7 @@ public sealed class ActionContext(CodeEditor editor, object? focused, Docking.To
 
     /// <summary>Why an action changing the file shown greys while its editor refuses changes, as the editor says it; null
     /// while it takes them.</summary>
-    public string? ReadOnlyWhy => editor.IsReadOnly ? editor.ReadOnlyWhy : null;
+    public string? ReadOnlyWhy => editor.IsReadOnly ? editor.ReadOnlyWhy?.Shown : null;
 
     /// <summary>What had the keys as the action was asked for.</summary>
     public object? Focused => focused;

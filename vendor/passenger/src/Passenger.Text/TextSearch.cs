@@ -20,7 +20,7 @@ public readonly record struct SearchQuery(string Text, bool MatchCase = false, b
 /// never takes half of its break; `^` is every line's start but the empty end after the last break. Every regex time
 /// limit in Passenger's code is one of this class's, <see cref="AtOnce"/> or <see cref="Apart"/>, which a process whose
 /// answers may not hang on the wall clock lifts (<see cref="LiftTimeLimits"/>).</summary>
-public static class TextSearch
+public static partial class TextSearch
 {
     /// <summary>The most matches a search reports, so a one-letter query in a huge file stays quick;
     /// the count says "1000+" past it.</summary>
@@ -46,14 +46,6 @@ public static class TextSearch
     /// <summary>Lifts <see cref="AtOnce"/> and <see cref="Apart"/> for the rest of the process, where a match must end as
     /// its code ends it however long a busy machine keeps it waiting: the unit tests', which give the same answer every run.</summary>
     public static void LiftTimeLimits() => limited = false;
-
-    /// <summary>What a regex stopped at its time limit is said as, wherever that cuts an answer short: a search's count, a
-    /// check that could not finish, matches found only in part, a place not gone to; after what it cut short, its first
-    /// letter as it stands ("4 matches in 3 files: The regex took too long and stopped in Runs.txt").</summary>
-    public const string RegexStopped = "The regex took too long and stopped";
-
-    /// <summary><see cref="RegexStopped"/> naming where it stopped: a file, or what it was matching.</summary>
-    public static string RegexStoppedIn(string where) => $"{RegexStopped} in {where}";
 
     private static readonly ConcurrentDictionary<string, byte> heldPastLimit = new(StringComparer.Ordinal);
 
@@ -123,8 +115,9 @@ public static class TextSearch
     }
 
     /// <summary>Every match of a query, a regex's search stopping past <paramref name="within"/> (<see cref="AtOnce"/> on
-    /// the UI thread, <see cref="Apart"/> off it).</summary>
-    public static SearchResult FindAll(TextSnapshot snapshot, SearchQuery query, TimeSpan within, int limit = MaxMatches)
+    /// the UI thread, <see cref="Apart"/> off it); past <paramref name="limit"/>, those around <paramref name="near"/>
+    /// (<see cref="Kept"/>).</summary>
+    public static SearchResult FindAll(TextSnapshot snapshot, SearchQuery query, TimeSpan within, int limit = MaxMatches, int near = 0)
     {
         if (query.IsEmpty)
         {
@@ -137,9 +130,9 @@ public static class TextSearch
         }
         catch (ArgumentException error)
         {
-            return new SearchResult([], false, error.Message);
+            return new SearchResult([], false, SystemFailures.Of(error));
         }
-        return FindAll(snapshot, pattern, limit);
+        return FindAll(snapshot, pattern, limit, near);
     }
 
     /// <summary>The places of a whole word chosen in a text (<see cref="TextNavigation.IsWholeWord"/>): each copy of it
@@ -166,18 +159,19 @@ public static class TextSearch
     }
 
     /// <summary>Every match of a pattern read once for a search of many texts: plain text a block at a time where it lies,
-    /// a regex over the text read as lines once while the snapshot stands (<see cref="Lines"/>).</summary>
-    public static SearchResult FindAll(TextSnapshot snapshot, SearchPattern pattern, int limit = MaxMatches)
+    /// a regex over the text read as lines once while the snapshot stands (<see cref="Lines"/>); past
+    /// <paramref name="limit"/>, those around <paramref name="near"/> (<see cref="Kept"/>).</summary>
+    public static SearchResult FindAll(TextSnapshot snapshot, SearchPattern pattern, int limit = MaxMatches, int near = 0)
     {
         bool crlf = snapshot.LineCount > 1 && snapshot.GetLine(0).BreakLength == 2;
         if (pattern.Literal)
         {
-            return Blocks(snapshot, pattern, limit, crlf) with { TextLength = snapshot.Length };
+            return Blocks(snapshot, pattern, new Kept(limit, near), crlf) with { TextLength = snapshot.Length };
         }
         Lines lines = Lines.Of(snapshot);
         try
         {
-            return Found(lines.Text, lines.Returns, pattern, limit, pattern.Groups ? new FoundText(pattern, snapshot, null) : null, crlf) with { TextLength = snapshot.Length };
+            return Found(lines.Text, lines.Returns, pattern, new Kept(limit, near), pattern.Groups ? new FoundText(pattern, snapshot, null) : null, crlf) with { TextLength = snapshot.Length };
         }
         finally
         {
@@ -194,12 +188,12 @@ public static class TextSearch
         FoundText? found = pattern.Groups ? new FoundText(pattern, null, text) : null;
         if (pattern.Literal || !text.Contains("\r\n", StringComparison.Ordinal))
         {
-            return Found(text, [], pattern, limit, found, crlf) with { TextLength = text.Length };
+            return Found(text, [], pattern, new Kept(limit, 0), found, crlf) with { TextLength = text.Length };
         }
         Lines lines = Lines.Of(text);
         try
         {
-            return Found(lines.Text, lines.Returns, pattern, limit, found, crlf) with { TextLength = text.Length };
+            return Found(lines.Text, lines.Returns, pattern, new Kept(limit, 0), found, crlf) with { TextLength = text.Length };
         }
         finally
         {
@@ -211,11 +205,10 @@ public static class TextSearch
     /// that holds what Words' lookarounds read either side of the block's (<see cref="Behind"/> before, a character
     /// after) and its last match's end: one a block's end cuts, or one the window's end took for a word's, is found
     /// again whole in the next.</summary>
-    private static SearchResult Blocks(TextSnapshot snapshot, SearchPattern pattern, int limit, bool crlf)
+    private static SearchResult Blocks(TextSnapshot snapshot, SearchPattern pattern, Kept matches, bool crlf)
     {
         int length = snapshot.Length;
         int needle = pattern.Length;
-        List<TextRange> matches = [];
         char[] window = ArrayPool<char>.Shared.Rent(Math.Min(length, Math.Max(1 << 14, 2 * (needle + Behind))));
         // The whole text where the window holds it, else what it holds beside the lookbehind's read and a cut match.
         int block = window.Length >= length ? length : Math.Max(1, window.Length - needle - Behind);
@@ -239,11 +232,10 @@ public static class TextSearch
                     {
                         break;
                     }
-                    if (matches.Count == limit)
+                    if (!matches.Add(new TextRange(at, match.Length)))
                     {
-                        return new SearchResult(matches, true, null) { Crlf = crlf };
+                        return matches.Result(truncated: true) with { Crlf = crlf };
                     }
-                    matches.Add(new TextRange(at, match.Length));
                     next = at + match.Length;
                 }
             }
@@ -252,14 +244,13 @@ public static class TextSearch
         {
             ArrayPool<char>.Shared.Return(window);
         }
-        return new SearchResult(matches, false, null) { Crlf = crlf };
+        return matches.Result(truncated: false) with { Crlf = crlf };
     }
 
     /// <summary>Every match of a pattern in a text read as lines, each placed in the text itself past the '\r's
     /// <paramref name="returns"/> says were left out before it; a regex's search stopping past its time.</summary>
-    private static SearchResult Found(ReadOnlySpan<char> text, ReadOnlySpan<int> returns, SearchPattern pattern, int limit, FoundText? found, bool crlf)
+    private static SearchResult Found(ReadOnlySpan<char> text, ReadOnlySpan<int> returns, SearchPattern pattern, Kept matches, FoundText? found, bool crlf)
     {
-        List<TextRange> matches = [];
         int passed = 0;
         long started = Stopwatch.GetTimestamp();
         try
@@ -268,24 +259,74 @@ public static class TextSearch
             // An empty match counts (`^` is a line's start), and the next is looked for past it.
             foreach (ValueMatch match in pattern.Regex.EnumerateMatches(text))
             {
-                if (matches.Count == limit)
-                {
-                    return new SearchResult(matches, true, null) { Found = found, Crlf = crlf };
-                }
                 int start = Original(match.Index, returns, ref passed);
-                matches.Add(TextRange.FromBounds(start, Original(match.Index + match.Length, returns, ref passed)));
+                if (!matches.Add(TextRange.FromBounds(start, Original(match.Index + match.Length, returns, ref passed))))
+                {
+                    return matches.Result(truncated: true) with { Found = found, Crlf = crlf };
+                }
                 // The regex gives each match its time, and the matches together have no more.
                 if (pattern.Within is { } within && Stopwatch.GetElapsedTime(started) > within)
                 {
-                    return SearchResult.TimedOut(matches, found, crlf);
+                    return SearchResult.TimedOut(matches.Result(truncated: true), found, crlf);
                 }
             }
         }
         catch (RegexMatchTimeoutException)
         {
-            return SearchResult.TimedOut(matches, found, crlf);
+            return SearchResult.TimedOut(matches.Result(truncated: true), found, crlf);
         }
-        return new SearchResult(matches, false, null) { Found = found, Crlf = crlf };
+        return matches.Result(truncated: false) with { Found = found, Crlf = crlf };
+    }
+
+    /// <summary>The matches a search keeps, found in order, at most a limit of them: the first, or about a place (near)
+    /// the latest before it, at most half of the limit where more come after it, then those from it on; how many it
+    /// passed before the first it keeps is <see cref="SearchResult.Before"/>, so a search near the caret holds the matches
+    /// either side of it however many come earlier in the text.</summary>
+    private sealed class Kept(int limit, int near)
+    {
+        private readonly List<TextRange> matches = [];
+
+        /// <summary>Where the matches kept begin in <see cref="matches"/>: those before it were passed.</summary>
+        private int head;
+        private int passed;
+
+        /// <summary>How many of those kept start before the place they are kept about.</summary>
+        private int before;
+
+        private int Count => matches.Count - head;
+
+        /// <summary>Takes the next match found, the earliest kept passed for it where the window slides; false, keeping
+        /// nothing more, once the limit is kept about the place.</summary>
+        public bool Add(TextRange match)
+        {
+            if (Count == limit)
+            {
+                if (limit == 0 || (match.Start >= near && before <= limit / 2))
+                {
+                    return false;
+                }
+                if (matches[head].Start < near)
+                {
+                    before--;
+                }
+                head++;
+                passed++;
+                if (head >= Math.Max(limit, 64))
+                {
+                    matches.RemoveRange(0, head);
+                    head = 0;
+                }
+            }
+            matches.Add(match);
+            if (match.Start < near)
+            {
+                before++;
+            }
+            return true;
+        }
+
+        public SearchResult Result(bool truncated) =>
+            new(head == 0 ? matches : matches.GetRange(head, Count), truncated, null) { Before = passed };
     }
 
     /// <summary>An offset of the text read as lines in the text itself: past every '\r' left out before it, so a match
@@ -955,20 +996,30 @@ internal sealed class ReplacementText
 /// <summary>A look at a file's bytes, before it is read as text, for what every match of a query holds in a row: its
 /// text, or a regex's longest run of plain characters (<see cref="Literal"/>), cut at line breaks, which a text's reading
 /// changes. Bytes the editor reads as UTF-8 without it hold no match and need no decoding. Matching case, the run's own
-/// UTF-8 bytes are looked for; ignoring case, the bytes' characters are, as the query's regex reads them, so a character
-/// only that casing takes for a letter (the Kelvin sign for k) still counts. One search's own: it keeps a buffer.</summary>
+/// UTF-8 bytes are looked for, and ignoring case an ASCII run's bytes, each letter in either case, since a UTF-8 file's
+/// ASCII characters are its ASCII bytes; but the Kelvin sign, which the query's regex ignoring case takes for a k, and a
+/// run that is not ASCII, are looked for in the bytes' characters, as that regex reads them. One search's own: it keeps a
+/// buffer.</summary>
 public sealed class MatchFilter
 {
     private static ReadOnlySpan<byte> Utf8Bom => [0xEF, 0xBB, 0xBF];
 
+    /// <summary>The one character but ASCII's own that a regex ignoring case takes for an ASCII letter (k).</summary>
+    private static ReadOnlySpan<byte> KelvinSign => [0xE2, 0x84, 0xAA];
+
+    /// <summary>The run's UTF-8, but where it is not ASCII and case is ignored.</summary>
     private readonly byte[]? run;
     private readonly Regex? ignoringCase;
+
+    /// <summary>Whether the run, ASCII with case ignored, holds a k, which a Kelvin sign may stand for.</summary>
+    private readonly bool kelvin;
     private char[] chars = [];
 
     private MatchFilter(byte[]? run, Regex? ignoringCase)
     {
         this.run = run;
         this.ignoringCase = ignoringCase;
+        kelvin = run is not null && ignoringCase is not null && run.AsSpan().IndexOfAny((byte)'k', (byte)'K') >= 0;
     }
 
     /// <summary>The filter for a query; null when its matches hold no run of characters to look for.</summary>
@@ -982,7 +1033,8 @@ public sealed class MatchFilter
         }
         if (!query.MatchCase)
         {
-            return new MatchFilter(null, new Regex(Regex.Escape(held), RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, Regex.InfiniteMatchTimeout));
+            return new MatchFilter(Ascii.IsValid(held) ? Encoding.ASCII.GetBytes(held) : null,
+                new Regex(Regex.Escape(held), RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, Regex.InfiniteMatchTimeout));
         }
         try
         {
@@ -1017,11 +1069,14 @@ public sealed class MatchFilter
     {
         if (run is not null)
         {
-            if (utf8.IndexOf(run) >= 0)
+            if ((ignoringCase is null ? utf8.IndexOf(run) : IndexIgnoringCase(utf8, run)) >= 0)
             {
                 return true;
             }
-            return !strict || Utf8.IsValid(utf8) ? false : null;
+            if (!kelvin || utf8.IndexOf(KelvinSign) < 0)
+            {
+                return !strict || Utf8.IsValid(utf8) ? false : null;
+            }
         }
         if (chars.Length < utf8.Length)
         {
@@ -1033,6 +1088,28 @@ public sealed class MatchFilter
             return null;
         }
         return ignoringCase!.IsMatch(chars.AsSpan(0, written));
+    }
+
+    /// <summary>Where bytes first hold an ASCII run, each of its letters in either case; -1 for nowhere.</summary>
+    private static int IndexIgnoringCase(ReadOnlySpan<byte> bytes, ReadOnlySpan<byte> ascii)
+    {
+        byte first = ascii[0];
+        byte other = char.IsAsciiLetter((char)first) ? (byte)(first ^ 0x20) : first;
+        int last = bytes.Length - ascii.Length;
+        for (int at = 0; at <= last; at++)
+        {
+            int found = bytes[at..(last + 1)].IndexOfAny(first, other);
+            if (found < 0)
+            {
+                return -1;
+            }
+            at += found;
+            if (Ascii.EqualsIgnoreCase(bytes.Slice(at, ascii.Length), ascii))
+            {
+                return at;
+            }
+        }
+        return -1;
     }
 
     /// <summary>The longest part of a run between its line breaks, or null for none.</summary>
@@ -1259,15 +1336,15 @@ public sealed class MatchFilter
 
 /// <summary>Every match (sorted), whether there were more than were kept, and a problem with the
 /// query itself (a regex that does not parse) if there was one; and what each match is replaced with.</summary>
-public sealed record SearchResult(IReadOnlyList<TextRange> Matches, bool Truncated, string? Problem)
+public sealed record SearchResult(IReadOnlyList<TextRange> Matches, bool Truncated, Words? Problem)
 {
     public static readonly SearchResult None = new([], false, null);
 
     /// <summary>Whether a regex ran past its time and the search stopped, its matches only those found before.</summary>
     public bool Stopped { get; private init; }
 
-    internal static SearchResult TimedOut(List<TextRange> matches, FoundText? found, bool crlf) =>
-        new(matches, true, TextSearch.RegexStopped) { Found = found, Crlf = crlf, Stopped = true };
+    internal static SearchResult TimedOut(SearchResult kept, FoundText? found, bool crlf) =>
+        kept with { Truncated = true, Problem = TextSearch.RegexStopped, Found = found, Crlf = crlf, Stopped = true };
 
     /// <summary>Where a regex's matches were found, each found again there for its groups; null for plain text, which is
     /// replaced as typed.</summary>
@@ -1279,18 +1356,19 @@ public sealed record SearchResult(IReadOnlyList<TextRange> Matches, bool Truncat
     /// <summary>The length of the text searched.</summary>
     public int TextLength { get; init; }
 
-    /// <summary>How many of the whole text's matches come before the first of these (<see cref="Within"/>), each replaced
-    /// as it is among them all.</summary>
-    private int Before { get; init; }
+    /// <summary>How many of the whole text's matches come before the first of these (a search kept about a place past its
+    /// limit, <see cref="Within"/>), each replaced as it is among them all.</summary>
+    public int Before { get; internal init; }
 
     /// <summary>The matches wholly inside a stretch of the text searched (Find's In Selection), each replaced as it is
-    /// among the whole text's.</summary>
+    /// among the whole text's; more past them only where the last kept was inside it.</summary>
     public SearchResult Within(TextRange scope)
     {
         // Matches never overlap, so their ends rise with their starts.
         int first = Sorted.FirstAtOrAfter(Matches, static match => match.Start, scope.Start);
         int past = Math.Max(first, Sorted.FirstAfter(Matches, static match => match.End, scope.End));
-        return this with { Matches = [.. Matches.Skip(first).Take(past - first)], Before = Before + first };
+        bool more = Stopped || (Truncated && past == Matches.Count);
+        return this with { Matches = [.. Matches.Skip(first).Take(past - first)], Before = Before + first, Truncated = more };
     }
 
     /// <summary>The longest text, in characters, that replacing every match makes of a shorter one: past it a replacement

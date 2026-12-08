@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Passenger.Text;
 
@@ -192,7 +193,24 @@ public sealed class TerminalScreen
             Lines[row] = row == 0 ? prompt : new TerminalLine(Columns, CellStyle.Plain);
         }
         CursorRow = 0;
+        Erased();
         Version++;
+    }
+
+    /// <summary>How many times the main screen's rows were erased whole (ED 2, a reset, Clear Buffer): each row keeps its
+    /// number, so what is written after one may stand on lines numbered before what was written before it.</summary>
+    public int Erasures { get; private set; }
+
+    /// <summary>The number of the screen's top row as its rows were last erased whole (<see cref="Erasures"/>).</summary>
+    public long ErasedTop { get; private set; }
+
+    private void Erased()
+    {
+        if (!IsAlternate)
+        {
+            Erasures++;
+            ErasedTop = ScreenTop;
+        }
     }
 
     /// <summary>The number of the oldest line kept. Lines are numbered from the terminal's first, the scrollback's and the
@@ -208,6 +226,26 @@ public sealed class TerminalScreen
     {
         long index = line - scrollback.Dropped;
         return index < scrollback.Count ? scrollback[(int)index] : Lines[(int)(index - scrollback.Count)];
+    }
+
+    /// <summary>The text of the lines numbered <paramref name="first"/> to <paramref name="last"/> as a program wrote them:
+    /// rows joined where its text wrapped (<see cref="TerminalLine.Text"/>), each line's trailing blanks left out, the last
+    /// row ending a line wherever it stops.</summary>
+    public List<string> TextOf(long first, long last)
+    {
+        List<string> lines = [];
+        StringBuilder line = new();
+        for (long at = first; at <= last; at++)
+        {
+            TerminalLine row = LineAt(at);
+            line.Append(row.Text(wrapping: row.Wrapped && at < last));
+            if (!row.Wrapped || at == last)
+            {
+                lines.Add(line.ToString());
+                line.Clear();
+            }
+        }
+        return lines;
     }
 
     /// <summary>The screen's text, a row a line, trailing blanks left out.</summary>
@@ -1022,10 +1060,10 @@ public sealed class TerminalScreen
                     }
                     break;
                 case 'n' when Raw(0) == 6:
-                    Reply?.Invoke($"\x1b[?{CursorRow + 1};{CursorColumn + 1}R");
+                    Reply?.Invoke(string.Create(CultureInfo.InvariantCulture, $"\x1b[?{CursorRow + 1};{CursorColumn + 1}R"));
                     break;
                 case 'u' when intermediates == 0:
-                    Reply?.Invoke($"\x1b[?{KeyboardFlags}u");
+                    Reply?.Invoke(string.Create(CultureInfo.InvariantCulture, $"\x1b[?{KeyboardFlags}u"));
                     break;
                 case 'J':
                     EraseDisplay(Raw(0));
@@ -1197,7 +1235,7 @@ public sealed class TerminalScreen
                 }
                 else if (Raw(0) == 6)
                 {
-                    Reply?.Invoke($"\x1b[{CursorRow + 1 - (originMode ? top : 0)};{column + 1}R");
+                    Reply?.Invoke(string.Create(CultureInfo.InvariantCulture, $"\x1b[{CursorRow + 1 - (originMode ? top : 0)};{column + 1}R"));
                 }
                 break;
             case 'r':
@@ -1218,7 +1256,7 @@ public sealed class TerminalScreen
                 RestoreCursor();
                 break;
             case 't' when Raw(0) == 18:
-                Reply?.Invoke($"\x1b[8;{Rows};{Columns}t");
+                Reply?.Invoke(string.Create(CultureInfo.InvariantCulture, $"\x1b[8;{Rows};{Columns}t"));
                 break;
         }
     }
@@ -1452,6 +1490,7 @@ public sealed class TerminalScreen
                 {
                     Lines[r] = new TerminalLine(Columns, Erasing);
                 }
+                Erased();
                 break;
             case 3:
                 scrollback.Clear();
@@ -1601,6 +1640,7 @@ public sealed class TerminalScreen
         main = NewLines(Rows);
         alternate = null;
         Lines = main;
+        Erased();
         (savedMain, savedAlternate, mainMargins) = (Saved.Unsaved, Saved.Unsaved, (top, bottom));
         NewLineMode = false;
         repeatable = false;

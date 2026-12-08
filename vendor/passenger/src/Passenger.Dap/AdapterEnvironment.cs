@@ -69,6 +69,22 @@ public static class AdapterEnvironment
     [IdentifierHome]
     public const string HoldLetGoVariable = "PASSENGER_ENGINE_HOLD_LET_GO";
 
+    /// <summary>The variable that, set to 1, has the engine take each catch the runtime finds of an exception as it gives
+    /// some under load, in no frame and the thread's exception held by no object, as is a stop's at such a catch: a test's
+    /// hold.</summary>
+    [IdentifierHome]
+    public const string UnplaceCatchesVariable = "PASSENGER_ENGINE_UNPLACE_CATCHES";
+
+    /// <summary>The variable naming a file the engine gives a program's runtime to load as its recorder in place of the one
+    /// it carries, one the runtime refuses, as dyld once refused the recorder: a test's hold.</summary>
+    [IdentifierHome]
+    public const string RecorderVariable = "PASSENGER_ENGINE_RECORDER";
+
+    /// <summary>The variable giving how many methods a recording the engine makes follows, the calls of any compiled past
+    /// them unrecorded, as a solution of more methods than a recording follows leaves them: a test's hold.</summary>
+    [IdentifierHome]
+    public const string RecordedMethodsVariable = "PASSENGER_ENGINE_RECORDED_METHODS";
+
     /// <summary>How long an evaluation runs when nothing says otherwise.</summary>
     public static readonly TimeSpan DefaultEvaluationTimeout = TimeSpan.FromSeconds(5);
 
@@ -101,6 +117,14 @@ public static class AdapterEnvironment
     /// flag is.</summary>
     public static bool HoldLetGo => Flag(HoldLetGoVariable);
 
+    /// <summary>Whether <see cref="UnplaceCatchesVariable"/> holds the engine so; a value other than 1 is fatal, as a
+    /// malformed flag is.</summary>
+    public static bool UnplaceCatches => Flag(UnplaceCatchesVariable);
+
+    /// <summary>How many methods <see cref="RecordedMethodsVariable"/> has a recording follow, or null for its default; a
+    /// value that is no whole number above 0 is fatal, as a malformed flag is.</summary>
+    public static int? RecordedMethods => EnvironmentValues.Count(RecordedMethodsVariable);
+
     /// <summary>The kind of event <see cref="FailHandlingVariable"/> names, or null for none; the engine refuses, as fatal,
     /// a name that is no kind of its events.</summary>
     public static string? FailHandling => Environment.GetEnvironmentVariable(FailHandlingVariable) is { Length: > 0 } kind ? kind : null;
@@ -112,6 +136,9 @@ public static class AdapterEnvironment
     /// <summary>The thread's name <see cref="HoldStartVariable"/> gives, or null for none.</summary>
     public static string? HoldStart => Environment.GetEnvironmentVariable(HoldStartVariable) is { Length: > 0 } thread ? thread : null;
 
+    /// <summary>The file <see cref="RecorderVariable"/> names, or null for none.</summary>
+    public static string? Recorder => Environment.GetEnvironmentVariable(RecorderVariable) is { Length: > 0 } file ? file : null;
+
     /// <summary>The module's file name <see cref="FailAtModuleVariable"/> gives, or null for none.</summary>
     public static string? FailAtModule => Environment.GetEnvironmentVariable(FailAtModuleVariable) is { Length: > 0 } module ? module : null;
 
@@ -119,6 +146,7 @@ public static class AdapterEnvironment
     public static string? EngineLog => Environment.GetEnvironmentVariable(EngineLogVariable) is { Length: > 0 } file ? file : null;
 
     /// <summary>A variable that is 1 or unset; any other value is fatal.</summary>
+    [VerbatimWords("a stand-in variable's value refused as Passenger starts, read in English by the developer or test run that set it")]
     private static bool Flag(string variable) => Environment.GetEnvironmentVariable(variable) switch
     {
         null or "" => false,

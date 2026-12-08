@@ -11,6 +11,9 @@ public sealed partial class Vim
     /// them (n and N standing for / and ? too) as well.</summary>
     private static readonly HashSet<string> Jumps = ["%", "(", ")", "{", "}", "`", "n", "N", "*", "#", "g*", "g#"];
 
+    /// <summary>Whether an operator's motion is one of <see cref="Jumps"/>: % with a count goes to a line, no jump.</summary>
+    private static bool IsJump(Command command) => Jumps.Contains(command.Name) && !(command.Name == "%" && command.Count > 0);
+
     /// <summary>One caret's stretch for an operator: the text from <see cref="Start"/> to <see cref="End"/>, or the lines
     /// <see cref="First"/> to <see cref="Last"/> when <see cref="Lines"/>; <see cref="Reached"/> the line after it an exclusive
     /// motion ended at the start of, -1 for any other.</summary>
@@ -18,6 +21,10 @@ public sealed partial class Vim
 
     private VimResult Operate(Command command, string op, TextSnapshot text, SelectionSet selections, IVimView view)
     {
+        if (command.Forced == VimKeys.CtrlV)
+        {
+            return OperateBlock(command, op, text, selections, view);
+        }
         List<Stretch> stretches = [];
         List<Selection> ranOut = [];
         foreach (Selection s in selections.Items)
@@ -37,9 +44,9 @@ public sealed partial class Vim
                 LineSpan line = text.GetLine(stretch.First);
                 stretch = stretch with { End = stretch.First == 0 ? TextNavigation.NextGrapheme(text, line.Start) : line.End };
             }
-            if (op == "d" && !stretch.Lines && stretch.Last > stretch.First && VimMotions.InIndent(text, stretch.Start) && OnlyBlanksFrom(text, stretch.End))
+            if (op == "d" && command.Forced is null && !stretch.Lines && stretch.Last > stretch.First && VimMotions.InIndent(text, stretch.Start) && OnlyBlanksFrom(text, stretch.End))
             {
-                // A delete over lines from the indent to the line's blanks takes the lines whole.
+                // A delete over lines from the indent to the line's blanks takes the lines whole, but for a motion forced characterwise.
                 stretch = Whole(text, stretch.First, stretch.Last, s.Caret) with { Landing = stretch.Landing };
             }
             stretches.Add(stretch);
@@ -47,6 +54,7 @@ public sealed partial class Vim
         if (stretches.Count == 0)
         {
             // Nothing to act on: a count of words cut short leaves each caret where it ran out, as Vim's does.
+            jumpOwed = command.Name == "`";
             SelectionSet left = SelectionSet.Create(ranOut, selections.PrimaryIndex);
             if (command.Name == "$")
             {
@@ -55,7 +63,164 @@ public sealed partial class Vim
             }
             return left.SameAs(selections) ? VimResult.Held : new VimResult(true, left);
         }
-        return Act(command, op, stretches, text, selections, view);
+        JumpedOver(command, text, selections.Primary.Caret, view);
+        VimResult acted = Act(command, op, stretches, text, selections, view);
+        if (!acted.MessageIsError)
+        {
+            TakenMarks(op, stretches, text, acted);
+        }
+        if (op is "g~" or "gu" or "gU" && stretches is [{ Lines: true } cased] && commandCaret is not null)
+        {
+            // A change of case over lines is undone to the column it began in, as a delete over them.
+            undoCursor = new UndoCursor(cased.First, Math.Max(0, cased.Landing - text.GetLineStart(cased.First)));
+        }
+        if (op == "=" && !acted.MessageIsError && Unforced(command, op, text, selections.Primary.Caret, view) is ({ } from, { } to))
+        {
+            // = marks [ and ] where its motion, object or doubled operator began and ended, before the force turns it.
+            (int low, int high) = (Math.Min(from, to.Offset), Math.Max(from, to.Offset));
+            LandAt('[', text, low);
+            LandAt(']', text, ForcedExclusiveEnd(command, to.Kind, text, low, high));
+            LaysOutFrom(acted, text, low);
+        }
+        return acted;
+    }
+
+    /// <summary>Where = leaves ] for a motion forced characterwise that the force made exclusive (j, G), ending at a later
+    /// line's start: the line before's start where its stretch began in an indent and became whole lines, else that line's
+    /// last character, as the stretch ends there; else <paramref name="high"/>, the motion's end.</summary>
+    private static int ForcedExclusiveEnd(Command command, VimMotionKind kind, TextSnapshot text, int low, int high)
+    {
+        int line = text.GetLineFromOffset(high);
+        if (command.Forced != "v" || kind == VimMotionKind.Exclusive || high != text.GetLineStart(line) || line <= text.GetLineFromOffset(low))
+        {
+            return high;
+        }
+        return VimMotions.InIndent(text, low) ? text.GetLineStart(line - 1) : LastCharacter(text, line - 1);
+    }
+
+    /// <summary>The last line Vim's undo keeps for an operator over <paramref name="stretches"/>: each one's last line, or,
+    /// for characters taking the line break ending a line, the line after it.</summary>
+    private static int UndoBottom(TextSnapshot text, IEnumerable<Stretch> stretches) =>
+        stretches.Max(s => s.Lines || s.End <= s.Start ? s.Last : Math.Max(s.Last, text.GetLineFromOffset(s.End)));
+
+    /// <summary>[ and ] about what an operator took and . where it changed the text, in the text its edits make: a yank's and a
+    /// change of case's from its first place to its last (over lines, from the first line's start to the last's end); a
+    /// delete's where the text went, . after one across lines on the line after its first; a shift's or a delete's over lines
+    /// from the column its caret took on the first line, or <paramref name="given"/> where given. A change's come from its
+    /// typing (<see cref="TypedMarks"/>).</summary>
+    private void TakenMarks(string op, List<Stretch> sorted, TextSnapshot text, VimResult result, int? given = null)
+    {
+        if (op is not ("y" or "d" or ">" or "<" or "g~" or "gu" or "gU") || (op == "d" && sorted.All(s => !s.Lines && s.End == s.Start)))
+        {
+            return;
+        }
+        Stretch first = sorted[0];
+        (int top, int bottom, int end) = (sorted.Min(s => s.First), sorted.Max(s => s.Last), sorted.Max(s => s.End));
+        if (op != "y")
+        {
+            // Vim's undo keeps every line the operator spans, whatever it changed of each.
+            undoLines = new UndoLines(top, UndoBottom(text, sorted));
+        }
+        TextSnapshot after = (result.Edits ?? []).Aggregate(text, (made, plan) => made.Apply(plan.Edits));
+        bool lines = first.Lines || op is ">" or "<";
+        // Over lines, a delete and a shift begin in the column the caret took on the first line, a change of case at its start.
+        int column = !lines || op is not ("d" or ">" or "<") ? 0 : given ?? Math.Max(0, first.Landing - text.GetLineStart(first.First));
+        if (op == "y")
+        {
+            LandAt('[', text, first.Lines ? text.GetLineStart(top) : first.Start);
+            if (first.Lines)
+            {
+                LandAt(']', bottom, int.MaxValue);
+            }
+            else
+            {
+                LandAt(']', text, end > first.Start ? VimMotions.StepBack(text, end) : first.Start);
+            }
+            return;
+        }
+        if (lines)
+        {
+            LandAt('[', top, column);
+            if (op == "d")
+            {
+                LandAt(']', top, column);
+            }
+            else
+            {
+                LandAt(']', after, LastCharacter(after, bottom));
+            }
+        }
+        else
+        {
+            LandAt('[', after, first.Start);
+            LandAt(']', after, op == "d" || end <= first.Start ? first.Start : VimMotions.StepBack(after, end));
+        }
+        if (result.Edits is { Count: > 0 })
+        {
+            // A delete across lines marks the start of the line after its first.
+            (int line, int at) = lines ? (top, 0) : op == "d" && first.End > text.GetLine(first.First).End ? (first.First + 1, 0) : (first.First, first.Start - text.GetLineStart(first.First));
+            LandAt('.', line, at);
+        }
+    }
+
+    /// <summary>An operator forced blockwise (CTRL-V after it): over the block whose corners are where its motion, object or
+    /// doubled operator begins and ends (<see cref="Unforced"/>), as a block selected there takes it, to each line's end
+    /// where the caret aimed there ($) or the motion is $; the visual stretch gv takes again left as it was, the columns a
+    /// later A places itself by kept as a block's, and . made again by the motion from wherever it is pressed.</summary>
+    private VimResult OperateBlock(Command command, string op, TextSnapshot text, SelectionSet selections, IVimView view)
+    {
+        (ranOutAt, reachedPast) = (null, null);
+        int caret = selections.Primary.Caret;
+        if (Unforced(command, op, text, caret, view) is not ({ } from, { } to))
+        {
+            return ranOutAt is { } ran ? new VimResult(true, SelectionSet.Single(ran)) : VimResult.Held;
+        }
+        if (command.Name == "]]" && Target(command, text, caret, operating: true, view) is { } section && section.Offset == caret
+            && VimMotions.LineOf(text, caret) is var on && caret > on.Start && text[on.Start] == '}')
+        {
+            // ]] taking nothing past the start of a line opening with } makes a block from that start to the caret.
+            from = on.Start;
+        }
+        int tab = view.Indent.TabWidth;
+        bool toEnd = command.Name == "$" || operatorAim == int.MaxValue;
+        (int? low, int? high) = (view.Mark('<', text), view.Mark('>', text));
+        ((VimMode, bool, (int, int, bool))? visual, (int, int)? again) = (lastVisual, blockAgain);
+        Mode = VimMode.VisualBlock;
+        regions = [new Region(from, to.Offset)];
+        visualPrimary = 0;
+        visualAims = [toEnd ? int.MaxValue : -1];
+        blockColumns = (TextNavigation.VisualColumn(text, from, tab), TextNavigation.VisualColumn(text, to.Offset, tab), toEnd);
+        blockAgain = null;
+        JumpedOver(command, text, caret, view);
+        ChangeMade? before = lastChange;
+        bool carried = jumpCarried;
+        // A jump's delete or change goes to register 1 however little it takes, the block's too.
+        jumpCarried = carried || IsJump(command);
+        VimResult result;
+        try
+        {
+            result = VisualChange(command with { Count = 0 }, op switch { "g~" => "~", "gu" => "u", "gU" => "U", _ => op }, text, view);
+        }
+        finally
+        {
+            jumpCarried = carried;
+        }
+        (lastVisual, blockAgain) = (visual, again);
+        foreach ((char name, int? at) in new[] { ('<', low), ('>', high) })
+        {
+            if (at is { } place)
+            {
+                view.SetMark(name, place, text);
+            }
+            else
+            {
+                view.EraseMark(name);
+            }
+        }
+        changeExtent = null;
+        lastChange = !ReferenceEquals(lastChange, before) && lastChange is { } made ? made with { Count = command.Count, Visual = null } : lastChange;
+        inserting = inserting is { } session ? session with { Count = command.Count } : null;
+        return result;
     }
 
     /// <summary>An operator done over the stretches it takes at the carets, the text it took kept in the registers; a
@@ -70,10 +235,12 @@ public sealed partial class Vim
         }
         VimRegister taken = TakenBy(text, stretches, block, lines, view.Indent.TabWidth);
         actedOnNothing = true;
+        // Any operator is a step of undo but a yank, = (the host's layout), and a delete of nothing to an empty line's end ($).
+        stepTaken |= op is not ("y" or "=") && !(op == "d" && stretches.All(t => !t.Lines && t.End == t.Start && t.Inclusive && VimMotions.LineOf(text, t.Start).Length == 0));
         VimResult result = op switch
         {
             "d" => Delete(text, selections, stretches),
-            "c" => Change(command, text, selections, stretches),
+            "c" => Change(command, text, selections, stretches, view),
             "y" => Yank(text, selections, stretches, view),
             ">" or "<" => Shift(text, selections, stretches, op == ">", view),
             "=" => Reindent(text, selections, stretches),
@@ -82,14 +249,16 @@ public sealed partial class Vim
         };
         // An emptied text gives the registers nothing, as Vim's empty buffer gives them nothing.
         bool emptied = text.Length == 0 || intoEmptied;
+        // ]] from past a last } line's start takes a text of nothing into them, as Vim's does, but forced characterwise it leaves them.
+        bool takesNothing = command.Name == "]]" && command.Forced is null && !emptied && stretches.All(t => !t.Lines && t.End == t.Start && t.Start > text.GetLineStart(t.First));
         // Nothing taken leaves them, but changing an empty line's place (or one empty line's sentence) empties one; blocks take pieces.
-        bool empty = emptied || !(block && (op == "c" || (lines is { } over && over.Bottom > over.Top)))
+        bool empty = !takesNothing && (emptied || !(block && (op == "c" || (lines is { } over && over.Bottom > over.Top)))
             && stretches.All(t => !t.Lines && t.End == t.Start && !(op == "c" && VimMotions.LineOf(text, t.Start).Length == 0
-                && (t.Inclusive || (command.Name is "i" or "a" && command.Argument == "s" && VimMotions.LastLine(text, breakEnds) == 0))));
+                && (t.Inclusive || (command.Name is "i" or "a" && command.Argument == "s" && command.Forced is null && VimMotions.LastLine(text, breakEnds) == 0)))));
         if (op is "d" or "c" && !empty)
         {
-            Registers.Delete(command.Register, taken, Jumps.Contains(command.Name));
-            EraseMarks(text, stretches, op == "c", view);
+            Registers.Delete(command.Register, taken, IsJump(command) || jumpCarried);
+            jumpMarkGone |= EraseMarks(text, stretches, op == "c", view, keepsUppercase: true);
         }
         else if (op == "y")
         {
@@ -100,27 +269,54 @@ public sealed partial class Vim
         {
             Remember(command);
         }
-        return VimRegisters.IsClipboard(command.Register) && op is "d" or "c" or "y" ? result with { Clipboard = taken } : result;
+        return VimRegisters.IsClipboard(command.Register) && op is "d" or "c" or "y" ? result with { ToClipboard = taken } : result;
     }
 
     /// <summary>The marks a mark command sets, which a delete of their line erases.</summary>
     private const string Marked = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
-    /// <summary>The marks a join carries along: those a mark command sets and the visual stretch's.</summary>
-    private const string JoinedMarks = Marked + "'<>[]";
+    /// <summary>The marks a delete of their line erases: those a mark command sets, where the last jump left (and where it
+    /// left before an operator over a jump, <see cref="JumpBefore"/>) and where insert mode last stopped.</summary>
+    private const string Erased = Marked + "'^\uE000";
+
+    /// <summary>The marks a join carries along: those a mark command sets, the visual stretch's and where insert mode last
+    /// stopped.</summary>
+    private const string JoinedMarks = Marked + "'<>[]^";
 
     /// <summary>The marks on lines a delete or change takes out whole erased, as Vim erases them: a stretch of lines its
-    /// own (a change's but its first, which it keeps), any other the lines between its ends.</summary>
-    private static void EraseMarks(TextSnapshot text, List<Stretch> stretches, bool change, IVimView view)
+    /// own (a change's but its first, which it keeps), any other the lines between its ends; whether ' was among them.
+    /// Where <paramref name="keepsUppercase"/>, an uppercase mark stays by its line's number, as Vim's: one in lines taken
+    /// whole on the first of them (below the <paramref name="linesPut"/> a put puts there), at its column, past the text's
+    /// end where nothing comes; one between a stretch's ends carried with the line its last joins.</summary>
+    private bool EraseMarks(TextSnapshot text, List<Stretch> stretches, bool change, IVimView view, bool keepsUppercase = false, int linesPut = 0)
     {
-        foreach (char name in Marked)
+        bool jump = false;
+        foreach (char name in Erased)
         {
-            if (view.Mark(name, text) is { } at && text.GetLineFromOffset(at) is int line
-                && stretches.Any(s => s.Lines ? line >= s.First + (change ? 1 : 0) && line <= s.Last : line > s.First && line < s.Last))
+            if (view.Mark(name, text) is not { } at)
             {
-                view.EraseMark(name);
+                continue;
             }
+            int line = text.GetLineFromOffset(at);
+            if (stretches.FindIndex(s => s.Lines ? line >= s.First + (change ? 1 : 0) && line <= s.Last : line > s.First && line < s.Last) is not (>= 0 and int index))
+            {
+                continue;
+            }
+            Stretch taken = stretches[index];
+            if (keepsUppercase && name is >= 'A' and <= 'Z')
+            {
+                if (taken.Lines)
+                {
+                    int first = taken.First + (change ? 1 : 0);
+                    int above = stretches.Where(s => s.Lines && s.Last < taken.First).Sum(s => s.Last - s.First + (change ? 0 : 1));
+                    LandAt(name, first - above + linesPut, at - text.GetLineStart(line));
+                }
+                continue;
+            }
+            view.EraseMark(name);
+            jump |= name == '\'';
         }
+        return jump;
     }
 
     private static Stretch Whole(TextSnapshot text, int first, int last, int caret)
@@ -224,12 +420,18 @@ public sealed partial class Vim
                 return Selection.At(Settled(after, start, breakEnds));
             }
             int line = Math.Min(after.GetLineFromOffset(Math.Min(start, after.Length)), VimMotions.LastLine(after, breakEnds));
+            if (s.First > 0 && Shown(s.First - 1) is var (foldFirst, foldLast) && foldLast > foldFirst
+                && after.GetLineFromOffset(TextEditing.MapOffset(text.GetLineStart(s.First - 1), edits, false)) == line)
+            {
+                // Lines deleted to the text's end below a closed fold leave the caret on the fold's first line.
+                line = after.GetLineFromOffset(TextEditing.MapOffset(text.GetLineStart(foldFirst), edits, false));
+            }
             return Selection.At(VimMotions.FirstNonBlank(after, line, breakEnds));
         });
         return new VimResult(true, Edits: [new EditPlan(edits, carets, EditKind.Other)]);
     }
 
-    private VimResult Change(Command command, TextSnapshot text, SelectionSet selections, List<Stretch> stretches)
+    private VimResult Change(Command command, TextSnapshot text, SelectionSet selections, List<Stretch> stretches, IVimView view)
     {
         List<Stretch> merged = Merged(stretches);
         List<TextEdit> edits = [];
@@ -263,8 +465,19 @@ public sealed partial class Vim
             return Selection.At(TextEditing.MapOffset(start, edits, false) + (TextNavigation.IndentEnd(text, text.GetLine(s.First)) - start));
         });
         bool lines = merged.Any(s => s.Lines);
+        if (merged is [{ Lines: true } over] && over.Last > over.First && selections.Count == 1)
+        {
+            // Vim keeps a change of lines as their delete and the first line's change: undo leaves . on the second, redo ] past what was typed, and the cursor on the second in the column the stretch began.
+            undoLines = new UndoLines(over.First, over.Last) { UndoDot = UndoDot.Next, RedoPast = 1 };
+            undoCursor = new UndoCursor(over.First + 1, Math.Max(0, over.Landing - text.GetLineStart(over.First)));
+        }
+        else if (merged is [{ Lines: false } across] && UndoBottom(text, merged) > across.First && selections.Count == 1)
+        {
+            // Characters over lines keep every line they span, the one after a line break they take too.
+            undoLines = new UndoLines(across.First, UndoBottom(text, merged));
+        }
         EditPlan plan = new(edits, carets, EditKind.Other);
-        return InsertAfter(text, plan, command, lines ? "cc" : "c");
+        return InsertAfter(text, plan, command, lines ? "cc" : "c", view);
     }
 
     private VimResult Yank(TextSnapshot text, SelectionSet selections, List<Stretch> stretches, IVimView view)
@@ -281,7 +494,9 @@ public sealed partial class Vim
         return new VimResult(true, carets);
     }
 
-    private VimResult Shift(TextSnapshot text, SelectionSet selections, List<Stretch> stretches, bool right, IVimView view, int times = 1)
+    /// <summary>The lines each stretch spans shifted, the caret on the first non-blank of its first line, or of its last
+    /// (<paramref name="caretAtLast"/>), where a closed fold it goes back to opens.</summary>
+    private VimResult Shift(TextSnapshot text, SelectionSet selections, List<Stretch> stretches, bool right, IVimView view, int times = 1, bool caretAtLast = false)
     {
         IndentOptions indent = view.Indent;
         SortedSet<int> lines = [];
@@ -290,6 +505,10 @@ public sealed partial class Vim
             for (int line = s.First; line <= s.Last; line++)
             {
                 lines.Add(line);
+            }
+            if (Shown(caretAtLast ? s.Last : s.First) is var (first, last) && last > first)
+            {
+                view.OpenFold(text, first);
             }
         }
         List<TextEdit> edits = [];
@@ -314,7 +533,8 @@ public sealed partial class Vim
         SelectionSet carets = selections.With(c =>
         {
             Stretch? mine = Mine(stretches, c.Caret);
-            return mine is { } s ? Selection.At(VimMotions.FirstNonBlank(after, s.First, breakEnds)) : Selection.At(Settled(after, TextEditing.MapOffset(c.Caret, edits, false), breakEnds));
+            return mine is { } s ? Selection.At(VimMotions.FirstNonBlank(after, caretAtLast ? s.Last : s.First, breakEnds))
+                : Selection.At(Settled(after, TextEditing.MapOffset(c.Caret, edits, false), breakEnds));
         });
         return edits.Count == 0 ? new VimResult(true, carets) : new VimResult(true, Edits: [new EditPlan(edits, carets, EditKind.Other)]);
     }
@@ -340,7 +560,10 @@ public sealed partial class Vim
     private VimResult Reindent(TextSnapshot text, SelectionSet selections, List<Stretch> stretches)
     {
         SelectionSet carets = selections.With(c => Mine(stretches, c.Caret) is { } s ? Selection.At(VimMotions.FirstNonBlank(text, s.First, breakEnds)) : c);
-        return new VimResult(true, carets) { Request = new VimRequest(VimRequestKind.Reformat) { Lines = LinesOf(stretches) } };
+        layoutAsked = true;
+        VimRequest layout = new(VimRequestKind.Reformat) { Lines = LinesOf(stretches) };
+        LayoutLines.AddOrUpdate(layout, new UndoLines(stretches.Min(s => s.First), stretches.Max(s => s.Last)));
+        return new VimResult(true, carets) { Request = layout };
     }
 
     /// <summary>gq and gw: the lines the stretches span wrapped at textwidth (else the width the view gives, else Vim's
@@ -348,6 +571,8 @@ public sealed partial class Vim
     private VimResult Wrap(bool stay, TextSnapshot text, SelectionSet selections, List<Stretch> stretches, IVimView view)
     {
         int width = Options.TextWidth > 0 ? Options.TextWidth : view.LineLength > 0 ? view.LineLength : VimWrapping.DefaultWidth;
+        // Wrapping is undone to where the caret stood as gq or gw was pressed.
+        undoCursor = commandCaret;
         VimWrapping.Wrapped wrapped = VimWrapping.Wrap(text, LinesOf(stretches), width, view.Indent, view.LineEnding, view.LineComment, Options.JoinSpaces);
         IReadOnlyList<TextEdit> edits = wrapped.Edits;
         TextSnapshot after = text.Apply(edits);
@@ -357,11 +582,35 @@ public sealed partial class Vim
             {
                 return Selection.At(Settled(after, wrapped.Map(c.Caret, after), breakEnds));
             }
-            // gq leaves the caret on the line its motion reached, the stretch's last where it took that line in.
-            int end = TextEditing.MapOffset(s.Reached >= 0 ? text.GetLineStart(s.Reached) : text.GetLine(s.Last).End, edits, true);
-            return Selection.At(VimMotions.FirstNonBlank(after, after.GetLineFromOffset(Math.Min(end, after.Length)), breakEnds));
+            return Selection.At(WrapLeaves(s));
         });
+        // [ as a delete's over lines (gw's at its caret), ] where gq leaves it, . at the last break put in, else past the first line.
+        Stretch first = stretches.MinBy(s => s.Start);
+        int began = stay && text.GetLineFromOffset(first.Caret) == text.GetLineFromOffset(first.Landing) ? first.Caret : first.Landing;
+        LandAt('[', first.First, Math.Max(0, began - text.GetLineStart(first.First)));
+        LandAt(']', after, WrapLeaves(first));
+        if (edits.Count > 0)
+        {
+            TextEdit last = edits.MaxBy(edit => edit.Start);
+            int from = TextEditing.MapOffset(last.Start, edits, false);
+            int broken = last.Text.LastIndexOf('\n');
+            if (broken >= 0)
+            {
+                LandAt('.', after, from + broken - (broken > 0 && last.Text[broken - 1] == '\r' ? 1 : 0));
+            }
+            else
+            {
+                LandAt('.', first.First + 1, 0);
+            }
+        }
         return edits.Count == 0 ? new VimResult(true, carets) : new VimResult(true, Edits: [new EditPlan(edits, carets, EditKind.Other)]);
+
+        // gq leaves the caret on the line its motion reached, the stretch's last where it took that line in.
+        int WrapLeaves(Stretch s)
+        {
+            int end = TextEditing.MapOffset(s.Reached >= 0 ? text.GetLineStart(s.Reached) : text.GetLine(s.Last).End, edits, true);
+            return VimMotions.FirstNonBlank(after, after.GetLineFromOffset(Math.Min(end, after.Length)), breakEnds);
+        }
     }
 
     private static string IndentOf(int width, IndentOptions indent) =>
@@ -376,9 +625,19 @@ public sealed partial class Vim
             int end = s.Lines ? text.GetLine(s.Last).End : s.End;
             string was = text.GetText(start, end - start);
             string made = Cased(was, op);
-            if (made != was)
+            // Each run of characters whose case changed is an edit of its own, so a mark on a line it spans keeps its line.
+            for (int i = 0; i < was.Length;)
             {
-                edits.Add(new TextEdit(start, end - start, made));
+                int from = i;
+                while (i < was.Length && was[i] != made[i])
+                {
+                    i++;
+                }
+                if (i > from)
+                {
+                    edits.Add(new TextEdit(start + from, i - from, made[from..i]));
+                }
+                i = Math.Max(i, from + 1);
             }
         }
         SelectionSet carets = selections.With(c =>
@@ -438,12 +697,22 @@ public sealed partial class Vim
     {
         if (value.Blockwise)
         {
-            return PutBlock(value, before, count, text, selections, view, cursorAfter);
+            VimResult block = PutBlock(value, before, count, text, selections, view, cursorAfter);
+            if (selections.Count == 1)
+            {
+                // Vim's undo keeps for a block's put its line and as many after it as the block has.
+                int on = text.GetLineFromOffset(selections.Primary.Caret);
+                undoLines = new UndoLines(on, Math.Min(on + value.Parts.Count, VimMotions.LastLine(text, breakEnds)));
+            }
+            // A block put into an emptied text leaves its one line, however little it writes there, as Vim's does.
+            return intoEmptied && block.Edits is [{ } plan] ? block with { Edits = [plan with { Edits = [.. plan.Edits.Where(edit => edit.Text.Length > 0)] }] } : block;
         }
         string eol = view.LineEnding;
         bool dealt = selections.Count > 1 && value.Parts.Count == selections.Count;
         List<(int At, string Text, int Caret)> puts = [];
         HashSet<int> linesPut = [];
+        // The line number the put's text begins on, for the lines Vim's undo keeps.
+        int putLine = 0;
         for (int i = 0; i < selections.Count; i++)
         {
             int caret = selections.Items[i].Caret;
@@ -457,10 +726,14 @@ public sealed partial class Vim
             LineSpan line = VimMotions.LineOf(text, caret);
             if (value.Linewise)
             {
+                // Lines go above a closed fold's first line or below the last line it hides.
+                (int first, int last) = Shown(line.Line);
+                line = text.GetLine(before ? first : last);
                 if (!dealt && !linesPut.Add(line.Line))
                 {
                     continue;
                 }
+                putLine = before ? line.Line : line.Line + 1;
                 if (before)
                 {
                     puts.Add((line.Start, repeated, 0));
@@ -476,6 +749,7 @@ public sealed partial class Vim
                 continue;
             }
             int at = before || line.Length == 0 ? caret : Math.Min(TextNavigation.NextGrapheme(text, caret), line.End);
+            putLine = line.Line;
             bool oneLine = !repeated.Contains('\n', StringComparison.Ordinal);
             puts.Add((at, repeated, oneLine ? repeated.Length - (repeated.Length > 1 && char.IsLowSurrogate(repeated[^1]) ? 2 : 1) : 0));
         }
@@ -501,6 +775,17 @@ public sealed partial class Vim
             shift += put.Length;
         }
         TextSnapshot after = text.Apply(edits);
+        // [ and . at the start of what was put, ] at its last character, over lines the last line's.
+        int putFrom = edits[0].Start + (value.Linewise ? puts[0].Caret : 0);
+        int putTo = edits[^1].Start + edits.Sum(edit => edit.Text.Length);
+        LandAt('[', after, putFrom);
+        LandAt(']', after, value.Linewise ? LastCharacter(after, after.GetLineFromOffset(putTo - 1)) : VimMotions.StepBack(after, putTo));
+        LandAt('.', after, putFrom);
+        if (selections.Count == 1)
+        {
+            // Vim's undo keeps for a put its line and the one after it; for lines put below a line, that line's next alone.
+            undoLines = new UndoLines(putLine, Math.Min(value.Linewise && !before ? putLine : putLine + 1, VimMotions.LastLine(text, breakEnds)));
+        }
         List<Selection> carets = [.. landed.Select(p => Selection.At(!value.Linewise ? Settled(after, p, breakEnds)
             : cursorAfter ? after.GetLineStart(Math.Min(after.GetLineFromOffset(p), VimMotions.LastLine(after, breakEnds)))
             : VimMotions.FirstNonBlank(after, after.GetLineFromOffset(p), breakEnds)))];
@@ -575,6 +860,8 @@ public sealed partial class Vim
         List<(char Name, int At)> kept = [];
         List<TextEdit> edits = [];
         List<(int LineStart, int Landing)> landings = [];
+        // The first join's line, where its first line ended and how long the line it joined came to, for [, ] and .
+        (int Line, int Ended, int Length)? firstJoin = null;
         int reached = -1;
         Span<char> ends = stackalloc char[2];
         Span<char> starts = stackalloc char[1];
@@ -620,12 +907,20 @@ public sealed partial class Vim
                 joinedLength += space.Length + (next.End - body);
                 joinedFrom = body;
             }
+            firstJoin ??= (first, text.GetLine(first).Length, joinedLength);
             landings.Add((text.GetLineStart(first), landing));
             reached = last;
         }
         if (edits.Count == 0)
         {
             return null;
+        }
+        if (firstJoin is { } join)
+        {
+            // [ where the first line ended, ] just past the joined line's end, . at the start of the line after it.
+            LandAt('[', join.Line, join.Ended);
+            LandAt(']', join.Line, join.Length);
+            LandAt('.', join.Line + 1, 0);
         }
         foreach ((char name, int at) in kept)
         {
@@ -681,6 +976,14 @@ public sealed partial class Vim
         }
         TextSnapshot after = text.Apply(edits);
         List<Selection> carets = [.. ends.Select(e => Selection.At(Settled(after, e, breakEnds)))];
+        if (edits.Any(edit => edit.Text != text.GetText(edit.Start, edit.Length)))
+        {
+            // [ and . where the first toggling began, ] a character before where its caret settles, so on the line's last one before it.
+            int settled = carets[0].Caret;
+            LandAt('[', after, edits[0].Start);
+            LandAt(']', after, Math.Max(VimMotions.LineOf(after, settled).Start, VimMotions.StepBack(after, settled)));
+            LandAt('.', after, edits[0].Start);
+        }
         return new EditPlan(edits, SelectionSet.Create(carets, Math.Min(selections.PrimaryIndex, carets.Count - 1)), EditKind.Other);
     }
 }

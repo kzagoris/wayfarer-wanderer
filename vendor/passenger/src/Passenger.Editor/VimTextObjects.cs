@@ -11,11 +11,12 @@ public readonly record struct VimSpan(int Start, int End, bool Linewise, bool En
 public static class VimTextObjects
 {
     /// <summary>The object a key after i or a names (w W s p, a bracket or b B, a quote, t) around the caret, the
-    /// <paramref name="n"/>th one out for blocks and tags.</summary>
-    public static VimSpan? Of(TextSnapshot text, int caret, string key, bool inner, int n, bool breakEnds) => key switch
+    /// <paramref name="n"/>th one out for blocks and tags; words from <paramref name="unit"/> as their first where given (a
+    /// closed fold, from its first place to its last).</summary>
+    public static VimSpan? Of(TextSnapshot text, int caret, string key, bool inner, int n, bool breakEnds, (int Start, int Last)? unit = null) => key switch
     {
-        "w" => Word(text, caret, n, inner, bigWord: false, breakEnds),
-        "W" => Word(text, caret, n, inner, bigWord: true, breakEnds),
+        "w" => Word(text, caret, n, inner, bigWord: false, breakEnds, unit),
+        "W" => Word(text, caret, n, inner, bigWord: true, breakEnds, unit),
         "s" => VimMotions.SentenceObject(text, caret, n, inner, breakEnds),
         "p" => Paragraph(text, caret, n, inner, breakEnds),
         "(" or ")" or "b" => Block(text, caret, n, inner, '(', ')'),
@@ -58,9 +59,9 @@ public static class VimTextObjects
 
     /// <summary>iw, aw, iW and aW as an operator takes them: the places <see cref="WordsWalked"/> walks over, an end
     /// it leaves at a later line's start ending at the line before, the lines whole where they begin in an indent.</summary>
-    private static VimSpan? Word(TextSnapshot text, int caret, int n, bool inner, bool bigWord, bool breakEnds)
+    private static VimSpan? Word(TextSnapshot text, int caret, int n, bool inner, bool bigWord, bool breakEnds, (int Start, int Last)? unit)
     {
-        if (WordsWalked(text, caret, n, inner, bigWord, breakEnds, out _) is not { } walked)
+        if (WordsWalked(text, caret, n, inner, bigWord, breakEnds, out _, unit: unit) is not { } walked)
         {
             return null;
         }
@@ -83,17 +84,24 @@ public static class VimTextObjects
     }
 
     /// <summary>Where iw, aw, iW or aW as an operator takes them begins in the text, before whole lines are made of it.</summary>
-    public static int? WordsStart(TextSnapshot text, int caret, int n, bool inner, bool bigWord, bool breakEnds) =>
-        WordsWalked(text, caret, n, inner, bigWord, breakEnds, out _)?.Start;
+    public static int? WordsStart(TextSnapshot text, int caret, int n, bool inner, bool bigWord, bool breakEnds, (int Start, int Last)? unit = null) =>
+        WordsWalked(text, caret, n, inner, bigWord, breakEnds, out _, unit: unit)?.Start;
+
+    /// <summary>iw, aw, iW or aW as the places walked over, before an end at a later line's start is made the line before
+    /// or whole lines: where they begin, their last place or the place after it (<c>Exclusive</c>); null where the text
+    /// runs out.</summary>
+    public static (int Start, int End, bool Exclusive)? WordsTaken(TextSnapshot text, int caret, int n, bool inner, bool bigWord, bool breakEnds,
+        (int Start, int Last)? unit = null) =>
+        WordsWalked(text, caret, n, inner, bigWord, breakEnds, out _, unit: unit);
 
     /// <summary>Whether iw, aw, iW or aW as an operator takes them ends before its last place, as Vim's exclusive end.</summary>
-    public static bool WordsExclusive(TextSnapshot text, int caret, int n, bool inner, bool bigWord, bool breakEnds) =>
-        WordsWalked(text, caret, n, inner, bigWord, breakEnds, out _) is { Exclusive: true };
+    public static bool WordsExclusive(TextSnapshot text, int caret, int n, bool inner, bool bigWord, bool breakEnds, (int Start, int Last)? unit = null) =>
+        WordsWalked(text, caret, n, inner, bigWord, breakEnds, out _, unit: unit) is { Exclusive: true };
 
     /// <summary>Where a count of words cut short by the text's end left off, where the walk stopped; null where the
     /// object is found.</summary>
-    public static int? WordsRanOut(TextSnapshot text, int caret, int n, bool inner, bool bigWord, bool breakEnds) =>
-        WordsWalked(text, caret, n, inner, bigWord, breakEnds, out int ranOut) is null ? ranOut : null;
+    public static int? WordsRanOut(TextSnapshot text, int caret, int n, bool inner, bool bigWord, bool breakEnds, (int Start, int Last)? unit = null) =>
+        WordsWalked(text, caret, n, inner, bigWord, breakEnds, out int ranOut, unit: unit) is null ? ranOut : null;
 
     /// <summary>iw, aw, iW and aW in visual mode from a single place: the places walked over, the last one taken, a
     /// count the text cuts short stopping where it ran out (<c>CutShort</c>).</summary>
@@ -148,24 +156,24 @@ public static class VimTextObjects
     private static int RunLast(TextSnapshot text, int place, bool bigWord) =>
         EmptyAt(text, place) || place >= VimMotions.LineOf(text, place).End ? place : VimMotions.StepBack(text, Run(text, place, bigWord).End);
 
-    /// <summary>iw, aw, iW and aW walked a place at a time (a character, or an empty line): iw by runs, a step onto an
-    /// empty line going on to the next place, which an operator stops before (<c>Exclusive</c>); aw by a run and its
-    /// blanks on its line, or from blanks (an empty line first) over blanks and line breaks to a run or empty line, with
-    /// the blanks before where it begins and ends on runs. Null where the text runs out (<paramref name="ranOut"/> the last
-    /// place walked, -1 if none in visual mode, which stops the walk there, the last line's end one more place).</summary>
+    /// <summary>iw, aw, iW and aW walked a place at a time (a character, or an empty line), <paramref name="unit"/> first where
+    /// given: iw by runs, a step onto an empty line going on to the next place, which an operator stops before (<c>Exclusive</c>);
+    /// aw by a run and its blanks on its line, or from blanks (an empty line first) over blanks and line breaks to a run or
+    /// empty line, with the blanks before where it begins and ends on runs. Null where the text runs out (<paramref name="ranOut"/>
+    /// the last place walked; in visual mode -1 if none, the walk stopping, and the last line's end one more place).</summary>
     private static (int Start, int End, bool Exclusive)? WordsWalked(TextSnapshot text, int caret, int n, bool inner, bool bigWord, bool breakEnds,
-        out int ranOut, bool visual = false)
+        out int ranOut, bool visual = false, (int Start, int Last)? unit = null)
     {
         ranOut = visual ? -1 : caret;
         LineSpan line = VimMotions.LineOf(text, caret);
         bool empty = line.Length == 0;
-        if (inner && EmptyLastLineReach(text, caret, breakEnds) is { } from)
+        if (inner && unit is null && EmptyLastLineReach(text, caret, breakEnds) is { } from)
         {
             // On an empty last line, iw reaches back to the line above's last place; a count of two takes nothing, more fail.
             return n == 1 ? (from, caret, false) : visual ? (caret, caret, false) : n == 2 ? (caret, caret, true) : null;
         }
-        int start = empty ? caret : Run(text, caret, bigWord).Start;
-        int end = empty ? caret : RunLast(text, caret, bigWord);
+        int start = unit?.Start ?? (empty ? caret : Run(text, caret, bigWord).Start);
+        int end = unit?.Last ?? (empty ? caret : RunLast(text, caret, bigWord));
         bool exclusive = false;
         if (inner)
         {
@@ -181,7 +189,7 @@ public static class VimTextObjects
             }
             return (start, end, exclusive);
         }
-        for (long i = 0; i < n; i++)
+        for (long i = unit is null ? 0 : 1; i < n; i++)
         {
             int at = start;
             if (i > 0)
@@ -317,13 +325,18 @@ public static class VimTextObjects
     }
 
     /// <summary>A sentence object's stretch as an operator takes it: an end in a later line's first column ends at the
-    /// end of the line before, and from a line's indent the stretch is whole lines, as Vim's exclusive end there is.</summary>
+    /// end of the line before, and from a line's indent the stretch is whole lines, as Vim's exclusive end there is; one
+    /// kept there (<see cref="VimSpan.EndKept"/>) takes that line too from an indent, else stays as it is.</summary>
     public static VimSpan EndingInFirstColumn(TextSnapshot text, VimSpan span)
     {
         LineSpan last = VimMotions.LineOf(text, span.End);
-        if (span.Linewise || span.EndKept || span.End <= span.Start || span.End != last.Start || last.Line <= VimMotions.LineOf(text, span.Start).Line)
+        if (span.Linewise || span.End <= span.Start || span.End != last.Start || last.Line <= VimMotions.LineOf(text, span.Start).Line)
         {
             return span;
+        }
+        if (span.EndKept)
+        {
+            return VimMotions.InIndent(text, span.Start) ? new VimSpan(VimMotions.LineOf(text, span.Start).Start, last.Start, true) : span;
         }
         return VimMotions.InIndent(text, span.Start)
             ? new VimSpan(VimMotions.LineOf(text, span.Start).Start, text.GetLineStart(last.Line - 1), true)
@@ -331,81 +344,128 @@ public static class VimTextObjects
     }
 
     /// <summary>ip and ap, linewise: <paramref name="n"/> runs of lines with text or of blank ones (white alone counts as
-    /// blank here); the outer one takes the blank lines after each paragraph, or before the first where none come after.
-    /// A count running past the text fails.</summary>
-    private static VimSpan? Paragraph(TextSnapshot text, int caret, int n, bool inner, bool breakEnds)
+    /// blank here), a macro line (<see cref="VimMotions.MacroLine"/>) beginning a run of text; the outer one takes n runs of
+    /// text, each with the blank lines after it, or from blank lines those and n runs of text with those between, and where
+    /// none come after the last the blank lines before the first. A count running past the text fails.</summary>
+    private static VimSpan? Paragraph(TextSnapshot text, int caret, int n, bool inner, bool breakEnds) => Paragraph(text, caret, n, inner, breakEnds, linewise: false);
+
+    /// <summary>ip and ap in linewise visual mode over one line: where the line is a run of lines alone, held already, and its
+    /// paragraph takes no line above it, the line and the paragraph after it; else the paragraph around it. From the first
+    /// of blank lines ap takes the blank lines after its last paragraph too while it took fewer runs of them than
+    /// <paramref name="n"/>. Null where neither is.</summary>
+    public static VimSpan? HeldParagraph(TextSnapshot text, int line, int n, bool inner, bool breakEnds)
     {
         int last = VimMotions.LastLine(text, breakEnds);
-        int first = text.GetLineFromOffset(caret);
-        bool blank = BlankLine(text, first);
-        while (first > 0 && BlankLine(text, first - 1) == blank)
+        VimSpan? around = Paragraph(text, text.GetLineStart(line), n, inner, breakEnds);
+        bool held = RunOfOneLine(text, line, breakEnds) && line < last && (around is not { } own || text.GetLineFromOffset(own.Start) >= line);
+        VimSpan? span = held ? Paragraph(text, text.GetLineStart(line + 1), n, inner, breakEnds, linewise: true) : null;
+        if (span is null && BlankLine(text, line) && RunStartOf(text, line) == line)
         {
-            first--;
+            span = Paragraph(text, text.GetLineStart(line), n, inner, breakEnds, linewise: true);
         }
+        return (span ?? around) is { } found ? found with { Start = Math.Min(found.Start, text.GetLineStart(line)) } : null;
+    }
+
+    private static VimSpan? Paragraph(TextSnapshot text, int caret, int n, bool inner, bool breakEnds, bool linewise)
+    {
+        int last = VimMotions.LastLine(text, breakEnds);
+        int first = RunStartOf(text, text.GetLineFromOffset(caret));
+        bool blank = BlankLine(text, first);
         int end = RunEnd(text, first, last);
-        int runs = inner ? n : n * 2;
-        for (int i = 1; i < runs; i++)
+        if (inner)
         {
-            if (end >= last)
+            for (int i = 1; i < n; i++)
             {
-                if (inner || i < runs - 1 || blank)
+                if (end >= last)
                 {
                     return null;
                 }
-                // No blank lines after the last paragraph: the ones before the first go instead.
-                while (first > 0 && BlankLine(text, first - 1))
+                end = RunEnd(text, end + 1, last);
+            }
+            return new VimSpan(text.GetLineStart(first), text.GetLineStart(end), true);
+        }
+        int whites = blank ? 1 : 0;
+        for (int texts = blank ? 0 : 1; ; texts += BlankLine(text, end) ? 0 : 1, whites += BlankLine(text, end) ? 1 : 0)
+        {
+            if (texts == n)
+            {
+                if ((!blank || (linewise && whites < n)) && end < last && BlankLine(text, end + 1))
                 {
-                    first--;
+                    end = RunEnd(text, end + 1, last);
                 }
-                break;
+                else if (!blank)
+                {
+                    // No blank lines after the last paragraph: the ones before the first go instead.
+                    while (first > 0 && BlankLine(text, first - 1))
+                    {
+                        first--;
+                    }
+                }
+                return new VimSpan(text.GetLineStart(first), text.GetLineStart(end), true);
+            }
+            if (end >= last)
+            {
+                return null;
             }
             end = RunEnd(text, end + 1, last);
         }
-        return new VimSpan(text.GetLineStart(first), text.GetLineStart(end), true);
     }
 
-    /// <summary>The last line of the run of lines alike (blank or not) that begins at the line.</summary>
+    /// <summary>The last line of the run of lines that begins at the line (<see cref="Continues"/>).</summary>
     private static int RunEnd(TextSnapshot text, int line, int last)
     {
-        bool blank = BlankLine(text, line);
-        while (line < last && BlankLine(text, line + 1) == blank)
+        while (line < last && Continues(text, line + 1))
         {
             line++;
         }
         return line;
     }
 
-    /// <summary>ip and ap carrying a visual stretch on from its cursor's line: <paramref name="n"/> runs of lines with
-    /// text or of blank ones further (ap two runs for each), up to the first line of each run or down to its last; a run
-    /// the line is inside counts as one. They stop at the text's edge, never failing.</summary>
+    /// <summary>Whether a line goes on with the run of lines before it: alike, blank or not, and no macro line beginning a
+    /// run of text.</summary>
+    private static bool Continues(TextSnapshot text, int line) =>
+        BlankLine(text, line) == BlankLine(text, line - 1) && (BlankLine(text, line) || !VimMotions.MacroLine(text, line));
+
+    /// <summary>ip and ap carrying a visual stretch on from its cursor's line: <paramref name="n"/> runs of lines
+    /// (<see cref="Continues"/>) further, ap's each up to a run of text and, where that is the first it takes, the blank
+    /// lines beyond it; up to the first line of each run or down to its last. They stop at the text's edge, never failing.</summary>
     public static int ParagraphsOn(TextSnapshot text, int line, bool up, int n, bool inner, bool breakEnds)
     {
         int last = VimMotions.LastLine(text, breakEnds);
-        long runs = inner ? n : 2L * n;
-        for (long i = 0; i < runs; i++)
+        for (int i = 0; i < n; i++)
         {
-            int next = up ? line - 1 : line + 1;
-            if (next < 0 || next > last)
+            for (bool first = true; ; first = false)
             {
-                break;
+                if (Beyond(line) is not { } next)
+                {
+                    return line;
+                }
+                line = next;
+                if (inner)
+                {
+                    break;
+                }
+                if (!BlankLine(text, line))
+                {
+                    line = first && Beyond(line) is { } blank && BlankLine(text, blank) ? blank : line;
+                    break;
+                }
             }
-            line = up ? RunStartOf(text, next) : RunEnd(text, next, last);
         }
         return line;
+
+        // The far line of the run beyond a line's, or null at the text's edge.
+        int? Beyond(int at) => up ? (at > 0 ? RunStartOf(text, at - 1) : null) : (at < last ? RunEnd(text, at + 1, last) : null);
     }
 
-    /// <summary>Whether the line is a run of lines alike (blank or not) alone, its neighbours unlike it.</summary>
-    public static bool RunOfOneLine(TextSnapshot text, int line, bool breakEnds)
-    {
-        bool blank = BlankLine(text, line);
-        return (line == 0 || BlankLine(text, line - 1) != blank) && (line >= VimMotions.LastLine(text, breakEnds) || BlankLine(text, line + 1) != blank);
-    }
+    /// <summary>Whether the line is a run of lines alone (<see cref="Continues"/>), neither neighbour going on with it.</summary>
+    public static bool RunOfOneLine(TextSnapshot text, int line, bool breakEnds) =>
+        (line == 0 || !Continues(text, line)) && (line >= VimMotions.LastLine(text, breakEnds) || !Continues(text, line + 1));
 
-    /// <summary>The first line of the run of lines alike (blank or not) that the line is in.</summary>
+    /// <summary>The first line of the run of lines (<see cref="Continues"/>) that the line is in.</summary>
     private static int RunStartOf(TextSnapshot text, int line)
     {
-        bool blank = BlankLine(text, line);
-        while (line > 0 && BlankLine(text, line - 1) == blank)
+        while (line > 0 && Continues(text, line))
         {
             line--;
         }

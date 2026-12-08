@@ -3,7 +3,9 @@ namespace Passenger.Dap;
 /// <summary>The requests the IDE and Passenger's debug adapter make of each other, by the protocol's names, each written once
 /// for both ends, so a name one end misspells is a build error rather than a request the other never answers. Passenger's
 /// own extend the protocol: <see cref="ResolveStackFrame"/>, <see cref="HotReloadState"/>, <see cref="ApplyChanges"/>,
-/// <see cref="HotReloadRelease"/> and <see cref="Input"/>.</summary>
+/// <see cref="HotReloadRelease"/>, <see cref="Input"/>, <see cref="MarkObject"/>, <see cref="UnmarkObject"/>, <see cref="Record"/>,
+/// <see cref="Timeline"/>, <see cref="Moment"/>, <see cref="Calls"/>, <see cref="TimelineBins"/>, <see cref="Trend"/>, <see cref="Ahead"/> and
+/// <see cref="JustMyCode"/>.</summary>
 [IdentifierHome]
 public static class DapCommands
 {
@@ -21,6 +23,8 @@ public static class DapCommands
     public const string Scopes = "scopes";
     public const string Variables = "variables";
     public const string Evaluate = "evaluate";
+    public const string ReadMemory = "readMemory";
+    public const string ResolveMemory = "passenger/resolveMemory";
     public const string SetExpression = "setExpression";
     public const string GotoTargets = "gotoTargets";
     public const string Goto = "goto";
@@ -33,6 +37,9 @@ public static class DapCommands
     public const string Disconnect = "disconnect";
     public const string Terminate = "terminate";
     public const string ExceptionInfo = "exceptionInfo";
+
+    /// <summary>A document's text the debugger holds (<see cref="SourceArguments"/>).</summary>
+    public const string Source = "source";
 
     /// <summary>The adapter's request of the client: start the program in its terminal.</summary>
     public const string RunInTerminal = "runInTerminal";
@@ -51,6 +58,36 @@ public static class DapCommands
 
     /// <summary>Passenger's own: text for the program's standard input, or its input closed.</summary>
     public const string Input = "input";
+
+    /// <summary>Passenger's own: an object marked, to be known again at every stop and named by its label.</summary>
+    public const string MarkObject = "markObject";
+
+    /// <summary>Passenger's own: a marked object let go of.</summary>
+    public const string UnmarkObject = "unmarkObject";
+
+    /// <summary>Passenger's own: the program's calls recorded from now on, or no longer (<see cref="RecordArguments"/>).</summary>
+    public const string Record = "record";
+
+    /// <summary>Passenger's own: Just My Code turned on or off for the session from now on (<see cref="JustMyCodeArguments"/>).</summary>
+    public const string JustMyCode = "justMyCode";
+
+    /// <summary>Passenger's own: the recording's moments on a thread (<see cref="TimelineResponse"/>).</summary>
+    public const string Timeline = "timeline";
+
+    /// <summary>Passenger's own: a recorded moment as a past stop, its frames and values (<see cref="SnapshotEvent"/>'s).</summary>
+    public const string Moment = "moment";
+
+    /// <summary>Passenger's own: one method's recorded calls, a row each (<see cref="CallsResponse"/>).</summary>
+    public const string Calls = "calls";
+
+    /// <summary>Passenger's own: a run's moments counted by stretch, for its overview (<see cref="TimelineBinsResponse"/>).</summary>
+    public const string TimelineBins = "timelineBins";
+
+    /// <summary>Passenger's own: one numeric column of a method's calls along a run (<see cref="TrendResponse"/>).</summary>
+    public const string Trend = "trend";
+
+    /// <summary>Passenger's own: the code a stop's frame won't run and the values ahead, from its values (<see cref="AheadResponse"/>).</summary>
+    public const string Ahead = "ahead";
 }
 
 /// <summary>The events Passenger's debug adapter tells the IDE, by the protocol's names, each written once for both ends.</summary>
@@ -67,6 +104,15 @@ public static class DapEvents
     public const string Process = "process";
     public const string Output = "output";
     public const string Continued = "continued";
+
+    /// <summary>Long work of the debugger's begins (<see cref="ProgressStartEvent"/>).</summary>
+    public const string ProgressStart = "progressStart";
+
+    /// <summary>Long work of the debugger's ends (<see cref="ProgressEndEvent"/>).</summary>
+    public const string ProgressEnd = "progressEnd";
+
+    /// <summary>Passenger's own: a snapshot point's capture (<see cref="SnapshotEvent"/>).</summary>
+    public const string Snapshot = "snapshot";
 }
 
 /// <summary>Why the program stopped, the stopped event's reason, by the protocol's names: what the engine reports, what the
@@ -123,13 +169,13 @@ public static class EvaluateContexts
 [IdentifierHome]
 public static class EventReasons
 {
-    /// <summary>A breakpoint bound, moved or given a message.</summary>
+    /// <summary>A breakpoint bound, moved or given a message; a module's symbols loaded.</summary>
     public const string Changed = "changed";
 
     /// <summary>A module loaded.</summary>
     public const string New = "new";
 
-    /// <summary>A module unloaded.</summary>
+    /// <summary>A module unloaded, or a temporary breakpoint went at its hit.</summary>
     public const string Removed = "removed";
 
     /// <summary>A thread started.</summary>
@@ -141,15 +187,13 @@ public static class EventReasons
 
 /// <summary>The rows Passenger's debug adapter adds to a frame's values and among a value's members, by their names, which
 /// the IDE tells apart and an expression may name (<see cref="Exception"/>, <see cref="ReturnValue"/>): each written once
-/// for both ends.</summary>
+/// for both ends. A group row's is the English of the debugger's words for it (DebuggerWords.RawViewRow), which its row
+/// says in the person's language.</summary>
 [IdentifierHome]
 public static class DapRows
 {
     /// <summary>An EF Core query's SQL: a lazy row, read only as it is opened.</summary>
     public const string QuerySql = "SQL";
-
-    /// <summary>What <see cref="QuerySql"/> says before it is opened.</summary>
-    public const string QuerySqlUnread = "Opening it runs ToQueryString() in the program";
 
     /// <summary>A value's own members, beneath the rows its debugger view or enumeration shows in their place.</summary>
     public const string RawView = "Raw View";
@@ -160,19 +204,12 @@ public static class DapRows
     /// <summary>What a sequence yields, enumerated in the program as the row is opened.</summary>
     public const string Results = "Results";
 
-    /// <summary>What <see cref="Results"/> says before it is opened.</summary>
-    public const string ResultsUnread = "Expanding will force enumeration of the object";
-
     /// <summary>The exception the thread stopped with, as its row and an expression name it.</summary>
     public const string Exception = "$exception";
 
     /// <summary>The value the last step's last call returned, as an expression names it; the calls before it are this name
     /// followed by their place from one, in the order they returned.</summary>
     public const string ReturnValue = "$ReturnValue";
-
-    /// <summary>What an evaluation's row, of type void, says of an expression that ran and has no value: a call of a method
-    /// that returns nothing.</summary>
-    public const string RanWithNoValue = "Ran, with no value";
 }
 
 /// <summary>A value's presentation hint kinds, by the protocol's names, each written once for both ends.</summary>
@@ -187,6 +224,15 @@ public static class PresentationHintKinds
 
     /// <summary>A row the adapter adds of its own (Raw View, Static members, a node's children), no member of the value.</summary>
     public const string Virtual = "virtual";
+}
+
+/// <summary>A value's presentation hint visibility, by the protocol's names, each written once for both ends: whether code
+/// outside the type declaring a member reads it.</summary>
+[IdentifierHome]
+public static class DapVisibilities
+{
+    public const string Public = "public";
+    public const string Private = "private";
 }
 
 /// <summary>A value's presentation hint attributes, the protocol's and Passenger's own, each written once for both ends.</summary>
@@ -296,4 +342,42 @@ public static class AdapterFlags
 
     /// <summary>The client is on another machine (the adapter in a container): the processes it tells of are not local.</summary>
     public const string Remote = "--remote";
+}
+
+/// <summary>What a recorded moment is (<see cref="DapMoment.Kind"/>), written once for both ends.</summary>
+[IdentifierHome]
+public static class DapMomentKinds
+{
+    /// <summary>A call of the user's code entered, its arguments read.</summary>
+    public const string Call = "call";
+
+    /// <summary>A call returning to its caller, the value it returned read.</summary>
+    public const string Return = "return";
+
+    /// <summary>An exception thrown in the user's code, or reaching it from code that is not.</summary>
+    public const string Thrown = "thrown";
+
+    /// <summary>An exception caught in the user's code.</summary>
+    public const string Caught = "caught";
+
+    /// <summary>One of the person's breakpoints passed by: its condition false, its hit count not reached, a tracepoint's
+    /// message logged, a snapshot taken.</summary>
+    public const string Passed = "passed";
+}
+
+/// <summary>How a recorded call ended (<see cref="DapCall.Ended"/>), written once for both ends.</summary>
+[IdentifierHome]
+public static class DapCallEnds
+{
+    /// <summary>It returned, its return recorded.</summary>
+    public const string Returned = "returned";
+
+    /// <summary>An exception thrown inside it went out of it.</summary>
+    public const string Threw = "threw";
+
+    /// <summary>It runs still at the stop, the stopped thread inside it.</summary>
+    public const string Running = "running";
+
+    /// <summary>It ended with no end recorded (a method returning nothing, or one whose return the recording let go).</summary>
+    public const string Unrecorded = "unrecorded";
 }

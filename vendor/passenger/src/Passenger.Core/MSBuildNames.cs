@@ -103,8 +103,12 @@ public static class MSBuildNames
     // What a file item may say of itself: the file it is shown under, where it is shown, and its path made whole.
     public const string DependentUpon = "DependentUpon";
     public const string Link = "Link";
+    public const string LinkBase = "LinkBase";
     public const string Visible = "Visible";
     public const string FullPath = "FullPath";
+
+    // What a project says it is to the tools that read it (a project Unity generated says Unity).
+    public const string ProjectCapability = "ProjectCapability";
 
     // What a project references: packages (every project's, or downloaded alone; their versions, under central package
     // management in PackageVersion items), projects and shared frameworks, and the frameworks the SDK knows with their
@@ -241,8 +245,17 @@ public static class MSBuildNames
     public const string DesignTimeMarkupCompilation = "DesignTimeMarkupCompilation";
     public const string ResolveReferences = "ResolveReferences";
 
+    // The targets that write a .resx's strongly typed class (its item's StronglyTypedLanguage), its file then a Compile item.
+    public const string PrepareResourceNames = "PrepareResourceNames";
+    public const string ResGen = "ResGen";
+    public const string StronglyTypedLanguage = "StronglyTypedLanguage";
+
     /// <summary>"true" has a question's evaluation pass over the restore's assets, which it reads nothing of.</summary>
     public const string SkipResolvePackageAssets = "SkipResolvePackageAssets";
+
+    /// <summary>The SDK's task that reads a restore's assets for a build, logging again the errors and warnings NuGet wrote
+    /// into them (each by NuGet's code, NU…).</summary>
+    public const string ResolvePackageAssets = "ResolvePackageAssets";
 
     /// <summary>The version of the platform a project builds for (37.0 of net11.0-android, its own where the framework names none).</summary>
     public const string TargetPlatformVersion = "TargetPlatformVersion";
@@ -302,22 +315,30 @@ public static class MSBuildNames
     public const string UseMaui = "UseMaui";
     public const string RootNamespace = "RootNamespace";
 
+    /// <summary>"true" in a project whose XAML is WinUI's, the Windows App SDK's.</summary>
+    public const string UseWinUI = "UseWinUI";
+
+    /// <summary>How a Windows App SDK app is packaged: "MSIX" (registered and started as a package), "None" (run as a plain
+    /// program).</summary>
+    public const string WindowsPackageType = "WindowsPackageType";
+
+    /// <summary>"true" where a Windows App SDK project's build lays out its MSIX package (its .build.appxrecipe).</summary>
+    public const string EnableMsixTooling = "EnableMsixTooling";
+
+    /// <summary>The <see cref="WindowsPackageType"/> of an app that runs unpackaged.</summary>
+    public const string Unpackaged = "None";
+
     // The folders a MAUI project takes each Apple head's files from, which its package sets where the project does not.
     public const string PlatformsProjectFolder = "PlatformsProjectFolder";
     public const string IosProjectFolder = "iOSProjectFolder";
     public const string MacCatalystProjectFolder = "MacCatalystProjectFolder";
 
-    // A Mac Catalyst app's bundle as the Apple workloads' ComputeRunArguments leaves it: its folder and its program's name.
+    // An Apple app's bundle as the Apple workloads name it (_GenerateBundleName), setting its folder.
+    public const string GenerateBundleName = "_GenerateBundleName";
     public const string AppBundleDir = "AppBundleDir";
-    public const string NativeExecutableName = "_NativeExecutableName";
 
     // The Apple workloads' trimming of an app's build, which a project sets as MtouchLink and its build reads as _LinkMode:
     // None leaves every assembly whole.
     public const string MtouchLink = "MtouchLink";
     public const string LinkMode = "_LinkMode";
-
-    // The Apple workloads' reading of an app's built bundle: where it is and the bundle identifier it carries.
-    public const string ReadAppManifest = "_ReadAppManifest";
-    public const string AppBundlePath = "_AppBundlePath";
-    public const string BundleIdentifier = "_BundleIdentifier";
 }

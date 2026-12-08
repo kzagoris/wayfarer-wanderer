@@ -342,7 +342,7 @@ public sealed partial class WayfarerTools
 
         Dictionary<string, PartialCommit> partial = new(PathNames.Comparer);
         Dictionary<FileChange, PartialCommit> parts = [];
-        List<string> left = [.. passed.Select(c => $"{Relative(c.Path)} ({c.Uncommittable})")];
+        List<string> left = [.. passed.Select(c => $"{Relative(c.Path)} ({c.Uncommittable?.English})")];
         foreach ((string given, string ranges) in lines ?? [])
         {
             string full = ResolveChange(Named(given));
@@ -350,7 +350,7 @@ public sealed partial class WayfarerTools
                 ?? throw new ArgumentException($"{Relative(full)} has no changes to commit");
             if (change.Uncommittable is { } uncommittable)
             {
-                throw new ArgumentException(uncommittable);
+                throw new ArgumentException(uncommittable.English);
             }
             if (!chosen.Contains(change))
             {

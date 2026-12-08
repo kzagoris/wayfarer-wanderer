@@ -1,7 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
-using Avalonia.Input.Platform;
 using Passenger.Core;
 using Avalonia.Media;
 using Passenger.Text;
@@ -197,6 +196,10 @@ public sealed partial class CodeEditor
         FollowInputMethod();
     }
 
+    /// <summary>The host laid out the lines Vim's = asked for (<paramref name="request"/>) as the step of undo
+    /// <paramref name="step"/>, whatever keys came while it worked.</summary>
+    public void FollowVimLayout(VimRequest request, object? step) => vim?.LaidOut(request, step);
+
     /// <summary>Leaves insert mode as Escape does, where something else heard the Escape first (the code's choices it
     /// closed); false with Vim mode off or already in normal mode.</summary>
     public bool EndVimInsert()
@@ -237,8 +240,10 @@ public sealed partial class CodeEditor
         {
             FollowVimMode();
         }
+        SelectionSet before = selections;
         IReadOnlyList<EditPlan> edits = result.Edits ?? [];
         bool oneStep = !entering && was is not (VimMode.Insert or VimMode.Replace) && edits.Count > 1;
+        long place = document.UndoPlace;
         if (oneStep)
         {
             document.BreakUndoGroup();
@@ -246,23 +251,29 @@ public sealed partial class CodeEditor
         foreach (EditPlan plan in edits)
         {
             // Marks on lines a plan moves (:m) go with them, where anchors would stay where the lines were taken.
-            IReadOnlyList<(char Name, int At, int LineStart, int Column)> carried = plan.Moved.Count > 0 ? vimView?.MarksMovedBy(plan.Moved) ?? [] : [];
+            IReadOnlyList<(char Name, int LineStart, int Column)> carried = plan.Moved.Count > 0 ? vimView?.Marks.MovedBy(plan.Moved) ?? [] : [];
             Apply(plan);
-            vimView?.SetMoved(carried);
+            vimView?.Marks.SetMoved(carried);
         }
         if (oneStep)
         {
+            document.JoinUndoSince(place);
             document.BreakUndoGroup();
         }
         if (edits.Count == 0 && result.Selections is { } moved)
         {
             Selections = moved;
         }
+        if (result.TakesStep && result.ChangesNothing)
+        {
+            // A change of nothing is a step of undo all the same, which typing joins where it began insert mode.
+            document.Unchanged(before, selections, StepOf(EditKind.Other));
+        }
         if (!entering && vim?.Mode != was)
         {
             FollowVimMode();
         }
-        if (result.Clipboard is { } copied)
+        if (result.ToClipboard is { } copied)
         {
             SetClipboard(LineEndings.In(copied.Text, document.LineEnding), copied.Linewise);
         }
@@ -270,10 +281,10 @@ public sealed partial class CodeEditor
         {
             BackgroundWork.Track(PutFromClipboardAsync());
         }
-        string? partly = result.Highlight is { } search ? ShowVimSearch(search) : null;
+        Words? partly = result.Highlight is { } search ? ShowVimSearch(search) : null;
         if (result.Message is { } said)
         {
-            VimSaid?.Invoke(this, new VimMessage(partly is null ? said : $"{said}. {partly}", result.MessageIsError));
+            VimSaid?.Invoke(this, new VimMessage(partly is null ? said : VimWords.SaidAndHighlighted(said, partly), result.MessageIsError));
         }
         else if (partly is not null)
         {
@@ -292,6 +303,23 @@ public sealed partial class CodeEditor
             VimAsked?.Invoke(this, asked);
         }
         FollowVimComposing();
+    }
+
+    /// <summary>Vim's words for the undo or redo just done in normal mode, as Vim says them: what it took back or made
+    /// again (<paramref name="done"/>), or that there was nothing to.</summary>
+    private void SayVimUndid(bool redo, bool done)
+    {
+        if (vim is null)
+        {
+            return;
+        }
+        Words said = redo ? VimWords.AtNewestChange : VimWords.AtOldestChange;
+        if (done && vimView?.Change is { } change && TextDocument.StepOf(change.Step) is (long number, long time))
+        {
+            TimeSpan ago = System.Diagnostics.Stopwatch.GetElapsedTime(time);
+            said = vim.Undid(change, number, ago, DateTime.Now - ago);
+        }
+        VimSaid?.Invoke(this, new VimMessage(said, Error: false));
     }
 
     /// <summary>An input method composes in insert mode and on the command line alone, never at normal mode's commands; a
@@ -313,7 +341,7 @@ public sealed partial class CodeEditor
     /// <summary>A Vim search's matches shown as the editor's own find shows them, the one at the caret the current one;
     /// none for an empty query. Where its regex stopped at its time limit, those found before are shown and the words
     /// saying so are given back; null where every match is shown.</summary>
-    private string? ShowVimSearch(SearchQuery search)
+    private Words? ShowVimSearch(SearchQuery search)
     {
         if (search.IsEmpty)
         {
@@ -333,7 +361,7 @@ public sealed partial class CodeEditor
             }
         }
         SetHighlights(matches, current);
-        return found.Stopped ? $"Highlighted {Plural.Of(matches.Count, "match", "matches")}, those found before it stopped: {TextSearch.RegexStopped}" : null;
+        return found.Stopped ? VimWords.HighlightedBeforeStop(matches.Count, TextSearch.RegexStopped) : null;
     }
 
     /// <summary>A macro's keys pressed in turn as typed, insert mode's typing done as the keymap's Enter, Backspace and
@@ -394,7 +422,7 @@ public sealed partial class CodeEditor
     /// <summary>A put from + or *: the system clipboard's text, read as Paste reads it, put as Vim puts it.</summary>
     private async Task PutFromClipboardAsync()
     {
-        string? pasted = TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard ? await clipboard.TryGetTextAsync() : null;
+        string? pasted = await ClipboardText.ReadAsync(this);
         if (vim is not null)
         {
             FollowVim(vim.PutClipboard(pasted ?? string.Empty, document.Snapshot, selections, VimView), vim.Mode);
@@ -456,8 +484,8 @@ public sealed partial class CodeEditor
     private EditKind StepOf(EditKind kind) => vim is { Mode: VimMode.Insert } ? EditKind.Joined : kind;
 
     /// <summary>Carets as normal mode lets them stand, on a character, wherever they were put (a click, the keymap's End,
-    /// an undo); a selection put there from outside Vim's keys (a drag, Select All) begins visual mode, and visual mode
-    /// ends where its selections went.</summary>
+    /// an undo), one put after a placeholder on the last character shown before it; a selection put there from outside
+    /// Vim's keys (a drag, Select All) begins visual mode, and visual mode ends where its selections went.</summary>
     private SelectionSet VimSettled(SelectionSet carets)
     {
         if (vim is null)
@@ -469,7 +497,7 @@ public sealed partial class CodeEditor
             VimModeChanged?.Invoke(this, EventArgs.Empty);
             FollowVimComposing();
         }
-        return vim.Mode == VimMode.Normal ? Vim.Settled(document.Snapshot, carets, VimView.KeepsFinalLineBreak) : carets;
+        return vim.Mode == VimMode.Normal ? Vim.Settled(document.Snapshot, BeforeFolds(document.Snapshot, carets), VimView.KeepsFinalLineBreak) : carets;
     }
 
     /// <summary>Where visual mode's block carets stand: its cursors, while the selections shown are its own.</summary>
@@ -483,8 +511,16 @@ public sealed partial class CodeEditor
         int next = TextNavigation.NextGrapheme(text, caret);
         if (next > caret && next <= text.GetLine(text.GetLineFromOffset(caret)).End)
         {
+            (RowSpan span, int at) = RowOfOffset(text, caret, LeansBack(caret));
+            LineView view = ViewOf(text, span);
             (int nextRow, double nextX) = Place(text, next, beforeWrap: true);
-            if (nextRow == row && nextX > x)
+            if (at == row && view.Reordered && next <= span.End)
+            {
+                // Right-to-left text: over the stretch the character is drawn in, wherever its run puts it.
+                ReadOnlySpan<(double From, double To)> drawn = Across(view, GapsOn(span), span.Indent, caret, next);
+                (x, width) = (drawn[0].From, drawn[^1].To - drawn[0].From);
+            }
+            else if (nextRow == row && nextX > x)
             {
                 width = nextX - x;
             }
@@ -499,10 +535,10 @@ public sealed partial class CodeEditor
     private sealed class EditorVimView(CodeEditor editor) : IVimView
     {
         /// <summary>Each document's marks, held by anchors so edits carry them, shared by every editor showing it.</summary>
-        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TextDocument, Dictionary<char, HeldMark>> Marks = new();
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TextDocument, VimMarks> DocumentMarks = new();
 
-        /// <summary>A mark's character and its line's start, and the column it was set in (<see cref="VimMarks.Place"/>).</summary>
-        private sealed record HeldMark(Anchor At, Anchor LineStart, int Column);
+        /// <summary>The marks of the document the editor shows.</summary>
+        public VimMarks Marks => DocumentMarks.GetValue(editor.document, document => new VimMarks(document));
 
         public IndentOptions Indent => editor.Indent;
 
@@ -514,7 +550,7 @@ public sealed partial class CodeEditor
 
         public int LineLength => editor.LineLength;
 
-        public string? Refuses => editor.IsReadOnly ? editor.ReadOnlyWhy ?? string.Empty : null;
+        public Words? Refuses => editor.IsReadOnly ? editor.ReadOnlyWhy ?? Words.Verbatim(string.Empty) : null;
 
         /// <summary>As the file was last read or saved.</summary>
         public bool KeepsFinalLineBreak => Vim.KeepsFinalLineBreak(editor.document.Saved);
@@ -522,77 +558,111 @@ public sealed partial class CodeEditor
         public int RowsAway(TextSnapshot text, int offset, int rows)
         {
             (int row, double x) = editor.Place(text, offset, editor.LeansBack(offset));
-            int target = Math.Clamp(row + rows, 0, Math.Max(0, editor.RowCount - 1));
+            RowMap map = editor.Rows;
+            int target = map.RowOfText(Math.Clamp(map.TextRowOf(row) + rows, 0, Math.Max(0, map.TextCount - 1)));
             return target == row ? offset : editor.OffsetAtRow(text, target, x, out _);
         }
 
-        public int? Mark(char name, TextSnapshot text) =>
-            Marks.TryGetValue(editor.document, out Dictionary<char, HeldMark>? held) && held.TryGetValue(name, out HeldMark? mark) && mark.At.IsLive
-                ? VimMarks.Place(text, mark.At.Offset, mark.LineStart.Offset, mark.Column)
-                : null;
+        /// <summary>The host's changes apart from Vim mode's keys, till Vim mode takes them (<see cref="TakeChanges"/>).</summary>
+        private readonly List<VimHostChange> hostChanges = [];
 
-        public void SetMark(char name, int offset, TextSnapshot text)
+        /// <summary>The marks and caret as the editor's undo or redo under way began, for the change it makes.</summary>
+        private (IReadOnlyList<(char Name, int Offset)> Marks, int Caret)? undoing;
+
+        public int? Mark(char name, TextSnapshot text) => Marks.Place(name, text);
+
+        public void SetMark(char name, int offset, TextSnapshot text) => Marks.Set(name, offset);
+
+        public void EraseMark(char name) => Marks.Erase(name);
+
+        public bool MarkPastEnd(char name) => Marks.IsPastEnd(name);
+
+        public void SetMarkAt(char name, int line, int column, TextSnapshot text) => Marks.SetAt(name, line, column, text, KeepsFinalLineBreak);
+
+        public object? UndoStep => editor.document.NextUndo;
+
+        /// <summary>The host's last change apart from Vim mode's keys, not yet taken (<see cref="TakeChanges"/>).</summary>
+        public VimHostChange? Change => hostChanges.Count > 0 ? hostChanges[^1] : null;
+
+        public IReadOnlyList<VimHostChange> TakeChanges()
         {
-            EraseMark(name);
-            int at = Math.Clamp(offset, 0, editor.document.Snapshot.Length);
-            int lineStart = VimMotions.LineOf(editor.document.Snapshot, at).Start;
-            Marks.GetOrCreateValue(editor.document)[name] = new HeldMark(
-                editor.document.AnchorAt(at, AnchorGravity.Before), editor.document.AnchorAt(lineStart, AnchorGravity.Before), at - lineStart);
+            VimHostChange[] taken = [.. hostChanges];
+            hostChanges.Clear();
+            return taken;
         }
 
-        /// <summary>The marks on text a plan's moves take, at the places in the text after it they go to.</summary>
-        public IReadOnlyList<(char Name, int At, int LineStart, int Column)> MarksMovedBy(IReadOnlyList<TextMove> moves) =>
-            Marks.TryGetValue(editor.document, out Dictionary<char, HeldMark>? held)
-                ? [.. held.Where(mark => mark.Value.At.IsLive && VimMarks.MovedTo(mark.Value.At.Offset, moves) is not null)
-                    .Select(mark => (mark.Key, VimMarks.MovedTo(mark.Value.At.Offset, moves)!.Value,
-                        VimMarks.MovedTo(mark.Value.LineStart.Offset, moves) ?? VimMarks.MovedTo(mark.Value.At.Offset, moves)!.Value, mark.Value.Column))]
-                : [];
+        /// <summary>The editor's undo or redo begins from <paramref name="caret"/>: the marks noted where they stand, for the
+        /// change it makes.</summary>
+        public void Undoing(int caret) => undoing = (Marks.All(editor.document.Snapshot), caret);
 
-        /// <summary>The marks a plan's moves took put where they went (<see cref="MarksMovedBy"/>).</summary>
-        public void SetMoved(IReadOnlyList<(char Name, int At, int LineStart, int Column)> moved)
+        /// <summary>The editor's undo or redo put the caret at <paramref name="caret"/>, null where it did nothing.</summary>
+        public void Undone(int? caret)
         {
-            foreach ((char name, int at, int lineStart, int column) in moved)
+            if (caret is { } at && undoing is not null && hostChanges.Count > 0 && hostChanges[^1].Reason != ChangeReason.Edit)
             {
-                EraseMark(name);
-                Marks.GetOrCreateValue(editor.document)[name] = new HeldMark(
-                    editor.document.AnchorAt(at, AnchorGravity.Before), editor.document.AnchorAt(lineStart, AnchorGravity.Before), column);
+                hostChanges[^1] = hostChanges[^1] with { CaretAfter = at };
             }
+            undoing = null;
         }
 
-        /// <summary>The document's marks whose line was joined to the one above keep the column they reached there, in the
-        /// text a change made (<see cref="VimMarks.Rebased"/>).</summary>
-        public void Rebase(TextSnapshot text)
+        /// <summary>A change of the document heard: kept for Vim mode where the host made it apart from Vim mode's keys
+        /// (<paramref name="own"/> false) while it stood in normal mode, after those before it; with Vim mode's own, all
+        /// kept forgotten.</summary>
+        public void Heard(DocumentChangedEventArgs change, bool own) =>
+            Hear(own ? null : new VimHostChange(change.Before, change.Edits, change.After, change.Reason,
+                change.Reason == ChangeReason.Undo ? editor.document.NextRedo : editor.document.NextUndo));
+
+        /// <summary>An undo or redo of a step that changed nothing, which raises no change: kept for Vim mode as one of no
+        /// edits, as <see cref="Heard"/> keeps a change.</summary>
+        public void HeardUnchanged(ChangeReason reason, bool own)
         {
-            if (!Marks.TryGetValue(editor.document, out Dictionary<char, HeldMark>? held))
+            TextSnapshot text = editor.document.Snapshot;
+            Hear(own ? null : new VimHostChange(text, [], text, reason, reason == ChangeReason.Undo ? editor.document.NextRedo : editor.document.NextUndo));
+        }
+
+        private void Hear(VimHostChange? change)
+        {
+            if (change is null)
             {
+                hostChanges.Clear();
                 return;
             }
-            List<(char Name, int LineStart, int Column)>? rebased = null;
-            foreach ((char name, HeldMark mark) in held)
+            if (hostChanges.Count >= VimHostChange.MostKept)
             {
-                if (mark.At.IsLive && VimMarks.Rebased(text, mark.At.Offset, mark.LineStart.Offset, mark.Column) is { } kept)
-                {
-                    (rebased ??= []).Add((name, kept.LineStart, kept.Column));
-                }
+                hostChanges.RemoveAt(0);
             }
-            if (rebased is null)
+            hostChanges.Add(undoing is { } began && change.Reason != ChangeReason.Edit ? change with { Marks = began.Marks, CaretBefore = began.Caret } : change);
+        }
+
+        /// <summary>The lines the editor's folds hide in the text it shows; none in any other.</summary>
+        public IReadOnlyList<(int First, int Last)> Folded(TextSnapshot text) => ReferenceEquals(text, editor.document.Snapshot) ? editor.Folding.Hidden : [];
+
+        public void OpenFold(TextSnapshot text, int line)
+        {
+            if (ReferenceEquals(text, editor.document.Snapshot) && TextEditing.ShownLine(line, editor.Folding.Hidden) is var (first, last) && last > first)
             {
-                return;
-            }
-            foreach ((char name, int lineStart, int column) in rebased)
-            {
-                HeldMark mark = held[name];
-                mark.LineStart.Remove();
-                held[name] = mark with { LineStart = editor.document.AnchorAt(lineStart, AnchorGravity.Before), Column = column };
+                editor.Unfold([first + 1]);
             }
         }
 
-        public void EraseMark(char name)
+        /// <summary>The editor's fold regions in the text it shows; none in any other.</summary>
+        public IReadOnlyList<(int First, int Last, bool Closed, int Depth)> Folds(TextSnapshot text) =>
+            ReferenceEquals(text, editor.document.Snapshot) ? FoldActions.Lines(text, editor.FoldRegions) : [];
+
+        public void RunFolding(TextSnapshot text, int line, string action)
         {
-            if (Marks.TryGetValue(editor.document, out Dictionary<char, HeldMark>? held) && held.Remove(name, out HeldMark? mark))
+            if (ReferenceEquals(text, editor.document.Snapshot))
             {
-                mark.At.Remove();
-                mark.LineStart.Remove();
+                editor.RunFolding(action, line);
+            }
+        }
+
+        public void FoldToLevel(TextSnapshot text, int level)
+        {
+            if (ReferenceEquals(text, editor.document.Snapshot))
+            {
+                bool[] folded = FoldActions.ToLevel(editor.FoldRegions, level);
+                editor.SetFolded(i => folded[i]);
             }
         }
 

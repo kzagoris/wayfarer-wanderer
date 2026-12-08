@@ -124,15 +124,15 @@ public sealed class VcsController : IDisposable
     /// stores through a filter, which runs only once the folder is trusted (<see cref="FileChange.Unfiltered"/>), as the last
     /// status read them; null where it can. A file added or unversioned is put back without git writing it.</summary>
     public string? WhyNotRollback(IReadOnlyList<FileChange> changes) =>
-        changes.Where(c => c.Kind is not (ChangeKind.Unversioned or ChangeKind.Added)).Select(c => c.Unfiltered).FirstOrDefault(why => why is not null);
+        changes.Where(c => c.Kind is not (ChangeKind.Unversioned or ChangeKind.Added)).Select(c => c.Unfiltered?.Shown).FirstOrDefault(why => why is not null);
 
     /// <summary>Why the changes cannot be stashed: in a folder not trusted, git would store one it stores through a filter,
     /// and write it out again from the head, as the last status read them; null where they can be.</summary>
-    public string? WhyNotStash => Changes.Select(c => c.Unfiltered).FirstOrDefault(why => why is not null);
+    public string? WhyNotStash => Changes.Select(c => c.Unfiltered?.Shown).FirstOrDefault(why => why is not null);
 
     /// <summary>Why a branch cannot be checked out by its name (a local one, or a remote's one would be made from): in a
     /// folder not trusted, git would write out a file it stores through a filter; null where it can.</summary>
-    public async Task<string?> WhyNotCheckoutAsync(string branch) => git is { } repository ? await repository.WhyNotCheckedOutAsync(branch) : null;
+    public async Task<string?> WhyNotCheckoutAsync(string branch) => git is { } repository ? (await repository.WhyNotCheckedOutAsync(branch))?.Shown : null;
 
     /// <summary><see cref="WhyNotCheckoutAsync"/> of the branches panel's Checkout (<see cref="CheckoutRefAsync"/>).</summary>
     public async Task<string?> WhyNotCheckoutRefAsync(BranchInfo branch, IReadOnlyList<BranchInfo> all)
@@ -144,12 +144,12 @@ public sealed class VcsController : IDisposable
         string? local = branch.Kind == RefKind.Local ? branch.Name
             : branch.Kind == RefKind.Remote && all.Any(b => b.Kind == RefKind.Local && b.Name == LocalNameOf(branch)) ? LocalNameOf(branch)
             : null;
-        return local is not null ? await repository.WhyNotCheckedOutAsync(local) : await repository.WhyNotSwitchedAsync(branch.Ref.FullName);
+        return (local is not null ? await repository.WhyNotCheckedOutAsync(local) : await repository.WhyNotSwitchedAsync(branch.Ref.FullName))?.Shown;
     }
 
     /// <summary>Why a stash cannot be applied: in a folder not trusted, git would write out a file it stores through a
     /// filter; null where it can.</summary>
-    public async Task<string?> WhyNotUnstashAsync(StashInfo stash) => git is { } repository ? await repository.WhyNotUnstashedAsync(stash) : null;
+    public async Task<string?> WhyNotUnstashAsync(StashInfo stash) => git is { } repository ? (await repository.WhyNotUnstashedAsync(stash))?.Shown : null;
 
     /// <summary>The open folder, whose working tree each read looks for again while the window has none (git refused it,
     /// is not installed, or found none: one made since, by git init in a terminal or a clone, is taken), and a read after
@@ -333,7 +333,7 @@ public sealed class VcsController : IDisposable
         {
             git.Writing = LookedFirstAsync;
         }
-        Refused = found.Refused;
+        Refused = found.Refused?.Shown;
         GitMissing = found.Missing;
         lookIn = folder;
         WatchGit(folder);
@@ -900,10 +900,10 @@ public sealed class VcsController : IDisposable
     public string? WhyNotCommit(bool anyChosen, string message, bool amend, IReadOnlyList<FileChange>? chosen = null) =>
         Conflicts.Count > 0 ? Refusals.CommitWithConflicts
         // Stopped for conflicts, a commit of its own would go beside the rebase's; a step that stops it (an edit) asks for one.
-        : Merge.Operation is MergeOperation.Rebase && Merge.Stop is null ? $"{Merge.UnderWay}: Continue Rebase commits what is resolved and goes on, or Abort Rebase ends it"
+        : Merge.Operation is MergeOperation.Rebase && Merge.Stop is null ? $"{Merge.UnderWay?.Shown}: Continue Rebase commits what is resolved and goes on, or Abort Rebase ends it"
         // A merge's commit finishes it even when it changed no file (every conflict resolved as HEAD had it).
         : !anyChosen && !amend && !Merge.CommitsWhole ? Refusals.NoFilesChosenToCommit
-        : chosen?.Select(c => c.Uncommittable).FirstOrDefault(why => why is not null) is { } uncommittable ? uncommittable
+        : chosen?.Select(c => c.Uncommittable?.Shown).FirstOrDefault(why => why is not null) is { } uncommittable ? uncommittable
         : message.Trim().Length == 0 ? Refusals.EmptyCommitMessage
         : null;
 
@@ -995,8 +995,8 @@ public sealed class VcsController : IDisposable
         }
         bool signs = given.Sign ?? setup.Signs;
         return !signs ? commit.Message
-            : commit.Unanswered is { } unanswered ? SigningFailure.Unsigned + unanswered
-            : SigningFailure.Of(commit.Error, setup) ?? commit.Message;
+            : commit.Unanswered is { } unanswered ? SigningFailure.Unsigned(Words.Verbatim(unanswered)).Shown
+            : SigningFailure.Of(commit.Error, setup)?.Shown ?? commit.Message;
     }
 
     /// <summary>The chosen files' moves, each where it was and where it is: those of renamed files chosen whole.</summary>
@@ -1297,7 +1297,7 @@ public sealed class VcsController : IDisposable
         {
             return said;
         }
-        string? why = said.Unanswered is { } unanswered ? SigningFailure.Unsigned + unanswered : SigningFailure.Of(said.Error, setup);
+        string? why = said.Unanswered is { } unanswered ? SigningFailure.Unsigned(Words.Verbatim(unanswered)).Shown : SigningFailure.Of(said.Error, setup)?.Shown;
         return why is null ? said : said with { Error = why, Unanswered = null };
     }
 
@@ -1558,7 +1558,11 @@ public sealed class VcsController : IDisposable
             return Report(false, UnderWay(AppActions.Push));
         }
         using Working? held = work;
-        GitResult? pushed = await RemoteAsync(work, (stopping, asker) => repository.PushBranchAsync(branch, remote, stopping, asker));
+        // To the branch it tracks; or, tracking none, to the remote under its own name, then tracked.
+        PushPlan plan = branch.UpstreamRemote is { } tracked && branch.UpstreamBranch is { } target
+            ? new PushPlan(branch.Name, tracked, target.StartsWith("refs/heads/", StringComparison.Ordinal) ? target[11..] : target, Track: false)
+            : new PushPlan(branch.Name, remote ?? throw new ArgumentNullException(nameof(remote), $"{branch.Name} tracks no branch: the remote to push it to is named"), branch.Name, Track: true);
+        GitResult? pushed = await RemoteAsync(work, (stopping, asker) => repository.PushToAsync(plan, stopping, asker));
         await RefreshAsync();
         return pushed is null ? Report(false, "Push stopped")
             : Report(pushed.Succeeded, pushed.Succeeded ? $"Pushed {branch.Name}" : $"Push failed: {pushed.Message}");
@@ -2069,7 +2073,7 @@ public sealed class VcsController : IDisposable
         {
             return null;
         }
-        return await BackgroundWork.Run(() => head.StoredChange(stored.Encoding, stored.Bom));
+        return (await BackgroundWork.Run(() => head.StoredChange(stored.Encoding, stored.Bom)))?.Shown;
     }
 
     /// <summary>A file as a revision has it, read in the open file's encoding, or null when the revision has no such

@@ -22,6 +22,7 @@ public sealed partial class Vim
             Registers.LastCommand = line;
             return Asked(VimRequestKind.Commands, line);
         }
+        BeginChange(text, selections);
         return OneEx(commands.Count == 1 ? commands[0] : line, text, selections, view);
     }
 
@@ -29,8 +30,8 @@ public sealed partial class Vim
     private VimResult OneEx(string line, TextSnapshot text, SelectionSet selections, IVimView view)
     {
         VimResult result = ExCommand(line, text, selections, view);
-        // One that changes the text or moves the carets sets the column j and k aim for afresh.
-        wantedFor = result.Edits is { Count: > 0 } || (result.Selections is { } moved && !moved.SameAs(selections)) ? null : wantedFor;
+        // One that changes the text or places the carets, even where they stand, sets the column j and k aim for afresh.
+        wantedFor = result.Edits is { Count: > 0 } || result.Selections is not null ? null : wantedFor;
         return view.Refuses is { } why && result.Edits is { Count: > 0 } ? Refused(why) : result;
     }
 
@@ -46,7 +47,7 @@ public sealed partial class Vim
             i++;
         }
         int caretLine = text.GetLineFromOffset(selections.Primary.Caret);
-        if (!ReadRange(line, ref i, text, caretLine, view, out (int First, int Last)? range, out bool bothEnds, out string? problem))
+        if (!ReadRange(line, ref i, text, caretLine, view, out (int First, int Last)? range, out bool bothEnds, out Words? problem))
         {
             return Said(problem!);
         }
@@ -87,10 +88,12 @@ public sealed partial class Vim
         if (name.Length > 0 && range is { } named && Math.Max(named.First, named.Last) > last)
         {
             // A line past the last is a jump's to the last, but no command's to act on.
-            return Said("E16: Invalid range");
+            return Said(VimWords.InvalidRange);
         }
         (int first, int end) = range ?? (caretLine, caretLine);
         (first, end) = (Math.Clamp(Math.Min(first, end), 0, last), Math.Clamp(Math.Max(first, end), 0, last));
+        // A closed fold at either end of the lines named is taken whole.
+        (first, end) = (Shown(first).First, Shown(end).Last);
         string trimmed = args.Trim();
         switch (name)
         {
@@ -103,7 +106,7 @@ public sealed partial class Vim
                 wantedFor = null;
                 return Jumped(text, selections, view, VimMotions.FirstNonBlank(text, range.Value.Last < 0 ? 0 : Math.Min(range.Value.Last, last), breakEnds));
             case "w" or "write" or "up" or "upd" or "upda" or "updat" or "update":
-                return trimmed.Length > 0 ? Said($"Vim mode saves the file shown: :{name} {trimmed} is not done") : Asked(VimRequestKind.Save);
+                return trimmed.Length > 0 ? Said(VimWords.SavesOnlyShown(name, trimmed)) : Asked(VimRequestKind.Save);
             case "bufd" or "bufdo" or "wind" or "windo" or "argdo" or "cdo" or "cfd" or "cfdo":
                 VimRequestKind each = name switch
                 {
@@ -113,7 +116,7 @@ public sealed partial class Vim
                     "cdo" => VimRequestKind.EachPlace,
                     _ => VimRequestKind.EachPlaceFile,
                 };
-                return trimmed.Length > 0 ? Asked(each, trimmed) : Said("E471: Argument required");
+                return trimmed.Length > 0 ? Asked(each, trimmed) : Said(VimWords.ArgumentRequired);
             case "wa" or "wall":
                 return Asked(VimRequestKind.SaveAll);
             case "q" or "quit" or "clo" or "close":
@@ -121,7 +124,7 @@ public sealed partial class Vim
             case "wq" or "x" or "xi" or "xit" or "exi" or "exit":
                 return Asked(VimRequestKind.SaveAndClose);
             case "e" or "edit":
-                return trimmed.Length > 0 ? Asked(VimRequestKind.Open, trimmed) : Said(":e opens a file named after it; :e alone is not done");
+                return trimmed.Length > 0 ? Asked(VimRequestKind.Open, trimmed) : Said(VimWords.EditNeedsName);
             case "s" or "substitute" or "&" or "&&" or "~":
                 return Substitute(name, args, first, end, range is null, text, selections, view, null);
             case "g" or "global" or "v" or "vglobal":
@@ -135,13 +138,19 @@ public sealed partial class Vim
             case "m" or "mo" or "move" or "t" or "co" or "cop" or "copy":
                 return MovedOrCopied(name[0] == 'm', trimmed, first, end, caretLine, text, view);
             case "j" or "join":
-                // Equal ends join nothing, nor the last line: the caret goes to the range's line, in its column.
+                // Undone to the range's first line in the caret's column.
+                undoCursor ??= new UndoCursor(first, selections.Primary.Caret - text.GetLineStart(caretLine));
+                // Equal ends join nothing, nor the last line: the caret goes to the range's line, in its column, j and k's kept where it stays.
                 return (bothEnds && first == end ? null : Join(text, SelectionSet.Single(text.GetLineStart(first)), Math.Max(2, end - first + 1), view, spaced: !bang, Options.JoinSpaces)) is { } joined
                     ? new VimResult(true, Edits: [OnFirstNonBlank(text, joined, first)])
-                    : new VimResult(true, SelectionSet.Single(InColumn(text, first, selections.Primary.Caret)));
+                    : InColumn(text, first, selections.Primary.Caret) is var stays && stays == selections.Primary.Caret
+                        ? new VimResult(true) : new VimResult(true, SelectionSet.Single(stays));
             case ">" or ">>" or ">>>" or "<" or "<<" or "<<<":
+                undoCursor ??= new UndoCursor(first, TextNavigation.IndentEnd(text, text.GetLine(first)) - text.GetLineStart(first));
                 Stretch shifted = Whole(text, first, end, text.GetLineStart(first));
-                VimResult moved = Shift(text, SelectionSet.Single(text.GetLineStart(first)), [shifted], name[0] == '>', view, name.Length);
+                VimResult moved = Shift(text, SelectionSet.Single(text.GetLineStart(first)), [shifted], name[0] == '>', view, name.Length, caretAtLast: true);
+                TakenMarks(">", [shifted], text, moved, given: 0);
+                stepTaken = true;
                 if (moved.Edit is { } shift)
                 {
                     return new VimResult(true, Edits: [OnFirstNonBlank(text, shift, end)]);
@@ -150,11 +159,13 @@ public sealed partial class Vim
                 wantedFor = null;
                 return new VimResult(true, SelectionSet.Single(VimMotions.FirstNonBlank(text, end, breakEnds)));
             case "norm" or "norma" or "normal":
-                return Normally(range is null ? null : (first, end), args.TrimStart(), text, selections);
+                // One line named is the one line run on, a closed fold's or not; two take a fold at either end whole.
+                int one = range is { } alone ? Math.Clamp(alone.Last, 0, last) : caretLine;
+                return Normally(range is null ? null : bothEnds ? (first, end) : (one, one), args.TrimStart(), text, selections);
             case "action":
-                return trimmed.Length > 0 ? Asked(VimRequestKind.Action, trimmed) : Said(":action runs one of the IDE's actions, named after it by its id or title");
+                return trimmed.Length > 0 ? Asked(VimRequestKind.Action, trimmed) : Said(VimWords.ActionNeedsName);
         }
-        return Said($"Vim mode does not do :{line[nameStart..].Trim()}");
+        return Said(VimWords.NotDone(line[nameStart..].Trim()));
     }
 
     private static VimResult Asked(VimRequestKind kind, string? path = null) => new(true) { Request = new VimRequest(kind, path) };
@@ -166,9 +177,12 @@ public sealed partial class Vim
         string? typed = Registers.LastCommand;
         view ??= PlainView;
         breakEnds = view.KeepsFinalLineBreak;
+        folded = view.Folded(text);
+        Land(text, selections, view);
+        BeginChange(text, selections);
         VimResult result = OneEx(line, text, selections, view);
         Registers.LastCommand = typed;
-        return result;
+        return Stepped(result);
     }
 
     /// <summary>A command line's commands, parted at each '|' after their ranges as Vim parts them: one that takes '|' as
@@ -291,13 +305,13 @@ public sealed partial class Vim
     private VimResult Jumped(TextSnapshot text, SelectionSet selections, IVimView view, int to)
     {
         int from = selections.Primary.Caret;
-        view.SetMark('\'', from, text);
+        SetJumpMark(from, text, view);
         return new VimResult(true, SelectionSet.Single(Settled(text, to, breakEnds))) { JumpedFrom = from };
     }
 
     /// <summary>The lines a command names, from zero; none where it names none; false with why where an address fails.</summary>
     private bool ReadRange(string line, ref int i, TextSnapshot text, int caretLine, IVimView view, out (int First, int Last)? range, out bool bothEnds,
-        out string? problem)
+        out Words? problem)
     {
         range = null;
         bothEnds = false;
@@ -321,7 +335,7 @@ public sealed partial class Vim
                 current = here;
             }
             i++;
-            if (!Address(line, ref i, text, current, view, out int? second, out problem))
+            if (!Address(line, ref i, text, current, view, out int? second, out problem, afterComma: true))
             {
                 return false;
             }
@@ -334,8 +348,9 @@ public sealed partial class Vim
     }
 
     /// <summary>One address, with its + and - after it: . $ a number, a mark ('x) or a pattern's next (/x/) or last
-    /// (?x?) line; null where none stands.</summary>
-    private bool Address(string line, ref int i, TextSnapshot text, int current, IVimView view, out int? address, out string? problem)
+    /// (?x?) line; null where none stands. After a range's comma, the + and - count from the last line of a closed fold
+    /// the line before them stands in.</summary>
+    private bool Address(string line, ref int i, TextSnapshot text, int current, IVimView view, out int? address, out Words? problem, bool afterComma = false)
     {
         address = null;
         problem = null;
@@ -369,7 +384,7 @@ public sealed partial class Vim
             i += 2;
             if (view.Mark(mark == '`' ? '\'' : mark, text) is not { } at)
             {
-                problem = "E20: Mark not set";
+                problem = view.MarkPastEnd(mark) ? VimWords.MarkInvalidLine : VimWords.MarkNotSet;
                 return false;
             }
             address = text.GetLineFromOffset(at);
@@ -395,10 +410,14 @@ public sealed partial class Vim
             }
             if (index < 0)
             {
-                problem = $"E486: Pattern not found: {pattern}";
+                problem = VimWords.PatternNotFound(pattern);
                 return false;
             }
             address = text.GetLineFromOffset(matches[index].Start);
+        }
+        if (afterComma && i < line.Length && line[i] is '+' or '-')
+        {
+            address = Shown(address ?? current).Last;
         }
         while (i < line.Length && line[i] is '+' or '-')
         {
@@ -415,7 +434,7 @@ public sealed partial class Vim
         // Line 0 stands for the first, as Vim takes it; one before it is no line.
         if (address is < -1)
         {
-            problem = "E16: Invalid range";
+            problem = VimWords.InvalidRange;
             return false;
         }
         return true;
@@ -435,7 +454,7 @@ public sealed partial class Vim
         {
             if (Registers.LastSubstitute is not { } last)
             {
-                return Said("E35: No previous regular expression");
+                return Said(VimWords.NoPreviousPattern);
             }
             pattern = name == "~" && Registers.LastSearch is { } search ? search.Pattern : last.Pattern;
             replacement = last.Replacement;
@@ -465,7 +484,7 @@ public sealed partial class Vim
             {
                 if (Registers.LastSearch is not { } search)
                 {
-                    return Said("E35: No previous regular expression");
+                    return Said(VimWords.NoPreviousPattern);
                 }
                 pattern = search.Pattern;
             }
@@ -485,14 +504,15 @@ public sealed partial class Vim
         {
             if (!int.TryParse(countText, NumberStyles.None, CultureInfo.InvariantCulture, out int count) || count < 1)
             {
-                return Said($"E488: Trailing characters: {countText}");
+                return Said(VimWords.TrailingCharacters(countText));
             }
-            first = noRange ? first : end;
+            // A count goes on from the range's last line, a closed fold's last for one it ends in.
+            first = end;
             end = Math.Min(first + count - 1, VimMotions.LastLine(text, breakEnds));
         }
         if (flags.Contains('c', StringComparison.Ordinal))
         {
-            return Said(":s's c flag (asking at each match) is not done; Find and Replace asks match by match");
+            return Said(VimWords.NoConfirmFlag);
         }
         string? previous = Registers.LastSubstitute?.Replacement;
         Registers.LastSubstitute = (pattern, replacement, flags.Replace("n", string.Empty, StringComparison.Ordinal));
@@ -551,11 +571,11 @@ public sealed partial class Vim
         int caretLine = text.GetLineFromOffset(selections.Primary.Caret);
         if (matched == 0)
         {
-            return flags.Contains('e', StringComparison.Ordinal) || only is not null ? new VimResult(true) : Said($"E486: Pattern not found: {pattern}");
+            return flags.Contains('e', StringComparison.Ordinal) || only is not null ? new VimResult(true) : Said(VimWords.PatternNotFound(pattern));
         }
         if (flags.Contains('n', StringComparison.Ordinal))
         {
-            return new VimResult(true, SelectionSet.Single(VimMotions.FirstNonBlank(text, caretLine, breakEnds))) { Message = $"{Plural.Of(matched, "match", "matches")} on {Plural.Of(changedLines.Count, "line")}", Highlight = SearchShown() };
+            return new VimResult(true, SelectionSet.Single(VimMotions.FirstNonBlank(text, caretLine, breakEnds))) { Message = VimWords.MatchesOnLines(matched, changedLines.Count), Highlight = SearchShown() };
         }
         TextSnapshot after = text.Apply(edits);
         int landing = TextEditing.MapOffset(text.GetLineStart(lastLine), edits, false);
@@ -563,7 +583,17 @@ public sealed partial class Vim
         // Lines a replacement split put the caret on the last of them, as Vim's does.
         landedLine = Math.Min(landedLine + edits.Where(e => text.GetLineFromOffset(e.Start) == lastLine).Sum(e => e.Text.Count(c => c == '\n')), VimMotions.LastLine(after, breakEnds));
         EditPlan plan = new(edits, SelectionSet.Single(VimMotions.FirstNonBlank(after, landedLine, breakEnds)), EditKind.Other);
-        string? said = changedLines.Count > 2 ? $"{Plural.Of(matched, "substitution")} on {Plural.Of(changedLines.Count, "line")}" : null;
+        // [ and ] at the range's ends, . at the first line changed; under :g each at the last line changed, as its last :s.
+        int firstChanged = after.GetLineFromOffset(Math.Min(TextEditing.MapOffset(text.GetLineStart(changedLines.Min()), edits, false), after.Length));
+        int rangeEnd = after.GetLineFromOffset(Math.Min(TextEditing.MapOffset(text.GetLine(end).End, edits, true), after.Length));
+        int lastChanged = after.GetLineFromOffset(Math.Min(TextEditing.MapOffset(text.GetLineStart(lastLine), edits, false), after.Length));
+        LandAt('[', only is null ? first : lastChanged, 0);
+        LandAt(']', only is null ? rangeEnd : lastChanged, 0);
+        LandAt('.', only is null ? firstChanged : lastChanged, 0);
+        // Vim keeps each line's substitute apart: its redo leaves . on the last line it makes again, its undo the cursor at the first line's start.
+        undoLines = new UndoLines(changedLines.Min(), lastLine) { RedoDot = UndoDot.Last };
+        undoCursor ??= new UndoCursor(changedLines.Min(), 0);
+        Words? said = changedLines.Count > 2 ? VimWords.SubstitutionsOnLines(matched, changedLines.Count) : null;
         return new VimResult(true, Edits: [plan]) { Message = said, Highlight = SearchShown() };
     }
 
@@ -601,7 +631,7 @@ public sealed partial class Vim
     {
         if (args.Length == 0)
         {
-            return Said("E35: No previous regular expression");
+            return Said(VimWords.NoPreviousPattern);
         }
         char delimiter = args[0];
         int split = Delimiter(args, 1, delimiter);
@@ -612,15 +642,15 @@ public sealed partial class Vim
             pattern = search.Pattern;
         }
         Registers.LastSearch = new VimSearch(pattern, false);
-        if (QueryOf(pattern, out string? problem) is not { } query || Matches(text, query, out problem) is not { } matches)
+        if (QueryOf(pattern, out Words? problem) is not { } query || Matches(text, query, out problem) is not { } matches)
         {
-            return Said(problem ?? "The pattern can't be read");
+            return Said(problem ?? VimWords.PatternUnread);
         }
         HashSet<int> hit = [.. matches.Select(m => text.GetLineFromOffset(m.Start))];
         List<int> lines = [.. Enumerable.Range(range.First, range.Last - range.First + 1).Where(l => hit.Contains(l) != not)];
         if (lines.Count == 0)
         {
-            return Said(not ? "E538: Pattern found in every line" : $"E486: Pattern not found: {pattern}");
+            return Said(not ? VimWords.PatternInEveryLine : VimWords.PatternNotFound(pattern));
         }
         int nameEnd = 0;
         while (nameEnd < command.Length && char.IsAsciiLetter(command[nameEnd]))
@@ -656,6 +686,10 @@ public sealed partial class Vim
                     // Each line is deleted in turn, so register 1 holds the last and those before shift down.
                     Registers.Delete(null, new VimRegister([Taken(text, Whole(text, line, line, 0))], true), false);
                 }
+                // [ ] and . where the last line went, as the last of the deletes one by one leaves them.
+                LandAt('[', lines[^1] - (lines.Count - 1), 0);
+                LandAt(']', lines[^1] - (lines.Count - 1), 0);
+                LandAt('.', lines[^1] - (lines.Count - 1), 0);
                 // The caret goes to the line after the last one deleted, as Vim's does.
                 return deleted.Edit is { } plan
                     ? new VimResult(true, Edits: [OnFirstNonBlank(text, plan, lines[^1] - (lines.Count - 1))]) { Highlight = SearchShown() }
@@ -665,18 +699,63 @@ public sealed partial class Vim
             case "norm" or "norma" or "normal":
                 return Normally(null, command[nameEnd..].TrimStart(), text, selections, lines);
         }
-        return Said($"Vim mode's :g does d, s and normal; :g/.../{command} is not done");
+        return Said(VimWords.GlobalTakes(command));
     }
 
-    /// <summary>:d and :y over lines, into the register named after them; :y leaves the caret where it stands.</summary>
+    /// <summary>:d and :y over lines, into the register named after them, a count after that taking as many lines from
+    /// the range's last (a closed fold's last for one it ends in) and :d's print flags (l, # and p) passed over; :y leaves
+    /// the caret where it stands.</summary>
     private VimResult LinesCommand(string op, string args, int first, int end, int caret, TextSnapshot text, IVimView view)
     {
-        char? register = args.Length > 0 && VimRegisters.Names(args[0]) && !char.IsAsciiDigit(args[0]) ? args[0] : null;
+        // :d's # flag may come straight after its name, before the register.
+        int read = 0;
+        while (op == "d" && read < args.Length && args[read] is '#' or ' ' or '\t')
+        {
+            read++;
+        }
+        char? register = read < args.Length && VimRegisters.Names(args[read]) && !char.IsAsciiDigit(args[read]) ? args[read] : null;
+        read += register is null ? 0 : 1;
+        while (read < args.Length && args[read] is ' ' or '\t')
+        {
+            read++;
+        }
+        int digits = read;
+        long count = 0;
+        while (read < args.Length && char.IsAsciiDigit(args[read]))
+        {
+            count = Math.Min(count * 10 + (args[read] - '0'), int.MaxValue);
+            read++;
+        }
+        while (read < args.Length && (args[read] is ' ' or '\t' || (op == "d" && args[read] is 'l' or '#' or 'p')))
+        {
+            read++;
+        }
+        if (read < args.Length)
+        {
+            return Said(VimWords.TrailingCharacters(args[read..]));
+        }
+        if (read > digits && count < 1 && char.IsAsciiDigit(args[digits]))
+        {
+            return Said(VimWords.PositiveCount);
+        }
+        if (count > 0)
+        {
+            (first, end) = (end, (int)Math.Min(end + count - 1, VimMotions.LastLine(text, breakEnds)));
+        }
         ChangeMade? keep = lastChange;
         int at = op == "y" ? caret : text.GetLineStart(first);
-        VimResult result = Act(new Command([], 0, register, op, "line", null), op, [Whole(text, first, end, at) with { Landing = at }], text, SelectionSet.Single(at), view);
+        // :d is undone to its first line's first non-blank.
+        undoCursor ??= op == "d" ? new UndoCursor(first, TextNavigation.IndentEnd(text, text.GetLine(first)) - text.GetLineStart(first)) : null;
+        List<Stretch> taken = [Whole(text, first, end, text.GetLineStart(first))];
+        VimResult result = Act(new Command([], 0, register, op, "line", null), op, [taken[0] with { Caret = at, Landing = at }], text, SelectionSet.Single(at), view);
         lastChange = keep;
-        return result;
+        if (!result.MessageIsError)
+        {
+            // [ and ] about the lines, from their first line's start, as d and y over lines set them.
+            TakenMarks(op, taken, text, result, given: 0);
+        }
+        // :y places no caret, so the column j and k aim for is kept.
+        return op == "y" ? result with { Selections = null } : result;
     }
 
     /// <summary>:m and :t: the lines named moved, or copied, below the line the address after them names (0 for above the
@@ -686,21 +765,21 @@ public sealed partial class Vim
     private VimResult MovedOrCopied(bool move, string args, int first, int end, int caretLine, TextSnapshot text, IVimView view)
     {
         int at = 0;
-        if (!Address(args, ref at, text, caretLine, view, out int? named, out string? problem))
+        if (!Address(args, ref at, text, caretLine, view, out int? named, out Words? problem))
         {
             return Said(problem!);
         }
         if (named is not { } below || args[at..].Trim().Length > 0)
         {
-            return Said("E14: Invalid address");
+            return Said(VimWords.InvalidAddress);
         }
         if (below > VimMotions.LastLine(text, breakEnds))
         {
-            return Said("E16: Invalid range");
+            return Said(VimWords.InvalidRange);
         }
         if (move && below >= first && below < end)
         {
-            return Said("E134: Cannot move a range of lines into itself");
+            return Said(VimWords.MoveIntoItself);
         }
         int count = end - first + 1;
         int landed = move && below >= end ? below : below + count;
@@ -708,6 +787,8 @@ public sealed partial class Vim
         {
             return new VimResult(true, SelectionSet.Single(VimMotions.FirstNonBlank(text, end, breakEnds)));
         }
+        // A copy is undone where the caret stood, as a put; a move as Vim's two entries of it, the lines put and those taken.
+        undoCursor ??= move && commandCaret is { } caret ? MoveEntries(caret, first, end, below, text) : commandCaret;
         string eol = view.LineEnding;
         // A copy puts the lines named below the line named; a move puts the lines between on the other side of them.
         (int From, int To, int Below) put = !move ? (first, end, below) : below < first ? (below + 1, first - 1, end) : (end + 1, below, first - 1);
@@ -718,7 +799,7 @@ public sealed partial class Vim
         // An emptied text is the one empty line its final line break ends.
         TextEdit added = text.Length == 0 && breakEnds ? new TextEdit(0, 0, eol + eol)
             : put.Below < 0 ? new TextEdit(0, 0, lines + eol)
-            : new TextEdit(under.End, 0, eol + lines);
+            : move ? new TextEdit(under.End, 0, eol + lines) : BelowEmptyLine(text, new TextEdit(under.End, 0, eol + lines), eol);
         List<TextEdit> edits = [added];
         if (move)
         {
@@ -728,6 +809,14 @@ public sealed partial class Vim
         }
         TextSnapshot after = text.Apply(edits);
         LineSpan moving = text.GetLine(first);
+        // Vim's undo keeps none of the lines about a copy's; a move's as a put of the lines and a delete, its marks by the entry it took last.
+        undoLines = !move ? new UndoLines(put.Below + 1, put.Below)
+            : below >= end ? new UndoLines(first, below) { UndoPast = 1, UndoDot = UndoDot.Last }
+            : new UndoLines(below + 1, end) { RedoPast = 1, RedoDot = UndoDot.Last };
+        // [ and ] at the lines put, . there too for a copy, for a move where the lines went from where that is above.
+        LandAt('[', landed - count + 1, 0);
+        LandAt(']', landed, 0);
+        LandAt('.', move && below >= first ? first : landed - count + 1, 0);
         EditPlan plan = new(edits, SelectionSet.Single(VimMotions.FirstNonBlank(after, landed, breakEnds)), EditKind.Other)
         {
             // The lines named go where they land as much as the lines between go past them.
@@ -735,6 +824,21 @@ public sealed partial class Vim
                 new TextMove(moving.Start, text.GetLine(end).End - moving.Start, after.GetLineStart(landed - count + 1))] : [],
         };
         return new VimResult(true, Edits: [plan]);
+    }
+
+    /// <summary>Where Vim's undo and redo of :m's move of the lines <paramref name="first"/> to <paramref name="end"/> below
+    /// <paramref name="below"/> leave the cursor, Vim keeping the move as two entries, the lines put below there and then
+    /// those taken from their place, each by its lines' numbers as the text stood when it was made; an entry ending the text
+    /// reaching a line higher where its undo or redo puts lines back.</summary>
+    private UndoCursor MoveEntries(UndoCursor caret, int first, int end, int below, TextSnapshot text)
+    {
+        int count = end - first + 1;
+        int last = VimMotions.LastLine(text, breakEnds);
+        (int, int) put = (below, below + 1);
+        (int, int) madeAgain = (below == last ? below - 1 : below, below + count + 1);
+        return below > end
+            ? caret with { Undone = new EntriesCursor(first, put, (first - 1, end + 1)), Redone = new EntriesCursor(below + 1, madeAgain, (first - 1, first)) }
+            : caret with { Undone = new EntriesCursor(end + 1, put, (end == last ? end - 1 : end, end + count + 1)), Redone = new EntriesCursor(below + 1, madeAgain, (end, end + 1)) };
     }
 
     /// <summary>:normal: its keys pressed on the caret's line, or at the start of each line named, each line found by
@@ -781,10 +885,10 @@ public sealed partial class Vim
             {
                 if (get(Options) != get(defaults))
                 {
-                    differ.Add($"{name}={get(Options)}");
+                    differ.Add(string.Create(CultureInfo.InvariantCulture, $"{name}={get(Options)}"));
                 }
             }
-            return Said(differ.Count == 0 ? "Vim mode's options are as they begin" : string.Join("  ", differ), error: false);
+            return Said(differ.Count == 0 ? VimWords.OptionsAsBegun : Words.Verbatim(string.Join("  ", differ)), error: false);
         }
         List<string> answers = [];
         SearchQuery? highlight = null;
@@ -804,16 +908,16 @@ public sealed partial class Vim
                 int equals = item.IndexOfAny(['=', ':']);
                 if (equals < 0 || ask)
                 {
-                    answers.Add($"{number.Name}={number.Get(Options)}");
+                    answers.Add(string.Create(CultureInfo.InvariantCulture, $"{number.Name}={number.Get(Options)}"));
                     continue;
                 }
                 if (!int.TryParse(item.AsSpan(equals + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int given))
                 {
-                    return Said($"E521: Number required after =: {item}");
+                    return Said(VimWords.NumberRequired(item));
                 }
                 if (given < number.Least)
                 {
-                    return Said($"E487: Argument must be positive: {item}");
+                    return Said(VimWords.ArgumentPositive(item));
                 }
                 number.Set(Options, given);
                 continue;
@@ -821,10 +925,10 @@ public sealed partial class Vim
             if (Option(name) is not { } option)
             {
                 return Said(name is "sw" or "shiftwidth" or "ts" or "tabstop" or "et" or "expandtab" or "sts" or "softtabstop" or "ai" or "autoindent"
-                    ? $"{name} is the file's indent, which Settings › Editor and an .editorconfig set"
-                    : name is "nu" or "number" or "rnu" or "relativenumber" or "wrap" or "list" or "cursorline"
-                        ? $"{name} is one of {Product.Name}'s settings (Settings › Editor)"
-                        : $"E518: Unknown option: {name}");
+                    ? VimWords.OptionIsIndent(name)
+                    : SettingOf(name) is { } setting
+                        ? VimWords.OptionIsSetting(name, setting, PlacePath.Of(VimWords.SettingsWindow, VimWords.EditorPage))
+                        : VimWords.UnknownOption(name));
             }
             bool now = option.Get(Options);
             if (ask)
@@ -839,8 +943,18 @@ public sealed partial class Vim
                 highlight = value ? SearchShown() ?? new SearchQuery(string.Empty) : new SearchQuery(string.Empty);
             }
         }
-        return new VimResult(true) { Message = answers.Count > 0 ? string.Join("  ", answers) : null, Highlight = highlight };
+        return new VimResult(true) { Message = answers.Count > 0 ? Words.Verbatim(string.Join("  ", answers)) : null, Highlight = highlight };
     }
+
+    /// <summary>The row of Settings' Editor page a Vim option is in Passenger, by the option's name or short name; null for
+    /// one Passenger has no row for.</summary>
+    private static Words? SettingOf(string name) => name switch
+    {
+        "nu" or "number" => VimWords.RowLineNumbers,
+        "wrap" => VimWords.RowSoftWrap,
+        "list" => VimWords.RowWhitespaces,
+        _ => null,
+    };
 
     private static readonly (string Name, Func<VimOptions, bool> Get, Action<VimOptions, bool> Set)[] OptionTable =
     [

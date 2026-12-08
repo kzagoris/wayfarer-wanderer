@@ -79,12 +79,24 @@ public sealed partial class Vim
     /// <summary>The spaces a block's A padded each line it inserts on with, top to bottom, for the session to remember.</summary>
     private int[]? blockPads;
 
+    /// <summary>The spaces a block's I put before a character its edge cut, each line top to bottom, taken away again where
+    /// the session types nothing.</summary>
+    private int[]? blockCutPads;
+
+    /// <summary>Where a block's I that went in before a character its edge cut on the first line goes in on the lines below,
+    /// and how many of the columns it cut the text typed there leaves out.</summary>
+    private (int Skip, (int Line, int Offset)[] Places)? blockCutRest;
+
     /// <summary>A block's insert session as it began: the text then, each caret's line, top to bottom, and the spaces
     /// padding it, for what it types with a line break to go on the first line alone.</summary>
     private (TextSnapshot Text, int[] Lines, int[] Pads)? blockStart;
 
     /// <summary>The visual extent of the change under way, kept with it for . to take again.</summary>
     private VisualExtent? changeExtent;
+
+    /// <summary>What the last visual operation took, in the mode it acted in (a delete of lines' lines, a block's to its
+    /// lines' ends a block to their ends), which a count before v, V or CTRL-V takes again; null before any.</summary>
+    private VisualExtent? lastOperated;
 
     /// <summary>The display columns the last stretch a visual operator took began and ended at, which A over characters or
     /// lines and . after it place themselves by: a block's edges; after $ those before kept; over lines the left one kept,
@@ -154,9 +166,12 @@ public sealed partial class Vim
     }
 
     /// <summary>Visual mode begun at each caret (a block's at the primary one), j and k aiming for the columns normal
-    /// mode's <paramref name="aims"/> for them, a block after $ reaching each line's end.</summary>
+    /// mode's <paramref name="aims"/> for them, a block after $ reaching each line's end; with a count after a visual
+    /// operation, its stretch again from each caret in its mode, as many times over (<see cref="lastOperated"/>).</summary>
     private VimResult EnterVisual(VimMode mode, int count, TextSnapshot text, SelectionSet carets, IVimView view, int[]? aims = null)
     {
+        VisualExtent? again = count > 0 ? lastOperated : null;
+        mode = again?.Mode ?? mode;
         Mode = mode;
         IReadOnlyList<Selection> from = mode == VimMode.VisualBlock ? [carets.Primary] : carets.Items;
         regions = [.. from.Select(s => new Region(s.Caret, s.Caret))];
@@ -170,19 +185,26 @@ public sealed partial class Vim
             int column = TextNavigation.VisualColumn(text, regions[0].Cursor, tab);
             blockColumns = (column, column, visualAims[0] == int.MaxValue);
             // j and k aim for the column normal mode's cursor stood in, a tab's last, until the block's cursor moves along its line.
-            visualAims[0] = visualAims[0] >= 0 ? visualAims[0] : CaretColumn(text, regions[0].Cursor, tab);
+            visualAims[0] = visualAims[0] >= 0 ? visualAims[0] : AimFrom(text, regions[0].Cursor, tab);
         }
-        if (count > 1)
+        if (again is { } last)
         {
-            // A count takes that many characters or lines from the caret.
+            for (int i = 0; i < regions.Count; i++)
+            {
+                regions[i] = Reselected(text, regions[i].Cursor, last, count, i, view);
+            }
+        }
+        else if (count > 1)
+        {
+            // A count takes that many characters (a block's on its line) or lines from the caret.
             for (int i = 0; i < regions.Count; i++)
             {
                 int cursor = regions[i].Cursor;
                 regions[i] = regions[i] with
                 {
-                    Cursor = mode == VimMode.Visual
+                    Cursor = mode != VimMode.VisualLine
                         ? VimMotions.Right(text, cursor, count - 1, crossing: false, operating: true, breakEnds)?.Offset ?? cursor
-                        : VimMotions.LinesAway(text, cursor, count - 1, breakEnds) is { } line ? VimMotions.OffsetAtColumn(text, line, TextNavigation.VisualColumn(text, cursor, tab), tab) : cursor,
+                        : VimMotions.LinesAway(text, cursor, count - 1, breakEnds, folded) is { } line ? AtColumn(text, line, visualAims[i] >= 0 ? visualAims[i] : TextNavigation.VisualColumn(text, cursor, tab), tab) : cursor,
                 };
             }
             if (mode == VimMode.VisualBlock)
@@ -193,10 +215,47 @@ public sealed partial class Vim
         return ShowVisual(text, view);
     }
 
+    /// <summary>The stretch a count before v, V or CTRL-V takes from a caret after a visual operation (<paramref name="last"/>):
+    /// its lines times the count down from the caret's line; whole lines; a block as many times as wide; on one line as many
+    /// times as many cells, over lines to the column it ended at; to each line's end where $ took it there. The region
+    /// <paramref name="at"/>'s j and k aim at what its cursor reaches.</summary>
+    private Region Reselected(TextSnapshot text, int caret, VisualExtent last, int count, int at, IVimView view)
+    {
+        int tab = view.Indent.TabWidth;
+        // A stretch of characters on one line stays on the caret's.
+        long down = last.Mode == VimMode.Visual && last.Lines == 0 ? 0 : (last.Lines + 1L) * count - 1;
+        int line = (int)Math.Min(text.GetLineFromOffset(caret) + down, VimMotions.LastLine(text, breakEnds));
+        int column = TextNavigation.VisualColumn(text, caret, tab);
+        if (last.Mode == VimMode.VisualLine)
+        {
+            return new Region(caret, AtColumn(text, line, visualAims[at] >= 0 ? visualAims[at] : column, tab));
+        }
+        if (last.Mode == VimMode.VisualBlock)
+        {
+            int corner = AtColumn(text, line, last.ToEnd ? int.MaxValue : (int)Math.Min(column + (last.Columns + 1L) * count - 1, int.MaxValue - 1), tab);
+            blockColumns = (column, TextNavigation.VisualColumn(text, corner, tab), last.ToEnd);
+            visualAims[at] = last.ToEnd ? int.MaxValue : blockColumns.Cursor;
+            return new Region(caret, corner);
+        }
+        visualAims[at] = last.ToEnd ? int.MaxValue : -1;
+        // On one line as many cells on from the caret's first, else to the column the stretch ended at.
+        long reach = last.ToEnd ? int.MaxValue : last.Lines > 0 ? last.Columns : column + (last.Columns + 1L) * count - 1;
+        return new Region(caret, Math.Max(caret, AtColumn(text, line, (int)Math.Min(reach, int.MaxValue), tab)));
+    }
+
+    /// <summary>Where visual mode's cursor stands on a line at a column: on the character taking it in, past the line's
+    /// last one where the line is shorter.</summary>
+    private static int AtColumn(TextSnapshot text, int line, int column, int tab)
+    {
+        LineSpan span = text.GetLine(line);
+        return TextNavigation.VisualColumn(text, span.End, tab) <= column ? span.End : VimMotions.OffsetAtColumn(text, line, column, tab);
+    }
+
     /// <summary>The regions as the editor's selections: a character stretch with its last character, whole lines, or a
-    /// block's part of each line it crosses.</summary>
+    /// block's part of each line it crosses; a closed fold either end of a stretch stands in taken whole.</summary>
     private VimResult ShowVisual(TextSnapshot text, IVimView view)
     {
+        TakeFoldsWhole(text, view.Indent.TabWidth);
         List<Selection> shown = [];
         int primary = visualPrimary;
         if (Mode == VimMode.VisualBlock)
@@ -245,6 +304,40 @@ public sealed partial class Vim
         return new VimResult(true, shownVisual);
     }
 
+    /// <summary>Each stretch widened to the closed folds its ends stand in, as Vim's visual mode takes a fold whole: the
+    /// end nearer the text's start to the fold's first line's start, the other past the end of the last line it hides, a
+    /// block's columns then those of its corners moved so; the column j and k aim for stays.</summary>
+    private void TakeFoldsWhole(TextSnapshot text, int tab)
+    {
+        if (folded.Count == 0)
+        {
+            return;
+        }
+        for (int i = 0; i < regions.Count; i++)
+        {
+            Region r = regions[i];
+            bool forward = r.Cursor >= r.Anchor;
+            Region whole = new(FoldEdge(text, r.Anchor, atStart: forward), FoldEdge(text, r.Cursor, atStart: !forward));
+            if (Mode == VimMode.VisualBlock && whole != r)
+            {
+                blockColumns = blockColumns with
+                {
+                    Anchor = whole.Anchor != r.Anchor ? TextNavigation.VisualColumn(text, whole.Anchor, tab) : blockColumns.Anchor,
+                    Cursor = whole.Cursor != r.Cursor ? TextNavigation.VisualColumn(text, whole.Cursor, tab) : blockColumns.Cursor,
+                };
+            }
+            regions[i] = whole;
+        }
+    }
+
+    /// <summary>A place in a closed fold moved to the fold's first line's start (<paramref name="atStart"/>) or past the end
+    /// of the last line it hides; any other place as it is.</summary>
+    private int FoldEdge(TextSnapshot text, int place, bool atStart)
+    {
+        (int first, int last) = Shown(text.GetLineFromOffset(Math.Min(place, text.Length)));
+        return last == first ? place : atStart ? text.GetLineStart(first) : LineEndOf(text, last);
+    }
+
     /// <summary>The character before a place: the line before's last before a line's first, or that line where empty.</summary>
     private static int CharacterBefore(TextSnapshot text, int place)
     {
@@ -266,7 +359,9 @@ public sealed partial class Vim
             return (again.Left, toEnd ? int.MaxValue : again.Right);
         }
         int anchorEnd = anchor + Math.Max(1, CellsOf(text, r.Anchor, tab)) - 1;
-        int cursorEnd = cursor + Math.Max(1, CellsOf(text, VimMotions.OffsetAtColumn(text, text.GetLineFromOffset(r.Cursor), cursor, tab), tab)) - 1;
+        // The cursor's column takes the rest of the character it falls in, none of one a short line's end left it before.
+        int under = VimMotions.OffsetAtColumn(text, text.GetLineFromOffset(r.Cursor), cursor, tab);
+        int cursorEnd = Math.Max(cursor, TextNavigation.VisualColumn(text, under, tab) + Math.Max(1, CellsOf(text, under, tab)) - 1);
         return (Math.Min(anchor, cursor), toEnd ? int.MaxValue : Math.Max(anchorEnd, cursorEnd));
     }
 
@@ -324,12 +419,14 @@ public sealed partial class Vim
         }
         if (key == ":")
         {
-            // The command line takes the stretch's lines, visual mode ending at its start (whole lines' first column) as Vim's does.
+            // The command line takes the stretch's lines, visual mode ending at its start as Vim's does (a block's top left).
             pending.Clear();
-            (bool lines, bool block) = (Mode == VimMode.VisualLine, Mode == VimMode.VisualBlock);
-            List<int> starts = [.. regions.Select(r => lines ? VimMotions.LineOf(text, r.Low).Start : r.Low)];
+            bool lines = Mode == VimMode.VisualLine;
+            List<int> starts = Mode == VimMode.VisualBlock && regions.Count > 0
+                ? [VimMotions.OffsetAtColumn(text, text.GetLineFromOffset(regions[0].Low), BlockSpan(text, regions[0], view).Left, view.Indent.TabWidth)]
+                : [.. regions.Select(r => lines && text.GetLineFromOffset(r.Cursor) >= text.GetLineFromOffset(r.Anchor) ? VimMotions.LineOf(text, r.Low).Start : r.Low)];
             VimResult left = LeaveVisual(text, view);
-            if (!block && starts.Count == left.Selections?.Count)
+            if (starts.Count == left.Selections?.Count)
             {
                 left = left with { Selections = SelectionSet.Create([.. starts.Select(at => Selection.At(Settled(text, at, breakEnds)))], left.Selections.PrimaryIndex) };
             }
@@ -354,12 +451,18 @@ public sealed partial class Vim
             body.InsertRange(0, ["\"", named.ToString()]);
         }
         Command command = new(body, count, register, null, first, null);
-        if (first is "g" or "r" or "i" or "a" or "f" or "F" or "t" or "T" && at + 1 >= pending.Count)
+        if (first is "g" or "z" or "r" or "i" or "a" or "f" or "F" or "t" or "T" or "[" or "]" && at + 1 >= pending.Count)
         {
             return VimResult.Held;
         }
         string second = at + 1 < pending.Count ? pending[at + 1] : string.Empty;
         pending.Clear();
+        if (!replaying)
+        {
+            // An operator's change begins from the cursor the stretch ends at.
+            undoCursor = null;
+            commandCaret = regions.Count == 1 ? CursorOf(text, regions[0].Cursor) : null;
+        }
         switch (first)
         {
             case "v" or "V" or VimKeys.CtrlV:
@@ -457,16 +560,21 @@ public sealed partial class Vim
         int tab = view.Indent.TabWidth;
         if (to == VimMode.VisualBlock)
         {
+            // A stretch $ took to its line's end makes a block reaching each line's end.
             Region r = regions[Math.Clamp(visualPrimary, 0, regions.Count - 1)];
+            bool toEnd = visualAims.Length == regions.Count && visualAims[Math.Clamp(visualPrimary, 0, regions.Count - 1)] == int.MaxValue;
             regions = [r];
             visualPrimary = 0;
             visualAims = [-1];
-            blockColumns = (TextNavigation.VisualColumn(text, r.Anchor, tab), TextNavigation.VisualColumn(text, r.Cursor, tab), false);
+            blockColumns = (TextNavigation.VisualColumn(text, r.Anchor, tab), TextNavigation.VisualColumn(text, r.Cursor, tab), toEnd);
         }
         else if (Mode == VimMode.VisualBlock)
         {
+            // A block after $ leaves its cursor on its line's end, past the last character, aiming there.
             Region r = regions[0];
-            regions = [new Region(r.Anchor, VimMotions.OffsetAtColumn(text, text.GetLineFromOffset(r.Cursor), blockColumns.Cursor, tab))];
+            int line = text.GetLineFromOffset(r.Cursor);
+            regions = [new Region(r.Anchor, blockColumns.ToEnd ? LineEndOf(text, line) : VimMotions.OffsetAtColumn(text, line, blockColumns.Cursor, tab))];
+            visualAims = [blockColumns.ToEnd ? int.MaxValue : -1];
         }
         Mode = to;
         return ShowVisual(text, view);
@@ -477,9 +585,10 @@ public sealed partial class Vim
     {
         RememberVisual(text, view);
         int tab = view.Indent.TabWidth;
+        // A cursor in a closed fold leaves it on the line the fold shows on.
         List<Selection> carets = Mode == VimMode.VisualBlock
             ? [Selection.At(Settled(text, VimMotions.OffsetAtColumn(text, text.GetLineFromOffset(regions[0].Cursor), blockColumns.Cursor, tab), breakEnds))]
-            : [.. regions.Select(r => Selection.At(Settled(text, r.Cursor, breakEnds)))];
+            : [.. regions.Select(r => Selection.At(Settled(text, OutOfFolds(text, r.Cursor), breakEnds)))];
         Mode = VimMode.Normal;
         shownVisual = null;
         return new VimResult(true, SelectionSet.Create(carets, Math.Clamp(visualPrimary, 0, carets.Count - 1)));
@@ -552,8 +661,8 @@ public sealed partial class Vim
             {
                 case "j" or "k":
                     aim = block ? (blockColumns.ToEnd ? int.MaxValue : visualAims[i] >= 0 ? visualAims[i] : blockColumns.Cursor)
-                        : visualAims[i] >= 0 ? visualAims[i] : CaretColumn(text, cursor, tab);
-                    moved = VimMotions.LinesAway(text, cursor, command.Name == "j" ? n : -n, breakEnds) is { } line
+                        : visualAims[i] >= 0 ? visualAims[i] : AimFrom(text, cursor, tab);
+                    moved = VimMotions.LinesAway(text, cursor, command.Name == "j" ? n : -n, breakEnds, folded) is { } line
                         ? aim == int.MaxValue || TextNavigation.VisualColumn(text, text.GetLine(line).End, tab) <= aim ? LineEndOf(text, line)
                         : VimMotions.OffsetAtColumn(text, line, aim, tab)
                         : null;
@@ -592,8 +701,8 @@ public sealed partial class Vim
             }
             if (moved is not { } reached)
             {
-                // A $ cut short still aims at the line's end; a word (w in an emptied text), sentence, paragraph or search the cursor.
-                bool resets = command.Name is "b" or "B" or "e" or "E" or "ge" or "gE" or "(" or ")" or "{" or "}" or "n" or "N"
+                // A $ cut short still aims at the line's end; a word (w in an emptied text), sentence, paragraph, section or search the cursor.
+                bool resets = command.Name is "b" or "B" or "e" or "E" or "ge" or "gE" or "(" or ")" or "{" or "}" or "[[" or "]]" or "[]" or "][" or "n" or "N"
                     || (command.Name is "w" or "W" && text.Length == 0);
                 visualAims[i] = resets ? -1 : block ? visualAims[i] : command.Name == "$" ? int.MaxValue : visualAims[i];
                 blockColumns = !block ? blockColumns
@@ -605,6 +714,7 @@ public sealed partial class Vim
             // Past the last line a visual cursor stands at its end, after its last character.
             int to = Math.Min(reached, LineEndOf(text, VimMotions.LastLine(text, breakEnds)));
             regions[i] = r with { Cursor = to };
+            OpenLanded(command.Name, text, cursor, to, view);
             visualAims[i] = aim;
             if (block)
             {
@@ -620,6 +730,7 @@ public sealed partial class Vim
                     : blockColumns with { Cursor = TextNavigation.VisualColumn(text, to, tab), ToEnd = command.Name == "$" };
             }
         }
+        folded = view.Folded(text);
         return ShowVisual(text, view);
     }
 
@@ -631,7 +742,7 @@ public sealed partial class Vim
         int at = cursor;
         for (int i = 0; i < n && at < end; i++)
         {
-            int p = TextNavigation.NextGrapheme(text, at);
+            int p = TextNavigation.NextGrapheme(text, VimMotions.OutOfFold(text, at, forward: true, folded));
             while (p < end && VimMotions.KindAt(text, p, bigWord) == 0)
             {
                 p++;
@@ -664,7 +775,7 @@ public sealed partial class Vim
             {
                 at = empty.End + empty.BreakLength;
             }
-            while (at < end && char.IsWhiteSpace(text[at]) && VimMotions.LineOf(text, at).Length > 0)
+            while (at < end && VimMotions.IsBlank(text[at]) && VimMotions.LineOf(text, at).Length > 0)
             {
                 at++;
             }
@@ -753,7 +864,7 @@ public sealed partial class Vim
 
     /// <summary>ip and ap in visual mode: over several lines the cursor carried on by runs of lines; over one line the
     /// paragraph around it, linewise (<paramref name="lines"/>), the stretch's start kept where it stands on its first
-    /// line, and in linewise mode over a line that is a run of lines alone, held already, one run more after it.</summary>
+    /// line, in linewise mode as <see cref="VimTextObjects.HeldParagraph"/> takes it.</summary>
     private Region? ParagraphOver(TextSnapshot text, Region r, bool inner, int n, ref bool lines)
     {
         int cursorLine = text.GetLineFromOffset(r.Cursor);
@@ -762,18 +873,15 @@ public sealed partial class Vim
             int to = VimTextObjects.ParagraphsOn(text, cursorLine, r.Cursor < r.Anchor, n, inner, breakEnds);
             return r with { Cursor = text.GetLineStart(to) };
         }
-        if (VimTextObjects.Of(text, r.Cursor, "p", inner, n, breakEnds) is not { } span)
+        if ((Mode == VimMode.VisualLine ? VimTextObjects.HeldParagraph(text, cursorLine, n, inner, breakEnds)
+            : VimTextObjects.Of(text, r.Cursor, "p", inner, n, breakEnds)) is not { } span)
         {
             return null;
         }
         lines = true;
         int first = text.GetLineFromOffset(span.Start);
         int last = text.GetLineFromOffset(span.End);
-        if (Mode == VimMode.VisualLine && VimTextObjects.RunOfOneLine(text, cursorLine, breakEnds))
-        {
-            last = VimTextObjects.ParagraphsOn(text, last, up: false, 1, inner: true, breakEnds);
-        }
-        return new Region(text.GetLineFromOffset(r.Anchor) == first ? r.Anchor : span.Start, text.GetLineStart(last));
+        return new Region(text.GetLineFromOffset(r.Anchor) == first ? r.Anchor : text.GetLineStart(first), text.GetLineStart(last));
     }
 
     /// <summary>iw, aw, iW and aW in visual mode: the words at a single place; over a longer stretch its cursor carried
@@ -825,6 +933,45 @@ public sealed partial class Vim
     /// cref="SentencesOn"/> carries its cursor.</summary>
     private Region? SentencesOver(TextSnapshot text, Region r, bool inner, int n, ref bool keeps)
     {
+        int last = VimMotions.LastLine(text, breakEnds);
+        if (last > 0 && text.GetLine(last) is { Length: > 0 } closing && VimMotions.Bound(text, last) && r.Anchor < closing.Start && r.Cursor < closing.Start
+            && r.Anchor <= r.Cursor && Enumerable.Range(0, last).All(line => VimMotions.Blank(text, line)))
+        {
+            // Over empty lines alone before a macro line ending the text, the cursor goes to the last of them, the mode kept, but carried back.
+            return r with { Cursor = text.GetLineStart(last - 1) };
+        }
+        if (last > 1 && r.Anchor <= r.Cursor && text.GetLine(last) is { Length: > 0 } macro && VimMotions.Bound(text, last)
+            && VimMotions.LineOf(text, r.Cursor) is { Length: 0 } onEmpty && Enumerable.Range(onEmpty.Line, last - onEmpty.Line).All(line => VimMotions.Blank(text, line))
+            && (r.Anchor == r.Cursor || onEmpty.Line > last - 3 || (inner ? n : 2 * n) > 2))
+        {
+            // Above a macro line ending the text, its last two empty lines and three units take the last, else back to the text.
+            bool back = onEmpty.Line <= last - 3 && (inner ? n : 2 * n) <= 2;
+            return r with { Cursor = back ? LastWrittenBefore(text, onEmpty.Start) ?? 0 : text.GetLineStart(last - 1) };
+        }
+        if (inner && n % 2 == 1 && last > 0 && r.Anchor == r.Cursor && text.GetLine(last) is { Length: > 0 } lastMacro && VimMotions.Bound(text, last)
+            && r.Cursor > lastMacro.Start)
+        {
+            // Past its first character, an odd count of is reaches back as one more from that character does, the stretch begun there.
+            Region? from = SentencesOver(text, new Region(lastMacro.Start, lastMacro.Start), inner, n + 1, ref keeps);
+            return from is { } back ? new Region(lastMacro.Start, back.Cursor) : null;
+        }
+        if (last > 1 && text.GetLine(last) is { Length: > 0 } closes && VimMotions.Bound(text, last) && r.Anchor <= r.Cursor
+            && VimMotions.LineOf(text, r.Cursor) is { Length: > 0 } past && r.Cursor == past.End && past.Line < last - 1
+            && Enumerable.Range(past.Line + 1, last - past.Line - 1).All(line => VimMotions.Blank(text, line)))
+        {
+            // Past the end of a line above the empty lines before a macro line ending the text, any count goes to the last of them.
+            return r with { Cursor = text.GetLineStart(last - 1) };
+        }
+        if (last > 0 && text.GetLine(last) is { Length: > 0 } ending && VimMotions.Bound(text, last) && r.Anchor <= r.Cursor
+            && r.Anchor <= ending.Start && (r.Cursor <= ending.Start || (r.Anchor < ending.Start && r.Cursor < VimMotions.StepBack(text, ending.End))))
+        {
+            // A macro line ending the text, short of its second character (its last from a stretch begun before it), bounds them as an empty last line, but carried back.
+            TextSnapshot emptied = text.Replace(ending.Start, ending.Length, string.Empty);
+            Region? found = SentencesOver(emptied, r with { Cursor = Math.Min(r.Cursor, ending.Start) }, inner, n, ref keeps);
+            return found is { } taken ? new Region(Back(taken.Anchor), Back(taken.Cursor)) : null;
+
+            int Back(int p) => p > ending.Start ? p + ending.Length : p;
+        }
         if (r.Anchor == r.Cursor)
         {
             Region? at = SentenceAt(text, r, inner, n, out bool more);
@@ -832,6 +979,44 @@ public sealed partial class Vim
             return at;
         }
         return SentencesOn(text, r, inner, n);
+    }
+
+    /// <summary>is and as carrying a stretch on from a macro line's first character, short of the last line: the line is a
+    /// sentence of its own, to its last character, and its white the next line's sentence to where ) goes from there (none
+    /// before a bounding line), as takes each with its white; a macro line after an empty white goes the same way.</summary>
+    private Region? MacroForward(TextSnapshot text, Region r, bool inner, int n)
+    {
+        int units = inner ? n : 2 * n;
+        Region taken = r;
+        for (int at = r.Cursor; ; )
+        {
+            LineSpan line = VimMotions.LineOf(text, at);
+            taken = r with { Cursor = VimMotions.StepBack(text, line.End) };
+            if (--units == 0)
+            {
+                return taken;
+            }
+            int next = text.GetLine(line.Line + 1).Start;
+            int whiteEnd = VimMotions.MacroWhiteEnd(text, at, breakEnds);
+            taken = whiteEnd > next ? r with { Cursor = LastBefore(text, whiteEnd) } : taken;
+            if (--units == 0)
+            {
+                return taken;
+            }
+            if (whiteEnd > next || VimMotions.MacroLineStart(text, next, breakEnds) != next)
+            {
+                return SentencesOn(text, taken, inner, inner ? units : units / 2) ?? taken;
+            }
+            at = next;
+        }
+    }
+
+    /// <summary>The last character before a place, the line's before it where it opens a line.</summary>
+    private static int LastBefore(TextSnapshot text, int p)
+    {
+        LineSpan line = VimMotions.LineOf(text, p);
+        return p == line.Start && line.Line > 0 && text.GetLine(line.Line - 1) is var above ? (above.Length > 0 ? VimMotions.StepBack(text, above.End) : above.Start)
+            : VimMotions.StepBack(text, p);
     }
 
     /// <summary>is and as over a stretch of more than a place: its cursor carried back where it stands before where the
@@ -847,7 +1032,8 @@ public sealed partial class Vim
             {
                 // Below an empty line, a cursor in the blanks opening its line stays in it (is after them, then at its start), a count going on back.
                 int steps = inner ? 2 : 1;
-                int to = n < steps ? indent : n == steps ? on.Start : SentencesBack(text, on.Start, inner, n - steps, begun: true);
+                int to = n < steps ? indent : n == steps ? on.Start
+                    : SentencesBack(text, on.Start, inner, n - steps, leading: true, passesNext: inner && OpensBelowEmpty(text, on.Start));
                 return to != r.Cursor ? r with { Cursor = to } : null;
             }
             int lastLine = VimMotions.LastLine(text, breakEnds);
@@ -857,9 +1043,9 @@ public sealed partial class Vim
                 run++;
             }
             if (on.Length > 0 && r.Cursor == on.End && on.Line < lastLine && VimMotions.Blank(text, on.Line + 1) && run == lastLine && r.Anchor > on.End
-                && r.Anchor < text.GetLineStart(run))
+                && (r.Anchor < text.GetLineStart(run) || run > on.Line + 1))
             {
-                // Past the end of a line above empty lines ending the text, a stretch begun on one before their last has the white after it taken: steps go back from where that white begins.
+                // Past the end of a line above empty lines ending the text, a stretch begun on one before their last, or on the last of two or more, has the white after it taken: steps go back from where that white begins.
                 int taken = SentencesBack(text, WhiteEnding(text, on.Line), inner, n);
                 return taken != r.Cursor ? r with { Cursor = taken } : null;
             }
@@ -867,7 +1053,7 @@ public sealed partial class Vim
                 && (inner || run > on.Line + 1 || text[on.End - 1] is not (' ' or '\t')))
             {
                 // Past the end of a line before empty lines, the first step goes on to the last of them (as after blanks, of two or more), but to the text's last where the stretch begins on it, a count going on back.
-                int to = n == 1 ? text.GetLineStart(run) : SentencesBack(text, text.GetLineStart(run), inner, n - 1, reached: true, begun: true);
+                int to = n == 1 ? text.GetLineStart(run) : SentencesBack(text, text.GetLineStart(run), inner, n - 1, leading: true);
                 return to != r.Cursor ? r with { Cursor = to } : null;
             }
             else if (on.Length > 0 && r.Cursor == on.End && TextNavigation.IndentEnd(text, on) == on.End && on.Line > 0
@@ -877,11 +1063,11 @@ public sealed partial class Vim
                 int white = WhiteEnding(text, on.Line);
                 int sentence = white > 0 ? SentenceUnit(text, VimMotions.StepBack(text, white)).Start : white;
                 int steps = inner ? 2 : 1;
-                int to = n < steps ? white : n == steps ? sentence : SentencesBack(text, sentence, inner, n - steps, begun: true);
-                if (!inner && on.Line < lastLine && VimMotions.Blank(text, on.Line + 1))
+                int to = n < steps ? white : n == steps ? sentence : SentencesBack(text, sentence, inner, n - steps);
+                if (!inner && on.Line + 1 < lastLine && VimMotions.Blank(text, on.Line + 1))
                 {
-                    // Before an empty line, as takes that white first.
-                    to = n == 1 ? white : SentencesBack(text, white, inner, n - 1, begun: true);
+                    // Before an empty line short of the text's last, as takes that white first.
+                    to = n == 1 ? white : SentencesBack(text, white, inner, n - 1, leading: true);
                 }
                 return to != r.Cursor ? r with { Cursor = to } : null;
             }
@@ -891,15 +1077,15 @@ public sealed partial class Vim
                 return r with { Cursor = on.Start };
             }
             if (!inner && on.Length > 0 && r.Cursor == on.End && on.Line + 2 <= lastLine && VimMotions.Blank(text, on.Line + 1) && text.GetLine(on.Line + 2).Length > 0
-                && r.Anchor == text.GetLineStart(on.Line + 1) && WhiteEnding(text, on.Line) is var blanksAt && blanksAt > on.Start && blanksAt < on.End)
+                && r.Anchor >= text.GetLineStart(on.Line + 1) && WhiteEnding(text, on.Line) is var blanksAt && blanksAt > on.Start && blanksAt < on.End)
             {
-                // Past the end of a line ending in blanks, above the empty line the stretch began on, as takes those blanks first, then a sentence with the white before it each step.
+                // Past the end of a line ending in blanks, above the empty line the stretch began on or after, as takes those blanks first, then a sentence with the white before it each step.
                 int to = n == 1 ? blanksAt : SentencesBack(text, blanksAt, inner, n - 1);
                 return to != r.Cursor ? r with { Cursor = to } : null;
             }
             if (!inner && n > 1 && on.Length > 0 && r.Cursor == on.End && on.Line < lastLine && !VimMotions.Blank(text, on.Line + 1)
                 && WhiteEnding(text, on.Line) is var tail && tail > on.Start && tail < on.End
-                && SentencesBack(text, tail, inner: true, 2 * n - 1) is var sentencesFrom && sentencesFrom != r.Cursor
+                && UnitsBack(text, tail, 2 * n - 1) is var sentencesFrom && sentencesFrom != r.Cursor
                 && Enumerable.Range(VimMotions.LineOf(text, sentencesFrom).Line, on.Line - VimMotions.LineOf(text, sentencesFrom).Line + 1).All(line => !VimMotions.Blank(text, line)))
             {
                 // Past the end of a line ending in blanks after its text, above text, a count of as takes sentences with the white after each, to the last one's start, within its paragraph.
@@ -930,6 +1116,12 @@ public sealed partial class Vim
         {
             // From an empty line before a line opening with blanks, as takes each sentence with the white before it, ending at its last character, within its paragraph.
             return r with { Cursor = unitsEnd };
+        }
+        if (!inner && VimMotions.LineOf(text, r.Cursor) is { Length: 0 } emptyAbove && emptyAbove.EndIncludingBreak < text.Length
+            && text[emptyAbove.EndIncludingBreak] is ' ' or '\t' && IndentedUnits(text, emptyAbove.Line + 1, n) is { } unitsTo && unitsTo > r.Cursor)
+        {
+            // Past that paragraph or counted past it, a run of empty lines short of the text's last is a unit of its own.
+            return r with { Cursor = unitsTo };
         }
         if (!inner && n == 2 && VimMotions.LineOf(text, r.Cursor) is { Length: > 0 } beyond && r.Cursor == beyond.End
             && beyond.EndIncludingBreak < text.Length && text[beyond.EndIncludingBreak] is ' ' or '\t'
@@ -987,6 +1179,10 @@ public sealed partial class Vim
             // From the last sentence's end or the white ending the text no sentence is ahead.
             return Ended(text, r, inner, n);
         }
+        if (VimMotions.MacroLineStart(text, r.Cursor, breakEnds) == r.Cursor)
+        {
+            return MacroForward(text, r, inner, n);
+        }
         int after = CharEnd(text, r.Cursor);
         LineSpan line = VimMotions.LineOf(text, after);
         if (after == line.End && line.Length > 0 && line.BreakLength > 0 && line.EndIncludingBreak < text.Length)
@@ -1038,6 +1234,59 @@ public sealed partial class Vim
         return own.End > after ? r with { Cursor = VimMotions.StepBack(text, own.End) } : Ended(text, r, inner, n);
     }
 
+    /// <summary>Where <paramref name="n"/> of as's units end from the start of a line opening with blanks: each sentence
+    /// with the white before it, a run of empty lines short of the text's last one with none, a line of blanks alone after
+    /// the first unit white before the next; null where a line opening with text, or the text's end, comes first.</summary>
+    private int? IndentedUnits(TextSnapshot text, int line, int n)
+    {
+        int lastLine = VimMotions.LastLine(text, breakEnds);
+        int at = text.GetLineStart(line);
+        int to = -1;
+        for (int i = 0; i < n; i++)
+        {
+            LineSpan on = VimMotions.LineOf(text, at);
+            if (on.Length == 0)
+            {
+                int runLast = on.Line;
+                while (runLast < lastLine && VimMotions.Blank(text, runLast + 1))
+                {
+                    runLast++;
+                }
+                if (runLast >= lastLine)
+                {
+                    return null;
+                }
+                (to, at) = (text.GetLineStart(runLast), text.GetLineStart(runLast + 1));
+                continue;
+            }
+            int first = at;
+            while (first < on.End && text[first] is ' ' or '\t')
+            {
+                first++;
+            }
+            if (i > 0 && first == on.End && first > at && on.Line < lastLine)
+            {
+                at = text.GetLineStart(on.Line + 1);
+                i--;
+                continue;
+            }
+            if (first == at || first == on.End || VimTextObjects.Of(text, first, "s", inner: true, 1, breakEnds) is not { } sentence
+                || LastWrittenBefore(text, sentence.End) is not { } last || last < first)
+            {
+                return null;
+            }
+            to = last;
+            int after = CharEnd(text, last);
+            LineSpan ends = VimMotions.LineOf(text, after);
+            if (after == ends.End && ends.Line >= lastLine)
+            {
+                return i == n - 1 ? to : null;
+            }
+            at = after == ends.End ? ends.EndIncludingBreak : after;
+        }
+        return to;
+    }
+
     /// <summary>Whether the text from <paramref name="from"/> to <paramref name="to"/> is white, blanks and line breaks
     /// but no empty line, then one character.</summary>
     private static bool LastWordAfterBlanks(TextSnapshot text, int from, int to)
@@ -1069,11 +1318,11 @@ public sealed partial class Vim
         return TextNavigation.IndentEnd(text, line) - 1;
     }
 
-    /// <summary>A stretch with nothing after its cursor to take: from a line of text above the empty lines ending the
-    /// text, or from the last of them, the cursor goes to the one before the last, where it stays; in the white ending the
-    /// text (<see cref="WhiteEndingText"/>) is goes to its last blank and the last sentence's end by turns, a step each; else to
-    /// the last character that is no blank, at or before it for is (an even count to the blanks after it), the text's for
-    /// as, which leaves one at or past the last line of text's end there.</summary>
+    /// <summary>A stretch with nothing after its cursor to take: from a line of text above the empty lines ending the text, from
+    /// the last of them, from any of them by three units or more or in a text of them alone, the cursor goes to the one before
+    /// the last, where it stays; in the white ending the text (<see cref="WhiteEndingText"/>) is goes to its last blank and the
+    /// last sentence's end by turns, a step each; else to the last character that is no blank, at or before it for is (an even
+    /// count to the blanks after it), the text's for as, which leaves one at or past the last line of text's end there.</summary>
     private Region? Ended(TextSnapshot text, Region r, bool inner, int n)
     {
         int last = VimMotions.LastLine(text, breakEnds);
@@ -1092,7 +1341,9 @@ public sealed partial class Vim
             return stays != r.Cursor ? r with { Cursor = stays } : null;
         }
         if (last > 1 && VimMotions.Blank(text, last) && VimMotions.Blank(text, last - 1) && text.GetLineStart(last - 1) is var before
-            && (r.Cursor == before || on.Line == last || (on.Length > 0 && (r.Cursor < on.End || (!inner && n > 1)))))
+            && (r.Cursor == before || on.Line == last || (on.Length > 0 && (r.Cursor < on.End || (!inner && n > 1)))
+                || (on.Length == 0 && Enumerable.Range(on.Line, last - on.Line).All(line => VimMotions.Blank(text, line))
+                    && ((inner ? n : 2 * n) > 2 || Enumerable.Range(0, on.Line).All(line => VimMotions.Blank(text, line))))))
         {
             return r.Cursor == before ? null : r with { Cursor = before };
         }
@@ -1127,14 +1378,32 @@ public sealed partial class Vim
         return to != r.Cursor ? r with { Cursor = to } : null;
     }
 
-    /// <summary>Where is or as carries a cursor before where its stretch began: back a sentence or a white at a time, from
-    /// an empty line before the last of its run to that line first; as takes a white with the sentence before it, a
-    /// sentence with the white before where the cursor stood in or after it or on an empty line a step after the walk's
-    /// first reached (<paramref name="reached"/> for the first, <paramref name="begun"/> where the walk stepped before);
-    /// after is steps from the empty line it began on to a sentence, its next passes the white before it.</summary>
-    private int SentencesBack(TextSnapshot text, int at, bool inner, int n, bool reached = false, bool begun = false, bool passesAtEmpty = false)
+    /// <summary>Where is or as carries a cursor back before where its stretch began, a sentence or a white a step, from an
+    /// empty line before the last of its run to that line first; as takes a white with the sentence before it, and, once a
+    /// step began inside a sentence or at a white's start, every sentence with the white before it, empty lines too
+    /// (<paramref name="leading"/>: from the first step); is passes a white after a step from the empty line it began on,
+    /// and after blanks opening a line below one (<paramref name="passesNext"/>: begun on them).</summary>
+    private int SentencesBack(TextSnapshot text, int at, bool inner, int n, bool leading = false, bool passesAtEmpty = false,
+        bool passesNext = false)
     {
         int left = n;
+        int origin = at;
+        if (VimMotions.MacroLineStart(text, at, breakEnds) is { } macro && at > macro && at >= VimMotions.LineOf(text, at).End)
+        {
+            // Past a macro line's last character the walk stands on the line: its first step goes to the line's start.
+            at = !inner ? MacroWithWhite(text, macro) : macro;
+            left--;
+            leading = true;
+        }
+        else if (VimMotions.MacroLineStart(text, at, breakEnds) is { } inMacro && at > inMacro
+            && VimTextObjects.Of(text, at, "s", inner: true, 1, breakEnds) is { } after && after.Start > at)
+        {
+            // Past a macro line's first character the walk stands in the sentence after it: a step goes to its start, as's to its line's blanks.
+            LineSpan opens = VimMotions.LineOf(text, after.Start);
+            at = !inner && TextNavigation.IndentEnd(text, opens) == after.Start ? opens.Start : after.Start;
+            left--;
+            leading = true;
+        }
         // A walk reaching an empty line on its way passes no white after it.
         bool fromStart = VimMotions.LineOf(text, at).Length == 0;
         if (VimMotions.LineOf(text, at).Length == 0 && VimTextObjects.Of(text, at, "s", inner: true, 1, breakEnds) is { } run && run.Start > at
@@ -1143,12 +1412,14 @@ public sealed partial class Vim
             // An empty line before the last of its run, a sentence following, steps on to that last line first.
             at = run.Start;
             left--;
-            begun = true;
+            leading = true;
         }
         bool landedAlone = false;
+        // Past the end of a line ending in blanks the walk begins in their white, though a sentence runs on through them.
+        bool pastBlanks = VimMotions.LineOf(text, at) is var begunOn && at == begunOn.End && WhiteEnding(text, begunOn.Line) is var blanksFrom
+            && blanksFrom > begunOn.Start && blanksFrom < begunOn.End;
         // is owes a white it passes with the sentence before it: from an empty line text follows, and by turns at each line break alone it crosses.
         bool owed = false;
-        bool owesBefore = false;
         // An empty line in a run that ends the text passes no white: is takes the white before the sentence it steps to.
         int runLast = VimMotions.LineOf(text, at).Line;
         while (fromStart && runLast < VimMotions.LastLine(text, breakEnds) && text.GetLine(runLast + 1).Length == 0)
@@ -1156,8 +1427,9 @@ public sealed partial class Vim
             runLast++;
         }
         bool endsText = fromStart && runLast == VimMotions.LastLine(text, breakEnds);
-        // A walk begun inside a sentence or the white after one's mark, short of its line's end.
-        bool begunInside = SentenceUnit(text, at) is var begunIn && (begunIn.Start < at || begunIn.White) && at < VimMotions.LineOf(text, at).End;
+        // A walk begun inside a sentence, or on the first blank of a white after one's mark that ends short of its line's end.
+        bool begunInside = SentenceUnit(text, at) is var begunIn && at < VimMotions.LineOf(text, at).End
+            && (begunIn.White ? begunIn.Start == at && !OnlyBlanksFrom(text, at) : begunIn.Start < at);
         // A line break alone between two sentences is no white: each is a step of its own.
         for (; left > 0 && at > 0; left--)
         {
@@ -1165,40 +1437,68 @@ public sealed partial class Vim
             (int Start, bool White) here = SentenceUnit(text, at);
             bool inside = here.Start < at;
             (int start, bool white) = inside ? here : SentenceUnit(text, VimMotions.StepBack(text, at));
-            // After a step to an empty line alone, or while it owes one, is takes the white it meets next with the sentence before it.
-            bool passed = ((passesAtEmpty && fromEmpty) || (inner && (landedAlone || owed))) && white && start > 0;
+            // is takes the next white with the sentence before it for one or all three of: a step to an empty line alone, one owed, blanks opening a line below an empty one.
+            bool passed = ((passesAtEmpty && fromEmpty) || (inner && (landedAlone != ((passesNext && !fromEmpty) != owed)))) && white && start > 0;
+            if (white)
+            {
+                // The blanks opening a line below an empty one, taken or passed, have is pass the next white it meets but one an empty line ends.
+                passesNext = inner && OpensBelowEmpty(text, start);
+            }
             if (passed)
             {
                 (start, white) = SentenceUnit(text, VimMotions.StepBack(text, start));
             }
-            owed = (!passed && owed != (!inside && !white && BreakAloneBefore(text, at) && start < VimMotions.LineOf(text, at).Start))
+            owed = (!passed && !white && owed != (!inside && BreakAloneBefore(text, at) && start < VimMotions.LineOf(text, at).Start))
                 || (inner && fromEmpty && !white && fromStart && !endsText);
             fromStart = false;
-            reached = fromEmpty && (reached || left < (begun ? n : n - 1));
             at = start;
             landedAlone = LoneEmpty(text, at);
-            bool owing = owesBefore;
-            bool wants = white || inside || here.White || reached || owing;
-            owesBefore = false;
+            // A sentence stepped to from a macro line's start the walk reached has no white after it: as takes the white before it.
+            bool wants = white || (inside && !pastBlanks) || here.White || leading || (here.Start != origin && VimMotions.MacroLineStart(text, here.Start, breakEnds) == here.Start);
+            // The steps after take each sentence with the white before it as this one did, or with the white after it where this took a white first.
+            leading = !white && wants;
+            pastBlanks = false;
             if (!inner && wants && at > 0 && SentenceUnit(text, VimMotions.StepBack(text, at)) is var before
                 && before.White != white)
             {
                 at = before.Start;
             }
-            else if (!inner && (inside || reached || owing) && !white && BreakAloneBefore(text, at))
-            {
-                // A sentence with no white after it taken and a line break alone before it has none to take: as takes the white before the next sentence instead.
-                owesBefore = true;
-            }
-            else if (!inner && landedAlone && begunInside && text.GetLine(text.GetLineFromOffset(at) - 1) is var above && WhiteEnding(text, above.Line) is var blanks
+            else if (!inner && landedAlone && (begunInside || endsText) && text.GetLine(text.GetLineFromOffset(at) - 1) is var above && WhiteEnding(text, above.Line) is var blanks
                 && blanks > above.Start && blanks < above.End)
             {
-                // A walk of as begun inside a sentence, on an empty line alone, takes the blanks ending the line above it too.
+                // A walk of as begun inside a sentence or in the empty lines ending the text, on an empty line alone, takes the blanks ending the line above it too.
                 at = blanks;
+            }
+            else if (!inner && VimMotions.MacroLineStart(text, at, breakEnds) == at)
+            {
+                at = MacroWithWhite(text, at);
             }
         }
         return at;
     }
+
+    /// <summary>Where <paramref name="n"/> units back from the start of one a walk of as lands, sentences and the whites
+    /// between them by turns, a line break alone between two sentences a white of nothing.</summary>
+    private int UnitsBack(TextSnapshot text, int at, int n)
+    {
+        bool lone = false;
+        for (int i = 0; i < n && at > 0; i++)
+        {
+            lone = !lone && BreakAloneBefore(text, at);
+            at = lone ? at : SentenceUnit(text, VimMotions.StepBack(text, at)).Start;
+        }
+        return at;
+    }
+
+    /// <summary>Where as stepping back to a macro line's start lands: on the blanks ending the line of text above, where it
+    /// ends in some, else the line's start.</summary>
+    private static int MacroWithWhite(TextSnapshot text, int macro) =>
+        VimMotions.LineOf(text, macro) is { Line: > 0 } line && text.GetLine(line.Line - 1) is { Length: > 0 } above && WhiteEnding(text, above.Line) is var blanks
+            && blanks > above.Start && blanks < above.End ? blanks : macro;
+
+    /// <summary>Whether an offset is the start of a line opening with blanks below an empty line.</summary>
+    private static bool OpensBelowEmpty(TextSnapshot text, int at) => VimMotions.LineOf(text, at) is { Line: > 0 } line && line.Start == at && at < line.End
+        && text[at] is ' ' or '\t' && text.GetLine(line.Line - 1).Length == 0;
 
     /// <summary>Whether an offset opens its line with a character that is no blank, below a line of text ending in none.</summary>
     private static bool BreakAloneBefore(TextSnapshot text, int at) => VimMotions.LineOf(text, at) is { Line: > 0 } line && line.Start == at && at < line.End
@@ -1319,6 +1619,28 @@ public sealed partial class Vim
         return mark >= start && text[mark] is '.' or '!' or '?' && VimMotions.EndsSentence(text, mark, out int after) && after == white;
     }
 
+    /// <summary>Whether an offset is a blank of those opening a line of text below a line its sentence's mark ends, blanks
+    /// after the mark or not.</summary>
+    private static bool OpensAfterMark(TextSnapshot text, int offset)
+    {
+        LineSpan line = VimMotions.LineOf(text, offset);
+        if (line.Line == 0 || offset >= TextNavigation.IndentEnd(text, line) || TextNavigation.IndentEnd(text, line) == line.End)
+        {
+            return false;
+        }
+        LineSpan above = text.GetLine(line.Line - 1);
+        int mark = above.End - 1;
+        while (mark >= above.Start && text[mark] is ' ' or '\t')
+        {
+            mark--;
+        }
+        while (mark >= above.Start && text[mark] is ')' or ']' or '"' or '\'')
+        {
+            mark--;
+        }
+        return mark >= above.Start && text[mark] is '.' or '!' or '?' && VimMotions.EndsSentence(text, mark, out _);
+    }
+
     /// <summary>The last of the blanks after a character up to a line's end, null where none follows it.</summary>
     private static int? LastBlankAfter(TextSnapshot text, int character, int lineEnd)
     {
@@ -1370,6 +1692,11 @@ public sealed partial class Vim
         if (VimTextObjects.Of(text, r.Cursor, "s", inner, n, breakEnds) is not { } span)
         {
             return null;
+        }
+        if (inner && n > 1 && VimMotions.MacroLineStart(text, r.Cursor, breakEnds) == r.Cursor)
+        {
+            // From a macro line's first character, a count of is takes the line, its white and on.
+            return MacroForward(text, r, inner, n);
         }
         int lastLine = VimMotions.LastLine(text, breakEnds);
         if (VimMotions.LineOf(text, r.Cursor) is { Length: 0 } inRun && inRun.Line < lastLine && text.GetLine(inRun.Line + 1).Length == 0)
@@ -1454,7 +1781,7 @@ public sealed partial class Vim
             return new Region(span.Start, span.Start > 0 ? CharacterBefore(text, span.Start) : span.Start);
         }
         Region found = Spanned(text, OwnLine(text, span));
-        if (!inner && n >= 2 && AfterMark(text, r.Cursor) && found.Anchor <= r.Cursor && found.Cursor > r.Cursor
+        if (!inner && n >= 2 && (AfterMark(text, r.Cursor) || OpensAfterMark(text, r.Cursor)) && found.Anchor <= r.Cursor && found.Cursor > r.Cursor
             && VimMotions.LineOf(text, found.Cursor) is var closing && closing.Line < lastLine
             && (closing.Length == 0 || (CharEnd(text, found.Cursor) == closing.End && VimMotions.Blank(text, closing.Line + 1)))
             && span.EndKept && (closing.Length == 0 ? closing.Line : closing.Line + 1) is var runFirst)
@@ -1495,6 +1822,14 @@ public sealed partial class Vim
             more = true;
             return Spanned(text, OwnLine(text, further));
         }
+        if (inner && n == 2 && found.Anchor == found.Cursor && VimMotions.LineOf(text, r.Cursor) is { Line: > 0 } opening
+            && VimMotions.Blank(text, opening.Line - 1) && TextNavigation.IndentEnd(text, opening) is var indent && r.Cursor < indent
+            && found.Cursor == indent && CharEnd(text, indent) == opening.End && VimTextObjects.Of(text, r.Cursor, "s", inner, n + 1, breakEnds) is { } withWhite)
+        {
+            // From the blanks opening a line below an empty one that holds one character, 2is takes the white after it too.
+            more = true;
+            return new Region(r.Cursor, Spanned(text, OwnLine(text, withWhite)).Cursor);
+        }
         if (found.Anchor == found.Cursor && found.Cursor != r.Cursor)
         {
             // A sentence of one character elsewhere is no stretch: the place's reaches it and goes on the count's steps, back or over blanks.
@@ -1514,6 +1849,11 @@ public sealed partial class Vim
     /// whether it is the white (an empty line being a sentence, but one before the last of its run).</summary>
     private (int Start, bool White) SentenceUnit(TextSnapshot text, int offset)
     {
+        if (VimMotions.MacroLineStart(text, offset, breakEnds) is { } macro)
+        {
+            // A macro line is a sentence of its own to a walk back.
+            return (macro, false);
+        }
         if (VimTextObjects.Of(text, offset, "s", inner: true, 1, breakEnds) is not { } unit)
         {
             return (offset, false);
@@ -1525,7 +1865,7 @@ public sealed partial class Vim
         }
         if (unit.Start > offset)
         {
-            // An empty line before the last of its run goes with the sentence before the run, the blanks ending its line too.
+            // An empty line before the last of its run goes with the sentence before the run, the blanks ending its line too, or with blanks opening the text as one.
             int line = text.GetLineFromOffset(offset);
             while (line > 0 && VimMotions.Blank(text, line - 1))
             {
@@ -1536,12 +1876,12 @@ public sealed partial class Vim
                 return (0, false);
             }
             (int Start, bool White) before = SentenceUnit(text, VimMotions.StepBack(text, text.GetLineStart(line)));
-            return before.White && before.Start > 0 ? SentenceUnit(text, VimMotions.StepBack(text, before.Start)) : before;
+            return !before.White ? before : before.Start > 0 ? SentenceUnit(text, VimMotions.StepBack(text, before.Start)) : (0, false);
         }
         bool white = VimMotions.LineOf(text, unit.Start).Length > 0;
         for (int p = unit.Start; p < unit.End && white; p++)
         {
-            white = char.IsWhiteSpace(text[p]);
+            white = VimMotions.IsBlank(text[p]);
         }
         return (unit.Start, white);
     }

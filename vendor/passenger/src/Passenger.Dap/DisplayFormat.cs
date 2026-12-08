@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Passenger.Core;
 
 namespace Passenger.Dap;
 
@@ -43,23 +44,28 @@ public static class DisplayFormat
         return pieces;
     }
 
-    /// <summary>Why a tracepoint's message would be misread, or null where it reads as written: a brace written twice
-    /// (<c>{{</c>, <c>}}</c>) outside an expression, meant as one brace but read as two, or as an expression in braces.</summary>
-    public static string? Misread(string? message)
+    /// <summary>Why a tracepoint's message would be misread, or null where it reads as written (<see cref="DoubledBrace"/>).</summary>
+    public static Words? Misread(string? message) => DoubledBrace(message) is { } doubled ? DebuggerWords.LogBraceMisread(doubled) : null;
+
+    /// <summary>Why a type's [DebuggerDisplay] would be misread, or null where it reads as written (<see cref="DoubledBrace"/>).</summary>
+    public static Words? DisplayMisread(string? format) => DoubledBrace(format) is { } doubled ? DebuggerWords.DisplayBraceMisread(doubled) : null;
+
+    /// <summary>The first brace written twice (<c>{{</c>, <c>}}</c>) outside an expression, meant as one brace but read as
+    /// two, or as an expression in braces; null where there is none.</summary>
+    private static string? DoubledBrace(string? format)
     {
-        for (int at = 0; message is not null && at < message.Length; at++)
+        for (int at = 0; format is not null && at < format.Length; at++)
         {
-            char c = message[at];
-            if (c == '\\' && at + 1 < message.Length && message[at + 1] is '{' or '}')
+            char c = format[at];
+            if (c == '\\' && at + 1 < format.Length && format[at + 1] is '{' or '}')
             {
                 at++;
             }
-            else if (c is '{' or '}' && at + 1 < message.Length && message[at + 1] == c)
+            else if (c is '{' or '}' && at + 1 < format.Length && format[at + 1] == c)
             {
-                return $"A brace in a log message is written \\{{ or \\}}, not \"{c}{c}\": braces hold an expression read at each hit, "
-                    + "as in count is {count}.";
+                return $"{c}{c}";
             }
-            else if (c == '{' && ExpressionEnd(message, at) is int end)
+            else if (c == '{' && ExpressionEnd(format, at) is int end)
             {
                 at = end;
             }
@@ -132,7 +138,7 @@ public static class DisplayFormat
         }
         return specifiers.LastOrDefault(s => s is "h" or "d") switch
         {
-            "h" => "0x" + ((UInt128)whole & (UInt128.MaxValue >> (128 - (8 * value.Bytes)))).ToString($"x{2 * value.Bytes}", CultureInfo.InvariantCulture),
+            "h" => "0x" + ((UInt128)whole & (UInt128.MaxValue >> (128 - (8 * value.Bytes)))).ToString(string.Create(CultureInfo.InvariantCulture, $"x{2 * value.Bytes}"), CultureInfo.InvariantCulture),
             "d" => whole.ToString(CultureInfo.InvariantCulture),
             _ => value.Shown,
         };

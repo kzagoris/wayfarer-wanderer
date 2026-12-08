@@ -99,7 +99,7 @@ public sealed partial class EditorWindow
         ModeChange? mode = Vcs.Changes.FirstOrDefault(c => PathNames.Same(c.Path, path))?.Mode;
         if (await Vcs.BinaryChangeAsync(path) is { } binary)
         {
-            StatusText = mode is null ? binary.Said(Path.GetFileName(path)) : $"{binary.Said(Path.GetFileName(path))}; {mode.Said}";
+            StatusText = mode is null ? binary.Said(Path.GetFileName(path)).Shown : $"{binary.Said(Path.GetFileName(path)).Shown}; {mode.Said.Shown}";
             return null;
         }
         OpenDocument? open = documents.GetValueOrDefault(path);
@@ -117,7 +117,7 @@ public sealed partial class EditorWindow
         }
         // Line breaks git converts as it stores the file are no difference (core.autocrlf, a text or eol attribute).
         diff = diff.StoringBreaksAlike(await breaksAlike);
-        string[] besides = [.. new[] { await encoding, mode?.Said }.OfType<string>()];
+        string[] besides = [.. new[] { await encoding, mode?.Said.Shown }.OfType<string>()];
         return ShowLocalDiff(path, open, mine, diff, "HEAD", note: besides.Length == 0 ? null : string.Join("; ", besides), noFile: noFile);
     }
 

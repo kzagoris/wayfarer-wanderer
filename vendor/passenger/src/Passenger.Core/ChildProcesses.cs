@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO.Pipes;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -18,7 +19,7 @@ namespace Passenger.Core;
 /// (<see cref="Kill"/>, <see cref="Ending"/>) did not fail, nor did a question whose exit code is its answer. None
 /// outlives the IDE, however the IDE ends (<see cref="Lifeline"/>). A program run in the terminal is taken on
 /// (<see cref="Adopt"/>), and one that must outlive the IDE starts apart (<see cref="StartApart"/>).</summary>
-public static class ChildProcesses
+public static partial class ChildProcesses
 {
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
 
@@ -191,27 +192,27 @@ public static class ChildProcesses
     public const string HelperHost = "passenger-helper";
 
     /// <summary>One of Passenger's own helper programs (an assembly the app carries: Roslyn's server, the project host, the
-    /// debug adapter) with these arguments, on the runtime Passenger itself runs on, never the person's dotnet: run by the
-    /// helper host's apphost beside the app, which beside a self-contained app takes its runtime, else by the muxer of the
-    /// runtime this build runs on, at its version, with the .NET command line's environment (<see cref="DotnetCommand(IEnumerable{string}, string?)"/>).
-    /// A <see cref="FileNotFoundException"/> when the host is missing.</summary>
-    public static ProcessStartInfo HelperCommand(string assembly, IEnumerable<string> arguments, string? folder = null)
+    /// debug adapter) with these arguments, never on the person's dotnet: by the helper host's apphost beside the app, on
+    /// its runtime, else the muxer of the runtime this build runs on, with the .NET command line's environment; or by the
+    /// self-contained host in <paramref name="host"/> on its own (the debugger's x86 one). A
+    /// <see cref="FileNotFoundException"/> when the host is missing.</summary>
+    public static ProcessStartInfo HelperCommand(string assembly, IEnumerable<string> arguments, string? folder = null, string? host = null)
     {
         string runtime = Path.TrimEndingDirectorySeparator(RuntimeEnvironment.GetRuntimeDirectory());
-        string beside = AppContext.BaseDirectory;
+        string beside = host ?? AppContext.BaseDirectory;
         string helper = Path.Combine(beside, HelperHost + ".dll");
         string program = Path.Combine(beside, HelperHost + (OperatingSystem.IsWindows() ? ".exe" : string.Empty));
         string muxer = Path.GetFullPath(Path.Combine(runtime, "..", "..", "..", OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"));
         List<string> words = [];
         // A runtime with no muxer of its own (one found through DOTNET_ROOT) is found again by the apphost, as the app's was.
-        if (!PathNames.Same(runtime, Path.TrimEndingDirectorySeparator(beside)) && File.Exists(muxer))
+        if (host is null && !PathNames.Same(runtime, Path.TrimEndingDirectorySeparator(beside)) && File.Exists(muxer))
         {
             program = muxer;
             words.AddRange(["exec", "--fx-version", Path.GetFileName(runtime), helper]);
         }
         if (!File.Exists(program) || !File.Exists(helper))
         {
-            throw new FileNotFoundException($"{Product.Name}'s helper host is missing from {beside}", program);
+            throw new HelperMissingException(HelperHostMissing(beside), program);
         }
         return AsDotnet(Command(program, [.. words, assembly, .. arguments], folder), sdk: false);
     }
@@ -283,7 +284,7 @@ public static class ChildProcesses
         start.Environment[MSBuildNames.UseServer] = "0";
         // No other build takes up a node of the IDE's, to have it ended under it when the IDE ends.
         start.Environment.TryGetValue(MSBuildNames.NodeHandshakeSalt, out string? salt);
-        start.Environment[MSBuildNames.NodeHandshakeSalt] = $"{salt}passenger-{Environment.ProcessId}";
+        start.Environment[MSBuildNames.NodeHandshakeSalt] = string.Create(CultureInfo.InvariantCulture, $"{salt}passenger-{Environment.ProcessId}");
         // Set by dotnet test for what it runs: each node would hold the command's output open as its own.
         start.Environment.Remove(MSBuildNames.EnsureStdOutForTaskProcesses);
         // An SDK's own, from a Passenger started under one (dotnet run, dotnet test): the command finds the SDK its folder picks.
@@ -365,7 +366,7 @@ public static class ChildProcesses
                 OwnStreams.AddOrUpdate(process, started);
                 process.EnableRaisingEvents = true;
                 process.Exited += (_, _) => OnExited(process, start, command, began, answers);
-                PassengerLog.Write($"Started {Path.GetFileName(start.FileName)} (process {process.Id}) on a desktop of its own: {why}");
+                PassengerLog.Write(string.Create(CultureInfo.InvariantCulture, $"Started {Path.GetFileName(start.FileName)} (process {process.Id}) on a desktop of its own: {why}"));
             }
             else
             {
@@ -526,6 +527,24 @@ public static class ChildProcesses
     /// runs it, and the next start ends what is left.</summary>
     public static void AtIdeEnd(string key, string? command) => Lifeline.AtEnd(key, command);
 
+    /// <summary>A program run on macOS and Linux once the IDE's process has ended, however it ended, before its children's
+    /// groups are killed, as <paramref name="start"/> would start it: for what a child left that ends well only when asked
+    /// (an MSBuild node, which a kill leaves its temporary folder). It takes the place of the one <paramref name="key"/> gave
+    /// before, null of none, and is killed where it still runs 10 s on; on Windows nothing runs it.</summary>
+    public static void BeforeIdeEnd(string key, ProcessStartInfo? start)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Lifeline.BeforeEnd(key, start is null ? null : Lifeline.LineOf(start));
+        }
+    }
+
+    /// <summary>Gives a program the IDE starts outside these (the terminal's shell, through its pseudo-terminal) the lineage
+    /// a child is given, in <paramref name="environment"/>, so the .NET programs it starts apart from it (a detached
+    /// orchestrator and what that runs) have their runtime files taken once they have gone, wherever their TMPDIR puts
+    /// them, on macOS and Linux.</summary>
+    public static void GiveLineage(IDictionary<string, string> environment) => Lifeline.GiveLineage(environment);
+
     /// <summary>What ends the command line of the watchdog of the IDE's process <paramref name="ide"/> (<see cref="Lifeline"/>)
     /// on macOS and Linux, which is in no process tree of the IDE's.</summary>
     public static string WatchdogOf(int ide) => Lifeline.NameOf(ide);
@@ -554,11 +573,11 @@ public static class ChildProcesses
             ending, cancel);
         if (output.Overran || errors.Overran)
         {
-            throw new ChildOutputException($"{Shown(start)} wrote more than the {Numbers.Said(mostOutput ?? 0)} characters read of it{(ran ? string.Empty : ", and was ended")}");
+            throw new ChildOutputException(ran ? WroteMore(Shown(start), mostOutput ?? 0) : WroteMoreEnded(Shown(start), mostOutput ?? 0));
         }
         if (!ran)
         {
-            throw new TimeoutException($"{Shown(start)} had not ended after {Durations.Said(limit.GetValueOrDefault())}");
+            throw new ChildTimeoutException(NotEnded(Shown(start), Durations.Words(limit.GetValueOrDefault())));
         }
         return new ChildResult(process.ExitCode, output.Text, errors.Text);
     }
@@ -582,7 +601,7 @@ public static class ChildProcesses
         await RunToEndAsync(process, Task.WhenAll(output, errors.Done), input, ending, cancel);
         if (!output.IsCompleted)
         {
-            throw new IOException($"{Shown(start)} exited, but what it left running held its output open");
+            throw new ChildOutputException(HeldOutput(Shown(start)));
         }
         return new ChildRead<T>(process.ExitCode, await output, errors.Text);
     }
@@ -676,7 +695,7 @@ public static class ChildProcesses
             process.Dispose();
             ending.Dispose();
             cancel.ThrowIfCancellationRequested();
-            throw new TimeoutException($"{Shown(start)} had not answered after {Durations.Said(limit.GetValueOrDefault())}");
+            throw new ChildTimeoutException(NotAnswered(Shown(start), Durations.Words(limit.GetValueOrDefault())));
         }
         UnawaitedWork.Dismiss(read);
         using (process)
@@ -943,22 +962,26 @@ public static class ChildProcesses
     /// program that writes a line at a time costs no more than its lines; on Windows the process's own reader. Taken from
     /// the process before anything reads it, the same reader each time it is asked for, which the process's disposal
     /// leaves open and whose disposal ends a read under way.</summary>
+    [VerbatimWords("a process's standard streams asked of one started without them, which only a bug reaches, said as .NET's Process says it")]
     public static TextReader Output(Process process) => OwnStreams.TryGetValue(process, out OwnDesktopStart? own)
         ? own.Output ?? throw new InvalidOperationException("StandardOut has not been redirected")
         : Taken(process.StandardOutput);
 
     /// <summary>A child's errors, redirected, as <see cref="Output"/> reads its output.</summary>
+    [VerbatimWords("a process's standard streams asked of one started without them, which only a bug reaches, said as .NET's Process says it")]
     public static TextReader Errors(Process process) => OwnStreams.TryGetValue(process, out OwnDesktopStart? own)
         ? own.Error ?? throw new InvalidOperationException("StandardError has not been redirected")
         : Taken(process.StandardError);
 
     /// <summary>A child's output, redirected, as the bytes it writes (a protocol's frames, a file it copies out), for a caller
     /// that reads no text of it: its own pipe where it runs on a desktop of its own, else its process's.</summary>
+    [VerbatimWords("a process's standard streams asked of one started without them, which only a bug reaches, said as .NET's Process says it")]
     public static Stream OutputStream(Process process) => OwnStreams.TryGetValue(process, out OwnDesktopStart? own)
         ? own.Output?.BaseStream ?? throw new InvalidOperationException("StandardOut has not been redirected")
         : process.StandardOutput.BaseStream;
 
     /// <summary>A child's errors, redirected, as bytes, as <see cref="OutputStream"/> gives its output.</summary>
+    [VerbatimWords("a process's standard streams asked of one started without them, which only a bug reaches, said as .NET's Process says it")]
     public static Stream ErrorStream(Process process) => OwnStreams.TryGetValue(process, out OwnDesktopStart? own)
         ? own.Error?.BaseStream ?? throw new InvalidOperationException("StandardError has not been redirected")
         : process.StandardError.BaseStream;
@@ -1072,7 +1095,7 @@ public static class ChildProcesses
         {
             givenBack?.Invoke();
         }
-        using Process process = started ?? throw new InvalidOperationException($"{start.FileName} did not start");
+        using Process process = started ?? throw new ChildNotStartedException(DidNotStart(start.FileName));
         Started?.Invoke(null, new ChildStart(process.Id, command, start.WorkingDirectory) { Start = start });
         // What it writes is nobody's: its pipes closed here, its writes to them fail, which .NET's console passes over.
         process.StandardInput.Close();
@@ -1113,8 +1136,30 @@ public static class ChildProcesses
     }
 }
 
-/// <summary>A child that wrote more than its caller reads of it, ended for it.</summary>
-public sealed class ChildOutputException(string message) : IOException(message);
+/// <summary>A child whose output was not read to its end: it wrote more than its caller reads of it, ended for it, or what it
+/// left running held its output open.</summary>
+public sealed class ChildOutputException(Words why) : IOException(why.English), IWordedFailure
+{
+    public Words Why { get; } = why;
+}
+
+/// <summary>A child still running, or still unanswered, at its limit, ended for it.</summary>
+public sealed class ChildTimeoutException(Words why) : TimeoutException(why.English), IWordedFailure
+{
+    public Words Why { get; } = why;
+}
+
+/// <summary>A child the system did not start, said by its program.</summary>
+public sealed class ChildNotStartedException(Words why) : InvalidOperationException(why.English), IWordedFailure
+{
+    public Words Why { get; } = why;
+}
+
+/// <summary>One of Passenger's helper programs that cannot start: the helper host is missing from the app's folder.</summary>
+public sealed class HelperMissingException(Words why, string program) : FileNotFoundException(why.English, program), IWordedFailure
+{
+    public Words Why { get; } = why;
+}
 
 /// <summary>How a child run to its end went: its exit code, and what it wrote to its output and errors.</summary>
 public sealed record ChildResult(int ExitCode, string Output, string Error)
@@ -1141,29 +1186,35 @@ public sealed record ChildResult(int ExitCode, string Output, string Error)
     /// they give; a log's beginning.</summary>
     private const int SaidLines = 40;
 
-    /// <summary>What a failed child said: its errors, else its output, their lines joined (the rest counted past
-    /// <see cref="SaidLines"/>), else its exit code as <see cref="ExitCodes"/> says it.</summary>
-    public string Said
+    /// <summary>What a failed child said, in each reader's language: its errors, else its output, their lines joined as
+    /// written (the rest counted past <see cref="SaidLines"/>), else its exit code as <see cref="ExitCodes"/> says it.</summary>
+    public Words Worded
     {
         get
         {
-            string[] lines = Words.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-            return lines.Length == 0 ? ExitCodes.Said(ExitCode)
-                : lines.Length <= SaidLines ? string.Join(' ', lines)
-                : $"{string.Join(' ', lines.Take(SaidLines))} … and {Plural.Of(lines.Length - SaidLines, "more line")}";
+            string[] lines = Spoken.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            return lines.Length == 0 ? ExitCodes.Words(ExitCode)
+                : lines.Length <= SaidLines ? Words.Verbatim(string.Join(' ', lines))
+                : ChildProcesses.SaidAndMore(string.Join(' ', lines.Take(SaidLines)), lines.Length - SaidLines);
         }
     }
 
+    /// <summary>What a failed child said (<see cref="Worded"/>) in English, as a log and an agent read it.</summary>
+    public string Said => Worded.English;
+
     /// <summary>How a failed child ended, for a sentence that names it: its exit code as <see cref="ExitCodes"/> says it, then
     /// the first line of its errors, else of its output, where one says anything ("exit code 139 (SIGSEGV): …").</summary>
-    public string Ended => FirstLineOf(Words) is { Length: > 0 } first ? $"{ExitCodes.Said(ExitCode)}: {first}" : ExitCodes.Said(ExitCode);
+    public string Ended => Ending.English;
+
+    /// <summary>How a failed child ended (<see cref="Ended"/>), in each reader's language.</summary>
+    public Words Ending => FirstLineOf(Spoken) is { Length: > 0 } first ? ChildProcesses.EndedSaying(ExitCodes.Words(ExitCode), first) : ExitCodes.Words(ExitCode);
 
     /// <summary><see cref="Said"/> of its output and errors as <paramref name="shown"/> gives them (its secrets masked), each
     /// passed whole before its lines are joined, so a secret of several lines (a PEM key) is found as it was written.</summary>
     public string SaidAs(Func<string, string> shown) => (this with { Output = shown(Output), Error = shown(Error) }).Said;
 
     /// <summary>Its errors where they say anything, else its output.</summary>
-    private string Words => Error.AsSpan().IsWhiteSpace() ? Output : Error;
+    private string Spoken => Error.AsSpan().IsWhiteSpace() ? Output : Error;
 }
 
 /// <summary>How a child run to its end went, its output read as it came (<see cref="ChildProcesses.RunAsync{T}"/>): its exit
@@ -1177,9 +1228,16 @@ public sealed record ChildAnswer(string? Answer, ChildResult? Unanswered)
     /// <summary>What it said in place of an answer, as <see cref="ChildResult.Said"/> says it; empty for an answer.</summary>
     public string Said => Unanswered?.Said ?? string.Empty;
 
+    /// <summary>What it said in place of an answer in each reader's language, as <see cref="ChildResult.Worded"/> says it;
+    /// null for an answer.</summary>
+    public Words? Worded => Unanswered?.Worded;
+
     /// <summary>How it ended in place of an answer, for a sentence that names it, as <see cref="ChildResult.Ended"/> says it:
     /// its exit code, then the first line it said; empty for an answer.</summary>
     public string Ended => Unanswered?.Ended ?? string.Empty;
+
+    /// <summary>How it ended in place of an answer (<see cref="Ended"/>) in each reader's language; nothing said for an answer.</summary>
+    public Words Ending => Unanswered?.Ending ?? Words.Verbatim(string.Empty);
 }
 
 /// <summary>A child's start: its process, the command as it ran, and the folder it runs in (the IDE's own when empty); its
@@ -1190,7 +1248,7 @@ public sealed record ChildStart(int ProcessId, string Command, string Folder)
     public ProcessStartInfo? Start { get; init; }
 
     public override string ToString() =>
-        $"Process {ProcessId} started{(Folder.Length > 0 ? $" in {Folder}" : string.Empty)}: {(Start is { } start ? ChildProcesses.Shown(start) : Command)}";
+        string.Create(CultureInfo.InvariantCulture, $"Process {ProcessId} started{(Folder.Length > 0 ? $" in {Folder}" : string.Empty)}: {(Start is { } start ? ChildProcesses.Shown(start) : Command)}");
 }
 
 /// <summary>A child's end: its process, the command as it ran, its exit code and how long it ran, whether the IDE ended it,
@@ -1206,5 +1264,5 @@ public sealed record ChildEnd(int ProcessId, string Command, int ExitCode, TimeS
     public bool Notable => !EndedByIde && ((ExitCode != 0 && !Answered) || Time >= TimeSpan.FromSeconds(1));
 
     public override string ToString() =>
-        $"Process {ProcessId} {(EndedByIde ? "ended by the IDE, " : string.Empty)}exited with code {ExitCode} after {Durations.Said(Time)}: {(Start is { } start ? ChildProcesses.Shown(start) : Command)}";
+        string.Create(CultureInfo.InvariantCulture, $"Process {ProcessId} {(EndedByIde ? "ended by the IDE, " : string.Empty)}exited with code {ExitCode} after {Durations.Said(Time)}: {(Start is { } start ? ChildProcesses.Shown(start) : Command)}");
 }

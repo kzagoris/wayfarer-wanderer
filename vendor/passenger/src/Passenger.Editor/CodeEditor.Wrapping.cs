@@ -24,8 +24,9 @@ public sealed partial class CodeEditor
     /// them again.</summary>
     private int look;
 
-    /// <summary>The offsets of carets standing at the end of the row before a wrap there rather than at the start of the
-    /// next; any other move or edit of the carets clears them.</summary>
+    /// <summary>The offsets of carets leaning back: standing at the end of the row before a wrap there rather than at the
+    /// start of the next, or against the character before them where the text changes direction rather than before the one
+    /// after; any other move or edit of the carets clears them.</summary>
     private HashSet<int> wrapLeaning = [];
 
     /// <summary>What the next <see cref="SetSelections"/> leaves in <see cref="wrapLeaning"/>.</summary>
@@ -79,12 +80,14 @@ public sealed partial class CodeEditor
     /// <summary>The rows of the text as it stands: its lines less the folded ones, a wrapped line counted for each row.</summary>
     private RowMap Rows => rowMap = RowsOf(Wraps);
 
-    /// <summary>The rows a map of wraps makes with the folds now: those <see cref="Rows"/> keeps where made of that map, so
-    /// a map's own rows are read without asking for the wraps now, which may wrap it again.</summary>
+    /// <summary>The rows a map of wraps makes with the folds and rows above now: those <see cref="Rows"/> keeps where made of
+    /// that map, so a map's own rows are read without asking for the wraps now, which may wrap it again.</summary>
     private RowMap RowsOf(WrapMap? wrapped)
     {
         FoldLines folds = Folding;
-        return rowMap is { } map && ReferenceEquals(map.Folds, folds) && ReferenceEquals(map.Wraps, wrapped) ? map : new RowMap(folds, wrapped);
+        RowAboveList above = decorations.RowsAbove;
+        return rowMap is { } map && ReferenceEquals(map.Folds, folds) && ReferenceEquals(map.Wraps, wrapped) && ReferenceEquals(map.Above, above)
+            ? map : new RowMap(folds, wrapped, above);
     }
 
     /// <summary>Where the text's lines wrap at the view's width now, or null while soft wrap is off or the view has no width
@@ -115,7 +118,7 @@ public sealed partial class CodeEditor
             }
             WrapMap from = wraps is { } old && ReferenceEquals(old.Text, text) ? old : WrapMap.Blank(text);
             (int line, int sub) = RowsOf(from).LineOfRow(Math.Max(0, RowAtY(0)));
-            wraps = map = WrapShown(from, Math.Min(line, text.LineCount - 1), ViewRows + sub, width)!;
+            wraps = map = WrapShown(from, Math.Min(line, text.LineCount - 1), ViewRows + Math.Max(0, sub), width)!;
             rowShape++;
             WrapRest(map);
             return map;
@@ -134,7 +137,7 @@ public sealed partial class CodeEditor
             return;
         }
         (int line, int sub) = Rows.LineOfRow(Math.Max(0, RowAtY(0)));
-        if (line < map.LineCount && WrapShown(map, line, ViewRows + sub, map.Width) is { } wrapped)
+        if (line < map.LineCount && WrapShown(map, line, ViewRows + Math.Max(0, sub), map.Width) is { } wrapped)
         {
             TakeWraps(wrapped);
         }
@@ -224,7 +227,7 @@ public sealed partial class CodeEditor
         {
             LineSpan span = text.GetLine(line);
             int column = RowSpan.Of(span, was[line], sub).Start - span.Start;
-            int row = Rows.RowOf(line) + (IsHidden(line) ? 0 : SubRowOf(next[line], column, beforeWrap: false));
+            int row = Rows.RowOf(line) + (IsHidden(line) ? 0 : SubRowOf(next[line], column, beforeWrap: false)) - AboveKept(line, sub);
             y = (row * metrics.LineHeight) + Math.Min(within, metrics.LineHeight - 1);
         }
         scroll = new Vector(scroll.X, Math.Clamp(y, 0, MaxScrollY));
@@ -240,9 +243,21 @@ public sealed partial class CodeEditor
         ScrollChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    /// <summary>The width a row's text may take: the view's, less room for the caret and the wrap's sign at a row's end.</summary>
-    private double WrapWidth => Bounds.Width <= 0 ? 0
-        : Math.Max(metrics.CharWidth, Bounds.Width - GutterWidth - TextPadLeft - vertical.DesiredSize.Width - (2 * metrics.CharWidth));
+    /// <summary>The width a row's text may take: the view's, less room for the caret and the wrap's sign at a row's end, and
+    /// for what is said after a line (a fold's chip and its label) where the rows keep it (<see cref="WrapsShortOfFoldLabels"/>),
+    /// at most half of it.</summary>
+    private double WrapWidth
+    {
+        get
+        {
+            if (Bounds.Width <= 0)
+            {
+                return 0;
+            }
+            double width = Bounds.Width - GutterWidth - TextPadLeft - vertical.DesiredSize.Width - (2 * metrics.CharWidth);
+            return Math.Max(metrics.CharWidth, width - Math.Min(foldLabelRoom, width / 2));
+        }
+    }
 
     /// <summary>How many rows the text shows.</summary>
     private int RowCount => Rows.Count;
@@ -250,7 +265,15 @@ public sealed partial class CodeEditor
     /// <summary>The first row a line shows on; a folded line is on its fold's first line's.</summary>
     private int RowOf(int line) => Rows.RowOf(line);
 
-    /// <summary>A line's top in the content: its first row's.</summary>
+    /// <summary>The row <paramref name="rows"/> rows of text from a row of text, the rows above lines passed by; past either
+    /// end, below zero or at least <see cref="RowCount"/>.</summary>
+    private int TextRowsAway(int row, int rows)
+    {
+        RowMap map = Rows;
+        return map.RowOfText(map.TextRowOf(row) + rows);
+    }
+
+    /// <summary>A line's top in the content: its first row of text's.</summary>
     private double TopOf(int line) => RowOf(line) * metrics.LineHeight;
 
     /// <summary>The bottom of a line's last row in the content.</summary>
@@ -264,7 +287,8 @@ public sealed partial class CodeEditor
 
     private bool IsHidden(int line) => Folding.IsHidden(line);
 
-    /// <summary>Whether a caret at an offset stands at the end of the row before a wrap there.</summary>
+    /// <summary>Whether a caret at an offset leans back: at the end of the row before a wrap there, or against the character
+    /// before it where the text changes direction.</summary>
     private bool LeansBack(int offset) => wrapLeaning.Contains(offset);
 
     /// <summary>A row of a line: its text's span, from a row of the line (from zero) as the wraps now have it.</summary>
@@ -303,18 +327,31 @@ public sealed partial class CodeEditor
     }
 
     /// <summary>Where a caret at an offset is drawn: its row, and its x from the text's left edge, on the side of the hints
-    /// there it stands.</summary>
+    /// there it stands; past the chip for the place after a placeholder. One leaning back (<paramref name="beforeWrap"/>)
+    /// stands at the end of the row before a wrap there, and against the character before it where the text changes
+    /// direction.</summary>
     private (int Row, double X) Place(TextSnapshot text, int offset, bool beforeWrap)
     {
+        if (FoldBefore(text, offset) is int folded && FoldedAt(folded) is { } fold)
+        {
+            return PastPlaceholder(text, folded, fold);
+        }
         (RowSpan span, int row) = RowOfOffset(text, offset, beforeWrap);
         LineView view = ViewOf(text, span);
         int at = Math.Clamp(offset, span.Start, span.End);
-        return (row, span.Indent + XWith(view, GapsOn(span), at - span.Start, StandsAfterHints(at)));
+        Gap[] gaps = GapsOn(span);
+        if (beforeWrap && EdgeBack(text, span, view, gaps, at - span.Start) is double back)
+        {
+            return (row, span.Indent + back);
+        }
+        return (row, span.Indent + XWith(view, gaps, at - span.Start, StandsAfterHints(at)));
     }
 
     /// <summary>The offset nearest an x on a row; at a wrapped row's end, the next row's first offset, whose caret then
-    /// stands before the wrap (<paramref name="beforeWrap"/>).</summary>
-    private int OffsetAtRow(TextSnapshot text, int row, double x, out bool beforeWrap)
+    /// stands before the wrap (<paramref name="beforeWrap"/>), as one on the trailing side of a character where the text
+    /// changes direction stands against it. With <paramref name="pastFolds"/>, an x past the middle of a
+    /// row's placeholder is the place after it, where a click or a move up or down goes; a column of carets stops before it.</summary>
+    private int OffsetAtRow(TextSnapshot text, int row, double x, out bool beforeWrap, bool pastFolds = false)
     {
         (int line, int sub) = Rows.LineOfRow(Math.Max(0, row));
         if (line >= text.LineCount)
@@ -323,23 +360,37 @@ public sealed partial class CodeEditor
         }
         RowSpan span = RowSpanOf(text, line, sub);
         LineView view = ViewOf(text, span);
-        int column = ColumnWith(view, GapsOn(span), x - span.Indent, span.Length);
+        if (pastFolds && span.IsLast && FoldedAt(line) is { } fold && AfterFold(text, line) is int after && x >= ChipLeft(span, view) + (ChipWidth(fold) / 2))
+        {
+            beforeWrap = false;
+            return after;
+        }
+        Gap[] gaps = GapsOn(span);
+        int column = ColumnWith(view, gaps, x - span.Indent, span.Length, out bool back);
         if (column > 0 && column < span.Length && char.IsLowSurrogate(text[span.Start + column]))
         {
             column--;
         }
-        beforeWrap = !span.IsLast && column == span.Length;
+        // On the trailing side of a character where the text turns, the caret stands against that character.
+        beforeWrap = (!span.IsLast && column == span.Length) || (back && TurnsAt(text, span, view, gaps, column));
         return span.Start + column;
     }
 
-    /// <summary>The rows a frame shows, found again for each.</summary>
+    /// <summary>The rows of text a frame shows, found again for each, and the row each stands at.</summary>
     private readonly List<RowSpan> rowsShown = [];
+    private readonly List<int> rowsShownAt = [];
 
-    /// <summary>The rows from <paramref name="firstRow"/> to <paramref name="lastRow"/>, in order, into
-    /// <paramref name="shown"/>, stepping over folded lines rather than visiting them.</summary>
-    private List<RowSpan> RowsOnScreen(TextSnapshot text, int firstRow, int lastRow, List<RowSpan> shown)
+    /// <summary>The rows above lines a frame shows.</summary>
+    private readonly List<AboveSpan> aboveShown = [];
+
+    /// <summary>The rows of text from <paramref name="firstRow"/> to <paramref name="lastRow"/>, in order, into
+    /// <paramref name="shown"/>, the row each stands at into <paramref name="at"/> and the rows above lines among them into
+    /// <paramref name="above"/>, stepping over folded lines rather than visiting them.</summary>
+    private List<RowSpan> RowsOnScreen(TextSnapshot text, int firstRow, int lastRow, List<RowSpan> shown, List<int> at, List<AboveSpan>? above = null)
     {
         shown.Clear();
+        at.Clear();
+        above?.Clear();
         RowMap map = Rows;
         FoldLines folds = map.Folds;
         (int line, int sub) = map.LineOfRow(firstRow);
@@ -349,16 +400,24 @@ public sealed partial class CodeEditor
         }
         int k = folds.RangeAtOrBefore(line) + 1;
         LineSpan span = text.GetLine(line);
+        int aboveCount = sub < 0 ? map.AboveOf(line) : 0;
+        int aboveFrom = sub < 0 ? map.FirstAboveOf(line) : 0;
         for (int row = firstRow; row <= lastRow; row++)
         {
+            if (sub < 0)
+            {
+                above?.Add(new AboveSpan(line, aboveFrom + aboveCount + sub, aboveCount + sub, row));
+                sub++;
+                continue;
+            }
             LineWrap? wrap = map.Wraps?[line];
             shown.Add(RowSpan.Of(span, wrap, sub));
+            at.Add(row);
             if (wrap is not null && sub < wrap.Starts.Length)
             {
                 sub++;
                 continue;
             }
-            sub = 0;
             line++;
             if (k < folds.Hidden.Length && folds.Hidden[k].First == line)
             {
@@ -370,8 +429,41 @@ public sealed partial class CodeEditor
                 break;
             }
             span = text.GetLine(line);
+            aboveCount = map.AboveOf(line);
+            sub = -aboveCount;
+            aboveFrom = sub < 0 ? map.FirstAboveOf(line) : 0;
         }
         return shown;
+    }
+
+    /// <summary>A row above a line on screen: the line, the row's place in the rows above all lines and among its line's,
+    /// and the row it stands at.</summary>
+    private readonly record struct AboveSpan(int Line, int Index, int Nth, int Row);
+
+    /// <summary>The carets an edit leaves leaning back, from <paramref name="before"/> to <paramref name="after"/>: those where a
+    /// row wraps (<see cref="CaretsAtWraps"/>), and on the rows shown, those where the text changes direction that the edit
+    /// moved on, typing before them, or that leaned back before it, so each stays beside what it typed or stood against.</summary>
+    private HashSet<int>? CaretsLeaningBack(SelectionSet before, SelectionSet after)
+    {
+        HashSet<int>? at = CaretsAtWraps(after);
+        if (before.Count != after.Count || Bounds.Height <= 0)
+        {
+            return at;
+        }
+        TextSnapshot text = document.Snapshot;
+        (int first, int last) = LinesShown;
+        for (int i = 0; i < after.Count; i++)
+        {
+            int was = before.Items[i].Caret;
+            int caret = Math.Min(after.Items[i].Caret, text.Length);
+            if ((caret > was || LeansBack(was))
+                && (i == after.PrimaryIndex || text.GetLineFromOffset(caret) is int line && line >= first && line <= last)
+                && TurnsAt(text, caret))
+            {
+                (at ??= []).Add(caret);
+            }
+        }
+        return at;
     }
 
     /// <summary>The carets that land where a row wraps, which stand after the text before them: where typing put them.</summary>
@@ -402,22 +494,24 @@ public sealed partial class CodeEditor
         TextSnapshot text = document.Snapshot;
         if (Wraps is null)
         {
-            Move(s => TextNavigation.SmartHome(text, s.Caret), extend);
+            Move(s => TextNavigation.SmartHome(text, BeforeFold(text, s.Caret)), extend);
             return;
         }
         document.BreakUndoGroup();
         SetSelections(selections.With(s =>
         {
-            int line = text.GetLineFromOffset(s.Caret);
+            // From the place after a placeholder, as from its line's end.
+            int caret = BeforeFold(text, s.Caret);
+            int line = text.GetLineFromOffset(caret);
             LineWrap? wrap = WrapOf(line);
             LineSpan span = text.GetLine(line);
-            int sub = SubRowOf(wrap, s.Caret - span.Start, LeansBack(s.Caret));
+            int sub = SubRowOf(wrap, caret - span.Start, caret == s.Caret && LeansBack(caret));
             if (wrap is null || sub == 0)
             {
-                return s.MoveTo(TextNavigation.SmartHome(text, s.Caret), extend);
+                return s.MoveTo(TextNavigation.SmartHome(text, caret), extend);
             }
             int start = span.Start + wrap.Starts[sub - 1];
-            if (s.Caret > start)
+            if (caret > start)
             {
                 return s.MoveTo(start, extend);
             }
@@ -426,19 +520,23 @@ public sealed partial class CodeEditor
     }
 
     /// <summary>End on a wrapped line: to the end of the caret's row, before the wrap, and from there to the end of the
-    /// next row; on a line's last row, to the line's end.</summary>
+    /// next row; on a line's last row, to the line's end, past its placeholder where one ends it.</summary>
     private void MoveToRowEnd(bool extend)
     {
         TextSnapshot text = document.Snapshot;
         if (Wraps is null)
         {
-            Move(s => TextNavigation.LineEnd(text, s.Caret), extend);
+            Move(s => PastFold(text, TextNavigation.LineEnd(text, s.Caret)), extend);
             return;
         }
         document.BreakUndoGroup();
         HashSet<int> lean = [];
         SelectionSet moved = selections.With(s =>
         {
+            if (FoldBefore(text, s.Caret) is not null)
+            {
+                return s.MoveTo(s.Caret, extend);
+            }
             int line = text.GetLineFromOffset(s.Caret);
             LineWrap? wrap = WrapOf(line);
             LineSpan span = text.GetLine(line);
@@ -446,7 +544,7 @@ public sealed partial class CodeEditor
             int sub = SubRowOf(wrap, s.Caret - span.Start, before);
             if (wrap is null)
             {
-                return s.MoveTo(span.End, extend);
+                return s.MoveTo(PastFold(text, span.End), extend);
             }
             if (sub < wrap.Starts.Length && s.Caret == span.Start + wrap.Starts[sub] && before)
             {
@@ -455,7 +553,7 @@ public sealed partial class CodeEditor
             }
             if (sub >= wrap.Starts.Length)
             {
-                return s.MoveTo(span.End, extend);
+                return s.MoveTo(PastFold(text, span.End), extend);
             }
             int end = span.Start + wrap.Starts[sub];
             lean.Add(end);
@@ -476,7 +574,12 @@ public sealed partial class CodeEditor
         }
     }
 
-    /// <summary>Changes what the rows are made of, keeping the offset at the view's top on the row at the top.</summary>
+    /// <summary>For a row above a line at the view's top (<paramref name="sub"/> below zero), how far above the line's text it
+    /// stands among the rows above it now: the view's top kept on that row, or on the highest left.</summary>
+    private int AboveKept(int line, int sub) => sub < 0 ? Math.Min(-sub, Rows.AboveOf(line)) : 0;
+
+    /// <summary>Changes what the rows are made of, keeping the offset at the view's top on the row at the top, or the row
+    /// above its line it was.</summary>
     private void KeepTopLine(Action change)
     {
         if (Bounds.Height <= 0 || rowMap is not { } before || !ReferenceEquals(before.Folds.Text, document.Snapshot))
@@ -491,7 +594,7 @@ public sealed partial class CodeEditor
         int anchor = line >= text.LineCount ? text.Length : RowSpan.Of(text.GetLine(line), before.Wraps?[line], sub).Start;
         double within = scroll.Y - (top * metrics.LineHeight);
         change();
-        int row = RowOfOffset(text, anchor, beforeWrap: false).Row;
+        int row = RowOfOffset(text, anchor, beforeWrap: false).Row - (line < text.LineCount ? AboveKept(line, sub) : 0);
         scroll = new Vector(scroll.X, Math.Clamp((row * metrics.LineHeight) + Math.Min(within, metrics.LineHeight - 1), 0, MaxScrollY));
         UpdateScrollBars();
         Redraw();
@@ -508,6 +611,8 @@ public sealed partial class CodeEditor
         }
         // The rows span the new width, and those come into view are drawn with this frame, not the next.
         rowsStale = true;
+        // The bars measured at arrange took the size before it: Bounds is set only once arranged.
+        UpdateScrollBars();
         PrepareFrame();
     }
 
@@ -735,10 +840,10 @@ public sealed partial class CodeEditor
     /// <summary>The graphemes' widths in the editor's font now, measured once each.</summary>
     private Advances Measures()
     {
-        double tab = metrics.CharWidth * Indent.TabWidth;
+        double tab = metrics.CharWidth * Math.Max(1, Indent.TabWidth);
         if (advances is null || advances.Tab != tab)
         {
-            advances = new Advances(Measure, tab);
+            advances = new Advances(Measure, tab, metrics.CharWidth);
         }
         return advances;
     }
@@ -778,7 +883,7 @@ public sealed partial class CodeEditor
         }
         chars.Begin(text, line);
         int firstText = 0;
-        double indent = 0;
+        Int128 indent = 0;
         while (firstText < length)
         {
             chars.Cover(firstText, firstText + 1);
@@ -787,14 +892,14 @@ public sealed partial class CodeEditor
             {
                 break;
             }
-            indent += c == '\t' ? measure.Tab : measure.Of(chars.Span(firstText, 1));
+            indent += c == '\t' ? measure.TabFrom(indent) : measure.UnitsOf(chars.Span(firstText, 1));
             firstText++;
         }
         if (firstText == length)
         {
             return null;
         }
-        double drawnIndent = indentWraps && indent <= width / 2 ? indent : 0;
+        double drawnIndent = indentWraps && ToDouble(indent) <= width / 2 ? ToDouble(indent) : 0;
         RowRule rule = new(line.Start, firstText, Fixed(width), Fixed(width - drawnIndent), measure, hints);
         rows.Clear();
         (int end, int firstReach) = RowEnd(chars, 0, rule);
@@ -807,10 +912,10 @@ public sealed partial class CodeEditor
     }
 
     /// <summary>Where a line's row from a column wraps (-1 where the line ends on it), and past what column it read, which an
-    /// edit beyond leaves it as it is: its graphemes' widths and its hints' summed exactly from its start, so it is the same
-    /// whatever came before, and past its room it ends after its last space, comma or semicolon, else before its last dot or
-    /// bracket, else before the grapheme that would not fit. Spaces never wrap: they stay at the end of their row however
-    /// far they reach, so a row starts with text.</summary>
+    /// edit beyond leaves it as it is: its graphemes' widths (a tab's to a stop from the row's start, hints left out) and
+    /// its hints' summed exactly from its start, so it is the same whatever came before, and past its room it ends after its
+    /// last space, comma or semicolon, else before its last dot or bracket, else before the grapheme that would not fit.
+    /// Spaces never wrap: they stay at the end of their row however far they reach, so a row starts with text.</summary>
     private static (int End, int Reach) RowEnd(WrapReading chars, int start, in RowRule rule)
     {
         int length = chars.Length;
@@ -823,6 +928,7 @@ public sealed partial class CodeEditor
             return plain;
         }
         Int128 x = 0;
+        Int128 drawn = 0;
         int good = -1;
         int fair = -1;
         int i = start;
@@ -849,7 +955,7 @@ public sealed partial class CodeEditor
                 hintAt = hints.ColumnOf(h, rule.LineStart);
             }
             int size = chars.Grapheme(i);
-            Int128 advance = c == '\t' ? rule.Tab
+            Int128 advance = c == '\t' ? rule.Measure.TabFrom(drawn)
                 : size == 1 && rule.Uniform >= 0 && c is >= ' ' and <= '~' ? rule.Uniform
                 : Fixed(rule.Measure.Of(chars.Span(i, size)));
             if (x + advance > room && i > start && !IsBlank(c))
@@ -857,6 +963,7 @@ public sealed partial class CodeEditor
                 return (good > start ? good : fair > start ? fair : i, i + size + 2);
             }
             x += advance;
+            drawn += advance;
             i += size;
         }
         return (-1, length + 1);
@@ -978,8 +1085,8 @@ public sealed partial class CodeEditor
     }
 
     /// <summary>What a line's rows wrap by: where the line starts, where its text begins after its indent, the room of its
-    /// first row and of the rest, the graphemes' widths, the hints sharing the rows, and printable ASCII's one width (or
-    /// -1) and a tab's in <see cref="Unit"/>s.</summary>
+    /// first row and of the rest, the graphemes' and tabs' widths, the hints sharing the rows, and printable ASCII's one
+    /// width (or -1) in <see cref="Unit"/>s.</summary>
     private readonly struct RowRule(int lineStart, int firstText, Int128 firstRoom, Int128 room, Advances measure, RowHints hints)
     {
         public int LineStart { get; } = lineStart;
@@ -988,8 +1095,7 @@ public sealed partial class CodeEditor
         public Int128 Room { get; } = room;
         public Advances Measure { get; } = measure;
         public RowHints Hints { get; } = hints;
-        public Int128 Uniform { get; } = double.IsNaN(measure.Uniform) ? -1 : Fixed(measure.Uniform);
-        public Int128 Tab { get; } = Fixed(measure.Tab);
+        public Int128 Uniform { get; } = measure.UniformUnits;
     }
 
     /// <summary>The line being wrapped, read from its text a window at a time, so wrapping a few of its rows reads only
@@ -1325,9 +1431,11 @@ public sealed partial class CodeEditor
     }
 
     /// <summary>Lines and rows, both ways: the lines the folds leave showing, each one row or, wrapped, as many as its wraps
-    /// make. A line's row is its row among the lines showing and the rows the wraps of the lines showing before it add, from
-    /// the wraps' runs less what the folded ranges before it hide; a row's line is found by halving the lines. With nothing
-    /// wrapped it is the folds' own map. Made for each text and set of folds, it reads only the folded ranges.</summary>
+    /// make, after the rows drawn above it. A line's row is its first row of text: its row among the lines showing, the rows
+    /// the wraps of the lines showing before it add, and the rows above the lines showing up to it, from the wraps' runs and
+    /// the rows above counted by offset, less what the folded ranges before it hide; a row's line is found by halving the
+    /// lines, a row above a line being that line's at a row below zero. With nothing wrapped or above it is the folds' own
+    /// map. Made for each text, set of folds and rows above, it reads only the folded ranges.</summary>
     private sealed class RowMap
     {
         private static readonly int[] NoneHidden = [0];
@@ -1335,48 +1443,95 @@ public sealed partial class CodeEditor
         /// <summary>The rows the wraps add to the lines the folded ranges before each hide; one more than the ranges.</summary>
         private readonly int[] hiddenExtra = NoneHidden;
 
-        public RowMap(FoldLines folds, WrapMap? wraps)
+        /// <summary>The rows above the lines the folded ranges before each hide; one more than the ranges.</summary>
+        private readonly int[] hiddenAbove = NoneHidden;
+
+        public RowMap(FoldLines folds, WrapMap? wraps, RowAboveList above)
         {
             Folds = folds;
             Wraps = wraps;
+            Above = above;
             Count = folds.Text.LineCount - folds.HiddenCount;
-            if (wraps is null)
+            if (wraps is not null)
             {
-                return;
+                if (folds.Hidden.Length > 0)
+                {
+                    hiddenExtra = new int[folds.Hidden.Length + 1];
+                }
+                for (int k = 0; k < folds.Hidden.Length; k++)
+                {
+                    (int first, int last) = folds.Hidden[k];
+                    hiddenExtra[k + 1] = hiddenExtra[k] + wraps.ExtraBefore(last + 1) - wraps.ExtraBefore(first);
+                }
+                Count += wraps.ExtraRows - hiddenExtra[^1];
             }
-            if (folds.Hidden.Length > 0)
+            if (above.Count > 0)
             {
-                hiddenExtra = new int[folds.Hidden.Length + 1];
+                if (folds.Hidden.Length > 0)
+                {
+                    hiddenAbove = new int[folds.Hidden.Length + 1];
+                }
+                for (int k = 0; k < folds.Hidden.Length; k++)
+                {
+                    (int first, int last) = folds.Hidden[k];
+                    hiddenAbove[k + 1] = hiddenAbove[k] + AboveBefore(last + 1) - AboveBefore(first);
+                }
+                AboveCount = above.Count - hiddenAbove[^1];
+                Count += AboveCount;
             }
-            for (int k = 0; k < folds.Hidden.Length; k++)
-            {
-                (int first, int last) = folds.Hidden[k];
-                hiddenExtra[k + 1] = hiddenExtra[k] + wraps.ExtraBefore(last + 1) - wraps.ExtraBefore(first);
-            }
-            Count += wraps.ExtraRows - hiddenExtra[^1];
         }
 
         public FoldLines Folds { get; }
 
         public WrapMap? Wraps { get; }
 
+        public RowAboveList Above { get; }
+
         public int Count { get; }
 
-        /// <summary>A line's first row; a folded line's is its fold's first line's.</summary>
+        /// <summary>How many rows above lines show.</summary>
+        public int AboveCount { get; }
+
+        /// <summary>How many rows show text: every row but those above lines.</summary>
+        public int TextCount => Count - AboveCount;
+
+        /// <summary>A line's first row of text; a folded line's is its fold's first line's.</summary>
         public int RowOf(int line)
         {
             line = Folds.Shown(line);
-            return Folds.RowOf(line) + (Wraps is null ? 0 : Wraps.ExtraBefore(line) - hiddenExtra[Folds.RangeAtOrBefore(line) + 1]);
+            if (Wraps is null && AboveCount == 0)
+            {
+                return Folds.RowOf(line);
+            }
+            int k = Folds.RangeAtOrBefore(line) + 1;
+            int row = Folds.RowOf(line);
+            if (Wraps is not null)
+            {
+                row += Wraps.ExtraBefore(line) - hiddenExtra[k];
+            }
+            if (AboveCount > 0)
+            {
+                row += AboveBefore(line + 1) - hiddenAbove[k];
+            }
+            return row;
         }
 
-        /// <summary>How many rows a line takes: one for a folded one, which shares its fold's.</summary>
+        /// <summary>How many rows of text a line takes: one for a folded one, which shares its fold's.</summary>
         public int RowsOf(int line) =>
             Wraps is null || Folds.IsHidden(line) || line >= Wraps.LineCount ? 1 : 1 + (Wraps[line]?.Breaks ?? 0);
 
-        /// <summary>The line a row shows and which of its rows it is; past the last row, the lines past the end.</summary>
+        /// <summary>How many rows are drawn above a line: none above a folded one.</summary>
+        public int AboveOf(int line) =>
+            AboveCount == 0 || line < 0 || line >= Folds.Text.LineCount || Folds.IsHidden(line) ? 0 : AboveBefore(line + 1) - AboveBefore(line);
+
+        /// <summary>The place in <see cref="Above"/> of the first row above a line.</summary>
+        public int FirstAboveOf(int line) => AboveBefore(line);
+
+        /// <summary>The line a row shows and which of its rows of text it is, below zero for a row above it (-1 the nearest);
+        /// past the last row, the lines past the end.</summary>
         public (int Line, int Row) LineOfRow(int row)
         {
-            if (Wraps is null || row < 0)
+            if ((Wraps is null && AboveCount == 0) || row < 0)
             {
                 return (Folds.LineOfRow(row), 0);
             }
@@ -1384,10 +1539,62 @@ public sealed partial class CodeEditor
             {
                 return (Folds.Text.LineCount + row - Count, 0);
             }
-            // The last line whose first row is at most the row; a folded one is on its fold's first line's.
-            int last = Math.Max(0, Sorted.FirstAfter(Folds.Text.LineCount, this, static (map, at) => map.RowOf(at), row) - 1);
+            // The last line whose first row, above it or of text, is at most the row; a folded one is on its fold's first line's.
+            int last = Math.Max(0, Sorted.FirstAfter(Folds.Text.LineCount, this, static (map, at) => map.FirstRowOf(at), row) - 1);
             int line = Folds.Shown(last);
             return (line, row - RowOf(line));
         }
+
+        /// <summary>A row of text's place among the rows of text alone, the rows above lines left out; past the last row, as
+        /// far past the last row of text.</summary>
+        public int TextRowOf(int row)
+        {
+            if (AboveCount == 0 || row < 0)
+            {
+                return row;
+            }
+            if (row >= Count)
+            {
+                return TextCount + row - Count;
+            }
+            (int line, _) = LineOfRow(row);
+            return row - AboveThrough(line);
+        }
+
+        /// <summary>The row of a place among the rows of text alone (<see cref="TextRowOf"/>).</summary>
+        public int RowOfText(int textRow)
+        {
+            if (AboveCount == 0 || textRow < 0)
+            {
+                return textRow;
+            }
+            if (textRow >= TextCount)
+            {
+                return Count + textRow - TextCount;
+            }
+            int last = Math.Max(0, Sorted.FirstAfter(Folds.Text.LineCount, this, static (map, at) => map.TextRowOfLine(at), textRow) - 1);
+            return textRow + AboveThrough(Folds.Shown(last));
+        }
+
+        /// <summary>A line's first row, above it or of text.</summary>
+        private int FirstRowOf(int line)
+        {
+            line = Folds.Shown(line);
+            return RowOf(line) - AboveOf(line);
+        }
+
+        /// <summary>A line's first row of text among the rows of text alone.</summary>
+        private int TextRowOfLine(int line)
+        {
+            line = Folds.Shown(line);
+            return RowOf(line) - AboveThrough(line);
+        }
+
+        /// <summary>The rows above the lines showing up to a line showing, its own counted.</summary>
+        private int AboveThrough(int line) => AboveBefore(line + 1) - hiddenAbove[Folds.RangeAtOrBefore(line) + 1];
+
+        /// <summary>The rows above the lines before a line, folded or not.</summary>
+        private int AboveBefore(int line) =>
+            line >= Folds.Text.LineCount ? Above.Count : line <= 0 ? 0 : Above.CountBefore(Folds.Text.GetLineStart(line));
     }
 }

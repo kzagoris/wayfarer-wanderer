@@ -73,7 +73,7 @@ public sealed partial class EditorWindow
     private void SaveDocument(OpenDocument source)
     {
         var (document, file) = source;
-        (FileText Written, string? Converted) saved;
+        (FileText Written, Words? Converted) saved;
         try
         {
             saved = FileText.SaveOver(source.Path, file, document.Snapshot.ToString());

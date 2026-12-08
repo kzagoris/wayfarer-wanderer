@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Passenger.Core;
@@ -50,22 +51,26 @@ public sealed record FileChange(string Path, ChangeKind Kind, string? From = nul
 
     /// <summary>Why git neither stores nor writes out the file here (a commit, a stash, a rollback): in a folder not
     /// trusted, it is stored through a filter, which runs only once the folder is trusted; null where it is not.</summary>
-    public string? Unfiltered => Filter is { } filter ? UntrustedGit.Unfiltered(Name, filter) : null;
+    public Words? Unfiltered => Filter is { } filter ? UntrustedGit.Unfiltered(Name, filter) : null;
+
+    /// <summary>Where a submodule's commit moved, for one whose commit did; null for any other change.</summary>
+    public SubmoduleMove? Moved { get; init; }
 
     /// <summary>Why the change cannot be committed here, or null when it can: a submodule whose own files changed while its
     /// commit did not, which only a commit in the submodule takes; or a file stored through a filter, in a folder not
     /// trusted, where it would go in as the disk has it (its deletion stores nothing).</summary>
-    public string? Uncommittable => IsSubmoduleContent ? $"{Name} is a submodule: its own {OwnChanges} are committed in it, not here"
+    public Words? Uncommittable => IsSubmoduleContent ? GitWords.SubmoduleOwnChanges(Words.Verbatim(Name), OwnChanges)
         : Kind is ChangeKind.Deleted ? null
         : Unfiltered;
 
     private bool IsSubmoduleContent => Submodule.HasFlag(SubmoduleChange.Submodule) && !Submodule.HasFlag(SubmoduleChange.Commit) && Kind is ChangeKind.Modified;
 
+    /// <summary>Which of its own files changed, as <see cref="GitWords.SubmoduleOwnChanges"/> chooses its words.</summary>
     private string OwnChanges => (Submodule.HasFlag(SubmoduleChange.Modified), Submodule.HasFlag(SubmoduleChange.Untracked)) switch
     {
-        (true, true) => "modified and untracked files",
-        (true, false) => "modified files",
-        _ => "untracked files",
+        (true, true) => "both",
+        (true, false) => "modified",
+        _ => "untracked",
     };
 }
 
@@ -77,11 +82,11 @@ public sealed record ModeChange(string Before, string After)
     public string Unified => $"old mode {Before}\nnew mode {After}";
 
     /// <summary>The change in a person's words.</summary>
-    public string Said => (Before, After) switch
+    public Words Said => (Before, After) switch
     {
-        ("100644", "100755") => "File mode changed from 100644 to 100755: now executable",
-        ("100755", "100644") => "File mode changed from 100755 to 100644: no longer executable",
-        _ => $"File mode changed from {Before} to {After}",
+        ("100644", "100755") => GitWords.ModeNowExecutable,
+        ("100755", "100644") => GitWords.ModeNoLongerExecutable,
+        _ => GitWords.ModeChanged(Words.Verbatim(Before), Words.Verbatim(After)),
     };
 }
 
@@ -139,9 +144,13 @@ public enum RefKind
 public sealed record GitRef(string FullName, string Name, RefKind Kind, string? GitName = null);
 
 /// <summary>A branch or tag as the Git log's branches panel lists it: the commit it names, whether it is checked out, and
-/// for a local branch the remote and the remote's branch it tracks (its upstream), if any.</summary>
-public sealed record BranchInfo(GitRef Ref, string Hash, bool IsCurrent, string? UpstreamRemote = null, string? UpstreamBranch = null)
+/// for a local branch the remote and the remote's branch it tracks (its upstream), if any, and the folder of the working
+/// tree it is checked out in, if any (this one's for the current branch).</summary>
+public sealed record BranchInfo(GitRef Ref, string Hash, bool IsCurrent, string? UpstreamRemote = null, string? UpstreamBranch = null, string? Worktree = null)
 {
+    /// <summary>The working tree another than this one has it checked out in, where git checks it out nowhere else.</summary>
+    public string? CheckedOutElsewhere => IsCurrent ? null : Worktree;
+
     public string Name => Ref.Name;
 
     public RefKind Kind => Ref.Kind;
@@ -155,7 +164,7 @@ public sealed record BranchInfo(GitRef Ref, string Hash, bool IsCurrent, string?
 /// who made it and when, and its subject.</summary>
 public sealed record BlameLine(string Hash, string Author, DateTimeOffset Time, string Summary)
 {
-    public bool IsCommitted => Hash.Any(c => c != '0');
+    public bool IsCommitted => Hash.AsSpan().ContainsAnyExcept('0');
 
     public string Short => GitHashes.Short(Hash);
 }
@@ -183,12 +192,16 @@ public sealed record GitConflict(string Path, bool HasBase, bool HasOurs, bool H
 /// was made.</summary>
 public sealed record StashInfo(int Index, string Commit, string Message, DateTimeOffset Time);
 
+/// <summary>Why git would refuse to carry the uncommitted changes to another commit: the changed and new files it would
+/// write over there (full paths), and its own words, which say why where it named none of them.</summary>
+public sealed record ChangesInTheWay(IReadOnlyList<string> Files, string Said);
+
 /// <summary>What looking for a folder's working tree found: the tree, or none; and why there is none where git cannot say:
 /// it refused the one it found (a repository another user owns, as on a FAT or network drive, until safe.directory names
 /// it), in its words, it was not run in a folder not trusted (<see cref="UntrustedGit"/>), or it is not installed
 /// (<paramref name="Missing"/>), which leaves a repository there unread. In a folder not trusted, the tree is the folder
 /// the repository's .git is in, and <paramref name="WorkTreeNamed"/> the one its settings name elsewhere, unused.</summary>
-public sealed record GitLookup(Git? Tree, string? Refused, bool Missing = false, string? WorkTreeNamed = null);
+public sealed record GitLookup(Git? Tree, Words? Refused, bool Missing = false, string? WorkTreeNamed = null);
 
 /// <summary>What `git` says, and whether it said it without failing; and why a question it asked of the person (a login,
 /// a key's passphrase) went unanswered, where one did.</summary>
@@ -196,9 +209,21 @@ public sealed record GitResult(int Code, string Output, string Error, string? Un
 {
     public bool Succeeded => Code == 0;
 
-    /// <summary>What to tell the person when it failed: why its question went unanswered where one did, which is why git
-    /// failed, else git's own words.</summary>
+    /// <summary>Why it failed in Passenger's own words, where Passenger rather than git says why (git not there to run, a
+    /// question unanswered, a change refused), in each reader's language: their English is <see cref="Unanswered"/>'s, or
+    /// else <see cref="Error"/>'s; null where git's own words say why.</summary>
+    public Words? Why { get; init; }
+
+    /// <summary>What to tell the person when it failed, in English for an agent and a log: why its question went unanswered
+    /// where one did, which is why git failed, else git's own words.</summary>
     public string Message => !Succeeded && Unanswered is { } why ? why : (Error.Trim().Length > 0 ? Error : Output).Trim();
+
+    /// <summary><see cref="Message"/> in each reader's language: Passenger's own words where it says why, git's as git wrote
+    /// them.</summary>
+    public Words Said => !Succeeded && Why is { } why ? why : Words.Verbatim(Message);
+
+    /// <summary>A failure Passenger says why of itself, with git's exit code where git ran (or one in its place).</summary>
+    internal static GitResult Refusal(Words why, int code = 1, string output = "") => new(code, output, why.English) { Why = why };
 }
 
 /// <summary>A Git working tree, through the `git` executable: its status, branches, a file as the last commit has it,
@@ -249,11 +274,11 @@ public sealed partial class Git
         GitResult top = await RunAsync(folder, ["rev-parse", "--show-toplevel", "--absolute-git-dir"], answers: [NotThere]);
         if (top.Code == Absent)
         {
-            return new GitLookup(null, top.Error, Missing: true);
+            return new GitLookup(null, top.Said, Missing: true);
         }
         if (top.Code == Withheld)
         {
-            return new GitLookup(null, top.Error);
+            return new GitLookup(null, top.Said);
         }
         if (top.Succeeded && Places(top.Output) is ({ } root, { } gitDir))
         {
@@ -261,7 +286,7 @@ public sealed partial class Git
         }
         // Git names the setting that would let it in only when it refuses a repository it found, in any language it speaks.
         return new GitLookup(null, top.Code == NotThere && top.Error.Contains("safe.directory", StringComparison.Ordinal)
-            ? $"Git refuses this folder's repository: {OneLine(top.Error)}"
+            ? GitWords.RepositoryRefused(Words.Verbatim(OneLine(top.Error)))
             : null);
     }
 
@@ -360,7 +385,7 @@ public sealed partial class Git
                 Prompting.Heard(errors);
             }
             cancel.ThrowIfCancellationRequested();
-            return new GitResult(process.ExitCode, await output, errors, prompting?.Refused);
+            return new GitResult(process.ExitCode, await output, errors, prompting?.Refused?.English) { Why = prompting?.Refused };
         }
     }
 
@@ -426,7 +451,7 @@ public sealed partial class Git
             }
         }
         await MarkFilteredAsync(read.Changes);
-        return new GitStatus(read.Branch, read.Head, read.Changes, conflicts, read.Upstream, read.Even);
+        return new GitStatus(read.Branch, read.Head, await MovedAsync(read.Changes), conflicts, read.Upstream, read.Even);
     }
 
     /// <summary>Marks each change git would store or write out through a filter, in a folder not trusted, with the filter's
@@ -524,7 +549,7 @@ public sealed partial class Git
         IReadOnlyList<string>? relative = drivers is null ? null : await paths();
         IReadOnlyDictionary<string, string>? filtered = relative is null ? null : await FilteredByAsync(git, drivers!, relative, sources);
         return filtered is null || relative is null ? Unsaid
-            : relative.FirstOrDefault(filtered.ContainsKey) is { } first ? new GitResult(1, string.Empty, UntrustedGit.Unfiltered(System.IO.Path.GetFileName(first), filtered[first]))
+            : relative.FirstOrDefault(filtered.ContainsKey) is { } first ? GitResult.Refusal(UntrustedGit.Unfiltered(System.IO.Path.GetFileName(first), filtered[first]))
             : null;
     }
 
@@ -537,8 +562,7 @@ public sealed partial class Git
     private async Task<bool> MayFilterAsync() =>
         !WorkspaceTrust.Trusts(Root) && await Programs.GitAsync() is { } git && await UntrustedGit.DriversAsync(git, Root) is not { Count: 0 };
 
-    private static readonly GitResult Unsaid =
-        new(1, string.Empty, "The folder is not trusted, and git could not say which of the files it stores through a filter, which runs only once the folder is trusted");
+    private static GitResult Unsaid => GitResult.Refusal(GitWords.FilterUnsaid);
 
     /// <summary>The files (from the tree's top) that differ between two revisions (or a range, "A...B", alone), or between
     /// one and the working tree; null where git could not say.</summary>
@@ -576,11 +600,11 @@ public sealed partial class Git
     /// not trusted, a file it writes out is stored through a filter, which runs only once the folder is trusted
     /// (<see cref="UnfilteredAsync(Func{Task{IReadOnlyList{string}?}}, IReadOnlyList{string})"/>); null where it can, or
     /// the revision names no commit, which git refuses itself.</summary>
-    public async Task<string?> WhyNotSwitchedAsync(string target)
+    public async Task<Words?> WhyNotSwitchedAsync(string target)
     {
         // What git answers is what the window shows next (an action greyed): a screenshot waits for it.
         using GitHold held = new();
-        return (await UnfilteredSwitchAsync(target))?.Message;
+        return (await UnfilteredSwitchAsync(target))?.Said;
     }
 
     private async Task<GitResult?> UnfilteredSwitchAsync(string target) => await MayFilterAsync() && await CommitOfAsync(target) is { } commit
@@ -603,11 +627,11 @@ public sealed partial class Git
 
     /// <summary>Why a branch cannot be checked out by its name here (<see cref="WhyNotSwitchedAsync"/>, of the local branch,
     /// or of each remote's of that name it would be made from); null where it can.</summary>
-    public async Task<string?> WhyNotCheckedOutAsync(string branch)
+    public async Task<Words?> WhyNotCheckedOutAsync(string branch)
     {
         // What git answers is what the window shows next (an action greyed): a screenshot waits for it.
         using GitHold held = new();
-        return (await UnfilteredCheckoutAsync(branch))?.Message;
+        return (await UnfilteredCheckoutAsync(branch))?.Said;
     }
 
     private async Task<GitResult?> UnfilteredCheckoutAsync(string branch)
@@ -626,6 +650,96 @@ public sealed partial class Git
         return null;
     }
 
+    /// <summary>Whether git would refuse to move the working tree from HEAD to <paramref name="target"/> with its uncommitted
+    /// changes, as a checkout does where the target changes a file they change too (or has one where a new file stands): git's
+    /// own trial of the move (<see cref="TriedAsync"/>). Null where git would carry them along, or HEAD or the target names no
+    /// commit.</summary>
+    public async Task<ChangesInTheWay?> InTheWayAsync(string target)
+    {
+        // What git answers is what the window shows next (a question's choice greyed): a screenshot waits for it.
+        using GitHold held = new();
+        if (await CommitOfAsync("HEAD") is not { } head || await CommitOfAsync(target) is not { } to || head == to)
+        {
+            return null;
+        }
+        return await TriedAsync(head, head, to);
+    }
+
+    /// <summary>Whether git would refuse to merge a change into HEAD with the uncommitted changes: a cherry-pick's of
+    /// <paramref name="revision"/> (from its parent to it), a revert's (back), or a merge's of it (from where the two went
+    /// apart; a fast-forward's moves the tree as a checkout does). Git merges into no staged change, so each is in the way,
+    /// as is a changed or new file where the change writes. Null where git would carry them along, or a revision names no
+    /// commit.</summary>
+    public async Task<ChangesInTheWay?> InTheWayOfAsync(MergeOperation operation, string revision)
+    {
+        // What git answers is what the window shows next (a question asked or a refusal): a screenshot waits for it.
+        using GitHold held = new();
+        if (await CommitOfAsync("HEAD") is not { } head || await CommitOfAsync(revision) is not { } commit)
+        {
+            return null;
+        }
+        (string? from, string to) = operation switch
+        {
+            MergeOperation.CherryPick => (await ParentOrEmptyAsync(commit), commit),
+            MergeOperation.Revert => (commit, await ParentOrEmptyAsync(commit) ?? commit),
+            MergeOperation.Merge => (await MergeBaseAsync(head, commit), commit),
+            _ => throw new ArgumentOutOfRangeException(nameof(operation), operation, "Only a cherry-pick, a revert or a merge merges a change into HEAD"),
+        };
+        return from is null || from == to ? null
+            : operation is MergeOperation.Merge && from == head ? await TriedAsync(head, head, to)
+            : await TriedAsync(head, from, to);
+    }
+
+    /// <summary>A commit's first parent, or the empty tree where it is a first commit; null where git could not say.</summary>
+    private async Task<string?> ParentOrEmptyAsync(string commit) =>
+        await CommitOfAsync($"{commit}^") is { } parent ? parent
+        : (await RunAsync(Root, ["hash-object", "-t", "tree", "--stdin"], input: string.Empty)) is { Succeeded: true } empty ? empty.Output.Trim() : null;
+
+    /// <summary>Where two commits went apart, as a merge of them starts from; null where they share no history.</summary>
+    private async Task<string?> MergeBaseAsync(string one, string other) =>
+        await RunAsync(Root, ["merge-base", "--end-of-options", one, other], answers: [1]) is { Succeeded: true } found && found.Output.Trim() is { Length: > 0 } hash ? hash : null;
+
+    /// <summary>Git's own trial of a change to the working tree with its uncommitted changes, in a copy of the index whose
+    /// files' stats are read again first, so the real index stays as it stands: a move from <paramref name="head"/> to
+    /// <paramref name="to"/> where <paramref name="from"/> is the head (a checkout), else the change from
+    /// <paramref name="from"/> to <paramref name="to"/> merged into the head, which takes no staged change. Null where git
+    /// would carry them along.</summary>
+    private async Task<ChangesInTheWay?> TriedAsync(string head, string from, string to)
+    {
+        bool merged = from != head;
+        GitResult named = await RunAsync(Root, ["rev-parse", "--git-path", "index"]);
+        byte[] index;
+        try
+        {
+            index = await File.ReadAllBytesAsync(System.IO.Path.Combine(Root, named.Output.Trim()));
+        }
+        catch (Exception unread) when (unread is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+        using CommitFile trial = CommitFile.Index(GitDir, "trial", index);
+        Dictionary<string, string> environment = new() { [GitVariables.IndexFile] = trial.Path };
+        await RunAsync(Root, ["update-index", "-q", "--refresh"], environment: environment, answers: [1]);
+        GitResult tried = await RunAsync(Root, ["read-tree", "-m", "-u", "-n", "--exclude-per-directory=.gitignore", .. merged ? [from, head, to] : new[] { head, to }],
+            environment: environment, answers: [128]);
+        if (tried.Succeeded)
+        {
+            return null;
+        }
+        // The trial names only the first file git met: those in the way are the changed or new it writes, a merge's staged.
+        GitResult changed = await RunAsync(Root, ["diff-index", "--name-only", "-z", "--no-renames", head, "--"], environment: environment);
+        GitResult untracked = await RunAsync(Root, ["ls-files", "-z", "--others", "--exclude-standard"]);
+        GitResult? staged = merged ? await RunAsync(Root, ["diff-index", "--cached", "--name-only", "-z", "--no-renames", head, "--"], environment: environment) : null;
+        HashSet<string> differing = new(await DifferingAsync(from, to) ?? [], StringComparer.Ordinal);
+        DiskNames names = new(Root);
+        string[] files = [.. ((string[])[.. changed.Succeeded ? changed.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries) : [],
+            .. untracked.Succeeded ? untracked.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries) : []])
+            .Where(differing.Contains)
+            .Concat(staged is { Succeeded: true } ? staged.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries) : [])
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Select(names.Full)];
+        return new ChangesInTheWay(files, OneLine(tried.Message));
+    }
+
     /// <summary>The files a checkout of a branch by its name writes out (<see cref="SwitchedAsync"/>): to the local branch,
     /// else to whichever remote's branch of that name it makes one from.</summary>
     private async Task<IReadOnlyList<string>?> CheckedOutAsync(string branch)
@@ -641,11 +755,11 @@ public sealed partial class Git
     /// <summary>Why the uncommitted changes cannot be stashed here: in a folder not trusted, git would store a file among
     /// them, and write it out again from HEAD, through a filter, which runs only once the folder is trusted; null where they
     /// can be.</summary>
-    public async Task<string?> WhyNotStashedAsync()
+    public async Task<Words?> WhyNotStashedAsync()
     {
         // What git answers is what the window shows next (an action greyed): a screenshot waits for it.
         using GitHold held = new();
-        return (await UnfilteredStashAsync())?.Message;
+        return (await UnfilteredStashAsync())?.Said;
     }
 
     private Task<GitResult?> UnfilteredStashAsync() => UnfilteredAsync(StashedAsync);
@@ -661,11 +775,11 @@ public sealed partial class Git
 
     /// <summary>Why a stash cannot be applied here: in a folder not trusted, a file it writes out is stored through a filter,
     /// which runs only once the folder is trusted; null where it can be, or the stash is no longer listed.</summary>
-    public async Task<string?> WhyNotUnstashedAsync(StashInfo stash)
+    public async Task<Words?> WhyNotUnstashedAsync(StashInfo stash)
     {
         // What git answers is what the window shows next (an action greyed): a screenshot waits for it.
         using GitHold held = new();
-        return (await UnfilteredUnstashAsync(stash))?.Message;
+        return (await UnfilteredUnstashAsync(stash))?.Said;
     }
 
     private Task<GitResult?> UnfilteredUnstashAsync(StashInfo stash) => UnfilteredAsync(() => UnstashedAsync(stash.Commit), stash.Commit);
@@ -731,8 +845,13 @@ public sealed partial class Git
                 // "1 XY sub mH mI mW hH hI path"
                 case (byte)'1' when Spaced(entry, fields[..9]):
                     ReadOnlySpan<byte> xy = entry[fields[1]];
-                    changes.Add(new FileChange(names.Full(entry[fields[8]]), Kind(xy), Submodule: Submodule(xy, entry[fields[2]]),
-                        Mode: Mode(entry[fields[3]], entry[fields[5]])) { Staged = StagedOf(xy) });
+                    SubmoduleChange submodule = Submodule(xy, entry[fields[2]]);
+                    // A submodule's move is from the commit HEAD records (none for one added) to the one it has checked out.
+                    changes.Add(new FileChange(names.Full(entry[fields[8]]), Kind(xy), Submodule: submodule, Mode: Mode(entry[fields[3]], entry[fields[5]]))
+                    {
+                        Staged = StagedOf(xy),
+                        Moved = submodule.HasFlag(SubmoduleChange.Commit) ? new SubmoduleMove(entry[fields[6]].ContainsAnyExcept((byte)'0') ? Text(entry[fields[6]]) : null, null, []) : null,
+                    });
                     break;
                 // "2 XY sub mH mI mW hH hI Xscore path", then where it came from; a move alone where hI and mI are hH and mH.
                 case (byte)'2' when Spaced(entry, fields[..10]):
@@ -794,7 +913,7 @@ public sealed partial class Git
     private static readonly byte[] SavingSuffix = Encoding.UTF8.GetBytes(FileText.SaveSuffix);
 
     /// <summary>The bytes up to the next NUL, which ends each of a -z output's entries; <paramref name="output"/> is moved past.</summary>
-    private static ReadOnlySpan<byte> Entry(ref ReadOnlySpan<byte> output)
+    internal static ReadOnlySpan<byte> Entry(ref ReadOnlySpan<byte> output)
     {
         int end = output.IndexOf((byte)0);
         ReadOnlySpan<byte> entry = end < 0 ? output : output[..end];
@@ -885,12 +1004,13 @@ public sealed partial class Git
             {
                 continue;
             }
-            string theirs = rebased.StartsWith("refs/heads/", StringComparison.Ordinal) ? rebased[11..] : "detached HEAD";
+            string theirs = rebased.StartsWith("refs/heads/", StringComparison.Ordinal) ? rebased[11..] : MergeState.DetachedHead;
             string? onto = Read(System.IO.Path.Combine(folder, "onto"));
             string? applying = Read("REBASE_HEAD") ?? Read(System.IO.Path.Combine(folder, "stopped-sha"));
             // A pick stopped for conflicts leaves its message in MERGE_MSG, which an edit, a break or an exec never writes.
             RebaseStop? stop = message is null && folder == "rebase-merge" ? RebaseStop.Of(Read(System.IO.Path.Combine(folder, "done"))) : null;
-            return new MergeState(MergeOperation.Rebase, onto is null ? ours : await NameAsync(onto), theirs, GitHashes.Short(applying), null, stop);
+            (string? stopped, string? subject) = applying is null ? (null, null) : await PersonsCommitAsync(applying);
+            return new MergeState(MergeOperation.Rebase, onto is null ? ours : await NameAsync(onto), theirs, GitHashes.Short(stopped), null, stop, subject);
         }
         if (Read("CHERRY_PICK_HEAD") is { } picked)
         {
@@ -962,7 +1082,7 @@ public sealed partial class Git
     /// cannot run here (git-lfs not installed); null when the stage has none.</summary>
     private async Task<byte[]?> StageAsync(int stage, string path)
     {
-        string name = $":{stage}:{Relative(path)}";
+        string name = string.Create(CultureInfo.InvariantCulture, $":{stage}:{Relative(path)}");
         return await BytesAsync(Root, ["cat-file", "--filters", name]) ?? await BytesAsync(Root, ["cat-file", "blob", name]);
     }
 
@@ -1140,9 +1260,20 @@ public sealed partial class Git
         return refs.Succeeded ? BranchesOf(refs.Output) : [];
     });
 
+    /// <summary>The local branches and the remotes' branches, the one committed to last first, each as
+    /// <see cref="BranchTreeAsync"/> reads it, with the remotes' names. Read and parsed off the caller's thread.</summary>
+    public Task<(IReadOnlyList<BranchInfo> Branches, IReadOnlyList<string> Remotes)> RecentBranchesAsync() =>
+        BackgroundWork.Run<(IReadOnlyList<BranchInfo>, IReadOnlyList<string>)>(async () =>
+        {
+            GitResult refs = await RunAsync(Root, ["for-each-ref", "--sort=-committerdate", BranchFormat, "refs/heads", "refs/remotes"]);
+            GitResult remotes = await RunAsync(Root, ["remote"]);
+            return (refs.Succeeded ? BranchesOf(refs.Output) : [],
+                remotes.Succeeded ? remotes.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) : []);
+        });
+
     /// <summary>What a branch or tag is read as, in the fields <see cref="BranchesOf"/> takes.</summary>
     private const string BranchFormat =
-        "--format=%(HEAD)%1f%(refname)%1f%(objectname)%1f%(*objectname)%1f%(upstream:remotename)%1f%(upstream:remoteref)%1f%(refname:short)";
+        "--format=%(HEAD)%1f%(refname)%1f%(objectname)%1f%(*objectname)%1f%(upstream:remotename)%1f%(upstream:remoteref)%1f%(refname:short)%1f%(worktreepath)";
 
     /// <summary>The branches and tags for-each-ref wrote in <see cref="BranchFormat"/>, a line each, in its order.</summary>
     private static List<BranchInfo> BranchesOf(string output)
@@ -1167,7 +1298,7 @@ public sealed partial class Git
             if (named is not null)
             {
                 found.Add(new BranchInfo(named, field[3].Length > 0 ? field[3] : field[2], field[0] == "*",
-                    field[4].Length > 0 ? field[4] : null, field[5].Length > 0 ? field[5] : null));
+                    field[4].Length > 0 ? field[4] : null, field[5].Length > 0 ? field[5] : null, field.Length > 7 && field[7].Length > 0 ? field[7] : null));
             }
         }
         return found;
@@ -1179,7 +1310,7 @@ public sealed partial class Git
     /// notes'). Read and parsed off the caller's thread.</summary>
     public Task<IReadOnlyList<CommitInfo>> LogAsync(int most = LogLength, IReadOnlyList<string>? revisions = null)
     {
-        string[] arguments = ["log", "--topo-order", $"--max-count={most}", CommitFormat, .. LogRevisions(revisions), "--"];
+        string[] arguments = ["log", "--topo-order", string.Create(CultureInfo.InvariantCulture, $"--max-count={most}"), CommitFormat, .. LogRevisions(revisions), "--"];
         return BackgroundWork.Run<IReadOnlyList<CommitInfo>>(async () =>
         {
             using GitOutput log = await OutputOfAsync(Root, arguments);
@@ -1348,11 +1479,11 @@ public sealed partial class Git
     public async Task<IReadOnlyList<HistoryCommit>> HistoryAsync(HistoryScope scope, int most = 2000)
     {
         string relative = Relative(scope.From ?? scope.Path);
-        string count = $"--max-count={most}";
+        string count = string.Create(CultureInfo.InvariantCulture, $"--max-count={most}");
         if (scope.IsLines)
         {
             // -L takes no pathspec: its file is whatever follows the range. The prefixes are set, whatever diff.noprefix says.
-            return await HistoriesAsync(["-c", "core.quotePath=false", "log", $"-L{scope.FirstLine + 1},{scope.LastLine + 1}:{relative}",
+            return await HistoriesAsync(["-c", "core.quotePath=false", "log", string.Create(CultureInfo.InvariantCulture, $"-L{scope.FirstLine + 1},{scope.LastLine + 1}:{relative}"),
                 "--no-color", "--src-prefix=a/", "--dst-prefix=b/", HistoryFormat, count, "HEAD"], PatchFile);
         }
         // Literal: a name with brackets or a star is that file alone, never a pattern.
@@ -1520,8 +1651,8 @@ public sealed partial class Git
     {
         // Of a merge's one commit diff-tree prints nothing: it is compared with its first parent by name.
         string[] commits = commit.Parents.Count > 1 ? [commit.Parents[0], commit.Hash] : [commit.Hash];
-        GitResult files = await RunAsync(Root, ["diff-tree", "--no-commit-id", "--name-status", "-r", "-z", "-M", "--root", "--end-of-options", .. commits]);
-        return files.Succeeded ? NameStatus(files.Output) : [];
+        GitResult files = await RunAsync(Root, ["diff-tree", "--no-commit-id", "--raw", "-r", "-z", "-M", "--root", "--end-of-options", .. commits]);
+        return files.Succeeded ? await MovedAsync(Raw(files.Output)) : [];
     }
 
     /// <summary>Git blame for a file, line by line, over the bytes given (the editor's text, unsaved changes and all, in
@@ -1555,8 +1686,7 @@ public sealed partial class Git
                 continue;
             }
             string[] words = line.Split(' ', 2);
-            // A SHA-1 repository's hashes are 40 hex digits, a SHA-256 one's 64.
-            if (words[0].Length is 40 or 64 && words[0].All(char.IsAsciiHexDigit))
+            if (GitHashes.IsWhole(words[0]))
             {
                 hash = words[0];
                 reading = (string.Empty, 0, string.Empty);
@@ -1693,6 +1823,55 @@ public sealed partial class Git
     public Task<StoredBytes?> StoredAtAsync(string revision, IReadOnlyList<string> paths) => BackgroundWork.Run(async () =>
         await StoredAsync(revision, paths, StoredRead.ReadAsync) is (true, { } read) ? read : null);
 
+    /// <summary>Whether a revision holds a symbolic link at a path (an entry of mode 120000, whose blob is the link's
+    /// target), read from the tree of the path's folder named on git's input; false where it holds none there.</summary>
+    public Task<bool> IsLinkAtAsync(string revision, string path) => BackgroundWork.Run(async () =>
+    {
+        if (!IsInside(path))
+        {
+            return false;
+        }
+        string relative = Relative(path);
+        if (relative.AsSpan().IndexOfAny('\n', '\r') >= 0)
+        {
+            // The batch takes a name a line: a name of several lines is never git's link.
+            return false;
+        }
+        string name = GitForm(relative, !Ascii.IsValid(relative) && await ComposesAsync());
+        int slash = name.LastIndexOf('/');
+        (_, byte[]? tree) = await RunAsync(Root, ["cat-file", "--batch"], WholeAsync, Encoding.UTF8.GetBytes($"{revision}:{(slash < 0 ? string.Empty : name[..slash])}\n"));
+        return ModeIn(tree ?? [], Encoding.UTF8.GetBytes(name[(slash + 1)..])) == "120000";
+    });
+
+    /// <summary>The mode of a tree's entry by its name, from the tree as git cat-file --batch gives it (its header line, then
+    /// each entry's mode, a space, its name, a NUL and its object's hash); null where the object is no tree or holds none.</summary>
+    internal static string? ModeIn(ReadOnlySpan<byte> batch, ReadOnlySpan<byte> name)
+    {
+        int header = batch.IndexOf((byte)'\n');
+        if (header < 0 || Encoding.ASCII.GetString(batch[..header]).Split(' ') is not [{ } id, "tree", { } size] || !int.TryParse(size, out int length))
+        {
+            return null;
+        }
+        // A tree holds each object's hash whole, in half as many bytes as the header's hexadecimal.
+        int hash = id.Length / 2;
+        ReadOnlySpan<byte> entries = batch.Slice(header + 1, Math.Min(length, batch.Length - header - 1));
+        while (entries.Length > 0)
+        {
+            int space = entries.IndexOf((byte)' ');
+            int end = entries.IndexOf((byte)0);
+            if (space < 0 || end < space || end + 1 + hash > entries.Length)
+            {
+                return null;
+            }
+            if (entries[(space + 1)..end].SequenceEqual(name))
+            {
+                return Encoding.ASCII.GetString(entries[..space]);
+            }
+            entries = entries[(end + 1 + hash)..];
+        }
+        return null;
+    }
+
     /// <summary>How the file at <paramref name="disk"/> differs from a revision's where either is binary, both read as they
     /// come and never held whole: the revision's at the first of <paramref name="paths"/> it has, as checking it out would
     /// write it; null where neither is.</summary>
@@ -1816,7 +1995,7 @@ public sealed partial class Git
         {
             if (!staged.Succeeded)
             {
-                return (new GitResult(1, string.Empty, "git could not read the index"), false);
+                return (GitResult.Refusal(GitWords.IndexUnread), false);
             }
             plan = IndexMoves.Plan(staged.Bytes, inside);
         }
@@ -1913,7 +2092,7 @@ public sealed partial class Git
         }
         if (partial is { Count: > 0 })
         {
-            return merging ? new GitResult(1, string.Empty, "A merge commits whole files: choose whole files while it is under way")
+            return merging ? GitResult.Refusal(GitWords.MergeCommitsWhole)
                 : await CommitPartialAsync(paths, message, amend, signing ?? CommitSigning.AsConfigured, asker, partial);
         }
         signing ??= CommitSigning.AsConfigured;
@@ -2035,6 +2214,22 @@ public sealed partial class Git
         return files;
     }
 
+    /// <summary>A file as the disk holds it, where it and HEAD's are still as they were when some of its changes were chosen;
+    /// null where either changed since.</summary>
+    private async Task<FileText?> AsChosenAsync(string path, PartialCommit chosen)
+    {
+        FileText? disk = await BackgroundWork.Run(() => File.Exists(path) ? FileText.Load(path) : null);
+        byte[]? before = await BytesAtAsync("HEAD", chosen.From ?? path);
+        FileText? head = before is null ? null : FileText.FromBytes(before, disk?.Encoding);
+        return disk is null || head is null || disk.Text != chosen.Diff.Text.ToString() || head.Text != chosen.Diff.Head ? null : disk;
+    }
+
+    /// <summary>Bytes written into the repository as a blob, by its id: through the filters of the path git stores
+    /// <paramref name="filteredAs"/> as (named on git's command line, as hash-object takes no path on stdin beside the
+    /// bytes), else as they are.</summary>
+    private Task<(GitResult Ran, string? Read)> BlobAsync(byte[] bytes, string? filteredAs) =>
+        RunAsync(Root, ["hash-object", "-w", "--stdin", filteredAs is null ? "--no-filters" : $"--path={filteredAs}"], TextAsync, bytes);
+
     /// <summary>Stages some of a file's changes: what the index holds of it takes in <paramref name="chosen"/>'s changes as
     /// git keeps text (the file's conversions run on them), what it held besides kept (<see cref="PartialCommit.Restaged"/>).
     /// Refused where the file changed since they were chosen, the index has no text of it, or what it holds can't be kept
@@ -2046,21 +2241,18 @@ public sealed partial class Git
         {
             return unfiltered;
         }
-        FileText? disk = await BackgroundWork.Run(() => File.Exists(path) ? FileText.Load(path) : null);
-        byte[]? before = await BytesAtAsync("HEAD", chosen.From ?? path);
-        FileText? head = before is null ? null : FileText.FromBytes(before, disk?.Encoding);
-        if (disk is null || head is null || disk.Text != chosen.Diff.Text.ToString() || head.Text != chosen.Diff.Head)
+        if (await AsChosenAsync(path, chosen) is not { } disk)
         {
-            return new GitResult(1, string.Empty, $"{System.IO.Path.GetFileName(path)} changed since its changes were chosen: stage them again");
+            return GitResult.Refusal(GitWords.ChangedSinceChosen(Words.Verbatim(System.IO.Path.GetFileName(path))));
         }
         bool composed = await ComposesAsync();
         string name = GitForm(relative, composed);
         if (await IndexEntryOfAsync(name) is not { Mode: "100644" or "100755" } entry)
         {
-            return new GitResult(1, string.Empty, $"Git's index has no text of {System.IO.Path.GetFileName(path)}: stage it whole");
+            return GitResult.Refusal(GitWords.IndexNoTextStage(Words.Verbatim(System.IO.Path.GetFileName(path))));
         }
         byte[] bytes = FileText.Encoded(chosen.Content(), disk.Encoding, disk.HasBom, disk.CrBreaks);
-        (GitResult Ran, string? Read) blob = await RunAsync(Root, ["hash-object", "-w", "--stdin", $"--path={name}"], TextAsync, bytes);
+        (GitResult Ran, string? Read) blob = await BlobAsync(bytes, name);
         if (!blob.Ran.Succeeded)
         {
             return blob.Ran;
@@ -2074,7 +2266,7 @@ public sealed partial class Git
         (string? kept, bool left, GitResult? refused) = await RestagedAsync(name, from, (entry.Mode, blob.Read!.Trim()), staged);
         if (refused is not null || left)
         {
-            return refused ?? new GitResult(1, string.Empty, $"Git's index holds {System.IO.Path.GetFileName(path)} as no text: stage it whole");
+            return refused ?? GitResult.Refusal(GitWords.IndexHoldsNoText(Words.Verbatim(System.IO.Path.GetFileName(path))));
         }
         return await RunAsync(Root, ["update-index", "-z", "--index-info"], kept ?? $"{entry.Mode} {blob.Read!.Trim()}\t{name}\0");
     }
@@ -2089,16 +2281,16 @@ public sealed partial class Git
         string was = from is null ? name : GitForm(Relative(from), composed);
         if (await IndexEntryOfAsync(name) is not { Mode: "100644" or "100755" } entry)
         {
-            return new GitResult(1, string.Empty, $"Git's index has no text of {System.IO.Path.GetFileName(path)}: unstage it whole");
+            return GitResult.Refusal(GitWords.IndexNoTextUnstage(Words.Verbatim(System.IO.Path.GetFileName(path))));
         }
         byte[]? kept = await BlobAtAsync("HEAD", was) is { } head && await BytesAsync(Root, ["cat-file", "blob", head]) is { } headBytes
             && await BytesAsync(Root, ["cat-file", "blob", entry.Blob]) is { } heldBytes
             ? await BackgroundWork.Run(() => PartialCommit.Unstaged(headBytes, heldBytes, changes)) : null;
         if (kept is null)
         {
-            return new GitResult(1, string.Empty, $"{Product.Name} can't take part of what Git's index holds of {System.IO.Path.GetFileName(path)} out: unstage it whole");
+            return GitResult.Refusal(GitWords.CannotTakeOut(Words.Verbatim(System.IO.Path.GetFileName(path))));
         }
-        (GitResult Ran, string? Read) written = await RunAsync(Root, ["hash-object", "-w", "--stdin", "--no-filters"], TextAsync, kept);
+        (GitResult Ran, string? Read) written = await BlobAsync(kept, null);
         return !written.Ran.Succeeded ? written.Ran
             : await RunAsync(Root, ["update-index", "-z", "--index-info"], $"{entry.Mode} {written.Read!.Trim()}\t{name}\0");
     }
@@ -2176,7 +2368,11 @@ public sealed partial class Git
         {
             put = await RunAsync(Root, ["update-index", "-z", "--index-info"], staged.ToString());
         }
-        return put.Succeeded ? committed : committed with { Error = $"{committed.Error.TrimEnd()}\n{put.Message}" };
+        return put.Succeeded ? committed : committed with
+        {
+            Error = $"{committed.Error.TrimEnd()}\n{put.Message}",
+            Why = committed.Unanswered is null && committed.Why is { } why ? Clauses.Below(why, put.Said) : committed.Why,
+        };
     }
 
     /// <summary>The files of <paramref name="moves"/> (each where it came from and where it is) that git would find no
@@ -2232,7 +2428,7 @@ public sealed partial class Git
         (GitResult moved, bool any) = await MoveInIndexAsync(moves, index.Environment);
         if (!moved.Succeeded || !any)
         {
-            return moved.Succeeded ? new GitResult(1, string.Empty, "The last commit has none of the moved files where they were") : moved;
+            return moved.Succeeded ? GitResult.Refusal(GitWords.MovedNoneInLastCommit) : moved;
         }
         using CommitFile file = CommitFile.Message(message);
         return await RunAsync(Root, [.. signing.Before, "commit", "-F", file.Path, .. signing.After], environment: index.Environment, asker: asker);
@@ -2273,13 +2469,9 @@ public sealed partial class Git
         Dictionary<string, byte[]> contents = new(PathNames.Comparer);
         foreach ((string path, PartialCommit selection) in partial)
         {
-            FileText? disk = await BackgroundWork.Run(() => File.Exists(path) ? FileText.Load(path) : null);
-            byte[]? before = await BytesAtAsync("HEAD", selection.From ?? path);
-            FileText? head = before is null ? null : FileText.FromBytes(before, disk?.Encoding);
-            if (!paths.Contains(path, PathNames.Comparer) || disk is null || head is null
-                || disk.Text != selection.Diff.Text.ToString() || head.Text != selection.Diff.Head)
+            if (!paths.Contains(path, PathNames.Comparer) || await AsChosenAsync(path, selection) is not { } disk)
             {
-                return new GitResult(1, string.Empty, $"{System.IO.Path.GetFileName(path)} changed since its changes were selected; review its diff again");
+                return GitResult.Refusal(GitWords.ChangedSinceSelected(Words.Verbatim(System.IO.Path.GetFileName(path))));
             }
             contents[path] = FileText.Encoded(selection.Content(), disk.Encoding, disk.HasBom, disk.CrBreaks);
         }
@@ -2313,10 +2505,9 @@ public sealed partial class Git
             string? entry = entries.Output.Split('\0').FirstOrDefault(e => e.IndexOf('\t') is > 0 and int tab && e[(tab + 1)..] == name);
             if (entry is null || !entry.StartsWith("100", StringComparison.Ordinal))
             {
-                return new GitResult(1, string.Empty, "Only regular text files support partial commits");
+                return GitResult.Refusal(GitWords.OnlyTextPartial);
             }
-            // A path on git's command line, as hash-object takes none on stdin beside the bytes: --path picks their filters.
-            (GitResult Ran, string? Read) blob = await RunAsync(Root, ["hash-object", "-w", "--stdin", $"--path={name}"], TextAsync, bytes);
+            (GitResult Ran, string? Read) blob = await BlobAsync(bytes, name);
             if (!blob.Ran.Succeeded)
             {
                 return blob.Ran;
@@ -2414,10 +2605,10 @@ public sealed partial class Git
                 ? await BackgroundWork.Run(() => PartialCommit.Restaged(headBytes, heldBytes, committedBytes)) : null;
             if (merged is null)
             {
-                return (null, false, new GitResult(1, string.Empty,
-                    $"{System.IO.Path.GetFileName(name)} has staged changes {Product.Name} can't keep beside the ones chosen: commit it whole, or unstage it first"));
+                return (null, false, GitResult.Refusal(
+                    GitWords.StagedCannotKeep(Words.Verbatim(System.IO.Path.GetFileName(name)))));
             }
-            (GitResult Ran, string? Read) written = await RunAsync(Root, ["hash-object", "-w", "--stdin", "--no-filters"], TextAsync, merged);
+            (GitResult Ran, string? Read) written = await BlobAsync(merged, null);
             if (!written.Ran.Succeeded)
             {
                 return (null, false, written.Ran);
@@ -2461,7 +2652,7 @@ public sealed partial class Git
         }
         return await BranchAsync() is { } branch
             ? await RunAsync(Root, ["push", "-u", "--end-of-options", remote, $"refs/heads/{branch}:refs/heads/{branch}"], cancel: cancel, asker: asker)
-            : new GitResult(1, string.Empty, "A detached head has no branch to push");
+            : GitResult.Refusal(GitWords.DetachedNoBranch);
     }
 
     /// <summary>Checks a branch out. What follows --end-of-options (here and wherever a name or a hash comes from outside) is
@@ -2528,21 +2719,31 @@ public sealed partial class Git
     /// <summary>Whether every commit of a branch is in HEAD's history.</summary>
     public async Task<bool> IsMergedAsync(string branch) => (await RunAsync(Root, ["merge-base", "--is-ancestor", branch, "HEAD"], answers: [1])).Succeeded;
 
+    /// <summary>Those of <paramref name="commits"/> (full hashes) HEAD's history holds, HEAD's own among them: one git asked
+    /// what they reach that HEAD does not. None where HEAD names no commit yet, or git could not say.</summary>
+    public async Task<IReadOnlySet<string>> OnHeadAsync(IReadOnlyList<string> commits)
+    {
+        if (commits.Count == 0 || await CommitOfAsync("HEAD") is not { } head)
+        {
+            return new HashSet<string>(StringComparer.Ordinal);
+        }
+        GitResult apart = await RunAsync(Root, ["rev-list", "--stdin"], input: string.Join('\n', [.. commits, $"^{head}"]) + "\n");
+        if (!apart.Succeeded)
+        {
+            return new HashSet<string>(StringComparer.Ordinal);
+        }
+        HashSet<string> off = new(apart.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), StringComparer.Ordinal);
+        return commits.Where(c => !off.Contains(c)).ToHashSet(StringComparer.Ordinal);
+    }
+
     /// <summary>A local branch that is not checked out brought up to date with the remote's branch it tracks: forward only,
     /// refused where the two went apart. Canceled, as <see cref="FetchUpstreamAsync"/>.</summary>
     public Task<GitResult> FetchIntoAsync(string remote, string remoteBranch, string local, CancellationToken cancel = default, GitAsker? asker = null) =>
         RunAsync(Root, ["fetch", "--end-of-options", remote, $"{remoteBranch}:refs/heads/{local}"], cancel: cancel, asker: asker);
 
-    /// <summary>A local branch pushed to the branch it tracks; or, when it tracks none, to <paramref name="remote"/> under its
-    /// own name, then tracked. Canceled, as <see cref="FetchUpstreamAsync"/>.</summary>
-    public Task<GitResult> PushBranchAsync(BranchInfo branch, string? remote = null, CancellationToken cancel = default, GitAsker? asker = null) => branch.UpstreamRemote is { } tracked && branch.UpstreamBranch is { } target
-        ? RunAsync(Root, ["push", "--end-of-options", tracked, $"refs/heads/{branch.Name}:{target}"], cancel: cancel, asker: asker)
-        : RunAsync(Root, ["push", "-u", "--end-of-options", remote ?? throw new ArgumentNullException(nameof(remote), $"{branch.Name} tracks no branch: the remote to push it to is named"),
-            $"refs/heads/{branch.Name}:refs/heads/{branch.Name}"], cancel: cancel, asker: asker);
-
     /// <summary>The files that differ between a revision and the working tree (Show Diff with Working Tree), renames
     /// found, each by its path now, in their paths' order: those git does not track too, ignored ones left out, each added,
-    /// or modified where the revision has it, which git's diff, reading only what git tracks, calls deleted.</summary>
+    /// or modified where the revision has it otherwise, which git's diff, reading only what git tracks, calls deleted.</summary>
     public async Task<IReadOnlyList<FileChange>> ChangesSinceAsync(string revision)
     {
         GitResult files = await RunAsync(Root, ["diff", "--name-status", "-z", "-M", "--end-of-options", revision, "--"]);
@@ -2561,29 +2762,39 @@ public sealed partial class Git
         HashSet<string> gone = new(changes.Select(c => c.Kind switch { ChangeKind.Deleted => c.Path, ChangeKind.Renamed => c.From, _ => null }).OfType<string>(), PathNames.Comparer);
         HashSet<string> untrackedFiles = new(untracked.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(names.Full), PathNames.Comparer);
         changes.RemoveAll(c => c.Kind == ChangeKind.Deleted && untrackedFiles.Contains(c.Path));
-        changes.AddRange(untrackedFiles.Select(path => new FileChange(path, gone.Contains(path) ? ChangeKind.Modified : ChangeKind.Added)));
+        HashSet<string> same = await AsStoredAsync(revision, [.. untrackedFiles.Where(gone.Contains)]);
+        changes.AddRange(untrackedFiles.Where(path => !same.Contains(path)).Select(path => new FileChange(path, gone.Contains(path) ? ChangeKind.Modified : ChangeKind.Added)));
         changes.Sort((a, b) => PathNames.Comparer.Compare(a.Path, b.Path));
         return changes;
     }
 
-    /// <summary>The files a stash holds, in their paths' order: those it changed against the head it was made on, renames
-    /// found, each by its path in the stash, and the files git did not track that it put away, unversioned.</summary>
-    public async Task<IReadOnlyList<FileChange>> StashFilesAsync(StashInfo stash)
+    /// <summary>The files of <paramref name="paths"/> (untracked here) whose bytes, as git would store them, are those
+    /// <paramref name="revision"/> has at the same path; each given on git's input, a name holding a line break never same.</summary>
+    private async Task<HashSet<string>> AsStoredAsync(string revision, IReadOnlyList<string> paths)
     {
-        // A stash's commit holds the files as they were, its first parent the head it was made on, its third the new files.
-        GitResult files = await RunAsync(Root, ["diff", "--name-status", "-z", "-M", "--end-of-options", $"{stash.Commit}^1", stash.Commit, "--"]);
-        if (!files.Succeeded)
+        string[] asked = [.. paths.Where(p => p.AsSpan().IndexOfAny('\n', '\r') < 0)];
+        if (asked.Length == 0)
         {
             return [];
         }
-        List<FileChange> changes = NameStatus(files.Output);
-        if (await CommitOfAsync($"{stash.Commit}^3") is { } untracked && await FilesOfAsync(untracked) is { } kept)
+        string[] relative = [.. asked.Select(Relative)];
+        GitResult hashed = await RunAsync(Root, ["hash-object", "--stdin-paths"], string.Join('\n', relative) + "\n");
+        GitResult stored = await RunAsync(Root, ["cat-file", "--batch-check=%(objectname)"], string.Join('\n', relative.Select(r => $"{revision}:{r}")) + "\n");
+        if (!hashed.Succeeded || !stored.Succeeded)
         {
-            DiskNames names = new(Root);
-            changes.AddRange(kept.Select(path => new FileChange(names.Full(path), ChangeKind.Unversioned)));
+            return [];
         }
-        changes.Sort((a, b) => PathNames.Comparer.Compare(a.Path, b.Path));
-        return changes;
+        string[] mine = hashed.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        string[] theirs = stored.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        HashSet<string> same = new(PathNames.Comparer);
+        for (int i = 0; i < asked.Length && i < mine.Length && i < theirs.Length; i++)
+        {
+            if (mine[i].Trim() == theirs[i].Trim())
+            {
+                same.Add(asked[i]);
+            }
+        }
+        return same;
     }
 
     /// <summary>The stashes, the newest first.</summary>
@@ -2607,21 +2818,23 @@ public sealed partial class Git
         return stashes;
     }
 
-    /// <summary>Puts the uncommitted changes, new files too, away in a stash; the files go back to the head's. With nothing
-    /// to put away, git makes no stash and exits 0 all the same: that is a failure here, in git's words.</summary>
-    public async Task<GitResult> StashAsync(string message)
+    /// <summary>Puts the uncommitted changes away in a stash, new files too unless <paramref name="untracked"/> is false;
+    /// the files go back to the head's. With nothing to put away, git makes no stash and exits 0 all the same: that is a
+    /// failure here, in git's words.</summary>
+    public async Task<GitResult> StashAsync(string message, bool untracked = true)
     {
         string? before = await StashTopAsync();
         if (await UnfilteredStashAsync() is { } unfiltered)
         {
             return unfiltered;
         }
-        GitResult stashed = await WritingOutAsync(StashedAsync, () => RunAsync(Root, ["stash", "push", "--include-untracked", .. message.Length > 0 ? new[] { "-m", message } : []]));
+        GitResult stashed = await WritingOutAsync(StashedAsync, () => RunAsync(Root, ["stash", "push", .. untracked ? new[] { "--include-untracked" } : [],
+            .. message.Length > 0 ? new[] { "-m", message } : []]));
         if (!stashed.Succeeded || await StashTopAsync() != before)
         {
             return stashed;
         }
-        return new GitResult(1, string.Empty, stashed.Message.Length > 0 ? stashed.Message : "No local changes to save");
+        return stashed.Message.Length > 0 ? new GitResult(1, string.Empty, stashed.Message) : GitResult.Refusal(GitWords.NoLocalChanges);
     }
 
     /// <summary>The newest stash's commit, or null with none.</summary>
@@ -2647,10 +2860,10 @@ public sealed partial class Git
         ? await RunAsync(Root, ["stash", "drop", Place(now)])
         : Gone(stash);
 
-    private static string Place(StashInfo stash) => $"stash@{{{stash.Index}}}";
+    private static string Place(StashInfo stash) => string.Create(CultureInfo.InvariantCulture, $"stash@{{{stash.Index}}}");
 
     private static GitResult Gone(StashInfo stash) =>
-        new(1, string.Empty, $"The stash \"{stash.Message}\" is no longer in the list: it was popped or dropped since the list was read");
+        GitResult.Refusal(GitWords.StashGone(Words.Verbatim(stash.Message)));
 
     /// <summary>A new branch from the head, checked out. -c takes the next word as the name, whatever it is, and git
     /// refuses a name that starts with a dash.</summary>
@@ -2716,17 +2929,17 @@ public sealed partial class Git
         // -f takes out a file changed again since it was added too, which --cached leaves on disk as it is now.
         GitResult unadded = staged.Length == 0 ? restored : await OnFilesAsync(["rm", "--cached", "-q", "-f", "--ignore-unmatch"], staged);
         restored = restored.Succeeded ? unadded : restored;
-        List<string> kept =
+        List<Words> kept =
         [
-            .. ownChanges.Select(c => $"{c.Name} was left as it is: a submodule's own changes are rolled back in it"),
-            .. checksOut ? [] : submodules.Select(c => $"{c.Name} was left checked out as it is: a submodule is checked out at the commit recorded only in a trusted folder"),
+            .. ownChanges.Select(c => GitWords.SubmoduleLeft(Words.Verbatim(c.Name))),
+            .. checksOut ? [] : submodules.Select(c => GitWords.SubmoduleLeftCheckedOut(Words.Verbatim(c.Name))),
         ];
         if (kept.Count == 0)
         {
             return restored;
         }
-        string[] reasons = [.. restored.Succeeded ? [] : new[] { restored.Message }, .. kept];
-        return new GitResult(restored.Succeeded ? 1 : restored.Code, restored.Output, string.Join('\n', reasons));
+        Words[] reasons = [.. restored.Succeeded ? [] : new[] { restored.Said }, .. kept];
+        return GitResult.Refusal(reasons.Aggregate(Clauses.Below), restored.Succeeded ? 1 : restored.Code, restored.Output);
     }
 
     /// <summary>How often a rollback tries a file, half a second apart: on Windows, another program holding it open (a
@@ -2934,7 +3147,8 @@ public sealed partial class Git
     {
         ["checkout"] = [], ["switch"] = [], ["restore"] = ["--staged"], ["reset"] = [], ["merge"] = [], ["rebase"] = [], ["pull"] = [],
         ["stash"] = ["list", "show"], ["cherry-pick"] = [], ["revert"] = [], ["am"] = [], ["apply"] = ["--cached", "--check", "--stat", "--numstat", "--summary"],
-        ["rm"] = ["--cached"], ["mv"] = [], ["clean"] = ["-n", "--dry-run"], ["read-tree"] = [], ["checkout-index"] = [],
+        ["rm"] = ["--cached"], ["mv"] = [], ["clean"] = ["-n", "--dry-run"], ["read-tree"] = ["-n", "--dry-run"], ["checkout-index"] = [],
+        ["submodule"] = ["status", "summary"],
     };
 
     /// <summary>How many of Passenger's git commands writing a work tree run now, and when the last one ended (a
@@ -3023,7 +3237,7 @@ public sealed partial class Git
             {
                 Prompting.Heard(ran.Error);
             }
-            return (new GitResult(ran.ExitCode, string.Empty, ran.Error, prompting?.Refused), ran.Output);
+            return (new GitResult(ran.ExitCode, string.Empty, ran.Error, prompting?.Refused?.English) { Why = prompting?.Refused }, ran.Output);
         }
         catch (System.ComponentModel.Win32Exception unstarted)
         {
@@ -3104,24 +3318,24 @@ public sealed partial class Git
     private const int Withheld = -2;
 
     /// <summary>Why a call has no answer from git where what it wrote could not be read, in the system's words.</summary>
-    internal static GitResult ReadFailure(IOException failed) => new(Unread, string.Empty, $"git's output could not be read: {failed.Message}");
+    internal static GitResult ReadFailure(IOException failed) => GitResult.Refusal(GitWords.OutputUnread(SystemFailures.Of(failed)), Unread);
 
     /// <summary>Why git did not start, in the system's words: as git not installed only where the system found no file to
     /// run (ENOENT, or on Windows no such file or path), else as git that could not be started.</summary>
     internal static GitResult StartFailure(System.ComponentModel.Win32Exception failed) =>
         failed.NativeErrorCode == 2 || (OperatingSystem.IsWindows() && failed.NativeErrorCode == 3)
-            ? new GitResult(Absent, string.Empty, $"git is not installed: {failed.Message}")
-            : new GitResult(Unstarted, string.Empty, $"git could not be started: {failed.Message}");
+            ? GitResult.Refusal(GitWords.NotInstalledWhy(SystemFailures.Of(failed)), Absent)
+            : GitResult.Refusal(GitWords.CouldNotStart(SystemFailures.Of(failed)), Unstarted);
 
     /// <summary>Why a call has no answer from git where the folder it was asked of is not there: git was not run, never
     /// that git is not installed, though a start there fails on macOS and Linux as one of a program not found does.</summary>
-    internal static GitResult Gone(string folder) => new(Unstarted, string.Empty, $"git was not run in {folder}, which is not there");
+    internal static GitResult Gone(string folder) => GitResult.Refusal(GitWords.NotRunInGone(Words.Verbatim(folder)), Unstarted);
 
     private static GitResult NotInstalled =>
-        new(Absent, string.Empty, OperatingSystem.IsMacOS() ? "git is not installed: xcode-select --install installs it" : "git is not installed");
+        GitResult.Refusal(OperatingSystem.IsMacOS() ? GitWords.NotInstalledInstalls(Words.Verbatim("xcode-select --install")) : GitWords.NotInstalled, Absent);
 
     /// <summary>Why no git can be run here, in the words a call would fail with: it is not installed; null where one is.</summary>
-    public static async Task<string?> MissingAsync() => await Programs.GitAsync() is null ? NotInstalled.Error : null;
+    public static async Task<Words?> MissingAsync() => await Programs.GitAsync() is null ? NotInstalled.Why : null;
 
     /// <summary>What git exits with when what it is asked for is not there (a file at a revision, an upstream, a first
     /// commit, a working tree): the answer no to a question, which the log leaves out.</summary>
@@ -3141,7 +3355,7 @@ public sealed partial class Git
         bool makes = CommandAt(arguments) is >= 0 and int at && arguments[at] is "clone" or "init";
         if (!makes && !WorkspaceTrust.Trusts(folder) && await UntrustedGit.FitAsync(start, git, folder) is { } why)
         {
-            return (null, Directory.Exists(folder) ? new GitResult(Withheld, string.Empty, why) : Gone(folder));
+            return (null, Directory.Exists(folder) ? GitResult.Refusal(why, Withheld) : Gone(folder));
         }
         // Git never stops to ask on a terminal: it has none (ChildProcesses), and this keeps it from looking for one.
         start.Environment[GitVariables.TerminalPrompt] = "0";

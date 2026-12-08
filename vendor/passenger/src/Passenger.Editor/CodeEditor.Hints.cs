@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Media;
 using Avalonia.Media.TextFormatting;
@@ -7,10 +8,10 @@ using Passenger.Text;
 namespace Passenger.Editor;
 
 /// <summary>Inlay hints (parameter and type names): a label on a chip inside a line, part of no document. The line is
-/// drawn in pieces, each moved right by the hints before it, so every column's x and every x's column go through
-/// <see cref="XWith"/> and <see cref="ColumnWith"/>. The hints at an offset are a place of their own for the caret
-/// (<see cref="leaning"/>). An input method's composition is one more gap, where the primary caret
-/// stands, so the text after it moves aside as typed text would.</summary>
+/// drawn in pieces, each moved right by the hints before it, so every column's x, every x's column and every range's
+/// stretches go through <see cref="XWith"/>, <see cref="ColumnWith"/> and <see cref="Across"/>. The hints at an offset
+/// are a place of their own for the caret (<see cref="leaning"/>). An input method's composition is one more gap, where
+/// the primary caret stands, so the text after it moves aside as typed text would.</summary>
 public sealed partial class CodeEditor
 {
     private TextRunProperties? hintRun;
@@ -23,6 +24,9 @@ public sealed partial class CodeEditor
 
     /// <summary>What the next <see cref="SetSelections"/> leaves in <see cref="leaning"/>: set by a step across hints.</summary>
     private HashSet<int>? nextLeaning;
+
+    /// <summary>The stretches <see cref="Across"/> found last, made again for each range.</summary>
+    private readonly List<(double From, double To)> acrossBoxes = [];
 
     /// <summary>Whether parameter name hints are drawn; off, the lines stand as typed.</summary>
     public bool ShowParameterHints
@@ -222,10 +226,11 @@ public sealed partial class CodeEditor
         return leaning.Contains(offset) ? !natural : natural;
     }
 
-    /// <summary>Left or Right over hints and soft wraps: the hints at an offset are one place of their own, and so is
-    /// the end of a row a line wraps after, so a caret before them steps to after them (Right) and back (Left) without
-    /// moving in the text, and one stepping onto such an offset stands on the near side of them. Where a row wraps, the
-    /// end of the row before comes first, then the next row's start, then its hints.</summary>
+    /// <summary>Left or Right over hints, soft wraps, folds and changes of direction: the hints at an offset are one place of
+    /// their own, and so is the end of a row a line wraps after (coming before the next row's start, then its hints), so a
+    /// caret before them steps to after them and back without moving in the text, and one stepping onto such an offset, or
+    /// where the text turns, stands beside what it passed. A placeholder is stepped over whole, from its line's end to the
+    /// place after it and back, the fold left folded.</summary>
     private void StepHorizontally(TextSnapshot text, bool forward, bool extend)
     {
         document.BreakUndoGroup();
@@ -242,7 +247,7 @@ public sealed partial class CodeEditor
             bool beforeWrap = LeansBack(caret);
             int to;
             bool toAfter;
-            if (forward && beforeWrap)
+            if (forward && beforeWrap && IsWrapAt(text, caret))
             {
                 // From the end of the row before a wrap to the start of the next, before its hints.
                 to = caret;
@@ -252,6 +257,17 @@ public sealed partial class CodeEditor
             {
                 to = caret;
                 toAfter = forward;
+            }
+            else if (forward && PastFold(text, caret) is var past && past != caret)
+            {
+                to = past;
+                toAfter = false;
+            }
+            else if (!forward && FoldBefore(text, caret) is int folded)
+            {
+                // Back to the line's end, after any hints there, which the placeholder follows.
+                to = text.GetLine(folded).End;
+                toAfter = true;
             }
             else if (!forward && !beforeWrap && IsWrapAt(text, caret))
             {
@@ -264,7 +280,8 @@ public sealed partial class CodeEditor
                 to = forward ? TextNavigation.NextGrapheme(text, caret) : TextNavigation.PreviousGrapheme(text, caret);
                 // At either end of the text there is nowhere to go: the caret keeps its side.
                 toAfter = to == caret ? after : !forward;
-                if (forward && to != caret && IsWrapAt(text, to))
+                // Stepped forward onto a wrap or a change of direction, it stands against the character it passed.
+                if (forward && to != caret && (IsWrapAt(text, to) || TurnsAt(text, to)))
                 {
                     (wrapLean ??= []).Add(to);
                 }
@@ -308,7 +325,7 @@ public sealed partial class CodeEditor
     private RowSpan? RowSpanAt(TextSnapshot text, Point point)
     {
         (int line, int row) = Rows.LineOfRow(RowAtY(point.Y));
-        return line < 0 || line >= text.LineCount ? null : RowSpanOf(text, line, row);
+        return line < 0 || line >= text.LineCount || row < 0 ? null : RowSpanOf(text, line, row);
     }
 
     /// <summary>The carets for a click at an offset, standing on the side of the hints there that the click was nearer.</summary>
@@ -362,10 +379,91 @@ public sealed partial class CodeEditor
         return x;
     }
 
-    /// <summary>The column nearest an x on a line with hints; an x over a hint is the column the hint stands at.</summary>
-    private static int ColumnWith(LineView layout, Gap[] gaps, double x, int length)
+    /// <summary>The stretches a range of the text covers across a row, left to right, the range held to the row: from its
+    /// start's x to its end's, the end's before any hint there; on a row whose text is laid out of its order (right-to-left
+    /// text in it), each stretch the row draws the range's characters in, moved right by the hints left of it. A range
+    /// running on through the line break also fills from the row's end to <paramref name="edge"/>. Read before the next
+    /// call, which makes them again.</summary>
+    private ReadOnlySpan<(double From, double To)> Across(LineView view, Gap[] gaps, double left, int start, int end, double? edge = null)
+    {
+        RowSpan span = view.Span;
+        int from = Math.Max(start, span.Start) - span.Start;
+        int to = Math.Min(end, span.End) - span.Start;
+        List<(double From, double To)> boxes = acrossBoxes;
+        boxes.Clear();
+        if (!view.Reordered)
+        {
+            boxes.Add((left + XWith(view, gaps, from), edge ?? left + XWith(view, gaps, to, afterHints: false)));
+            return CollectionsMarshal.AsSpan(boxes);
+        }
+        if (to > from)
+        {
+            view.Bounds(from, to, boxes);
+            Span<(double From, double To)> laid = CollectionsMarshal.AsSpan(boxes);
+            for (int i = 0; i < laid.Length; i++)
+            {
+                (double x1, double x2) = laid[i];
+                laid[i] = (left + x1 + HintsLeftOf(view, gaps, x1, pastHints: true), left + x2 + HintsLeftOf(view, gaps, x2, pastHints: false));
+            }
+        }
+        else if (edge is null)
+        {
+            double x = left + XWith(view, gaps, from);
+            boxes.Add((x, x));
+        }
+        if (edge is double through)
+        {
+            // A row's last column stands at its right end however its text is laid out.
+            boxes.Add((left + XWith(view, gaps, span.Length, afterHints: false), through));
+        }
+        return Joined(boxes);
+    }
+
+    /// <summary>Stretches laid left to right with those that touch or overlap made one, so a range is filled once wherever
+    /// it runs on across a change of direction.</summary>
+    private static ReadOnlySpan<(double From, double To)> Joined(List<(double From, double To)> boxes)
+    {
+        Span<(double From, double To)> all = CollectionsMarshal.AsSpan(boxes);
+        int last = 0;
+        for (int i = 1; i < all.Length; i++)
+        {
+            if (all[i].From <= all[last].To + Slack)
+            {
+                all[last].To = Math.Max(all[last].To, all[i].To);
+            }
+            else
+            {
+                all[++last] = all[i];
+            }
+        }
+        return all[..Math.Min(all.Length, last + 1)];
+    }
+
+    /// <summary>How far the hints left of an x on a row move it right: those standing before it, and with
+    /// <paramref name="pastHints"/> those standing at it.</summary>
+    private static double HintsLeftOf(LineView layout, Gap[] gaps, double x, bool pastHints)
     {
         double shift = 0;
+        foreach (Gap gap in gaps)
+        {
+            double at = layout.DistanceOf(gap.Column);
+            if (at < x - Slack || (pastHints && at <= x + Slack))
+            {
+                shift += gap.Width;
+            }
+        }
+        return shift;
+    }
+
+    /// <summary>The column nearest an x on a line with hints; an x over a hint is the column the hint stands at.</summary>
+    private static int ColumnWith(LineView layout, Gap[] gaps, double x, int length) => ColumnWith(layout, gaps, x, length, out _);
+
+    /// <summary><see cref="ColumnWith(LineView, Gap[], double, int)"/>, and whether the x is on the trailing side of the
+    /// character before the column (<paramref name="back"/>).</summary>
+    private static int ColumnWith(LineView layout, Gap[] gaps, double x, int length, out bool back)
+    {
+        double shift = 0;
+        back = false;
         foreach (Gap gap in gaps)
         {
             double at = layout.DistanceOf(gap.Column) + shift;
@@ -379,7 +477,39 @@ public sealed partial class CodeEditor
             }
             shift += gap.Width;
         }
-        return Math.Clamp(layout.ColumnAt(x - shift), 0, length);
+        return Math.Clamp(layout.ColumnAt(x - shift, out back), 0, length);
+    }
+
+    /// <summary>Where a caret at a column stands against the character before it on a row whose text changes direction
+    /// there: that character's trailing edge as the row draws it, moved right by the hints left of it; null where the row's
+    /// text is in its order or the column starts the row, the caret then standing where it stands either way.</summary>
+    private static double? EdgeBack(TextSnapshot text, RowSpan span, LineView view, Gap[] gaps, int column)
+    {
+        if (!view.Reordered || column <= 0)
+        {
+            return null;
+        }
+        int before = Math.Max(0, TextNavigation.PreviousGrapheme(text, span.Start + column) - span.Start);
+        double edge = view.EdgeAfter(before, column);
+        return edge + HintsLeftOf(view, gaps, edge, pastHints: false);
+    }
+
+    /// <summary>Whether the text changes direction at a column of a row, so a caret there stands in one of two places: against
+    /// the character before it, or before the one after.</summary>
+    private static bool TurnsAt(TextSnapshot text, RowSpan span, LineView view, Gap[] gaps, int column) =>
+        EdgeBack(text, span, view, gaps, column) is double back && Math.Abs(back - XWith(view, gaps, column, afterHints: false)) > Slack;
+
+    /// <summary>Whether the text turns at an offset (<see cref="TurnsAt(TextSnapshot, RowSpan, LineView, Gap[], int)"/>) on
+    /// the row it stands on, the row's start excepted.</summary>
+    private bool TurnsAt(TextSnapshot text, int offset)
+    {
+        (RowSpan span, _) = RowOfOffset(text, offset, beforeWrap: false);
+        if (offset <= span.Start || offset > span.End || IsHidden(span.Line))
+        {
+            return false;
+        }
+        LineView view = ViewOf(text, span);
+        return view.Reordered && TurnsAt(text, span, view, GapsOn(span), offset - span.Start);
     }
 
     private static double HintsWidth(Gap[] gaps)
@@ -477,8 +607,7 @@ public sealed partial class CodeEditor
         }
         double pad = metrics.CharWidth / 2;
         double start = x + (gap.PadLeft ? pad : 0);
-        Rect chip = new(start, y + 2, gap.Label.WidthIncludingTrailingWhitespace + pad, metrics.LineHeight - 4);
-        context.FillRectangle(palette.InlayHintBack, chip, 3);
+        DrawChip(context, start, gap.Label.WidthIncludingTrailingWhitespace + pad, y);
         gap.Label.Draw(context, new Point(start + pad / 2, y + (metrics.LineHeight - gap.Label.Height) / 2));
     }
 

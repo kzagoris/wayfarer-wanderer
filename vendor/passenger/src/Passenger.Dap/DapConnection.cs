@@ -75,6 +75,7 @@ public sealed class DapConnection : IAsyncDisposable
     /// <summary>An event with no handler of its own: its name and body; raised on any thread.</summary>
     public event Action<string, JsonElement>? EventReceived;
 
+    [VerbatimWords("a call made wrongly, which only a bug reaches and a bug report reads")]
     public void Start()
     {
         if (reading is not null)
@@ -141,7 +142,7 @@ public sealed class DapConnection : IAsyncDisposable
         }
         catch (Exception error) when (error is IOException or ObjectDisposedException)
         {
-            pending.Fail(seq, request => new DapException(request.Command, "the connection is closed"));
+            pending.Fail(seq, request => new DapException(request.Command, DebuggerWords.ConnectionClosed));
         }
         return answer;
     }
@@ -165,10 +166,11 @@ public sealed class DapConnection : IAsyncDisposable
                 }
             }
         }
-        FailPending("the connection is closed");
+        FailPending(DebuggerWords.ConnectionClosed);
         stopping.Dispose();
     }
 
+    [VerbatimWords("a debug adapter's or browser's message read wrongly, which the log names in English")]
     private static T Read<T>(JsonElement element)
     {
         if (element.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
@@ -292,12 +294,13 @@ public sealed class DapConnection : IAsyncDisposable
         {
             reader.Complete();
             inbox.Writer.TryComplete();
-            FailPending("the connection closed");
+            FailPending(DebuggerWords.ConnectionEnded);
         }
     }
 
     /// <summary>Reads each whole message at the front of what the reader holds (in one piece) where it lies, and gives the bytes
     /// they took; what is left waits for the rest of its message.</summary>
+    [VerbatimWords("a debug adapter's or browser's message read wrongly, which the log names in English")]
     private int ReadMessages(ReadOnlySpan<byte> held)
     {
         int consumed = 0;
@@ -331,6 +334,7 @@ public sealed class DapConnection : IAsyncDisposable
     }
 
     /// <summary>What ends a conversation whose header gives no length, quoting the header's start.</summary>
+    [VerbatimWords("a debug adapter's or browser's message read wrongly, which the log names in English")]
     private static IOException NoLength(ReadOnlySpan<byte> header)
     {
         string shown = Encoding.ASCII.GetString(header[..Math.Min(header.Length, 200)]);
@@ -341,6 +345,7 @@ public sealed class DapConnection : IAsyncDisposable
     /// message does not read, as one whose JSON does not.</summary>
     private static int Needed(JsonElement message, string name) => JsonMembers.Number(message, name) ?? throw Missing(name);
 
+    [VerbatimWords("a debug adapter's or browser's message read wrongly, which the log names in English")]
     private static FormatException Missing(string name) => new($"A DAP message's {name} is missing or no whole number");
 
     /// <summary>A message, read where it lies: a response straight into what its request waits for, with no document made of
@@ -359,8 +364,8 @@ public sealed class DapConnection : IAsyncDisposable
         if (heard.Success != true)
         {
             string? command = heard.Command;
-            string? why = heard.Message;
-            pending.Fail(seq, asked => new DapException(command ?? asked.Command, why ?? "failed"));
+            Words why = Said(heard.Body) ?? heard.Message ?? DebuggerWords.Failed;
+            pending.Fail(seq, asked => new DapException(command ?? asked.Command, why));
         }
         else if (pending.TryGet(seq, out Asked asked))
         {
@@ -386,10 +391,30 @@ public sealed class DapConnection : IAsyncDisposable
         }
     }
 
+    /// <summary>The words an error's answer gives in its body (<see cref="DapErrorBody"/>), null where it gives none, or none
+    /// that read.</summary>
+    private static Words? Said(ReadOnlySpan<byte> body)
+    {
+        if (body.IsEmpty)
+        {
+            return null;
+        }
+        try
+        {
+            return JsonSerializer.Deserialize<DapErrorBody>(body, Options)?.Error is { Format: not null } error ? error.Said : null;
+        }
+        catch (JsonException)
+        {
+            // Another adapter's body, of its own shape: its message says why.
+            return null;
+        }
+    }
+
     /// <summary>What a message's envelope says that its reading turns on, read from its bytes with no document of them: whether
     /// it is a response, and a response's request_seq, success, command, message and body's bytes (none where it has none).
     /// Each is read as <see cref="JsonMembers"/> reads a member, the last of its name, null where of another kind; a message
     /// whose JSON does not read throws.</summary>
+    [VerbatimWords("a debug adapter's or browser's message read wrongly, which the log names in English")]
     private readonly ref struct Heard(bool isResponse, int? requestSeq, bool? success, string? command, string? message, ReadOnlySpan<byte> body)
     {
         public bool IsResponse { get; } = isResponse;
@@ -523,7 +548,7 @@ public sealed class DapConnection : IAsyncDisposable
         {
             if (!handlers.TryGetValue(command, out Func<JsonElement, Task<object?>>? handler))
             {
-                throw new DapException(command, $"Request '{command}' is not supported.");
+                throw new DapException(command, DebuggerWords.RequestNotSupported(command));
             }
             body = await handler(JsonMembers.Value(request, "arguments") ?? default).ConfigureAwait(false);
         }
@@ -548,7 +573,9 @@ public sealed class DapConnection : IAsyncDisposable
             if (failed is not null)
             {
                 log?.Invoke($"DAP {command} failed: {failed}");
-                Write(new Envelope(pending.NextId(), "response"u8, seq, command, Success: false, Message: failed is DapException dap ? dap.Reason : failed.Message), "body"u8, null);
+                // A failure that kept its words answers with them as words too, so the client says them in its person's language.
+                Write(new Envelope(pending.NextId(), "response"u8, seq, command, Success: false, Message: failed is IWordedFailure worded ? worded.Why.English : failed.Message),
+                    "body"u8, failed is IWordedFailure { Why: { IsVerbatim: false } why } ? new DapErrorBody(DapMessage.Of(why)) : null);
             }
         }
         catch (Exception error) when (error is IOException or ObjectDisposedException)
@@ -563,14 +590,18 @@ public sealed class DapConnection : IAsyncDisposable
 
     /// <summary>Fails every request waiting, and each asked from now on, named by its command, since a request failed
     /// this way may be heard of only from the finalizer, with no stack to say whose it was.</summary>
-    private void FailPending(string why) => pending.End(asked => new DapException(asked.Command, why));
+    private void FailPending(Words why) => pending.End(asked => new DapException(asked.Command, why));
 }
 
-/// <summary>A request the other end answered with an error, or could not answer.</summary>
-public sealed class DapException(string command, string reason) : Exception($"{command}: {reason}")
+/// <summary>A request the other end answered with an error, or could not answer: its words (<see cref="Why"/>) said in each
+/// reader's language where the other end gave them as words (<see cref="DapMessage"/>), as written where it gave a string.</summary>
+public sealed class DapException(string command, Words reason) : Exception($"{command}: {reason.English}"), IWordedFailure
 {
     public string Command { get; } = command;
 
+    /// <summary>The other end's words alone, without the command, in English, as a log and an agent read them.</summary>
+    public string Reason => Why.English;
+
     /// <summary>The other end's words alone, without the command.</summary>
-    public string Reason { get; } = reason;
+    public Words Why { get; } = reason;
 }

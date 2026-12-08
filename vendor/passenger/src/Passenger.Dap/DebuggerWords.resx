@@ -1,0 +1,1786 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="NothingDebugged" xml:space="preserve">
+    <value>Nothing is being debugged</value>
+    <comment>Why a debugger action can't act: no program is being debugged. Said alike by the debugger's answer and the window's refusal.</comment>
+  </data>
+  <data name="NotAMember" xml:space="preserve">
+    <value>A data breakpoint watches a field or property of an object, or an element of an array, and this is neither</value>
+    <comment>Why a data breakpoint can't be set on a value: it is a local, a watch or a result, not a member of another.</comment>
+  </data>
+  <data name="ConnectionClosed" xml:space="preserve">
+    <value>the connection is closed</value>
+    <comment>Why a request to the debugger, or from it, failed: the conversation between the window and the debugger has ended.</comment>
+  </data>
+  <data name="ConnectionEnded" xml:space="preserve">
+    <value>the connection closed</value>
+    <comment>Why the requests still waiting failed: the conversation between the window and the debugger ended as they waited.</comment>
+  </data>
+  <data name="RequestNotSupported" xml:space="preserve">
+    <value>Request ''{command}'' is not supported.</value>
+    <comment>The debugger's answer to a request it does not take; {command} is the protocol's request name, as written.</comment>
+  </data>
+  <data name="Failed" xml:space="preserve">
+    <value>failed</value>
+    <comment>What a failed request is said to have come to where the debugger gave no reason.</comment>
+  </data>
+  <data name="HitCountUnread" xml:space="preserve">
+    <value>The hit count "{written}" is not one the debugger can read: a hit count is a number from 1, alone or after == (equal to), &gt; (greater than), &gt;= (greater than or equal to), &lt; (less than), &lt;= (less than or equal to) or % (multiple of).</value>
+    <comment>Why a breakpoint is refused: its hit count, {written} as the person typed it, does not read; the symbols stay as written.</comment>
+  </data>
+  <data name="ConditionUnreadStopped" xml:space="preserve">
+    <value>The condition ''{condition}'' could not be evaluated, so {named} stopped: {why}</value>
+    <comment>A breakpoint's word once a hit's condition could not be told: {condition} as written, {named} the breakpoint as ConditionUnreadStopped names it (the breakpoint, the breakpoint on …), {why} the evaluation's failure.</comment>
+  </data>
+  <data name="ConditionUnreadSnapshot" xml:space="preserve">
+    <value>The condition ''{condition}'' could not be evaluated, so a snapshot was taken: {why}</value>
+    <comment>A snapshot point's word once a hit's condition could not be told: {condition} as written, {why} the evaluation's failure.</comment>
+  </data>
+  <data name="SnapshotLimitReached" xml:space="preserve">
+    <value>Took its {limit, plural, one {# snapshot} other {# snapshots}}, so its later hits pass by until debugging starts again</value>
+    <comment>A snapshot point once it has taken as many snapshots as it was given.</comment>
+  </data>
+  <data name="LogBraceMisread" xml:space="preserve">
+    <value>A brace in a log message is written \'{' or \'}', not "{doubled}": braces hold an expression read at each hit, as in count is '{count}'.</value>
+    <comment>Why a tracepoint's message is refused: {doubled} is a brace written twice; the backslashes, braces and count is {count} stay as written.</comment>
+  </data>
+  <data name="DisplayBraceMisread" xml:space="preserve">
+    <value>A brace in a [DebuggerDisplay] is written \'{' or \'}', not "{doubled}": braces hold an expression read on the value, as in Count = '{Items.Count}'.</value>
+    <comment>A value's row in Variables where its type's [DebuggerDisplay] writes a brace twice, shown in place of the value: {doubled} is the brace written twice; [DebuggerDisplay], the backslashes, braces and Count = {Items.Count} stay as written.</comment>
+  </data>
+  <data name="NoModuleYet" xml:space="preserve">
+    <value>No module loaded yet holds this file's code: the breakpoint binds as one loads</value>
+    <comment>Why a breakpoint is not bound yet, while the program runs: none of its loaded assemblies holds the file's code.</comment>
+  </data>
+  <data name="NoCode" xml:space="preserve">
+    <value>Its line has no code to stop at in the program as built: put the breakpoint on a line with a statement</value>
+    <comment>Why a breakpoint will not be hit: its line has no code in the program as built.</comment>
+  </data>
+  <data name="PassedOverByJustMyCode" xml:space="preserve">
+    <value>Its method is marked [DebuggerStepThrough], [DebuggerNonUserCode] or [DebuggerHidden], which Just My Code passes over: turn Just My Code off to stop there</value>
+    <comment>Why a breakpoint will not be hit: Just My Code passes over its method; the attribute names stay as written.</comment>
+  </data>
+  <data name="Decompiling" xml:space="preserve">
+    <value>Decompiling {assembly}</value>
+    <comment>The debugger's long work, shown while it lasts: an assembly that ships no symbols decompiled to show its code; {assembly} its name as written (System.Private.CoreLib).</comment>
+  </data>
+  <data name="FetchingSymbols" xml:space="preserve">
+    <value>Downloading the symbols of {assembly}</value>
+    <comment>The debugger's long work, shown while it lasts: an assembly's symbols downloaded from a symbol server the person allows, to show its code; {assembly} its name as written (Newtonsoft.Json).</comment>
+  </data>
+  <data name="NoSourceHeld" xml:space="preserve">
+    <value>The debugger holds no text of this document: its module was unloaded or its symbols carry none</value>
+    <comment>Why a library document's text was not given: the reference the debugger gave no longer names text it holds.</comment>
+  </data>
+  <data name="CouldNotBind" xml:space="preserve">
+    <value>The debugger could not bind it: {why}</value>
+    <comment>Why a breakpoint will not be hit: binding it failed; {why} the runtime's reason.</comment>
+  </data>
+  <data name="FunctionBindFailed" xml:space="preserve">
+    <value>Error binding function breakpoint: {why}</value>
+    <comment>Why a method breakpoint will not be hit: binding it failed; {why} the runtime's reason.</comment>
+  </data>
+  <data name="NoMatchingFunction" xml:space="preserve">
+    <value>The breakpoint will not currently be hit. No matching function has been loaded.</value>
+    <comment>Why a breakpoint will not be hit yet: the method holding it has not loaded.</comment>
+  </data>
+  <data name="NotProcessed" xml:space="preserve">
+    <value>Breakpoint has not been processed by the debugger.</value>
+    <comment>A breakpoint set before the program is there: it binds once the program loads its code.</comment>
+  </data>
+  <data name="NoFunctionMatches" xml:space="preserve">
+    <value>No functions matching ''{name}'' were found.</value>
+    <comment>Why a method breakpoint will not be hit: no loaded method has the name, {name} as written.</comment>
+  </data>
+  <data name="FunctionNameEmpty" xml:space="preserve">
+    <value>Function name cannot be empty.</value>
+    <comment>Why a method breakpoint is refused: it names no method.</comment>
+  </data>
+  <data name="ParametersNotClosed" xml:space="preserve">
+    <value>The function parameter list is not closed.</value>
+    <comment>Why a method breakpoint is refused: its parameter list has no closing parenthesis.</comment>
+  </data>
+  <data name="GenericNotClosed" xml:space="preserve">
+    <value>Generic name ''{name}'' is not closed.</value>
+    <comment>Why a method breakpoint is refused: a generic name, {name} as written, has no closing angle bracket.</comment>
+  </data>
+  <data name="GenericTypeNotClosed" xml:space="preserve">
+    <value>Generic type ''{name}'' is not closed.</value>
+    <comment>Why a method breakpoint is refused: a generic parameter type, {name} as written, has no closing angle bracket.</comment>
+  </data>
+  <data name="UnexpectedAngle" xml:space="preserve">
+    <value>Unexpected ''&gt;''.</value>
+    <comment>Why a method breakpoint is refused: an angle bracket closes nothing.</comment>
+  </data>
+  <data name="NameOrParameterMissing" xml:space="preserve">
+    <value>A name or parameter is missing.</value>
+    <comment>Why a method breakpoint is refused: a dot or a comma has nothing after it.</comment>
+  </data>
+  <data name="NotAParameterType" xml:space="preserve">
+    <value>''{written}'' is not a parameter's type.</value>
+    <comment>Why a method breakpoint is refused: {written}, among its parameters, names no type.</comment>
+  </data>
+  <data name="NotAnArrayType" xml:space="preserve">
+    <value>Array type ''{written}'' is not a type and its rank.</value>
+    <comment>Why a method breakpoint is refused: {written}, among its parameters, is no array type.</comment>
+  </data>
+  <data name="TupleNotClosed" xml:space="preserve">
+    <value>Tuple type ''{written}'' is not closed.</value>
+    <comment>Why a method breakpoint is refused: a tuple type among its parameters, {written}, has no closing parenthesis.</comment>
+  </data>
+  <data name="TupleTooShort" xml:space="preserve">
+    <value>Tuple type ''{written}'' has fewer than two elements.</value>
+    <comment>Why a method breakpoint is refused: a tuple type among its parameters, {written}, has one element.</comment>
+  </data>
+  <data name="ConditionTooDeep" xml:space="preserve">
+    <value>The condition nests deeper than the debugger reads.</value>
+    <comment>Why a breakpoint is refused: its condition nests too deeply to read.</comment>
+  </data>
+  <data name="LambdaInCondition" xml:space="preserve">
+    <value>Lambda expressions are not supported in breakpoint conditions.</value>
+    <comment>Why a breakpoint is refused: its condition holds a lambda.</comment>
+  </data>
+  <data name="ConditionNotABool" xml:space="preserve">
+    <value>it is not a bool</value>
+    <comment>Why a breakpoint's condition could not be told: its value is not true or false; bool is C#'s keyword.</comment>
+  </data>
+  <data name="TheBreakpoint" xml:space="preserve">
+    <value>the breakpoint</value>
+    <comment>A line or method breakpoint, as ConditionUnreadStopped names it.</comment>
+  </data>
+  <data name="TheBreakpointOn" xml:space="preserve">
+    <value>the breakpoint on {thrown}</value>
+    <comment>An exception breakpoint, as ConditionUnreadStopped names it; {thrown} the exception's type.</comment>
+  </data>
+  <data name="SnapshotLimitOutOfRange" xml:space="preserve">
+    <value>A snapshot point takes from 1 to {most, number} snapshots, not {asked, number}.</value>
+    <comment>Why a snapshot point is refused: its limit, {asked}, is out of range.</comment>
+  </data>
+  <data name="ExpressionTooDeep" xml:space="preserve">
+    <value>The expression {expression} nests deeper than the debugger reads.</value>
+    <comment>Why a snapshot point is refused: one of its expressions, {expression} as written, nests too deeply to read.</comment>
+  </data>
+  <data name="ExpressionNestedTooDeep" xml:space="preserve">
+    <value>The expression nests deeper than the debugger reads</value>
+    <comment>Why an expression is not evaluated: it nests too deeply to read.</comment>
+  </data>
+  <data name="AddressNotCompiled" xml:space="preserve">
+    <value>The address expression could not be compiled</value>
+    <comment>Why the memory view goes to no address: what was typed does not compile.</comment>
+  </data>
+  <data name="AddressNull" xml:space="preserve">
+    <value>The address expression resolved to null</value>
+    <comment>Why the memory view goes to no address: what was typed is null.</comment>
+  </data>
+  <data name="EvaluationError" xml:space="preserve">
+    <value>error: {why}</value>
+    <comment>A value that could not be read, as its row shows it: {why} the compiler's errors, the debugger's refusal or what the program threw.</comment>
+  </data>
+  <data name="NotEvaluated" xml:space="preserve">
+    <value>Not evaluated: the program went on</value>
+    <comment>Why a value was not read: the program went on before its evaluation ran or ended.</comment>
+  </data>
+  <data name="NeedsThreads" xml:space="preserve">
+    <value>it probably needs another thread to run, which stays paused while it does</value>
+    <comment>Why an evaluation run with the other threads held may not end, after what came of it.</comment>
+  </data>
+  <data name="HeldUnfinishedOnThread" xml:space="preserve">
+    <value>An evaluation that could not be stopped is held unfinished on this thread, so no other can run on it until it returns: {needs}</value>
+    <comment>Why an evaluation does not run: one before it on the thread is still held; {needs} is NeedsThreads.</comment>
+  </data>
+  <data name="WentOnBeforeEvaluationEnded" xml:space="preserve">
+    <value>The program went on before the evaluation ended</value>
+    <comment>Why a value was not read: the program went on while its evaluation ran.</comment>
+  </data>
+  <data name="AnEvaluation" xml:space="preserve">
+    <value>an evaluation</value>
+    <comment>An evaluation whose method is not known, as ImplicitOffStopped and ImplicitOffHeld name it.</comment>
+  </data>
+  <data name="TheEvaluationOf" xml:space="preserve">
+    <value>the evaluation of {method}</value>
+    <comment>An evaluation, as ImplicitOffStopped and ImplicitOffHeld name it; {method} the method it ran, as the call stack names it.</comment>
+  </data>
+  <data name="ImplicitOffStopped" xml:space="preserve">
+    <value>Implicit evaluation is disabled: {evaluation} took longer than {limit} and was stopped. It is enabled again once the program runs on</value>
+    <comment>Why values that run code are not read: {evaluation} (AnEvaluation, TheEvaluationOf) ran past its time, {limit}, and was stopped.</comment>
+  </data>
+  <data name="ImplicitOffHeld" xml:space="preserve">
+    <value>Implicit evaluation is disabled: {evaluation} took longer than {limit} and is held unfinished. It is enabled again once the program runs on</value>
+    <comment>Why values that run code are not read: {evaluation} (AnEvaluation, TheEvaluationOf) ran past its time, {limit}, and could not be stopped.</comment>
+  </data>
+  <data name="TookLonger" xml:space="preserve">
+    <value>The evaluation took longer than {limit}</value>
+    <comment>How an evaluation past its time begins to be said, {limit} its time.</comment>
+  </data>
+  <data name="TookLongerWithThreads" xml:space="preserve">
+    <value>The evaluation took longer than {limit} with every thread let go</value>
+    <comment>How an evaluation run with every thread let go, past its time, begins to be said, {limit} its time.</comment>
+  </data>
+  <data name="EvaluationStopped" xml:space="preserve">
+    <value>{took} and was stopped</value>
+    <comment>An evaluation past its time that was stopped; {took} is TookLonger or TookLongerWithThreads.</comment>
+  </data>
+  <data name="EvaluationNotStopped" xml:space="preserve">
+    <value>{took} and could not be stopped, as {why}, so it is held unfinished until the program runs on</value>
+    <comment>An evaluation past its time that could not be stopped; {took} is TookLonger or TookLongerWithThreads, {why} the reason (NoAbort…, AbortNotTaken, NotHeldToLook).</comment>
+  </data>
+  <data name="NeedingThreads" xml:space="preserve">
+    <value>{stopped}: {needs}</value>
+    <comment>An evaluation past its time with the other threads held: {stopped} what came of it (EvaluationStopped, EvaluationNotStopped), {needs} NeedsThreads.</comment>
+  </data>
+  <data name="AbortNotTaken" xml:space="preserve">
+    <value>the abort asked of it has not taken</value>
+    <comment>Why an evaluation past its time could not be stopped, after EvaluationNotStopped's as.</comment>
+  </data>
+  <data name="NotHeldToLook" xml:space="preserve">
+    <value>the program could not be held to look at it</value>
+    <comment>Why an evaluation past its time could not be stopped, after EvaluationNotStopped's as.</comment>
+  </data>
+  <data name="NoAbortInHandler" xml:space="preserve">
+    <value>it runs a catch or finally block</value>
+    <comment>Why an evaluation past its time could not be stopped, after EvaluationNotStopped's as.</comment>
+  </data>
+  <data name="NoAbortFramesUnread" xml:space="preserve">
+    <value>its frames could not be read</value>
+    <comment>Why an evaluation past its time could not be stopped, after EvaluationNotStopped's as.</comment>
+  </data>
+  <data name="NoAbortStateUnread" xml:space="preserve">
+    <value>its state could not be read</value>
+    <comment>Why an evaluation past its time could not be stopped, after EvaluationNotStopped's as.</comment>
+  </data>
+  <data name="NoAbortWaits" xml:space="preserve">
+    <value>it waits</value>
+    <comment>Why an evaluation past its time could not be stopped, after EvaluationNotStopped's as.</comment>
+  </data>
+  <data name="NoAbortOutsideManagedCode" xml:space="preserve">
+    <value>it runs outside managed code</value>
+    <comment>Why an evaluation past its time could not be stopped, after EvaluationNotStopped's as.</comment>
+  </data>
+  <data name="EvaluationMismatched" xml:space="preserve">
+    <value>The evaluation's end was another evaluation's</value>
+    <comment>Why a value was not read: the runtime ended an evaluation the debugger did not ask for.</comment>
+  </data>
+  <data name="EvaluationThrewNothing" xml:space="preserve">
+    <value>The evaluation threw, but the runtime gave no exception</value>
+    <comment>Why a value was not read: the program threw, and the runtime gave no exception to read.</comment>
+  </data>
+  <data name="EvaluationThrew" xml:space="preserve">
+    <value>Evaluation threw {type}: {message}</value>
+    <comment>Why a value was not read: the code it ran threw; {type} and {message} are the program's, as it wrote them.</comment>
+  </data>
+  <data name="EvaluationThrewType" xml:space="preserve">
+    <value>Evaluation threw {type}</value>
+    <comment>Why a value was not read: the code it ran threw; {type} is the program's, as it wrote it.</comment>
+  </data>
+  <data name="EvaluationInOptimizedCode" xml:space="preserve">
+    <value>Cannot evaluate expression because the code of the current method is optimized</value>
+    <comment>Why a value was not read: the runtime runs no evaluation in optimized code.</comment>
+  </data>
+  <data name="EvaluationAtUnsafePoint" xml:space="preserve">
+    <value>Cannot evaluate expression because a thread is stopped at a point where garbage collection is impossible, possibly because the code is optimized</value>
+    <comment>Why a value was not read: the runtime runs no evaluation where a thread is stopped.</comment>
+  </data>
+  <data name="EvaluationWhereStopped" xml:space="preserve">
+    <value>Cannot evaluate expression where the thread is stopped: {why}</value>
+    <comment>Why a value was not read: the runtime refused to run an evaluation; {why} the runtime's reason.</comment>
+  </data>
+  <data name="ExpressionTookTooLong" xml:space="preserve">
+    <value>The expression took too long to evaluate: it was stopped after {limit}</value>
+    <comment>Why a value was not read: the expression ran past its time, {limit}.</comment>
+  </data>
+  <data name="HeldUnfinishedNotReturned" xml:space="preserve">
+    <value>The evaluation held unfinished on this thread has not returned {limit} after every thread was let go, so no other can run on it until it does</value>
+    <comment>Why an evaluation does not run with every thread let go: the one held on its thread did not return within {limit}.</comment>
+  </data>
+  <data name="NoCurrentException" xml:space="preserve">
+    <value>No current exception is available</value>
+    <comment>Why $exception has no value: the thread is not stopped at an exception; $exception stays as written.</comment>
+  </data>
+  <data name="NoReturnedValue" xml:space="preserve">
+    <value>No call has returned a value since the last step</value>
+    <comment>Why $ReturnValue has no value: no call returned since the last step; $ReturnValue stays as written.</comment>
+  </data>
+  <data name="PassedABreakpoint" xml:space="preserve">
+    <value>a breakpoint</value>
+    <comment>What another thread passed over while an evaluation ran with every thread let go, listed in PassedOverWhileRunning.</comment>
+  </data>
+  <data name="PassedABreak" xml:space="preserve">
+    <value>a Debugger.Break()</value>
+    <comment>What another thread passed over while an evaluation ran with every thread let go, listed in PassedOverWhileRunning; Debugger.Break() stays as written.</comment>
+  </data>
+  <data name="PassedAStop" xml:space="preserve">
+    <value>a stop</value>
+    <comment>What another thread passed over while an evaluation ran with every thread let go, listed in PassedOverWhileRunning.</comment>
+  </data>
+  <data name="PassedAnException" xml:space="preserve">
+    <value>an exception ({thrown})</value>
+    <comment>What another thread passed over while an evaluation ran with every thread let go, listed in PassedOverWhileRunning; {thrown} the exception's type.</comment>
+  </data>
+  <data name="PassedOverWhileRunning" xml:space="preserve">
+    <value>While it ran with every thread let go, other threads passed over {passed}, which did not stop</value>
+    <comment>What an evaluation run with every thread let go says beside its value: {passed} lists what the other threads passed over.</comment>
+  </data>
+  <data name="RecordingRunsNoCode" xml:space="preserve">
+    <value>Not read: a recording runs none of the program's code</value>
+    <comment>Why a value a recording would run code to read is not read: a getter, a ToString, a debugger view.</comment>
+  </data>
+  <data name="SnapshotRunsNoCode" xml:space="preserve">
+    <value>Not read: a snapshot runs none of the program's code</value>
+    <comment>Why a value a snapshot would run code to read is not read: a getter, a ToString, a debugger view.</comment>
+  </data>
+  <data name="DataBreakpointsOnWindowsX64" xml:space="preserve">
+    <value>Data breakpoints are only available on Windows x64, the one system whose .NET runtime supports them; this is {system} on {processor}</value>
+    <comment>Why no data breakpoint can be set: the debugger runs elsewhere; {system} (macOS, Linux) and {processor} (Arm64) as the system names them.</comment>
+  </data>
+  <data name="DataWhileRunning" xml:space="preserve">
+    <value>The program is running: a data breakpoint is set on a value where it is paused</value>
+    <comment>Why a data breakpoint can't be set now: the program runs.</comment>
+  </data>
+  <data name="FromEarlierStop" xml:space="preserve">
+    <value>This value is from an earlier stop, and the program has run on since</value>
+    <comment>Why a value can't be acted on: it was read at a stop the program has gone on from.</comment>
+  </data>
+  <data name="DataNotStatic" xml:space="preserve">
+    <value>Static fields and properties are not supported</value>
+    <comment>Why a data breakpoint can't watch a value: it is static.</comment>
+  </data>
+  <data name="DataInDebuggerView" xml:space="preserve">
+    <value>These are the members its debugger view shows; its own are under {rawView}</value>
+    <comment>Why a data breakpoint can't watch a value: it is a debugger view's; {rawView} is the row holding the object's own members, as named.</comment>
+  </data>
+  <data name="CouldNotRead" xml:space="preserve">
+    <value>The debugger could not read {name}: {why}</value>
+    <comment>Why a value can't be acted on: reading it failed; {name} as named, {why} the runtime's reason.</comment>
+  </data>
+  <data name="DataNotInStruct" xml:space="preserve">
+    <value>Fields and properties of structs are not supported</value>
+    <comment>Why a data breakpoint can't watch a value: it is in a struct.</comment>
+  </data>
+  <data name="DataCustomSetter" xml:space="preserve">
+    <value>The breakpoint cannot be set. Data breakpoints for properties with custom setters are not supported.</value>
+    <comment>Why a data breakpoint can't watch a property: its setter is written by hand.</comment>
+  </data>
+  <data name="DataNoBackingField" xml:space="preserve">
+    <value>The breakpoint cannot be set. The property doesn't have a backing field.</value>
+    <comment>Why a data breakpoint can't watch a property: it stores nothing of its own.</comment>
+  </data>
+  <data name="MemberOn" xml:space="preserve">
+    <value>{member} on {owner}</value>
+    <comment>What a data breakpoint watches: {member}, a field or property, on {owner}, its object's type, as named.</comment>
+  </data>
+  <data name="DataNotOnHeap" xml:space="preserve">
+    <value>The breakpoint cannot be set. ''{name}'' cannot be found on the managed heap and cannot be tracked.</value>
+    <comment>Why a data breakpoint can't watch a value: it is in no object the debugger can follow; {name} as named.</comment>
+  </data>
+  <data name="DataTooLarge" xml:space="preserve">
+    <value>The breakpoint cannot be set. The hardware does not support monitoring of the requested number of bytes ({size, number}). The maximum number of bytes to track is {most, number}.</value>
+    <comment>Why a data breakpoint can't watch a value: it is wider than a debug register watches.</comment>
+  </data>
+  <data name="DataUnaligned" xml:space="preserve">
+    <value>The breakpoint cannot be set. The hardware watches {size, number} bytes only at an address that is a multiple of {size, number}, which ''{name}'' is not at.</value>
+    <comment>Why a data breakpoint can't watch a value: its address is not one the processor watches it at; {name} as named.</comment>
+  </data>
+  <data name="DataFromAnotherSession" xml:space="preserve">
+    <value>The data it watched is from another session</value>
+    <comment>Why a data breakpoint was refused: what it watched was found in an earlier debugging session.</comment>
+  </data>
+  <data name="DataTooMany" xml:space="preserve">
+    <value>The breakpoint cannot be set. The maximum number of data breakpoints for the current architecture is {most, number}.</value>
+    <comment>Why a data breakpoint was refused: every debug register watches already.</comment>
+  </data>
+  <data name="DataObjectCollected" xml:space="preserve">
+    <value>The object {watched} was in has been collected</value>
+    <comment>Why a data breakpoint stopped watching: its object is gone; {watched} is MemberOn.</comment>
+  </data>
+  <data name="DataCannotPin" xml:space="preserve">
+    <value>The program's runtime cannot pin the object to watch it: data breakpoints need .NET 5 or later</value>
+    <comment>Why a data breakpoint was refused: the program's runtime is too old.</comment>
+  </data>
+  <data name="TheDataBreakpointOn" xml:space="preserve">
+    <value>the data breakpoint on {watched}</value>
+    <comment>A data breakpoint, as ConditionUnreadStopped names it; {watched} is MemberOn.</comment>
+  </data>
+  <data name="SnapshotsOfDotnet" xml:space="preserve">
+    <value>Snapshot points are taken by Passenger's .NET debugger alone: this debugger stops or logs at a breakpoint</value>
+    <comment>A snapshot point set where the debugger is not Passenger's .NET one (a page's WebAssembly, GDScript): said alike by that debugger's answer and the window's refusal.</comment>
+  </data>
+  <data name="PageStopGone" xml:space="preserve">
+    <value>Those values are of a stop the page has gone on from</value>
+    <comment>Why a page's values are not read: the page went on from the stop they were read at.</comment>
+  </data>
+  <data name="GameStopGone" xml:space="preserve">
+    <value>Those values are of a stop the game has gone on from</value>
+    <comment>Why a Godot game's values are not read: the game went on from the stop they were read at.</comment>
+  </data>
+  <data name="PageReadsNoInput" xml:space="preserve">
+    <value>The page reads no input from the console</value>
+    <comment>Why what is typed in a browser session's console goes nowhere.</comment>
+  </data>
+  <data name="GameReadsNoInput" xml:space="preserve">
+    <value>{game} reads its input from the program that started it</value>
+    <comment>Why what is typed in a Godot game's console goes nowhere: another program started it; {game} the game's name.</comment>
+  </data>
+  <data name="ServerTakesNoMoreInput" xml:space="preserve">
+    <value>The development server takes no more input: {why}</value>
+    <comment>Why what is typed no longer reaches a Blazor app's development server; {why} the system's reason.</comment>
+  </data>
+  <data name="GameTakesNoMoreInput" xml:space="preserve">
+    <value>{game} takes no more input: {why}</value>
+    <comment>Why what is typed no longer reaches a Godot game; {game} its name, {why} the system's reason.</comment>
+  </data>
+  <data name="ProxyWatchesNoData" xml:space="preserve">
+    <value>.NET's browser debug proxy watches no data</value>
+    <comment>Why a browser session sets no data breakpoint.</comment>
+  </data>
+  <data name="GodotWatchesNoData" xml:space="preserve">
+    <value>Godot's debugger watches no data</value>
+    <comment>Why a GDScript session sets no data breakpoint.</comment>
+  </data>
+  <data name="NoProgramToLaunch" xml:space="preserve">
+    <value>No program to launch</value>
+    <comment>Why a session launched nothing: it was given no program.</comment>
+  </data>
+  <data name="CouldNotStart" xml:space="preserve">
+    <value>Could not start {program}: {why}</value>
+    <comment>Why a session's program did not start; {program} its file's name, {why} the system's reason.</comment>
+  </data>
+  <data name="NothingListened" xml:space="preserve">
+    <value>Nothing listened at {page} within {limit}, so there was no page to debug in the browser</value>
+    <comment>Why a Blazor app's browser half was not debugged: its address, {page}, took no connection within {limit}.</comment>
+  </data>
+  <data name="StoppedStarting" xml:space="preserve">
+    <value>the session was stopped as it started</value>
+    <comment>Why a debugging session's start failed: it was stopped (Stop, Detach, the window's close) before it was done.</comment>
+  </data>
+  <data name="BrowserNotDebugged" xml:space="preserve">
+    <value>The browser is not debugged</value>
+    <comment>Why a breakpoint in a page's code will not be hit: the session debugs no browser.</comment>
+  </data>
+  <data name="BrowserGaveNoId" xml:space="preserve">
+    <value>The browser gave the breakpoint no id</value>
+    <comment>Why a breakpoint in a page's code failed: the browser's answer named it by nothing.</comment>
+  </data>
+  <data name="PageNotLoadedCode" xml:space="preserve">
+    <value>The page has not loaded this code yet: it binds as the browser loads it</value>
+    <comment>Why a breakpoint in a page's code is not bound yet.</comment>
+  </data>
+  <data name="ProxyStopsNotByType" xml:space="preserve">
+    <value>In the browser, .NET's debug proxy stops at every exception or every one left unhandled, never by type</value>
+    <comment>Why a CLR exception breakpoint of a type is refused in a browser session.</comment>
+  </data>
+  <data name="PageFrameGone" xml:space="preserve">
+    <value>That frame is of a stop the page has gone on from</value>
+    <comment>Why a page's frame is not read: the page went on from the stop it was of.</comment>
+  </data>
+  <data name="PageRunning" xml:space="preserve">
+    <value>The page is running: its .NET code is read only while it is paused there</value>
+    <comment>Why an evaluation in a page was refused: the page runs.</comment>
+  </data>
+  <data name="PageNotAtException" xml:space="preserve">
+    <value>The page did not stop at an exception</value>
+    <comment>Why a page's exception is not read: it stopped elsewhere.</comment>
+  </data>
+  <data name="NotInGodotProject" xml:space="preserve">
+    <value>Not in the Godot project the game runs ({folder}), whose scripts alone it stops in</value>
+    <comment>Why a GDScript breakpoint will not be hit: its file is outside the game's project, {folder}.</comment>
+  </data>
+  <data name="NoScriptCode" xml:space="preserve">
+    <value>Line {line} has no code of the script's on it, and GDScript stops only at a line with code</value>
+    <comment>Why a GDScript breakpoint will not be hit: its line has no code; {line} its number, as written.</comment>
+  </data>
+  <data name="TheBreakpointOnScriptErrors" xml:space="preserve">
+    <value>the breakpoint on GDScript errors</value>
+    <comment>GDScript Errors' breakpoint, as ConditionUnreadStopped names it.</comment>
+  </data>
+  <data name="MomentLetGo" xml:space="preserve">
+    <value>Moment {index} is no longer kept: the recording let it go with the oldest</value>
+    <comment>Why a recorded moment is not shown: the recording let it go; {index} its number.</comment>
+  </data>
+  <data name="NoProgramPath" xml:space="preserve">
+    <value>Missing program path</value>
+    <comment>Why a launch failed: the client named no program.</comment>
+  </data>
+  <data name="UnknownConsole" xml:space="preserve">
+    <value>Invalid console type: ''{console}''</value>
+    <comment>Why a launch failed: the client asked for a console the debugger does not know; {console} as asked.</comment>
+  </data>
+  <data name="NoTerminalClient" xml:space="preserve">
+    <value>the client cannot start a program in a terminal ({console}); use {internal}</value>
+    <comment>Why a launch failed: a terminal was asked of a client that starts none; {console} and {internal} are the protocol's console names.</comment>
+  </data>
+  <data name="FailedToLaunch" xml:space="preserve">
+    <value>Failed to launch: {why}</value>
+    <comment>Why debugging did not start: the launch failed; {why} the reason.</comment>
+  </data>
+  <data name="NoProcessId" xml:space="preserve">
+    <value>Missing process ID</value>
+    <comment>Why an attach failed: the client named no process.</comment>
+  </data>
+  <data name="FailedToAttach" xml:space="preserve">
+    <value>Failed to attach: {why}</value>
+    <comment>Why debugging did not start: the attach failed; {why} the reason.</comment>
+  </data>
+  <data name="NoSourcePath" xml:space="preserve">
+    <value>Missing source path</value>
+    <comment>Why breakpoints were refused: the client named no file.</comment>
+  </data>
+  <data name="UnknownExceptionFilter" xml:space="preserve">
+    <value>Unknown exception breakpoint filter: ''{filter}''</value>
+    <comment>Why exception breakpoints were refused: a filter the debugger does not know; {filter} as asked.</comment>
+  </data>
+  <data name="ExceptionOptionsForClr" xml:space="preserve">
+    <value>Exception options are for CLR exceptions, not {kinds}</value>
+    <comment>Why exception breakpoints were refused: they named another kind of exception; {kinds} as asked.</comment>
+  </data>
+  <data name="DataStopsAtWrite" xml:space="preserve">
+    <value>A data breakpoint here stops at a write, not a {access}</value>
+    <comment>Why a data breakpoint was refused: it asked to stop at a read; {access} the protocol's access type.</comment>
+  </data>
+  <data name="TerminalNotStarted" xml:space="preserve">
+    <value>The client did not start {program} in its terminal within {limit}</value>
+    <comment>Why a launch in a terminal failed: the client did not answer in time; {program} the program's file name.</comment>
+  </data>
+  <data name="TerminalRefused" xml:space="preserve">
+    <value>The client could not start {program} in its terminal: {why}</value>
+    <comment>Why a launch in a terminal failed; {program} the program's file name, {why} the client's reason.</comment>
+  </data>
+  <data name="TerminalGaveNoProcess" xml:space="preserve">
+    <value>runInTerminal returned no process ID; use internalConsole, or a client that returns one.</value>
+    <comment>Why a launch in a terminal failed: the client named no process; runInTerminal and internalConsole are the protocol's names.</comment>
+  </data>
+  <data name="AddressOutsideSpace" xml:space="preserve">
+    <value>The memory address is outside the address space</value>
+    <comment>Why memory was not read: its address is past what the program can hold.</comment>
+  </data>
+  <data name="EventNotHandled" xml:space="preserve">
+    <value>the debugger could not handle a {kind} event: {why}</value>
+    <comment>Why the program stopped where its thread stands, or went on: handling one of the runtime's events failed; {kind} the event's name as the runtime names it (Breakpoint, CreateThread…), {why} the failure.</comment>
+  </data>
+  <data name="StepEventNotHandled" xml:space="preserve">
+    <value>the debugger could not handle the step's {kind} event: {why}</value>
+    <comment>Why a step stopped where its thread stands: handling the step's own event failed; {kind} the event's name as the runtime names it (StepComplete, FunctionRemapComplete…), {why} the failure.</comment>
+  </data>
+  <data name="ValueChanged" xml:space="preserve">
+    <value>Previous Value: {before}, New Value: {after}</value>
+    <comment>What a data breakpoint's stop says of the value it watches; {before} and {after} the program's values as the debugger shows them, ? where one could not be read.</comment>
+  </data>
+  <data name="DebuggingFailed" xml:space="preserve">
+    <value>the runtime's debugging of the program failed ({code}), so it can be debugged no further</value>
+    <comment>Why debugging ended: the runtime's own debugging of the program failed; {code} its error code as written (0x80004005).</comment>
+  </data>
+  <data name="ExceptionThrown" xml:space="preserve">
+    <value>Exception thrown: ''{type}'': ''{message}''</value>
+    <comment>An exception the program stopped at; {type} its type's full name and {message} its message, the program's, as written.</comment>
+  </data>
+  <data name="ExceptionThrownIn" xml:space="preserve">
+    <value>Exception thrown: ''{type}'' in {assembly}.dll: ''{message}''</value>
+    <comment>An exception the program stopped at; {type} its type's full name, {assembly} the assembly it was thrown in and {message} its message, the program's, as written.</comment>
+  </data>
+  <data name="ExceptionWithInner" xml:space="preserve">
+    <value>{thrown}
+ Inner exceptions found, see {row} in variables window for more details.
+ Innermost exception: {innermost}</value>
+    <comment>An exception the program stopped at, with inner exceptions; {thrown} the exception as ExceptionThrown says it, {row} the Variables row that shows it ($exception), {innermost} the innermost exception's type's full name.</comment>
+  </data>
+  <data name="ExceptionWithWhy" xml:space="preserve">
+    <value>{described}
+ {why}</value>
+    <comment>An exception the program stopped at, with why its properties' getters were not run; {described} the exception as ExceptionThrown says it.</comment>
+  </data>
+  <data name="ThrownDuringEvaluation" xml:space="preserve">
+    <value>It was thrown while the debugger ran code on another thread, so its thread is held where no code can run, and its properties cannot be read.</value>
+    <comment>Why an exception's getters were not run: it came on a thread held while an evaluation ran on another.</comment>
+  </data>
+  <data name="PropertyNotEvaluated" xml:space="preserve">
+    <value>Its {property} was not evaluated, nor what comes after it: {why}</value>
+    <comment>Why an exception's getter was not run; {property} the property's name (Message, Source, StackTrace), {why} the failure.</comment>
+  </data>
+  <data name="OutsideDotnet" xml:space="preserve">
+    <value>The page paused in the browser's own code, outside its .NET code: Continue lets it go on</value>
+    <comment>Why a WebAssembly page's stop shows no frame: it paused in the browser's code, outside its .NET code.</comment>
+  </data>
+  <data name="NoStepFromError" xml:space="preserve">
+    <value>Godot steps on from no script error: Continue goes on past it</value>
+    <comment>Why no step goes on from a Godot game's stop at a script error, which only Continue leaves.</comment>
+  </data>
+  <data name="AddressRunsCode" xml:space="preserve">
+    <value>Use an address expression that can be read without running the program</value>
+    <comment>Why the Memory view's address expression has no address: it would run the program's code.</comment>
+  </data>
+  <data name="AddressNotReferenced" xml:space="preserve">
+    <value>The expression must refer to an object or evaluate to a pointer or native integer (nint or nuint)</value>
+    <comment>Why the Memory view's address expression has no address: its value is no object, pointer or native integer; the type names stay as written.</comment>
+  </data>
+  <data name="NoAddress" xml:space="preserve">
+    <value>This value has no address in the paused program</value>
+    <comment>Why the Memory view's address expression has no address: the value is not in the program's memory.</comment>
+  </data>
+  <data name="InstructionUnsupported" xml:space="preserve">
+    <value>CIL opcode ''{opcode}'' at IL_{offset} is not supported yet</value>
+    <comment>Why an expression has no value: the debugger's interpreter does not run one of its compiled instructions yet; {opcode} the instruction's name (ldftn), {offset} where it stands as four hexadecimal digits.</comment>
+  </data>
+  <data name="InstructionFailed" xml:space="preserve">
+    <value>CIL execution failed at IL_{offset} ({opcode}): {failure}: {why}</value>
+    <comment>Why an expression has no value: running one of its compiled instructions failed; {offset} where it stands as four hexadecimal digits, {opcode} the instruction's name, {failure} the failure's type and {why} its message, as the runtime wrote them.</comment>
+  </data>
+  <data name="CastRefusedTo" xml:space="preserve">
+    <value>InvalidCastException: Cannot cast the debuggee value to ''{type}''</value>
+    <comment>Why an expression has no value: the program's value is not of the type it is cast to; {type} that type's name. InvalidCastException stays as written.</comment>
+  </data>
+  <data name="CastRefused" xml:space="preserve">
+    <value>InvalidCastException: Cannot cast the debuggee value to 'the requested type'</value>
+    <comment>Why an expression has no value: the program's value is not of the type it is cast to, whose name could not be read. InvalidCastException stays as written.</comment>
+  </data>
+  <data name="UnboxRefusedTo" xml:space="preserve">
+    <value>InvalidCastException: Cannot unbox the debuggee value to ''{type}''</value>
+    <comment>Why an expression has no value: the program's boxed value is not of the type it is unboxed to; {type} that type's name. InvalidCastException stays as written.</comment>
+  </data>
+  <data name="UnboxRefused" xml:space="preserve">
+    <value>InvalidCastException: Cannot unbox the debuggee value to 'the requested type'</value>
+    <comment>Why an expression has no value: the program's boxed value is not of the type it is unboxed to, whose name could not be read. InvalidCastException stays as written.</comment>
+  </data>
+  <data name="InterpolationCallUnhandled" xml:space="preserve">
+    <value>Unhandled interpolated-string call ''{call}''</value>
+    <comment>Why an expression has no value: the debugger does not run a call an interpolated string compiles to; {call} the type and method, as written.</comment>
+  </data>
+  <data name="SyntheticUnavailable" xml:space="preserve">
+    <value>Synthetic variable ''{name}'' is unavailable</value>
+    <comment>Why an expression has no value: it names a variable of the debugger's own ($exception, $1…) that holds nothing now; {name} as written.</comment>
+  </data>
+  <data name="ResultNotMade" xml:space="preserve">
+    <value>Failed to create evaluation result value type</value>
+    <comment>Why an expression has no value: the program made no value for its result to be written into.</comment>
+  </data>
+  <data name="ValueNotMaterialized" xml:space="preserve">
+    <value>Cannot materialize CIL value ''{kind}''</value>
+    <comment>Why an expression has no value: the debugger cannot make its value in the program; {kind} the kind of value, as .NET names it.</comment>
+  </data>
+  <data name="CannotMakeHere" xml:space="preserve">
+    <value>Cannot make a {kind} value here</value>
+    <comment>Why an expression has no value: the debugger cannot make a value of this kind in the program where it stands; {kind} the kind, as the runtime names it (I4, R8…).</comment>
+  </data>
+  <data name="ProgramMadeNoValue" xml:space="preserve">
+    <value>The program made no {kind} value</value>
+    <comment>Why an expression has no value: the program, asked to make a value for it, made none; {kind} the kind, as the runtime names it.</comment>
+  </data>
+  <data name="ValueNotWritable" xml:space="preserve">
+    <value>The program's {kind} value cannot be written</value>
+    <comment>Why an expression has no value: the value the program made for it cannot be written; {kind} the kind, as the runtime names it.</comment>
+  </data>
+  <data name="InitializingUnsupported" xml:space="preserve">
+    <value>Initializing this CIL type is not supported</value>
+    <comment>Why an expression has no value: the debugger cannot make a default value of a type it names.</comment>
+  </data>
+  <data name="DefaultValueNotMade" xml:space="preserve">
+    <value>Failed to create a default value type</value>
+    <comment>Why an expression has no value: the program made no default value of a type it names.</comment>
+  </data>
+  <data name="SyntheticStorageNotMade" xml:space="preserve">
+    <value>Failed to allocate synthetic variable storage</value>
+    <comment>Why an expression has no value: the program made no room for a variable of the debugger's own.</comment>
+  </data>
+  <data name="ArrayElementTypeUnresolved" xml:space="preserve">
+    <value>Failed to resolve the element type for array allocation</value>
+    <comment>Why an expression has no value: the type of an array's elements it makes could not be found in the program.</comment>
+  </data>
+  <data name="ArrayConstructorUnsupported" xml:space="preserve">
+    <value>An array constructor of {count, number} parameters for rank {rank, number} is not supported</value>
+    <comment>Why an expression has no value: the debugger cannot make an array of that many dimensions with those lengths.</comment>
+  </data>
+  <data name="NoArrayForIntegers" xml:space="preserve">
+    <value>The program made no array for a call's integers</value>
+    <comment>Why an expression has no value: the program, asked to make an array of integers to pass a call, made none.</comment>
+  </data>
+  <data name="TargetTypeUnresolved" xml:space="preserve">
+    <value>Failed to resolve the target System.Type</value>
+    <comment>Why an expression has no value: the type a type check names could not be found in the program; System.Type stays as written.</comment>
+  </data>
+  <data name="TypeCheckNeedsValue" xml:space="preserve">
+    <value>Runtime type checks require a debuggee value</value>
+    <comment>Why an expression has no value: a type check (is, as) is asked of a value the expression made itself rather than one of the program's.</comment>
+  </data>
+  <data name="FieldReceiverNotObject" xml:space="preserve">
+    <value>The field's receiver is not an object of the program's</value>
+    <comment>Why an expression has no value: a field is read of something that is not one of the program's objects.</comment>
+  </data>
+  <data name="ValueNotBoxed" xml:space="preserve">
+    <value>Failed to box CIL value</value>
+    <comment>Why an expression has no value: the program made no box for one of its values.</comment>
+  </data>
+  <data name="DelegateNotMade" xml:space="preserve">
+    <value>Delegate materializer returned no value</value>
+    <comment>Why an expression has no value: the program made no delegate for a lambda in it.</comment>
+  </data>
+  <data name="ClosureNotMade" xml:space="preserve">
+    <value>Failed to materialize generated closure object</value>
+    <comment>Why an expression has no value: the program made no object to hold what a lambda in it captures.</comment>
+  </data>
+  <data name="StringNotMade" xml:space="preserve">
+    <value>The debuggee made no string for "{text}"</value>
+    <comment>Why an expression has no value: the program made no string of a text in it; {text} as written.</comment>
+  </data>
+  <data name="NoArrayForByRef" xml:space="preserve">
+    <value>The program made no array for a by-ref argument</value>
+    <comment>Why an expression has no value: the program, asked to make room for an argument passed by reference, made none.</comment>
+  </data>
+  <data name="NoArrayForSpan" xml:space="preserve">
+    <value>The program made no array for a span's values</value>
+    <comment>Why an expression has no value: the program, asked to make an array for a span's values, made none.</comment>
+  </data>
+  <data name="ConstantsUnsupported" xml:space="preserve">
+    <value>{call} over the expression's own constants is not supported</value>
+    <comment>Why an expression has no value: the debugger does not run this call over constants written in the expression; {call} the call, as written.</comment>
+  </data>
+  <data name="LentCopyRefused" xml:space="preserve">
+    <value>Not evaluated: {call} may keep a reference to its argument {argument, number}, which the debugger can lend it only until it returns</value>
+    <comment>Why an expression has no value: a call may keep a reference to an argument passed by reference that the debugger can lend it only for the call; {call} the type and method, as written.</comment>
+  </data>
+  <data name="ConstrainedReceiverNotBoxed" xml:space="preserve">
+    <value>Failed to box constrained CIL receiver</value>
+    <comment>Why an expression has no value: the program made no box for the value a call is made on.</comment>
+  </data>
+  <data name="ReceiverNotBoxed" xml:space="preserve">
+    <value>Failed to box CIL receiver</value>
+    <comment>Why an expression has no value: the program made no box for the value a call is made on.</comment>
+  </data>
+  <data name="ToStringNeedsProgram" xml:space="preserve">
+    <value>Only the program's own ToString writes {type}, and it runs no code where it is stopped: {why}</value>
+    <comment>Why an expression has no value: an interpolated string holds a value only the program's ToString writes, and no code runs where the program is stopped; {type} the value's type, {why} the runtime's refusal.</comment>
+  </data>
+  <data name="NotAnInt32" xml:space="preserve">
+    <value>Value ''{kind}'' is not an int32 stack value</value>
+    <comment>Why an expression has no value: an instruction takes an integer and was given another kind of value; {kind} that kind, as .NET names it (null for none); int32 stays as written.</comment>
+  </data>
+  <data name="NotAFloat" xml:space="preserve">
+    <value>Value ''{kind}'' is not a floating-point stack value</value>
+    <comment>Why an expression has no value: an instruction takes a floating-point number and was given another kind of value; {kind} that kind, as .NET names it (null for none).</comment>
+  </data>
+  <data name="NotStorable" xml:space="preserve">
+    <value>The CIL value cannot be stored in this debuggee location</value>
+    <comment>Why an expression has no value: the debugger cannot write the value where the expression writes it in the program.</comment>
+  </data>
+  <data name="NonReferenceNotStorable" xml:space="preserve">
+    <value>Cannot store a non-reference CIL value in a reference debuggee location</value>
+    <comment>Why an expression has no value: a value that is no object is written where the program holds an object.</comment>
+  </data>
+  <data name="OnlyAddressInPointer" xml:space="preserve">
+    <value>Only an address can be stored in a pointer</value>
+    <comment>Why an expression has no value: a value that is no address is written into a pointer.</comment>
+  </data>
+  <data name="NotEncodableIn" xml:space="preserve">
+    <value>Cannot encode a primitive CIL value into a {size, number}-byte value type</value>
+    <comment>Why an expression has no value: the debugger cannot write a number into a struct of that size.</comment>
+  </data>
+  <data name="NotEncodableAs" xml:space="preserve">
+    <value>Cannot encode a primitive CIL value as ''{kind}''</value>
+    <comment>Why an expression has no value: the debugger cannot write a number as that kind of value; {kind} the kind, as the runtime names it.</comment>
+  </data>
+  <data name="UnknownOpcode" xml:space="preserve">
+    <value>Unknown CIL opcode 0x{opcode} at IL_{offset}</value>
+    <comment>Why an expression has no value: the debugger does not know one of the compiled instructions; {opcode} and {offset} as hexadecimal digits.</comment>
+  </data>
+  <data name="OperandUnsupported" xml:space="preserve">
+    <value>CIL operand type ''{kind}'' is not supported</value>
+    <comment>Why an expression has no value: the debugger does not read an instruction's operand of this kind; {kind} as .NET names it.</comment>
+  </data>
+  <data name="FrameModuleUnavailable" xml:space="preserve">
+    <value>The current frame module is unavailable</value>
+    <comment>Why an expression has no value: the module of the frame it is evaluated in could not be read.</comment>
+  </data>
+  <data name="GenericParameterUnavailable" xml:space="preserve">
+    <value>The generic parameter ''{name}'' is not available in the current frame</value>
+    <comment>Why an expression has no value: it uses a type parameter the frame it is evaluated in does not give; {name} as the metadata names it (!0, !!1).</comment>
+  </data>
+  <data name="ElementTypeUnresolved" xml:space="preserve">
+    <value>Cannot resolve a CIL type from CorElementType ''{kind}''</value>
+    <comment>Why an expression has no value: the debugger cannot find the type of a value of this kind; {kind} as the runtime names it. CorElementType stays as written.</comment>
+  </data>
+  <data name="FieldTokenUnsupported" xml:space="preserve">
+    <value>Evaluation field token kind ''{kind}'' is not supported</value>
+    <comment>Why an expression has no value: the debugger does not read a field its compiled code names this way; {kind} as the metadata names it.</comment>
+  </data>
+  <data name="MethodTokenUnsupported" xml:space="preserve">
+    <value>Evaluation method token kind ''{kind}'' is not supported</value>
+    <comment>Why an expression has no value: the debugger does not read a method its compiled code names this way; {kind} as the metadata names it.</comment>
+  </data>
+  <data name="TypeTokenUnsupported" xml:space="preserve">
+    <value>Evaluation type token kind ''{kind}'' is not supported</value>
+    <comment>Why an expression has no value: the debugger does not read a type its compiled code names this way; {kind} as the metadata names it.</comment>
+  </data>
+  <data name="TypeNotMaterialized" xml:space="preserve">
+    <value>The CIL type cannot be materialized</value>
+    <comment>Why an expression has no value: the debugger cannot find in the program a type its compiled code names.</comment>
+  </data>
+  <data name="PrimitiveNotMaterialized" xml:space="preserve">
+    <value>Primitive CIL type ''{kind}'' cannot be materialized</value>
+    <comment>Why an expression has no value: the debugger cannot find in the program a primitive type its compiled code names; {kind} as .NET names it.</comment>
+  </data>
+  <data name="OwnTypeNotLoaded" xml:space="preserve">
+    <value>The program has not loaded the evaluation's own type ''{type}''</value>
+    <comment>Why an expression has no value: a type the expression's compilation made is not in the program yet; {type} its name.</comment>
+  </data>
+  <data name="SpecNotRuntimeType" xml:space="preserve">
+    <value>The type specification does not identify a runtime type</value>
+    <comment>Why an expression has no value: a type its compiled code names is none the program has.</comment>
+  </data>
+  <data name="NestedTypeNotFound" xml:space="preserve">
+    <value>Nested type ''{name}'' was not found in ''{containing}''</value>
+    <comment>Why an expression has no value: a nested type it names is not in its containing type in the program; {name} and {containing} as written.</comment>
+  </data>
+  <data name="TypeNotLoadedFrom" xml:space="preserve">
+    <value>Type ''{type}'' from assembly ''{assembly}'' is not loaded</value>
+    <comment>Why an expression has no value: the program has not loaded a type it names; {type} and {assembly} as written.</comment>
+  </data>
+  <data name="TypeNotLoaded" xml:space="preserve">
+    <value>Type ''{type}'' is not loaded</value>
+    <comment>Why an expression has no value: the program has not loaded a type it names; {type} as written.</comment>
+  </data>
+  <data name="TypeUnresolved" xml:space="preserve">
+    <value>The CIL type is unresolved</value>
+    <comment>Why an expression has no value: a type it names could not be found in the program.</comment>
+  </data>
+  <data name="InstantiationNotRuntimeType" xml:space="preserve">
+    <value>A generic instantiation must identify a runtime type</value>
+    <comment>Why an expression has no value: a generic type it names is none the program has.</comment>
+  </data>
+  <data name="FunctionPointersUnsupported" xml:space="preserve">
+    <value>Function pointer types are not supported</value>
+    <comment>Why an expression has no value: it uses a function pointer type, which the debugger does not read.</comment>
+  </data>
+  <data name="LoadSessionNotMade" xml:space="preserve">
+    <value>Failed to create the delegate assembly load session</value>
+    <comment>Why an expression has no value: the program made nothing to load the code of a lambda in it with.</comment>
+  </data>
+  <data name="MaterializerNotReported" xml:space="preserve">
+    <value>Loaded delegate materializer module ''{module}'' was not reported by the runtime</value>
+    <comment>Why an expression has no value: the code the debugger loaded into the program for a lambda in it was not found loaded; {module} the code's module id.</comment>
+  </data>
+  <data name="BufferNotMade" xml:space="preserve">
+    <value>Failed to allocate generated assembly buffer</value>
+    <comment>Why an expression has no value: the program made no room for the code the debugger loads into it for a lambda in it.</comment>
+  </data>
+  <data name="NotRooted" xml:space="preserve">
+    <value>The referenced debuggee value cannot be rooted</value>
+    <comment>Why an expression has no value: the debugger could not hold one of the program's values while it ran.</comment>
+  </data>
+  <data name="MaterializerNotCompiled" xml:space="preserve">
+    <value>Delegate materializer compilation failed: {errors}</value>
+    <comment>Why an expression has no value: the code the debugger makes to load a lambda in it did not compile; {errors} the compiler's messages, as written.</comment>
+  </data>
+  <data name="NotAnObjectValue" xml:space="preserve">
+    <value>CorDebugValue is not a CorDebugObjectValue</value>
+    <comment>Why a value could not be read or written: it is not an object as the runtime gives it; the interface names stay as written.</comment>
+  </data>
+  <data name="ValueWrittenShort" xml:space="preserve">
+    <value>The value takes {size, number} bytes, more than the {written, number} written to it</value>
+    <comment>Why a value could not be read or written: fewer bytes were given than the value takes.</comment>
+  </data>
+  <data name="LiteralNotGeneric" xml:space="preserve">
+    <value>Expected a CorDebugGenericValue for literal value</value>
+    <comment>Why a value could not be read or written: the runtime made no plain value for a constant; CorDebugGenericValue stays as written.</comment>
+  </data>
+  <data name="ConstantHasNoValue" xml:space="preserve">
+    <value>The constant {name} has no value</value>
+    <comment>Why a value could not be read or written: the metadata gives no value for a constant field; {name} its name.</comment>
+  </data>
+  <data name="SignaturePastType" xml:space="preserve">
+    <value>A local's signature goes on past its type</value>
+    <comment>Why a frame's locals could not be read: a local's signature in the program's metadata has more after its type.</comment>
+  </data>
+  <data name="SignatureTooDeep" xml:space="preserve">
+    <value>A local's signature nests its types too deeply to read</value>
+    <comment>Why a frame's locals could not be read: a local's type nests deeper than the debugger reads.</comment>
+  </data>
+  <data name="SignatureKindUnknown" xml:space="preserve">
+    <value>A local's signature has a type of kind 0x{kind}, which no signature writes</value>
+    <comment>Why a frame's locals could not be read: a local's signature names a kind of type no signature has; {kind} as hexadecimal digits.</comment>
+  </data>
+  <data name="SignatureEndsInType" xml:space="preserve">
+    <value>A local's signature ends inside its type</value>
+    <comment>Why a frame's locals could not be read: a local's signature in the program's metadata is cut short.</comment>
+  </data>
+  <data name="AheadStackRanOut" xml:space="preserve">
+    <value>The stack the code ahead was read with ran out</value>
+    <comment>Why the values of the code ahead of a stop could not be read: its instructions took more values than were there.</comment>
+  </data>
+  <data name="FrameNoNativeCode" xml:space="preserve">
+    <value>The runtime gives this frame no compiled code to read its locals in</value>
+    <comment>Why a frame's locals could not be read: the runtime gives the frame no native code.</comment>
+  </data>
+  <data name="FrameLocalsUnplaced" xml:space="preserve">
+    <value>The runtime does not say where the code this frame runs keeps its locals</value>
+    <comment>Why a frame's locals could not be read: the runtime does not say where the frame's code keeps them.</comment>
+  </data>
+  <data name="FrameTypeArgumentsUnsaid" xml:space="preserve">
+    <value>The runtime does not say the frame's type arguments, which the local's type names</value>
+    <comment>Why a frame's locals could not be read: the local's type uses the frame's type arguments, which the runtime does not give.</comment>
+  </data>
+  <data name="TypeArgumentUnnamed" xml:space="preserve">
+    <value>The local's type argument {type} has no name in the frame's module</value>
+    <comment>Why a frame's locals could not be read: a type argument of the local's type is named nowhere in the frame's module; {type} its name.</comment>
+  </data>
+  <data name="LocalKeptUnsaid" xml:space="preserve">
+    <value>The code this frame runs keeps the local where the runtime does not say</value>
+    <comment>Why a frame's locals could not be read: the frame's code keeps the local where the runtime gives no way to read it.</comment>
+  </data>
+  <data name="LocalKeptNowhere" xml:space="preserve">
+    <value>The code this frame runs keeps the local nowhere here</value>
+    <comment>Why a frame's locals could not be read: the frame's code keeps the local nowhere at the point it stands.</comment>
+  </data>
+  <data name="RegisterUnread" xml:space="preserve">
+    <value>The runtime reads no register {register} of a frame by its mask</value>
+    <comment>Why a frame's locals could not be read: the frame's code keeps the local in a register the runtime does not read; {register} as the runtime names it.</comment>
+  </data>
+  <data name="FrameNotIl" xml:space="preserve">
+    <value>Active frame is not an IL frame</value>
+    <comment>Why where a thread stands could not be read: its top frame is not .NET code; IL stays as written.</comment>
+  </data>
+  <data name="PrimitivesNotCoreLib" xml:space="preserve">
+    <value>Primitive types are mapped to CoreLib's classes, not {module}'s</value>
+    <comment>Why the program's primitive types could not be read: the module given is not the runtime's own library; {module} its name.</comment>
+  </data>
+  <data name="CoreLibTypeMissing" xml:space="preserve">
+    <value>Could not find {type} type definition</value>
+    <comment>Why the program's values could not be read: the runtime's own library lacks a type; {type} its full name, as written.</comment>
+  </data>
+  <data name="CoreLibMethodMissing" xml:space="preserve">
+    <value>Could not find {method}</value>
+    <comment>Why a value could not be read: the runtime's own library lacks a method; {method} its full name, as written.</comment>
+  </data>
+  <data name="QueryGone" xml:space="preserve">
+    <value>The query is no longer there to read</value>
+    <comment>Why an EF Core query's SQL row has no value: the query has gone from the program's memory.</comment>
+  </data>
+  <data name="NotAnEfQuery" xml:space="preserve">
+    <value>This is not an EF Core query</value>
+    <comment>Why a value's SQL row has no value: it is not an EF Core query; EF Core stays as written.</comment>
+  </data>
+  <data name="NoToQueryString" xml:space="preserve">
+    <value>This EF Core has no ToQueryString(), which came with EF Core 5</value>
+    <comment>Why an EF Core query's SQL row has no value: the program's EF Core is older than 5; the names stay as written.</comment>
+  </data>
+  <data name="ToQueryStringNothing" xml:space="preserve">
+    <value>ToQueryString() returned nothing</value>
+    <comment>Why an EF Core query's SQL row has no value: its ToQueryString() returned null; the name stays as written.</comment>
+  </data>
+  <data name="ReturnedNotWhole" xml:space="preserve">
+    <value>The {type} returned cannot be read whole</value>
+    <comment>Why a call's returned value could not be read: the runtime gives it in parts; {type} its type.</comment>
+  </data>
+  <data name="NoBoxClass" xml:space="preserve">
+    <value>No class to box a {type} in</value>
+    <comment>Why a call's returned value could not be read: the debugger finds no class to box it in; {type} its type.</comment>
+  </data>
+  <data name="ReturnedNotBoxed" xml:space="preserve">
+    <value>No box was made for the {type} returned</value>
+    <comment>Why a call's returned value could not be read: the program made no box for it; {type} its type.</comment>
+  </data>
+  <data name="ConsoleNotLoaded" xml:space="preserve">
+    <value>The program has not loaded System.Console, whose Read {what} waits in for its hold</value>
+    <comment>Why a program waiting to read its console could not be held: it has not loaded System.Console; {what} the method's name after Read (Line, Key).</comment>
+  </data>
+  <data name="ConsoleTypeMissing" xml:space="preserve">
+    <value>System.Console has no Console type</value>
+    <comment>Why a program waiting to read its console could not be held: its System.Console assembly lacks the type; the names stay as written.</comment>
+  </data>
+  <data name="NoReflectionName" xml:space="preserve">
+    <value>No reflection name for a {kind}</value>
+    <comment>Why a value's type could not be named: the debugger has no name for this kind; {kind} as the runtime names it.</comment>
+  </data>
+  <data name="FrameTypeArgumentsMissing" xml:space="preserve">
+    <value>The frame did not provide all generic type arguments.</value>
+    <comment>Why a frame could not be named: the runtime does not give all its type arguments.</comment>
+  </data>
+  <data name="InitializationNoValue" xml:space="preserve">
+    <value>Type initialization returned no value</value>
+    <comment>Why a type's static fields could not be read: running its static constructor gave no value.</comment>
+  </data>
+  <data name="SetEntryNoValue" xml:space="preserve">
+    <value>A set's entry holds no Value</value>
+    <comment>Why a set's values could not be read: an entry has no Value field; Value stays as written.</comment>
+  </data>
+  <data name="DictionaryEntryNoKey" xml:space="preserve">
+    <value>A dictionary's entry holds no key</value>
+    <comment>Why a dictionary's values could not be read: an entry has no key field.</comment>
+  </data>
+  <data name="DictionaryEntryNoValue" xml:space="preserve">
+    <value>A dictionary's entry holds no value</value>
+    <comment>Why a dictionary's values could not be read: an entry has no value field.</comment>
+  </data>
+  <data name="NoValue" xml:space="preserve">
+    <value>no value</value>
+    <comment>What a row of a value's own presentation says where its expression gave neither a value nor why.</comment>
+  </data>
+  <data name="LinqNotLoaded" xml:space="preserve">
+    <value>System.Linq is not loaded</value>
+    <comment>Why an enumerable's Results View could not be read: the program has not loaded System.Linq; the name stays as written.</comment>
+  </data>
+  <data name="EnumeratingThrew" xml:space="preserve">
+    <value>Enumerating the value threw</value>
+    <comment>Why an enumerable's Results View could not be read: enumerating it threw.</comment>
+  </data>
+  <data name="AttributePrologInvalid" xml:space="preserve">
+    <value>Invalid custom attribute prolog</value>
+    <comment>Why an attribute of the program's could not be read: its blob does not begin as an attribute's does.</comment>
+  </data>
+  <data name="NamedArgumentUnread" xml:space="preserve">
+    <value>A named argument that is neither a string nor a type</value>
+    <comment>Why an attribute of the program's could not be read: a named argument is of a kind the debugger does not read.</comment>
+  </data>
+  <data name="NotFormattable" xml:space="preserve">
+    <value>Cannot format non-object value as {kind}</value>
+    <comment>Why a value could not be read or written: it is not an object, which the kind of formatting asked for needs; {kind} as the debugger names it.</comment>
+  </data>
+  <data name="NoToString" xml:space="preserve">
+    <value>Could not find ToString on {type}</value>
+    <comment>Why a value could not be read or written: its type has no ToString; {type} its name.</comment>
+  </data>
+  <data name="ToStringNoValue" xml:space="preserve">
+    <value>ToString returned no value for {type}</value>
+    <comment>Why a value could not be read or written: its ToString returned nothing; {type} its type.</comment>
+  </data>
+  <data name="ToStringNotString" xml:space="preserve">
+    <value>ToString returned a non-string value for {type}</value>
+    <comment>Why a value could not be read or written: its ToString returned something other than a string; {type} its type.</comment>
+  </data>
+  <data name="FramePlaceUnmapped" xml:space="preserve">
+    <value>IL Frame IP is unmapped or has no info</value>
+    <comment>Why where a frame stands could not be read: the runtime does not map its place to the code; IL and IP stay as written.</comment>
+  </data>
+  <data name="NotDotnetAssembly" xml:space="preserve">
+    <value>Not a .NET assembly</value>
+    <comment>Why decompiled code has no symbols: the file is not a .NET assembly.</comment>
+  </data>
+  <data name="NoCodeViewEntry" xml:space="preserve">
+    <value>Dll did not contain a CodeView entry, unable to determine PdbId. Are you trying to decompile a Publicized assembly?</value>
+    <comment>Why decompiled code has no symbols: the assembly names no symbols file; CodeView and PdbId stay as written.</comment>
+  </data>
+  <data name="ProxySetsNoValues" xml:space="preserve">
+    <value>.NET's browser debug proxy sets no values</value>
+    <comment>Why a value cannot be set: a WebAssembly page's values are read through .NET's browser debug proxy, which sets none.</comment>
+  </data>
+  <data name="GodotSetsNoLocal" xml:space="preserve">
+    <value>Godot's debugger sets no local of a frame, only a member or property of an object: set self's members instead</value>
+    <comment>Why a value cannot be set: Godot's debugger sets no local of a GDScript frame; self stays as written.</comment>
+  </data>
+  <data name="GodotSetsWhole" xml:space="preserve">
+    <value>Godot sets an object's property whole: set the member or property that holds this value</value>
+    <comment>Why a value cannot be set: it is part of another value (an element, a component), which Godot's debugger sets only whole.</comment>
+  </data>
+  <data name="SelfNotSettable" xml:space="preserve">
+    <value>self is the object the frame runs in: set its members and properties</value>
+    <comment>Why a value cannot be set: a GDScript frame's self is the object itself; self stays as written.</comment>
+  </data>
+  <data name="AutoloadNotSettable" xml:space="preserve">
+    <value>An autoload is the project's own: set its members and properties</value>
+    <comment>Why a value cannot be set: a Godot project's autoload is the project's own object.</comment>
+  </data>
+  <data name="NoOwnerToSet" xml:space="preserve">
+    <value>Godot names no object this value is a property of</value>
+    <comment>Why a value cannot be set: Godot's debugger names no object for it to be set as a property of.</comment>
+  </data>
+  <data name="PropertyUnset" xml:space="preserve">
+    <value>{name} is a {type}, which Godot's debugger does not set</value>
+    <comment>Why a value cannot be set: Godot's debugger does not set a property of this type; {name} the property, {type} its Godot type, as written.</comment>
+  </data>
+  <data name="ReadOnlyPropertyUnset" xml:space="preserve">
+    <value>{name} is a {type}, read-only, which Godot's debugger does not set</value>
+    <comment>Why a value cannot be set: the property is read-only; {name} the property, {type} its Godot type, as written.</comment>
+  </data>
+  <data name="PassedInForcedStep" xml:space="preserve">
+    <value>a forced step passes breakpoints by</value>
+    <comment>Why a breakpoint's hit went on without stopping, as a recorded moment says it after the breakpoint's name: the hit came in Force Step Over or Force Run to Cursor.</comment>
+  </data>
+  <data name="PassedWaitingForHit" xml:space="preserve">
+    <value>it waits for another breakpoint's hit</value>
+    <comment>Why a breakpoint's hit went on without stopping, as a recorded moment says it after the breakpoint's name: the breakpoint waits for another to be hit first.</comment>
+  </data>
+  <data name="PassedConditionFalse" xml:space="preserve">
+    <value>its condition {condition} was false</value>
+    <comment>Why a breakpoint's hit went on without stopping, as a recorded moment says it after the breakpoint's name: its condition did not hold; {condition} as written.</comment>
+  </data>
+  <data name="PassedHitCountUnmet" xml:space="preserve">
+    <value>its hit count {hits} was not met at hit {count, number}</value>
+    <comment>Why a breakpoint's hit went on without stopping, as a recorded moment says it after the breakpoint's name: its hit count was not met; {hits} the hit count as written.</comment>
+  </data>
+  <data name="PassedTookSnapshot" xml:space="preserve">
+    <value>it took a snapshot</value>
+    <comment>Why a breakpoint's hit went on without stopping, as a recorded moment says it after the breakpoint's name: a snapshot point took its snapshot and went on.</comment>
+  </data>
+  <data name="PassedTookAllSnapshots" xml:space="preserve">
+    <value>it took all the snapshots it takes</value>
+    <comment>Why a breakpoint's hit went on without stopping, as a recorded moment says it after the breakpoint's name: a snapshot point had taken as many snapshots as it was given.</comment>
+  </data>
+  <data name="MomentCaught" xml:space="preserve">
+    <value>{type} caught</value>
+    <comment>A recorded moment of step back debugging, as its timeline lists it: an exception caught in the user's code; {type} its type's full name.</comment>
+  </data>
+  <data name="MomentThrown" xml:space="preserve">
+    <value>{type} thrown</value>
+    <comment>A recorded moment of step back debugging, as its timeline lists it: an exception thrown in the user's code; {type} its type's full name.</comment>
+  </data>
+  <data name="MomentThrownWith" xml:space="preserve">
+    <value>{type} thrown: {message}</value>
+    <comment>A recorded moment of step back debugging, as its timeline lists it: an exception thrown in the user's code; {type} its type's full name, {message} its message, the program's, as written.</comment>
+  </data>
+  <data name="MomentWentOn" xml:space="preserve">
+    <value>{breakpoint} went on: {why}</value>
+    <comment>A recorded moment of step back debugging, as its timeline lists it: a breakpoint's hit that went on without stopping; {breakpoint} the breakpoint as named (The breakpoint on Program.cs:12), {why} why.</comment>
+  </data>
+  <data name="MomentReturned" xml:space="preserve">
+    <value>{call} returned</value>
+    <comment>A recorded moment of step back debugging, as its timeline lists it: a call of the user's code returning; {call} the method, as written (Add()).</comment>
+  </data>
+  <data name="MomentReturnedValue" xml:space="preserve">
+    <value>{call} returned {value}</value>
+    <comment>A recorded moment of step back debugging, as its timeline lists it: a call of the user's code returning a value; {call} the method, as written (Add()), {value} the program's value.</comment>
+  </data>
+  <data name="MomentYielded" xml:space="preserve">
+    <value>{call} yielded</value>
+    <comment>A recorded moment of step back debugging, as its timeline lists it: an async iterator giving an item; {call} the method, as written.</comment>
+  </data>
+  <data name="MomentYieldedValue" xml:space="preserve">
+    <value>{call} yielded {value}</value>
+    <comment>A recorded moment of step back debugging, as its timeline lists it: an iterator (async or not) giving an item; {call} the method, as written, {value} the program's value.</comment>
+  </data>
+  <data name="ReturnedRow" xml:space="preserve">
+    <value>{call} returned</value>
+    <comment>The name of the Variables row whose value is what a call returned, shown beside that value, after a step over the call or at a recorded moment of step back debugging; {call} the method, as written (Add()).</comment>
+  </data>
+  <data name="YieldedRow" xml:space="preserve">
+    <value>{call} yielded</value>
+    <comment>The name of the Variables row whose value is the item an iterator (async or not) gave, shown beside that item, at a recorded moment of step back debugging; {call} the method, as written.</comment>
+  </data>
+  <data name="ErrorRow" xml:space="preserve">
+    <value>error</value>
+    <comment>The name of the Variables row standing in place of values that could not be read (a frame's locals, a value's members, a watch's), its value saying why; lower case, as a local's name is written.</comment>
+  </data>
+  <data name="NotReadRow" xml:space="preserve">
+    <value>Not read</value>
+    <comment>The name of the Variables row under a value a snapshot or a recorded moment of step back debugging did not read the members of, its value saying why.</comment>
+  </data>
+  <data name="RawViewRow" xml:space="preserve">
+    <value>Raw View</value>
+    <comment>The name of the Variables row grouping a value's own fields and properties, under the rows its debugger view or its items show in their place.</comment>
+  </data>
+  <data name="StaticMembersRow" xml:space="preserve">
+    <value>Static members</value>
+    <comment>The name of the Variables row grouping the static fields and properties of a value's type and the types it derives from.</comment>
+  </data>
+  <data name="ResultsRow" xml:space="preserve">
+    <value>Results</value>
+    <comment>The name of the Variables row grouping the items a sequence (an IEnumerable, a LINQ query) yields, read by running it in the program as the row is opened.</comment>
+  </data>
+  <data name="ResultsUnread" xml:space="preserve">
+    <value>Expanding will force enumeration of the object</value>
+    <comment>What the Results row (ResultsRow) says before it is opened: opening it runs the sequence in the program, which may have effects.</comment>
+  </data>
+  <data name="QuerySqlRow" xml:space="preserve">
+    <value>SQL</value>
+    <comment>The name of the Variables row holding the SQL an EF Core query sends to its database, read as the row is opened; SQL as written, the language's name.</comment>
+  </data>
+  <data name="QuerySqlUnread" xml:space="preserve">
+    <value>Opening it runs ToQueryString() in the program</value>
+    <comment>What the SQL row (QuerySqlRow) says before it is opened; ToQueryString() as written, the EF Core method it calls.</comment>
+  </data>
+  <data name="RanWithNoValue" xml:space="preserve">
+    <value>Ran, with no value</value>
+    <comment>What the row of an evaluation (a watch, an expression evaluated) says of an expression that ran and gives no value: a call of a method that returns nothing.</comment>
+  </data>
+  <data name="GlobalsRow" xml:space="preserve">
+    <value>Globals</value>
+    <comment>The name of the Variables row grouping a Godot game's autoloads (its global singletons) at a stop in a GDScript script, its value counting them.</comment>
+  </data>
+  <data name="RecordingLevels" xml:space="preserve">
+    <value>Not read: a recording reads {levels, plural, one {# level} other {# levels}} of members below each value</value>
+    <comment>What a recorded moment's row says where its members past the levels a recording reads were not read.</comment>
+  </data>
+  <data name="RecordingValues" xml:space="preserve">
+    <value>Not read: a recording reads {values, number} values at each moment</value>
+    <comment>What a recorded moment's row says where values past those a recording reads at each moment were not read.</comment>
+  </data>
+  <data name="RecordedNotCopied" xml:space="preserve">
+    <value>Not read: the recording kept no more of it</value>
+    <comment>What a recorded moment's row of step back debugging says where the recording kept none of a value, or not all of it (an object's members past the bytes it copies).</comment>
+  </data>
+  <data name="RecordingNoSharedMemory" xml:space="preserve">
+    <value>Not recording: the system's shared memory (/dev/shm) has {free} free, less than the {needed} a recording takes. A container is given more by docker run's --shm-size</value>
+    <comment>The Timeline of step back debugging where the program debugged records nothing because the system's shared memory, which a container sizes (Docker gives 64 MB), had too little room for the recording; {free} and {needed} are sizes (12 MB); /dev/shm, docker run and --shm-size are kept as written.</comment>
+  </data>
+  <data name="RecorderNotLoaded" xml:space="preserve">
+    <value>Not recording: the program's runtime did not load Passenger's recorder</value>
+    <comment>The Timeline of step back debugging, a step back's refusal and an agent's answer, where the program debugged was started to record its calls but its .NET runtime never loaded the recorder Passenger gave it (the system refused the library, or something else kept the runtime from it), so it records nothing.</comment>
+  </data>
+  <data name="RecorderNotCarried" xml:space="preserve">
+    <value>Not recording: this Passenger carries no recorder for this system</value>
+    <comment>The Timeline of step back debugging, a step back's refusal and an agent's answer, where the program debugged was started to record its calls but this build of Passenger has no recorder library for the computer's system and processor (built without Rust's cargo), so it records nothing.</comment>
+  </data>
+  <data name="RecordedUnreadable" xml:space="preserve">
+    <value>Not read: it refers to memory that could not be read</value>
+    <comment>What a recorded moment's row of step back debugging says of a ref, in or out argument, or a ref return, that referred to memory the program could not read as it was called (past the end of a buffer, say), so the recording kept nothing of it.</comment>
+  </data>
+  <data name="RecordedTypeUnknown" xml:space="preserve">
+    <value>Not read: its type is not one the program's runtime knows</value>
+    <comment>What a recorded moment's row of step back debugging says of an object whose type, as the recording kept it, the debugger could not confirm as one the program's .NET runtime holds (a type unloaded since, or memory that holds no object), so it reads nothing of it rather than misread it.</comment>
+  </data>
+  <data name="RecordedMovedSince" xml:space="preserve">
+    <value>Not read: a garbage collection has run since it was recorded</value>
+    <comment>What a recorded moment's row of step back debugging says of an object a member refers to, which the recording did not copy and which a garbage collection since may have moved.</comment>
+  </data>
+  <data name="SnapshotLevels" xml:space="preserve">
+    <value>Not read: a snapshot reads {levels, plural, one {# level} other {# levels}} of members below each local</value>
+    <comment>What a snapshot's row says where its members past the levels a snapshot reads were not read.</comment>
+  </data>
+  <data name="SnapshotValues" xml:space="preserve">
+    <value>Not read: a snapshot reads its first {values, number} values</value>
+    <comment>What a snapshot's row says where values past those a snapshot reads were not read.</comment>
+  </data>
+  <data name="CutFramesBelow" xml:space="preserve">
+    <value>the values of frames of the user's code below the top {frames, number}</value>
+    <comment>What a snapshot left unread, said after NotReadCut: the frames of the user's code below those it reads.</comment>
+  </data>
+  <data name="CutAfterFailedRead" xml:space="preserve">
+    <value>what came after a read that failed ({why})</value>
+    <comment>What a snapshot or recorded moment left unread, said after NotReadCut: what came after a read that failed; {why} the failure.</comment>
+  </data>
+  <data name="NotReadCut" xml:space="preserve">
+    <value>Not read: {what}</value>
+    <comment>What a snapshot or recorded moment left unread; {what} each thing, apart by semicolons.</comment>
+  </data>
+  <data name="PassedLogged" xml:space="preserve">
+    <value>it logged {logged}</value>
+    <comment>Why a breakpoint's hit went on without stopping, as a recorded moment says it after the breakpoint's name: a tracepoint logged its message; {logged} the message as it was logged, the program's values in it.</comment>
+  </data>
+  <data name="PassedReached" xml:space="preserve">
+    <value>it was reached</value>
+    <comment>Why a breakpoint's hit went on without stopping, as a recorded moment says it after the breakpoint's name: a breakpoint set not to stop was reached.</comment>
+  </data>
+  <data name="CutValuesPast" xml:space="preserve">
+    <value>values past its first {most, number}</value>
+    <comment>What a snapshot or recorded moment left unread, said after NotReadCut: the values past those it reads.</comment>
+  </data>
+  <data name="CoreLibNotLoaded" xml:space="preserve">
+    <value>The program's runtime has not loaded its CoreLib yet</value>
+    <comment>Why the debugger cannot do what was asked yet: the program's runtime has not loaded its own library; CoreLib stays as written.</comment>
+  </data>
+  <data name="LoadedBeforeAsked" xml:space="preserve">
+    <value>The module was loaded before the debugger could ask the runtime about it</value>
+    <comment>Why Hot Reload cannot change a module of the program: it loaded before the debugger could ask whether it can be edited.</comment>
+  </data>
+  <data name="CapabilitiesUnsaid" xml:space="preserve">
+    <value>The program's runtime does not say which edits it can take (its CoreLib's MetadataUpdater.GetCapabilities is not a constant)</value>
+    <comment>Why Hot Reload cannot apply changes: the program's runtime does not say which edits it takes; the names stay as written.</comment>
+  </data>
+  <data name="EditableUnsaid" xml:space="preserve">
+    <value>The runtime would not say whether {module} can be edited: {why}</value>
+    <comment>Why Hot Reload cannot change a module of the program: the runtime did not answer whether it can be edited; {module} its name, {why} the runtime's refusal.</comment>
+  </data>
+  <data name="OptimizedNotEditable" xml:space="preserve">
+    <value>{module} is optimized code, which the runtime does not let be edited</value>
+    <comment>Why Hot Reload cannot change a module of the program: it was built optimized; {module} its name.</comment>
+  </data>
+  <data name="LoadedWithoutEnc" xml:space="preserve">
+    <value>{module} was loaded without Edit and Continue: debug it with Hot Reload on</value>
+    <comment>Why Hot Reload cannot change a module of the program: it loaded without Edit and Continue; {module} its name; Hot Reload and Edit and Continue stay as Passenger names them.</comment>
+  </data>
+  <data name="AppliedAsItLoads" xml:space="preserve">
+    <value>{module} is not loaded yet: the change is applied as it loads</value>
+    <comment>What became of a change to a module the program has not loaded yet; {module} its name.</comment>
+  </data>
+  <data name="NotEditable" xml:space="preserve">
+    <value>{module} cannot be edited</value>
+    <comment>Why Hot Reload cannot change a module of the program: the runtime does not let it be edited; {module} its name.</comment>
+  </data>
+  <data name="MetadataNotGiven" xml:space="preserve">
+    <value>The runtime would not give the debugger {module}'s metadata, which an update changes</value>
+    <comment>Why Hot Reload cannot change a module of the program: the runtime did not give its metadata; {module} its name.</comment>
+  </data>
+  <data name="UpdateRefused" xml:space="preserve">
+    <value>The runtime refused the update to {module} ({why}), and may hold part of it: restart to apply changes</value>
+    <comment>Why Hot Reload stopped for the session: the runtime refused a change and may hold part of it; {module} the module's name, {why} the runtime's reason.</comment>
+  </data>
+  <data name="EventsEnded" xml:space="preserve">
+    <value>Expected to read an eval event from the runtime event queue, but Channel completed unexpectedly</value>
+    <comment>Why an evaluation has no value: the runtime's events ended before its own came, as the debugging ended.</comment>
+  </data>
+  <data name="HandlingHeld" xml:space="preserve">
+    <value>Held: the handling of {kind} fails as it begins</value>
+    <comment>A test's hold of the debugger: the handling of a kind of the runtime's events fails; {kind} the event's name as the runtime names it.</comment>
+  </data>
+  <data name="NoProcessToAttach" xml:space="preserve">
+    <value>There is no process {process} to attach to</value>
+    <comment>Why Attach failed: no process has the id given; {process} the id.</comment>
+  </data>
+  <data name="CouldNotAttach" xml:space="preserve">
+    <value>Could not attach to process {process}: {why}</value>
+    <comment>Why Attach failed; {process} the process's id, {why} the failure.</comment>
+  </data>
+  <data name="StepUnderWay" xml:space="preserve">
+    <value>A step operation is already in progress</value>
+    <comment>Why a step is refused: another step has not ended.</comment>
+  </data>
+  <data name="AlreadyDebugging" xml:space="preserve">
+    <value>A process is already being debugged: stop it or detach from it first.</value>
+    <comment>Why a launch or attach is refused: the session debugs a program already.</comment>
+  </data>
+  <data name="RunningUnread" xml:space="preserve">
+    <value>The program is running, so its threads' frames and values cannot be read until it stops</value>
+    <comment>Why the program's frames and values cannot be read: it runs.</comment>
+  </data>
+  <data name="ImageUnread" xml:space="preserve">
+    <value>Its image in the program's memory is not read: {why}</value>
+    <comment>Why a module loaded in memory has no symbols: its image could not be read from the program's memory; {why} the failure.</comment>
+  </data>
+  <data name="ModuleMetadataUnread" xml:space="preserve">
+    <value>The module's PE metadata could not be read.</value>
+    <comment>Why a module has no symbols: its metadata could not be read; PE stays as written.</comment>
+  </data>
+  <data name="CouldNotStartProgram" xml:space="preserve">
+    <value>Could not start {program}: {why}</value>
+    <comment>Why a launch failed; {program} the program's path, {why} the failure.</comment>
+  </data>
+  <data name="NotHeldAsStarted" xml:space="preserve">
+    <value>Could not take hold of process {process} as it started: {why}</value>
+    <comment>Why a launch failed: the debugger could not take hold of the program as it started; {process} its id, {why} the failure.</comment>
+  </data>
+  <data name="NotHeldAsStartedEnded" xml:space="preserve">
+    <value>Could not take hold of process {process} as it started: {why} (the program had ended, with {exit})</value>
+    <comment>Why a launch failed: the debugger could not take hold of the program, which had ended; {process} its id, {why} the failure, {exit} how it ended (exit code 1…).</comment>
+  </data>
+  <data name="NoThreadToStep" xml:space="preserve">
+    <value>The program has no thread {thread} to step: it has ended</value>
+    <comment>Why a step is refused: the thread has ended; {thread} its id.</comment>
+  </data>
+  <data name="RunningNoStep" xml:space="preserve">
+    <value>The program is running, so it cannot step</value>
+    <comment>Why a step is refused: the program runs.</comment>
+  </data>
+  <data name="FrameAwaitsGone" xml:space="preserve">
+    <value>Stack frame ''{frame}'' awaits a run the program has gone on from</value>
+    <comment>Why a frame of an async call's callers cannot be read: the program has gone on; {frame} the frame's id.</comment>
+  </data>
+  <data name="FrameNotIlId" xml:space="preserve">
+    <value>Stack frame ''{frame}'' cannot be resolved because it is not an IL frame.</value>
+    <comment>Why a frame cannot be read: it is not .NET code; {frame} the frame's id; IL stays as written.</comment>
+  </data>
+  <data name="NoEvaluationInAsyncCaller" xml:space="preserve">
+    <value>Expression evaluation is not supported for synthetic async caller frames</value>
+    <comment>Why an expression is not evaluated: the frame is an async call's caller the debugger shows, which runs no code now.</comment>
+  </data>
+  <data name="FrameFromEarlierStop" xml:space="preserve">
+    <value>Frame {frame} is from an earlier stop, and the program has run on since</value>
+    <comment>Why a frame cannot be read: it is an earlier stop's; {frame} the frame's id.</comment>
+  </data>
+  <data name="FrameUnknown" xml:space="preserve">
+    <value>Unknown stack frame ID ''{frame}''.</value>
+    <comment>Why a frame cannot be read: no frame has the id; {frame} the id.</comment>
+  </data>
+  <data name="NoExceptionOnThread" xml:space="preserve">
+    <value>No current exception on thread</value>
+    <comment>Why an exception cannot be read: the thread holds none.</comment>
+  </data>
+  <data name="ExceptionOutsideManaged" xml:space="preserve">
+    <value>The thread is stopped outside managed code, so its exception cannot be read</value>
+    <comment>Why an exception cannot be read: its thread stands outside .NET code.</comment>
+  </data>
+  <data name="ExceptionUnreadable" xml:space="preserve">
+    <value>The thread's exception is not an object the debugger can read</value>
+    <comment>Why an exception cannot be read: it is no object the debugger reads.</comment>
+  </data>
+  <data name="LineInReplacedCode" xml:space="preserve">
+    <value>Line {line} is not a statement of the code the paused method runs: Hot Reload changed the method, and it runs its code from before the change until it goes on into the new code</value>
+    <comment>Why Set Next Statement or Run to Cursor cannot go to a line: Hot Reload changed the method the program is paused in; {line} the line's number.</comment>
+  </data>
+  <data name="ThreadNotInManaged" xml:space="preserve">
+    <value>The thread is not stopped in managed code</value>
+    <comment>Why Set Next Statement is refused: the thread stands outside .NET code.</comment>
+  </data>
+  <data name="CannotGoOnThere" xml:space="preserve">
+    <value>The program cannot go on from there: {why}</value>
+    <comment>Why Set Next Statement is refused; {why} why, as the entries after this say it.</comment>
+  </data>
+  <data name="NoStatementThere" xml:space="preserve">
+    <value>no statement of the code the paused method runs begins there</value>
+    <comment>Why the program cannot go on from where Set Next Statement asks, said after CannotGoOnThere: no statement begins at the place.</comment>
+  </data>
+  <data name="PartWayThrough" xml:space="preserve">
+    <value>the code there is part way through a statement, which would go on without what its start computes</value>
+    <comment>Why the program cannot go on from where Set Next Statement asks, said after CannotGoOnThere: the place is part way through a statement.</comment>
+  </data>
+  <data name="IntoFinally" xml:space="preserve">
+    <value>it is inside a finally block, which runs only as its try block is left</value>
+    <comment>Why the program cannot go on from where Set Next Statement asks, said after CannotGoOnThere: the place is inside a finally block.</comment>
+  </data>
+  <data name="InFinally" xml:space="preserve">
+    <value>the program is in a finally block, which must end first</value>
+    <comment>Why the program cannot go on from where Set Next Statement asks, said after CannotGoOnThere: the program stands in a finally block.</comment>
+  </data>
+  <data name="IntoCatch" xml:space="preserve">
+    <value>it is inside a catch block, which runs only for an exception it catches</value>
+    <comment>Why the program cannot go on from where Set Next Statement asks, said after CannotGoOnThere: the place is inside a catch block.</comment>
+  </data>
+  <data name="InCatch" xml:space="preserve">
+    <value>the program is in a catch block, which this system lets it leave only by its end</value>
+    <comment>Why the program cannot go on from where Set Next Statement asks, said after CannotGoOnThere: the program stands in a catch block.</comment>
+  </data>
+  <data name="AcrossFilter" xml:space="preserve">
+    <value>it would enter or leave an exception filter</value>
+    <comment>Why the program cannot go on from where Set Next Statement asks, said after CannotGoOnThere: the move crosses an exception filter.</comment>
+  </data>
+  <data name="AtException" xml:space="preserve">
+    <value>the thread is stopped at an exception being thrown</value>
+    <comment>Why the program cannot go on from where Set Next Statement asks, said after CannotGoOnThere: the thread stands at an exception being thrown.</comment>
+  </data>
+  <data name="RuntimeCodeAbove" xml:space="preserve">
+    <value>the runtime's own code runs above the method, called from it</value>
+    <comment>Why the program cannot go on from where Set Next Statement asks, said after CannotGoOnThere: the runtime's code runs above the method.</comment>
+  </data>
+  <data name="WillNotMove" xml:space="preserve">
+    <value>the runtime will not move the thread there (0x{code})</value>
+    <comment>Why the program cannot go on from where Set Next Statement asks, said after CannotGoOnThere: the runtime refuses for another reason; {code} its answer as eight hexadecimal digits.</comment>
+  </data>
+  <data name="CallNotSteppable" xml:space="preserve">
+    <value>That call is not one the program can step into from where it is now</value>
+    <comment>Why Smart Step Into is refused: the call chosen is not one the program reaches from where it stands.</comment>
+  </data>
+  <data name="FrameLeftForCall" xml:space="preserve">
+    <value>The thread is no longer in the frame the call was listed for</value>
+    <comment>Why Smart Step Into is refused: the thread has left the frame whose calls were listed.</comment>
+  </data>
+  <data name="MarkNull" xml:space="preserve">
+    <value>{expression} is null, no object to mark</value>
+    <comment>Why Mark Object is refused: the value is null; {expression} as written.</comment>
+  </data>
+  <data name="MarkString" xml:space="preserve">
+    <value>{expression} is a string, which is copied as it goes, no object to mark</value>
+    <comment>Why Mark Object is refused: the value is a string; {expression} as written.</comment>
+  </data>
+  <data name="MarkNotOnHeap" xml:space="preserve">
+    <value>{expression} is no object on the heap to mark: a struct or a number is copied as it goes</value>
+    <comment>Why Mark Object is refused: the value is no object; {expression} as written.</comment>
+  </data>
+  <data name="PauseToResolve" xml:space="preserve">
+    <value>Pause the program to resolve an address</value>
+    <comment>Why the Memory view's address is not resolved: the program runs.</comment>
+  </data>
+  <data name="PauseToRead" xml:space="preserve">
+    <value>Pause the program to read its memory</value>
+    <comment>Why the Memory view reads nothing: the program runs.</comment>
+  </data>
+  <data name="StartUnwatched" xml:space="preserve">
+    <value>dbgshim could not watch for its runtime to start: {why}</value>
+    <comment>Why a launch failed: the debugger could not watch for the program's runtime to start; {why} the failure. dbgshim stays as written.</comment>
+  </data>
+  <data name="SessionEndedBeforeStart" xml:space="preserve">
+    <value>the session ended before its runtime told the debugger it had started</value>
+    <comment>Why a launch failed: the debugging ended before the program's runtime started.</comment>
+  </data>
+  <data name="EndedBeforeStart" xml:space="preserve">
+    <value>it ended before its runtime told the debugger it had started</value>
+    <comment>Why a launch failed: the program ended before its runtime started.</comment>
+  </data>
+  <data name="RuntimeNotHeld" xml:space="preserve">
+    <value>dbgshim could not take hold of process {process}'s runtime: {why}</value>
+    <comment>Why a launch failed: the debugger could not take hold of the program's runtime; {process} its id, {why} the failure. dbgshim stays as written.</comment>
+  </data>
+  <data name="AccessDenied" xml:space="preserve">
+    <value>Windows denied the debugger access to the process (E_ACCESSDENIED), as it does to one that is ending or that another debugger has</value>
+    <comment>Why a launch or attach failed: Windows denied access; E_ACCESSDENIED stays as written.</comment>
+  </data>
+  <data name="SessionEndedBeforeHold" xml:space="preserve">
+    <value>the session ended before the debugger could take hold of it</value>
+    <comment>Why a launch failed: the debugging ended before the debugger took hold of the program.</comment>
+  </data>
+  <data name="BuilderHasNoTask" xml:space="preserve">
+    <value>The builder has neither SetNotificationForWaitCompletion nor a task</value>
+    <comment>Why an async step cannot go on: the async method's builder gives no task; the names stay as written.</comment>
+  </data>
+  <data name="ObjectIdNotHandle" xml:space="preserve">
+    <value>ObjectIdForDebugger is not a handle value</value>
+    <comment>Why an async step cannot go on: the runtime gave no handle for the async method's task; the name stays as written.</comment>
+  </data>
+  <data name="DidNotStart" xml:space="preserve">
+    <value>{program} did not start</value>
+    <comment>Why a launch failed: the program did not start; {program} its path.</comment>
+  </data>
+  <data name="CallFailedErrno" xml:space="preserve">
+    <value>{call} failed: errno {errno, number}</value>
+    <comment>Why a launch failed: a system call failed; {call} its name, as written.</comment>
+  </data>
+  <data name="RelayClosedBeforeHello" xml:space="preserve">
+    <value>The relay closed before it said hello</value>
+    <comment>Why debugging an app on a device failed: the debugger's relay in the app closed at once.</comment>
+  </data>
+  <data name="RelayNoHello" xml:space="preserve">
+    <value>The relay's first word was not its hello</value>
+    <comment>Why debugging an app on a device failed: the debugger's relay in the app did not begin as it should.</comment>
+  </data>
+  <data name="RelayBroken" xml:space="preserve">
+    <value>The app's relay is broken: {why}</value>
+    <comment>Why debugging an app on a device ended: the debugger's relay in the app answered as no relay of Passenger's does; {why} what it gave, as written.</comment>
+  </data>
+  <data name="RelayWentAway" xml:space="preserve">
+    <value>The app's relay went away before it answered {asked}</value>
+    <comment>Why a request to an app on a device failed: the debugger's relay went before it answered; {asked} what was asked, as written.</comment>
+  </data>
+  <data name="RelayFrameSize" xml:space="preserve">
+    <value>The relay sent a frame of {size} bytes, which no frame of its is</value>
+    <comment>Why debugging an app on a device ended: the debugger's relay sent a message of a size it never sends; {size} its size.</comment>
+  </data>
+  <data name="GodotNoInstance" xml:space="preserve">
+    <value>Godot evaluates GDScript only in a frame of a script's instance, and this one has none (a static function's)</value>
+    <comment>Godot's GDScript debugger: why an expression is not evaluated in the frame chosen.</comment>
+  </data>
+  <data name="GameNotConnected" xml:space="preserve">
+    <value>{game} did not connect to its debugger</value>
+    <comment>Godot's GDScript debugger: why debugging a game ended at its start: it never connected; {game} the game's name.</comment>
+  </data>
+  <data name="GameEndedBeforeDebugger" xml:space="preserve">
+    <value>{game} ended before its debugger could take its GDScript</value>
+    <comment>Godot's GDScript debugger: why debugging a game ended at its start: it ended first; {game} the game's name.</comment>
+  </data>
+  <data name="GameNotStartedInTerminal" xml:space="preserve">
+    <value>Could not start {game} in the terminal: {why}</value>
+    <comment>Godot's GDScript debugger: why a game did not start in a Terminal tab; {game} its name, {why} the window's refusal.</comment>
+  </data>
+  <data name="GameFrameGone" xml:space="preserve">
+    <value>That frame is of a stop the game has gone on from</value>
+    <comment>Godot's GDScript debugger: why a frame's values are not read: the game went on from that stop.</comment>
+  </data>
+  <data name="Autoloads" xml:space="preserve">
+    <value>{count, plural, one {# autoload} other {# autoloads}}</value>
+    <comment>Godot's GDScript debugger: what a game's Globals row shows: how many autoloads it has.</comment>
+  </data>
+  <data name="Properties" xml:space="preserve">
+    <value>{count, plural, one {# property} other {# properties}}</value>
+    <comment>Godot's GDScript debugger: what a class's row of an object's properties shows: how many it has.</comment>
+  </data>
+  <data name="GameRunningNoSet" xml:space="preserve">
+    <value>The game is running: a value is set only while it is paused</value>
+    <comment>Godot's GDScript debugger: why Set Value is refused: the game runs.</comment>
+  </data>
+  <data name="GameNoMember" xml:space="preserve">
+    <value>{expression} is no member or property of an object the game has shown here</value>
+    <comment>Godot's GDScript debugger: why Set Value is refused; {expression} as written.</comment>
+  </data>
+  <data name="GameValueUnread" xml:space="preserve">
+    <value>{value} reads as no value here: {property} takes {wanted}</value>
+    <comment>Godot's GDScript debugger: why Set Value is refused: what was typed reads as no value of the property's type; {value} as typed, {property} the property, {wanted} what it takes or why the value could not be read.</comment>
+  </data>
+  <data name="GodotSetsNoObject" xml:space="preserve">
+    <value>Godot's debugger sets no object as a value: set it to null here, or in the script</value>
+    <comment>Godot's GDScript debugger: why Set Value is refused: the value is an object.</comment>
+  </data>
+  <data name="GodotKeptValue" xml:space="preserve">
+    <value>Godot kept {property} as it was, {shown}: it takes no {type} {value} there</value>
+    <comment>Godot's GDScript debugger: why Set Value did not change a property; {property} the property, {shown} its value, {type} and {value} what was given.</comment>
+  </data>
+  <data name="PropertyGone" xml:space="preserve">
+    <value>{property} is no longer a property of the object</value>
+    <comment>Godot's GDScript debugger: why Set Value is refused: the object no longer has the property; {property} its name.</comment>
+  </data>
+  <data name="GameRunningNoRead" xml:space="preserve">
+    <value>The game is running: GDScript is read only while it is paused</value>
+    <comment>Godot's GDScript debugger: why an expression is not evaluated: the game runs.</comment>
+  </data>
+  <data name="GamePausedOutsideScripts" xml:space="preserve">
+    <value>The game is paused outside every script, where Godot evaluates no GDScript</value>
+    <comment>Godot's GDScript debugger: why an expression is not evaluated: the game stands in no script.</comment>
+  </data>
+  <data name="GameWentOn" xml:space="preserve">
+    <value>The game went on</value>
+    <comment>Godot's GDScript debugger: why an expression or a frame's values are not read: the game went on.</comment>
+  </data>
+  <data name="GameNotAtError" xml:space="preserve">
+    <value>The game did not stop at a script error</value>
+    <comment>Godot's GDScript debugger: why a stop's exception is not read: it is no script error.</comment>
+  </data>
+  <data name="WithExpressionValue" xml:space="preserve">
+    <value>with the expression's value</value>
+    <comment>Godot's GDScript debugger: what the game did not answer, said in GameDidNotAnswer.</comment>
+  </data>
+  <data name="WithItsStack" xml:space="preserve">
+    <value>with its stack</value>
+    <comment>Godot's GDScript debugger: what the game did not answer, said in GameDidNotAnswer.</comment>
+  </data>
+  <data name="WithFrameValues" xml:space="preserve">
+    <value>with the frame's values</value>
+    <comment>Godot's GDScript debugger: what the game did not answer, said in GameDidNotAnswer.</comment>
+  </data>
+  <data name="GameDidNotAnswer" xml:space="preserve">
+    <value>{game} did not answer {what} in {while}</value>
+    <comment>Godot's GDScript debugger: why a question of the game's failed: it gave no answer in time; {game} its name, {what} what was asked (WithItsStack…).</comment>
+  </data>
+  <data name="NeverHitInBrowser" xml:space="preserve">
+    <value>{project}'s components run in the browser on .NET's WebAssembly runtime, and no browser debugs them this time: only the development server that serves them runs under the debugger, so this breakpoint is never hit</value>
+    <comment>Why a breakpoint in a WebAssembly app's own code will not be hit: no browser debugs it this time; {project} the app's project name.</comment>
+  </data>
+  <data name="HitOnlyOnServer" xml:space="preserve">
+    <value>{client}'s components run in the browser on .NET's WebAssembly runtime, and no browser debugs them this time: this breakpoint stops only where {server} runs them itself, prerendering them or rendering them on the server</value>
+    <comment>What a breakpoint in a Blazor Web App's client says where no browser debugs it; {client} the client's project name, {server} the server's.</comment>
+  </data>
+  <data name="GameEnded" xml:space="preserve">
+    <value>{game} has ended</value>
+    <comment>Godot's GDScript debugger: why a question of the game's has no answer: it ended; {game} its name.</comment>
+  </data>
+  <data name="GameNamedWentOn" xml:space="preserve">
+    <value>{game} went on</value>
+    <comment>Godot's GDScript debugger: why a stop's frames are not read: the game went on; {game} its name.</comment>
+  </data>
+  <data name="ImageHeadersNotPe" xml:space="preserve">
+    <value>its headers are not a PE image's</value>
+    <comment>Why an in-memory module's image on a device was not read: a clause, after what was not read.</comment>
+  </data>
+  <data name="ImageLongerThanLaidOut" xml:space="preserve">
+    <value>it is said to take {length, number} bytes, past the {longest, number} its headers lay out</value>
+    <comment>Why an in-memory module's image on a device was not read: the app said it is longer than its headers lay out. A clause.</comment>
+  </data>
+  <data name="ImageReadCutShort" xml:space="preserve">
+    <value>its memory could not be read past {came, number} of its {length, number} bytes</value>
+    <comment>Why an in-memory module's image on a device was not read whole. A clause.</comment>
+  </data>
+  <data name="ReturnedNotShownOptimized" xml:space="preserve">
+    <value>Not shown: {module} is built optimized, and the runtime keeps no value a call returns in its code</value>
+    <comment>The value row of what a call returned, stepped over in a module built optimized.</comment>
+  </data>
+  <data name="ReturnedNotKept" xml:space="preserve">
+    <value>Not kept: {why}</value>
+    <comment>The value row of what a call returned that could not be kept: {why} the runtime's reason.</comment>
+  </data>
+  <data name="ReturnedBoxUnmade" xml:space="preserve">
+    <value>Not kept: the program could not make the box it is kept in. {why}</value>
+    <comment>The value row of a struct a call returned whose box the program could not make: {why} the reason.</comment>
+  </data>
+  <data name="RelayShortOfResult" xml:space="preserve">
+    <value>it answered a call with {bytes, number} bytes, short of its HRESULT</value>
+    <comment>Why debugging an app on a device ended, after The app's relay is broken: its relay answered as no relay of Passenger's does: a call's answer too short to hold the call's result.</comment>
+  </data>
+  <data name="RelayRoomMisfit" xml:space="preserve">
+    <value>it answered a room of {size, number} bytes, in {left, number} left of its answer, where {asked, number} were asked for</value>
+    <comment>Why debugging an app on a device ended, after The app's relay is broken: its relay answered as no relay of Passenger's does: a room of a size other than asked, or longer than what is left of the answer.</comment>
+  </data>
+  <data name="RelayObjectsMisfit" xml:space="preserve">
+    <value>it answered {count, number} objects, in {left, number} bytes left of its answer, where room was made for {room, number}</value>
+    <comment>Why debugging an app on a device ended, after The app's relay is broken: its relay answered as no relay of Passenger's does: more objects than room was made for, or than what is left of the answer holds.</comment>
+  </data>
+  <data name="RelayShortOfCount" xml:space="preserve">
+    <value>its answer ends at byte {at, number}, short of a count</value>
+    <comment>Why debugging an app on a device ended, after The app's relay is broken: its relay answered as no relay of Passenger's does: an answer that ends before a count it should hold.</comment>
+  </data>
+  <data name="HeldStepOutAsk" xml:space="preserve">
+    <value>the step out's ask of its builder</value>
+    <comment>What a test's hold of the debugger waits before, as the debugger names it if the hold cannot be made: an async step out asking the method's builder for its task.</comment>
+  </data>
+  <data name="HeldWhichRunResumed" xml:space="preserve">
+    <value>the question of which run resumed</value>
+    <comment>What a test's hold of the debugger waits before, as the debugger names it if the hold cannot be made: an async step asking which run of the method resumed.</comment>
+  </data>
+  <data name="HeldTheBox" xml:space="preserve">
+    <value>the box</value>
+    <comment>What a test's hold of the debugger waits before, as the debugger names it if the hold cannot be made: the box a returned value is read through.</comment>
+  </data>
+  <data name="ThisValue" xml:space="preserve">
+    <value>this value</value>
+    <comment>A value whose type could not be read, in place of its type's name in why it has no text (Only the program's own ToString writes this value...).</comment>
+  </data>
+  <data name="NoStringMaker" xml:space="preserve">
+    <value>Not evaluated: the program's runtime makes a string only through a String.Ctor, and has none taking ({parameters})</value>
+    <comment>Why an expression making a string was not evaluated: the program's runtime has no String.Ctor of the constructor's parameters; {parameters} their types, as written.</comment>
+  </data>
+  <data name="ErrorWithCode" xml:space="preserve">
+    <value>{hr}, code {code}</value>
+    <comment>The runtime's error a failure of its debugging gave, in why debugging ended: {hr} its HRESULT (0x80004005), {code} the runtime's own code, as written.</comment>
+  </data>
+  <data name="LocalsNotRead" xml:space="preserve">
+    <value>Not read: {why}</value>
+    <comment>A frame's locals the debugger could not read, as each local's value says; {why} the runtime's words.</comment>
+  </data>
+  <data name="MarkCollected" xml:space="preserve">
+    <value>The object marked {label} has been collected</value>
+    <comment>Why an object's mark reads nothing: the object it marked ({label}, the mark's name) is gone.</comment>
+  </data>
+  <data name="QueryStringThrew" xml:space="preserve">
+    <value>ToQueryString() threw {type}: {message}</value>
+    <comment>Why an EF Core query's SQL row has no value: its ToQueryString() threw; {type} the exception's type, {message} its own words.</comment>
+  </data>
+  <data name="QueryStringThrewBare" xml:space="preserve">
+    <value>ToQueryString() threw {type}</value>
+    <comment>Why an EF Core query's SQL row has no value: its ToQueryString() threw, saying nothing; {type} the exception's type.</comment>
+  </data>
+  <data name="MoreUnlisted" xml:space="preserve">
+    <value>{count, number} more, not listed while the program's code may not run</value>
+    <comment>The value of a row standing for the members of a list kept by the program that are not listed: listing them runs the program's code, which may not run now.</comment>
+  </data>
+  <data name="AMethod" xml:space="preserve">
+    <value>a method</value>
+    <comment>A recorded call whose method the debugger could not read, as a moment of step back debugging names it.</comment>
+  </data>
+  <data name="ExpressionNotEvaluated" xml:space="preserve">
+    <value>The expression could not be evaluated</value>
+    <comment>Why an expression has no value, where the debugger was told nothing of why (a WebAssembly app's, where .NET's browser debug proxy said nothing).</comment>
+  </data>
+  <data name="FrameLineUnrecorded" xml:space="preserve">
+    <value>{method}, its line not recorded</value>
+    <comment>A frame of a recorded moment of step back debugging, as the Debug window's frames and an agent's answer name it, where the recording could not tell which of its lines made the call above it (made through code it does not follow, as when .NET's LINQ calls a lambda); {method} the method, as frames name it (Program (top-level statements), Main(string[] args)).</comment>
+  </data>
+  <data name="BrowserThread" xml:space="preserve">
+    <value>Browser</value>
+    <comment>The one thread of a page's .NET code debugged in the browser (Blazor WebAssembly), in the Debug window's list of threads.</comment>
+  </data>
+  <data name="FrameManagedToNative" xml:space="preserve">
+    <value>[Managed to Native Transition]</value>
+    <comment>A frame of the runtime's own in a call stack, named in brackets: where the program's .NET code calls into native code.</comment>
+  </data>
+  <data name="FrameNativeToManaged" xml:space="preserve">
+    <value>[Native to Managed Transition]</value>
+    <comment>A frame of the runtime's own in a call stack, named in brackets: where native code calls into the program's .NET code.</comment>
+  </data>
+  <data name="FrameAppDomainTransition" xml:space="preserve">
+    <value>[AppDomain Transition]</value>
+    <comment>A frame of the runtime's own in a call stack, named in brackets: where a call crosses from one AppDomain to another.</comment>
+  </data>
+  <data name="FrameLightweightFunction" xml:space="preserve">
+    <value>[Lightweight Function]</value>
+    <comment>A frame of the runtime's own in a call stack, named in brackets: a method the program made as it ran (a DynamicMethod).</comment>
+  </data>
+  <data name="FrameFuncEval" xml:space="preserve">
+    <value>[Function Evaluation]</value>
+    <comment>A frame of the runtime's own in a call stack, named in brackets: where the debugger runs a function of the program to evaluate an expression.</comment>
+  </data>
+  <data name="FrameInternalCall" xml:space="preserve">
+    <value>[Internal Call]</value>
+    <comment>A frame of the runtime's own in a call stack, named in brackets: a call into the runtime's own code.</comment>
+  </data>
+  <data name="FrameClassInit" xml:space="preserve">
+    <value>[Class Initialization]</value>
+    <comment>A frame of the runtime's own in a call stack, named in brackets: where the runtime runs a type's static constructor.</comment>
+  </data>
+  <data name="FrameException" xml:space="preserve">
+    <value>[Exception]</value>
+    <comment>A frame of the runtime's own in a call stack, named in brackets: where the runtime handles an exception.</comment>
+  </data>
+  <data name="FrameSecurity" xml:space="preserve">
+    <value>[Security]</value>
+    <comment>A frame of the runtime's own in a call stack, named in brackets: where the runtime checks security.</comment>
+  </data>
+  <data name="FrameJitCompilation" xml:space="preserve">
+    <value>[JIT Compilation]</value>
+    <comment>A frame of the runtime's own in a call stack, named in brackets: where the runtime compiles a method.</comment>
+  </data>
+  <data name="FrameOfUnknownKind" xml:space="preserve">
+    <value>[Unknown]</value>
+    <comment>A frame of the runtime's own in a call stack, named in brackets: of a kind the runtime does not name.</comment>
+  </data>
+</root>
