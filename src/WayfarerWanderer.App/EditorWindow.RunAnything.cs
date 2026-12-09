@@ -1,0 +1,100 @@
+// After Passenger 018932bc src/Passenger.App/MainWindow.RunAnything.cs, MIT (notices/Passenger/LICENSE): Run Anything
+// over Wayfarer's configurations (Current File and the Gradle ones). Choose and Run or Debug left out: the toolbar's
+// configuration menu is Wayfarer's chooser.
+using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.App.Shell.Navigation;
+using WayfarerWanderer.Jvm;
+
+namespace WayfarerWanderer.App;
+
+/// <summary>Run Anything: a popup over what the open folder runs, each run through the window's own Run and Debug, so their
+/// refusals hold there as they do on the toolbar. It offers the folder's run configurations (Current File, and a Gradle
+/// build's own), then the command lines run from it before (kept with the folder's state), then what is typed as a
+/// command line, which runs in a new Terminal tab of the open folder as if typed there. It opens on Ctrl tapped twice, as
+/// in Rider and IntelliJ IDEA.</summary>
+public sealed partial class EditorWindow
+{
+    /// <summary>The configuration id Run Anything gives Current File.</summary>
+    private const string CurrentFileOffer = "current-file";
+
+    private void AddRunAnything() =>
+        Actions.Registry.Add(new IdeAction(AppActions.RunAnything, "Run Anything…", "Run", _ => ShowRunAnything())
+        {
+            WhyNot = _ => Session is null ? Refusals.NoFolder : null,
+            Words = ["Command", "Terminal", "Run configuration"],
+        });
+
+    /// <summary>Run Anything: a configuration chosen runs (Shift+Enter debugs it), a command line runs in a Terminal tab.</summary>
+    public RunOffersPopup? ShowRunAnything()
+    {
+        if (Session is not { } session)
+        {
+            return null;
+        }
+        RunOffer[] offered = [.. ConfigurationOffers(session),
+            .. session.RecentCommands.Read().Select(c => new RunOffer(c, "Recent, in the Terminal", Command: c) { Recent = true })];
+        RunOffersPopup popup = new("Run Anything", "Type a configuration or a command line; Shift+Enter debugs", offered,
+            "Nothing to run yet: type a command line to run it in the Terminal");
+        popup.Forgot += (_, command) => session.RecentCommands.Forget(command);
+        ShowSearch(popup, popup, chosen => Take(chosen, popup.Otherwise));
+        return popup;
+    }
+
+    /// <summary>The configurations as the toolbar's menu lists them: Current File, greyed with why where the folder has no
+    /// main class to run, then a Gradle build's own by name.</summary>
+    private IEnumerable<RunOffer> ConfigurationOffers(ProjectSession session)
+    {
+        JvmLaunchConfiguration? launch = CurrentLaunch();
+        yield return new RunOffer("Current File", launch is not null && session.Snapshot is { } snapshot ? FormatLaunchLabel(snapshot, launch) : "Run configuration",
+            Configuration: CurrentFileOffer, Refused: launch is null ? "No main class to run: open a file with a main method" : null);
+        if (session.Snapshot?.BuildSystem != JvmBuildSystem.Gradle)
+        {
+            yield break;
+        }
+        foreach (GradleRunConfiguration configuration in session.GradleRuns.Read().Configurations.OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase))
+        {
+            yield return new RunOffer(configuration.Name, $"Gradle: {configuration.Task}", Configuration: configuration.Id.ToString());
+        }
+    }
+
+    /// <summary>What was chosen, run: a configuration chosen as the toolbar's menu chooses it, then run or debugged by its
+    /// action; a command line in a Terminal tab of its own.</summary>
+    private void Take(RunOffer? chosen, bool debug)
+    {
+        if (chosen?.Configuration is { } id && Session is { } session)
+        {
+            if (session.Snapshot?.BuildSystem == JvmBuildSystem.Gradle)
+            {
+                Guid? selected = id == CurrentFileOffer ? null : Guid.Parse(id);
+                // A choice that could not be kept runs nothing: Run would launch the one chosen before.
+                if (session.GradleRuns.Read().Selected != selected && !ChangeGradleRuns(() => session.GradleRuns.Select(selected)))
+                {
+                    return;
+                }
+            }
+            RunFromMenu(debug ? EditorActions.Debug : EditorActions.Run);
+        }
+        else if (chosen?.Command is { } command)
+        {
+            IdeErrors.Observe(RunCommandAsync(command));
+        }
+    }
+
+    /// <summary>A command line run in a new Terminal tab of the open folder, as if typed there, and kept with the folder's
+    /// state to be offered again; refused, saying so, where the tab's shell ended before it could be.</summary>
+    public async Task RunCommandAsync(string command)
+    {
+        if (Session is not { } session)
+        {
+            return;
+        }
+        Passenger.Terminal.TerminalSession shell = await OpenTerminalAt(session.Root);
+        if (!shell.IsRunning)
+        {
+            StatusText = $"The Terminal's shell ended before it could run {command}";
+            return;
+        }
+        shell.Write(command + "\r");
+        session.RecentCommands.Ran(command);
+    }
+}

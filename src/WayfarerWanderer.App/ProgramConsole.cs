@@ -19,6 +19,7 @@ public sealed class ProgramConsole : DockPanel, IJvmProgramHost
     public ProgramConsole()
     {
         Children.Add(view);
+        ConsoleText.FollowSize(view, TerminalView.FontSizeProperty);
         Bind(BackgroundProperty, this.GetResourceObservable(TokenKeys.Terminal_Background));
     }
 

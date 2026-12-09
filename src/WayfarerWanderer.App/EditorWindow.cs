@@ -70,6 +70,8 @@ public sealed partial class EditorWindow : Window
         AddMainMenuActions();
         TrustBanner = TrustWorkspaceBanner();
         AddNavigation();
+        AddRunAnything();
+        AddReportProblem();
         AddSwitcher();
         AddDeclarations();
         AddUsages();

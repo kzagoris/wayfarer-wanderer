@@ -127,9 +127,10 @@ public class WelcomeTests
         SettingsDialog dialog = window.ShowSettings();
         try
         {
-            Assert.Equal([SettingsDialog.Appearance, SettingsDialog.SystemPage, SettingsDialog.AccessibilityPage, SettingsDialog.EditorPage,
-                SettingsDialog.CodeFoldingPage, SettingsDialog.TerminalPage, SettingsDialog.VersionControlPage, SettingsDialog.JavaLanguageServerPage, SettingsDialog.KeymapPage,
-                SettingsDialog.McpServerPage, SettingsDialog.DiagnosticsPage], dialog.Pages);
+            // In the tree's order, the pages with rows of their own (a group's own, Languages and Frameworks, lists those under it).
+            Assert.Equal([SettingsDialog.Appearance, SettingsDialog.AccessibilityPage, SettingsDialog.SystemPage, SettingsDialog.DiagnosticsPage,
+                SettingsDialog.KeymapPage, SettingsDialog.EditorPage, SettingsDialog.CodeFoldingPage, SettingsDialog.TerminalPage, SettingsDialog.VersionControlPage,
+                SettingsDialog.BuildRunDebugPage, SettingsDialog.JavaLanguageServerPage, SettingsDialog.McpServerPage], dialog.Pages);
             Assert.Contains(Themes.OwnName, dialog.ThemePicker.Listed);
             Assert.DoesNotContain("Passenger", dialog.ThemePicker.Listed);
             Assert.Contains("Check for updates automatically", ShownOn(dialog, SettingsDialog.SystemPage));
@@ -235,8 +236,8 @@ public class WelcomeTests
         window.Show();
         try
         {
-            // Help: Find Action, the updates, then About on its own.
-            Assert.Equal([AppActions.FindAction, "-", AppActions.CheckForUpdates, AppActions.RestartToUpdate, "-", AppActions.About],
+            // Help: Find Action and Report a Problem…, the updates, then About on its own.
+            Assert.Equal([AppActions.FindAction, AppActions.ReportProblem, "-", AppActions.CheckForUpdates, AppActions.RestartToUpdate, "-", AppActions.About],
                 Ids(MenuNamed(window, "Help")));
             window.Actions.Registry.Run(AppActions.About);
             AboutDialog shown = Assert.Single(window.OwnedWindows.OfType<AboutDialog>());

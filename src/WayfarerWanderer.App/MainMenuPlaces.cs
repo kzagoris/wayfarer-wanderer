@@ -136,6 +136,7 @@ public static class MainMenuPlaces
         [EditorActions.Rerun] = [new("Run", 0, 3)],
         [EditorActions.RunWithHotReload] = [new("Run", 0, 4)],
         [EditorActions.DebugAttach] = [new("Run", 0, 5)],
+        [AppActions.RunAnything] = [new("Run", 0, 6)],
         [EditorActions.Continue] = [new("Run", 1, 0)],
         [EditorActions.Pause] = [new("Run", 1, 1)],
         [EditorActions.StepOver] = [new("Run", 1, 2)],
@@ -179,6 +180,7 @@ public static class MainMenuPlaces
         [AppActions.CheckForUpdates] = [new("Help", 1, 0)],
         [AppActions.RestartToUpdate] = [new("Help", 1, 1)],
         [AppActions.FindAction] = [new("Help", 0, 0)],
+        [AppActions.ReportProblem] = [new("Help", 0, 1)],
         [AppActions.About] = [new("Help", 2, 0)],
     };
 

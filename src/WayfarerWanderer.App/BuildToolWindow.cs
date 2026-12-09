@@ -48,6 +48,7 @@ public sealed class BuildToolWindow : UserControl
         };
         // The build's output in the code font in force, as the editor shows code, following each change in Settings.
         CodeFonts.Follow(lines, FontFamilyProperty);
+        ConsoleText.FollowSize(lines, FontSizeProperty);
         Content = lines;
     }
 

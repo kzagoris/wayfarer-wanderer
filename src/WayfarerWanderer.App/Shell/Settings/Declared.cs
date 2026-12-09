@@ -1,6 +1,6 @@
 // From Passenger 91ab762a src/Passenger.App/Settings/Declared.cs, MIT (notices/Passenger/LICENSE): the settings Wayfarer's
 // Settings shows, its Code Folding page XML's and JSON's two; the rest cut.
-// Taken from v0.5.1: Display scale down to 75%, and Fill icons on plain folders. Left at the stamp: the settings for
+// Taken from v0.5.1: Display scale down to 75%, Fill icons on plain folders, and Console font size (090c561d2). Left at the stamp: the settings for
 // what Wayfarer has not (language, wide layout, signposts and the rest), and the move to Words.
 using Passenger.Core;
 using Passenger.Vcs;
@@ -179,6 +179,13 @@ public static class Declared
         AppSettings.MinFontSize, AppSettings.MaxFontSize, 1, new(D.EditorPage, "Font size", "font size text zoom",
             "The code's size in points. Until you set one, the theme's size, else 13; View | Active Editor | Reset Font Size goes back to it."),
         given: s => s.EditorFontSize is not null);
+
+    public static readonly NumberSetting ConsoleFontSize = new(s => s.ConsoleSize(), (s, v) => s with { ConsoleFontSize = v },
+        AppSettings.MinFontSize, AppSettings.MaxFontSize, 1, new(D.BuildRunDebugPage, "Console font size",
+            "console output font size text zoom larger smaller run build debug tests logs",
+            "The size in points of the text in the Run, Build and Debug consoles and a test's output. Same as the editor, it "
+            + "follows the editor's font size; the terminal has its own."),
+        given: s => s.ConsoleFontSize is not null, same: ("Same as the editor", s => s with { ConsoleFontSize = null }));
 
     public static readonly NumberSetting EditorLineSpacing = new(s => s.EditorLineSpacing, (s, v) => s with { EditorLineSpacing = v }, 0.8, 3, 0.1,
         new(D.EditorPage, "Line spacing", "font line height"));

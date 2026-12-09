@@ -1,5 +1,6 @@
 // From Passenger 494009d7 src/Passenger.App/ToolWindows/BranchesPanel.cs, MIT (notices/Passenger/LICENSE).
-// Taken from v0.5.1: Checkout and Merge into Current asked of the window, which asks about changes in their way. Left at
+// Taken from v0.5.1: Checkout and Merge into Current asked of the window, which asks about changes in their way; the
+// filter's keys and words typed on the rows (ListFilter). Left at
 // the stamp: worktrees, tags, remotes and push (Phase 3), and the move to Words; its New Branch fix is for a window-wide
 // action Wayfarer has not.
 using System.Text.Json.Nodes;
@@ -143,6 +144,15 @@ public sealed class BranchesPanel : DockPanel
         search = SearchBox.Of("Filter branches and tags");
         search.Margin = new Thickness(Gaps.Small, 0, Gaps.Tight, 0);
         search.TextChanged += (_, _) => Show();
+        // Down or Enter takes the rows' keys (Enter what a row's does), Escape empties it, and words typed on the rows go on in it.
+        // Filtered, the keys go to the first branch or tag found, never HEAD, which every filter keeps.
+        ListFilter.Over(search, list, () => SearchText.Trim().Length > 0 ? rows.FirstOrDefault(r => r.Branch is not null) : rows.FirstOrDefault(r => !r.IsGroup), () =>
+        {
+            if (Selected is { IsGroup: false } node)
+            {
+                Activate(node);
+            }
+        });
         newBranch = ToolButtons.Of(IconKeys.Add, "New Branch…", () => Request(NewBranchRequested, WhyNotFrom));
         update = ToolButtons.Of(IconKeys.Update, "Update Selected", () =>
         {

@@ -1,5 +1,5 @@
 // From Passenger 494009d7 src/Passenger.App/Settings/Setting.cs, MIT (notices/Passenger/LICENSE): .editorconfig cut.
-// Taken from v0.5.1: a size below the least refused with why. Left at the stamp: the move to Words.
+// Taken from v0.5.1: a size below the least refused with why; a number that follows another until given (090c561d2). Left at the stamp: the move to Words.
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -86,10 +86,43 @@ public sealed class ToggleSetting(Func<AppSettings, bool> get, Func<AppSettings,
 /// <paramref name="step"/>, its unit after it where it has one; one that may be left unset (<paramref name="given"/> false)
 /// shows the value in force and stays unset until changed.</summary>
 public sealed class NumberSetting(Func<AppSettings, double> get, Func<AppSettings, double, AppSettings> set, double min, double max, double step,
-    SettingRow? row = null, string? unit = null, Func<AppSettings, bool>? given = null) : Setting(row)
+    SettingRow? row = null, string? unit = null, Func<AppSettings, bool>? given = null,
+    (string Words, Func<AppSettings, AppSettings> Unset)? same = null) : Setting(row)
 {
     public override Control Editor(AppSettings now, Action<Func<AppSettings, AppSettings>> change) =>
-        unit is null ? Box(now, change) : WithUnit(Box(now, change), unit);
+        same is { } follows && given is not null ? Following(now, change, follows) : unit is null ? Box(now, change) : WithUnit(Box(now, change), unit);
+
+    /// <summary>The box beside a check of <paramref name="follows"/>'s words, which, checked, gives the value back to what it
+    /// follows where none is given, the box greyed showing that value; unchecked, the value shown is given.</summary>
+    private NarrowingField Following(AppSettings now, Action<Func<AppSettings, AppSettings>> change, (string Words, Func<AppSettings, AppSettings> Unset) follows)
+    {
+        // The settings as last changed here, so the box shows the value in force as the check turns, the box's own change
+        // heard only while the value is the person's to give.
+        AppSettings latest = now;
+        bool showing = false;
+        NumericUpDown box = Box(now, edit =>
+        {
+            if (!showing)
+            {
+                change(s => latest = edit(s));
+            }
+        });
+        CheckBox check = new() { Content = follows.Words, IsChecked = !given!(now), VerticalAlignment = VerticalAlignment.Center };
+        box.IsEnabled = !check.IsChecked.Value;
+        ToolTip.SetShowOnDisabled(box, true);
+        ToolTip.SetTip(box, check.IsChecked.Value ? $"Clear {follows.Words} to set a size of its own" : null);
+        check.IsCheckedChanged += (_, _) =>
+        {
+            bool following = check.IsChecked == true;
+            box.IsEnabled = !following;
+            ToolTip.SetTip(box, following ? $"Clear {follows.Words} to set a size of its own" : null);
+            change(s => latest = following ? follows.Unset(s) : set(s, get(s)));
+            showing = true;
+            box.Value = (decimal)get(latest);
+            showing = false;
+        };
+        return new NarrowingField(box, check) { Most = OptionRow.NumberWidth };
+    }
 
     /// <summary>A number box with its unit after it, the box as wide as a number's where there is room.</summary>
     public static NarrowingField WithUnit(NumericUpDown box, string unit) =>

@@ -316,6 +316,9 @@ public sealed partial class EditorWindow
                 IsEnabled = Actions.Registry.WhyNot(id, context) is null,
                 InputGesture = Gesture(id),
             };
+            // Greyed, it says why on hover, as running it would.
+            ToolTip.SetTip(item, Actions.Registry.WhyNot(id, context));
+            ToolTip.SetShowOnDisabled(item, true);
             item.Click += (_, _) => Actions.Registry.Run(id, context);
             return item;
         }

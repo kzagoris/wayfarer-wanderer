@@ -36,6 +36,8 @@ public sealed class TestToolWindow : UserControl
     public TestToolWindow()
     {
         summary.Text = "No tests run yet";
+        // A test's output and details at the consoles' size, as the Run window shows a program's.
+        ConsoleText.FollowSize(detail, TextBox.FontSizeProperty);
         list = new ListBox
         {
             ItemsSource = Cases,

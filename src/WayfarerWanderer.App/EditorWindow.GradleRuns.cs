@@ -85,16 +85,19 @@ public sealed partial class EditorWindow
         }
     }
 
-    private void ChangeGradleRuns(Action change)
+    /// <summary>A change to the Gradle run configurations, kept; whether it could be, saying why not where it could not.</summary>
+    private bool ChangeGradleRuns(Action change)
     {
         try
         {
             change();
             UpdateToolbar();
+            return true;
         }
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
         {
             StatusText = $"Could not save Gradle run configurations. {failure.Message}";
+            return false;
         }
     }
 

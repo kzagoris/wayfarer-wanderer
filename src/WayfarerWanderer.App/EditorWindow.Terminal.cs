@@ -102,10 +102,13 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>A terminal view's look as the settings in force give it: the Terminal window's, and the Run and Debug
-    /// consoles'.</summary>
-    private static void FollowTerminalView(Passenger.Terminal.TerminalView view, AppSettings next, AppSettings? before)
+    /// consoles', whose text takes the consoles' size (<see cref="ConsoleText"/>) in place of the terminal's.</summary>
+    private static void FollowTerminalView(Passenger.Terminal.TerminalView view, AppSettings next, AppSettings? before, bool console = false)
     {
-        view.FontSize = next.TerminalFontSize;
+        if (!console)
+        {
+            view.FontSize = next.TerminalFontSize;
+        }
         if (before is null || before.TerminalFontFamily != next.TerminalFontFamily)
         {
             if (CodeFonts.Named(next.TerminalFontFamily) is { } own)
@@ -127,11 +130,11 @@ public sealed partial class EditorWindow
     {
         if (runTool is { } run)
         {
-            FollowTerminalView(run.Console.View, change.After, change.Before);
+            FollowTerminalView(run.Console.View, change.After, change.Before, console: true);
         }
         if (debugTool is { } debug)
         {
-            FollowTerminalView(debug.Console.View, change.After, change.Before);
+            FollowTerminalView(debug.Console.View, change.After, change.Before, console: true);
         }
         if (terminal is { } panel)
         {

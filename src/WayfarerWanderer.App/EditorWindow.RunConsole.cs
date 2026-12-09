@@ -40,7 +40,7 @@ public sealed partial class EditorWindow
             ToolDock.Show(ToolWindowIds.Run);
             tool.Console.View.Focus();
         };
-        FollowTerminalView(tool.Console.View, SettingsKept.Effective, null);
+        FollowTerminalView(tool.Console.View, SettingsKept.Effective, null, console: true);
         return tool;
     }
 
@@ -65,7 +65,7 @@ public sealed partial class EditorWindow
             MarkExecution(frame);
         };
         AttachDebugValues(tool);
-        FollowTerminalView(tool.Console.View, SettingsKept.Effective, null);
+        FollowTerminalView(tool.Console.View, SettingsKept.Effective, null, console: true);
         return tool;
     }
 

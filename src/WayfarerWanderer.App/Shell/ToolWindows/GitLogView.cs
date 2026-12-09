@@ -1,7 +1,8 @@
 // From Passenger 8a1df7e4 src/Passenger.App/ToolWindows/GitLogView.cs, MIT (notices/Passenger/LICENSE).
 // Taken from v0.5.1: HEAD's commit chosen as the Log opens; Checkout Revision, Cherry-Pick and Revert Commit asked of the
-// window, which asks about changes in their way; Cherry-Pick greyed on commits the branch has. Left at the stamp: New
-// Tag and interactive rebase (see the plan), type to filter the list (Phase 4), and the move to Words (Wayfarer's words
+// window, which asks about changes in their way; Cherry-Pick greyed on commits the branch has; the filter's keys and
+// words typed on the log (ListFilter). Left at the stamp: New
+// Tag and interactive rebase (see the plan), and the move to Words (Wayfarer's words
 // stay English literals).
 using System.Globalization;
 using Avalonia;
@@ -146,6 +147,8 @@ public sealed class GitLogView : DockPanel, IOwnKeys
         filter.Margin = new Thickness(0, 0, Gaps.Small, 0);
         ToolTip.SetTip(filter, "Commits whose message, author or branch holds the words, or whose hash starts with them");
         filter.TextChanged += (_, _) => Filter();
+        // Down or Enter takes the log's keys (Enter opens the commit's diff), Escape empties it, and words typed on the log go on in it.
+        ListFilter.Over(filter, list, enter: () => RequestFileDiff());
         Button refresh = ToolButtons.Of(AppActions.GitLogRefresh, IconKeys.Rerun, "Refresh Git Log", action => ActionRequested?.Invoke(this, action));
         // The Branch filter, shown while the log is filtered to a branch, its x showing every branch again.
         branchFilter = new FilterChip("Clear Branch Filter") { Margin = new Thickness(0, 0, Gaps.Normal, 0) };

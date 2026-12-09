@@ -42,6 +42,8 @@ public sealed partial class ProjectSession : IAsyncDisposable
             : null;
         GradleRuns = new GradleRunConfigurations(cacheFile is null
             ? null : Path.Combine(Path.GetDirectoryName(cacheFile)!, "gradle-runs.json"));
+        RecentCommands = new RecentCommands(cacheFile is null
+            ? null : Path.Combine(Path.GetDirectoryName(cacheFile)!, "run-commands.json"));
         importer = new WorkspaceImportSession(cacheFile: cacheFile);
         importer.InputsChanged += () => IdeErrors.Observe(ReimportAsync());
         // Every import leaves a line in the log as it starts and as it ends, whatever ended it, and the window hears both.
@@ -166,6 +168,9 @@ public sealed partial class ProjectSession : IAsyncDisposable
     }
 
     internal GradleRunConfigurations GradleRuns { get; }
+
+    /// <summary>The command lines Run Anything ran here, the latest first.</summary>
+    internal RecentCommands RecentCommands { get; }
 
     internal async Task<IReadOnlyList<string>> DiscoverGradleTasksAsync(CancellationToken cancellationToken)
     {

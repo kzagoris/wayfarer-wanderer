@@ -1,5 +1,7 @@
 // From Passenger 494009d7 src/Passenger.App/AppActions.cs, MIT (notices/Passenger/LICENSE), without the macOS shell
 // command's actions, Parameter Info's overload steps and the completion list's kind filters (Wayfarer has none of them).
+// Taken from v0.5.1: RunAnything on Ctrl tapped twice in every keymap (cf7a51450), and ReportProblem. Left at the stamp:
+// Choose Run and Debug Configuration, and the rest of v0.5.1's actions.
 using Passenger.Editor;
 
 namespace WayfarerWanderer.App.Shell;
@@ -66,6 +68,9 @@ public static class AppActions
     // Rider's SearchEverywhere: a double Shift in every keymap, with Ctrl+T (Cmd+T on the Mac) in its Visual Studio keymaps
     // and F1 and Ctrl+Shift+A in its VS Code keymap for Windows and Linux.
     public const string GoToEverything = "app.goToEverything";
+
+    /// <summary>Rider's RunAnything: Ctrl tapped twice in every keymap.</summary>
+    public const string RunAnything = "app.runAnything";
     public const string FileStructure = "app.fileStructure";
 
     // Rider's ShowNavBar (Jump to Navigation Bar): Ctrl+F2 (Cmd+F2 on the Mac) in its Visual Studio keymaps, Ctrl+Shift+;
@@ -98,6 +103,9 @@ public static class AppActions
     public const string ShowLog = "app.showLog";
     public const string About = "app.about";
     public const string CheckForUpdates = "app.checkForUpdates";
+
+    /// <summary>Help › Report a Problem…: GitHub's new issue page for Wayfarer, filled in, in the browser; no keys.</summary>
+    public const string ReportProblem = "app.reportProblem";
     public const string RestartToUpdate = "app.restartToUpdate";
 
     // The running version's release notes: no key of Rider's.
@@ -756,6 +764,7 @@ public static class AppActions
     {
         // A chord no keymap here takes and a game is unlikely to want, as the game hears it while it has the keys.
         Keymap keymap = Base(preset).Bind(GameKeys, "control F11")
+            .Bind(RunAnything, "control , control")
             .Bind(NextRegion, OperatingSystem.IsMacOS() ? "control meta BACK_QUOTE" : "control alt BACK_QUOTE")
             .Bind(PreviousRegion, OperatingSystem.IsMacOS() ? "control meta shift BACK_QUOTE" : "control alt shift BACK_QUOTE")
             .Bind(ReadAsText, OperatingSystem.IsMacOS() ? "control meta R" : "control alt R");

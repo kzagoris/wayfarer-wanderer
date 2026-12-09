@@ -85,7 +85,12 @@ public sealed partial class EditorWindow
         searchLayer.Children.Clear();
         AddHandler(PointerPressedEvent, DismissSearchOutside, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(KeyDownEvent, HearTaps, RoutingStrategies.Tunnel, handledEventsToo: true);
-        AddHandler(KeyUpEvent, (_, e) => taps.Release(e), RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(KeyUpEvent, HearTapEnd, RoutingStrategies.Tunnel, handledEventsToo: true);
+        // A click, the keys moving elsewhere or the window left between two taps ends the double tap begun, as upstream's
+        // IdeKeys has it.
+        AddHandler(PointerPressedEvent, (_, _) => taps.Reset(), RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(GotFocusEvent, (_, _) => taps.Reset(), RoutingStrategies.Bubble, handledEventsToo: true);
+        Deactivated += (_, _) => taps.Reset();
 
         void AddNavigate(string id, string title, Action<ActionContext> run, Func<ActionContext, string?> whyNot, IReadOnlyList<string>? words = null) =>
             Actions.Registry.Add(new IdeAction(id, title, NavigateGroup, run) { WhyNot = whyNot, Words = words ?? [] });
@@ -165,7 +170,18 @@ public sealed partial class EditorWindow
         }
     }
 
-    /// <summary>A modifier pressed alone twice in quick succession runs what the keymap gives its double tap.</summary>
+    /// <summary>A modifier let go: the second of a double tap (pressed alone twice in quick succession) runs what the keymap
+    /// gives it, as it is let go, so a modifier tapped and then held for a shortcut runs nothing.</summary>
+    private void HearTapEnd(object? sender, KeyEventArgs e)
+    {
+        if (taps.Release(e) is { } action && FirstStart is null && Actions.Registry[action] is not null)
+        {
+            e.Handled = true;
+            RunFromMenu(action);
+        }
+    }
+
+    /// <summary>A key pressed, which the double taps hear: any but a modifier ends one begun.</summary>
     private void HearTaps(object? sender, KeyEventArgs e)
     {
         if (FirstStart is not null)
@@ -178,11 +194,7 @@ public sealed partial class EditorWindow
             taps.Heard(e);
             return;
         }
-        if (taps.Press(e, out _, out _) is { } action && Actions.Registry[action] is not null)
-        {
-            e.Handled = true;
-            RunFromMenu(action);
-        }
+        taps.Press(e, out _, out _);
     }
 
     // Find Action.

@@ -1,8 +1,10 @@
 // From Passenger 91ab762a src/Passenger.App/Settings/SettingsDialog.cs, MIT (notices/Passenger/LICENSE): its Appearance,
 // System Settings, Trusted Folders, Editor, Code Folding, Terminal, Version Control, Keymap, MCP Server and Diagnostics
 // pages; the .NET, template, code style and tool pages cut.
-// Taken from v0.5.1: Fill icons on plain folders on Appearance. Left at the stamp: the pages and settings Wayfarer has
-// not, and the move to Words.
+// Taken from v0.5.1: Fill icons on plain folders on Appearance; the pages in a tree of groups (ef3d1512b, 586233fda),
+// a group's page listing those under it, and a search landing on the first page a setting's row matched before the
+// Keymap's shortcuts (f046f5ba8); the consoles' font size on Build, Run and Debug. Left at the stamp: the pages and
+// settings Wayfarer has not, upstream's split of Editor into Typing, Analysis and Saving, and the move to Words.
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -14,9 +16,10 @@ using Passenger.Editor;
 
 namespace WayfarerWanderer.App.Shell.Settings;
 
-/// <summary>Settings: the pages down the left under a search box, the chosen page's options on the right, OK, Cancel
-/// and Apply below. A search keeps the pages with an option whose words match and shows only those options. The options
-/// edit a copy, previewing its visual changes until Apply or OK commits them or closing discards them.</summary>
+/// <summary>Settings: the pages down the left in a tree under a search box, the chosen page's options on the right, OK,
+/// Cancel and Apply below. A search keeps the pages with an option whose words (or its pages' names) match, shown with
+/// the pages above them, and shows only those options. The options edit a copy, previewing its visual changes until
+/// Apply or OK commits them or closing discards them.</summary>
 public sealed partial class SettingsDialog : IdeWindow
 {
     public const string Appearance = "Appearance";
@@ -28,16 +31,57 @@ public sealed partial class SettingsDialog : IdeWindow
     public const string VersionControlPage = "Version Control";
     public const string DiagnosticsPage = "Diagnostics";
     public const string KeymapPage = "Keymap";
+    public const string BuildRunDebugPage = "Build, Run and Debug";
+    public const string LanguagesPage = "Languages and Frameworks";
 
     /// <summary>The words every Code Folding row is found by.</summary>
     internal const string FoldingWords = "fold by default folding collapse collapsed open opening region";
 
-    /// <summary>A page as a message sends a person to it, by its name above as the dialog lists it:
-    /// "Settings | Appearance".</summary>
-    public static string PlaceOfPage(string page) => $"Settings | {page}";
+    /// <summary>Every page under the one it sits under (none at the top), in the order the tree lists them, and, for a page
+    /// listed by one with no rows of its own, what it is for: the one declaration of where a page stands, which the tree, a
+    /// search and every path to a page follow.</summary>
+    private static readonly (string Page, string? Parent, string? About)[] Tree =
+    [
+        (Appearance, null, null),
+        (AccessibilityPage, null, null),
+        (SystemPage, null, null),
+        (TrustPage, SystemPage, null),
+        (DiagnosticsPage, SystemPage, null),
+        (KeymapPage, null, null),
+        (EditorPage, null, null),
+        (CodeFoldingPage, EditorPage, null),
+        (TerminalPage, null, null),
+        (VersionControlPage, null, null),
+        (BuildRunDebugPage, null, null),
+        (LanguagesPage, null, null),
+        (JavaLanguageServerPage, LanguagesPage, "The Java and Kotlin servers: the JDK the Java server runs on, its memory, and what it imports."),
+        (McpServerPage, null, null),
+    ];
 
-    private static readonly string[] Order =
-        [Appearance, SystemPage, AccessibilityPage, TrustPage, EditorPage, CodeFoldingPage, TerminalPage, VersionControlPage, JavaLanguageServerPage, KeymapPage, McpServerPage, DiagnosticsPage];
+    /// <summary>Every page, in the tree's order.</summary>
+    public static IReadOnlyList<string> EveryPage { get; } = [.. Tree.Select(t => t.Page)];
+
+    /// <summary>The page a page sits under; null for one at the top.</summary>
+    public static string? ParentOf(string page) => Tree.Single(t => t.Page == page).Parent;
+
+    /// <summary>The pages from the top down to a page, itself last.</summary>
+    public static IReadOnlyList<string> PathOf(string page)
+    {
+        List<string> path = [page];
+        for (string? above = ParentOf(page); above is not null; above = ParentOf(above))
+        {
+            path.Insert(0, above);
+        }
+        return path;
+    }
+
+    /// <summary>A page as a message sends a person to it, by its path in the tree: "Settings | System Settings | Trusted
+    /// Folders".</summary>
+    public static string PlaceOfPage(string page) => string.Join(" | ", ["Settings", .. PathOf(page)]);
+
+    /// <summary>What a page is for, as the page above it lists it where that one has no rows of its own; null for a page
+    /// listed only by a search.</summary>
+    public static string? AboutOf(string page) => Tree.Single(t => t.Page == page).About;
 
     /// <summary>Puts what the options changed in force: from the settings as they were applied last, to the options'.</summary>
     private readonly Action<AppSettings, AppSettings> apply;
@@ -53,7 +97,24 @@ public sealed partial class SettingsDialog : IdeWindow
     private readonly JavaServerFacts? javaServer;
     private readonly List<Option> options = [];
     private readonly TextBox search;
-    private readonly ListBox pages;
+    private readonly TreeList pages;
+
+    /// <summary>The tree's rows as listed: every page's row under each open one, or, while a search keeps some, those it keeps
+    /// and the pages above them, open.</summary>
+    private readonly TreeRows<PageRow> pageRows = [];
+
+    /// <summary>Each page's row, by its page.</summary>
+    private readonly Dictionary<string, PageRow> rowOf = Tree.ToDictionary(t => t.Page, t => new PageRow(t.Page, PathOf(t.Page).Count - 1));
+
+    /// <summary>The pages a search keeps options of (or the Keymap page's own finds), in the tree's order; every page while
+    /// there is no search.</summary>
+    private string[] kept = [];
+
+    /// <summary>Whether a search (or Find Actions by Shortcut) narrows the pages.</summary>
+    private bool searching;
+
+    /// <summary>The pages open as the person left them, kept while a search opens those above what it keeps.</summary>
+    private HashSet<string>? openBeforeSearch;
     private readonly TextBlock heading;
     private readonly StackPanel body;
     private readonly ToolWindows.EmptyState nothing;
@@ -98,7 +159,9 @@ public sealed partial class SettingsDialog : IdeWindow
         search = SearchBox.Of("Search settings");
         search.Margin = new Thickness(PagesInset.Left, PagesInset.Top, PagesInset.Right, Gaps.Small);
         search.TextChanged += (_, _) => Filter();
-        pages = new ListBox { Classes = { StyleClasses.Tree, StyleClasses.Pages }, Padding = new Thickness(PagesInset.Left, 0) };
+        pages = new TreeList { Classes = { StyleClasses.Tree, StyleClasses.Pages }, Padding = new Thickness(PagesInset.Left, 0), ItemsSource = pageRows };
+        ReusedRows.Use(pages, PageRowView);
+        TreeKeys.Attach<PageRow>(pages, Toggle);
         pages.SelectionChanged += (_, _) => ShowPage();
         heading = new TextBlock { Classes = { StyleClasses.PageTitle }, Margin = new Thickness(0, 0, Gutter, Gaps.Wide) };
         // The scroll bar shows over the scrolled page's right, so the gutter is inside it: the bar stands there, beside the rows.
@@ -135,17 +198,68 @@ public sealed partial class SettingsDialog : IdeWindow
         set => search.Text = value;
     }
 
-    /// <summary>The pages listed, after the search.</summary>
-    public IReadOnlyList<string> Pages => pages.ItemsSource as IReadOnlyList<string> ?? [];
+    /// <summary>The pages a search keeps options of, in the tree's order; every page with options of its own while there is
+    /// no search.</summary>
+    public IReadOnlyList<string> Pages => [.. kept.Where(p => options.Any(o => o.Page == p) || p == KeymapPage)];
 
+    /// <summary>The tree's rows as listed, each page's name indented two spaces a level below the top.</summary>
+    public IReadOnlyList<string> Listed => [.. pageRows.Select(r => new string(' ', r.Depth * 2) + r.Page)];
+
+    /// <summary>The page chosen; set, the pages above it open so its row shows.</summary>
     public string? Page
     {
-        get => pages.SelectedItem as string;
-        set => pages.SelectedItem = value;
+        get => (pages.SelectedItem as PageRow)?.Page;
+        set
+        {
+            if (value is not null && rowOf.ContainsKey(value))
+            {
+                foreach (string above in PathOf(value).SkipLast(1))
+                {
+                    rowOf[above].IsExpanded = true;
+                }
+                ListRows();
+            }
+            pages.SelectedItem = value is null ? null : rowOf.GetValueOrDefault(value);
+        }
+    }
+
+    /// <summary>Opens or closes a page's row; one closed over the page chosen takes the choice.</summary>
+    private void Toggle(PageRow row)
+    {
+        if (!row.Expands)
+        {
+            return;
+        }
+        bool hid = row.IsExpanded && Page is { } chosen && PathOf(chosen).SkipLast(1).Contains(row.Page);
+        row.IsExpanded = !row.IsExpanded;
+        ListRows();
+        if (hid)
+        {
+            pages.SelectedItem = row;
+        }
+        pages.Retell();
+    }
+
+    /// <summary>Lists the rows: under each open page those the search keeps (every one without a search), a page opening
+    /// only where it has some.</summary>
+    private void ListRows()
+    {
+        HashSet<string> listed = [.. kept.SelectMany(PathOf)];
+        IEnumerable<PageRow> Under(string? parent) => Tree.Where(t => t.Parent == parent && listed.Contains(t.Page)).Select(t => rowOf[t.Page]);
+        foreach (PageRow row in rowOf.Values)
+        {
+            row.Expands = Under(row.Page).Any();
+        }
+        pageRows.Show([.. TreeRows<PageRow>.Shown(Under(null), row => row.IsExpanded ? Under(row.Page) : null)]);
     }
 
     /// <summary>The options the chosen page shows now, by their labels.</summary>
     public IReadOnlyList<string> Shown => [.. options.Where(o => o.Page == Page && o.Row.IsVisible).Select(o => o.Label)];
+
+    /// <summary>The pages the page chosen lists, each with the words under its link.</summary>
+    public IReadOnlyList<(string Page, string Said)> Links =>
+        [.. body.Children.OfType<StackPanel>().Select(p => p.Children is [Button { Tag: string page } go, TextBlock said] && go.Classes.Contains(StyleClasses.Link)
+            ? (page, said.Text ?? string.Empty) : (null, null)).Where(l => l.Item1 is not null).Select(l => (l.Item1!, l.Item2!))];
 
     /// <summary>Why the options as they stand cannot be put in force, naming the setting whose value Settings refuses;
     /// null when they can.</summary>
@@ -191,18 +305,37 @@ public sealed partial class SettingsDialog : IdeWindow
         Func<Option, bool> byShortcut = ShortcutFiltered();
         foreach (Option option in options)
         {
-            option.Row.IsVisible = words.All(w => option.Words.Contains(w, StringComparison.OrdinalIgnoreCase)) && byShortcut(option);
+            option.Row.IsVisible = words.All(w => option.Words.Contains(w, StringComparison.OrdinalIgnoreCase)
+                || PathOf(option.Page).Any(p => p.Contains(w, StringComparison.OrdinalIgnoreCase))) && byShortcut(option);
         }
         string? was = Page;
-        string[] listed = [.. Order.Where(p => options.Any(o => o.Page == p && o.Row.IsVisible)
-            || (p == KeymapPage && (shortcutFilter is not null || FindsKeymapChoice(words))))];
-        // A new list chooses no page for a moment, which would take the Keymap page's top, Find Shortcut with it, away.
-        if (!listed.SequenceEqual(Pages))
+        searching = words.Length > 0 || shortcutFilter is not null;
+        bool keymapsOwn = shortcutFilter is not null || FindsKeymapChoice(words);
+        kept = !searching ? [.. EveryPage] : [.. EveryPage.Where(p => options.Any(o => o.Page == p && o.Row.IsVisible) || (p == KeymapPage && keymapsOwn))];
+        // A search opens the pages above what it keeps, the person's own opening coming back once it is cleared.
+        if (searching)
         {
-            pages.ItemsSource = listed;
+            openBeforeSearch ??= [.. rowOf.Values.Where(r => r.IsExpanded).Select(r => r.Page)];
+            foreach (string above in kept.SelectMany(p => PathOf(p).SkipLast(1)))
+            {
+                rowOf[above].IsExpanded = true;
+            }
         }
-        nothing.IsVisible = listed.Length == 0;
-        pages.SelectedItem = listed.Contains(was) ? was : listed.FirstOrDefault();
+        else if (openBeforeSearch is { } open)
+        {
+            openBeforeSearch = null;
+            foreach (PageRow row in rowOf.Values)
+            {
+                row.IsExpanded = open.Contains(row.Page);
+            }
+        }
+        // The rows kept stay the same rows, so a page still listed stays chosen, the Keymap page's top, Find Shortcut with it, kept.
+        ListRows();
+        nothing.IsVisible = kept.Length == 0;
+        // A search lands on the first page a setting's row is kept on; the keymap's actions rank after.
+        Page = was is not null && kept.Contains(was) && (!searching || Pages.Contains(was)) ? was
+            : searching ? Pages.FirstOrDefault(p => p == KeymapPage ? keymapsOwn : options.Any(o => o.Page == p && o.Row.IsVisible && o.Action is null)) ?? Pages.FirstOrDefault()
+            : was ?? EveryPage[0];
         ShowPage();
     }
 
@@ -214,6 +347,68 @@ public sealed partial class SettingsDialog : IdeWindow
         foreach (Option option in options.Where(o => o.Page == Page))
         {
             body.Children.Add(option.Row);
+        }
+        // A page with nothing of its own to show (a group of pages) lists the pages under it.
+        if (Page is { } page && !options.Any(o => o.Page == page) && page != KeymapPage)
+        {
+            foreach (string under in Tree.Where(t => t.Parent == page && kept.Contains(t.Page)).Select(t => t.Page))
+            {
+                body.Children.Add(PageLink(under));
+            }
+        }
+    }
+
+    /// <summary>A page under the one shown, as that one lists it: its name, going to it, and what it is for, or, while a
+    /// search narrows the pages, the first of what the search kept of it.</summary>
+    private Control PageLink(string page)
+    {
+        Button go = new() { Content = page, Tag = page, Classes = { StyleClasses.Link }, HorizontalAlignment = HorizontalAlignment.Left };
+        go.Click += (_, _) => Page = page;
+        string? about = searching ? null : AboutOf(page);
+        string[] holds = about is not null ? [about]
+            : [.. options.Where(o => o.Row.IsVisible && PathOf(o.Page).Contains(page)).Select(o => o.Label).Distinct().Take(4)];
+        TextBlock said = new() { Text = holds.Length == 0 ? null : string.Join(", ", holds), TextWrapping = TextWrapping.Wrap, Classes = { StyleClasses.Muted } };
+        return new StackPanel { Spacing = Gaps.Tight, Children = { go, said } };
+    }
+
+    /// <summary>A page's row in the tree: its chevron where pages sit under it, and its name, indented by its level, ending in
+    /// an ellipsis where the column is too narrow for it.</summary>
+    private Control PageRowView()
+    {
+        RowExpander chevron = RowExpander.Of<PageRow>(Toggle);
+        TextBlock name = new() { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        ShrinkingRow row = new() { Height = ListRow.Height, Children = { chevron, name } };
+        return row.Showing<PageRow>(page =>
+        {
+            row.Margin = new Thickness(page.Depth * Gaps.Indent, 0, 0, 0);
+            chevron.Expands = page.Expands;
+            chevron.IsOpen = page.IsExpanded;
+            name.Text = page.Page;
+            ToolTip.SetTip(name, page.Page);
+        });
+    }
+
+    /// <summary>A page's row in the tree.</summary>
+    public sealed class PageRow(string page, int depth) : Observable, ITreeRow
+    {
+        private bool isExpanded;
+        private bool expands;
+
+        public string Page { get; } = page;
+
+        public int Depth { get; } = depth;
+
+        /// <summary>Whether pages are listed under it: any at all, or, while a search keeps some, any it keeps.</summary>
+        public bool Expands
+        {
+            get => expands;
+            set => Set(ref expands, value);
+        }
+
+        public bool IsExpanded
+        {
+            get => isExpanded;
+            set => Set(ref isExpanded, value);
         }
     }
 
@@ -248,13 +443,20 @@ public sealed partial class SettingsDialog : IdeWindow
         Add(Declared.ProblemsHeldPart);
         Add(Declared.ProblemsAtLineEnd);
         Add(Declared.ProblemsAtLineEndOpacity);
-        TextBox masks = new() { Text = Working.SoftWrapFiles, PlaceholderText = "No files", IsEnabled = Working.SoftWrap };
-        ToolTip.SetTip(masks, "Use * and ? as wildcards and ; to separate patterns");
+        TextBox masks = new() { Text = Working.SoftWrapFiles, PlaceholderText = "No files" };
+        // Greyed while the check is off, it says so in its tip.
+        ToolTip.SetShowOnDisabled(masks, true);
+        void Masks(bool on)
+        {
+            masks.IsEnabled = on;
+            ToolTip.SetTip(masks, on ? "Use * and ? as wildcards and ; to separate patterns" : "Check Soft-wrap these files to wrap the files these patterns match");
+        }
+        Masks(Working.SoftWrap);
         masks.TextChanged += (_, _) => Change(s => s with { SoftWrapFiles = masks.Text ?? string.Empty });
         CheckBox wrapFiles = Check(Working.SoftWrap, v =>
         {
             Change(s => s with { SoftWrap = v });
-            masks.IsEnabled = v;
+            Masks(v);
         });
         DockPanel.SetDock(wrapFiles, Dock.Left);
         Add(EditorPage, "Soft-wrap these files", new DockPanel { HorizontalSpacing = 8, MaxWidth = OptionRow.EditorWidth, Children = { wrapFiles, masks } },
@@ -268,6 +470,8 @@ public sealed partial class SettingsDialog : IdeWindow
 
         Add(Declared.FoldComments);
         Add(Declared.FoldXmlTags);
+
+        Add(Declared.ConsoleFontSize);
 
         Add(Declared.TerminalFontSize);
         Add(Declared.TerminalFontFamily);

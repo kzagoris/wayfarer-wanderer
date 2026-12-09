@@ -1,7 +1,8 @@
 // From Passenger 494009d7 src/Passenger.App/Explorer/ExplorerView.axaml.cs, MIT (notices/Passenger/LICENSE): the Solution
 // view, single-click opening and file nesting cut. Wayfarer reads the folder's files for the filter itself, as it has
 // no index, and watches the folder so the rows follow what the build and other programs write.
-// Taken from v0.5.1: a row's name waved where it holds errors, and the folder icons redrawn as Settings fills them.
+// Taken from v0.5.1: a row's name waved where it holds errors, the folder icons redrawn as Settings fills them, and
+// words typed on the rows going on in the filter (ListFilter).
 // Left at the stamp: the Solution view's changes and the move to Words.
 using Avalonia;
 using Avalonia.Controls;
@@ -97,6 +98,8 @@ public partial class ExplorerView : UserControl
             }
         };
         filter.KeyDown += OnFilterKey;
+        // Words typed on the rows go on in the filter, as in every tool window's list.
+        ToolWindows.ListFilter.TypedOn(filter, Rows);
         Rows.ItemsSource = Tree.Rows;
         ReusedRows.Use(Rows, Row);
         TreeKeys.Attach<ExplorerNode>(Rows, Tree.Toggle, node =>

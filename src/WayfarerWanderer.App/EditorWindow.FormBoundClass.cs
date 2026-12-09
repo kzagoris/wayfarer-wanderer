@@ -70,6 +70,7 @@ public sealed partial class EditorWindow
         ActionContext context = Actions.Registry.Context();
         MenuItem main = new() { Header = "Form main()", IsEnabled = Actions.Registry.WhyNot(A.GenerateFormMain, context) is null };
         ToolTip.SetTip(main, Actions.Registry.WhyNot(A.GenerateFormMain, context));
+        ToolTip.SetShowOnDisabled(main, true);
         main.Click += (_, _) => Actions.Registry.Run(A.GenerateFormMain, context);
         ContextMenu menu = new() { ItemsSource = new Control[] { main }, Placement = Avalonia.Controls.PlacementMode.Pointer };
         menu.Open(Editor);

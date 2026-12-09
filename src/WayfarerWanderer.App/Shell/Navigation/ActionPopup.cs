@@ -1,4 +1,5 @@
 // From Passenger 8a1df7e4 src/Passenger.App/Navigation/ActionPopup.cs, MIT (notices/Passenger/LICENSE).
+// Taken from v0.5.1: a greyed row says why in its tip (8d1489e12). Left at the stamp: the move to Words.
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -47,7 +48,8 @@ public sealed class ActionPopup : SearchPopup<IdeAction>
         TextBlock group = new() { Classes = { StyleClasses.Caption }, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Gaps.Wide, 0, 0, 0) };
         group.Classes.Add(StyleClasses.Muted);
         TextBlock keys = ListRow.DetailText();
-        DockPanel row = new() { Height = ListRow.Height, Margin = ListRow.Inset };
+        // Transparent so the pointer anywhere along the row meets its tip.
+        DockPanel row = new() { Height = ListRow.Height, Margin = ListRow.Inset, Background = Brushes.Transparent };
         row.Children.Add(keys);
         row.Children.Add(new StackPanel
         {
@@ -58,7 +60,10 @@ public sealed class ActionPopup : SearchPopup<IdeAction>
         {
             title.Text = action.TitleWhere(context);
             // Listed, so it can be found, but greyed: it cannot run here.
-            title.Classes.Set(StyleClasses.Muted, !action.CanRun(context));
+            string? why = actions.WhyNot(action.Id, context);
+            title.Classes.Set(StyleClasses.Muted, why is not null);
+            // Greyed, it says why in its tip, as every greyed action does.
+            ToolTip.SetTip(row, why);
             group.Text = action.Group;
             keys.Text = actions.ShortcutsShown(action.Id) ?? string.Empty;
         });

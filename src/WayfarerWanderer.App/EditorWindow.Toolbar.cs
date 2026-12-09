@@ -41,7 +41,7 @@ public sealed partial class EditorWindow
     private readonly Border projectBadge = new() { Classes = { StyleClasses.Initials, StyleClasses.Small }, VerticalAlignment = VerticalAlignment.Center, IsVisible = false };
     private readonly TextBlock vcsName = new() { Text = NoVcs, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TextBlock runConfigName = new() { Text = NoConfiguration, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 200, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly List<(Button Button, string Action)> toolbarActions = [];
+    private readonly List<(Button Button, string Action, string Tip)> toolbarActions = [];
     private readonly DispatcherTimer toolbarFollows = new() { Interval = TimeSpan.FromMilliseconds(300) };
 
     private const string NoProject = "No project";
@@ -163,7 +163,9 @@ public sealed partial class EditorWindow
             glyph.Classes.Add(iconClass);
         }
         ActionButtons.Bind(button, action, Actions.Registry, id => RunFromMenu(id));
-        toolbarActions.Add((button, action));
+        // Shown greyed, the button says why in its tip (UpdateToolbar).
+        ToolTip.SetShowOnDisabled(button, true);
+        toolbarActions.Add((button, action, tip));
         return button;
     }
 
@@ -251,9 +253,25 @@ public sealed partial class EditorWindow
         }
         ToolTip.SetTip(RunConfigWidget, gradleRun?.Task ?? launch?.MainClass ?? "Run configuration");
         ActionContext context = Actions.Registry.Context();
-        foreach ((Button button, string action) in toolbarActions)
+        foreach ((Button button, string action, string tip) in toolbarActions)
         {
-            button.IsEnabled = Actions.Registry.WhyNot(action, context) is null || ActionButtons.IsWorking(button);
+            if (ActionButtons.IsWorking(button))
+            {
+                button.IsEnabled = true;
+                continue;
+            }
+            // Greyed, it says why after its name, as every greyed action does; its keys' tip back once it can run.
+            string? why = Actions.Registry.WhyNot(action, context);
+            bool was = button.IsEnabled;
+            button.IsEnabled = why is null;
+            if (why is not null)
+            {
+                ToolTip.SetTip(button, $"{tip}: {why}");
+            }
+            else if (!was)
+            {
+                ToolTip.SetTip(button, ActionTips.Of(button) ?? tip);
+            }
         }
     }
 
