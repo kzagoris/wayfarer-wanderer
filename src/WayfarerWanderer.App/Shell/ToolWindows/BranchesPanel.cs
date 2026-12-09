@@ -1,6 +1,7 @@
 // From Passenger 494009d7 src/Passenger.App/ToolWindows/BranchesPanel.cs, MIT (notices/Passenger/LICENSE).
-// Left at the stamp: changes in the way, worktrees, tags, remotes and push (Phase 3), and the move to Words; its New
-// Branch fix is for a window-wide action Wayfarer has not.
+// Taken from v0.5.1: Checkout and Merge into Current asked of the window, which asks about changes in their way. Left at
+// the stamp: worktrees, tags, remotes and push (Phase 3), and the move to Words; its New Branch fix is for a window-wide
+// action Wayfarer has not.
 using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Controls;
@@ -133,7 +134,12 @@ public sealed class BranchesPanel : DockPanel
                 UpdateTools();
             }
         };
-        ListMenus.Attach(list, () => Selected is { Branch: { } branch } ? Menu(branch) : []);
+        ListMenus.Attach(list, () => Selected switch
+        {
+            { Branch: { } branch } => Menu(branch),
+            { Kind: BranchNodeKind.Remote } or { Kind: BranchNodeKind.Group, Key: "remote" } => [ListMenus.Item("Manage Remotes…", () => RemotesRequested?.Invoke(this, EventArgs.Empty))],
+            _ => [],
+        });
         search = SearchBox.Of("Filter branches and tags");
         search.Margin = new Thickness(Gaps.Small, 0, Gaps.Tight, 0);
         search.TextChanged += (_, _) => Show();
@@ -189,6 +195,30 @@ public sealed class BranchesPanel : DockPanel
 
     public event EventHandler<BranchInfo>? NewBranchRequested;
 
+    /// <summary>A branch's or tag's Checkout, with every branch read, for the window, which asks about changes in its way.</summary>
+    public event EventHandler<(BranchInfo Branch, IReadOnlyList<BranchInfo> All)>? CheckoutRequested;
+
+    /// <summary>Merge into Current of a branch, for the window, which asks about changes in its way.</summary>
+    public event EventHandler<BranchInfo>? MergeRequested;
+
+    /// <summary>A local branch's Push…, for the window's Push dialog.</summary>
+    public event EventHandler<BranchInfo>? PushRequested;
+
+    /// <summary>A tag to make where a branch is, asked for in the New Tag dialog.</summary>
+    public event EventHandler<BranchInfo>? NewTagRequested;
+
+    /// <summary>A tag to move to another commit, asked for in the New Tag dialog.</summary>
+    public event EventHandler<BranchInfo>? MoveTagRequested;
+
+    /// <summary>A tag's Push…, to a remote the window asks for where there are several.</summary>
+    public event EventHandler<BranchInfo>? PushTagRequested;
+
+    /// <summary>A tag's Delete on Remote…, which the window asks about first.</summary>
+    public event EventHandler<BranchInfo>? DeleteRemoteTagRequested;
+
+    /// <summary>Manage Remotes… from the Remote group's or a remote's menu.</summary>
+    public event EventHandler? RemotesRequested;
+
     public event EventHandler<BranchInfo>? RenameRequested;
 
     public event EventHandler<BranchInfo>? DeleteRequested;
@@ -200,9 +230,11 @@ public sealed class BranchesPanel : DockPanel
     /// <summary>A branch was marked or unmarked as a favourite, for the folder to keep.</summary>
     public event EventHandler<GitBranchesState>? FavoritesChanged;
 
-    /// <summary>The menu of a branch or tag here: the items that cannot run on it are left out.</summary>
-    public IReadOnlyList<Control> Menu(BranchInfo branch)
+    /// <summary>The menu of a branch or tag here, among <paramref name="read"/> (the branches a branch menu read; the
+    /// panel's where none is given): the items that cannot run on it are left out.</summary>
+    public IReadOnlyList<Control> Menu(BranchInfo branch, IReadOnlyList<BranchInfo>? read = null)
     {
+        IReadOnlyList<BranchInfo> all = read ?? Branches;
         string? current = vcs.Branch;
         string here = current is null ? "Current" : Quoted(current);
         string it = Quoted(branch.Name);
@@ -219,10 +251,14 @@ public sealed class BranchesPanel : DockPanel
         }
         if (!isCurrent)
         {
-            Add("Checkout", () => IdeErrors.Observe(vcs.CheckoutRefAsync(branch, Branches)));
-            IdeErrors.Observe(GreyWhenRefusedAsync((MenuItem)items[^1], vcs.WhyNotCheckoutRefAsync(branch, Branches)));
+            Add("Checkout", () => CheckoutRequested?.Invoke(this, (branch, all)));
+            IdeErrors.Observe(GreyWhenRefusedAsync((MenuItem)items[^1], vcs.WhyNotCheckoutRefAsync(branch, all)));
         }
         Add($"New Branch from {it}…", () => NewBranchRequested?.Invoke(this, branch));
+        if (branch.Kind != RefKind.Tag)
+        {
+            Add($"New Tag at {it}…", () => NewTagRequested?.Invoke(this, branch));
+        }
         if (branch.Kind == RefKind.Local && !isCurrent)
         {
             Add(current is null ? "Checkout and Rebase onto Current" : $"Checkout and Rebase onto {here}", () => IdeErrors.Observe(vcs.CheckoutAndRebaseAsync(branch)), detached);
@@ -240,20 +276,30 @@ public sealed class BranchesPanel : DockPanel
         }
         if (!isCurrent)
         {
-            Add(current is null ? "Merge into Current" : $"Merge {it} into {here}", () => IdeErrors.Observe(vcs.MergeAsync(branch)));
+            Add(current is null ? "Merge into Current" : $"Merge {it} into {here}", () => MergeRequested?.Invoke(this, branch));
         }
         Separate();
         if (branch.Kind == RefKind.Local)
         {
             string? notUpdated = WhyNotUpdate(branch);
             Add("Update", () => IdeErrors.Observe(vcs.UpdateBranchAsync(branch)), notUpdated);
-            Add("Push…", () => IdeErrors.Observe(vcs.PushBranchAsync(branch)), vcs.WhyNotRemote);
+            Add("Push…", () => PushRequested?.Invoke(this, branch), vcs.WhyNotRemote);
             Separate();
             Add("Rename…", () => RenameRequested?.Invoke(this, branch));
+        }
+        if (branch.Kind == RefKind.Tag)
+        {
+            Add("Move Tag…", () => MoveTagRequested?.Invoke(this, branch));
+            Add("Push…", () => PushTagRequested?.Invoke(this, branch), vcs.WhyNotRemote);
+            Separate();
         }
         if (WhyNotDelete(branch) is null)
         {
             Add("Delete", () => DeleteRequested?.Invoke(this, branch));
+        }
+        if (branch.Kind == RefKind.Tag)
+        {
+            Add("Delete on Remote…", () => DeleteRemoteTagRequested?.Invoke(this, branch), vcs.WhyNotRemote);
         }
         if (items.Count > 0 && items[^1] is Separator)
         {

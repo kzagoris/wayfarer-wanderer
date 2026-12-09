@@ -72,6 +72,15 @@ public sealed class GitView : DockPanel
 
     public event EventHandler<(CommitInfo Commit, ResetMode Mode)>? ResetRequested;
 
+    /// <summary>A log's Checkout Revision, Cherry-Pick and Revert Commit, which the window asks about changes in the way of.</summary>
+    public event EventHandler<CommitInfo>? CheckoutRequested;
+
+    public event EventHandler<CommitInfo>? CherryPickRequested;
+
+    public event EventHandler<CommitInfo>? RevertRequested;
+
+    public event EventHandler<CommitInfo>? NewTagRequested;
+
     /// <summary>Show History's tab for a file, a folder or lines: the one open for it, else a new one after the others.</summary>
     public GitLogView ShowHistory(HistoryScope scope, string title)
     {
@@ -203,6 +212,10 @@ public sealed class GitView : DockPanel
         view.ActionRequested += (_, action) => ActionRequested?.Invoke(this, action);
         view.NewBranchRequested += (_, commit) => NewBranchRequested?.Invoke(this, commit);
         view.ResetRequested += (_, reset) => ResetRequested?.Invoke(this, reset);
+        view.CheckoutRequested += (_, commit) => CheckoutRequested?.Invoke(this, commit);
+        view.CherryPickRequested += (_, commit) => CherryPickRequested?.Invoke(this, commit);
+        view.RevertRequested += (_, commit) => RevertRequested?.Invoke(this, commit);
+        view.NewTagRequested += (_, commit) => NewTagRequested?.Invoke(this, commit);
         return view;
     }
 

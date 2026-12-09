@@ -130,13 +130,26 @@ public sealed partial class EditorWindow
         view.OpenRequested += (_, path) => OpenFromExplorer(path);
         view.ActionRequested += (_, action) => Actions.TryExecute(action);
         view.NewBranchRequested += (_, commit) =>
-            Ask(ClosingAsking(new NamePopup($"New Branch from {commit.Short}", string.Empty, async name => (await Vcs.NewBranchAtAsync(name, commit.Hash)).Problem)));
+            Ask(ClosingAsking(new NamePopup($"New Branch from {commit.Short}", string.Empty, async name => (await NewBranchAtAsync(name, commit))?.Problem)));
         view.ResetRequested += (_, reset) => IdeErrors.Observe(ResetToAsync(reset));
+        view.CheckoutRequested += (_, commit) => IdeErrors.Observe(CheckoutRevisionAsync(commit));
+        view.CherryPickRequested += (_, commit) => IdeErrors.Observe(CherryPickAsync(commit));
+        view.RevertRequested += (_, commit) => IdeErrors.Observe(RevertCommitAsync(commit));
+        view.NewTagRequested += (_, commit) => IdeErrors.Observe(ShowNewTagAsync(commit.Hash));
         if (view.Log.Branches is { } branches)
         {
             branches.NewBranchRequested += (_, from) =>
                 Ask(ClosingAsking(new NamePopup($"New Branch from {from.Name}", from.Kind == RefKind.Remote ? from.Name[(from.Name.IndexOf('/') + 1)..] : string.Empty,
-                    async name => (await Vcs.NewBranchFromAsync(name, from)).Problem)));
+                    async name => (await NewBranchFromAsync(name, from))?.Problem)));
+            branches.CheckoutRequested += (_, asked) => IdeErrors.Observe(CheckoutAsync(asked.Branch, asked.All));
+            branches.MergeRequested += (_, branch) => IdeErrors.Observe(MergeBranchAsync(branch));
+            branches.PushRequested += (_, branch) => IdeErrors.Observe(ShowPushAsync(branch, elsewhere: false));
+            branches.RemotesRequested += (_, _) => ShowRemotes();
+            // The branch by its full name, which a tag of the same name never stands for; a moved tag to HEAD at first.
+            branches.NewTagRequested += (_, branch) => IdeErrors.Observe(ShowNewTagAsync(branch.Ref.GitName ?? branch.Ref.FullName));
+            branches.MoveTagRequested += (_, tag) => IdeErrors.Observe(ShowNewTagAsync("HEAD", tag.Name));
+            branches.PushTagRequested += (_, tag) => IdeErrors.Observe(PushTagAsync(tag));
+            branches.DeleteRemoteTagRequested += (_, tag) => IdeErrors.Observe(DeleteRemoteTagAsync(tag));
             branches.RenameRequested += (_, branch) =>
                 Ask(ClosingAsking(new NamePopup($"Rename {branch.Name}", branch.Name, async name => (await Vcs.RenameBranchAsync(branch, name)).Problem)));
             branches.DeleteRequested += (_, branch) => IdeErrors.Observe(DeleteBranchAsync(branch));
@@ -212,7 +225,7 @@ public sealed partial class EditorWindow
         BranchesPanel? branches = GitWindow.Log.Branches;
         IReadOnlyList<Control> items = await GitBranchWidget.PopupAsync(Vcs, action => FlyoutEntry(new MenuEntry(action), context),
             () => Ask(ClosingAsking(new NamePopup("Create New Branch", string.Empty, async name => (await Vcs.NewBranchAsync(name)).Problem))),
-            ShowAllBranches, branch => branches?.Menu(branch) ?? [], branches?.Favorites ?? new GitBranchesState());
+            ShowAllBranches, (branch, all) => branches?.Menu(branch, all) ?? [], branches?.Favorites ?? new GitBranchesState());
         ShowOver(branchButton, items);
     }
 
@@ -351,10 +364,15 @@ public sealed partial class EditorWindow
             IdeErrors.Observe(Vcs.RefreshAsync());
             CommitView.FocusMessage();
         });
-        Add(AppActions.Push, "Push…", () => IdeErrors.Observe(Vcs.PushAsync()), remote: true);
+        Add(AppActions.Push, "Push…", () => IdeErrors.Observe(ShowPushAsync(null, elsewhere: false)), remote: true);
+        Add(AppActions.PushTo, "Push to…", () => IdeErrors.Observe(ShowPushAsync(null, elsewhere: true)), () => Vcs.Branch is null ? Refusals.Detached : null, remote: true);
+        Add(AppActions.ManageRemotes, "Manage Remotes…", () => ShowRemotes());
         Add(AppActions.UpdateProject, "Update Project…", () => IdeErrors.Observe(Vcs.UpdateAsync()), remote: true);
         Add(AppActions.Fetch, "Fetch", () => IdeErrors.Observe(Vcs.FetchAsync()), remote: true);
         Add(AppActions.Branches, "Branches…", ShowAllBranches);
+        // At the commit chosen in the Git log where the log has the keys, else at HEAD; the dialog takes any other.
+        Add(AppActions.NewTag, "New Tag…", () => IdeErrors.Observe(ShowNewTagAsync(
+            (FocusManager?.GetFocusedElement() as Visual)?.FindAncestorOfType<GitLogView>(includeSelf: true)?.Selected?.Hash ?? "HEAD")));
         Add(AppActions.Stash, "Stash Changes…", () =>
             Ask(ClosingAsking(new NamePopup("Stash Changes", string.Empty, async message => (await Vcs.StashAsync(message)).Problem))), () => Vcs.WhyNotStash);
         Add(AppActions.Unstash, "Unstash Changes…", () => IdeErrors.Observe(ShowUnstashAsync()));

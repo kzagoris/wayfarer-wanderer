@@ -2849,9 +2849,25 @@ public sealed partial class Git
     public async Task<StashInfo?> StashNowAsync(StashInfo stash) => (await StashesAsync()).FirstOrDefault(s => s.Commit == stash.Commit);
 
     /// <summary>Applies a stash to the files, and with <paramref name="pop"/> drops it once it applied: the stash of its
-    /// commit, wherever the list has it now, one no longer listed refused saying so.</summary>
-    public async Task<GitResult> UnstashAsync(StashInfo stash, bool pop) => await StashNowAsync(stash) is { } now
-        ? await UnfilteredUnstashAsync(now) ?? await WritingOutAsync(() => UnstashedAsync(now.Commit), () => RunAsync(Root, ["stash", pop ? "pop" : "apply", pop ? Place(now) : now.Commit]))
+    /// commit, wherever the list has it now, one no longer listed refused saying so. With <paramref name="index"/> (Wayfarer's:
+    /// a stash made for the user and taken back for them) what was staged is staged again, the stash applied without that
+    /// where git cannot put its index back.</summary>
+    public async Task<GitResult> UnstashAsync(StashInfo stash, bool pop, bool index = false) => await StashNowAsync(stash) is { } now
+        ? await UnfilteredUnstashAsync(now) ?? await WritingOutAsync(() => UnstashedAsync(now.Commit), async () =>
+        {
+            string[] verb = ["stash", pop ? "pop" : "apply"];
+            string which = pop ? Place(now) : now.Commit;
+            if (index)
+            {
+                GitResult staged = await RunAsync(Root, [.. verb, "--index", which]);
+                // Git puts nothing back where the index will not go back ("Conflicts in index. Try without --index.").
+                if (staged.Succeeded || !staged.Error.Contains("without --index", StringComparison.Ordinal))
+                {
+                    return staged;
+                }
+            }
+            return await RunAsync(Root, [.. verb, which]);
+        })
         : Gone(stash);
 
     /// <summary>Throws a stash away: the one of its commit, wherever the list has it now, one no longer listed refused

@@ -64,6 +64,40 @@ public sealed partial class Git
     /// has once held what that was (git 2.30), so a fetch nobody took in never lends the lease to commits nobody saw.</summary>
     private static IReadOnlyList<string> Forcing(bool force) => force ? ["--force-with-lease", "--force-if-includes"] : [];
 
+    /// <summary>Where a plain git push of a local branch goes (its <c>@{push}</c>: a branch's pushRemote, remote.pushDefault
+    /// or the remote it tracks, as push.default names the branch there), as a remote and its branch; null where git names
+    /// none. Wayfarer's: its Push dialog opens there, as the plain push it took the place of went.</summary>
+    public async Task<(string Remote, string Branch)?> PushDestinationAsync(string branch)
+    {
+        IReadOnlyList<string> names = await RemotesAsync();
+        GitResult said = await RunAsync(Root, ["rev-parse", "--symbolic-full-name", $"{branch}@{{push}}"], answers: [NotThere]);
+        const string remotes = "refs/remotes/";
+        if (said.Succeeded && said.Output.Trim() is { } full && full.StartsWith(remotes, StringComparison.Ordinal))
+        {
+            string rest = full[remotes.Length..];
+            // The longest remote's name the ref starts with: a remote's name may hold a slash.
+            if (names.Where(r => rest.StartsWith(r + "/", StringComparison.Ordinal)).MaxBy(r => r.Length) is { } remote)
+            {
+                return (remote, rest[(remote.Length + 1)..]);
+            }
+        }
+        // Git names no @{push} for a push to another remote than the one tracked under push.default simple (its push goes
+        // as current's does: the branch of the same name), nor where the remote's branch was never fetched: its settings
+        // say where the push goes.
+        string? pushRemote = await ConfigValueAsync($"branch.{branch}.pushRemote") ?? await ConfigValueAsync("remote.pushDefault");
+        return pushRemote is not null && names.Contains(pushRemote) && await ConfigValueAsync($"branch.{branch}.remote") != pushRemote
+            && (await ConfigValueAsync("push.default") ?? "simple") is "simple" or "current"
+            ? (pushRemote, branch)
+            : null;
+    }
+
+    /// <summary>A setting's value as git reads it, null where unset.</summary>
+    private async Task<string?> ConfigValueAsync(string key)
+    {
+        GitResult said = await RunAsync(Root, ["config", "--get", key], answers: [1]);
+        return said.Succeeded && said.Output.Trim() is { Length: > 0 } value ? value : null;
+    }
+
     /// <summary>What pushing a local branch to a remote's branch would send, as the remote was last fetched, the commits
     /// listed at most <paramref name="most"/>.</summary>
     public async Task<PushPreview> PushPreviewAsync(string branch, string remote, string remoteBranch, int most = PushPreview.MostListed)

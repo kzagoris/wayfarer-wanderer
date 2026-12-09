@@ -660,6 +660,17 @@ public static class AppActions
     public const string Unstash = "app.vcs.unstash";
     public const string CloneRepository = "app.vcs.clone";
 
+    // IntelliJ's Vcs.Push's Push to… (another remote than the one tracked) and Git.Configure.Remotes, Manage Remotes…: no
+    // keys in any keymap.
+    public const string PushTo = "app.vcs.pushTo";
+    public const string ManageRemotes = "app.vcs.manageRemotes";
+
+    // IntelliJ's Git.CreateNewTag, New Tag…, Git.Rebase.Interactive, Interactively Rebase from Here…, and
+    // Git.CreateNewWorkingTree, New Worktree…: no keys in any keymap.
+    public const string NewTag = "app.vcs.newTag";
+    public const string InteractiveRebase = "app.vcs.interactiveRebase";
+    public const string NewWorktree = "app.vcs.newWorktree";
+
     // Rider's Git.Init, Create Git Repository: no keys in its Visual Studio keymaps or their parents.
     public const string CreateRepository = "app.vcs.createRepository";
 

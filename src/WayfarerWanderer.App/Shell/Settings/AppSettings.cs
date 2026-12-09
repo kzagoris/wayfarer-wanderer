@@ -370,6 +370,11 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     /// editors at first, or a window of its own over the IDE's.</summary>
     public DiffPlace OpenDiffsIn { get; init; } = DiffPlace.Tab;
 
+    /// <summary>What the person's checkout does with changes not yet committed: asked at first, or brought along as git
+    /// carries them, or stashed (unstashed again on returning, or left in the stash list); asked wherever git cannot bring
+    /// them. The question's Don't ask again sets it to the way chosen.</summary>
+    public CheckoutChanges ChangesAtCheckout { get; init; } = CheckoutChanges.Ask;
+
     /// <summary>When the sound cues play (<see cref="SoundCues"/>): while the system says a screen reader runs, at first, so
     /// a person who sees the screen hears none; always; or never.</summary>
     public SoundCuesPlayed SoundCues { get; init; } = SoundCuesPlayed.WithScreenReader;
@@ -673,6 +678,15 @@ public enum ConfirmClosing
     Never,
     WhenQuitting,
     EveryWindow,
+}
+
+/// <summary>What a checkout does with changes not yet committed, in the order Settings lists them.</summary>
+public enum CheckoutChanges
+{
+    Ask,
+    Bring,
+    StashAndReturn,
+    Stash,
 }
 
 /// <summary>Where a diff opens, in the order Settings lists them.</summary>

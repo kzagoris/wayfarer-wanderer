@@ -1,6 +1,7 @@
 // From Passenger 494009d7 src/Passenger.App/MainWindow.axaml (GitBranchButton), MainWindow.GitStatus.cs and
 // MainWindow.Vcs.cs (ShowBranchesAsync, Listed), MIT (notices/Passenger/LICENSE): the branch widget alone, without the
-// sync and changed-files widgets beside it.
+// sync and changed-files widgets beside it. Taken from 018932bc (MainWindow.Vcs.cs' BranchMenus): each remote's
+// branches under Remote, a local branch saying what it tracks; left out, the menu's type-to-search (MenuSearch).
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -55,11 +56,11 @@ public sealed class GitBranchWidget : Button
 
     /// <summary>The branch popup's items: Update Project, Fetch, New Branch…, Commit, Push, Stash and Unstash, then the
     /// local branches (<see cref="Listed"/>), each opening its own menu (Checkout, Merge into Current and the rest), and More
-    /// Branches… for the rest.</summary>
+    /// Branches… for the rest; then under Remote a menu of each remote's branches, made as it opens.</summary>
     /// <param name="action">An action's item as the window's menus show it, with its keys.</param>
-    /// <param name="branchMenu">A branch's own menu, as the Git window's branches panel has it.</param>
+    /// <param name="branchMenu">A branch's own menu, as the Git window's branches panel has it, among every branch read.</param>
     public static async Task<IReadOnlyList<Control>> PopupAsync(VcsController vcs, Func<string, Control> action, Action newBranch, Action moreBranches,
-        Func<BranchInfo, IReadOnlyList<Control>> branchMenu, GitBranchesState favorites)
+        Func<BranchInfo, IReadOnlyList<BranchInfo>, IReadOnlyList<Control>> branchMenu, GitBranchesState favorites)
     {
         List<Control> items =
         [
@@ -73,16 +74,37 @@ public sealed class GitBranchWidget : Button
             new Separator(),
             ListMenus.Heading("Local"),
         ];
-        IReadOnlyList<BranchInfo> local = await vcs.LocalBranchesAsync();
+        (IReadOnlyList<BranchInfo> all, IReadOnlyList<string> remotes) = await vcs.RecentBranchesAsync();
+        List<BranchInfo> local = [.. all.Where(b => b.Kind == RefKind.Local)];
         foreach (BranchInfo branch in Listed(local, favorites))
         {
-            items.Add(BranchItem(branch.Name, branch.IsCurrent, () => branchMenu(branch)));
+            items.Add(BranchItem(branch.Name, branch.IsCurrent, () => branchMenu(branch, all), branch.Upstream));
         }
         if (local.Count > BranchesListed)
         {
             items.Add(ListMenus.Item("More Branches…", moreBranches));
         }
+        string[] named = [.. remotes.Concat(all.Where(b => b.Kind == RefKind.Remote).Select(b => VcsController.RemoteOf(b, remotes))).Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.OrdinalIgnoreCase)];
+        if (named.Length > 0)
+        {
+            items.Add(ListMenus.Heading("Remote"));
+            items.AddRange(named.Select(remote => BranchItem(remote, false, () => Remote(remote))));
+        }
         return items;
+
+        // A remote's menu: its branches, favourites first, then those committed to last, with More Branches… for the rest;
+        // where none is fetched, words saying Fetch reads them.
+        List<Control> Remote(string remote)
+        {
+            List<BranchInfo> its = [.. all.Where(b => b.Kind == RefKind.Remote && VcsController.RemoteOf(b, remotes) == remote)];
+            List<Control> listed = [.. Listed(its, favorites).Select(b => (Control)BranchItem(b.Name[(remote.Length + 1)..], false, () => branchMenu(b, all)))];
+            if (its.Count > BranchesListed)
+            {
+                listed.Add(ListMenus.Item("More Branches…", moreBranches));
+            }
+            return listed.Count > 0 ? listed : [ListMenus.Notice($"No branch of {remote} is fetched yet: Fetch reads them")];
+        }
     }
 
     /// <summary>The local branches the branch popup lists, of those read with the one committed to last first: the current
@@ -105,9 +127,21 @@ public sealed class GitBranchWidget : Button
 
     /// <summary>A branch whose own menu holds what can be done with it, made as that menu first opens (upstream's
     /// MenuChoice.Holding).</summary>
-    private static MenuItem BranchItem(object header, bool current, Func<IReadOnlyList<Control>> items)
+    /// <param name="tracks">What a local branch tracks, said muted after its name.</param>
+    private static MenuItem BranchItem(string name, bool current, Func<IReadOnlyList<Control>> items, string? tracks = null)
     {
-        MenuItem item = new() { Header = header, ToggleType = MenuItemToggleType.Radio, IsChecked = current, ItemsSource = (Control[])[new Separator()] };
+        object header = tracks is null ? name : new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = Gaps.Normal,
+            Children = { new TextBlock { Text = name }, new TextBlock { Text = tracks, Classes = { StyleClasses.Muted } } },
+        };
+        MenuItem item = new() { Header = header, ToggleType = current ? MenuItemToggleType.Radio : MenuItemToggleType.None, IsChecked = current, ItemsSource = (Control[])[new Separator()] };
+        if (tracks is not null)
+        {
+            AutomationProperties.SetName(item, name);
+            AutomationProperties.SetHelpText(item, tracks);
+        }
         bool made = false;
         item.SubmenuOpened += (_, e) =>
         {

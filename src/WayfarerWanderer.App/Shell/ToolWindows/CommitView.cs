@@ -1,6 +1,6 @@
 // From Passenger 494009d7 src/Passenger.App/ToolWindows/CommitView.cs, MIT (notices/Passenger/LICENSE).
 // Taken from v0.5.1: a group kept across a refresh only with its depth and name, and the branch line's count and
-// resolve kept whole as it narrows. Left at the stamp: Amend greyed (Phase 3), Stashes, several repositories, the
+// resolve kept whole as it narrows; Amend greyed during a merge or a cherry-pick. Left at the stamp: Stashes, several repositories, the
 // message history, Next Difference across files, and the move to Words.
 using Avalonia;
 using Avalonia.Controls;
@@ -756,6 +756,9 @@ public sealed class CommitView : DockPanel, IOwnKeys
         set => amend.IsChecked = value;
     }
 
+    /// <summary>Whether Amend can be turned on: git amends the last commit now.</summary>
+    public bool CanAmend => amend.IsEnabled;
+
     /// <summary>Puts the keys in the message (the Commit shortcut), once laid out: the form's scroller places the message in
     /// the tree only at its first layout, and a window just shown has had none.</summary>
     public void FocusMessage() => Avalonia.Threading.Dispatcher.UIThread.Post(() => message.Focus(), Avalonia.Threading.DispatcherPriority.Loaded);
@@ -963,6 +966,12 @@ public sealed class CommitView : DockPanel, IOwnKeys
         form.IsVisible = vcs.Repository is not null;
         underWay.IsVisible = vcs.Merge.UnderWay is not null;
         underWayText.Text = vcs.Merge.UnderWay?.Shown;
+        // Greyed while git would refuse it, and taken off, so the commit that finishes what is under way can be made.
+        if (vcs.WhyNotAmend is not null)
+        {
+            amend.IsChecked = false;
+        }
+        ToolButtons.Grey(amend, vcs.WhyNotAmend);
         continueRebase.IsVisible = vcs.Merge.Operation is MergeOperation.Rebase;
         abort.Content = AbortOf(vcs.Merge.Operation)?.Title;
         // A merge under way gives the commit that finishes it the message git wrote for it, until it ends.

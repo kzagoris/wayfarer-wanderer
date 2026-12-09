@@ -1,7 +1,8 @@
 // From Passenger 8a1df7e4 src/Passenger.App/ToolWindows/GitLogView.cs, MIT (notices/Passenger/LICENSE).
-// Taken from v0.5.1: HEAD's commit chosen as the Log opens. Left at the stamp: the Git commands that ask about changes
-// in the way, New Tag, interactive rebase and Cherry-Pick greyed on commits the branch has (Phase 3), type to filter
-// the list (Phase 4), and the move to Words (Wayfarer's words stay English literals).
+// Taken from v0.5.1: HEAD's commit chosen as the Log opens; Checkout Revision, Cherry-Pick and Revert Commit asked of the
+// window, which asks about changes in their way; Cherry-Pick greyed on commits the branch has. Left at the stamp: New
+// Tag and interactive rebase (see the plan), type to filter the list (Phase 4), and the move to Words (Wayfarer's words
+// stay English literals).
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
@@ -49,6 +50,9 @@ public sealed class GitLogView : DockPanel, IOwnKeys
     /// <summary>Raised when signatures the rows asked for have been read, for the rows shown to mark them.</summary>
     private event EventHandler? SignaturesLanded;
     private IReadOnlyList<GraphRow> all = [];
+
+    /// <summary>Those of the commits read that HEAD's history holds, on which Cherry-Pick is greyed.</summary>
+    private IReadOnlySet<string> onHead = new HashSet<string>(StringComparer.Ordinal);
 
     /// <summary>A history's commits' changes there, by hash.</summary>
     private Dictionary<string, IReadOnlyList<FileChange>> changes = [];
@@ -100,11 +104,12 @@ public sealed class GitLogView : DockPanel, IOwnKeys
             } : [],
             ListMenus.Item("Copy Revision Number", () => IdeErrors.Observe(ListMenus.CopyAsync(this, commit.Hash))),
             new Separator(),
-            ListMenus.Item("Checkout Revision", () => IdeErrors.Observe(vcs.CheckoutRevisionAsync(commit.Hash))),
+            ListMenus.Item("Checkout Revision", () => CheckoutRequested?.Invoke(this, commit)),
             ListMenus.Item("New Branch…", () => NewBranchRequested?.Invoke(this, commit)),
+            ListMenus.Item("New Tag…", () => NewTagRequested?.Invoke(this, commit)),
             new Separator(),
-            ListMenus.Item("Cherry-Pick", () => IdeErrors.Observe(vcs.CherryPickAsync(commit.Hash))),
-            ListMenus.Item("Revert Commit", () => IdeErrors.Observe(vcs.RevertAsync(commit.Hash))),
+            ListMenus.Item("Cherry-Pick", () => CherryPickRequested?.Invoke(this, commit), onHead.Contains(commit.Hash) ? vcs.HasAlready(commit.Hash) : null),
+            ListMenus.Item("Revert Commit", () => RevertRequested?.Invoke(this, commit)),
             ListMenus.Sub("Reset Current Branch to Here",
                 ListMenus.Item("Soft: the changes since kept staged", () => ResetRequested?.Invoke(this, (commit, ResetMode.Soft))),
                 ListMenus.Item("Mixed: the changes since kept in the files", () => ResetRequested?.Invoke(this, (commit, ResetMode.Mixed))),
@@ -255,6 +260,20 @@ public sealed class GitLogView : DockPanel, IOwnKeys
     /// <summary>A branch to make at a commit, its name to be asked for.</summary>
     public event EventHandler<CommitInfo>? NewBranchRequested;
 
+    /// <summary>Checkout Revision, Cherry-Pick and Revert Commit of a commit, for the window, which asks first about the
+    /// uncommitted changes in their way.</summary>
+    public event EventHandler<CommitInfo>? CheckoutRequested;
+
+    public event EventHandler<CommitInfo>? CherryPickRequested;
+
+    public event EventHandler<CommitInfo>? RevertRequested;
+
+    /// <summary>New Tag… at a commit, asked for in the New Tag dialog.</summary>
+    public event EventHandler<CommitInfo>? NewTagRequested;
+
+    /// <summary>Whether Cherry-Pick is greyed on <paramref name="hash"/>, its tip saying the head has it already.</summary>
+    public bool OnHead(string hash) => onHead.Contains(hash);
+
     /// <summary>The current branch to move to a commit, in a mode (a hard reset to be agreed to first).</summary>
     public event EventHandler<(CommitInfo Commit, ResetMode Mode)>? ResetRequested;
 
@@ -350,6 +369,7 @@ public sealed class GitLogView : DockPanel, IOwnKeys
             : Range is { } range ? await repository.LogAsync(revisions: [$"{range.FromRef}..{range.ToRef}"])
             : BranchFilter is { } branch ? await repository.LogAsync(most, [branch])
             : await repository.LogAsync(most);
+        IReadOnlySet<string> headHas = repository is null ? new HashSet<string>(StringComparer.Ordinal) : await repository.OnHeadAsync([.. commits.Select(c => c.Hash)]);
         if (readHeld is { } held)
         {
             readHeld = null;
@@ -363,6 +383,7 @@ public sealed class GitLogView : DockPanel, IOwnKeys
         }
         changes = history.ToDictionary(h => h.Commit.Hash, h => h.Changes);
         all = laid;
+        onHead = headHas;
         readFor = filterRead;
         Filter();
         string name = Scope is null ? string.Empty : Path.GetFileName(Path.TrimEndingDirectorySeparator(Scope.Path));

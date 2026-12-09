@@ -278,6 +278,7 @@ public sealed partial class SettingsDialog : IdeWindow
 
         Add(Declared.OpenDiffsIn);
         Add(Declared.DiffHighlighting);
+        Add(Declared.ChangesAtCheckout);
 
         Add(Declared.TraceProtocols);
         Add(Declared.LogEveryProgram);

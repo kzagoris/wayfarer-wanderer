@@ -894,13 +894,20 @@ public sealed class VcsController : IDisposable
         return labels;
     }
 
+    /// <summary>Why the last commit cannot be amended now: git amends none while a merge or a cherry-pick is under way, until
+    /// it is committed or aborted; null where it can be.</summary>
+    public string? WhyNotAmend => Merge.Operation is MergeOperation.Merge or MergeOperation.CherryPick
+        ? $"{Merge.UnderWay?.Shown}: git amends no commit until it is committed or aborted"
+        : null;
+
     /// <summary>Why a commit cannot be made of what is chosen (<paramref name="anyChosen"/>) with a message, in the order a
-    /// commit refuses: files in conflict, a rebase stopped for them, nothing chosen, a chosen file no commit takes, the
-    /// message empty; null when one can be made.</summary>
+    /// commit refuses: files in conflict, a rebase stopped for them, an amend git refuses, nothing chosen, a chosen file no
+    /// commit takes, the message empty; null when one can be made.</summary>
     public string? WhyNotCommit(bool anyChosen, string message, bool amend, IReadOnlyList<FileChange>? chosen = null) =>
         Conflicts.Count > 0 ? Refusals.CommitWithConflicts
         // Stopped for conflicts, a commit of its own would go beside the rebase's; a step that stops it (an edit) asks for one.
         : Merge.Operation is MergeOperation.Rebase && Merge.Stop is null ? $"{Merge.UnderWay?.Shown}: Continue Rebase commits what is resolved and goes on, or Abort Rebase ends it"
+        : amend && WhyNotAmend is { } noAmend ? noAmend
         // A merge's commit finishes it even when it changed no file (every conflict resolved as HEAD had it).
         : !anyChosen && !amend && !Merge.CommitsWhole ? Refusals.NoFilesChosenToCommit
         : chosen?.Select(c => c.Uncommittable?.Shown).FirstOrDefault(why => why is not null) is { } uncommittable ? uncommittable
@@ -923,6 +930,11 @@ public sealed class VcsController : IDisposable
         if (((push ? WhyNotRemote : null) ?? WhyNotCommit(chosen.Count > 0, message, amend, chosen)) is { } refused)
         {
             return new CommitResult(Report(false, refused), null, null);
+        }
+        // With nowhere to push, nothing is committed: the commit and its push go together or not at all.
+        if (push && Upstream is null && Branch is { } pushedBranch && (await repository.RemotesAsync()).Count == 0)
+        {
+            return new CommitResult(Report(false, $"No remote to push {pushedBranch} to: the repository has none"), null, null);
         }
         bool merging = Merge.CommitsWhole && !amend;
         if (!Begin(Committing, $"Committing {Plural.Of(chosen.Count, "file")}…", out Working? work))
@@ -1212,7 +1224,7 @@ public sealed class VcsController : IDisposable
         try
         {
             GitResult said = await run(stopping, asker);
-            return said with { Output = TypedSecrets.InSaid(said.Output), Error = TypedSecrets.InSaid(said.Error) };
+            return said with { Output = UrlsShownIn(TypedSecrets.InSaid(said.Output)), Error = UrlsShownIn(TypedSecrets.InSaid(said.Error)) };
         }
         catch (OperationCanceledException) when (stopping.IsCancellationRequested)
         {
@@ -1433,6 +1445,17 @@ public sealed class VcsController : IDisposable
     public async Task<(IReadOnlyList<BranchInfo> Branches, IReadOnlyList<string> Remotes)> BranchTreeAsync() =>
         git is { } repository ? await repository.BranchTreeAsync() : ([], []);
 
+    /// <summary>The local branches and the remotes' branches, the one committed to last first, with the remotes' names; none
+    /// outside a working tree.</summary>
+    public async Task<(IReadOnlyList<BranchInfo> Branches, IReadOnlyList<string> Remotes)> RecentBranchesAsync() =>
+        git is { } repository ? await repository.RecentBranchesAsync() : ([], []);
+
+    /// <summary>The remote a remote's branch is of: the longest of <paramref name="remotes"/> its name begins with, else what
+    /// comes before its first slash.</summary>
+    public static string RemoteOf(BranchInfo branch, IReadOnlyList<string> remotes) =>
+        remotes.Where(r => branch.Name.StartsWith(r + "/", StringComparison.Ordinal)).MaxBy(r => r.Length)
+        ?? branch.Name[..Math.Max(0, branch.Name.IndexOf('/', StringComparison.Ordinal))];
+
     /// <summary>The local branches, the one committed to last first; none outside a working tree.</summary>
     public async Task<IReadOnlyList<BranchInfo>> LocalBranchesAsync() => git is { } repository ? await repository.LocalBranchesAsync() : [];
 
@@ -1448,14 +1471,144 @@ public sealed class VcsController : IDisposable
         {
             return SwitchAsync(repository => repository.CheckoutRevisionAsync(branch.Ref.FullName), $"Checked out {branch.Name}", "Git checkout");
         }
-        string local = LocalNameOf(branch);
-        return all.Any(b => b.Kind == RefKind.Local && b.Name == local)
+        return LocalOf(branch, all) is { } local
             ? CheckoutAsync(local)
-            : SwitchAsync(repository => repository.CheckoutTrackingAsync(branch.Name), $"Checked out new branch {local} from {branch.Name}", "Git checkout");
+            : SwitchAsync(repository => repository.CheckoutTrackingAsync(branch.Name), $"Checked out new branch {LocalNameOf(branch)} from {branch.Name}", "Git checkout");
     }
 
     /// <summary>The local branch a remote's branch is checked out as: its name past the remote's.</summary>
     private static string LocalNameOf(BranchInfo branch) => branch.Name[(branch.Name.IndexOf('/', StringComparison.Ordinal) + 1)..];
+
+    /// <summary>The local branch Checkout of a remote's branch checks out where there is one: the one tracking it, else the
+    /// one of its name; null where it makes one.</summary>
+    public static string? LocalOf(BranchInfo remote, IReadOnlyList<BranchInfo> all) =>
+        all.FirstOrDefault(b => b.Kind == RefKind.Local && b.Upstream == remote.Name)?.Name
+        ?? all.FirstOrDefault(b => b.Kind == RefKind.Local && b.Name == LocalNameOf(remote))?.Name;
+
+    /// <summary>What Checkout of a branch or tag moves the working tree to, as git names it: the local branch it checks
+    /// out, the remote's branch it makes one from, or the tag.</summary>
+    public static string TargetOf(BranchInfo branch, IReadOnlyList<BranchInfo> all) =>
+        branch.Kind == RefKind.Remote && LocalOf(branch, all) is { } local ? $"refs/heads/{local}" : branch.Ref.FullName;
+
+    /// <summary>Why Cherry-Pick cannot make a commit's change again on the head: the head's history holds it already;
+    /// null where it can.</summary>
+    public async Task<string?> WhyNotCherryPickAsync(string hash) => git is { } repository && await repository.IsMergedAsync(hash) ? HasAlready(hash) : null;
+
+    /// <summary>What Cherry-Pick says of a commit the head's history holds, greyed or refused.</summary>
+    public string HasAlready(string hash) => $"{Branch ?? "HEAD"} has {GitHashes.Short(hash)} already";
+
+    /// <summary>Those of <paramref name="commits"/> HEAD's history holds (<see cref="Git.OnHeadAsync"/>); none outside a
+    /// working tree.</summary>
+    public async Task<IReadOnlySet<string>> OnHeadAsync(IReadOnlyList<string> commits) =>
+        git is { } repository ? await repository.OnHeadAsync(commits) : new HashSet<string>(StringComparer.Ordinal);
+
+    /// <summary>The uncommitted changes git would have to write over to move the working tree to <paramref name="target"/>
+    /// (<see cref="Git.InTheWayAsync"/>); null where it would carry them along, or there is no working tree.</summary>
+    public async Task<ChangesInTheWay?> InTheWayAsync(string target) => git is { } repository ? await repository.InTheWayAsync(target) : null;
+
+    /// <summary>The uncommitted changes git would have to write over to merge a change into the head: a cherry-pick's or a
+    /// revert's of a commit, a merge's of a branch (<see cref="Git.InTheWayOfAsync"/>); null where it would carry them along,
+    /// or there is no working tree.</summary>
+    public async Task<ChangesInTheWay?> InTheWayOfAsync(MergeOperation operation, string revision) =>
+        git is { } repository ? await repository.InTheWayOfAsync(operation, revision) : null;
+
+    /// <summary>The uncommitted changes as they stand once what is open is saved and the status read again, which a checkout
+    /// would take along; none, and why, where the saves were refused.</summary>
+    public async Task<(IReadOnlyList<FileChange> Changes, string? Unsaved)> ChangesSavedAsync()
+    {
+        UiThread.Check();
+        if (await SavedFirstAsync() is { } unsaved)
+        {
+            return ([], unsaved);
+        }
+        await RefreshAsync();
+        return (Changes, null);
+    }
+
+    /// <summary>A checkout (<paramref name="checkout"/>, to <paramref name="to"/>) with the uncommitted changes stashed
+    /// first, new files too, under words saying where the checkout went, and unstashed again where it fails: what came of
+    /// it, and the stash it left where it went.</summary>
+    public async Task<(VcsOutcome Outcome, StashInfo? Stash)> StashedCheckoutAsync(string to, Func<Task<VcsOutcome>> checkout)
+    {
+        string message = StashedFor(to);
+        VcsOutcome stashed = await StashAsync(message);
+        if (!stashed.Succeeded)
+        {
+            return (stashed, null);
+        }
+        StashInfo? stash = await MadeStashAsync(message);
+        VcsOutcome switched = await checkout();
+        if (switched.Succeeded || stash is null)
+        {
+            return (switched, switched.Succeeded ? stash : null);
+        }
+        VcsOutcome back = await UnstashAsync(stash, pop: true, index: true);
+        return (Report(false, back.Succeeded ? $"{switched.Message}. Your changes were unstashed again" : $"{switched.Message}. {back.Message}"), null);
+    }
+
+    /// <summary>The stash just made with <paramref name="message"/>: the newest of that message (git lists it as "On
+    /// branch: message"), never another a terminal stashed meanwhile.</summary>
+    private async Task<StashInfo?> MadeStashAsync(string message) =>
+        (await StashesAsync()).FirstOrDefault(s => s.Message.EndsWith(message, StringComparison.Ordinal));
+
+    /// <summary>A change merged into the head (<paramref name="change"/>: a cherry-pick, a revert, a merge, said as
+    /// <paramref name="what"/>) with the uncommitted changes stashed first, new files too: unstashed after it where
+    /// <paramref name="back"/> asks, and again where it failed without stopping for conflicts; else left in the stash list,
+    /// and said so. What came of it.</summary>
+    public async Task<VcsOutcome> StashedChangeAsync(string what, Func<Task<VcsOutcome>> change, bool back)
+    {
+        string message = $"Changes stashed for {what}";
+        VcsOutcome stashed = await StashAsync(message);
+        if (!stashed.Succeeded)
+        {
+            return stashed;
+        }
+        StashInfo? stash = await MadeStashAsync(message);
+        VcsOutcome changed = await change();
+        if (stash is null)
+        {
+            return changed;
+        }
+        if (Merge.Operation is not MergeOperation.None || changed.Succeeded && !back)
+        {
+            return Report(changed.Succeeded, $"{changed.Message}, and your changes stay in the stash list");
+        }
+        VcsOutcome unstashed = await UnstashAsync(stash, pop: true, index: true);
+        return !changed.Succeeded ? Report(false, unstashed.Succeeded ? $"{changed.Message}. Your changes were unstashed again" : $"{changed.Message}. {unstashed.Message}")
+            : unstashed.Succeeded ? Report(true, $"{changed.Message}, and your changes were unstashed")
+            : unstashed;
+    }
+
+    /// <summary>What a stash a checkout made says, beside the branch git names it was made on.</summary>
+    public static string StashedFor(string to) => $"Changes left as {to} was checked out";
+
+    /// <summary>The stashes a checkout made that are unstashed as the branch they were made on is checked out again, while
+    /// the window is open: by the repository's top, the branch left and the stash's commit.</summary>
+    public IReadOnlyList<(string Repository, string Branch, string Stash)> Returning => returning;
+
+    private List<(string Repository, string Branch, string Stash)> returning = [];
+
+    /// <summary>Has <paramref name="stash"/> unstashed as <paramref name="branch"/> is checked out again here.</summary>
+    public void ReturnOnCheckout(string branch, StashInfo stash)
+    {
+        if (git is { } repository)
+        {
+            returning = [.. returning.Where(r => !(r.Repository == repository.Root && r.Branch == branch)), (repository.Root, branch, stash.Commit)];
+        }
+    }
+
+    /// <summary>The stash to unstash now that <paramref name="branch"/> is checked out again, taken from those kept, where it
+    /// is listed still; null where none is.</summary>
+    public async Task<StashInfo?> TakeReturningAsync(string branch)
+    {
+        if (git is not { } repository || returning.FindIndex(r => r.Repository == repository.Root && r.Branch == branch) is not (>= 0 and var at))
+        {
+            return null;
+        }
+        string kept = returning[at].Stash;
+        returning.RemoveAt(at);
+        return (await StashesAsync()).FirstOrDefault(s => s.Commit == kept);
+    }
 
     /// <summary>New Branch from: a branch made where another (or a tag) is, checked out.</summary>
     public Task<VcsOutcome> NewBranchFromAsync(string name, BranchInfo from) =>
@@ -1506,7 +1659,7 @@ public sealed class VcsController : IDisposable
             case RefKind.Local:
                 return SwitchAsync(repository => repository.DeleteBranchAsync(branch.Name, force), $"Deleted branch {branch.Name}", "Git branch");
             case RefKind.Tag:
-                return SwitchAsync(repository => repository.DeleteTagAsync(branch.Name), $"Deleted tag {branch.Name}", "Git tag");
+                return SwitchAsync(repository => repository.DeleteTagAsync(branch.Name), $"Deleted tag {branch.Name} here: a remote that has it keeps it until it is deleted there (Delete on Remote…)", "Git tag");
             default:
                 string remote = (remotes ?? []).Where(r => branch.Name.StartsWith(r + "/", StringComparison.Ordinal)).MaxBy(r => r.Length)
                     ?? branch.Name[..Math.Max(0, branch.Name.IndexOf('/', StringComparison.Ordinal))];
@@ -1531,9 +1684,270 @@ public sealed class VcsController : IDisposable
             $"Updated {branch.Name}", "Git update");
     }
 
-    /// <summary>Push of a branch: pushed to the branch it tracks, or where it tracks none, to the only remote or the one
-    /// of several the person chooses, then tracked.</summary>
-    public async Task<VcsOutcome> PushBranchAsync(BranchInfo branch)
+    /// <summary>Where a plain git push of a local branch goes, as a remote and its branch; null where git names none.</summary>
+    public async Task<(string Remote, string Branch)?> PushDestinationAsync(string branch) =>
+        git is { } repository ? await repository.PushDestinationAsync(branch) : null;
+
+    /// <summary>The remotes with their URLs, in git's order; none outside a working tree.</summary>
+    public async Task<IReadOnlyList<RemoteInfo>> RemoteUrlsAsync() => git is { } repository ? await repository.RemoteUrlsAsync() : [];
+
+    /// <summary>A URL as the window shows it anywhere: a password after its user masked, or a token standing alone (a long
+    /// one) in place of a user, and every value of its query (?token=…).</summary>
+    public static string UrlShown(string url) => UrlQueryValue.Replace(UrlUser.Replace(url, match =>
+        match.Groups["user"].Success ? $"{match.Groups["user"].Value}••••@"
+        : match.Groups["secret"].Value.Length >= 20 ? "••••@"
+        : match.Value), "••••");
+
+    /// <summary>Every URL in what git said, shown as <see cref="UrlShown"/> shows one: git names a remote's URL as it
+    /// failed to reach it.</summary>
+    public static string UrlsShownIn(string said) => UrlInText.Replace(said, match => UrlShown(match.Value));
+
+    /// <summary>A value of a URL's query.</summary>
+    private static readonly System.Text.RegularExpressions.Regex UrlQueryValue = new(@"(?<=[?&][^=&#\s]+=)[^&#\s'""]+");
+
+    /// <summary>A URL in words.</summary>
+    private static readonly System.Text.RegularExpressions.Regex UrlInText = new(@"\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s'""]+");
+
+    /// <summary>A URL's userinfo: a user and a password, or one name alone.</summary>
+    private static readonly System.Text.RegularExpressions.Regex UrlUser = new(@"(?<=://)(?<user>[^/@:\s]+:)?(?<secret>[^/@\s]+)@");
+
+    /// <summary>Add Remote… and Edit Remote…'s plan carried out, held as Manage Remotes…'s work: a new remote added, then its
+    /// branches fetched where planned; one there renamed (its branches here and those tracking them following) and given
+    /// its new URL, each only where it changed; told in words that say what it means here.</summary>
+    public async Task<VcsOutcome> SaveRemoteAsync(RemotePlan plan)
+    {
+        UiThread.Check();
+        if (git is not { } repository)
+        {
+            return Report(false, NoRepository);
+        }
+        if (plan.Fetch && WhyNotRemote is { } untrusted)
+        {
+            return Report(false, untrusted);
+        }
+        if (!Begin(AppActions.ManageRemotes, plan.Was is null ? $"Adding the remote {plan.Name}…" : $"Changing the remote {plan.Was}…", out Working? work, stoppable: plan.Fetch))
+        {
+            return Report(false, UnderWay(AppActions.ManageRemotes));
+        }
+        using Working? held = work;
+        return await OneAtATimeAsync(async () =>
+        {
+            string url = UrlShown(plan.Url);
+            if (plan.Was is null)
+            {
+                GitResult added = await repository.AddRemoteAsync(plan.Name, plan.Url);
+                if (!added.Succeeded)
+                {
+                    await RefreshAsync();
+                    return Report(false, $"The remote {plan.Name} was not added: {added.Message}");
+                }
+                if (!plan.Fetch)
+                {
+                    await RefreshAsync();
+                    return Report(true, $"Added the remote {plan.Name}, at {url}: Fetch brings its branches in");
+                }
+                work?.Say($"Fetching {plan.Name}…");
+                GitResult? fetched = await RemoteAsync(work, (stopping, asker) => repository.FetchRemoteAsync(plan.Name, stopping, asker));
+                await RefreshAsync();
+                return fetched is null ? Report(false, $"Added the remote {plan.Name}, at {url}, but its fetch was stopped")
+                    : fetched.Succeeded ? Report(true, $"Added the remote {plan.Name}, at {url} and fetched its branches")
+                    : Report(false, $"Added the remote {plan.Name}, at {url}, but its branches were not fetched: {fetched.Message}");
+            }
+            bool renaming = false;
+            string name = plan.Was;
+            if (plan.Name != plan.Was)
+            {
+                GitResult renamed = await repository.RenameRemoteAsync(plan.Was, plan.Name);
+                if (!renamed.Succeeded)
+                {
+                    await RefreshAsync();
+                    return Report(false, $"The remote {plan.Was} was not renamed: {renamed.Message}");
+                }
+                name = plan.Name;
+                renaming = true;
+            }
+            string followed = $"Renamed the remote {plan.Was} to {plan.Name}, its branches here and those tracking them following";
+            if ((await repository.RemoteUrlsAsync()).FirstOrDefault(r => r.Name == name) is { } stands && stands.Url != plan.Url)
+            {
+                GitResult repointed = await repository.SetRemoteUrlAsync(name, plan.Url);
+                await RefreshAsync();
+                return repointed.Succeeded
+                    ? Report(true, renaming ? $"{followed}; it fetches from and pushes to {url} now" : $"The remote {name} fetches from and pushes to {url} now")
+                    : Report(false, renaming ? $"{followed}; its URL was not changed: {repointed.Message}" : $"The remote {name} URL was not changed: {repointed.Message}");
+            }
+            await RefreshAsync();
+            return Report(true, renaming ? followed : $"The remote {name} is as it was");
+        }, refused => refused);
+    }
+
+    /// <summary>The local branches that track a remote's branch.</summary>
+    public async Task<IReadOnlyList<string>> TrackingAsync(string remote) =>
+        [.. (await LocalBranchesAsync()).Where(b => b.UpstreamRemote == remote).Select(b => b.Name)];
+
+    /// <summary>Remove Remote…, once the person agreed: the remote forgotten with its branches here, the local branches that
+    /// tracked it tracking nothing; the repository it named keeps everything.</summary>
+    public async Task<VcsOutcome> RemoveRemoteAsync(string name)
+    {
+        UiThread.Check();
+        if (git is not { } repository)
+        {
+            return Report(false, NoRepository);
+        }
+        if (!Begin(AppActions.ManageRemotes, $"Removing the remote {name}…", out Working? work))
+        {
+            return Report(false, UnderWay(AppActions.ManageRemotes));
+        }
+        using Working? held = work;
+        return await OneAtATimeAsync(async () =>
+        {
+            IReadOnlyList<string> tracking = await TrackingAsync(name);
+            GitResult removed = await repository.RemoveRemoteAsync(name);
+            await RefreshAsync();
+            string untracked = tracking.Count == 0 ? string.Empty : $"; {Listed(tracking)} {(tracking.Count == 1 ? "tracks" : "track")} nothing now";
+            return removed.Succeeded ? Report(true, $"Removed the remote {name} and its branches here{untracked}: the repository it named keeps everything")
+                : Report(false, $"The remote {name} was not removed: {removed.Message}");
+        }, refused => refused);
+    }
+
+    /// <summary>Names listed in words: one; two with "and"; more with commas and "and" before the last.</summary>
+    public static string Listed(IReadOnlyList<string> names) => names.Count switch
+    {
+        0 => string.Empty,
+        1 => names[0],
+        _ => $"{string.Join(", ", names.Take(names.Count - 1))} and {names[^1]}",
+    };
+
+    /// <summary>The remotes, by name; none outside a working tree.</summary>
+    public async Task<IReadOnlyList<string>> RemotesAsync() => git is { } repository ? await repository.RemotesAsync() : [];
+
+    /// <summary>The tag of this name as it stands, or null where there is none or no working tree.</summary>
+    public async Task<TagInfo?> TagOfAsync(string name) => git is { } repository ? await repository.TagOfAsync(name) : null;
+
+    /// <summary>The commit a revision names as the log lists it, or null where it names none or there is no working tree.</summary>
+    public async Task<CommitInfo?> CommitAtAsync(string revision) => git is { } repository ? await repository.CommitAtAsync(revision) : null;
+
+    /// <summary>New Tag…'s plan carried out, held as its action's work: the tag made, or moved from the commit it named, an
+    /// annotated one signed as planned (a key's passphrase asked in the window, one not signed saying why and how to mend
+    /// it), then pushed where planned, in place of the remote's own of the name where it moves one; told in words that say
+    /// what it means for others.</summary>
+    public async Task<VcsOutcome> MakeTagAsync(TagPlan plan)
+    {
+        UiThread.Check();
+        if (git is not { } repository)
+        {
+            return Report(false, NoRepository);
+        }
+        if (plan.PushTo is not null && WhyNotRemote is { } untrusted)
+        {
+            return Report(false, untrusted);
+        }
+        (string name, string commit) = (plan.Name, plan.Commit.Short);
+        string making = plan.Moving is null ? $"Tagging {commit} as {name}…" : $"Moving {name} to {commit}…";
+        if (!Begin(AppActions.NewTag, making, out Working? work, stoppable: plan.PushTo is not null))
+        {
+            return Report(false, UnderWay(AppActions.NewTag));
+        }
+        using Working? held = work;
+        return await OneAtATimeAsync(async () =>
+        {
+            GitResult made;
+            if (plan.Sign)
+            {
+                (Signer signer, SigningSetup setup) = await SignerAsync(repository, CommitSigning.AsConfigured with { Sign = true });
+                made = Unsigned(await repository.MakeTagAsync(plan, signer), setup with { Signs = true });
+            }
+            else
+            {
+                made = await repository.MakeTagAsync(plan);
+            }
+            if (!made.Succeeded)
+            {
+                return Report(false, $"{name} was not {(plan.Moving is null ? "made" : "moved")}: {made.Message}");
+            }
+            string done = plan.Moving is null
+                ? $"Tagged {commit} as {name}{(plan.IsAnnotated ? plan.Sign ? ", annotated and signed" : ", annotated" : string.Empty)}"
+                : $"Moved {name} from {GitHashes.Short(plan.Moving.Commit)} to {commit}";
+            if (plan.PushTo is not { } remote)
+            {
+                await RefreshAsync();
+                return Report(true, plan.Moving is null ? $"{done}: it is in this repository alone until pushed"
+                    : $"{done} here: a remote that has it keeps it where it was until it is pushed");
+            }
+            work?.Say($"Pushing {name} to {remote}…");
+            GitResult? pushed = await RemoteAsync(work, (stopping, asker) => repository.PushTagAsync(remote, plan.Name, replace: plan.Moving is not null, stopping, asker));
+            await RefreshAsync();
+            return pushed is null ? Report(false, $"{done} here, but its push to {remote} was stopped")
+                : !pushed.Succeeded ? Report(false, $"{done} here, but it was not pushed to {remote}: {pushed.Message}")
+                : Report(true, plan.Moving is null ? $"{done} and pushed it to {remote}, where whoever fetches gets it"
+                    : $"{done} here and on {remote}: whoever fetched it before keeps it where it was");
+        }, refused => refused);
+    }
+
+    /// <summary>The remote a tag goes to or is deleted on: the only one, or the one of several the person chooses, asked
+    /// as <paramref name="asking"/> ("Push tag v1.0 to"); null where there is none, said as every outcome is.</summary>
+    public async Task<string?> TagRemoteAsync(string tag, string asking)
+    {
+        UiThread.Check();
+        if (git is not { } repository)
+        {
+            return Refused(NoRepository);
+        }
+        if (WhyNotRemote is { } untrusted)
+        {
+            return Refused(untrusted);
+        }
+        IReadOnlyList<string> remotes = await repository.RemotesAsync();
+        return remotes switch
+        {
+            [string only] => only,
+            [] => Refused($"The repository has no remote for tag {tag}"),
+            _ when ChooseRemote is { } choose => await choose(asking, remotes) ?? Refused($"No remote was chosen for tag {tag}"),
+            _ => Refused($"There are {Plural.Of(remotes.Count, "remote")} ({string.Join(", ", remotes)}) and none to ask which"),
+        };
+
+        string? Refused(string why)
+        {
+            Report(false, why);
+            return null;
+        }
+    }
+
+    /// <summary>A tag's Push…: the tag pushed to <paramref name="remote"/>, in place of the remote's own of the name where
+    /// <paramref name="replace"/>; one the remote refused for having its own says so, which the window asks to replace.</summary>
+    public async Task<TagPush> PushTagAsync(string tag, string remote, bool replace = false)
+    {
+        UiThread.Check();
+        if (git is not { } repository)
+        {
+            return new TagPush(Report(false, NoRepository), false);
+        }
+        if (WhyNotRemote is { } untrusted)
+        {
+            return new TagPush(Report(false, untrusted), false);
+        }
+        if (!Begin(AppActions.Push, $"Pushing tag {tag} to {remote}…", out Working? work, stoppable: true))
+        {
+            return new TagPush(Report(false, UnderWay(AppActions.Push)), false);
+        }
+        using Working? held = work;
+        GitResult? pushed = await RemoteAsync(work, (stopping, asker) => repository.PushTagAsync(remote, tag, replace, stopping, asker));
+        await RefreshAsync();
+        if (pushed is null)
+        {
+            return new TagPush(Report(false, "Push stopped"), false);
+        }
+        if (!pushed.Succeeded && TagNames.RemoteHasAnother(pushed))
+        {
+            return new TagPush(Report(false, $"{remote} has its own tag {tag}, naming another commit: pushing it in place of that one moves it there for whoever fetches"), true);
+        }
+        return new TagPush(pushed.Succeeded
+            ? Report(true, replace ? $"Pushed tag {tag} to {remote} in place of its own: whoever fetched the old one keeps it until they fetch tags again with --force"
+                : $"Pushed tag {tag} to {remote}, where whoever fetches gets it")
+            : Report(false, $"Tag {tag} was not pushed to {remote}: {pushed.Message}"), false);
+    }
+
+    /// <summary>A tag's Delete on Remote…: the tag deleted on <paramref name="remote"/>, this repository's own kept.</summary>
+    public async Task<VcsOutcome> DeleteRemoteTagAsync(string tag, string remote)
     {
         UiThread.Check();
         if (git is not { } repository)
@@ -1544,28 +1958,49 @@ public sealed class VcsController : IDisposable
         {
             return Report(false, untrusted);
         }
-        string? remote = null;
-        if (branch.UpstreamRemote is null || branch.UpstreamBranch is null)
-        {
-            (remote, string? refused) = await RemoteForAsync(repository, branch.Name, ask: true);
-            if (refused is not null)
-            {
-                return Report(false, refused);
-            }
-        }
-        if (!Begin(AppActions.Push, $"Pushing {branch.Name}…", out Working? work, stoppable: true))
+        if (!Begin(AppActions.Push, $"Deleting tag {tag} on {remote}…", out Working? work, stoppable: true))
         {
             return Report(false, UnderWay(AppActions.Push));
         }
         using Working? held = work;
-        // To the branch it tracks; or, tracking none, to the remote under its own name, then tracked.
-        PushPlan plan = branch.UpstreamRemote is { } tracked && branch.UpstreamBranch is { } target
-            ? new PushPlan(branch.Name, tracked, target.StartsWith("refs/heads/", StringComparison.Ordinal) ? target[11..] : target, Track: false)
-            : new PushPlan(branch.Name, remote ?? throw new ArgumentNullException(nameof(remote), $"{branch.Name} tracks no branch: the remote to push it to is named"), branch.Name, Track: true);
+        GitResult? deleted = await RemoteAsync(work, (stopping, asker) => repository.DeleteRemoteTagAsync(remote, tag, stopping, asker));
+        await RefreshAsync();
+        return deleted is null ? Report(false, "Delete stopped")
+            : deleted.Succeeded ? Report(true, $"Deleted tag {tag} on {remote}: a repository that fetched it keeps its own, this one's too, until it is deleted there")
+            : Report(false, $"Tag {tag} was not deleted on {remote}: {deleted.Message}");
+    }
+
+    /// <summary>What pushing a local branch to a remote's branch would send, as the remote was last fetched; none outside a
+    /// working tree.</summary>
+    public async Task<PushPreview?> PushPreviewAsync(string branch, string remote, string remoteBranch) =>
+        git is { } repository ? await repository.PushPreviewAsync(branch, remote, remoteBranch) : null;
+
+    /// <summary>The Push dialog's plan carried out, held as Push's work: the branch pushed to the remote's branch named,
+    /// whatever it tracks, tracking that one from then on where planned, and forced under a lease where planned (Force
+    /// Push), which git refuses where someone pushed there since it was last fetched.</summary>
+    public async Task<VcsOutcome> PushToAsync(PushPlan plan)
+    {
+        UiThread.Check();
+        if (git is not { } repository)
+        {
+            return Report(false, NoRepository);
+        }
+        if (WhyNotRemote is { } untrusted)
+        {
+            return Report(false, untrusted);
+        }
+        string there = $"{plan.Remote}/{plan.RemoteBranch}";
+        if (!Begin(AppActions.Push, plan.Force ? $"Force pushing {plan.Branch} to {plan.Remote}…" : $"Pushing {plan.Branch} to {plan.Remote}…", out Working? work, stoppable: true))
+        {
+            return Report(false, UnderWay(AppActions.Push));
+        }
+        using Working? held = work;
         GitResult? pushed = await RemoteAsync(work, (stopping, asker) => repository.PushToAsync(plan, stopping, asker));
         await RefreshAsync();
-        return pushed is null ? Report(false, "Push stopped")
-            : Report(pushed.Succeeded, pushed.Succeeded ? $"Pushed {branch.Name}" : $"Push failed: {pushed.Message}");
+        string tracks = plan.Track ? ", which it tracks from now on" : string.Empty;
+        return pushed is null ? Report(false, plan.Force ? "Force push stopped" : "Push stopped")
+            : !pushed.Succeeded ? Report(false, $"{plan.Branch} was not {(plan.Force ? "force pushed" : "pushed")} to {there}: {pushed.Message}")
+            : Report(true, $"{(plan.Force ? "Force pushed" : "Pushed")} {plan.Branch} to {there}{tracks}");
     }
 
     /// <summary>The files a Show Diff with Working Tree tab lists: those that differ between a branch or tag and the
@@ -1591,8 +2026,9 @@ public sealed class VcsController : IDisposable
     public async Task<IReadOnlyList<StashInfo>> StashesAsync() => git is { } repository ? await repository.StashesAsync() : [];
 
     /// <summary>Unstash Changes: a stash's changes back in the files, the stash dropped after with
-    /// <paramref name="pop"/>.</summary>
-    public Task<VcsOutcome> UnstashAsync(StashInfo stash, bool pop) => SwitchAsync(async repository =>
+    /// <paramref name="pop"/>; with <paramref name="index"/> (a stash Wayfarer made and takes back) what was staged staged
+    /// again.</summary>
+    public Task<VcsOutcome> UnstashAsync(StashInfo stash, bool pop, bool index = false) => SwitchAsync(async repository =>
     {
         // Git keeps no record of an unstash that stopped for conflicts: the stash names their sides until they are resolved.
         if (Conflicts.Count == 0 && await repository.StashNowAsync(stash) is { } now)
@@ -1602,7 +2038,7 @@ public sealed class VcsController : IDisposable
         readsBeforeUnstash = long.MaxValue;
         try
         {
-            return await repository.UnstashAsync(stash, pop);
+            return await repository.UnstashAsync(stash, pop, index);
         }
         finally
         {
@@ -2345,3 +2781,7 @@ public sealed record CommitResult(VcsOutcome Commit, CommitInfo? Made, VcsOutcom
     /// <summary>The commit of the moves alone made before <see cref="Made"/>, where they went first; null where they did not.</summary>
     public CommitInfo? Moves { get; init; }
 }
+
+/// <summary>A tag's push: its outcome, and whether the remote refused it for having its own tag of the name, which the
+/// window asks to replace.</summary>
+public sealed record TagPush(VcsOutcome Outcome, bool RemoteHasAnother);
