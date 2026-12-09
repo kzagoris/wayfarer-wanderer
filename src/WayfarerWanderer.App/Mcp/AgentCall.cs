@@ -1,6 +1,7 @@
-// From Passenger 91ab762a src/Passenger.App/Mcp/AgentCall.cs, MIT (notices/Passenger/LICENSE): its variable is
+// From Passenger 018932bc src/Passenger.App/Mcp/AgentCall.cs, MIT (notices/Passenger/LICENSE): its variable is
 // Wayfarer's (McpNames).
 using System.Diagnostics;
+using System.Globalization;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using Passenger.Core;
@@ -265,7 +266,7 @@ public sealed class AgentCall : IAsyncDisposable
     {
         if (traced)
         {
-            IdeLog.Write(IdeLog.Mcp, $"[{where} call {number} {Tool}] {what}");
+            IdeLog.Write(IdeLog.Mcp, string.Create(CultureInfo.InvariantCulture, $"[{where} call {number} {Tool}] {what}"));
         }
     }
 }

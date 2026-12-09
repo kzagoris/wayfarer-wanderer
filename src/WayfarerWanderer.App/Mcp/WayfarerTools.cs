@@ -1,4 +1,8 @@
 // Its tools written over Wayfarer; OnUi, Numbered, Size and Room from Passenger 91ab762a src/Passenger.App/Mcp/PassengerTools.cs, MIT (notices/Passenger/LICENSE).
+// Taken from v0.5.1 (018932bc) across WayfarerTools*.cs: RefusalWords (#2784), ide_action's CoveredBy and ide_actions' (on)/(off)
+// (#2770, #2083), a file's diagnostics by place (#2778), callers at each call in order (#2764), symbol_info in a .gitignore and
+// a .gitattributes (#2169), and a terminal line read whole (TerminalScreen.TextOf). The rest of upstream's change is .NET's,
+// Godot's, Unity's or the move of its words to Words.
 using System.ComponentModel;
 using System.Globalization;
 using System.Text;
@@ -431,7 +435,7 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
         catch (Exception error) when (error is InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException
             or TimeoutException)
         {
-            throw new ModelContextProtocol.McpException(error.Message, error);
+            throw new ModelContextProtocol.McpException(RefusalWords(error), error);
         }
         catch (OperationCanceledException error) when (!cancel.IsCancellationRequested)
         {
@@ -445,6 +449,14 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
             throw new ModelContextProtocol.McpException($"{Faulted}{error.GetType().Name}: {error.Message}", error);
         }
     }
+
+    /// <summary>A tool's refusal in Wayfarer's words alone: an argument's without the parameter .NET names after them,
+    /// which the words name already.</summary>
+    public static string RefusalWords(Exception refused) =>
+        refused is ArgumentException { ParamName: { Length: > 0 } named } argument && new ArgumentException(string.Empty, named).Message is { } after
+        && argument.Message.EndsWith(after, StringComparison.Ordinal)
+            ? argument.Message[..^after.Length]
+            : refused.Message;
 
     /// <summary>Revalidates the workspace and trust of a call after asynchronous preparation.</summary>
     private void EnsureCurrent(ProjectSession session, CancellationToken cancel)

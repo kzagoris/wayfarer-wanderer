@@ -1,5 +1,6 @@
-// From Passenger 91ab762a src/Passenger.App/Mcp/McpTools.cs, MIT (notices/Passenger/LICENSE): Wayfarer's set alone (the
-// .NET-only tools, Local History and debug_set_next_statement cut), and its untrusted list the JVM's.
+// From Passenger 018932bc src/Passenger.App/Mcp/McpTools.cs, MIT (notices/Passenger/LICENSE): Wayfarer's set alone (the
+// .NET-only tools, Local History and debug_set_next_statement cut), its untrusted list the JVM's, and Covered the actions
+// Wayfarer's tools do.
 using WayfarerWanderer.App.Shell;
 
 namespace WayfarerWanderer.App.Mcp;
@@ -67,6 +68,45 @@ public static class McpTools
     public const string VcsStash = "vcs_stash";
     public const string VcsStatus = "vcs_status";
     public const string Workspace = "workspace";
+
+    /// <summary>The tools that mean something only beside a person, on their window (<c>--mcp-attach</c>): asking them for
+    /// every tool at once. An agent's own Wayfarer (<c>--mcp</c>), which asks nobody, lists the rest.</summary>
+    public static IReadOnlySet<string> AttachedOnly { get; } = new HashSet<string>(StringComparer.Ordinal) { RequestFullAccess };
+
+    /// <summary>The IDE's actions a tool does for an agent, each with that tool, so an agent has one way to do each thing:
+    /// ide_action refuses them naming the tool, and ide_actions leaves them out. The tool takes a path, a name or a place
+    /// where the action takes the person's caret, tab or chosen row, and answers what it came to. Only the actions the window
+    /// declares: Wayfarer has no Call or Type Hierarchy action, and its refactorings are refactor's and code_actions' alone.
+    /// Go to Declaration stays ide_action's: it goes from an FXML or form file to its controller, where definition reads
+    /// Java and Kotlin alone.</summary>
+    public static IReadOnlyDictionary<string, string> Covered { get; } = Covering(
+        (Build, [AppActions.Build, EditorActions.BuildModule, EditorActions.Rebuild, EditorActions.Clean, EditorActions.Package]),
+        (Run, [AppActions.RunProgram]),
+        (DebugStart, [AppActions.Debug]),
+        (Stop, [AppActions.Stop]),
+        (SaveAll, [AppActions.SaveAll]),
+        (Format, [AppActions.Reformat]),
+        (Rename, [AppActions.Rename]),
+        (Usages, [AppActions.FindUsages]),
+        (Hierarchy, [AppActions.GoToImplementation]),
+        (SymbolInfo, [AppActions.QuickDocumentation]),
+        (FindSymbol, [AppActions.GoToSymbol]),
+        (Outline, [AppActions.FileStructure]),
+        (FindInFiles, [AppActions.FindInFiles]),
+        (ReplaceInFiles, [AppActions.ReplaceInFiles]),
+        (Open, [AppActions.OpenFolder, AppActions.OpenFile]),
+        (BreakpointSet, [AppActions.ToggleBreakpoint]),
+        (DebugContinue, [AppActions.Resume]),
+        (DebugPause, [AppActions.Pause]),
+        (DebugStep, [AppActions.StepOver, AppActions.StepInto, AppActions.StepOut]),
+        (DebugEvaluate, [AppActions.Evaluate, AppActions.QuickEvaluate]),
+        (DebugAttach, [AppActions.AttachToProcess]),
+        (VcsCommit, [AppActions.Commit]),
+        (VcsStash, [AppActions.Stash, AppActions.Unstash]),
+        (SettingsSet, [AppActions.ShowSettings]));
+
+    private static Dictionary<string, string> Covering(params (string Tool, string[] Actions)[] tools) =>
+        tools.SelectMany(tool => tool.Actions.Select(action => (Action: action, tool.Tool))).ToDictionary(c => c.Action, c => c.Tool, StringComparer.Ordinal);
 
     /// <summary>The tools a window whose folder is not trusted refuses, each with why: those that run the open folder's code,
     /// its Maven or Gradle wrapper first (build it, run, debug or test its programs, apply Hot Reload, run a command in its

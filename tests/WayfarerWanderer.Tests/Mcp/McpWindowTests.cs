@@ -119,7 +119,7 @@ public class McpWindowTests
         {
             await using McpClient agent = await ConnectAsync(window);
             IList<McpClientTool> tools = await Until(agent.ListToolsAsync(cancellationToken: Cancel).AsTask());
-            Assert.Contains("Compose Hot Reload, not JDWP HotSwap", McpHost.Instructions, StringComparison.Ordinal);
+            Assert.Contains("Compose Hot Reload, not JDWP HotSwap", McpHost.Instructions(attached: true), StringComparison.Ordinal);
             string[] names = [.. tools.Select(t => t.Name)];
             string[] readOnly = [McpTools.Workspace, McpTools.EditorText, McpTools.Outline, McpTools.FindSymbol, McpTools.SymbolInfo,
                 McpTools.Definition, McpTools.Usages, McpTools.Hierarchy, McpTools.Diagnostics, McpTools.CodeActions, McpTools.FindInFiles,

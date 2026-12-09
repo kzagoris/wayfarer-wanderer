@@ -69,9 +69,12 @@ public class McpPhase5Tests
             Assert.Equal(folder, wsJson.GetProperty("folder").GetString());
             Assert.Equal("trusted", wsJson.GetProperty("trust").GetString());
 
-            CallToolResult access = await agent.CallToolAsync(McpTools.RequestFullAccess, cancellationToken: Cancel);
-            Assert.True(access.IsError != true, McpWindowTests.Text(access));
-            Assert.Contains("--mcp", McpWindowTests.Text(access), StringComparison.Ordinal);
+            // An agent's own Wayfarer lists every tool but those that mean something only beside a person.
+            string[] built = [.. McpHost.Tools.Select(t => t.ProtocolTool.Name).Where(t => !McpTools.AttachedOnly.Contains(t)).Order(StringComparer.Ordinal)];
+            Assert.Equal(built, tools.Select(t => t.Name).Order(StringComparer.Ordinal));
+            Assert.DoesNotContain(tools, t => t.Name == McpTools.RequestFullAccess);
+            Assert.DoesNotContain("request_full_access", agent.ServerInstructions, StringComparison.Ordinal);
+            Assert.Contains("--mcp [FOLDER]", agent.ServerInstructions, StringComparison.Ordinal);
 
             CallToolResult before = await agent.CallToolAsync(McpTools.EditorText,
                 new Dictionary<string, object?> { ["path"] = "Main.java" }, cancellationToken: Cancel);

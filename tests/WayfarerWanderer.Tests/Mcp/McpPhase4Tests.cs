@@ -658,7 +658,8 @@ public sealed class McpPhase4Tests
             CallToolResult refusedAttach = await McpWindowTests.Refused(agent, McpTools.DebugAttach, new() { ["port"] = 5005 });
             Assert.Contains("trust", McpWindowTests.Text(refusedAttach), StringComparison.OrdinalIgnoreCase);
 
-            CallToolResult refusedAction = await McpWindowTests.Refused(agent, McpTools.IdeAction, new() { ["action"] = EditorActions.DebugAttach });
+            // Attach to Process is debug_attach's (refused above); an action no tool does that would run the folder's code is refused untrusted.
+            CallToolResult refusedAction = await McpWindowTests.Refused(agent, McpTools.IdeAction, new() { ["action"] = EditorActions.Rerun });
             Assert.Contains("trust", McpWindowTests.Text(refusedAction), StringComparison.OrdinalIgnoreCase);
 
             // Safe Mode allows project_structure(read) but refuses write actions!

@@ -179,6 +179,10 @@ public static class Refusals
     /// <summary>An agent's settings_set trying to change the folders agents join unasked.</summary>
     public const string AgentFoldersAreThePersons = "The folders agents join unasked are the person's to change, by the window's question and in Settings, never an agent's";
 
+    /// <summary>An agent's settings_set trying to turn Check for updates on or off.</summary>
+    public static readonly string UpdateChecksAreThePersons =
+        $"Check for updates automatically is the person's to change in Settings, never an agent's: turned off, {Product.Name} hears of no newer release, a security release included";
+
     /// <summary>An agent's settings_set trying to change a setting naming a program the IDE runs.</summary>
     public static string SettingNamesProgram(string name) => $"{name} names a program {Product.Name} runs, so only the person changes it in Settings";
 

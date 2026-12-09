@@ -454,10 +454,12 @@ public sealed record AppSettings : IStateDocument<AppSettings>
 
     /// <summary>Why a setting (a property's name) is the person's alone to change, in Refusals' words naming it as
     /// settings.json does (<paramref name="name"/>), which settings_set refuses an agent: whether agents are let in and
-    /// where, or a program the IDE runs (<see cref="NamingPrograms"/>); null for one an agent may change.</summary>
+    /// where, whether the IDE hears of its own releases (security releases among them), or a program the IDE runs
+    /// (<see cref="NamingPrograms"/>); null for one an agent may change.</summary>
     public static string? PersonsAlone(string property, string name) =>
         property == nameof(McpServer) ? Refusals.McpServerIsThePersons
         : property == nameof(AgentFolders) ? Refusals.AgentFoldersAreThePersons
+        : property == nameof(CheckForUpdates) ? Refusals.UpdateChecksAreThePersons
         : NamingPrograms.Contains(property) ? Refusals.SettingNamesProgram(name)
         : null;
 

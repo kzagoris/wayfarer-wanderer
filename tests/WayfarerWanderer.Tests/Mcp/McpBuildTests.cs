@@ -378,11 +378,11 @@ public sealed class McpBuildTests
                 Assert.Contains(Refusals.Untrusted, McpWindowTests.Text(refused), StringComparison.Ordinal);
             }
 
-            // ide_action refuses app.trustFolder and untrusted build/run actions.
+            // ide_action refuses app.trustFolder and untrusted build/run actions no tool does (Build, Rebuild, Clean and Package are the build tool's).
             CallToolResult trustRefused = await McpWindowTests.Refused(agent, McpTools.IdeAction, new() { ["action"] = AppActions.TrustFolder });
             Assert.Contains("person's alone", McpWindowTests.Text(trustRefused), StringComparison.OrdinalIgnoreCase);
 
-            CallToolResult buildActionRefused = await McpWindowTests.Refused(agent, McpTools.IdeAction, new() { ["action"] = EditorActions.Build });
+            CallToolResult buildActionRefused = await McpWindowTests.Refused(agent, McpTools.IdeAction, new() { ["action"] = EditorActions.ExecuteBuildTask });
             Assert.Contains(Refusals.Untrusted, McpWindowTests.Text(buildActionRefused), StringComparison.Ordinal);
         }
         finally

@@ -532,7 +532,7 @@ public sealed partial class WayfarerTools
     private static string TailText(string text, int maxLines) =>
         TailLines(text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'), maxLines);
 
-    private static string TailLines(IReadOnlyList<string> all, int maxLines)
+    internal static string TailLines(IReadOnlyList<string> all, int maxLines)
     {
         int start = Math.Max(0, all.Count - maxLines);
         int room = AgentAnswers.MostCharacters - WordsRoom;
@@ -543,6 +543,12 @@ public sealed partial class WayfarerTools
             string line = all[i];
             if (kept.Count > 0 && total + line.Length + 1 > room)
             {
+                // A line too long for the room left comes as its end, marked cut, never dropped whole.
+                int left = room - total - 2;
+                if (left > 0)
+                {
+                    kept.Add($"…{line[^left..]}");
+                }
                 break;
             }
             kept.Add(line.Length > room ? AgentAnswers.Cut(line, room) : line);
@@ -554,15 +560,9 @@ public sealed partial class WayfarerTools
 
     private static string TailTerminal(Passenger.Terminal.TerminalSession session, int maxLines)
     {
-        List<string> all = [];
-        foreach (Passenger.Terminal.TerminalLine line in session.Screen.Scrollback)
-        {
-            all.Add(line.Text().TrimEnd());
-        }
-        foreach (Passenger.Terminal.TerminalLine line in session.Screen.Lines)
-        {
-            all.Add(line.Text().TrimEnd());
-        }
+        // A line wider than the terminal comes whole, its rows joined where it wrapped.
+        Passenger.Terminal.TerminalScreen screen = session.Screen;
+        List<string> all = [.. screen.TextOf(screen.FirstLine, screen.ScreenTop + screen.Rows - 1).Select(l => l.TrimEnd())];
         while (all.Count > 0 && all[^1].Length == 0)
         {
             all.RemoveAt(all.Count - 1);

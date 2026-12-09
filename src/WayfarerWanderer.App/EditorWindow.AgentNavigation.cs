@@ -129,7 +129,8 @@ public sealed partial class EditorWindow
             }
             if (incoming && call.Ranges.Count > 0)
             {
-                foreach ((int line, int col) in call.Ranges)
+                // A caller at each of its calls, in the order they are written, where the server may give them in any.
+                foreach ((int line, int col) in call.Ranges.OrderBy(r => r.Line).ThenBy(r => r.Column))
                 {
                     nodes.Add(new AgentHierarchyNode(call.Item.Name, call.Item.KindName, call.Item.Detail, resolvedPath, new TextPosition(line, col)));
                 }

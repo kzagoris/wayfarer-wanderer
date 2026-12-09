@@ -1,9 +1,10 @@
-// From Passenger 91ab762a src/Passenger.App/Mcp/AgentSocket.cs, MIT (notices/Passenger/LICENSE), MainWindow adapted to
+// From Passenger 018932bc src/Passenger.App/Mcp/AgentSocket.cs, MIT (notices/Passenger/LICENSE), MainWindow adapted to
 // EditorWindow: one socket a process, as each Wayfarer window is a process of its own; the window's look again for what
 // the system dropped, Godot reads and the test-only line stall cut; per-connection shut-out added for the status bar's list.
 using System.Globalization;
 using System.Net.Sockets;
 using System.Text.Json;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Passenger.Core;
@@ -718,6 +719,13 @@ internal sealed class ConnectedTool(McpServerTool tool, EditorWindow window, Age
             told.Ended(cancellationToken.IsCancellationRequested ? "given up by the agent" : "ended as the agent went");
             throw;
         }
+        catch (Exception refused) when (refused is McpException and not McpProtocolException or ArgumentException)
+        {
+            // Every tool's refusal in Wayfarer's words alone, where the SDK would wrap them, or hide an argument's; the log has it whole.
+            told.Ended("answered an error");
+            IdeErrors.Write($"An agent's {shown.Name} failed: {refused}");
+            return Refused(WayfarerTools.RefusalWords(refused));
+        }
         catch (Exception error)
         {
             told.Ended($"failed ({error.GetType().Name})");
@@ -768,7 +776,7 @@ internal sealed class ConnectedTool(McpServerTool tool, EditorWindow window, Age
                 {
                     return invalidApp;
                 }
-                if (Asks(shown))
+                if (Asks(shown) && !ChangesNothing(shown, request.Params?.Arguments))
                 {
                     if (await connection.AllowAsync(window, shown, request.Params?.Arguments, told, stepCancel) is { } notAllowed)
                     {
@@ -830,6 +838,12 @@ internal sealed class ConnectedTool(McpServerTool tool, EditorWindow window, Age
     /// <summary>Whether a tool's calls on a person's window wait for them to allow it: it may change something, being neither
     /// read-only nor declared harmless.</summary>
     internal static bool Asks(Tool tool) => tool.Annotations is not ({ ReadOnlyHint: true } or { DestructiveHint: false });
+
+    /// <summary>Whether a call of a tool that may change something changes nothing by what it is given, and so asks nobody:
+    /// ide_action of an action a tool does, which it refuses (<see cref="McpTools.Covered"/>).</summary>
+    private static bool ChangesNothing(Tool tool, IDictionary<string, JsonElement>? arguments) =>
+        tool.Name == McpTools.IdeAction && arguments is not null && arguments.TryGetValue("action", out JsonElement action)
+        && action.ValueKind == JsonValueKind.String && McpTools.Covered.ContainsKey(AppActions.Now(action.GetString()!));
 
     /// <summary>What is wrong with a call's arguments by its tool's schema (a parameter it lacks, a required one missing, a
     /// value of another type), with every parameter it takes, else null: the SDK answers each with no word of which.</summary>

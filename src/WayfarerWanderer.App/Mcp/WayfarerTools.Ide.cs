@@ -697,12 +697,8 @@ public sealed partial class WayfarerTools
                 ended = await BackgroundWork.Run(() => DotnetProcesses.ShellInFront(id), cancel) == true;
             }
         }
-        long end = screen.ScreenTop + screen.CursorRow;
-        List<string> lines = [];
-        for (long line = Math.Max(before, screen.FirstLine); line <= end; line++)
-        {
-            lines.Add(screen.LineAt(line).Text().TrimEnd());
-        }
+        // A line wider than the terminal comes whole, its rows joined where it wrapped.
+        List<string> lines = [.. screen.TextOf(Math.Max(before, screen.FirstLine), screen.ScreenTop + screen.CursorRow).Select(l => l.TrimEnd())];
         string printed = TailLines(lines, lines.Count).TrimEnd();
         return ended || !shell.IsRunning
             ? printed
@@ -752,7 +748,7 @@ public sealed partial class WayfarerTools
     [McpServerTool(Name = McpTools.SettingsSet, Title = "Change settings", Destructive = true), Description(
         "Changes settings as Settings' OK does: changes maps each settings.json name settings lists to a JSON value of its kind " +
         "({\"editorFontSize\": 15, \"theme\": \"Dark\"}): numbers are brought into range, choices matched by name, objects merged. " +
-        "Anything Settings lacks or refuses is refused, changing nothing. mcpServer, agentFolders and terminalShell are the " +
+        "Anything Settings lacks or refuses is refused, changing nothing. mcpServer, agentFolders, checkForUpdates and the settings naming a program (terminalShell, javaLanguageServer…) are the " +
         "person's alone and always refused. Returns each setting as it was and is now.")]
     public Task<IReadOnlyList<SettingChange>> SetSettings(
         Dictionary<string, JsonElement> changes,
@@ -898,16 +894,20 @@ public sealed partial class WayfarerTools
     };
 
     [McpServerTool(Name = McpTools.IdeAction, Title = "Run an IDE action", Destructive = true), Description(
-        "Runs an IDE action by its id (ide_actions lists them) as its shortcut would, waits for any work it begins and says " +
-        "what it came to, or why it cannot run. Trusting a folder is the person's alone; actions that execute workspace code " +
-        "are refused while the folder is untrusted.")]
+        "Runs an IDE action by its id (wayfarer.build.module, app.vcs.push...; ide_actions lists them) as its shortcut would, " +
+        "waits for any work it begins and says what it came to, or why it cannot run; one a tool does is refused, naming the " +
+        "tool. Trusting a folder is the person's alone; actions that execute workspace code are refused while the folder is untrusted.")]
     public Task<string> IdeAction(string action, string? input = null, CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
+        string canonicalId = AppActions.Now(action);
+        if (McpTools.Covered.TryGetValue(canonicalId, out string? tool))
+        {
+            throw new InvalidOperationException(CoveredBy(action, tool));
+        }
         if (input is not null)
         {
             throw new InvalidOperationException($"{action} takes no input");
         }
-        string canonicalId = AppActions.Now(action);
         if (canonicalId == AppActions.TrustFolder)
         {
             throw new InvalidOperationException("Trusting a folder is the person's alone: an agent cannot run Trust Project");
@@ -964,9 +964,12 @@ public sealed partial class WayfarerTools
         };
     });
 
+    /// <summary>Why ide_action refuses an action a tool does (<see cref="McpTools.Covered"/>): the tool to call instead.</summary>
+    public static string CoveredBy(string action, string tool) => $"{action} is the {tool} tool's to do: call {tool}";
+
     [McpServerTool(Name = McpTools.IdeActions, Title = "The IDE's actions", ReadOnly = true), Description(
-        "Every action of the IDE's menus and Find Action, as id: name [group] (shortcut on this platform), and why one cannot " +
-        "run here now.")]
+        "Every action of the IDE's menus and Find Action that ide_action runs (none a tool does), as id: name [group] (shortcut " +
+        "on this platform), (on) or (off) for one that turns something on and off, and why one cannot run here now.")]
     public Task<CallToolResult> IdeActions(
         [Description("Only those whose id, name or group holds it (\"rebase\", \"Git\")")] string? query = null,
         CancellationToken cancel = default) => OnUi(cancel, () =>
@@ -974,6 +977,7 @@ public sealed partial class WayfarerTools
         ActionRegistry registry = window.Actions.Registry;
         ActionContext context = registry.Context();
         List<string> lines = [.. registry.All
+            .Where(a => !McpTools.Covered.ContainsKey(a.Id))
             .Where(a => query is null || a.Id.Contains(query, StringComparison.OrdinalIgnoreCase) || a.Title.Contains(query, StringComparison.OrdinalIgnoreCase)
                 || a.Group.Contains(query, StringComparison.OrdinalIgnoreCase))
             .Select(a =>
@@ -982,6 +986,10 @@ public sealed partial class WayfarerTools
                 if (registry.Shortcut(a.Id) is { Length: > 0 } keys)
                 {
                     line += $" ({keys})";
+                }
+                if (a.IsChecked?.Invoke(context) is { } on)
+                {
+                    line += on ? " (on)" : " (off)";
                 }
                 if (registry.WhyNot(a.Id, context) is { } why)
                 {

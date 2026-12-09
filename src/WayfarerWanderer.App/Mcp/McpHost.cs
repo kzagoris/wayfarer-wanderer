@@ -1,6 +1,8 @@
 // From Passenger 91ab762a src/Passenger.App/Mcp/McpHost.cs, MIT (notices/Passenger/LICENSE), MainWindow adapted to
 // EditorWindow: the instructions are Java's and Kotlin's and say what this build's tools do; the names are Wayfarer's
-// (McpNames); supports --mcp-attach, --mcp [FOLDER] (standalone headless stdio IDE), and --headless [FOLDER].
+// (McpNames); supports --mcp-attach, --mcp [FOLDER] (standalone headless stdio IDE), and --headless [FOLDER]. Taken from
+// v0.5.1 (018932bc): the instructions and tools by how an agent reaches Wayfarer (Instructions(attached), ToolsOf). Left at
+// the stamp: AnswerJson leaving out null members, and SetUpHeadless's refusal exit.
 using System.Reflection;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -28,9 +30,12 @@ public static class McpHost
     /// <summary>The socket folder when it is there and the user's own, else null: the windows an agent may join.</summary>
     internal static string? FoundSocketFolder() => SocketFolders.Found(Shell.State.StateStore.DefaultRoot);
 
-    /// <summary>What an agent is told as it connects: how to begin and find its way, what a person's window asks, and what
-    /// it refuses while its folder is not trusted (<see cref="McpTools.Untrusted"/>).</summary>
-    internal static readonly string Instructions =
+    /// <summary>What an agent is told as it connects, by how it reaches Wayfarer: how to begin and find its way, and, beside a
+    /// person (<paramref name="attached"/>), what their window asks and what it refuses while its folder is not trusted
+    /// (<see cref="McpTools.Untrusted"/>), else what its own Wayfarer does.</summary>
+    internal static string Instructions(bool attached) => attached ? AttachedInstructions : OwnInstructions;
+
+    private static readonly string SharedInstructions =
         $"{Product.Name} is an IDE for Java and Kotlin on the JVM (Maven and Gradle projects), its Java answers from Eclipse JDT LS and its Kotlin " +
         "answers from kotlin-lsp. These tools act on its open workspace as its user would. Lines and columns count from 1; relative paths are the " +
         "open folder's; a file outside it is read only where definition leads (a JDK's or a library's class, its source or decompiled, as " +
@@ -55,8 +60,10 @@ public static class McpHost
         "debug_start, debug_attach (JDWP host:port), debug_state, debug_step, debug_continue, debug_pause, debug_evaluate (reading or setting variables) and debug_input. " +
         "Manage dependencies, JDKs and project structure with library_search (Maven Central), library_add (IntelliJ, Maven and Gradle), jdks, and project_structure. " +
         "Also version control (vcs_status, vcs_log including file/line history, vcs_commit, vcs_checkout, vcs_stash, vcs_resolve), the terminal " +
-        $"(terminal_run), settings (settings, settings_set — refusing mcpServer, agentFolders and terminalShell), IDE actions (ide_actions, " +
-        $"ide_action), and {Product.Name}'s own windows or a launched Swing/JavaFX app (app_windows, app_tree, app_screenshot, app_click, app_type, app_key, app_scroll with app ide, run or debug).\n\n" +
+        $"(terminal_run), settings (settings, settings_set — refusing mcpServer, agentFolders, checkForUpdates and the settings naming a program), IDE actions (ide_actions, " +
+        $"ide_action, which refuses an action a tool does, naming it), and {Product.Name}'s own windows or a launched Swing/JavaFX app (app_windows, app_tree, app_screenshot, app_click, app_type, app_key, app_scroll with app ide, run or debug).";
+
+    private static readonly string Attached =
         $"Attached to a person's {Product.Name} (--mcp-attach), the first call joins the {Product.Name} window open on the agent's folder (the " +
         $"folder after --mcp-attach, else the agent's working folder). With none open, it starts {Product.Name} on that folder, in a window the " +
         "person sees, and waits for it. Unless the person has turned on Enable MCP server, or let agents into that folder always, the window asks " +
@@ -67,8 +74,15 @@ public static class McpHost
         "can ask once with request_full_access, which the person may answer by allowing every asking tool until it disconnects. A call waits for " +
         "each answer 2 minutes at most, telling its progress meanwhile when asked to; one refused or left unanswered says so, and a later call asks " +
         "again. Where the person has not trusted the folder, none of its code runs until they trust it (no Maven or Gradle import, no language " +
-        "server, and build, run, tests_run, debug_start, debug_attach, hot_reload, terminal_run and library_add refuse until trusted). " +
+        $"server, and {Plural.Listed([.. McpTools.Untrusted.Keys])} are refused at once, as are ide_action's actions that would run its code).";
+
+    private static readonly string Own =
         $"{Product.Name} --mcp [FOLDER] is an agent's own headless IDE on stdio, which asks nothing and trusts the folder it starts on.";
+
+    // After the parts they are made of, which a static field's initializer reads in the order they are written.
+    private static readonly string AttachedInstructions = $"{SharedInstructions}\n\n{Attached}";
+
+    private static readonly string OwnInstructions = $"{SharedInstructions}\n\n{Own}";
 
     /// <summary>The server as an agent sees it, whichever way it is reached.</summary>
     internal static Implementation ServerInfo => new()
@@ -161,17 +175,22 @@ public static class McpHost
     {
         WayfarerTools tools = new(window, connection);
         McpServerPrimitiveCollection<McpServerTool> collection = [];
-        foreach (McpServerTool tool in Tools)
+        foreach (McpServerTool tool in ToolsOf(connection.Attached))
         {
             collection.Add(new ConnectedTool(tool, window, connection, tools));
         }
         return new McpServerOptions
         {
             ServerInfo = ServerInfo,
-            ServerInstructions = Instructions,
+            ServerInstructions = Instructions(connection.Attached),
             ToolCollection = collection,
         };
     }
+
+    /// <summary>The tools an agent is offered, by how it reaches Wayfarer: beside a person (<paramref name="attached"/>) every
+    /// one, else those that mean something with nobody there (<see cref="McpTools.AttachedOnly"/>).</summary>
+    internal static IEnumerable<McpServerTool> ToolsOf(bool attached) =>
+        Tools.Where(tool => attached || !McpTools.AttachedOnly.Contains(tool.ProtocolTool.Name));
 
     /// <summary>Whether standalone <c>--mcp</c> starts language servers automatically on open: true unless
     /// <see cref="McpNames.LanguageServerVariable"/> is <c>off</c>.</summary>
@@ -187,14 +206,14 @@ public static class McpHost
     internal static McpServerOptions Options(Task<(EditorWindow Window, WayfarerTools Tools)> ready, AgentConnection connection)
     {
         McpServerPrimitiveCollection<McpServerTool> collection = [];
-        foreach (McpServerTool tool in Tools)
+        foreach (McpServerTool tool in ToolsOf(connection.Attached))
         {
             collection.Add(new DeferredTool(tool, ready, connection));
         }
         return new McpServerOptions
         {
             ServerInfo = ServerInfo,
-            ServerInstructions = Instructions,
+            ServerInstructions = Instructions(connection.Attached),
             ToolCollection = collection,
         };
     }

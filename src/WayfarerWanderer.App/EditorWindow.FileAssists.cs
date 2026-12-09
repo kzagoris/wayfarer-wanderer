@@ -29,6 +29,29 @@ public sealed partial class EditorWindow
     /// <summary>The help of the file at <paramref name="path"/>, if Wayfarer gives it any.</summary>
     private IFileAssist? AssistFor(string? path) => path is null ? null : FileAssists.FirstOrDefault(a => a.Owns(path));
 
+    /// <summary>Whether a file is a .gitignore or a .gitattributes, which Wayfarer reads itself, as git does, with no
+    /// language server: an agent's symbol_info answers in it as the hover card does.</summary>
+    internal bool IsConfigFile(string path) => AssistFor(path) is GitIgnoreAssist or GitAttributesAssist;
+
+    /// <summary>What the hover card says at a place of a .gitignore or .gitattributes (<see cref="IsConfigFile"/>), as the
+    /// window holds it (unsaved changes included) else as the disk does, once the folder's repository was read; null where
+    /// it says nothing.</summary>
+    internal async Task<string?> ConfigHoverForAgentAsync(string path, TextPosition at, CancellationToken cancel)
+    {
+        if (AssistFor(path) is not ({ } assist and (GitIgnoreAssist or GitAttributesAssist)))
+        {
+            return null;
+        }
+        if (Vcs.Repository is null)
+        {
+            await Vcs.RefreshAsync();
+        }
+        (TextSnapshot text, bool modified) = documents.TryGetValue(path, out OpenDocument? open)
+            ? (open.Document.Snapshot, open.IsModified)
+            : (TextSnapshot.From(await File.ReadAllTextAsync(path, cancel)), false);
+        return await assist.HoverAsync(path, text, modified, text.GetOffset(at), cancel);
+    }
+
     /// <summary>The help of the file shown, if any.</summary>
     private IFileAssist? ShownAssist => Editor.IsVisible ? AssistFor(SourcePath) : null;
 

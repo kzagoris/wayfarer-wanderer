@@ -101,9 +101,17 @@ public sealed partial class WayfarerTools
 
     [McpServerTool(Name = McpTools.SymbolInfo, Title = "What a symbol is", ReadOnly = true), Description(
         "What the symbol at a position is, as the hover card says: its declaration and documentation; by symbol, the hover card " +
-        "of each declaration the name names.")]
+        "of each declaration the name names; in a .gitignore what a line ignores or keeps in the working tree, as git answers, " +
+        "and in a .gitattributes what an attribute or value does.")]
     public Task<string> SymbolInfo(string? path = null, int? line = null, int? column = null, string? symbol = null, CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
+        if (path is not null && symbol is null && ConfigFile(path) is { } config)
+        {
+            TextPosition place = await PlaceInAsync(config, line, column, cancel);
+            return await window.ConfigHoverForAgentAsync(config, place, cancel) is { Length: > 0 } read
+                ? AgentAnswers.Cut(read, AgentAnswers.MostCharacters - WordsRoom)
+                : $"Nothing is said of line {line}, column {column} of {Relative(config)}";
+        }
         List<string> said = [];
         foreach ((string file, TextPosition at) in await AskedAtAsync(path, line, column, symbol, cancel))
         {
@@ -172,6 +180,12 @@ public sealed partial class WayfarerTools
                 : throw new InvalidOperationException($"No symbol of the folder's code is named {symbol}: find_symbol finds it by part of its name");
         }
         string file = CodeFile(path);
+        return [(file, await PlaceInAsync(file, line, column, cancel))];
+    }
+
+    /// <summary>The place a line and column (from 1) name in a file, refused outside it.</summary>
+    private async Task<TextPosition> PlaceInAsync(string file, int? line, int? column, CancellationToken cancel)
+    {
         if (line is not int l || column is not int c)
         {
             throw new ArgumentException("Give line and column with path");
@@ -180,22 +194,35 @@ public sealed partial class WayfarerTools
         int at = LineIn(lines, file, l);
         return c < 1 || c > lines[at].Length + 1
             ? throw new ArgumentException($"Column {c} is outside line {l}, whose columns are 1 to {lines[at].Length + 1}")
-            : [(file, new TextPosition(at, c - 1))];
+            : new TextPosition(at, c - 1);
     }
 
-    /// <summary>A Java or Kotlin file an agent names, refused where it is neither.</summary>
+    /// <summary>What an agent's code tools do in a .gitignore or a .gitattributes, which no language server reads.</summary>
+    private const string ConfigHas = "symbol_info says what a .gitignore's line ignores or keeps in the working tree, as git answers, "
+        + "or what a .gitattributes' attribute or value does";
+
+    /// <summary>The .gitignore or .gitattributes an agent names (<see cref="EditorWindow.IsConfigFile"/>), else null.</summary>
+    private string? ConfigFile(string path)
+    {
+        string file = Resolve(Named(path));
+        return window.IsConfigFile(file) ? file : null;
+    }
+
+    /// <summary>A Java or Kotlin file an agent names, refused where it is neither; a .gitignore's or .gitattributes'
+    /// refusal says what the tools do there instead.</summary>
     private string CodeFile(string path)
     {
         string file = Resolve(Named(path));
         return EditorWindow.AgentLanguageOf(file) is not null ? file
+            : window.IsConfigFile(file) ? throw new InvalidOperationException($"{Relative(file)} has no language server, and so none of this tool's answers: {ConfigHas}")
             : throw new InvalidOperationException($"{Relative(file)} is not a Java or Kotlin file, which the language servers read");
     }
 
     [McpServerTool(Name = McpTools.Diagnostics, Title = "Errors and warnings", ReadOnly = true), Description(
         "A Java or Kotlin file's errors, warnings and notes as its language server last reported them, once it has read the " +
         "file: the Problems window's own, which a server publishes on its own time, so a change made a moment before may not be " +
-        "in them yet (ask again). With no path, or a folder's, what the Problems window lists (within it), errors first, by " +
-        "file, at most 200 in all. severity (error, warning, info, hint) narrows either.")]
+        "in them yet (ask again), by place as the editor marks them. With no path, or a folder's, what the Problems window lists " +
+        "(within it), errors first, by file and place, at most 200 in all. severity (error, warning, info, hint) narrows either.")]
     public Task<object> Diagnostics(string? path = null, string? severity = null, CancellationToken cancel = default) => OnUi<object>(cancel, async () =>
     {
         int? most = severity is null ? null : Rank(severity) ?? throw new ArgumentException($"severity {severity} is none of error, warning, info, hint");
@@ -217,12 +244,15 @@ public sealed partial class WayfarerTools
                 throw new InvalidOperationException($"{Refusals.NoFolder}: open opens one");
             }
         }
-        IEnumerable<JvmDiagnostic> source = within is not null && File.Exists(within)
-            ? window.AgentDiagnosticsFor(within)
+        bool oneFile = within is not null && File.Exists(within);
+        IEnumerable<JvmDiagnostic> source = oneFile
+            ? window.AgentDiagnosticsFor(within!)
             : window.AgentProblems.Where(p => within is null || PathNames.Within(p.Key, within)).SelectMany(p => p.Value);
+        // A file's by place, as the editor marks them; the Problems window's severest first, then by file and place.
         List<Finding> found = [.. source
             .Where(d => most is null || (int)d.Severity <= most)
-            .OrderBy(d => (int)d.Severity).ThenBy(d => d.Path, PathNames.Comparer).ThenBy(d => d.StartLine).ThenBy(d => d.StartColumn)
+            .OrderBy(d => oneFile ? 0 : (int)d.Severity).ThenBy(d => d.Path, PathNames.Comparer).ThenBy(d => d.StartLine).ThenBy(d => d.StartColumn)
+            .ThenBy(d => (int)d.Severity)
             .Select(d => new Finding(SeverityOf(d.Severity), d.Code, d.Message, Relative(d.Path), d.StartLine + 1, d.StartColumn + 1))];
         (IReadOnlyList<Finding> kept, string? more) = AgentAnswers.Listed(found, AgentAnswers.MostFindings, "problem", "path or severity narrows them");
         (kept, string? cut) = AgentAnswers.Within(kept, Size, AgentAnswers.MostCharacters - WordsRoom, "problem", "path or severity narrows them");
@@ -378,8 +408,8 @@ public sealed partial class WayfarerTools
     });
 
     [McpServerTool(Name = McpTools.Hierarchy, Title = "Call or type hierarchy", ReadOnly = true), Description(
-        "One level of the hierarchy of the Java or Kotlin symbol at a position (or named by symbol): direction callers (each " +
-        "at its call), callees, supertypes, subtypes, or implementations (Go to Implementation's). within narrows to a folder " +
+        "One level of the hierarchy of the Java or Kotlin symbol at a position (or named by symbol): direction callers (one at " +
+        "each of its calls, in the order they are written), callees, supertypes, subtypes, or implementations (Go to Implementation's). within narrows to a folder " +
         "or file.")]
     public Task<CallToolResult> Hierarchy(
         string? path = null,
