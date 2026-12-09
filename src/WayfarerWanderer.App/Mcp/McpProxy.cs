@@ -77,6 +77,41 @@ public sealed partial class McpProxy
     /// <summary>Whether this proxy resumed from an in-place update handoff.</summary>
     private readonly bool resumedFromUpdate;
 
+    /// <summary>How many windows a join by folder picks, each found to have opened another folder by its handshake's end,
+    /// before the call is refused.</summary>
+    internal const int JoinTries = 3;
+
+    /// <summary>A test's hook between a window's handshake and the second read of its folder (the window's socket and the
+    /// attempt, from 1), where a window that opens another folder in that moment is made to.</summary>
+    internal Func<string, int, Task>? Handshaken { get; init; }
+
+    /// <summary>The folder the joined window had open as it was joined (<see cref="joinedOn"/>), for a test.</summary>
+    internal string? JoinedOn => joinedOn;
+
+    /// <summary>The joined window's socket (<see cref="joinedPath"/>), for a test.</summary>
+    internal string? JoinedPath => joinedPath;
+
+    /// <summary>A proxy for the agent working in <paramref name="here"/> (with a process named, that process's window alone),
+    /// serving no agent, whose joins a test makes (<see cref="JoinForTestAsync"/>).</summary>
+    internal static McpProxy ForTest(int? processId, string here, Func<string, int, Task>? handshaken) => new(processId, here) { Handshaken = handshaken };
+
+    /// <summary>Joins as an agent's first call would, for a test.</summary>
+    internal async Task<McpClient> JoinForTestAsync(CancellationToken cancel)
+    {
+        await using AgentCall call = AgentCall.Begin(null, null, null, McpTools.Workspace, $"Joining the {Product.Name} window on {here}", "test-agent", here, traced: false);
+        try
+        {
+            return await JoinAsync(new Implementation { Name = "test-agent", Version = "1.0" }, null, call, cancel);
+        }
+        catch (NotJoined refused)
+        {
+            throw new InvalidOperationException(refused.Message, refused);
+        }
+    }
+
+    /// <summary>Lets go of the window joined, as the agent's going does, for a test.</summary>
+    internal void LeaveForTest() => Leave();
+
     private McpProxy(int? processId, string here, bool resumedFromUpdate = false)
     {
         this.processId = processId;
@@ -153,9 +188,9 @@ public sealed partial class McpProxy
     public static int Run(int? processId, string? folder)
     {
         Stream input = Console.OpenStandardInput();
-        Stream output = Console.OpenStandardOutput();
-        // Standard output is the protocol's alone, and standard error the agent may never read: the console goes to the log.
-        IdeLog.TakeConsole();
+        // Standard output is the protocol's alone (what else writes there goes to the log, said as written to the standard
+        // output), and standard error the agent may never read: the console goes to the log.
+        Stream output = IdeLog.TakeForProtocol();
         string here = PathNames.Canonical(folder ?? Environment.CurrentDirectory);
         RelaySession? carried = followed;
         followed = null;
@@ -441,6 +476,8 @@ public sealed partial class McpProxy
 
     private static unsafe string Become(string[] command)
     {
+        // The standard output and error as the process was started with them, which the updated relay speaks on.
+        StandardOutput.GiveBack();
         IdeLog.GiveBackStandardError();
         Descriptors.CloseAllOnExec();
         nint[] arguments = new nint[command.Length + 1];
@@ -718,32 +755,57 @@ public sealed partial class McpProxy
             {
                 await Quietly(old).WaitAsync(joiningCancel);
             }
-            (NetworkStream stream, string socket) = await ConnectAsync(joiningCancel) ?? await StartAsync(call, joiningCancel);
-            try
+            for (int attempt = 1; ; attempt++)
             {
-                joined = await McpClient.CreateAsync(new InOrder(PeerTransport.Of(new StreamClientTransport(stream, stream)), Heard), new McpClientOptions
+                (NetworkStream stream, string socket) = await ConnectAsync(joiningCancel) ?? await StartAsync(call, joiningCancel);
+                McpClient window;
+                try
                 {
-                    // The agent's own name, which the window shows the person when it asks.
-                    ClientInfo = agent ?? new Implementation { Name = "An agent", Version = "0" },
-                    ProtocolVersion = protocol,
-                    // This build's own server always answers the latest version's probe, so it is waited for, never given up on.
-                    DiscoverProbeTimeout = Timeout.InfiniteTimeSpan,
-                }, cancellationToken: joiningCancel);
+                    window = await McpClient.CreateAsync(new InOrder(PeerTransport.Of(new StreamClientTransport(stream, stream)), Heard), new McpClientOptions
+                    {
+                        // The agent's own name, which the window shows the person when it asks.
+                        ClientInfo = agent ?? new Implementation { Name = "An agent", Version = "0" },
+                        ProtocolVersion = protocol,
+                        // This build's own server always answers the latest version's probe, so it is waited for, never given up on.
+                        DiscoverProbeTimeout = Timeout.InfiniteTimeSpan,
+                    }, cancellationToken: joiningCancel);
+                }
+                catch (Exception error) when (error is IOException or McpException or InvalidOperationException)
+                {
+                    await stream.DisposeAsync();
+                    throw new NotJoined($"The connection to the {Product.Name} window on {here} ended as the agent joined it; a later call tries again.");
+                }
+                catch
+                {
+                    await stream.DisposeAsync();
+                    throw;
+                }
+                if (Handshaken is { } handshaken)
+                {
+                    await handshaken(socket, attempt);
+                }
+                // The window was picked by the folder it had open before the handshake: one that opened another folder since,
+                // which no longer holds the agent's, is let go of and another picked, so no call is forwarded to it.
+                string? on = McpHost.WindowFolder(socket);
+                if (processId is null && McpHost.Holding(on, here) < 0)
+                {
+                    IdeErrors.Write($"Agents: the {Product.Name} window at {socket} opened {on ?? "no folder"} as the agent joined it, which does not hold {here}: "
+                        + (attempt < JoinTries ? "another is picked" : "the call is refused"));
+                    stream.Socket.Dispose();
+                    await Quietly(window).WaitAsync(joiningCancel);
+                    await stream.DisposeAsync();
+                    if (attempt < JoinTries)
+                    {
+                        continue;
+                    }
+                    throw new NotJoined($"The {Product.Name} window on {here} opened another folder as the agent joined it, {JoinTries} times; a later call tries again.");
+                }
+                joined = window;
                 joinedSocket = stream.Socket;
                 joinedPath = socket;
-                joinedOn = McpHost.WindowFolder(socket);
+                joinedOn = on;
+                return window;
             }
-            catch (Exception error) when (error is IOException or McpException or InvalidOperationException)
-            {
-                await stream.DisposeAsync();
-                throw new NotJoined($"The connection to the {Product.Name} window on {here} ended as the agent joined it; a later call tries again.");
-            }
-            catch
-            {
-                await stream.DisposeAsync();
-                throw;
-            }
-            return joined;
         }
         catch (OperationCanceledException) when (joiningCancel.IsCancellationRequested && !cancel.IsCancellationRequested)
         {
@@ -863,6 +925,14 @@ public sealed partial class McpProxy
                 call.Waited("its window listens");
                 return restarted;
             }
+        }
+        // The window Wayfarer would open needs a display, which an agent's environment may lack: it would end at once, unseen,
+        // and the call would wait out its whole limit.
+        if (!StartsHeadless && XDisplay.Lack() is { } lack)
+        {
+            throw new NotJoined($"{Product.Name} was not started on {here}: {lack}. A {Product.Name} already running opens the folder when a call asks; "
+                + $"where the agent's client gives its servers no DISPLAY, name the session's in this server's environment. An agent's own {Product.Name}, "
+                + "which needs no display, is --mcp FOLDER.");
         }
         call.Waits($"Starting {Product.Name} on {here} and waiting for its window (at most {Durations.Said(StartLimit)})");
         await LaunchAsync(cancel);

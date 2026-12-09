@@ -351,6 +351,11 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     /// settings_set refuses it, as it refuses <see cref="McpServer"/>.</summary>
     public IReadOnlyList<string> AgentFolders { get; init; } = [];
 
+    /// <summary>Offer to connect installed agents: as a trusted folder with projects opens, the window looks for the AI agents
+    /// installed on this computer, by their commands and their own settings files, and offers once to connect those that
+    /// aren't; Settings › Agents lists them. Off, nothing looks, and the page lists none.</summary>
+    public bool OfferAgents { get; init; } = true;
+
     /// <summary>A client's verbose protocol trace: every message to and from the C# language servers, the debugger and
     /// VSTest written to lsp.log, dap.log and vstest.log in the logs folder (<see cref="IdeLog.Traces"/>).</summary>
     public bool TraceProtocols { get; init; }

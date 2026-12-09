@@ -21,6 +21,9 @@ public sealed class StateStore
     /// <summary>The file of how each folder's .form files were last shown (<see cref="FormViews"/>).</summary>
     public const string FormViewsFile = "formViews.json";
 
+    /// <summary>The file of the agents the offer to connect them has named (<see cref="AgentOffers"/>).</summary>
+    public const string AgentOffersFile = "agentOffers.json";
+
     private static readonly Dictionary<string, StateStore> Shared = new(StringComparer.Ordinal);
 
     private readonly Dictionary<string, (ProjectState Documents, int Holds)> projects = new(StringComparer.Ordinal);
@@ -39,6 +42,7 @@ public sealed class StateStore
         NewProject = new(Path.Combine(root, NewProjectFile));
         FxmlViews = new(Path.Combine(root, FxmlViewsFile));
         FormViews = new(Path.Combine(root, FormViewsFile));
+        AgentOffers = new(Path.Combine(root, AgentOffersFile));
         // Before this process writes any: a change is written a moment after it is made, and only through this store.
         UsedBefore = File.Exists(Path.Combine(root, SettingsFile)) || File.Exists(Recent.Path) || Directory.Exists(Path.Combine(root, "workspaces"));
     }
@@ -127,6 +131,9 @@ public sealed class StateStore
     /// <summary>How each folder's IntelliJ GUI forms were last shown: in the designer (at first), as code, or both.</summary>
     public StateDocument<DesignerViewState> FormViews { get; }
 
+    /// <summary>The agents the offer to connect them has named, and whether the person answered Don't Ask Again.</summary>
+    public StateDocument<Agents.AgentOffersState> AgentOffers { get; }
+
     public static StateStore Open(string root)
     {
         UiThread.Check();
@@ -191,6 +198,7 @@ public sealed class StateStore
         NewProject.Flush();
         FxmlViews.Flush();
         FormViews.Flush();
+        AgentOffers.Flush();
         foreach ((ProjectState documents, _) in projects.Values)
         {
             documents.Flush();

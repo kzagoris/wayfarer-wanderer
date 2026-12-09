@@ -476,15 +476,18 @@ public class McpConsentTests
                 Assert.Equal(SettingsDialog.NoAgentFolders, settings.AgentFolders.Said);
 
                 string[] headings = [.. settings.AgentSetups.Select(s => s.Heading)];
-                Assert.Equal(["Claude Code", "A local .mcp.json", "Codex", "Codex's config.toml", "Claude Desktop", "OpenCode", "OpenCode 2"], headings);
-                Assert.All(settings.AgentSetups, s =>
+                Assert.Equal(["Claude Code", "A local .mcp.json", "Claude Desktop", "Codex", "Codex's config.toml", "Codex in the ChatGPT desktop app", "GitHub Copilot",
+                    "GitHub Copilot CLI", "Antigravity", "Grok Build", "Grok Build in a terminal", "OpenCode", "OpenCode 2", "Pi", "T3 Code"], headings);
+                // The ChatGPT desktop app's Add server takes the executable alone, --mcp-attach in a field of its own.
+                Assert.All(settings.AgentSetups.Where(s => s.Heading != "Codex in the ChatGPT desktop app"), s =>
                 {
                     Assert.Contains(McpNames.Server, s.Text, StringComparison.Ordinal);
                     Assert.Contains("--mcp-attach", s.Text, StringComparison.Ordinal);
                 });
                 Dictionary<string, string> setups = settings.AgentSetups.ToDictionary(s => s.Heading, s => s.Text, StringComparer.Ordinal);
                 // Claude Desktop carries the open folder; Codex TOML carries tool_timeout_sec; Codex CLI note tells users to set it.
-                Assert.Contains(folder, setups["Claude Desktop"], StringComparison.Ordinal);
+                Assert.Contains(System.Text.Json.JsonSerializer.Serialize(folder, new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }),
+                    setups["Claude Desktop"], StringComparison.Ordinal);
                 Assert.Contains($"tool_timeout_sec = {AgentSetup.CodexTimeout}", setups["Codex's config.toml"], StringComparison.Ordinal);
                 Assert.Contains(settings.GetLogicalDescendants().OfType<TextBlock>(),
                     t => t.Text is { } words && words.Contains($"tool_timeout_sec = {AgentSetup.CodexTimeout}", StringComparison.Ordinal));

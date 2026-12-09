@@ -55,7 +55,7 @@ public sealed partial class SettingsDialog : IdeWindow
         (BuildRunDebugPage, null, null),
         (LanguagesPage, null, null),
         (JavaLanguageServerPage, LanguagesPage, "The Java and Kotlin servers: the JDK the Java server runs on, its memory, and what it imports."),
-        (McpServerPage, null, null),
+        (AgentsPage, null, null),
     ];
 
     /// <summary>Every page, in the tree's order.</summary>
@@ -134,12 +134,14 @@ public sealed partial class SettingsDialog : IdeWindow
 
     /// <param name="preview">An optional temporary visual overlay, released when this dialog closes.</param>
     /// <param name="trust">The folders the person answered for, which the Trusted Folders page shows, where the window keeps them.</param>
-    /// <param name="agents">How an agent connects to this copy of Wayfarer, for the MCP Server page.</param>
+    /// <param name="agents">How an agent connects to this copy of Wayfarer, for the Agents page.</param>
     /// <param name="javaServer">The window's Java server and its import's advice, for the Java Language Server page.</param>
+    /// <param name="connector">The window's connecting of agents, for the Agents page's agents on this computer.</param>
     public SettingsDialog(AppSettings current, ActionRegistry actions, Action<AppSettings, AppSettings> apply, SettingsPreview? preview = null, TrustAnswers? trust = null, Mcp.AgentSetup? agents = null,
-        JavaServerFacts? javaServer = null)
+        JavaServerFacts? javaServer = null, Agents.AgentConnector? connector = null)
     {
         this.javaServer = javaServer;
+        this.connector = connector;
         this.apply = apply;
         this.trust = trust;
         this.preview = preview;
@@ -509,7 +511,7 @@ public sealed partial class SettingsDialog : IdeWindow
 
         AddJavaLanguageServer(javaServer);
 
-        AddMcpServer(agents);
+        AddAgents(agents);
 
         AddKeymap();
     }

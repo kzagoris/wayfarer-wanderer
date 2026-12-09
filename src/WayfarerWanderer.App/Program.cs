@@ -25,6 +25,12 @@ public partial class EditorApplication : Application
     /// Wayfarer last quit.</summary>
     public static LaunchArguments Launch { get; set; } = LaunchArguments.None;
 
+    /// <summary>Whether this process's windows run with nobody to see them (an agent's own <c>--mcp</c>, a <c>--headless</c>
+    /// window): nothing in them moves by itself, carets stay drawn and a working ring stands, so they draw a frame only as
+    /// something in them changes, never frame after frame for nobody (upstream's <c>StandsStill</c>). Set before
+    /// Avalonia is set up.</summary>
+    public static bool StandsStill { get; set; }
+
     public override void Initialize()
     {
         BackgroundWork.Install(work => Dispatcher.UIThread.Post(work));
@@ -37,6 +43,10 @@ public partial class EditorApplication : Application
         WindowFonts.Use(this, WindowFonts.Carried);
         InterfaceScale.Use(this, 1);
         Carets.UseWidth(this, Carets.DefaultWidth);
+        if (StandsStill)
+        {
+            Carets.UseBlink(this, CaretBlink.Steady);
+        }
         if (classHandlersAdded)
         {
             return;
@@ -234,6 +244,12 @@ internal static class Program
         if (acceptance is not null)
         {
             return AcceptanceRunner.Run(acceptance);
+        }
+        // A window's display may be out of reach on Linux, where Avalonia's X11 platform would end the start on an exception.
+        if (XDisplay.Lack() is { } lack)
+        {
+            Console.Error.WriteLine($"wayfarer: {Name} was not started: {lack}.");
+            return 2;
         }
         EditorApplication.Launch = launch;
 

@@ -256,20 +256,11 @@ public static class McpHost
     public static int RunStdio(LaunchArguments launch)
     {
         Stream input = Console.OpenStandardInput();
-        Stream output;
-        if (!OperatingSystem.IsWindows() && Libc.Duplicate(1) is int protocolFd && protocolFd >= 0)
-        {
-            Libc.CloseOnExec(protocolFd);
-            output = new FileStream(new Microsoft.Win32.SafeHandles.SafeFileHandle((IntPtr)protocolFd, ownsHandle: true), FileAccess.Write, bufferSize: 4096);
-            IdeLog.TakeConsole();
-            // Redirect native fd 1 into fd 2 (which IdeLog.TakeConsole pipes into the log).
-            Libc.DuplicateTo(2, 1);
-        }
-        else
-        {
-            output = Console.OpenStandardOutput();
-            IdeLog.TakeConsole();
-        }
+        // Standard output is the protocol's alone, on every system: what else writes there (a library, a program started with
+        // nothing redirected, the C library) goes to the log, said as written to the standard output.
+        Stream output = IdeLog.TakeForProtocol();
+        // Nobody sees its window: nothing in it moves by itself, so it draws a frame only as something changes.
+        EditorApplication.StandsStill = true;
 
         bool startServers = StartsLanguageServer;
         WorkspaceTrust.TrustEverything();
@@ -397,6 +388,7 @@ public static class McpHost
     {
         // Its starter reads nothing of its output or error: the console goes to the log.
         IdeLog.TakeConsole();
+        EditorApplication.StandsStill = true;
         Stream input = Console.OpenStandardInput();
         WorkspaceTrust.TrustEverything();
         Program.BuildAvaloniaApp()

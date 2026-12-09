@@ -330,6 +330,7 @@ public sealed partial class EditorWindow
             Explorer.Update(session.Snapshot);
             ShowMissingJdks();
             UpdateToolbar();
+            OfferAgents();
         }
     }
 }

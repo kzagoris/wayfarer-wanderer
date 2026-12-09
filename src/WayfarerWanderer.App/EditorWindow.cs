@@ -279,6 +279,8 @@ public sealed partial class EditorWindow : Window
             ToolDock.ShowBehind(ToolWindowIds.Build);
         }
         UpdateToolbar();
+        // The agents installed and not connected, offered once a trusted folder with projects is open.
+        OfferAgents();
     }
 
     /// <summary>Puts the editor in the dock's centre, Project at its left, and Build, Tests and Debug at its bottom, each

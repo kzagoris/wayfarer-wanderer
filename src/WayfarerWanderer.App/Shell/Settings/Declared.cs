@@ -342,8 +342,13 @@ public static class Declared
             $"Automatic starts the newer of Wayfarer's own copy and VS Code's redhat.java. {Jvm.JdtlsInstalls.Variable}, where set, wins over this. "
             + "A change takes effect when Java's server starts next: Retry Java Import, or reopen the folder."));
 
+    public static readonly ToggleSetting OfferAgents = new(s => s.OfferAgents, (s, v) => s with { OfferAgents = v },
+        new(D.AgentsPage, "Offer to connect installed agents", D.McpWords,
+            $"When a trusted folder with projects opens, {Product.Name} looks for the AI agents installed on this computer, by their commands and their own settings files, "
+            + $"and offers once to connect those that aren't. It reads those files alone and sends nothing anywhere. Off, {Product.Name} doesn't look, and this page lists no agents."));
+
     public static readonly ToggleSetting McpServer = new(s => s.McpServer, (s, v) => s with { McpServer = v },
-        new(D.McpServerPage, "Enable MCP server", D.McpWords,
+        new(D.AgentsPage, "Enable MCP server", D.McpWords,
             "Agents started with --mcp-attach can join this window without asking to read and search files, inspect symbols, problems, Git history and settings, and see the window. "
             + "Off, the window asks before letting each agent in. Either way, the window asks before an agent changes files, builds, runs, tests, debugs, uses Git or the terminal, changes settings, drives the window, or opens another folder here."));
 }

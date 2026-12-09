@@ -375,6 +375,10 @@ public sealed partial class EditorWindow
             {
                 return "Settings is the person's alone: no agent's input reaches it (settings_set changes what an agent may)";
             }
+            if (at is WayfarerWanderer.App.Agents.AgentsFoundDialog)
+            {
+                return WayfarerWanderer.App.Agents.AgentConnector.PersonsAlone;
+            }
             if (at is ProjectTrustDialog)
             {
                 return "Trusting a folder is the person's alone: no agent's input reaches the trust dialog";

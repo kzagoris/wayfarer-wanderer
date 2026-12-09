@@ -257,7 +257,7 @@ public sealed partial class EditorWindow
         SettingsStore store = SettingsKept;
         TrustAnswers? trust = EditorApplication.State is { } state ? new TrustAnswers(state.Trust.Value, ApplyTrust) : null;
         SettingsDialog dialog = new(store.Value, Actions.Registry, store.Apply, store.BeginPreview(), trust, Mcp.AgentSetup.Here(Folder, store.Value.TerminalShell),
-            JavaServerFactsNow());
+            JavaServerFactsNow(), Connector);
         if (page is not null)
         {
             dialog.Page = page;
@@ -295,6 +295,10 @@ public sealed partial class EditorWindow
             FollowEditorTabs(SettingsKept.Value);
             FollowToolDock(SettingsKept.Value);
             FollowNavigationBar(SettingsKept.Value);
+            if (change.After.OfferAgents && !change.Before.OfferAgents)
+            {
+                OfferAgents();
+            }
             if (change.After.AlwaysSelectOpenedFile && !change.Before.AlwaysSelectOpenedFile)
             {
                 FollowInExplorer(force: true);

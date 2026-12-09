@@ -83,7 +83,9 @@ public sealed class WorkingRing : Control
         }
         turning = size;
         visual.CenterPoint = new Vector3D(size.Width / 2, size.Height / 2, 0);
-        if (!Turns)
+        // A window nobody sees (an agent's own, a headless one) stands still: a turning ring would have the compositor draw it
+        // frame after frame for nobody.
+        if (!Turns || EditorApplication.StandsStill)
         {
             visual.StopAnimation("RotationAngle");
             visual.RotationAngle = 0;
