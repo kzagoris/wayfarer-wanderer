@@ -145,7 +145,7 @@ public sealed class GitLogView : DockPanel, IOwnKeys
         placeholder = new EmptyState();
         placeholder.ActionRequested += (_, action) => ActionRequested?.Invoke(this, action);
 
-        filter = SearchBox.Of("Filter commits");
+        filter = SearchBox.Finding("Filter commits");
         filter.Margin = new Thickness(0, 0, Gaps.Small, 0);
         ToolTip.SetTip(filter, "Commits whose message, author or branch holds the words, or whose hash starts with them");
         filter.TextChanged += (_, _) => Filter();

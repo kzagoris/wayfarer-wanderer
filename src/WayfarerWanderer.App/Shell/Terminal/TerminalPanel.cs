@@ -104,6 +104,26 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
 
     public TerminalView View => view;
 
+    private Editors.FindBar? find;
+
+    /// <summary>Find over the terminal's scrollback and screen, made over it the first time it is asked for.</summary>
+    public Editors.FindBar Find
+    {
+        get
+        {
+            if (find is null)
+            {
+                find = new Editors.FindBar { [DockProperty] = Avalonia.Controls.Dock.Top };
+                Children.Insert(Children.IndexOf(view), find);
+                find.Attach(view);
+            }
+            return find;
+        }
+    }
+
+    /// <summary>The find bar, where it has been made.</summary>
+    public Editors.FindBar? FindMade => find;
+
     public IReadOnlyList<TerminalTab> Tabs => tabs;
 
     public TerminalSession? Active => ActiveTab?.Session;

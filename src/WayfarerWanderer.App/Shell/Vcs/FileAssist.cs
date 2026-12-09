@@ -7,6 +7,10 @@ namespace WayfarerWanderer.App.Shell.Vcs;
 /// folder, 10 a property, 20 a value), the few words beside it, and what its card says.</summary>
 public sealed record AssistItem(string Label, int Kind, string? Detail, string Said);
 
+/// <summary>The files Go to Declaration goes to from a file of its own help, as full paths, and why they may not be all of
+/// them (a walk cut short, folders passed over), or null where they are.</summary>
+public sealed record AssistDeclared(IReadOnlyList<string> Files, string? Partial);
+
 /// <summary>The editor's help for a kind of file no language server reads, which Wayfarer answers for itself (after
 /// Passenger's <c>LanguageAssist</c>): what completion offers and where it goes, what the hover card says of a line, and
 /// the marks its text gets. Every answer is of the text given, so a caller checks the text has not moved on since.</summary>
@@ -34,4 +38,9 @@ public interface IFileAssist
 
     /// <summary>The marks the text gets.</summary>
     Task<IReadOnlyList<Marker>> MarksAsync(string path, TextSnapshot text, CancellationToken cancel);
+
+    /// <summary>The files Go to Declaration goes to from <paramref name="offset"/> (an .editorconfig section's glob: the
+    /// files it matches), as full paths; null where the help declares nothing there.</summary>
+    Task<AssistDeclared?> DeclaredAsync(string path, TextSnapshot text, int offset, CancellationToken cancel) =>
+        Task.FromResult<AssistDeclared?>(null);
 }

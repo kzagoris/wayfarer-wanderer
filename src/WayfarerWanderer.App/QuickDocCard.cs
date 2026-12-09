@@ -54,6 +54,9 @@ public sealed class QuickDocCard
     /// <summary>Where the open card was asked to go: under <c>Below</c>, or above the line whose top is <c>LineTop</c>.</summary>
     private (Point Below, double LineTop) placedAt;
 
+    /// <summary>The most the card's words are given before it is held to the editor's room (<see cref="Place"/>).</summary>
+    private double tallest = MaxCardHeight;
+
     /// <summary>The problems' list at the card's top while it shows problems, which the fixes join.</summary>
     private StackPanel? problemsList;
 
@@ -176,7 +179,7 @@ public sealed class QuickDocCard
             / InterfaceScale.Factor;
         double maxWidth = Math.Clamp(room.Width - (Gaps.Group * 2), MinCardWidth, PopupFrame.Medium);
         frame.MaxWidth = maxWidth;
-        scroller.MaxHeight = Math.Clamp(room.Height * 0.58, 180, MaxCardHeight);
+        scroller.MaxHeight = tallest = Math.Clamp(room.Height * 0.58, 180, MaxCardHeight);
 
         BuildContent(doc, maxWidth);
         if (problems.Count > 0)
@@ -215,7 +218,8 @@ public sealed class QuickDocCard
     }
 
     /// <summary>Puts the open card under where it was asked to go, or above the line when it does not fit below and there
-    /// is more room above; whether it could.</summary>
+    /// is more room above, inside the editor: a card taller than the side it goes to is held to that room, its words
+    /// scrolling (a short editor over a tool window, long documentation); whether it could.</summary>
     private bool Place()
     {
         (Point below, double lineTop) = placedAt;
@@ -227,12 +231,25 @@ public sealed class QuickDocCard
         }
         Size room = TopLevel.GetTopLevel(editor)?.ClientSize ?? layer.Bounds.Size;
         double scale = InterfaceScale.Overlaid(frame);
+        scroller.MaxHeight = tallest;
         frame.Measure(new Size(frame.MaxWidth, Math.Max(120, (room.Height / scale) - Gaps.Group)));
         Size size = frame.DesiredSize * scale;
         double left = Math.Max(Gaps.Normal, Math.Min(place.X, room.Width - size.Width - Gaps.Normal));
-        double belowRoom = room.Height - place.Y - Gaps.Normal;
-        double aboveRoom = top.Y - Gaps.Normal;
-        double y = size.Height <= belowRoom || belowRoom >= aboveRoom
+        // The editor's own rows bound it, not the window's: a short editor's card stays clear of the tool window under it.
+        double editorTop = Math.Max(0, editor.TranslatePoint(default, layer)?.Y ?? 0);
+        double editorBottom = Math.Min(room.Height, editor.TranslatePoint(new Point(0, editor.Bounds.Height), layer)?.Y ?? room.Height);
+        double belowRoom = editorBottom - place.Y - Gaps.Tight;
+        double aboveRoom = top.Y - editorTop - Gaps.Tight;
+        bool under = size.Height <= belowRoom || belowRoom >= aboveRoom;
+        double side = under ? belowRoom : aboveRoom;
+        if (size.Height > side && side > 0)
+        {
+            // Held to the side's room, its words scrolling inside it, never shorter than a few lines.
+            scroller.MaxHeight = Math.Max(3 * DocLineHeight, scroller.DesiredSize.Height - ((size.Height - side) / scale));
+            frame.Measure(new Size(frame.MaxWidth, Math.Max(120, (room.Height / scale) - Gaps.Group)));
+            size = frame.DesiredSize * scale;
+        }
+        double y = under
             ? Math.Max(Gaps.Normal, Math.Min(place.Y, room.Height - size.Height - Gaps.Normal))
             : Math.Max(Gaps.Normal, top.Y - size.Height - Gaps.Tight);
         Canvas.SetLeft(frame, left);

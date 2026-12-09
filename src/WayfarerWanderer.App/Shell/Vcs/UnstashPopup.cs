@@ -182,9 +182,7 @@ public sealed class UnstashPopup : UserControl
     {
         TextBlock when = ListRow.DetailText();
         TextBlock message = new() { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-        DockPanel row = new() { Height = ListRow.Height, Margin = ListRow.Inset };
-        row.Children.Add(when);
-        row.Children.Add(message);
+        ShrinkingRow row = new() { Height = ListRow.Height, Margin = ListRow.Inset, Children = { message, when } };
         return row.Showing<StashInfo>(stash =>
         {
             when.Text = ToolWindows.GitLogView.When(stash.Time);

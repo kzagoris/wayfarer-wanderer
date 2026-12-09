@@ -25,6 +25,26 @@ public sealed class ProgramConsole : DockPanel, IJvmProgramHost
 
     public TerminalView View => view;
 
+    private Shell.Editors.FindBar? find;
+
+    /// <summary>Find over the terminal's scrollback and screen, made over it the first time it is asked for.</summary>
+    public Shell.Editors.FindBar Find
+    {
+        get
+        {
+            if (find is null)
+            {
+                find = new Shell.Editors.FindBar { [DockProperty] = Avalonia.Controls.Dock.Top };
+                Children.Insert(Children.IndexOf(view), find);
+                find.Attach(view);
+            }
+            return find;
+        }
+    }
+
+    /// <summary>The find bar, where it has been made.</summary>
+    public Shell.Editors.FindBar? FindMade => find;
+
     /// <summary>Raised on the window's thread as a program starts in the console.</summary>
     public event EventHandler? Started;
 

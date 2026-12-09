@@ -202,6 +202,10 @@ public static class Declared
         new(D.EditorPage, "Close tags on '>' and '</'", "auto close closing end tags markup xml pom maven elements",
             "In XML (a POM, an .iml, a JavaFX layout), a start tag's '>' writes its end tag after the caret, and '</' the open element's name."));
 
+    public static readonly ToggleSetting TabStepsOverClosers = new(s => s.TabStepsOverClosers, (s, v) => s with { TabStepsOverClosers = v },
+        new(D.EditorPage, "Tab steps over a typed closing bracket or quote", "tab jump out closing bracket brace parenthesis quote auto close pair typed step over",
+            "Tab right before a ')' ']' '}' or quote the editor typed for you moves past it instead of indenting."));
+
     public static readonly ToggleSetting ParameterHints = new(s => s.ParameterHints, (s, v) => s with { ParameterHints = v },
         new(D.EditorPage, "Show parameter name hints", "inlay hints parameter names arguments literals java kotlin",
             "A parameter's name before an argument that does not say it: in Java before a literal, in Kotlin as the call's named argument would read."));

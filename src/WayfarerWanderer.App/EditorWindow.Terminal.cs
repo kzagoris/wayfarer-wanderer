@@ -158,14 +158,35 @@ public sealed partial class EditorWindow
         TerminalPanel.FocusView();
     }
 
+    /// <summary>Find, Find Next or Find Previous a key runs ahead of a terminal view, or null: in a program's console (the
+    /// Run and Debug windows', whose program reads its keys) all three; in the Terminal, whose shell keeps Ctrl+F, Find Next
+    /// and Find Previous only while its find bar is open.</summary>
+    private string? FindAheadOf(Passenger.Terminal.TerminalView view, KeyEventArgs e)
+    {
+        if (keys.ActionFor(new Shortcut(Keystroke.From(e))) is not ({ } action and (AppActions.Find or AppActions.FindNext or AppActions.FindPrevious)))
+        {
+            return null;
+        }
+        bool console = view == runTool?.Console.View || view == debugTool?.Console.View;
+        if (console)
+        {
+            return action;
+        }
+        return view == terminal?.View && action != AppActions.Find && terminal.FindMade is { IsVisible: true } ? action : null;
+    }
+
     /// <summary>The action a key runs ahead of the focused terminal, or null where the terminal takes it: one that runs from
     /// the terminal (<see cref="IdeAction.FromTerminal"/>) or shows a tool window, but never a Ctrl+letter (the shell's), nor
     /// any of Cmd's keys on the Mac but Cmd+K (its Clear Buffer), nor the second key of a chord.</summary>
     private string? TerminalTakes(object? focused, KeyEventArgs e)
     {
-        if (focused is not Passenger.Terminal.TerminalView)
+        if (focused is not Passenger.Terminal.TerminalView view)
         {
             return null;
+        }
+        if (FindAheadOf(view, e) is { } find)
+        {
+            return find;
         }
         if (OperatingSystem.IsMacOS() && e.KeyModifiers.HasFlag(KeyModifiers.Meta))
         {

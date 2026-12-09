@@ -39,7 +39,7 @@ public class OutputColourTests
                 "warning: deprecated\r\nProcess finished with exit code 1\r\nProcess finished with exit code 0");
 
             string[] keys = [TokenKeys.Syntax_BuildError, TokenKeys.Syntax_BuildWarning];
-            var rows = build.GetVisualDescendants().OfType<TextBlock>().ToArray();
+            var rows = build.GetVisualDescendants().OfType<ListBox>().Single().GetVisualDescendants().OfType<TextBlock>().ToArray();
             Assert.Equal(2, rows.Length);
             for (int i = 0; i < rows.Length; i++)
             {

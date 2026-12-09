@@ -6,6 +6,9 @@ using Passenger.Core;
 using Passenger.Editor;
 using Passenger.Text;
 using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.App.Shell.Navigation;
+using WayfarerWanderer.App.Shell.Vcs;
+using WayfarerWanderer.App.Shell.Workspace;
 using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App;
@@ -83,6 +86,17 @@ public sealed partial class EditorWindow
             }
             return;
         }
+        TextSnapshot asked = text.Snapshot;
+        if (AssistFor(path) is { } assist && await assist.DeclaredAsync(path, asked, offset, semanticLifetime.Token) is { } files)
+        {
+            // Dropped where the person moved on meanwhile: another file, an edit, or the caret moved.
+            if (SourcePath == path && ReferenceEquals(Editor.Document, text) && ReferenceEquals(text.Snapshot, asked)
+                && Editor.Selections.Primary.Caret == offset)
+            {
+                GoToDeclaredFiles(path, asked.ToString(), offset, files);
+            }
+            return;
+        }
         (string Path, TextPosition At)? found = await DeclarationAsync(path, Editor.CaretPosition, startServer: true, semanticLifetime.Token);
         if (SourcePath != path || !ReferenceEquals(Editor.Document, text) || Editor.Selections.Primary.Caret != offset)
         {
@@ -103,6 +117,33 @@ public sealed partial class EditorWindow
                 : SemanticAvailable() ? "No declaration found at the caret"
                 : "Declarations are found once the folder is trusted and its project read";
         }
+    }
+
+    /// <summary>The files a file's own help declares at the caret (an .editorconfig section's glob): one opened, several
+    /// listed in the Find window, none said.</summary>
+    private void GoToDeclaredFiles(string path, string text, int offset, AssistDeclared declared)
+    {
+        IReadOnlyList<string> files = declared.Files;
+        string glob = $"[{EditorConfigAssist.GlobAt(text, offset)}]";
+        string partial = declared.Partial is { } note ? $" ({note})" : "";
+        if (files.Count == 0)
+        {
+            StatusText = $"{glob} matches no file under {Path.GetFileName(Path.GetDirectoryName(path))}{partial}";
+            return;
+        }
+        if (files.Count == 1)
+        {
+            NavigateTo(files[0], new TextPosition(0, 0));
+            if (declared.Partial is not null)
+            {
+                StatusText = $"{glob} matches 1 file{partial}";
+            }
+            return;
+        }
+        string folder = Path.GetDirectoryName(path)!;
+        FindTool.ShowUsages($"files {glob} matches", [.. files.Select(f => new SearchMatch(f, 0, 0, 0, Path.GetRelativePath(folder, f).Replace('\\', '/')))], Session?.Root);
+        ToolDock.Show(ToolWindowIds.Find);
+        StatusText = $"{glob} matches {Plural.Of(files.Count, "file")}{partial}";
     }
 
     /// <summary>What Ctrl+click reaches at an offset: an address there, else the name there where a running server declares

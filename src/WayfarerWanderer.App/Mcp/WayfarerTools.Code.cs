@@ -102,7 +102,8 @@ public sealed partial class WayfarerTools
     [McpServerTool(Name = McpTools.SymbolInfo, Title = "What a symbol is", ReadOnly = true), Description(
         "What the symbol at a position is, as the hover card says: its declaration and documentation; by symbol, the hover card " +
         "of each declaration the name names; in a .gitignore what a line ignores or keeps in the working tree, as git answers, " +
-        "and in a .gitattributes what an attribute or value does.")]
+        "in a .gitattributes what an attribute or value does, and in an .editorconfig what a key does and the values it takes, " +
+        "or what files a section's glob matches.")]
     public Task<string> SymbolInfo(string? path = null, int? line = null, int? column = null, string? symbol = null, CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
         if (path is not null && symbol is null && ConfigFile(path) is { } config)
@@ -197,9 +198,10 @@ public sealed partial class WayfarerTools
             : new TextPosition(at, c - 1);
     }
 
-    /// <summary>What an agent's code tools do in a .gitignore or a .gitattributes, which no language server reads.</summary>
+    /// <summary>What an agent's code tools do in a .gitignore, a .gitattributes or an .editorconfig, which no language server
+    /// reads.</summary>
     private const string ConfigHas = "symbol_info says what a .gitignore's line ignores or keeps in the working tree, as git answers, "
-        + "or what a .gitattributes' attribute or value does";
+        + "what a .gitattributes' attribute or value does, or what an .editorconfig's key does and what files its section's glob matches";
 
     /// <summary>The .gitignore or .gitattributes an agent names (<see cref="EditorWindow.IsConfigFile"/>), else null.</summary>
     private string? ConfigFile(string path)

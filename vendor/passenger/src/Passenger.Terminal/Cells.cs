@@ -242,11 +242,16 @@ public sealed class TerminalLine
 
     /// <summary>Where a column's character starts in <see cref="Text"/> of the whole row: a wide character's second cell
     /// its first's place, past the text's end the text's length.</summary>
-    public int IndexOf(int column)
+    public int IndexOf(int column) => IndexOf(column, wrapping: false);
+
+    /// <summary>Where a column's character starts in <see cref="Text"/> of the whole row read as <paramref name="wrapping"/>
+    /// says (a row its text wraps from keeps the spaces a program wrote at its end).</summary>
+    // Wayfarer: the wrapping rule Text has, so TerminalSearchText.OffsetOf maps back as TerminalSearchText.Of reads.
+    public int IndexOf(int column, bool wrapping)
     {
         Span<char> scratch = stackalloc char[2];
         int last = Cells.Length - 1;
-        while (last >= 0 && Cells[last] is { Rune: 0 or ' ', Joined: 0 })
+        while (last >= 0 && Cells[last] is { Joined: 0 } trailing && (trailing.Rune == 0 || (trailing.Rune == ' ' && !wrapping)))
         {
             last--;
         }

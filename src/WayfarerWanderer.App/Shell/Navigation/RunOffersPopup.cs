@@ -95,9 +95,9 @@ public sealed class RunOffersPopup : SearchPopup<RunOffer>, IOwnKeys
         TextBlock beside = ListRow.DetailText();
         TextBlock named = new() { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         // Transparent so the pointer anywhere along the row meets its tip.
-        DockPanel row = new() { Height = ListRow.Height, Margin = ListRow.Inset, Background = Brushes.Transparent };
-        row.Children.Add(beside);
+        ShrinkingRow row = new() { Height = ListRow.Height, Margin = ListRow.Inset, Background = Brushes.Transparent };
         row.Children.Add(named);
+        row.Children.Add(beside);
         return row.Showing<RunOffer>(choice =>
         {
             beside.Text = choice.Detail;

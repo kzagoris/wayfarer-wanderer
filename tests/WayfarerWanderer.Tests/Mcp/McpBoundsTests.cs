@@ -241,6 +241,24 @@ public sealed class McpBoundsTests
             Assert.Contains("```gitattributes", attributes, StringComparison.Ordinal);
             Assert.Contains("eol takes lf or crlf, not cr", attributes, StringComparison.Ordinal);
 
+            // An .editorconfig's key says what it does and takes; a section's glob, what files it matches (Item 3).
+            File.WriteAllText(Path.Combine(folder, ".editorconfig"), "root = true\n\n[*.log]\nindent_style = space\n");
+            string key = McpWindowTests.Text(await McpWindowTests.CallAsync(agent, McpTools.SymbolInfo, new()
+            {
+                ["path"] = ".editorconfig",
+                ["line"] = 4,
+                ["column"] = 3,
+            }));
+            Assert.Contains("```editorconfig\nindent_style", key, StringComparison.Ordinal);
+            Assert.Contains("Takes tab or space", key, StringComparison.Ordinal);
+            string glob = McpWindowTests.Text(await McpWindowTests.CallAsync(agent, McpTools.SymbolInfo, new()
+            {
+                ["path"] = ".editorconfig",
+                ["line"] = 3,
+                ["column"] = 3,
+            }));
+            Assert.Contains("Matches 1 file: app.log", glob, StringComparison.Ordinal);
+
             // The tools a language server answers say what these files have instead.
             foreach (string tool in new[] { McpTools.Definition, McpTools.Usages })
             {

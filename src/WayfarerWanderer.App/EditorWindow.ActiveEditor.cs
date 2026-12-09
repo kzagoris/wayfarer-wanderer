@@ -99,6 +99,7 @@ public sealed partial class EditorWindow
         Editor.ShowLineNumbers = next.ShowLineNumbers;
         Editor.RainbowBraces = next.RainbowBraces;
         Editor.ClosesTags = next.CloseTags;
+        Editor.TabStepsOverClosers = next.TabStepsOverClosers;
         Editor.WrapIndent = next.SoftWrapIndent;
         Editor.ZoomsWithWheel = next.WheelZoom;
         Editor.MiddleClickScrolls = next.MiddleClick == MiddleClick.Autoscroll;

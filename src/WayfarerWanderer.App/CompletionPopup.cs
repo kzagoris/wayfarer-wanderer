@@ -116,8 +116,9 @@ public sealed class CompletionPopup
         Select(index);
     }
 
-    /// <summary>Puts the list in the window's overlay under the caret's row, or over it where the window has no room
-    /// below, with its names under the word and slid left to stay inside. False where the editor is in no window.</summary>
+    /// <summary>Puts the list in the window's overlay under the caret's row, or over it where the editor has no room
+    /// below, held to the editor's height (fewer rows, scrolling) where neither side has its ten, with its names under the
+    /// word and slid left to stay inside. False where the editor is in no window.</summary>
     private bool PlaceAt(Point caretTop, double lineHeight)
     {
         if (OverlayLayer.GetOverlayLayer(editor) is not { } layer || editor.TranslatePoint(caretTop, layer) is not { } at)
@@ -135,10 +136,26 @@ public sealed class CompletionPopup
         Size size = frame.DesiredSize * scale;
         // The overlay may be laid out at no size of its own; the window's client area is the room it draws in.
         Size room = TopLevel.GetTopLevel(editor)?.ClientSize ?? layer.Bounds.Size;
-        double top = at.Y + lineHeight;
-        if (top + size.Height > room.Height && at.Y - size.Height >= 0)
+        // Held inside the editor's rows (a short editor over the Problems or Terminal window, a small window): under its
+        // line where its rows fit there, else over it, else on the side with more room showing the rows that room has,
+        // down to three, Down scrolling it, the row chosen kept in sight (Select).
+        double editorTop = Math.Max(0, editor.TranslatePoint(default, layer)?.Y ?? 0);
+        double editorBottom = Math.Min(room.Height, editor.TranslatePoint(new Point(0, editor.Bounds.Height), layer)?.Y ?? room.Height);
+        double below = editorBottom - (at.Y + lineHeight), above = at.Y - editorTop;
+        bool under = size.Height <= below || (size.Height > above && below >= above);
+        double fits = under ? below : above;
+        if (size.Height > fits && shown.Count > 3)
         {
-            top = at.Y - size.Height;
+            double others = size.Height - (Math.Min(scroller.MaxHeight, shown.Count * rowHeight) * scale);
+            int rowsFit = Math.Clamp((int)Math.Floor((fits - others) / (rowHeight * scale)), 3, RowsShown);
+            scroller.MaxHeight = rowsFit * rowHeight;
+            frame.Measure(Size.Infinity);
+            size = frame.DesiredSize * scale;
+        }
+        double top = under ? at.Y + lineHeight : at.Y - size.Height;
+        if (!under && top < 0)
+        {
+            top = at.Y + lineHeight;
         }
         double left = Math.Max(0, Math.Min(at.X - (TextInset * scale), room.Width - size.Width));
         Canvas.SetLeft(frame, left);
@@ -207,6 +224,8 @@ public sealed class CompletionPopup
         // Keep the chosen row in view: scroll just enough to show it.
         double top = index * rowHeight, bottom = top + rowHeight;
         double view = Math.Min(scroller.MaxHeight, shown.Count * rowHeight);
+        // Laid out at once, so a list just held to fewer rows scrolls to the row chosen.
+        scroller.UpdateLayout();
         if (top < scroller.Offset.Y)
         {
             scroller.Offset = new Vector(0, top);
@@ -220,7 +239,10 @@ public sealed class CompletionPopup
     private Border Row(CompletionChoice choice, int index, string typed, Look look)
     {
         (string name, string qualifier, string trailing) = choice.Parts;
-        Grid content = new() { ColumnDefinitions = new ColumnDefinitions($"{MarkColumn},*,Auto") };
+        Grid content = new() { ColumnDefinitions = new ColumnDefinitions($"{MarkColumn},*") };
+        // The name first and whole while the row has room for it, the type at the row's end giving way first.
+        ShrinkingRow words = new();
+        Grid.SetColumn(words, 1);
         content.Children.Add(Mark(choice, look));
 
         TextBlock label = new()
@@ -251,8 +273,8 @@ public sealed class CompletionPopup
         {
             label.Inlines.Add(new Run("  " + qualifier) { Foreground = look.Muted });
         }
-        content.Children.Add(label);
-        Grid.SetColumn(label, 1);
+        words.Children.Add(label);
+        content.Children.Add(words);
 
         if (trailing.Length > 0)
         {
@@ -260,9 +282,9 @@ public sealed class CompletionPopup
             {
                 Text = trailing, FontFamily = look.Code, FontSize = look.CodeSize, Foreground = look.Muted, MaxWidth = 240,
                 Margin = new Thickness(20, 0, 2, 0), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis,
+                [ShrinkingRow.AtEndProperty] = true,
             };
-            content.Children.Add(type);
-            Grid.SetColumn(type, 2);
+            words.Children.Add(type);
         }
 
         Border row = new()

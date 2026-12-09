@@ -5,13 +5,23 @@ using Avalonia.Input;
 using Avalonia.Styling;
 using Passenger.Editor;
 using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.App.Shell.ToolWindows;
 using System.Collections.ObjectModel;
 
 namespace WayfarerWanderer.App;
 
+/// <summary>The Build tool window: the build's output, a line naming a source file and line going there on Enter or a
+/// double-click, narrowed by its filter.</summary>
 public sealed class BuildToolWindow : UserControl
 {
     private readonly ListBox lines;
+    private readonly FilteredRows<string> rows = new(line => line);
+
+    /// <summary>The filter over the output, which Find gives the keys.</summary>
+    public TextBox Filter { get; } = SearchBox.Finding("Filter output");
+
+    /// <summary>The lines the filter lets through, as the list shows them.</summary>
+    public IReadOnlyList<string> Shown => rows.Shown;
 
     public ObservableCollection<string> Output { get; } = [];
 
@@ -20,7 +30,7 @@ public sealed class BuildToolWindow : UserControl
 
     public BuildToolWindow()
     {
-        lines = new ListBox { ItemsSource = Output, [Avalonia.Automation.AutomationProperties.NameProperty] = "Build output" };
+        lines = new ListBox { [Avalonia.Automation.AutomationProperties.NameProperty] = "Build output" };
         lines.Styles.Add(new Style(selector => selector.OfType<ListBoxItem>())
         {
             Setters =
@@ -49,7 +59,9 @@ public sealed class BuildToolWindow : UserControl
         // The build's output in the code font in force, as the editor shows code, following each change in Settings.
         CodeFonts.Follow(lines, FontFamilyProperty);
         ConsoleText.FollowSize(lines, FontSizeProperty);
-        Content = lines;
+        rows.Follow(Output);
+        rows.Over(Filter, lines, () => ActivateSelected());
+        Content = new DockPanel { Children = { FilterBar.Of(null, Filter), lines } };
     }
 
     public bool ActivateSelected()
@@ -75,9 +87,9 @@ public sealed class BuildToolWindow : UserControl
         {
             Output.Add(OutputDiagnostics.BuildText(part));
         }
-        if (Output.Count > 0)
+        if (rows.Shown.Count > 0)
         {
-            lines.ScrollIntoView(Output.Count - 1);
+            lines.ScrollIntoView(rows.Shown.Count - 1);
         }
     }
 }

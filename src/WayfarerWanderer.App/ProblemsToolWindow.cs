@@ -4,17 +4,22 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Navigation;
+using WayfarerWanderer.App.Shell.ToolWindows;
 using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App;
 
 /// <summary>The Problems tool window: lists live Java and Kotlin language-server diagnostics across the workspace, ordered
-/// by severity and location, with click/Enter navigation to the offending line.</summary>
+/// by severity and location, with click/Enter navigation to the offending line, narrowed by its filter.</summary>
 public sealed class ProblemsToolWindow : UserControl
 {
     private readonly TextBlock summary = new() { Classes = { StyleClasses.Muted, StyleClasses.Caption }, VerticalAlignment = VerticalAlignment.Center };
     private readonly ListBox list = new() { Classes = { StyleClasses.Tree } };
     private IReadOnlyList<JvmDiagnostic> items = [];
+    private readonly FilteredRows<Row> rows = new(row => row.ToString());
+
+    /// <summary>The filter over the list, which Find gives the keys.</summary>
+    public TextBox Filter { get; } = SearchBox.Finding("Filter problems");
 
     public ProblemsToolWindow()
     {
@@ -29,14 +34,8 @@ public sealed class ProblemsToolWindow : UserControl
             }
         };
 
-        Border header = new()
-        {
-            Padding = new Thickness(Gaps.Normal, Gaps.Tight),
-            BorderThickness = Hairlines.Below,
-            Child = summary,
-        };
-        header.Bind(Border.BorderBrushProperty, header.GetResourceObservable(TokenKeys.Divider));
-        DockPanel.SetDock(header, Dock.Top);
+        Border header = FilterBar.Of(summary, Filter);
+        rows.Over(Filter, list, OpenSelected);
         Content = new DockPanel { Children = { header, list } };
     }
 
@@ -47,6 +46,9 @@ public sealed class ProblemsToolWindow : UserControl
     public (int Errors, int Warnings) Counts { get; private set; }
 
     public string Summary => summary.Text ?? string.Empty;
+
+    /// <summary>The problems the filter lets through, as the list shows them.</summary>
+    public IEnumerable<JvmDiagnostic> Shown => rows.Shown.Select(r => r.Diagnostic);
 
     public void Update(IEnumerable<JvmDiagnostic> diagnostics, string? workspaceRoot)
     {
@@ -63,7 +65,7 @@ public sealed class ProblemsToolWindow : UserControl
         int warnings = ordered.Count(d => d.Severity == JvmDiagnosticSeverity.Warning);
         Counts = (errors, warnings);
         summary.Text = FormatCounts(errors, warnings, ordered.Count);
-        list.ItemsSource = ordered.Select(d => new Row(d, FileIndex.Shown(d.Path, workspaceRoot))).ToArray();
+        rows.Use(ordered.Select(d => new Row(d, FileIndex.Shown(d.Path, workspaceRoot))));
     }
 
     public void Reset() => Update([], null);

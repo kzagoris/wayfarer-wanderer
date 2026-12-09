@@ -148,7 +148,7 @@ public sealed class BranchesPanel : DockPanel
             { Kind: BranchNodeKind.Remote } or { Kind: BranchNodeKind.Group, Key: "remote" } => [ListMenus.Item("Manage Remotes…", () => RemotesRequested?.Invoke(this, EventArgs.Empty))],
             _ => [],
         });
-        search = SearchBox.Of("Filter branches and tags");
+        search = SearchBox.Finding("Filter branches and tags");
         search.Margin = new Thickness(Gaps.Small, 0, Gaps.Tight, 0);
         search.TextChanged += (_, _) => Show();
         // Down or Enter takes the rows' keys (Enter what a row's does), Escape empties it, and words typed on the rows go on in it.

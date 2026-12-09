@@ -24,25 +24,26 @@ public sealed partial class EditorWindow
     private readonly Dictionary<OpenDocument, DispatcherTimer> marksDue = [];
 
     private IReadOnlyList<IFileAssist> FileAssists => fileAssists ??=
-        [new GitIgnoreAssist(() => Vcs.Repository), new GitAttributesAssist(() => Vcs.Repository), new Fxml.FxmlAssist(FxmlJavaControllerFor, FxmlClassNamesAsync)];
+        [new GitIgnoreAssist(() => Vcs.Repository), new GitAttributesAssist(() => Vcs.Repository), new EditorConfigAssist(),
+            new Fxml.FxmlAssist(FxmlJavaControllerFor, FxmlClassNamesAsync)];
 
     /// <summary>The help of the file at <paramref name="path"/>, if Wayfarer gives it any.</summary>
     private IFileAssist? AssistFor(string? path) => path is null ? null : FileAssists.FirstOrDefault(a => a.Owns(path));
 
-    /// <summary>Whether a file is a .gitignore or a .gitattributes, which Wayfarer reads itself, as git does, with no
-    /// language server: an agent's symbol_info answers in it as the hover card does.</summary>
-    internal bool IsConfigFile(string path) => AssistFor(path) is GitIgnoreAssist or GitAttributesAssist;
+    /// <summary>Whether a file is a .gitignore, a .gitattributes or an .editorconfig, which Wayfarer reads itself, as git
+    /// and editors do, with no language server: an agent's symbol_info answers in it as the hover card does.</summary>
+    internal bool IsConfigFile(string path) => AssistFor(path) is GitIgnoreAssist or GitAttributesAssist or EditorConfigAssist;
 
-    /// <summary>What the hover card says at a place of a .gitignore or .gitattributes (<see cref="IsConfigFile"/>), as the
+    /// <summary>What the hover card says at a place of a .gitignore, .gitattributes or .editorconfig (<see cref="IsConfigFile"/>), as the
     /// window holds it (unsaved changes included) else as the disk does, once the folder's repository was read; null where
     /// it says nothing.</summary>
     internal async Task<string?> ConfigHoverForAgentAsync(string path, TextPosition at, CancellationToken cancel)
     {
-        if (AssistFor(path) is not ({ } assist and (GitIgnoreAssist or GitAttributesAssist)))
+        if (AssistFor(path) is not ({ } assist and (GitIgnoreAssist or GitAttributesAssist or EditorConfigAssist)))
         {
             return null;
         }
-        if (Vcs.Repository is null)
+        if (Vcs.Repository is null && assist is not EditorConfigAssist)
         {
             await Vcs.RefreshAsync();
         }

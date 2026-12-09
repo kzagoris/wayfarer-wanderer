@@ -175,7 +175,10 @@ public sealed class TerminalSearchText
         }
         int row = (int)(line - first);
         int end = row + 1 < starts.Length ? starts[row + 1] : Text.Length;
-        return Math.Min(starts[row] + screen.LineAt(line).IndexOf(column), end);
+        // Wayfarer: a row is read with the wrapping rule Of read it by, so a soft-wrapped row's written trailing spaces,
+        // which Of keeps, are counted here too.
+        bool wraps = screen.LineAt(line).Wrapped && row + 1 < starts.Length;
+        return Math.Min(starts[row] + screen.LineAt(line).IndexOf(column, wraps), end);
     }
 
     /// <summary>The line and column a character of <see cref="Text"/> stands in.</summary>

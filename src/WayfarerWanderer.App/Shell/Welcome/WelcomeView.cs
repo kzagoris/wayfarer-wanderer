@@ -292,6 +292,7 @@ public sealed class WelcomeView : UserControl
         line.Children.Add(badge);
         TextBlock gone = ListRow.DetailText();
         gone.Text = "Missing";
+        DockPanel.SetDock(gone, Dock.Right);
         gone.Bind(TextBlock.ForegroundProperty, gone.GetResourceObservable(TokenKeys.Warning));
         line.Children.Add(gone);
         Border kind = Tags.Of(null, TokenKeys.Text, TokenKeys.Hover);

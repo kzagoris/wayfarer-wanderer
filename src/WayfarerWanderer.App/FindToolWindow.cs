@@ -5,17 +5,22 @@ using Avalonia.Layout;
 using Passenger.Core;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Navigation;
+using WayfarerWanderer.App.Shell.ToolWindows;
 
 namespace WayfarerWanderer.App;
 
 /// <summary>The Find tool window: keeps Find in Files results when Settings keeps them in the Find window, so each match
-/// can be visited without running the search again.</summary>
+/// can be visited without running the search again, narrowed by its filter.</summary>
 public sealed class FindToolWindow : UserControl
 {
     private readonly TextBlock summary = new() { Classes = { StyleClasses.Muted, StyleClasses.Caption }, VerticalAlignment = VerticalAlignment.Center };
     private readonly ListBox list = new() { Classes = { StyleClasses.Tree } };
     private string? workspaceRoot;
     private IReadOnlyList<SearchMatch> matches = [];
+    private readonly FilteredRows<Row> rows = new(row => row.ToString());
+
+    /// <summary>The filter over the list, which Find gives the keys.</summary>
+    public TextBox Filter { get; } = SearchBox.Finding("Filter results");
 
     public FindToolWindow()
     {
@@ -30,14 +35,8 @@ public sealed class FindToolWindow : UserControl
             }
         };
 
-        Border header = new()
-        {
-            Padding = new Thickness(Gaps.Normal, Gaps.Tight),
-            BorderThickness = Hairlines.Below,
-            Child = summary,
-        };
-        header.Bind(Border.BorderBrushProperty, header.GetResourceObservable(TokenKeys.Divider));
-        DockPanel.SetDock(header, Dock.Top);
+        Border header = FilterBar.Of(summary, Filter);
+        rows.Over(Filter, list, OpenSelected);
         Content = new DockPanel { Children = { header, list } };
     }
 
@@ -47,6 +46,9 @@ public sealed class FindToolWindow : UserControl
 
     public string Summary => summary.Text ?? string.Empty;
 
+    /// <summary>The matches the filter lets through, as the list shows them.</summary>
+    public IEnumerable<SearchMatch> Shown => rows.Shown.Select(r => r.Match);
+
     public void Show(string query, FilesFound found, string? root)
     {
         workspaceRoot = root;
@@ -54,7 +56,7 @@ public sealed class FindToolWindow : UserControl
         summary.Text = found.Matches.Count == 0
             ? $"No matches for '{query}'"
             : $"{FilesFound.Said(found.Matches)} for '{query}'";
-        list.ItemsSource = found.Matches.Select(m => new Row(m, FileIndex.Shown(m.Path, workspaceRoot))).ToArray();
+        rows.Use(found.Matches.Select(m => new Row(m, FileIndex.Shown(m.Path, workspaceRoot))));
         if (found.Matches.Count > 0)
         {
             list.SelectedIndex = 0;
@@ -68,7 +70,7 @@ public sealed class FindToolWindow : UserControl
         summary.Text = usages.Count == 0
             ? $"No usages found for {title}"
             : $"{FilesFound.Said(usages)} for {title}";
-        list.ItemsSource = usages.Select(m => new Row(m, FileIndex.Shown(m.Path, workspaceRoot))).ToArray();
+        rows.Use(usages.Select(m => new Row(m, FileIndex.Shown(m.Path, workspaceRoot))));
         if (usages.Count > 0)
         {
             list.SelectedIndex = 0;
@@ -79,7 +81,7 @@ public sealed class FindToolWindow : UserControl
     {
         matches = [];
         summary.Text = "No search results yet.";
-        list.ItemsSource = Array.Empty<Row>();
+        rows.Use([]);
     }
 
     public void OpenSelected()

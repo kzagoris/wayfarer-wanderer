@@ -436,6 +436,7 @@ public sealed partial class SettingsDialog : IdeWindow
         Add(Declared.ShowNavigationBar);
         Add(Declared.RainbowBraces);
         Add(Declared.CloseTags);
+        Add(Declared.TabStepsOverClosers);
         Add(Declared.ParameterHints);
         Add(Declared.TypeHints);
         Add(Declared.DiagnosticsDelay);

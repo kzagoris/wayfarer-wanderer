@@ -1,8 +1,10 @@
 // From Passenger 8a1df7e4 src/Passenger.App/SearchBox.cs, MIT (notices/Passenger/LICENSE).
-// Cut: FilterMenu, a list's Sort and Filter inside the field, which Wayfarer has no copy of.
+// Cut: FilterMenu, a list's Sort and Filter inside the field, which Wayfarer has no copy of. Taken from v0.5.2
+// (914d39e52): FindingIn and TakeKeys, by which Find gives a tool window's filter the keys; left at the stamp otherwise.
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.VisualTree;
 using WayfarerWanderer.App.Shell.ToolWindows;
 
 namespace WayfarerWanderer.App.Shell;
@@ -38,6 +40,30 @@ public static class SearchBox
         TextBox box = Of(name);
         ActionTips.SetWords(box, AppActions.Find, keys => keys is null ? name : $"{keys} to filter");
         return box;
+    }
+
+    /// <summary>The filter of Find's keys (<see cref="Finding"/>) showing in <paramref name="view"/> (a tool window's) that
+    /// the part of it with the keys (<paramref name="keys"/>) is in, as a side panel's is (the Git log's branches); else its
+    /// first: null where none shows, so Find's keys go elsewhere.</summary>
+    public static TextBox? FindingIn(Visual view, Visual? keys = null)
+    {
+        List<TextBox> showing = [.. view.GetVisualDescendants().OfType<TextBox>()
+            .Where(box => ActionTips.ActionOf(box) == AppActions.Find && box.IsEffectivelyVisible && box.IsEffectivelyEnabled)];
+        for (Visual? part = showing.Count > 1 ? keys : null; part is not null && part != view; part = part.GetVisualParent())
+        {
+            if (showing.FirstOrDefault(box => box == part || part.IsVisualAncestorOf(box)) is { } near)
+            {
+                return near;
+            }
+        }
+        return showing.FirstOrDefault();
+    }
+
+    /// <summary>Gives the filter of Find's keys the keys, its text chosen, so what is typed next filters anew.</summary>
+    public static void TakeKeys(TextBox filter)
+    {
+        filter.Focus();
+        filter.SelectAll();
     }
 
     /// <summary>The field of a popup that is a search, named <paramref name="name"/> (its title), its placeholder saying

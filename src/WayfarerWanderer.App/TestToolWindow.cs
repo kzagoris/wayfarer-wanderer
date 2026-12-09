@@ -5,12 +5,13 @@ using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Layout;
 using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.App.Shell.ToolWindows;
 using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App;
 
 /// <summary>The Tests tool window: displays JUnit outcomes (passed, failed, skipped), summary counts, failure details,
-/// and click/Enter navigation to the failing test's source line.</summary>
+/// and click/Enter navigation to the failing test's source line, narrowed by its filter.</summary>
 public sealed class TestToolWindow : UserControl
 {
     private readonly TextBlock summary = new() { Classes = { StyleClasses.Muted, StyleClasses.Caption }, VerticalAlignment = VerticalAlignment.Center };
@@ -27,6 +28,14 @@ public sealed class TestToolWindow : UserControl
 
     public ObservableCollection<JunitCase> Cases { get; } = [];
 
+    private readonly FilteredRows<JunitCase> rows = new(test => $"{test.ClassName}.{test.DisplayName} {test.Outcome}");
+
+    /// <summary>The filter over the tests, which Find gives the keys.</summary>
+    public TextBox Filter { get; } = SearchBox.Finding("Filter tests");
+
+    /// <summary>The tests the filter lets through, as the list shows them.</summary>
+    public IReadOnlyList<JunitCase> Shown => rows.Shown;
+
     public event EventHandler<JunitCase>? CaseChosen;
 
     public string Summary => summary.Text ?? string.Empty;
@@ -40,7 +49,6 @@ public sealed class TestToolWindow : UserControl
         ConsoleText.FollowSize(detail, TextBox.FontSizeProperty);
         list = new ListBox
         {
-            ItemsSource = Cases,
             Classes = { StyleClasses.Tree },
             [Avalonia.Automation.AutomationProperties.NameProperty] = "Test results",
             ItemTemplate = new FuncDataTemplate<JunitCase>((item, _) =>
@@ -73,14 +81,9 @@ public sealed class TestToolWindow : UserControl
             }
         };
 
-        Border header = new()
-        {
-            Padding = new Thickness(Gaps.Normal, Gaps.Tight),
-            BorderThickness = Hairlines.Below,
-            Child = summary,
-        };
-        header.Bind(Border.BorderBrushProperty, header.GetResourceObservable(TokenKeys.Divider));
-        DockPanel.SetDock(header, Dock.Top);
+        Border header = FilterBar.Of(summary, Filter);
+        rows.Follow(Cases);
+        rows.Over(Filter, list, OpenSelected);
 
         Grid body = new()
         {

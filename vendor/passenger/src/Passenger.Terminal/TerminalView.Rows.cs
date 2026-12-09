@@ -72,7 +72,7 @@ public sealed partial class TerminalView
             {
                 wrappedInk = WrappedInk(screen, line);
             }
-            DrawMatches(context, shown, line, y);
+            // Wayfarer: the matches are drawn inside DrawLine, over the cells' own fills and under their glyphs.
             DrawLine(context, shown, line, y, plain, range, screen.Columns, colourLines && !wrapped, wrapped ? wrappedInk : null);
             DrawHiddenLink(context, shown, line, y);
         }
@@ -144,12 +144,18 @@ public sealed partial class TerminalView
             drawn.Ink = classify && LineColour!(line.Text()) is { } key ? Find(key) : wrappedInk;
             Shape(drawn, line, plain);
         }
+        // Wayfarer: every cell's own fill first (an explicit ANSI background, inverse video), then the find matches over
+        // them, then the glyphs, so a match on a filled cell shows and its text stays readable.
         foreach (Part part in drawn.Parts)
         {
             if (part.Fill is { } fill)
             {
                 context.FillRectangle(fill, new Rect(part.Area.X, y + part.Area.Y, part.Area.Width, part.Area.Height));
             }
+        }
+        DrawMatches(context, line, index, y);
+        foreach (Part part in drawn.Parts)
+        {
             if (part.Text is null)
             {
                 continue;

@@ -253,7 +253,7 @@ public sealed class WindowFeaturesTests : IDisposable
                 window.UpdateLayout();
                 return window.DebugTool.Console.View.FontSize;
             }),
-            Shown(window, ToolWindowIds.Build, () => ((ListBox)window.BuildTool.Content!).FontSize),
+            Shown(window, ToolWindowIds.Build, () => window.BuildTool.GetLogicalDescendants().OfType<ListBox>().Single().FontSize),
             Shown(window, ToolWindowIds.Tests, () => window.TestsTool.GetLogicalDescendants().OfType<TextBox>()
                 .Single(b => Avalonia.Automation.AutomationProperties.GetName(b) == "Test output").FontSize),
         ];
@@ -364,7 +364,7 @@ public sealed class WindowFeaturesTests : IDisposable
             ActionPopup find = window.ShowFindAction("Run Anything");
             window.UpdateLayout();
             Dispatcher.UIThread.RunJobs();
-            Control row = find.GetVisualDescendants().OfType<DockPanel>().First(p => p.DataContext is IdeAction { Id: AppActions.RunAnything });
+            Control row = find.GetVisualDescendants().OfType<ShrinkingRow>().First(p => p.DataContext is IdeAction { Id: AppActions.RunAnything });
             Assert.Equal(Refusals.NoFolder, ToolTip.GetTip(row));
             find.GiveUp();
         }
