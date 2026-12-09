@@ -1,8 +1,9 @@
 // From Passenger 494009d7 src/Passenger.App/ToolWindows/BranchesPanel.cs, MIT (notices/Passenger/LICENSE).
 // Taken from v0.5.1: Checkout and Merge into Current asked of the window, which asks about changes in their way; the
 // filter's keys and words typed on the rows (ListFilter). Left at
-// the stamp: worktrees, tags, remotes and push (Phase 3), and the move to Words; its New Branch fix is for a window-wide
-// action Wayfarer has not.
+// the stamp: tags, remotes and push (Phase 3), and the move to Words; its New Branch fix is for a window-wide action
+// Wayfarer has not. Taken from 914d39e52: the Worktrees group, its menu (Open, Open in New Window, Remove Worktree…), a
+// branch's New Worktree from…, and the worktree a branch is checked out in, said beside it and refused its Delete.
 using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Controls;
@@ -11,13 +12,14 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using WayfarerWanderer.App.Shell.State;
 using WayfarerWanderer.App.Shell.Vcs;
+using Passenger.Core;
 using Passenger.Editor;
 using Passenger.Vcs;
 
 namespace WayfarerWanderer.App.Shell.ToolWindows;
 
-/// <summary>What a row of the branches panel is: HEAD (Current Branch), a top group (Local, Remote, Tags), a remote, a
-/// folder of branches named alike ("feature/" of "feature/login"), or a branch or tag.</summary>
+/// <summary>What a row of the branches panel is: HEAD (Current Branch), a top group (Local, Remote, Tags, Worktrees), a
+/// remote, a folder of branches named alike ("feature/" of "feature/login"), a branch or tag, or a working tree.</summary>
 public enum BranchNodeKind
 {
     Head,
@@ -25,10 +27,11 @@ public enum BranchNodeKind
     Remote,
     Folder,
     Ref,
+    Worktree,
 }
 
-/// <summary>A row of the branches panel: what it is, its name, how deep it sits, and the branch or tag it is.</summary>
-public sealed class BranchNode(BranchNodeKind kind, string title, string key, int depth, BranchInfo? branch = null) : Observable, ITreeRow
+/// <summary>A row of the branches panel: what it is, its name, how deep it sits, and the branch, tag or working tree it is.</summary>
+public sealed class BranchNode(BranchNodeKind kind, string title, string key, int depth, BranchInfo? branch = null, WorktreeInfo? worktree = null) : Observable, ITreeRow
 {
     private bool isExpanded;
 
@@ -42,6 +45,9 @@ public sealed class BranchNode(BranchNodeKind kind, string title, string key, in
     public int Depth { get; } = depth;
 
     public BranchInfo? Branch { get; } = branch;
+
+    /// <summary>The working tree it is, for a row of the Worktrees group.</summary>
+    public WorktreeInfo? Worktree { get; } = worktree;
 
     public List<BranchNode> Children { get; } = [];
 
@@ -138,6 +144,7 @@ public sealed class BranchesPanel : DockPanel
         ListMenus.Attach(list, () => Selected switch
         {
             { Branch: { } branch } => Menu(branch),
+            { Worktree: { } worktree } => WorktreeMenu(worktree),
             { Kind: BranchNodeKind.Remote } or { Kind: BranchNodeKind.Group, Key: "remote" } => [ListMenus.Item("Manage Remotes…", () => RemotesRequested?.Invoke(this, EventArgs.Empty))],
             _ => [],
         });
@@ -187,6 +194,13 @@ public sealed class BranchesPanel : DockPanel
     /// <summary>The remotes, which a remote branch's name begins with.</summary>
     public IReadOnlyList<string> Remotes { get; private set; } = [];
 
+    /// <summary>The repository's working trees, the main one first, as last read.</summary>
+    public IReadOnlyList<WorktreeInfo> Worktrees { get; private set; } = [];
+
+    /// <summary>Why a working tree cannot be removed beyond what the panel knows (a window of this Wayfarer shows it); the
+    /// window's.</summary>
+    public Func<WorktreeInfo, string?>? WhyNotRemoveWorktree { get; set; }
+
     public BranchNode? Selected => list.SelectedItem as BranchNode;
 
     public string SearchText
@@ -229,6 +243,15 @@ public sealed class BranchesPanel : DockPanel
     /// <summary>Manage Remotes… from the Remote group's or a remote's menu.</summary>
     public event EventHandler? RemotesRequested;
 
+    /// <summary>New Worktree from… a branch or tag, asked for in the New Worktree dialog.</summary>
+    public event EventHandler<BranchInfo>? NewWorktreeRequested;
+
+    /// <summary>A working tree's Open (in this window) or Open in New Window.</summary>
+    public event EventHandler<(WorktreeInfo Worktree, bool NewWindow)>? OpenWorktreeRequested;
+
+    /// <summary>A working tree's Remove Worktree…, which the window asks about first.</summary>
+    public event EventHandler<WorktreeInfo>? RemoveWorktreeRequested;
+
     public event EventHandler<BranchInfo>? RenameRequested;
 
     public event EventHandler<BranchInfo>? DeleteRequested;
@@ -269,6 +292,7 @@ public sealed class BranchesPanel : DockPanel
         {
             Add($"New Tag at {it}…", () => NewTagRequested?.Invoke(this, branch));
         }
+        Add($"New Worktree from {it}…", () => NewWorktreeRequested?.Invoke(this, branch), vcs.WhyNotNewWorktree);
         if (branch.Kind == RefKind.Local && !isCurrent)
         {
             Add(current is null ? "Checkout and Rebase onto Current" : $"Checkout and Rebase onto {here}", () => IdeErrors.Observe(vcs.CheckoutAndRebaseAsync(branch)), detached);
@@ -318,6 +342,43 @@ public sealed class BranchesPanel : DockPanel
         return items;
     }
 
+    /// <summary>The menu of a working tree here: open it in this window or a window of its own, or remove it, greyed saying
+    /// why where it cannot be.</summary>
+    public IReadOnlyList<Control> WorktreeMenu(WorktreeInfo worktree)
+    {
+        string? here = vcs.Shows(worktree) ? $"This window shows {worktree.Name}" : null;
+        string? gone = worktree.Gone is { } why ? $"{worktree.Name}: {why.Shown}" : null;
+        return
+        [
+            ListMenus.Item("Open", () => OpenWorktreeRequested?.Invoke(this, (worktree, false)), here ?? gone),
+            ListMenus.Item("Open in New Window", () => OpenWorktreeRequested?.Invoke(this, (worktree, true)), here ?? gone),
+            new Separator(),
+            ListMenus.Item("Remove Worktree…", () => RemoveWorktreeRequested?.Invoke(this, worktree), WhyNotRemove(worktree)),
+        ];
+    }
+
+    /// <summary>Why a working tree cannot be removed: the main one holds the repository itself, git keeps a locked one, and
+    /// one a window shows is closed there first.</summary>
+    private string? WhyNotRemove(WorktreeInfo worktree) => worktree switch
+    {
+        { IsMain: true } => $"{worktree.Name} is the repository's main worktree, which holds the repository itself",
+        { Locked: { } reason } => reason.Length > 0 ? $"{worktree.Name} is locked: {reason}" : $"{worktree.Name} is locked",
+        _ when vcs.Shows(worktree) => $"This window shows {worktree.Name}: open another to remove it",
+        _ => WhyNotRemoveWorktree?.Invoke(worktree),
+    };
+
+    /// <summary>A working tree's folder as its row here and Open Worktree… name it: its name, told apart from another of the
+    /// repository's working trees of the same name by the folder that holds it, "shop (orders)".</summary>
+    public static string Named(WorktreeInfo worktree, IEnumerable<WorktreeInfo> all) =>
+        all.Count(w => w.Name == worktree.Name) > 1 && System.IO.Path.GetDirectoryName(System.IO.Path.TrimEndingDirectorySeparator(worktree.Folder)) is { } holder
+            ? $"{worktree.Name} ({System.IO.Path.GetFileName(holder)})"
+            : worktree.Name;
+
+    /// <summary>What a working tree has checked out, as its row here and Open Worktree… say it: its branch, else the commit
+    /// it stands at, else that it has none yet.</summary>
+    public static string CheckedOut(WorktreeInfo worktree) => worktree.BranchName is { } name ? name
+        : worktree.Head is { } head ? $"detached at {GitHashes.Short(head) ?? head}" : "no commit yet";
+
     /// <summary>A menu's item greyed once what it does is found refused (a checkout writing out a file git cannot here), its
     /// tip saying why.</summary>
     private static async Task GreyWhenRefusedAsync(MenuItem item, Task<string?> refused)
@@ -339,12 +400,14 @@ public sealed class BranchesPanel : DockPanel
     {
         int load = ++loads;
         (IReadOnlyList<BranchInfo> branches, IReadOnlyList<string> remotes) = await vcs.BranchTreeAsync();
+        IReadOnlyList<WorktreeInfo> worktrees = await vcs.WorktreesAsync();
         if (load != loads)
         {
             return;
         }
         Branches = branches;
         Remotes = remotes;
+        Worktrees = worktrees;
         Show();
     }
 
@@ -416,6 +479,10 @@ public sealed class BranchesPanel : DockPanel
         {
             FilterRequested?.Invoke(this, branch);
         }
+        else if (node.Worktree?.Branch is { } checkedOut && Branches.FirstOrDefault(b => b.Ref.FullName == checkedOut) is { } its)
+        {
+            FilterRequested?.Invoke(this, its);
+        }
     }
 
     /// <summary>Mark/Unmark As Favorite.</summary>
@@ -463,9 +530,13 @@ public sealed class BranchesPanel : DockPanel
         Sort(remote.Children);
         BranchNode tags = Group(BranchNodeKind.Group, "Tags", "tags", 0, false);
         Fill(tags, [.. Branches.Where(b => b.Kind == RefKind.Tag && Keep(b)).Select(b => (b, b.Name))], 1);
-        foreach (BranchNode group in (BranchNode[])[local, remote, tags])
+        BranchNode worktrees = Group(BranchNodeKind.Group, "Worktrees", "worktrees", 0, Worktrees.Count > 1);
+        worktrees.Children.AddRange(Worktrees
+            .Where(w => text.Length == 0 || w.Name.Contains(text, StringComparison.OrdinalIgnoreCase) || w.BranchName?.Contains(text, StringComparison.OrdinalIgnoreCase) == true)
+            .Select(w => new BranchNode(BranchNodeKind.Worktree, Named(w, Worktrees), $"worktree/{w.Folder}", 1, worktree: w)));
+        foreach (BranchNode group in (BranchNode[])[local, remote, tags, worktrees])
         {
-            if (group.Children.Count > 0 || (text.Length == 0 && group == local))
+            if (group.Children.Count > 0 || (text.Length == 0 && (group == local || group == worktrees)))
             {
                 made.Add(group);
             }
@@ -613,6 +684,7 @@ public sealed class BranchesPanel : DockPanel
     {
         null => Refusals.NoRefChosen,
         { IsCurrent: true } => Refusals.CheckedOut(branch.Name),
+        { CheckedOutElsewhere: { } worktree } => $"{branch.Name} is checked out in the worktree {System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(worktree))}",
         { Kind: RefKind.Remote } => vcs.WhyNotRemote,
         _ => null,
     };
@@ -651,6 +723,26 @@ public sealed class BranchesPanel : DockPanel
         return true;
     }
 
+    /// <summary>What a row says muted after its name: where a local branch pushes and the worktree that has it checked out;
+    /// what a worktree has checked out and whether this window shows it, it is locked or its folder is gone.</summary>
+    public string? Detail(BranchNode node)
+    {
+        if (node.Worktree is { } worktree)
+        {
+            return string.Join(", ", ((string?[])[CheckedOut(worktree), vcs.Shows(worktree) ? "this window" : null, worktree.Locked is not null ? "locked" : null,
+                worktree.Gone is not null ? "folder gone" : null]).OfType<string>());
+        }
+        if (node.Branch is { Kind: RefKind.Local } branch)
+        {
+            string? elsewhere = branch.CheckedOutElsewhere is { } at
+                ? $"in worktree {(Worktrees.FirstOrDefault(w => PathNames.Same(w.Folder, at)) is { } its ? Named(its, Worktrees) : System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(at)))}"
+                : null;
+            string[] said = [.. ((string?[])[branch.Upstream, elsewhere]).OfType<string>()];
+            return said.Length > 0 ? string.Join(", ", said) : null;
+        }
+        return null;
+    }
+
     /// <summary>A row for whichever group, branch or tag the list hands its container: a group's chevron, a branch's or
     /// tag's mark (a favourite's star; the current branch's in the chosen mark's colour, which reads on every ground a row
     /// stands on, the chosen row's too), its name, and where a local branch pushes.</summary>
@@ -668,13 +760,15 @@ public sealed class BranchesPanel : DockPanel
             row.Margin = new Thickness(node.Depth * Gaps.Indent, 0, 0, 0);
             chevron.Expands = node.IsGroup;
             chevron.IsOpen = node.IsExpanded;
-            mark.IsVisible = node.Kind is BranchNodeKind.Ref or BranchNodeKind.Head;
-            mark.DataKey = node.Branch?.Kind == RefKind.Tag ? IconKeys.Label : node.IsFavorite ? IconKeys.StarFilled : IconKeys.Branch;
-            mark.ForegroundKey = node.IsFavorite ? TokenKeys.Vcs_Favorite : node.Branch?.IsCurrent == true || node.Kind == BranchNodeKind.Head ? TokenKeys.ChosenMark : null;
+            mark.IsVisible = node.Kind is BranchNodeKind.Ref or BranchNodeKind.Head or BranchNodeKind.Worktree;
+            mark.DataKey = node.Kind is BranchNodeKind.Worktree ? IconKeys.Explorer : node.Branch?.Kind == RefKind.Tag ? IconKeys.Label : node.IsFavorite ? IconKeys.StarFilled : IconKeys.Branch;
+            mark.ForegroundKey = node.IsFavorite ? TokenKeys.Vcs_Favorite
+                : node.Branch?.IsCurrent == true || node.Kind == BranchNodeKind.Head || node.Worktree is { } shown && vcs.Shows(shown) ? TokenKeys.ChosenMark : null;
             name.Text = node.Title;
             name.Classes.Set(StyleClasses.Strong, node.Kind is BranchNodeKind.Group);
-            tracked.IsVisible = node.Branch is { Kind: RefKind.Local, Upstream: not null };
-            tracked.Text = node.Branch?.Upstream;
+            string? detail = Detail(node);
+            tracked.IsVisible = detail is not null;
+            tracked.Text = detail;
         });
     }
 }

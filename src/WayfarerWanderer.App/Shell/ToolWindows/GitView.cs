@@ -1,4 +1,6 @@
 // From Passenger 494009d7 src/Passenger.App/ToolWindows/GitView.cs, MIT (notices/Passenger/LICENSE).
+// Wayfarer's own beside it: the Stashes tab after the Log (StashesView, from Passenger 914d39e52, which upstream's Commit
+// window holds), and the log's Interactively Rebase from Here asked of the window.
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -8,10 +10,10 @@ using Passenger.Vcs;
 
 namespace WayfarerWanderer.App.Shell.ToolWindows;
 
-/// <summary>The Git tool window: the Log, and a tab beside it for each history Show History opens (a file's, a
-/// folder's, some lines'), each comparison Compare with Current opens and each branch's or stash's files Show Diff with
+/// <summary>The Git tool window: the Log, the Stashes, and a tab after them for each history Show History opens (a file's,
+/// a folder's, some lines'), each comparison Compare with Current opens and each branch's or stash's files Show Diff with
 /// Working Tree lists, its tabs in the window's header. Asked again for the same thing it goes back to its tab; a tab's
-/// × closes it.</summary>
+/// × closes it (the Log's and the Stashes' stay).</summary>
 public sealed class GitView : DockPanel
 {
     private VcsController vcs;
@@ -35,6 +37,42 @@ public sealed class GitView : DockPanel
     /// <summary>The Log of every branch, the first tab.</summary>
     public GitLogView Log { get; }
 
+    private StashesView? stashes;
+
+    /// <summary>The title of the Stashes tab, the second.</summary>
+    public const string StashesTitle = "Stashes";
+
+    /// <summary>The Stashes tab: every stash, its files and what Pop, Apply and Drop do; built as it is first shown or asked for.</summary>
+    public StashesView Stashes => stashes ??= MakeStashes();
+
+    private StashesView MakeStashes()
+    {
+        StashesView made = new(vcs);
+        made.ActionRequested += (_, action) => ActionRequested?.Invoke(this, action);
+        made.DiffRequested += (_, asked) => StashDiffRequested?.Invoke(this, asked);
+        made.Drop = stash => DropStash?.Invoke(stash) ?? Task.CompletedTask;
+        return made;
+    }
+
+    /// <summary>The Stashes tab shown, its list given the keys.</summary>
+    public StashesView ShowStashes()
+    {
+        Show(Stashes);
+        return Stashes;
+    }
+
+    /// <summary>A stash's file to show beside what it was before the stash, from the Stashes tab.</summary>
+    public event EventHandler<(StashInfo Stash, FileChange File)>? StashDiffRequested;
+
+    /// <summary>Drops a stash once the person agrees; the window's.</summary>
+    public Func<StashInfo, Task>? DropStash { get; set; }
+
+    /// <summary>A file of a branch's Show Diff with Working Tree tab to take the branch's version of, whole.</summary>
+    public event EventHandler<(WorkingTreeComparison Compared, FileChange File)>? GetFromRequested;
+
+    /// <summary>A log's Interactively Rebase from Here, from the commit chosen.</summary>
+    public event EventHandler<CommitInfo>? InteractiveRebaseRequested;
+
     /// <summary>The tab shown: the Log, a history, a comparison's upper list or a branch's or stash's files beside the
     /// working tree.</summary>
     public Control Shown { get; private set; }
@@ -43,7 +81,7 @@ public sealed class GitView : DockPanel
     public Control Tabs => tabs;
 
     /// <summary>The tabs' titles, the Log's first.</summary>
-    public IReadOnlyList<string> Titles => ["Log", .. histories.Select(h => h.Title)];
+    public IReadOnlyList<string> Titles => ["Log", StashesTitle, .. histories.Select(h => h.Title)];
 
     /// <summary>The history open for this, if any.</summary>
     public GitLogView? HistoryOf(HistoryScope scope) => histories.FirstOrDefault(h => h.Scope is not null && h.Scope == scope).View as GitLogView;
@@ -66,7 +104,7 @@ public sealed class GitView : DockPanel
 
     /// <summary>Reads the shown tab again: its log (a comparison's two), or its files.</summary>
     public Task RefreshAsync() => Task.WhenAll(Avalonia.LogicalTree.LogicalExtensions.GetSelfAndLogicalDescendants((Control)body.Content!)
-        .Select(tab => tab switch { GitLogView log => log.LoadAsync(), WorkingTreeDiffView files => files.LoadAsync(), _ => Task.CompletedTask }));
+        .Select(tab => tab switch { GitLogView log => log.LoadAsync(), WorkingTreeDiffView files => files.LoadAsync(), StashesView kept => kept.LoadAsync(), _ => Task.CompletedTask }));
 
     public event EventHandler<CommitInfo>? NewBranchRequested;
 
@@ -131,6 +169,8 @@ public sealed class GitView : DockPanel
         WorkingTreeDiffView files = new(vcs, compared);
         files.DiffRequested += (_, change) => WorkingTreeDiffRequested?.Invoke(this, (compared, change));
         files.OpenRequested += (_, path) => OpenRequested?.Invoke(this, path);
+        files.ActionRequested += (_, action) => ActionRequested?.Invoke(this, action);
+        files.GetFromRequested += (_, change) => GetFromRequested?.Invoke(this, (compared, change));
         Grid body = new() { RowDefinitions = new RowDefinitions("Auto,*") };
         body.Children.Add(Explanation(compared.Explanation, 0));
         Grid.SetRow(files, 1);
@@ -159,6 +199,7 @@ public sealed class GitView : DockPanel
         }
         vcs = next;
         Log.Bind(next);
+        stashes?.Bind(next);
         Show(Log);
     }
 
@@ -216,6 +257,7 @@ public sealed class GitView : DockPanel
         view.CherryPickRequested += (_, commit) => CherryPickRequested?.Invoke(this, commit);
         view.RevertRequested += (_, commit) => RevertRequested?.Invoke(this, commit);
         view.NewTagRequested += (_, commit) => NewTagRequested?.Invoke(this, commit);
+        view.InteractiveRebaseRequested += (_, commit) => InteractiveRebaseRequested?.Invoke(this, commit);
         return view;
     }
 
@@ -223,7 +265,7 @@ public sealed class GitView : DockPanel
     {
         Shown = view;
         // One tab in the tree at a time: one out of it reads its history again only when it is next shown.
-        body.Content = view == Log ? view : histories.First(h => h.View == view).Body;
+        body.Content = view == Log || view == stashes ? view : histories.First(h => h.View == view).Body;
         DrawTabs();
     }
 
@@ -231,6 +273,7 @@ public sealed class GitView : DockPanel
     {
         tabs.Clear();
         tabs.Add(Log, "Log");
+        tabs.Add(Stashes, StashesTitle);
         foreach ((HistoryScope? scope, string title, Control view, Control _) in histories)
         {
             ToggleButton tab = tabs.Add(view, title, () => Close(view));

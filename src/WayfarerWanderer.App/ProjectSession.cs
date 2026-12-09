@@ -2,6 +2,7 @@ using Avalonia.Threading;
 using Passenger.Core;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.State;
+using WayfarerWanderer.App.Shell.Vcs;
 using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App;
@@ -44,6 +45,9 @@ public sealed partial class ProjectSession : IAsyncDisposable
             ? null : Path.Combine(Path.GetDirectoryName(cacheFile)!, "gradle-runs.json"));
         RecentCommands = new RecentCommands(cacheFile is null
             ? null : Path.Combine(Path.GetDirectoryName(cacheFile)!, "run-commands.json"));
+        GitKept = new KeptFile<GitKept>(cacheFile is null
+            ? null : Path.Combine(Path.GetDirectoryName(cacheFile)!, "git-kept.json"), () => new GitKept());
+        CommitMessages = new CommitMessages(GitKept);
         importer = new WorkspaceImportSession(cacheFile: cacheFile);
         importer.InputsChanged += () => IdeErrors.Observe(ReimportAsync());
         // Every import leaves a line in the log as it starts and as it ends, whatever ended it, and the window hears both.
@@ -171,6 +175,13 @@ public sealed partial class ProjectSession : IAsyncDisposable
 
     /// <summary>The command lines Run Anything ran here, the latest first.</summary>
     internal RecentCommands RecentCommands { get; }
+
+    /// <summary>What the folder keeps of its Git: the stashes checkouts left to unstash on the way back, and the messages
+    /// committed here.</summary>
+    internal KeptFile<GitKept> GitKept { get; }
+
+    /// <summary>The messages committed from the Commit window, each repository's newest first.</summary>
+    internal CommitMessages CommitMessages { get; }
 
     internal async Task<IReadOnlyList<string>> DiscoverGradleTasksAsync(CancellationToken cancellationToken)
     {

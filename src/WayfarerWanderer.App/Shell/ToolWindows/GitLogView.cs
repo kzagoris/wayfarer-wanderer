@@ -1,9 +1,9 @@
 // From Passenger 8a1df7e4 src/Passenger.App/ToolWindows/GitLogView.cs, MIT (notices/Passenger/LICENSE).
 // Taken from v0.5.1: HEAD's commit chosen as the Log opens; Checkout Revision, Cherry-Pick and Revert Commit asked of the
 // window, which asks about changes in their way; Cherry-Pick greyed on commits the branch has; the filter's keys and
-// words typed on the log (ListFilter). Left at the stamp: New
-// Tag and interactive rebase (see the plan), and the move to Words (Wayfarer's words
-// stay English literals).
+// words typed on the log (ListFilter). Taken from 914d39e52: Interactively Rebase from Here asked of the window, and the
+// commit's files under their folders by the Group By button in the bar. Left at the stamp: the move to Words (Wayfarer's
+// words stay English literals).
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
@@ -111,13 +111,14 @@ public sealed class GitLogView : DockPanel, IOwnKeys
             new Separator(),
             ListMenus.Item("Cherry-Pick", () => CherryPickRequested?.Invoke(this, commit), onHead.Contains(commit.Hash) ? vcs.HasAlready(commit.Hash) : null),
             ListMenus.Item("Revert Commit", () => RevertRequested?.Invoke(this, commit)),
+            ListMenus.Item("Interactively Rebase from Here…", () => InteractiveRebaseRequested?.Invoke(this, commit), vcs.WhyNotInteractiveRebase),
             ListMenus.Sub("Reset Current Branch to Here",
                 ListMenus.Item("Soft: the changes since kept staged", () => ResetRequested?.Invoke(this, (commit, ResetMode.Soft))),
                 ListMenus.Item("Mixed: the changes since kept in the files", () => ResetRequested?.Invoke(this, (commit, ResetMode.Mixed))),
                 ListMenus.Item("Hard: the changes since dropped…", () => ResetRequested?.Invoke(this, (commit, ResetMode.Hard)))),
         ]);
         // A commit's file offers what the Commit window's changed files do.
-        files = new ChangedFileList(() => vcs.Repository, change => Selected is not { } commit ? [] :
+        files = new ChangedFileList(() => vcs, change => Selected is not { } commit ? [] :
         [
             ListMenus.Item("Compare with Local", () => CompareRequested?.Invoke(this, (change.Path, commit, change)), change.Kind is ChangeKind.Deleted ? Refusals.DeletedByCommit : null),
         ]);
@@ -129,6 +130,7 @@ public sealed class GitLogView : DockPanel, IOwnKeys
             }
         };
         files.OpenRequested += (_, path) => OpenRequested?.Invoke(this, path);
+        files.ActionRequested += (_, action) => ActionRequested?.Invoke(this, action);
         details = new TextBox
         {
             [Avalonia.Automation.AutomationProperties.NameProperty] = "Commit details",
@@ -153,7 +155,7 @@ public sealed class GitLogView : DockPanel, IOwnKeys
         // The Branch filter, shown while the log is filtered to a branch, its x showing every branch again.
         branchFilter = new FilterChip("Clear Branch Filter") { Margin = new Thickness(0, 0, Gaps.Normal, 0) };
         branchFilter.Cleared += (_, _) => FilterBranch(null, all: true);
-        Border top = ToolBars.Top(new ToolFlow { Margin = new Thickness(Gaps.Normal, Gaps.Hair), Children = { filter, branchFilter, refresh } });
+        Border top = ToolBars.Top(new ToolFlow { Margin = new Thickness(Gaps.Normal, Gaps.Hair), Children = { filter, branchFilter, refresh, ToolFlow.Spring(), files.GroupBy.Button } });
 
         chosen = new() { RowDefinitions = new RowDefinitions("*,1,*") };
         HairlineDivider between = new(GridResizeDirection.Rows) { [Grid.RowProperty] = 1 };
@@ -279,6 +281,15 @@ public sealed class GitLogView : DockPanel, IOwnKeys
 
     /// <summary>The current branch to move to a commit, in a mode (a hard reset to be agreed to first).</summary>
     public event EventHandler<(CommitInfo Commit, ResetMode Mode)>? ResetRequested;
+
+    /// <summary>Interactively Rebase from Here: the commit chosen and those after it up to HEAD planned in the window's dialog.</summary>
+    public event EventHandler<CommitInfo>? InteractiveRebaseRequested;
+
+    /// <summary>Group By over the chosen commit's files.</summary>
+    public GroupByButton GroupBy => files.GroupBy;
+
+    /// <summary>The chosen commit's files as listed: folders and files, top to bottom.</summary>
+    public IReadOnlyList<ITreeRow> FileRows => files.Rows;
 
     /// <summary>The rows listed, after the filter.</summary>
     public IReadOnlyList<GraphRow> Rows => rows;
@@ -494,7 +505,7 @@ public sealed class GitLogView : DockPanel, IOwnKeys
         SayWhyNoCommit();
         if (Selected is not { } commit || vcs.Repository is not { } repository)
         {
-            files.Files.Clear();
+            files.Show([]);
             details.Text = string.Empty;
             return;
         }
@@ -508,11 +519,7 @@ public sealed class GitLogView : DockPanel, IOwnKeys
         {
             return;
         }
-        files.Files.Clear();
-        foreach (FileChange change in changed)
-        {
-            files.Files.Add(change);
-        }
+        files.Show(changed);
         string refs = commit.Refs.Count > 0 ? $"\n{string.Join(", ", commit.Refs)}" : string.Empty;
         string signed = signature is null ? string.Empty : $"\n{signature.Said}";
         details.Text = $"{message}\n\n{commit.Hash}{refs}\n{commit.Author} <{commit.Email}>\n{commit.Time.ToLocalTime():f}{signed}";

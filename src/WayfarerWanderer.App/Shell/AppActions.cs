@@ -625,13 +625,18 @@ public static class AppActions
     // The Refresh of the windows that read what they show again on asking: no keys of Rider's.
     public const string EndpointsRefresh = "app.endpoints.refresh";
     public const string GitLogRefresh = "app.vcs.refreshLog";
+    public const string StashesRefresh = "app.vcs.refreshStashes";
 
     // Commit Signing…, the Commit window's and the Git menu's: no keys of Rider's.
     public const string CommitSigning = "app.vcs.commitSigning";
     public const string CommitRefresh = "app.vcs.refreshChanges";
 
-    // Rider's ChangesView.GroupBy.Directory, the Commit window's Group By › Directory.
+    // Rider's ChangesView.GroupBy.Directory, Group By › Directory over the Commit window's and the Git window's changed files.
     public const string GroupByDirectory = "app.vcs.groupByDirectory";
+
+    // The Commit window's message history, Rider's Vcs.ShowMessageHistory: no keys in Wayfarer's keymaps (Rider's Ctrl+M is
+    // the commit message's own there), its button in the Commit window's bar.
+    public const string CommitMessageHistory = "app.vcs.commitMessageHistory";
     public const string NuGetRefresh = "app.nuget.refresh";
     public const string NuGetUpdateAll = "app.nuget.updateAll";
     public const string LiveTreeRefresh = "app.liveTree.refresh";
@@ -664,6 +669,7 @@ public static class AppActions
     public const string Annotate = "app.vcs.annotate";
     public const string UpdateProject = "app.vcs.update";
     public const string Fetch = "app.vcs.fetch";
+    public const string UpdateSubmodules = "app.vcs.updateSubmodules";
     public const string Stash = "app.vcs.stash";
     public const string Unstash = "app.vcs.unstash";
     public const string CloneRepository = "app.vcs.clone";
@@ -678,6 +684,12 @@ public static class AppActions
     public const string NewTag = "app.vcs.newTag";
     public const string InteractiveRebase = "app.vcs.interactiveRebase";
     public const string NewWorktree = "app.vcs.newWorktree";
+
+    // Rider's Git.WorkingTrees.Open, Open Worktree…: no keys in any of its keymaps.
+    public const string Worktrees = "app.vcs.worktrees";
+
+    // Rider's Git.Get.From.Branch, Get from Branch or Tag…: no keys in any of its keymaps.
+    public const string GetFromBranch = "app.vcs.getFromBranch";
 
     // Rider's Git.Init, Create Git Repository: no keys in its Visual Studio keymaps or their parents.
     public const string CreateRepository = "app.vcs.createRepository";

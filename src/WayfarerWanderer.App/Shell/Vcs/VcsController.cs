@@ -1,6 +1,8 @@
 // From Passenger 494009d7 src/Passenger.App/Vcs/VcsController.cs, MIT (notices/Passenger/LICENSE): without agents' calls,
 // containers' secrets or .NET's gitignore, its Git folders watched by Wayfarer's own GitWatcher,
 // its change bars' typing pause its own (Wayfarer has no TypingPauses).
+// Taken from 914d39e52: worktrees (New, Open and Remove Worktree), interactive rebase, Update Submodules, the Stashes
+// tab's reads, and the checkout's returning stashes kept with the folder.
 using WayfarerWanderer.App.Shell.Workspace;
 using Passenger.Core;
 using Passenger.Editor;
@@ -184,6 +186,9 @@ public sealed class VcsController : IDisposable
     /// <summary>The changed and new files, as the last status read them, but the unversioned files a test framework wrote
     /// as its own output (<see cref="IgnoredFolders.InToolOutput"/>).</summary>
     public IReadOnlyList<FileChange> Changes { get; private set; } = [];
+
+    /// <summary>The submodules the repository declares, by their full paths, as the last status read them.</summary>
+    public IReadOnlyList<string> Submodules { get; private set; } = [];
 
     /// <summary>The files in conflict, as the last status read them (each also among <see cref="Changes"/>).</summary>
     public IReadOnlyList<GitConflict> Conflicts { get; private set; } = [];
@@ -563,6 +568,7 @@ public sealed class VcsController : IDisposable
             Upstream = null;
             Divergence = null;
             Changes = [];
+            Submodules = [];
             Conflicts = [];
             Merge = MergeState.Idle;
             unstashed = null;
@@ -585,6 +591,7 @@ public sealed class VcsController : IDisposable
             return;
         }
         GitStatus? status = null;
+        IReadOnlyList<string>? submodules = null;
         MergeState? merge = null;
         UInt128? refs = null;
         (int Ahead, int Behind)? divergence = null;
@@ -595,6 +602,7 @@ public sealed class VcsController : IDisposable
             await indexed;
             begun = ++readsBegun;
             status = await repository.StatusAsync();
+            submodules = await repository.SubmodulesAsync();
             merge = await repository.MergeStateAsync(status.Branch, status.Head);
             refs = history ? await repository.RefsAsync() : null;
             divergence = await DivergenceAsync(repository, status, refs ?? knownHistory?.Refs);
@@ -631,6 +639,7 @@ public sealed class VcsController : IDisposable
             Divergence = divergence;
             Changes = status.Changes;
             Conflicts = status.Conflicts;
+            Submodules = submodules ?? [];
             Merge = merge ?? MergeState.Idle;
             if (Conflicts.Count == 0 && begun > readsBeforeUnstash)
             {
@@ -1205,6 +1214,48 @@ public sealed class VcsController : IDisposable
             : Report(fetched.Succeeded, fetched.Succeeded ? "Fetched" : $"Fetch failed: {fetched.Message}");
     }
 
+    /// <summary>Why Update Submodules cannot run: no repository, a folder not trusted (it reaches remotes and checks out
+    /// what they hold), or no submodule declared; null where it can.</summary>
+    public string? WhyNotUpdateSubmodules => git is null ? NoRepository : WhyNotRemote ?? (Submodules.Count == 0 ? "The repository has no submodules" : null);
+
+    /// <summary>Update Submodules: each submodule checked out at the commit the repository records, one not yet set up
+    /// cloned first, and theirs in turn, the open files saved first and read again after.</summary>
+    public async Task<VcsOutcome> UpdateSubmodulesAsync()
+    {
+        UiThread.Check();
+        if (WhyNotUpdateSubmodules is { } refused)
+        {
+            return Report(false, refused);
+        }
+        if (git is not { } repository)
+        {
+            return Report(false, NoRepository);
+        }
+        if (!Begin(AppActions.UpdateSubmodules, "Updating the submodules…", out Working? work, stoppable: true))
+        {
+            return Report(false, UnderWay(AppActions.UpdateSubmodules));
+        }
+        using Working? held = work;
+        // One change to the tree at a time, as Update Project and a checkout are, through the read after it.
+        return await OneAtATimeAsync(async () =>
+        {
+            if (await SavedFirstAsync(work) is { } unsaved)
+            {
+                return Report(false, unsaved);
+            }
+            GitResult? updated;
+            // Named until Git is read again, so the folder watcher has heard of what it changed.
+            using (Activity?.Invoke("Update Submodules"))
+            {
+                updated = await RemoteAsync(work, repository.UpdateSubmodulesAsync);
+                ReloadOpenFiles();
+                await RefreshAsync();
+            }
+            return updated is null ? Report(false, "Update Submodules stopped")
+                : Report(updated.Succeeded, updated.Succeeded ? "Submodules updated" : $"Update Submodules failed: {updated.Message}");
+        }, refused => refused);
+    }
+
     /// <summary>Begins an operation's work in the window, saying its first stage: false when one of its kind is under way
     /// already. Only what goes to a remote is <paramref name="stoppable"/>: Stop ends git there, which leaves the tree
     /// as it was, where ending a change to the tree could leave it halfway.</summary>
@@ -1582,11 +1633,20 @@ public sealed class VcsController : IDisposable
     /// <summary>What a stash a checkout made says, beside the branch git names it was made on.</summary>
     public static string StashedFor(string to) => $"Changes left as {to} was checked out";
 
-    /// <summary>The stashes a checkout made that are unstashed as the branch they were made on is checked out again, while
-    /// the window is open: by the repository's top, the branch left and the stash's commit.</summary>
+    /// <summary>The stashes a checkout made that are unstashed as the branch they were made on is checked out again: by
+    /// the repository's top, the branch left and the stash's commit. Kept with the folder's state where the window keeps
+    /// them (<see cref="ReturningChanged"/>, <see cref="KeepReturning"/>), so a restart in between still unstashes.</summary>
     public IReadOnlyList<(string Repository, string Branch, string Stash)> Returning => returning;
 
     private List<(string Repository, string Branch, string Stash)> returning = [];
+
+    /// <summary>Raised as <see cref="Returning"/> changes, one stash added (in place of any for the same repository and
+    /// branch) or taken, for the folder to keep it: each change made over what the folder keeps then, so another window's
+    /// meanwhile stays.</summary>
+    public event EventHandler<ReturningChange>? ReturningChanged;
+
+    /// <summary>The stashes kept from an earlier window of the folder, unstashed as their branches are checked out again.</summary>
+    public void KeepReturning(IEnumerable<(string Repository, string Branch, string Stash)> kept) => returning = [.. kept];
 
     /// <summary>Has <paramref name="stash"/> unstashed as <paramref name="branch"/> is checked out again here.</summary>
     public void ReturnOnCheckout(string branch, StashInfo stash)
@@ -1594,6 +1654,7 @@ public sealed class VcsController : IDisposable
         if (git is { } repository)
         {
             returning = [.. returning.Where(r => !(r.Repository == repository.Root && r.Branch == branch)), (repository.Root, branch, stash.Commit)];
+            ReturningChanged?.Invoke(this, new ReturningChange(repository.Root, branch, stash.Commit, Added: true));
         }
     }
 
@@ -1607,6 +1668,7 @@ public sealed class VcsController : IDisposable
         }
         string kept = returning[at].Stash;
         returning.RemoveAt(at);
+        ReturningChanged?.Invoke(this, new ReturningChange(repository.Root, branch, kept, Added: false));
         return (await StashesAsync()).FirstOrDefault(s => s.Commit == kept);
     }
 
@@ -1641,6 +1703,166 @@ public sealed class VcsController : IDisposable
             return Task.FromResult(Report(false, "Rebase is not possible in the detached HEAD state"));
         }
         return SignedSwitchAsync((repository, signer) => repository.RebaseAsync(current, branch.Name, signer), $"Checked out {branch.Name} and rebased it on {current}", "Git rebase", "Rebase stopped due to conflicts");
+    }
+
+    /// <summary>Why Interactively Rebase from Here cannot plan a rebase now: no working tree, or git in the middle of
+    /// something; null where it can.</summary>
+    public string? WhyNotInteractiveRebase => git is null ? NoRepository
+        : Merge.UnderWay is { } underWay ? $"{underWay.Shown}: it is finished or aborted first"
+        : IsBusy ? "Git is still busy with the last change"
+        : null;
+
+    /// <summary>Interactively Rebase from Here's plan: <paramref name="from"/> and the commits after it up to HEAD, each
+    /// picked, with the repository and the branch it is planned on (<see cref="RebaseTarget"/>); or why there is none.</summary>
+    public async Task<(RebasePlan? Plan, RebaseTarget? Target, string? WhyNot)> RebasePlanAsync(CommitInfo from)
+    {
+        UiThread.Check();
+        if (WhyNotInteractiveRebase is { } refused)
+        {
+            return (null, null, refused);
+        }
+        Git repository = git!;
+        string? branch = await repository.BranchAsync();
+        (RebasePlan? plan, Words? why) = await repository.RebasePlanAsync(from.Hash);
+        return (plan, plan is null ? null : new RebaseTarget(repository.Root, branch), why?.Shown);
+    }
+
+    /// <summary>Where a planned rebase will stop for conflicts, foreseen off the window's thread by replaying it
+    /// (<see cref="Git.ConflictsAheadAsync"/>); null where git cannot say, or there is no repository.</summary>
+    public Task<IReadOnlyList<ForeseenConflict>?> ConflictsAheadAsync(RebasePlan plan, CancellationToken cancel)
+    {
+        UiThread.Check();
+        return git is { } repository ? BackgroundWork.Run(() => repository.ConflictsAheadAsync(plan, cancel), cancel) : Task.FromResult<IReadOnlyList<ForeseenConflict>?>(null);
+    }
+
+    /// <summary>An interactive rebase as planned, held as its action's work: one change in Local History, stopping where git
+    /// does, at an edit or for conflicts (the Conflicts dialog). Git runs this build's own executable as its sequence
+    /// editor, which writes the planned steps over git's (<see cref="RebaseTodo"/>). Run only on the repository and the
+    /// branch it was planned on (<paramref name="planned"/>, from <see cref="RebasePlanAsync"/>): another checked out
+    /// meanwhile (in a terminal, another window) is said and nothing runs.</summary>
+    public async Task<VcsOutcome> InteractiveRebaseAsync(RebasePlan plan, RebaseTarget planned)
+    {
+        if ((WhyNotInteractiveRebase ?? plan.WhyNot?.Shown) is { } refused)
+        {
+            return Report(false, refused);
+        }
+        if (git is not { } repository || !PathNames.Same(repository.Root, planned.Repository))
+        {
+            return Report(false, "The window left the repository the rebase was planned in");
+        }
+        if (await repository.BranchAsync() is var now && now != planned.Branch)
+        {
+            return Report(false, $"{now ?? "A detached HEAD"} is checked out now, not {planned.Branch ?? "the detached HEAD"} the rebase was planned on: plan it again");
+        }
+        if (!Begin(AppActions.InteractiveRebase, "Rebasing…", out Working? work))
+        {
+            return Report(false, UnderWay(AppActions.InteractiveRebase));
+        }
+        using Working? held = work;
+        string branch = Branch ?? "HEAD";
+        int made = plan.Outcome().Count;
+        return await SignedSwitchAsync((repository, signer) => repository.InteractiveRebaseAsync(plan, Product.Program, signer),
+            $"Rebased {branch} as planned, making {Plural.Of(made, "commit")} of the {plan.Commits.Count}", "Git rebase", "Rebase stopped due to conflicts");
+    }
+
+    /// <summary>The repository's working trees, the main one first; none outside a working tree.</summary>
+    public async Task<IReadOnlyList<WorktreeInfo>> WorktreesAsync() => git is { } repository ? await repository.WorktreesAsync() : [];
+
+    /// <summary>Whether a working tree is the one the window shows.</summary>
+    public bool Shows(WorktreeInfo worktree) => git is { } repository && PathNames.Same(PathNames.Canonical(worktree.Folder), repository.Root);
+
+    /// <summary>Why Open Worktree… has nothing to offer: no working tree, or none but this one.</summary>
+    public string? WhyNotOpenWorktree => git is not { } repository ? NoRepository : repository.HasLinkedWorktrees ? null : "The repository has no other worktree";
+
+    /// <summary>Why New Worktree… cannot add one: no working tree, or a folder not trusted, where checking a branch out
+    /// would run the repository's filters and hooks.</summary>
+    public string? WhyNotNewWorktree => git is null ? NoRepository : WhyNotRemote;
+
+    /// <summary>New Worktree…'s plan carried out, held as its action's work: a branch checked out in a folder of its own,
+    /// made first where it is new; told in words that say what a worktree is.</summary>
+    public async Task<VcsOutcome> AddWorktreeAsync(WorktreePlan plan)
+    {
+        UiThread.Check();
+        if (WhyNotNewWorktree is { } refused)
+        {
+            return Report(false, refused);
+        }
+        if (!Begin(AppActions.NewWorktree, $"Checking {plan.Branch} out in {Path.GetFileName(plan.Folder)}…", out Working? work))
+        {
+            return Report(false, UnderWay(AppActions.NewWorktree));
+        }
+        using Working? held = work;
+        GitResult added = await git!.AddWorktreeAsync(plan);
+        await RefreshAsync();
+        return added.Succeeded
+            ? Report(true, $"Checked {plan.Branch} out in the worktree {PathNames.Shown(plan.Folder, null)}: its own files, sharing this repository's commits and branches")
+            : Report(false, $"No worktree was made for {plan.Branch}: {added.Message}");
+    }
+
+    /// <summary>How many commits a detached working tree's HEAD holds that no branch, tag or remote's branch does, which go
+    /// with it once it is removed (until git cleans them up); none for a worktree on a branch.</summary>
+    public async Task<int> OrphanedByAsync(WorktreeInfo worktree)
+    {
+        if (git is not { } repository || worktree.BranchName is not null || worktree.Head is not { } head)
+        {
+            return 0;
+        }
+        (IReadOnlyList<BranchInfo> refs, _) = await repository.BranchTreeAsync();
+        IReadOnlyList<CommitInfo> only = await repository.LogAsync(revisions: [head, .. refs.Select(r => r.Hash).Distinct(StringComparer.Ordinal).Select(h => "^" + h)]);
+        return only.Count;
+    }
+
+    /// <summary>How many files a working tree has changed or new; null where git could not say (its folder gone).</summary>
+    public async Task<int?> WorktreeChangesAsync(WorktreeInfo worktree) =>
+        git is { } repository && worktree.Gone is null ? await repository.WorktreeChangesAsync(worktree.Folder) : null;
+
+    /// <summary>A working tree removed: its folder moved to the Trash, its changes no commit holds with it (none where the
+    /// folder is gone already), then forgotten by git; told where the folder went. Its branch and commits stay.</summary>
+    public async Task<VcsOutcome> RemoveWorktreeAsync(WorktreeInfo worktree)
+    {
+        UiThread.Check();
+        if (git is not { } repository)
+        {
+            return Report(false, NoRepository);
+        }
+        // Read again as it is now: locked, made the main one, or shown here since the person was asked, it stays.
+        IReadOnlyList<WorktreeInfo> now = await repository.WorktreesAsync();
+        if (now.FirstOrDefault(w => PathNames.Same(PathNames.Canonical(w.Folder), PathNames.Canonical(worktree.Folder))) is not { } current)
+        {
+            return Report(false, $"{worktree.Name} is no longer a worktree of this repository");
+        }
+        if (current.IsMain)
+        {
+            return Report(false, $"{current.Name} is the repository's main worktree, which holds the repository itself");
+        }
+        if (current.Locked is { } reason)
+        {
+            return Report(false, reason.Length > 0 ? $"{current.Name} is locked: {reason}" : $"{current.Name} is locked");
+        }
+        if (Shows(current))
+        {
+            return Report(false, $"This window shows {current.Name}: open another to remove it");
+        }
+        worktree = current;
+        Trashed? went = null;
+        if (worktree.Gone is null)
+        {
+            try
+            {
+                went = await BackgroundWork.Run(() => Trash.Move(worktree.Folder));
+            }
+            catch (Exception refused) when (refused is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+            {
+                return Report(false, $"The worktree {worktree.Name} was not removed: its folder could not be moved to the Trash: {refused.Message}");
+            }
+        }
+        GitResult forgot = await repository.ForgetWorktreeAsync(worktree.Folder);
+        await RefreshAsync();
+        string gone = worktree.Gone is not null ? $"Forgot the worktree {worktree.Name}"
+            : went is null ? $"Moved to the Trash the folder of the worktree {worktree.Name}"
+            : $"Moved to the Trash, as {PathNames.Shown(went.At, null)}, the folder of the worktree {worktree.Name}";
+        return !forgot.Succeeded ? Report(false, $"{gone}, but git did not forget it: {forgot.Message}")
+            : Report(true, worktree.BranchName is { } branch ? $"{gone}; {branch} and its commits stay" : gone);
     }
 
     /// <summary>Rename of a local branch.</summary>
@@ -2049,6 +2271,19 @@ public sealed class VcsController : IDisposable
     /// <summary>Drops a stash, the one of its commit wherever the list now has it.</summary>
     public Task<VcsOutcome> DropStashAsync(StashInfo stash) =>
         SwitchAsync(repository => repository.DropStashAsync(stash), $"Dropped {stash.Message}", "Git stash");
+
+    /// <summary>Whether a path is a symbolic link in a revision, whose text is a link's target, never a file's.</summary>
+    public async Task<bool> IsLinkAtAsync(string revision, string path) => git is { } repository && await repository.IsLinkAtAsync(revision, path);
+
+    /// <summary>Why git cannot write these files out of a revision here: in a folder not trusted, one it stores through a
+    /// filter, which runs only once the folder is trusted; null where it can.</summary>
+    public async Task<string?> WhyNotWrittenOutAsync(IReadOnlyList<string> paths) => git is { } repository ? (await repository.WhyNotWrittenOutAsync(paths))?.Shown : null;
+
+    /// <summary>The files a stash holds (its new files among them), as the Stashes tab lists them.</summary>
+    public async Task<IReadOnlyList<FileChange>> StashFilesAsync(StashInfo stash) => git is { } repository ? await repository.StashFilesAsync(stash) : [];
+
+    /// <summary>The stash of <paramref name="stash"/>'s commit where the list has it now, or null where it is gone.</summary>
+    public async Task<StashInfo?> StashNowAsync(StashInfo stash) => git is { } repository ? await repository.StashNowAsync(stash) : null;
 
     /// <summary>Whether git's index holds changes beyond moves Passenger keeps there, staged by the person or another of
     /// git's tools: a commit then takes what the index holds, the Commit window listing those changes apart. Never while
@@ -2784,4 +3019,17 @@ public sealed record CommitResult(VcsOutcome Commit, CommitInfo? Made, VcsOutcom
 
 /// <summary>A tag's push: its outcome, and whether the remote refused it for having its own tag of the name, which the
 /// window asks to replace.</summary>
+/// <summary>A change to the stashes a checkout left to unstash on the way back: one added for a repository's branch (in
+/// place of any it had), or taken.</summary>
+public sealed record ReturningChange(string Repository, string Branch, string Stash, bool Added)
+{
+    /// <summary>The stashes kept, this change made over them.</summary>
+    public List<ReturningStash> Over(IEnumerable<ReturningStash> kept) => Added
+        ? [.. kept.Where(r => !(PathNames.Same(r.Repository, Repository) && r.Branch == Branch)), new ReturningStash(Repository, Branch, Stash)]
+        : [.. kept.Where(r => !(PathNames.Same(r.Repository, Repository) && r.Branch == Branch && r.Stash == Stash))];
+}
+
+/// <summary>Where an interactive rebase was planned: the repository's top and the branch checked out (null, detached).</summary>
+public sealed record RebaseTarget(string Repository, string? Branch);
+
 public sealed record TagPush(VcsOutcome Outcome, bool RemoteHasAnother);

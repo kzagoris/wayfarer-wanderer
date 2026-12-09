@@ -1,7 +1,8 @@
 // From Passenger 494009d7 src/Passenger.App/ToolWindows/CommitView.cs, MIT (notices/Passenger/LICENSE).
 // Taken from v0.5.1: a group kept across a refresh only with its depth and name, and the branch line's count and
-// resolve kept whole as it narrows; Amend greyed during a merge or a cherry-pick. Left at the stamp: Stashes, several repositories, the
-// message history, Next Difference across files, and the move to Words.
+// resolve kept whole as it narrows; Amend greyed during a merge or a cherry-pick. Taken from 914d39e52: the message
+// history's button and the message committed told to the window. Left at the stamp: Stashes (the Git window's tab in
+// Wayfarer), several repositories, Next Difference across files, and the move to Words.
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -210,7 +211,7 @@ public sealed class CommitView : DockPanel, IOwnKeys
     private readonly Button commit;
     private readonly Button commitAndPush;
     private readonly Button rollback;
-    private readonly Button groupBy;
+    private readonly GroupByButton groupBy;
 
     /// <summary>Whether the list was last filled grouped by directory.</summary>
     private bool grouped;
@@ -247,7 +248,7 @@ public sealed class CommitView : DockPanel, IOwnKeys
     {
         vcs = git;
         rollback = ToolButtons.Of(IconKeys.Rollback, "Rollback", RollbackChosenOrSelected);
-        groupBy = ToolButtons.Of(IconKeys.GroupBy, "Group By", ShowGroupBy);
+        groupBy = new GroupByButton(() => vcs.GroupsByDirectory, action => ActionRequested?.Invoke(this, action));
         list = new TreeList
         {
             Classes = { StyleClasses.Tree },
@@ -416,6 +417,7 @@ public sealed class CommitView : DockPanel, IOwnKeys
             {
                 ToolButtons.Of(AppActions.CommitRefresh, IconKeys.Rerun, "Refresh", action => ActionRequested?.Invoke(this, action)),
                 rollback,
+                ToolButtons.Of(AppActions.CommitMessageHistory, IconKeys.History, "Commit Message History", action => ActionRequested?.Invoke(this, action)),
                 ToolButtons.Of(AppActions.ShowDiff, IconKeys.Diff, "Show Diff", _ =>
                 {
                     if (list.SelectedItem is CommitRow row)
@@ -423,7 +425,7 @@ public sealed class CommitView : DockPanel, IOwnKeys
                         DiffRequested?.Invoke(this, row.Change.Path);
                     }
                 }),
-                groupBy,
+                groupBy.Button,
             },
         };
         Border top = ToolBars.Top(tools);
@@ -472,21 +474,7 @@ public sealed class CommitView : DockPanel, IOwnKeys
     }
 
     /// <summary>The Group By menu while it is open, for a test to choose in.</summary>
-    public ContextMenu? GroupByMenu { get; private set; }
-
-    /// <summary>Group By's menu: Directory, ticked while the files are listed under their folders.</summary>
-    private void ShowGroupBy()
-    {
-        GroupByMenu?.Close();
-        ContextMenu menu = new()
-        {
-            ItemsSource = (Control[])[ListMenus.Toggle("Directory", vcs.GroupsByDirectory, _ => ActionRequested?.Invoke(this, AppActions.GroupByDirectory), action: AppActions.GroupByDirectory)],
-            Placement = PlacementMode.BottomEdgeAlignedLeft,
-        };
-        GroupByMenu = menu;
-        menu.Closed += (_, _) => GroupByMenu = GroupByMenu == menu ? null : GroupByMenu;
-        menu.Open(groupBy);
-    }
+    public ContextMenu? GroupByMenu => groupBy.OpenMenu;
 
     /// <summary>Reads git's config for how commits are signed and says it: Sign with the key, checked as the config has it
     /// unless the person turned it over for this commit; off with no key to sign with. Sign-off as the folder keeps it.</summary>
@@ -750,6 +738,18 @@ public sealed class CommitView : DockPanel, IOwnKeys
         set => message.Text = value;
     }
 
+    /// <summary>A commit made from the window, by its repository's top and the message it was made with, which the folder
+    /// keeps for the message history.</summary>
+    public event EventHandler<(string Repository, string Message)>? Committed;
+
+    /// <summary>A message taken from the history: the message box given it whole, and the keys, its caret at its end.</summary>
+    public void TakeMessage(string taken)
+    {
+        message.Text = taken;
+        message.CaretIndex = taken.Length;
+        FocusMessage();
+    }
+
     public bool Amend
     {
         get => amend.IsChecked == true;
@@ -776,6 +776,9 @@ public sealed class CommitView : DockPanel, IOwnKeys
             return false;
         }
         Dictionary<string, PartialCommit> partial = Partial();
+        // What the commit is made with, as it is asked for: the message box or the folder may change while it runs.
+        string committing = Message;
+        string? committedIn = vcs.Repository?.Root;
         string? first = movesOffer.IsVisible && movesFirst.IsChecked == true && !Amend
             ? (movesMessage.Text is { } typed && typed.Trim().Length > 0 ? typed : movesWritten) : null;
         CommitResult made = staging ? await vcs.CommitAsync(Chosen, Message, Amend, push, signing: Signing, staged: true)
@@ -790,6 +793,10 @@ public sealed class CommitView : DockPanel, IOwnKeys
         foreach (CommitRow row in Files.Where(r => partial.TryGetValue(r.Change.Path, out PartialCommit? submitted) && ReferenceEquals(r.Partial, submitted)))
         {
             row.IsChosen = false;
+        }
+        if (committedIn is not null)
+        {
+            Committed?.Invoke(this, (committedIn, committing));
         }
         beforeAmend = null;
         amend.IsChecked = false;

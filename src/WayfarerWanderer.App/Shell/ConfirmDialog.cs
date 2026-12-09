@@ -17,6 +17,7 @@ public sealed class ConfirmDialog : IdeWindow
 
     public ConfirmDialog(string title, string text, string yes, string no = "Cancel", Control? detail = null, bool offersNotAgain = false)
     {
+        Text = text;
         confirm = DialogFooter.Default(yes);
         confirm.AddHandler(InputElement.KeyDownEvent, (_, e) =>
         {
@@ -36,6 +37,9 @@ public sealed class ConfirmDialog : IdeWindow
         DialogFooter.Question(this, title, [words, .. detail is null ? [] : new[] { detail }],
             DialogFooter.Of(confirm, DialogFooter.Cancel(() => Answer(false), no)), notAgain);
     }
+
+    /// <summary>What it asks, as its words say it.</summary>
+    public string Text { get; }
 
     /// <summary>Whether Don't ask again is ticked, which the asker keeps only as the person agrees, never on a Cancel.</summary>
     public bool NotAgain => notAgain?.IsChecked == true;

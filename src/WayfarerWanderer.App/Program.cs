@@ -162,6 +162,12 @@ internal static class Program
         {
             return signed;
         }
+        // Run by git as an interactive rebase's sequence editor: the planned steps written over git's, nothing of the IDE
+        // started.
+        if (!attaching && Passenger.Vcs.RebaseTodo.Write(args) is int planned)
+        {
+            return planned;
+        }
         // What the copy's place says, before anything reads the state folder it may be: fatal where a marker is malformed.
         try
         {

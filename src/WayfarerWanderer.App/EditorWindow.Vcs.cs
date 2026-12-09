@@ -81,7 +81,12 @@ public sealed partial class EditorWindow
         Vcs.Message += (_, message) => StatusText = message;
         Vcs.Changed += (_, _) => OnVcsChanged();
         Vcs.ConflictsFound += (_, _) => ShowConflicts();
+        // The stashes a checkout left to unstash on the way back are kept with the folder, so a restart still unstashes them.
+        Vcs.ReturningChanged += (_, change) => Session?.GitKept.Change(kept => kept with { Returning = change.Over(kept.Clamped().Returning) });
         AddVcsActions();
+        AddWorktrees();
+        AddStashes();
+        AddGetFromBranch();
         // Back from another program, the open files take what it changed on disk, and Git is read again.
         Activated += (_, _) =>
         {
@@ -117,6 +122,7 @@ public sealed partial class EditorWindow
         view.MergeRequested += (_, path) => IdeErrors.Observe(MergeAsync(path));
         view.StageRequested += (_, asked) => IdeErrors.Observe(StageFilesAsync(asked.Changes, asked.Stage));
         view.Confirm = (title, text, yes) => new ConfirmDialog(title, text, yes).ShowDialog<bool>(this);
+        view.Committed += (_, made) => Session?.CommitMessages.Committed(made.Repository, made.Message);
         return view;
     }
 
@@ -136,8 +142,16 @@ public sealed partial class EditorWindow
         view.CherryPickRequested += (_, commit) => IdeErrors.Observe(CherryPickAsync(commit));
         view.RevertRequested += (_, commit) => IdeErrors.Observe(RevertCommitAsync(commit));
         view.NewTagRequested += (_, commit) => IdeErrors.Observe(ShowNewTagAsync(commit.Hash));
+        view.InteractiveRebaseRequested += (_, commit) => IdeErrors.Observe(InteractiveRebaseAsync(commit));
+        view.StashDiffRequested += (_, asked) => IdeErrors.Observe(ShowStashDiffAsync(asked.Stash, asked.File));
+        view.DropStash = AskDropStashAsync;
+        view.GetFromRequested += (_, chosen) => IdeErrors.Observe(GetFromAsync(chosen.Compared.Revision, chosen.Compared.Name, [(chosen.File.Path, chosen.File.From ?? chosen.File.Path)]));
         if (view.Log.Branches is { } branches)
         {
+            branches.NewWorktreeRequested += (_, from) => IdeErrors.Observe(ShowNewWorktreeAsync(from));
+            branches.OpenWorktreeRequested += (_, asked) => OpenWorktree(asked.Worktree.Folder, asked.NewWindow);
+            branches.RemoveWorktreeRequested += (_, worktree) => IdeErrors.Observe(RemoveWorktreeAsync(worktree));
+            branches.WhyNotRemoveWorktree = WhyNotRemoveWorktree;
             branches.NewBranchRequested += (_, from) =>
                 Ask(ClosingAsking(new NamePopup($"New Branch from {from.Name}", from.Kind == RefKind.Remote ? from.Name[(from.Name.IndexOf('/') + 1)..] : string.Empty,
                     async name => (await NewBranchFromAsync(name, from))?.Problem)));
@@ -197,6 +211,10 @@ public sealed partial class EditorWindow
     {
         Unwatch();
         await Vcs.OpenAsync(root);
+        if (Session is { } opened && PathNames.Same(opened.Root, root))
+        {
+            Vcs.KeepReturning(opened.GitKept.Value.Clamped().Returning.Select(r => (r.Repository, r.Branch, r.Stash)));
+        }
         // A window closing, or gone on to another folder, while Git looked: nothing is watched for it.
         if (!vcsClosed && Session is { } session && PathNames.Same(session.Root, root))
         {
@@ -369,6 +387,7 @@ public sealed partial class EditorWindow
         Add(AppActions.ManageRemotes, "Manage Remotes…", () => ShowRemotes());
         Add(AppActions.UpdateProject, "Update Project…", () => IdeErrors.Observe(Vcs.UpdateAsync()), remote: true);
         Add(AppActions.Fetch, "Fetch", () => IdeErrors.Observe(Vcs.FetchAsync()), remote: true);
+        Add(AppActions.UpdateSubmodules, "Update Submodules", () => IdeErrors.Observe(Vcs.UpdateSubmodulesAsync()), () => Vcs.WhyNotUpdateSubmodules, remote: true);
         Add(AppActions.Branches, "Branches…", ShowAllBranches);
         // At the commit chosen in the Git log where the log has the keys, else at HEAD; the dialog takes any other.
         Add(AppActions.NewTag, "New Tag…", () => IdeErrors.Observe(ShowNewTagAsync(
@@ -413,6 +432,18 @@ public sealed partial class EditorWindow
         Actions.Registry.Add(new IdeAction(AppActions.CommitRefresh, "Refresh Changes", "Git", _ => IdeErrors.Observe(Vcs.RefreshAsync()))
         {
             WhyNot = _ => Vcs.Repository is null ? Vcs.NoRepository : null,
+        });
+        // The Commit window's message history: the messages committed here, the one chosen taken into the message.
+        Actions.Registry.Add(new IdeAction(AppActions.CommitMessageHistory, "Commit Message History", "Git", _ => ShowCommitMessageHistory())
+        {
+            WhyNot = _ => WhyNoCommitMessages(),
+        });
+        // From the commit chosen in the Git log, the commits after it up to HEAD planned in the Interactive Rebase dialog.
+        Actions.Registry.Add(new IdeAction(AppActions.InteractiveRebase, "Interactively Rebase from Here…", "Git", _ => IdeErrors.Observe(InteractiveRebaseAsync(gitView!.Log.Selected!)))
+        {
+            WhyNot = _ => Session is null ? Refusals.NoFolder : Vcs.WhyNotInteractiveRebase
+                ?? (gitView?.Log.Selected is null ? "Choose the oldest commit to rebase in the Git log first" : null),
+            Words = ["Rebase", "Squash", "Reword", "Fixup"],
         });
         Actions.Registry.Add(new IdeAction(AppActions.GitLogRefresh, "Refresh Git Log", "Git", _ =>
         {
@@ -484,6 +515,69 @@ public sealed partial class EditorWindow
     private static string? WhyNotJump(DiffView diff) => diff.Source is { } file && File.Exists(file) ? null : $"{Path.GetFileName(diff.Source)} is not on disk";
 
     // Branches, stashes and resets.
+
+    /// <summary>Why the message history has nothing to offer: no repository, or nothing committed from the Commit window yet.</summary>
+    private string? WhyNoCommitMessages() =>
+        Session is not { } session ? Refusals.NoFolder
+        : Vcs.Repository is not { } repository ? Vcs.NoRepository
+        : session.CommitMessages.Of(repository.Root).Count == 0 ? "No message has been committed from the Commit window yet"
+        : null;
+
+    /// <summary>Commit Message History: the messages committed in the repository, newest first, the one chosen put in the
+    /// Commit window's message whole; null, said, where none was committed yet.</summary>
+    public MessageHistoryPopup? ShowCommitMessageHistory()
+    {
+        if (WhyNoCommitMessages() is { } refused)
+        {
+            StatusText = refused;
+            return null;
+        }
+        MessageHistoryPopup popup = new(Session!.CommitMessages.Of(Vcs.Repository!.Root));
+        ShowSearch(popup, popup, chosen =>
+        {
+            if (chosen is not null)
+            {
+                ToolDock.Show(ToolWindowIds.Commit);
+                CommitView.TakeMessage(chosen);
+            }
+        });
+        return popup;
+    }
+
+    private InteractiveRebaseDialog? interactiveRebaseDialog;
+
+    /// <summary>The Interactive Rebase dialog while it is open.</summary>
+    public InteractiveRebaseDialog? InteractiveRebaseWindow => interactiveRebaseDialog;
+
+    /// <summary>Interactively Rebase from Here: the commits from <paramref name="from"/> up to HEAD planned in the Interactive
+    /// Rebase dialog, and the plan it closes with run, stopping where git stops.</summary>
+    public async Task InteractiveRebaseAsync(CommitInfo from)
+    {
+        VcsController vcs = Vcs;
+        RebasePlan? plan;
+        RebaseTarget? target;
+        string? onto = null;
+        using (Actions.Registry.Work.Begin(AppActions.InteractiveRebase, "Reading the commits…"))
+        {
+            (plan, target, string? why) = await vcs.RebasePlanAsync(from);
+            if (plan is null || target is null)
+            {
+                StatusText = why ?? "No commits to rebase";
+                return;
+            }
+            if (plan.Base is { } upon && vcs.Repository is { } repository)
+            {
+                onto = $"{GitHashes.Short(upon)} {(await repository.MessageAsync(upon)).Split('\n')[0]}";
+            }
+        }
+        InteractiveRebaseDialog dialog = new(plan, vcs.Branch ?? "Detached HEAD", onto, vcs.ConflictsAheadAsync);
+        interactiveRebaseDialog = dialog;
+        dialog.Closed += (_, _) => interactiveRebaseDialog = interactiveRebaseDialog == dialog ? null : interactiveRebaseDialog;
+        if (await dialog.ShowDialog<RebasePlan?>(this) is { } planned && vcs == Vcs)
+        {
+            await vcs.InteractiveRebaseAsync(planned, target);
+        }
+    }
 
     /// <summary>Branches…: the Git window's branches panel, its search box given the keys.</summary>
     private void ShowAllBranches()
