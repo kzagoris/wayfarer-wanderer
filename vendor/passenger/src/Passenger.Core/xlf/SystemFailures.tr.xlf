@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<xliff xmlns="urn:oasis:names:tc:xliff:document:1.2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="1.2" xsi:schemaLocation="urn:oasis:names:tc:xliff:document:1.2 xliff-core-1.2-transitional.xsd">
+  <file datatype="xml" source-language="en" target-language="tr" original="../SystemFailures.resx">
+    <body>
+      <trans-unit id="NotFound">
+        <source>{path} was not found</source>
+        <target state="translated" state-qualifier="leveraged-mt">{path} bulunamadı</target>
+        <note>Why something failed, said in place of .NET's own message, as a sentence of its own or after a colon: a file it needed is not there; {path} the file's path.</note>
+      </trans-unit>
+      <trans-unit id="FolderOnTheWayNotFound">
+        <source>A folder on the way to {path} does not exist</source>
+        <target state="translated" state-qualifier="leveraged-mt">{path} yolundaki bir klasör yok</target>
+        <note>Why something failed, said in place of .NET's own message, as a sentence of its own or after a colon: one of the folders the path goes through is not there; {path} the path.</note>
+      </trans-unit>
+      <trans-unit id="AccessDenied">
+        <source>The system denies access to {path}</source>
+        <target state="translated" state-qualifier="leveraged-mt">Sistem {path} erişimini reddediyor</target>
+        <note>Why something failed, said in place of .NET's own message, as a sentence of its own or after a colon: the system refused Passenger reading or writing the file or folder; {path} its path.</note>
+      </trans-unit>
+      <trans-unit id="TooLong">
+        <source>{path} is too long a path, or a name in it is too long</source>
+        <target state="translated" state-qualifier="leveraged-mt">{path} çok uzun bir yol ya da içindeki bir ad çok uzun</target>
+        <note>Why something failed, said in place of .NET's own message, as a sentence of its own or after a colon: the system refuses the path for its length; {path} the path.</note>
+      </trans-unit>
+      <trans-unit id="InUse">
+        <source>{path} is in use by another program</source>
+        <target state="translated" state-qualifier="leveraged-mt">{path} başka bir program tarafından kullanılıyor</target>
+        <note>Why something failed, said in place of .NET's own message, as a sentence of its own or after a colon: another program holds the file or folder open; {path} its path.</note>
+      </trans-unit>
+      <trans-unit id="FolderNotEmpty">
+        <source>The folder {path} is not empty</source>
+        <target state="translated" state-qualifier="leveraged-mt">{path} klasörü boş değil</target>
+        <note>Why something failed, said in place of .NET's own message, as a sentence of its own or after a colon: a folder to remove or replace still holds files; {path} its path.</note>
+      </trans-unit>
+      <trans-unit id="DiskFull">
+        <source>The disk is full: {path} could not be written</source>
+        <target state="translated" state-qualifier="leveraged-mt">Disk dolu: {path} yazılamadı</target>
+        <note>Why something failed, said in place of .NET's own message, as a sentence of its own or after a colon: no room is left on the disk; {path} the file's path.</note>
+      </trans-unit>
+      <trans-unit id="ReadOnlyDisk">
+        <source>{path} is on a disk that can only be read</source>
+        <target state="translated" state-qualifier="leveraged-mt">{path} yalnızca okunabilen bir diskte</target>
+        <note>Why something failed, said in place of .NET's own message, as a sentence of its own or after a colon: the file system refuses writes; {path} the file's path.</note>
+      </trans-unit>
+      <trans-unit id="Exists">
+        <source>{path} already exists</source>
+        <target state="translated" state-qualifier="leveraged-mt">{path} zaten var</target>
+        <note>Why something failed, said in place of .NET's own message, as a sentence of its own or after a colon: a file or folder of that name is there already; {path} its path.</note>
+      </trans-unit>
+      <trans-unit id="ConnectionRefused">
+        <source>The connection was refused: nothing listens there</source>
+        <target state="translated" state-qualifier="leveraged-mt">Bağlantı reddedildi: orada dinleyen bir şey yok</target>
+        <note>Why something failed, said in place of .NET's own message, as a sentence of its own or after a colon: the host answered that no program listens at the port.</note>
+      </trans-unit>
+      <trans-unit id="ConnectionRefusedBy">
+        <source>{address} refused the connection: nothing listens there</source>
+        <target state="translated" state-qualifier="leveraged-mt">{address} bağlantıyı reddetti: orada dinleyen bir şey yok</target>
+        <note>Why something failed, said in place of .NET's own message, as a sentence of its own or after a colon: the host answered that no program listens at the port; {address} the host and port (localhost:5000).</note>
+      </trans-unit>
+    </body>
+  </file>
+</xliff>

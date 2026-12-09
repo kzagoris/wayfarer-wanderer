@@ -286,36 +286,36 @@
       "passenger.dap": {
         "type": "Project",
         "dependencies": {
-          "Passenger.Core": "[0.5.1, )"
+          "Passenger.Core": "[0.5.2, )"
         }
       },
       "passenger.editor": {
         "type": "Project",
         "dependencies": {
           "Avalonia": "[12.2.1, )",
-          "Passenger.Core": "[0.5.1, )",
-          "Passenger.Text": "[0.5.1, )"
+          "Passenger.Core": "[0.5.2, )",
+          "Passenger.Text": "[0.5.2, )"
         }
       },
       "passenger.terminal": {
         "type": "Project",
         "dependencies": {
           "Avalonia": "[12.2.1, )",
-          "Passenger.Editor": "[0.5.1, )",
+          "Passenger.Editor": "[0.5.2, )",
           "Porta.Pty": "[2.2.4, )"
         }
       },
       "passenger.text": {
         "type": "Project",
         "dependencies": {
-          "Passenger.Core": "[0.5.1, )"
+          "Passenger.Core": "[0.5.2, )"
         }
       },
       "passenger.vcs": {
         "type": "Project",
         "dependencies": {
-          "Passenger.Core": "[0.5.1, )",
-          "Passenger.Text": "[0.5.1, )"
+          "Passenger.Core": "[0.5.2, )",
+          "Passenger.Text": "[0.5.2, )"
         }
       },
       "wayfarerwanderer.app": {
@@ -328,9 +328,9 @@
           "HarfBuzzSharp": "[15.0.0.100, )",
           "HarfBuzzSharp.NativeAssets.Linux": "[15.0.0.100, )",
           "ModelContextProtocol.Core": "[2.4.1, )",
-          "Passenger.Editor": "[0.5.1, )",
-          "Passenger.Terminal": "[0.5.1, )",
-          "Passenger.Vcs": "[0.5.1, )",
+          "Passenger.Editor": "[0.5.2, )",
+          "Passenger.Terminal": "[0.5.2, )",
+          "Passenger.Vcs": "[0.5.2, )",
           "SkiaSharp": "[4.159.0, )",
           "SkiaSharp.NativeAssets.Linux": "[4.159.0, )",
           "Tint": "[0.3.0, )",
@@ -341,8 +341,8 @@
       "wayfarerwanderer.jvm": {
         "type": "Project",
         "dependencies": {
-          "Passenger.Core": "[0.5.1, )",
-          "Passenger.Dap": "[0.5.1, )"
+          "Passenger.Core": "[0.5.2, )",
+          "Passenger.Dap": "[0.5.2, )"
         }
       },
       "Avalonia": {

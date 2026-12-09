@@ -242,6 +242,7 @@ public sealed partial class CodeEditor : Control
             decorations = shown;
             decorations.Changed += OnDecorationsChanged;
             ForgetLinks();
+            ForgetRowsAbove();
         }
         ownsDecorations = owned;
         wrappedHints = decorations.InlayHints;
@@ -686,7 +687,6 @@ public sealed partial class CodeEditor : Control
         Document = new TextDocument();
         SetHighlights([], -1);
         SetUsageHighlights([]);
-        foldLines = null;
         stripeBuild = null;
         stripeDrawn = default;
     }
@@ -733,6 +733,34 @@ public sealed partial class CodeEditor : Control
             (int firstRow, int lastRow) = RowsInView;
             RowMap rows = Rows;
             return (Math.Clamp(rows.LineOfRow(firstRow).Line, 0, Math.Max(0, count - 1)), Math.Clamp(rows.LineOfRow(lastRow).Line, 0, Math.Max(0, count - 1)));
+        }
+    }
+
+    /// <summary>Adds the lines (from zero) the rows on screen show, and those of <paramref name="beyond"/> rows either side
+    /// of them, to <paramref name="runs"/> as runs of lines one after another, in order: a line a fold hides is in none, for
+    /// a host that works only on what is seen.</summary>
+    public void AddLinesShown(int beyond, List<(int First, int Last)> runs)
+    {
+        int count = document.Snapshot.LineCount;
+        (int firstRow, int lastRow) = RowsInView;
+        RowMap rows = Rows;
+        int from = runs.Count;
+        int last = Math.Min(lastRow + beyond, rows.Count - 1);
+        for (int row = Math.Max(0, firstRow - beyond); row <= last; row++)
+        {
+            int line = rows.LineOfRow(row).Line;
+            if (line >= count || (runs.Count > from && line <= runs[^1].Last))
+            {
+                continue;
+            }
+            if (runs.Count > from && line == runs[^1].Last + 1)
+            {
+                runs[^1] = (runs[^1].First, line);
+            }
+            else
+            {
+                runs.Add((line, line));
+            }
         }
     }
 

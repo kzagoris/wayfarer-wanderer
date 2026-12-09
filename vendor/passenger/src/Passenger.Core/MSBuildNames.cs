@@ -136,6 +136,11 @@ public static class MSBuildNames
     public const string HintPath = "HintPath";
     public const string ReferenceOutputAssembly = "ReferenceOutputAssembly";
 
+    /// <summary>A project reference's item type for its build's assembly in the referrer: Analyzer, for a project whose
+    /// build the referrer's compiler loads as an analyzer or source generator.</summary>
+    public const string OutputItemType = "OutputItemType";
+    public const string Analyzer = "Analyzer";
+
     /// <summary>The .editorconfig files a project's compiler reads, which a design-time build lists.</summary>
     public const string EditorConfigFiles = "EditorConfigFiles";
 
@@ -249,6 +254,10 @@ public static class MSBuildNames
     public const string PrepareResourceNames = "PrepareResourceNames";
     public const string ResGen = "ResGen";
     public const string StronglyTypedLanguage = "StronglyTypedLanguage";
+
+    // What names a .resx's class file: the name its item gives it, else the resources file MSBuild makes of the .resx.
+    public const string StronglyTypedFileName = "StronglyTypedFileName";
+    public const string ManifestResourceName = "ManifestResourceName";
 
     /// <summary>"true" has a question's evaluation pass over the restore's assets, which it reads nothing of.</summary>
     public const string SkipResolvePackageAssets = "SkipResolvePackageAssets";

@@ -12,7 +12,7 @@ What `just publish` carries for macOS, Windows and Linux: the app, the debugger 
 project host under `host/` (MSBuild's evaluation in a process of its own, run on the .NET it carries with the installed
 SDK's MSBuild, of which it carries nothing), the .NET MAUI previewer under `mauipreview/` (its own process, on that .NET), Coverlet under `coverage/` (what measures a test run's coverage, listed below), Roslyn's language server under `roslyn/` and Passenger's own extension to
 it under `roslyn-extension/` (compiled against the server's assemblies and carrying none), the JavaScript, TypeScript,
-HTML, CSS, JSON, Dockerfile and YAML language servers' npm packages under `web/` (listed below), on Windows what Velopack's installer
+HTML, CSS, JSON, Dockerfile and YAML language servers' npm packages under `web/`, in one archive Passenger unpacks into its cache (listed below), on Windows what Velopack's installer
 adds to it (`just package-win`), and in the Linux archive Passenger's own launcher, install script, desktop entry and
 file types beside it (`just package-linux`). The Linux build carries the Linux natives of SkiaSharp, HarfBuzzSharp and
 dbgshim for its processor (x64 or Arm64), each named below; the Windows build carries the debugger's 32-bit host under
@@ -201,7 +201,8 @@ The language servers of JavaScript, TypeScript, HTML, CSS, JSON, Dockerfiles and
 that run on the machine's Node.js, one copy for every system. `src/Passenger.Lsp/WebServers/package.json` pins the servers and
 `package-lock.json` every package they bring, each with its tarball's sha512, which the build checks as it unpacks them
 (`tools/Passenger.NodePackages`, run by `src/Passenger.Lsp/WebServers.targets`); nothing is downloaded as the app runs.
-They are carried as their tarballs hold them, less the HTML server's own TypeScript's tsserver, tsc and translated
+They are carried in one archive of their node_modules (`web/node_modules.tar.gz`, its SHA-256 beside it), which Passenger
+unpacks into its cache the first time a server is wanted, as their tarballs hold them, less the HTML server's own TypeScript's tsserver, tsc and translated
 messages, which it never loads. Each package is named here by its npm name, with the licence its package.json states and
 the copyright line its licence file carries (else its author); the app's notices carry each one's licence file whole,
 and the notices TypeScript (`ThirdPartyNoticeText.txt`) and VS Code's protocol libraries (`thirdpartynotices.txt`)
@@ -1194,6 +1195,9 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 `src/Passenger.Text/WideCharacters.cs`, the characters the terminal and Vim mode count two columns wide, is derived from the
 Unicode Character Database 16.0.0's `EastAsianWidth.txt` and `emoji/emoji-data.txt`
 (https://www.unicode.org/Public/16.0.0/ucd/), written by `tools/unicode-widths.py`.
+`src/Passenger.Terminal/CursiveJoining.cs`, how each letter of a cursive script joins its neighbours, by which the terminal
+places the kashidas that widen an Arabic word, is derived from the Unicode Character Database 16.0.0's `ArabicShaping.txt`
+(https://www.unicode.org/Public/16.0.0/ucd/), written by `tools/unicode-joining.py`.
 `src/Passenger.Workspace/GDScript/UnicodeIdentifiers.cs`, the characters a GDScript identifier is made of and what its
 spoof check reads, is derived from Unicode 17.0.0's `security/IdentifierStatus.txt` and `security/confusables.txt` (UTS
 #39) and its Character Database's `Scripts.txt`, `ScriptExtensions.txt`, `PropertyValueAliases.txt`, `UnicodeData.txt`,

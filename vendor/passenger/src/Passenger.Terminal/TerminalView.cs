@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Fonts.Tables.Cmap;
+using Avalonia.Media.TextFormatting;
 using Avalonia.Threading;
 using Passenger.Core;
 using Passenger.Editor;
@@ -41,6 +42,9 @@ public sealed partial class TerminalView : Control
     private TerminalSession? session;
     private double cellWidth = 8;
     private double cellHeight = 16;
+
+    /// <summary>How far below a row's top the terminal's font has its baseline, as its runs are placed on the grid.</summary>
+    private double baseline = 12;
     private CharacterToGlyphMap? glyphs;
     private long? heldTop;
     private (long Line, int Column)? anchor;
@@ -171,6 +175,7 @@ public sealed partial class TerminalView : Control
         RestartBlink();
         FollowInputMethod();
         FollowAccessibleText();
+        FollowText(renumbered: true);
     }
 
     public double FontSize
@@ -240,6 +245,7 @@ public sealed partial class TerminalView : Control
             RestartBlink();
             FollowInputMethod();
             FollowAccessibleText();
+            FollowText(renumbered: true);
         }
     }
 
@@ -261,8 +267,21 @@ public sealed partial class TerminalView : Control
         }
     }
 
-    /// <summary>The middle of a line's cell, in this control's coordinates: where a click lands on it.</summary>
-    public Point PointOf(long line, int column) => new(Pad + ((column + 0.5) * cellWidth), Pad + ((line - TopLine + 0.5) * cellHeight));
+    /// <summary>The middle of a line's cell where it is drawn, in this control's coordinates: where a click lands on it.</summary>
+    public Point PointOf(long line, int column) => new(Pad + ((PlaceOf(line, column) + 0.5) * cellWidth), Pad + ((line - TopLine + 0.5) * cellHeight));
+
+    /// <summary>The place, counted from its row's left, a line's cell is drawn at: its column, but on a line holding
+    /// right-to-left text, which is drawn in the order read (<see cref="TerminalLine.Order"/>).</summary>
+    private int PlaceOf(long line, int column) =>
+        Shown(line) is { Order: { } order } && column >= 0 && column < order.Count ? order.PlaceOf(column) : column;
+
+    /// <summary>The column of the cell a line draws at a place counted from its row's left.</summary>
+    private int ColumnAt(long line, int place) =>
+        Shown(line) is { Order: { } order } && place >= 0 && place < order.Count ? order.ColumnAt(place) : place;
+
+    /// <summary>A line by its number; null for one the session holds no more or not yet.</summary>
+    private TerminalLine? Shown(long line) =>
+        session is { Screen: { } screen } && line >= screen.FirstLine && line < screen.ScreenTop + screen.Rows ? screen.LineAt(line) : null;
 
     /// <summary>The text chosen by a drag, rows joined where the text wrapped; empty when nothing is chosen.</summary>
     public string SelectedText
@@ -388,6 +407,7 @@ public sealed partial class TerminalView : Control
         background = Find(TokenKeys.Terminal_Background) ?? Brushes.Transparent;
         cursor = Find(TokenKeys.Terminal_Cursor) ?? foreground;
         selection = Find(TokenKeys.Terminal_Selection) ?? Brushes.Transparent;
+        searchMatch = Find(TokenKeys.Editor_SearchMatch) ?? Brushes.Transparent;
         link = Find(TokenKeys.Syntax_Link) ?? Brushes.Transparent;
         linkUnderline = Find(TokenKeys.Editor_LinkUnderline) ?? link;
         Measure();
@@ -402,6 +422,10 @@ public sealed partial class TerminalView : Control
         Typeface typeface = new(FontFamily);
         cellWidth = CodeEditor.MeasureFont(typeface, FontSize).CharWidth;
         cellHeight = Math.Ceiling(FontSize * 1.25);
+        using (TextLine? probe = Shape("M".AsMemory(), typeface, FontSize, Brushes.Transparent))
+        {
+            baseline = probe is null ? cellHeight : Placed(probe, 0).At.Y + probe.Baseline;
+        }
         glyphs = typeface.GlyphTypeface.CharacterToGlyphMap;
         ForgetDrawings();
     }
@@ -415,17 +439,23 @@ public sealed partial class TerminalView : Control
         }
         int columns = Math.Max(2, (int)((Bounds.Width - (Pad * 2)) / cellWidth));
         int rows = Math.Max(1, (int)((Bounds.Height - (Pad * 2)) / cellHeight));
-        if (columns != session.Screen.Columns)
+        bool reflows = columns != session.Screen.Columns;
+        if (reflows)
         {
             // A reflow numbers the lines again: what was chosen, and the place scrolled back to, are other lines now.
             anchor = null;
             active = null;
             heldTop = null;
         }
+        bool resized = reflows || rows != session.Screen.Rows;
         session.Resize(columns, rows);
         InvalidateVisual();
         FollowInputMethod();
         FollowAccessibleText();
+        if (resized)
+        {
+            FollowText(renumbered: reflows);
+        }
     }
 
     /// <summary>New output shows at the bottom, but for a person reading back through the scrollback, whose top line
@@ -444,6 +474,7 @@ public sealed partial class TerminalView : Control
         RestartBlink();
         FollowInputMethod();
         FollowAccessibleText();
+        FollowText();
     }
 
     /// <summary>Whether a line's cell is drawn in a run with its neighbours: one code point a column wide that the
@@ -461,12 +492,13 @@ public sealed partial class TerminalView : Control
         }
         TerminalScreen screen = session.Screen;
         int row = (int)Math.Floor((at.Y - Pad) / cellHeight);
-        int column = (int)Math.Floor((at.X - Pad) / cellWidth);
+        int place = (int)Math.Floor((at.X - Pad) / cellWidth);
         long line = TopLine + row;
-        if (row < 0 || row >= screen.Rows || column < 0 || column >= screen.Columns || line >= screen.ScreenTop + screen.Rows)
+        if (row < 0 || row >= screen.Rows || place < 0 || place >= screen.Columns || line >= screen.ScreenTop + screen.Rows)
         {
             return null;
         }
+        int column = ColumnAt(line, place);
         LinksAround(screen, line, out _);
         foreach (TerminalLink found in foundLinks)
         {
@@ -524,13 +556,13 @@ public sealed partial class TerminalView : Control
         return (a.Line, a.Column).CompareTo((b.Line, b.Column)) <= 0 ? (a, b) : (b, a);
     }
 
-    /// <summary>The line (by its number) and column under a point.</summary>
+    /// <summary>The line (by its number) and column of the cell drawn under a point.</summary>
     private (long Line, int Column) CellAt(Point at)
     {
         TerminalScreen screen = session!.Screen;
         int row = Math.Clamp((int)((at.Y - Pad) / cellHeight), 0, screen.Rows - 1);
-        int column = Math.Clamp((int)((at.X - Pad) / cellWidth), 0, screen.Columns - 1);
-        return (TopLine + row, column);
+        int place = Math.Clamp((int)((at.X - Pad) / cellWidth), 0, screen.Columns - 1);
+        return (TopLine + row, ColumnAt(TopLine + row, place));
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
@@ -705,11 +737,12 @@ public sealed partial class TerminalView : Control
         }
     }
 
-    /// <summary>The cell under a point as a mouse report names it, its column and row counted from 1.</summary>
+    /// <summary>The cell drawn under a point as a mouse report names it, its column and row counted from 1: the cell the
+    /// program wrote there, wherever its row draws it.</summary>
     private (int Column, int Row) ReportedCell(Point at)
     {
-        TerminalScreen screen = session!.Screen;
-        return (Math.Clamp((int)((at.X - Pad) / cellWidth), 0, screen.Columns - 1) + 1, Math.Clamp((int)((at.Y - Pad) / cellHeight), 0, screen.Rows - 1) + 1);
+        (long line, int column) = CellAt(at);
+        return (column + 1, (int)(line - TopLine) + 1);
     }
 
     private void SelectWord(long line, int column)
