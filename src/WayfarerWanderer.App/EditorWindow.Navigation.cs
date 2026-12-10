@@ -74,6 +74,7 @@ public sealed partial class EditorWindow
         AddNavigate(AppActions.FileStructure, "File Structure", _ => ShowFileStructure(), WhyNoStructure);
         AddNavigate(AppActions.RecentFiles, "Recent Files", _ => ShowRecentFiles(), _ => null);
         AddNavigate(AppActions.RecentChangedFiles, "Recently Changed Files", _ => ShowRecentFiles(editedOnly: true), _ => null);
+        AddRecentLocations();
         Actions.Registry.Running += (_, run) =>
         {
             if (run.Action.Id != AppActions.FindAction)
@@ -447,7 +448,11 @@ public sealed partial class EditorWindow
                 int end = location.GetProperty("range").GetProperty("end").GetProperty("line").GetInt32();
                 string? container = symbol.TryGetProperty("containerName", out JsonElement held) && held.GetString() is { Length: > 0 } c ? c : null;
                 int depth = container is null ? 0 : rows.LastOrDefault(r => r.Name == container) is { } owner ? owner.Depth + 1 : 1;
-                rows.Add(new SymbolRow(symbol.GetProperty("name").GetString() ?? "", null, $"{at.Line + 1}", KindOf(symbol), path, at, depth, end));
+                rows.Add(new SymbolRow(symbol.GetProperty("name").GetString() ?? "", null, $"{at.Line + 1}", KindOf(symbol), path, at, depth, end)
+                {
+                    Start = at,
+                    End = PositionOf(location.GetProperty("range").GetProperty("end")),
+                });
             }
             else
             {
@@ -462,7 +467,11 @@ public sealed partial class EditorWindow
             TextPosition at = PositionOf(symbol.TryGetProperty("selectionRange", out JsonElement named) ? named.GetProperty("start") : range.GetProperty("start"));
             string? detail = symbol.TryGetProperty("detail", out JsonElement d) && d.GetString() is { Length: > 0 } text ? text : null;
             rows.Add(new SymbolRow(symbol.GetProperty("name").GetString() ?? "", detail, $"{at.Line + 1}", KindOf(symbol), path, at, depth,
-                range.GetProperty("end").GetProperty("line").GetInt32()));
+                range.GetProperty("end").GetProperty("line").GetInt32())
+            {
+                Start = PositionOf(range.GetProperty("start")),
+                End = PositionOf(range.GetProperty("end")),
+            });
             if (symbol.TryGetProperty("children", out JsonElement children) && children.ValueKind == JsonValueKind.Array)
             {
                 foreach (JsonElement child in children.EnumerateArray())
@@ -597,6 +606,7 @@ public sealed partial class EditorWindow
         {
             PushPlace(placesBack, left);
             placesForward.Clear();
+            RememberPlaceLeft(left.Path, left.Offset);
         }
         Editor.Focus();
     }
@@ -627,6 +637,7 @@ public sealed partial class EditorWindow
             return;
         }
         leftCarets[here.Path] = here.Offset;
+        RememberPlaceLeft(here.Path, here.Offset);
         if (!steppingPlaces)
         {
             PushPlace(placesBack, here);
@@ -640,15 +651,21 @@ public sealed partial class EditorWindow
         Keep(recentFiles, path, PlacesKept);
         if (opened)
         {
-            document.Changed += (_, _) =>
+            document.Changed += (_, change) =>
             {
                 if (ReferenceEquals(Editor.Document, document))
                 {
                     wordPlaces?.TextChanged();
                 }
-                if (documents.FirstOrDefault(d => ReferenceEquals(d.Value.Document, document)).Key is { } now && document.IsModified)
+                string? now = documents.FirstOrDefault(d => ReferenceEquals(d.Value.Document, document)).Key;
+                if (now is not null && document.IsModified)
                 {
                     Keep(editedFiles, now, PlacesKept);
+                }
+                // The place edited, for Recent Locations: the first edit's start, which the edits after it leave where it was.
+                if (now is not null && change.Edits.Count > 0)
+                {
+                    recentPlaces.Edited(now, Math.Min(change.Edits[0].Start, change.After.Length), document);
                 }
             };
         }
@@ -718,5 +735,6 @@ public sealed partial class EditorWindow
         recentFiles.Clear();
         editedFiles.Clear();
         leftCarets.Clear();
+        recentPlaces.Clear();
     }
 }

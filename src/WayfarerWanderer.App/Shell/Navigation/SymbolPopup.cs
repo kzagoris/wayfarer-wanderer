@@ -50,6 +50,19 @@ public sealed record SymbolRow(string Name, string? Detail, string? Where, Symbo
     /// opens.</summary>
     public bool Spans(int line) => Position.Line <= line && line <= (EndLine ?? Position.Line);
 
+    /// <summary>Where the declaration begins and ends, to the column, where its outline says (a server's symbol's range, a
+    /// JSON member's, an XML element's); null where its lines alone are known.</summary>
+    public TextPosition? Start { get; init; }
+
+    /// <inheritdoc cref="Start"/>
+    public TextPosition? End { get; init; }
+
+    /// <summary>Whether a place is inside the declaration: between its start and end where they are known, so of siblings
+    /// sharing a line (a compact JSON object's members) the one the place is in holds it; else on one of its lines.</summary>
+    public bool Holds(TextPosition at) => Start is { } start && End is { } end
+        ? start.CompareTo(at) <= 0 && at.CompareTo(end) <= 0
+        : Spans(at.Line);
+
     /// <summary>Whether it is a type, which Search Everywhere lists before files.</summary>
     public bool IsType => Kind is SymbolKind.Class or SymbolKind.Enum or SymbolKind.Interface or SymbolKind.Struct;
 }

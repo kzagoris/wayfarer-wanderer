@@ -76,7 +76,8 @@ public static class McpTools
     /// <summary>The IDE's actions a tool does for an agent, each with that tool, so an agent has one way to do each thing:
     /// ide_action refuses them naming the tool, and ide_actions leaves them out. The tool takes a path, a name or a place
     /// where the action takes the person's caret, tab or chosen row, and answers what it came to. Only the actions the window
-    /// declares: Wayfarer has no Call or Type Hierarchy action, and its refactorings are refactor's and code_actions' alone.
+    /// declares: hierarchy does Go to Implementation, Call Hierarchy and Type Hierarchy, and the refactorings are refactor's
+    /// and code_actions' alone.
     /// Go to Declaration stays ide_action's: it goes from an FXML or form file to its controller, where definition reads
     /// Java and Kotlin alone.</summary>
     public static IReadOnlyDictionary<string, string> Covered { get; } = Covering(
@@ -88,7 +89,7 @@ public static class McpTools
         (Format, [AppActions.Reformat]),
         (Rename, [AppActions.Rename]),
         (Usages, [AppActions.FindUsages]),
-        (Hierarchy, [AppActions.GoToImplementation]),
+        (Hierarchy, [AppActions.GoToImplementation, AppActions.CallHierarchy, AppActions.TypeHierarchy]),
         (SymbolInfo, [AppActions.QuickDocumentation]),
         (FindSymbol, [AppActions.GoToSymbol]),
         (Outline, [AppActions.FileStructure]),

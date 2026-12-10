@@ -2,6 +2,24 @@
 
 Work left for later, each with what it needs.
 
+## Navigation windows: what Item 6 left out
+
+**Status:** left out of Item 6 of the v0.5.2 port (2026-12-10).
+
+- **An editor context menu.** Wayfarer's editor has no right-click menu (`CodeEditor.ContextMenuRequested` has no
+  handler), so Call Hierarchy and Type Hierarchy are in Navigate and their keys alone. Once a menu exists, they belong in
+  it beside Go to Declaration and Find Usages, as IntelliJ IDEA lists them.
+- **Inspect This and Method Hierarchy.** Upstream's value tracking rides on Roslyn's extension; JDT LS has no such
+  request. Method Hierarchy (IntelliJ's Ctrl+Shift+H) needs the overriding methods up and down the type hierarchy, which
+  the servers do not answer as one request.
+- **A navigation bar list read from Structure's outlines.** The navigation bar still shows only Java, Kotlin and FXML
+  outlines; Markdown, JSON and XML files have one in the Structure window alone (`FileOutlines`).
+- **Recent Locations in the files' colours.** Its rows draw a place's lines in the code's font, the place's own line
+  strong, not with a read-only editor and the file's highlighter as upstream's do.
+- **Back and Forward on one history.** Recent Locations keeps its own places (`RecentPlaces`, anchored in open files)
+  beside Back and Forward's offset lists; upstream's `NavigationHistory` holds both, and Last and Next Edit Location
+  (bound, not handled) would step through its places edited.
+
 ## Local History's MCP tools
 
 **Status:** left out of Item 5 of the v0.5.2 port (2026-12-10).

@@ -165,6 +165,7 @@ public sealed partial class EditorWindow
                 outlined = path;
                 NavigationBar.ShowOutline(path, outline);
                 ShowBreadcrumbs();
+                StructureFollowOutline();
             }
         }
         catch (Exception error) when (error is OperationCanceledException or IOException or InvalidOperationException or JsonException or KeyNotFoundException)

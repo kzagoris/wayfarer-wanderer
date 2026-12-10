@@ -169,6 +169,7 @@ public sealed partial class EditorWindow
             ShowCaret();
         ShowProblemsWidget();
             ShowBreadcrumbs();
+            StructureFollowCaret();
         };
         Editor.AddHandler(CodeEditor.TypingRefusedEvent, (_, _) => StatusText = Editor.ReadOnlyWhy?.Shown);
         Actions.Registry.Work.Changed += (_, change) =>
@@ -244,6 +245,7 @@ public sealed partial class EditorWindow
         ShowProblemsWidget();
         ShowLanguage();
         BreadcrumbsFollowFile();
+        StructureFollowFile();
         DesignersFollowFile();
         HintsFollowFile();
         DiagnosticsFollowFile();

@@ -110,6 +110,7 @@ public sealed partial class EditorWindow
         CloseQuickDoc();
         ClearDiagnostics();
         ClearMissingLanguageServers();
+        ClearHierarchy();
         Task[] starting = [.. startingClients.Values.Where(task => !task.IsCompleted)];
         startingClients.Clear();
         semanticLifetime.Cancel();

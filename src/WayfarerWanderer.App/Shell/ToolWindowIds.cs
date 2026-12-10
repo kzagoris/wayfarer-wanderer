@@ -17,6 +17,8 @@ public static class ToolWindowIds
     public const string Commit = "commit";
     public const string Bookmarks = "bookmarks";
     public const string LocalHistory = "localHistory";
+    public const string Structure = "structure";
+    public const string Hierarchy = "hierarchy";
 
     /// <summary>Every id above.</summary>
     public static IReadOnlySet<string> All { get; } = typeof(ToolWindowIds).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)

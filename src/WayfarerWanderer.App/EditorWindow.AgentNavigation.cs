@@ -140,7 +140,9 @@ public sealed partial class EditorWindow
                 nodes.Add(new AgentHierarchyNode(call.Item.Name, call.Item.KindName, call.Item.Detail, resolvedPath, new TextPosition(call.Item.Line, call.Item.Column)));
             }
         }
-        return [.. nodes.DistinctBy(n => (n.Path, n.At, n.Name))];
+        IReadOnlyList<AgentHierarchyNode> distinct = [.. nodes.DistinctBy(n => (n.Path, n.At, n.Name))];
+        // Callers in the Hierarchy window's one order, by file, line and column, where the server gives its own.
+        return incoming ? Shell.ToolWindows.CallerOrder.Of(distinct, n => n.Path, n => n.At.Line, n => n.At.Column) : distinct;
     }
 
     private async Task<IReadOnlyList<(string Path, TextPosition At)>> ResolveJvmLocationsForAgentAsync(

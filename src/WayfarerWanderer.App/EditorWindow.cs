@@ -84,6 +84,7 @@ public sealed partial class EditorWindow : Window
         AddMainMenuActions();
         TrustBanner = TrustWorkspaceBanner();
         AddNavigation();
+        AddClipboardHistory();
         AddRunAnything();
         AddReportProblem();
         AddSwitcher();
@@ -363,6 +364,8 @@ public sealed partial class EditorWindow : Window
         AddVcsToolWindows();
         AddBookmarksWindow();
         AddLocalHistory();
+        AddStructureWindow();
+        AddHierarchyWindow();
         ToolDock.Add(new ToolWindow(ToolWindowIds.Find, "Find", IconKeys.Search, MakeFindTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowFind, ActionTitle = "Find Tool Window" });
         ToolDock.Add(new ToolWindow(ToolWindowIds.Problems, "Problems", IconKeys.Problems, MakeProblemsTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowProblems, ActionTitle = "Problems Tool Window" });
         if (EditorApplication.State is { } state)

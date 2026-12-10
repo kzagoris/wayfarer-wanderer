@@ -1,8 +1,8 @@
 // From Passenger 494009d7 src/Passenger.App/AppActions.cs, MIT (notices/Passenger/LICENSE), without the macOS shell
 // command's actions, Parameter Info's overload steps and the completion list's kind filters (Wayfarer has none of them).
 // Taken from v0.5.1: RunAnything on Ctrl tapped twice in every keymap (cf7a51450), and ReportProblem. Taken from v0.5.2
-// (914d39e52): Next and Previous Split, on their keys; the numbered bookmarks, on their keys. Left at the stamp: Choose
-// Run and Debug Configuration, and the rest of v0.5.1's and v0.5.2's actions.
+// (914d39e52): Next and Previous Split, on their keys; the numbered bookmarks, on their keys; Paste from History, on Rider's
+// keys for it. Left at the stamp: Choose Run and Debug Configuration, and the rest of v0.5.1's and v0.5.2's actions.
 using Passenger.Editor;
 
 namespace WayfarerWanderer.App.Shell;
@@ -541,6 +541,11 @@ public static class AppActions
     public const string RunToCursor = "app.debug.runToCursor";
     public const string SetNextStatement = "app.debug.setNextStatement";
     public const string ExtendSelection = "app.editor.extendSelection";
+
+    // Rider's PasteMultiple (Paste from History): Ctrl+Shift+V and Ctrl+Shift+Insert in its Visual Studio keymap and
+    // $default's (IntelliJ IDEA's), Cmd for Ctrl on the Mac; Ctrl+Shift+Insert alone in its VS Code keymap, none in that
+    // keymap's Mac one; Alt+Y in its Emacs keymap.
+    public const string PasteFromHistory = "app.editor.pasteFromHistory";
     public const string CallHierarchy = "app.hierarchy.calls";
     public const string TypeHierarchy = "app.hierarchy.types";
     public const string ShrinkSelection = "app.editor.shrinkSelection";
@@ -829,6 +834,19 @@ public static class AppActions
             {
                 keymap.Bind(NumberedBookmarks[digit].Toggle, string.Create(System.Globalization.CultureInfo.InvariantCulture, $"control shift {digit}"));
             }
+        }
+        bool onMac = OperatingSystem.IsMacOS();
+        if (preset == KeymapPreset.Emacs)
+        {
+            keymap.Own(PasteFromHistory, "alt Y");
+        }
+        else if (preset == KeymapPreset.VSCode)
+        {
+            keymap.Own(PasteFromHistory, onMac ? [] : ["control shift INSERT"]);
+        }
+        else
+        {
+            keymap.Own(PasteFromHistory, onMac ? ["meta shift V", "meta shift INSERT"] : ["control shift V", "control shift INSERT"]);
         }
         foreach ((string action, string[] shortcuts) in overrides)
         {

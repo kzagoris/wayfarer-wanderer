@@ -1170,6 +1170,7 @@ public sealed partial class EditorWindow
         // Its bookmarks and its Local History follow it.
         Session?.Bookmarks.Move(from, to);
         Session?.LocalHistory?.Moved(from, to);
+        recentPlaces.Moved(from, to);
     }
 
     /// <summary>The open files a delete took away let go of: the one shown gives way to the next tab, or leaves the editor empty.</summary>

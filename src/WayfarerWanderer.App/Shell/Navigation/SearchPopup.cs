@@ -31,7 +31,10 @@ public abstract class SearchPopup<T> : UserControl, IAnswers<T?>
     private readonly CheckBox? option;
     private readonly DockPanel heading = new();
 
-    protected SearchPopup(string title, string placeholder, double width, string? initialQuery = null, (string Label, bool Checked)? option = null)
+    /// <param name="listHeight">How tall the list grows before it scrolls: <see cref="ListHeight"/>, or taller for rows of
+    /// several lines (Recent Locations' code).</param>
+    protected SearchPopup(string title, string placeholder, double width, string? initialQuery = null, (string Label, bool Checked)? option = null,
+        double listHeight = ListHeight)
     {
         Width = width;
         this.title = new TextBlock { Classes = { StyleClasses.PaneTitle }, Text = title, VerticalAlignment = VerticalAlignment.Center };
@@ -40,7 +43,7 @@ public abstract class SearchPopup<T> : UserControl, IAnswers<T?>
         results = new ListBox
         {
             Classes = { StyleClasses.Tree },
-            MaxHeight = ListHeight,
+            MaxHeight = listHeight,
             Margin = new Thickness(0, 0, 0, Gaps.Normal),
         };
         ReusedRows.Use(results, Row);

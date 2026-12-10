@@ -36,7 +36,9 @@ public static class MainMenuPlaces
         [EditorKeys.Cut] = [new("Edit", 1, 0)],
         [EditorKeys.Copy] = [new("Edit", 1, 1)],
         [EditorKeys.Paste] = [new("Edit", 1, 2)],
-        [EditorKeys.PasteAsPlainText] = [new("Edit", 1, 3)],
+        // Paste from History beside Paste, as IntelliJ IDEA's Paste Special lists it before Paste without Formatting.
+        [AppActions.PasteFromHistory] = [new("Edit", 1, 3)],
+        [EditorKeys.PasteAsPlainText] = [new("Edit", 1, 4)],
         [EditorKeys.SelectAll] = [new("Edit", 2, 0)],
         [EditorKeys.ToggleColumnMode] = [new("Edit", 2, 1)],
         // Edit's Find (3, 0), as IntelliJ IDEA's: the file shown's, then the folder's.
@@ -84,8 +86,12 @@ public static class MainMenuPlaces
         [AppActions.GoToDeclaration] = [new("Navigate", 2, 0)],
         [AppActions.GoToImplementation] = [new("Navigate", 2, 1)],
         [AppActions.FindUsages] = [new("Navigate", 2, 2)],
+        // The hierarchies, as IntelliJ IDEA's Navigate lists them: Type Hierarchy, then Call Hierarchy.
+        [AppActions.TypeHierarchy] = [new("Navigate", 2, 3)],
+        [AppActions.CallHierarchy] = [new("Navigate", 2, 4)],
         [AppActions.RecentFiles] = [new("Navigate", 3, 0)],
-        [AppActions.RecentChangedFiles] = [new("Navigate", 3, 1)],
+        [AppActions.RecentLocations] = [new("Navigate", 3, 1)],
+        [AppActions.RecentChangedFiles] = [new("Navigate", 3, 2)],
         [AppActions.NextError] = [new("Navigate", 4, 0)],
         [AppActions.PreviousError] = [new("Navigate", 4, 1)],
         // Bookmarks (5, 0), as Rider's: Toggle Bookmark, Next and Previous Bookmark, the Bookmarks window.
