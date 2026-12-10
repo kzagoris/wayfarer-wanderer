@@ -460,7 +460,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
 
     private async Task DisposeSessionAsync()
     {
-        LetGoOfMarks();
+        await LetGoOfMarksAsync();
         // The reason first, so the import's ending says what ended it.
         await importer.CancelAsync(FolderClosed);
         await lifetime.CancelAsync();

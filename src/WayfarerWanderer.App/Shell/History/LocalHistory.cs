@@ -325,6 +325,9 @@ public sealed class LocalHistory
         }
     }
 
+    /// <summary>Whether a version's bytes are still kept (not pruned away).</summary>
+    public bool Has(string hash) => File.Exists(BlobPath(hash));
+
     /// <summary>The content hash Local History names bytes by.</summary>
     public static string Hash(ReadOnlySpan<byte> bytes) => FileNames.Hash(bytes, 32);
 
@@ -723,8 +726,21 @@ public sealed class LocalHistory
             return;
         }
         string? beforeHash = before is null ? null : Hash(before);
+        bool isMade = before is null;
+        if (before is null)
+        {
+            lock (gate)
+            {
+                // No bytes before can mean a file too large to read as well as none: one the history knows held something,
+                // so the save changed it from what it knew, never made it (whose revert would delete it).
+                if (known.TryGetValue(path, out string? knew) && knew is not null)
+                {
+                    (beforeHash, isMade) = (knew, false);
+                }
+            }
+        }
         HistoryEvent? change = beforeHash == afterHash ? null
-            : new HistoryEvent(set, time, before is null ? HistoryKind.Created : HistoryKind.Changed, path, null, beforeHash, afterHash, name);
+            : new HistoryEvent(set, time, isMade ? HistoryKind.Created : HistoryKind.Changed, path, null, beforeHash, afterHash, name);
         List<HistoryEvent> made = [];
         bool isKnown;
         string? was;
@@ -855,7 +871,8 @@ public sealed class LocalHistory
                 isKnown = known.TryGetValue(path, out was);
             }
             // A file gone whose content one made just now has is the same file moved.
-            if (!isKnown && gone.FirstOrDefault(g => g.Hash == hash && !paired.Contains(g.Path)) is { Path: not null } from)
+            // Only a file heard coming (made, moved in) is a move's end: one changed in place to the same content is not.
+            if (!isKnown && isNew && gone.FirstOrDefault(g => g.Hash == hash && !paired.Contains(g.Path)) is { Path: not null } from)
             {
                 paired.Add(from.Path);
                 made.Add(new HistoryEvent(set, time, HistoryKind.Moved, from.Path, path, null, null, name));
@@ -952,6 +969,11 @@ public sealed class LocalHistory
         }
         using (FileStream appending = OwnFiles.Append(log, FileShare.Read))
         {
+            // A line an interrupted write left without its break is ended first, so these lines are not lost with it.
+            if (appending.Position > 0 && LastByte(log) != '\n')
+            {
+                appending.Write("\n"u8);
+            }
             appending.Write(Encoding.UTF8.GetBytes(lines.ToString()));
             if (caughtUp)
             {
@@ -1167,6 +1189,25 @@ public sealed class LocalHistory
         }
         OwnFiles.Write(file, compressed.GetBuffer().AsSpan(0, (int)compressed.Length));
         return hash;
+    }
+
+    /// <summary>The log's last byte, or -1 where it cannot be read.</summary>
+    private static int LastByte(string file)
+    {
+        try
+        {
+            using FileStream reading = new(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (reading.Length == 0)
+            {
+                return -1;
+            }
+            reading.Seek(-1, SeekOrigin.End);
+            return reading.ReadByte();
+        }
+        catch (IOException)
+        {
+            return -1;
+        }
     }
 
     private string BlobPath(string hash) => Path.Combine(blobs, hash[..2], hash[2..]);

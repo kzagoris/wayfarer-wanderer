@@ -77,10 +77,10 @@ public static class HistoryRows
                 PathThen = then,
                 Files = kept.Path is { } file ? [file] : [],
             };
-            if (rows.Count > 0 && rows[^1].Set == kept.Set)
+            if (rows.FindLastIndex(r => r.Set == kept.Set) is var same and >= 0)
             {
-                rows[^1] = rows[^1] with { Version = state, PathThen = then, Time = kept.Time };
-                knownThen[^1] = isKnown;
+                rows[same] = rows[same] with { Version = state, PathThen = then, Time = kept.Time };
+                knownThen[same] = isKnown;
             }
             else
             {
@@ -95,6 +95,7 @@ public static class HistoryRows
     public static IReadOnlyList<HistoryRow> OfFolder(IReadOnlyList<HistoryEvent> events, string folder)
     {
         List<(long Set, List<HistoryEvent> Events)> sets = [];
+        Dictionary<long, List<HistoryEvent>> bySet = [];
         for (int i = events.Count - 1; i >= 0; i--)
         {
             HistoryEvent kept = events[i];
@@ -104,13 +105,15 @@ public static class HistoryRows
             {
                 continue;
             }
-            if (sets.Count > 0 && sets[^1].Set == kept.Set)
+            // A set's events need not lie together (a revert's save, then its delete heard after a label): one row a set.
+            if (bySet.TryGetValue(kept.Set, out List<HistoryEvent>? joined))
             {
-                sets[^1].Events.Add(kept);
+                joined.Add(kept);
             }
             else
             {
-                sets.Add((kept.Set, [kept]));
+                bySet[kept.Set] = [kept];
+                sets.Add((kept.Set, bySet[kept.Set]));
             }
         }
         return [.. sets.Select(s =>

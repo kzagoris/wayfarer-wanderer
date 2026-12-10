@@ -222,22 +222,40 @@ public sealed partial class EditorWindow
     /// <summary>Puts files back to versions, as one change set of the history named <paramref name="activity"/>: an open
     /// file's text and encoding over the lines that differ, as its own undoable step that writes it
     /// (<see cref="OpenDocument.Revert"/>); a closed one's bytes written as they were; one that did not exist then moved to
-    /// the Trash, which the Explorer's Undo brings it back from. Null once all are written, else why not.</summary>
+    /// the Trash, which the Explorer's Undo brings it back from. A file left alone and said why: one whose path now leads
+    /// out of the folder (a link put in its way), a folder standing where the file was, and an open file with unsaved
+    /// edits that would go to the Trash. Null once all are written, else why not.</summary>
     public async Task<string?> RevertAsync(IReadOnlyList<(string Path, string? Version)> files, string activity)
     {
-        if (LocalHistory is not { } history)
+        if (LocalHistory is not { } history || Session is not { } session)
         {
             return Refusals.NoFolder;
         }
+        string folder = PathNames.Canonical(session.Root);
         List<string> refused = [];
         List<string> doomed = [];
         using (history.During(activity))
         {
             foreach ((string path, string? version) in files)
             {
+                string name = Path.GetFileName(path);
+                if (LeadsOutOf(path, folder))
+                {
+                    refused.Add($"{name}: its path now leads outside the open folder");
+                    continue;
+                }
+                if (Directory.Exists(path))
+                {
+                    refused.Add($"{name}: a folder stands where the file was");
+                    continue;
+                }
                 if (version is null)
                 {
-                    if (File.Exists(path) || Directory.Exists(path))
+                    if (documents.GetValueOrDefault(path) is { IsModified: true })
+                    {
+                        refused.Add($"{name}: it has unsaved changes");
+                    }
+                    else if (File.Exists(path))
                     {
                         doomed.Add(path);
                     }
@@ -246,7 +264,7 @@ public sealed partial class EditorWindow
                 byte[]? bytes = await BackgroundWork.Run(() => history.Content(version));
                 if (bytes is null)
                 {
-                    refused.Add($"{Path.GetFileName(path)}: its version is no longer kept");
+                    refused.Add($"{name}: its version is no longer kept");
                     continue;
                 }
                 try
@@ -260,7 +278,7 @@ public sealed partial class EditorWindow
                 }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException)
                 {
-                    refused.Add($"{Path.GetFileName(path)}: {error.Message}");
+                    refused.Add($"{name}: {error.Message}");
                 }
             }
             if (doomed.Count > 0 && !await DeleteAsync(doomed))
@@ -271,5 +289,62 @@ public sealed partial class EditorWindow
         string? problem = refused.Count == 0 ? null : $"Not reverted: {string.Join("; ", refused)}";
         StatusText = problem ?? activity;
         return problem;
+    }
+
+    /// <summary>Whether writing a path now would land outside the folder: it lies outside it, or it or a folder it is in
+    /// (up to the open folder) is a link whose target does.</summary>
+    private static bool LeadsOutOf(string path, string folder)
+    {
+        string full = PathNames.Canonical(path);
+        if (!PathNames.IsUnder(full, folder))
+        {
+            return true;
+        }
+        for (string? at = full; at is not null && PathNames.IsUnder(at, folder); at = Path.GetDirectoryName(at))
+        {
+            try
+            {
+                FileSystemInfo entry = Directory.Exists(at) ? new DirectoryInfo(at) : new FileInfo(at);
+                if (entry.Exists && entry.LinkTarget is not null
+                    && (entry.ResolveLinkTarget(returnFinalTarget: true) is not { } target || !PathNames.Within(PathNames.Canonical(target.FullName), folder)))
+                {
+                    return true;
+                }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>What the history has not seen of files the Explorer is about to move or delete read now, so their content
+    /// before is kept (a file never opened nor changed would otherwise leave nothing to put back). A folder's files are read
+    /// up to a few thousand, each no larger than a file the editor opens.</summary>
+    private void CaptureForHistory(string path)
+    {
+        if (LocalHistory is not { } history)
+        {
+            return;
+        }
+        try
+        {
+            IEnumerable<string> found = Directory.Exists(path)
+                ? Directory.EnumerateFiles(path, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }).Take(2000)
+                : File.Exists(path) ? [path] : [];
+            foreach (string file in found)
+            {
+                string full = PathNames.Canonical(file);
+                if (history.Keeps(full) && new FileInfo(full).Length <= FileText.KeptLimit)
+                {
+                    history.Looked(full, FileText.Read(full));
+                }
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // Read what could be read; the rest is gone without a version, as the watcher alone would leave it.
+        }
     }
 }

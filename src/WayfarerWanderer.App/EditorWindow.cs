@@ -35,7 +35,21 @@ public sealed partial class EditorWindow : Window
     public ExplorerView Explorer { get; } = new();
     /// <summary>The tool windows' dock, around the editor: Build, Tests and Debug start at the bottom.</summary>
     public DockHost ToolDock { get; } = new();
-    public ProjectSession? Session { get; private set; }
+    public ProjectSession? Session
+    {
+        get => session;
+        private set
+        {
+            // What the folder watcher heard and has not told yet is the folder's going, not the next one's.
+            if (session != value)
+            {
+                TellHistory();
+            }
+            session = value;
+        }
+    }
+
+    private ProjectSession? session;
     public Border TrustBanner { get; }
     /// <summary>The cards over the bottom-right corner telling of what wants settling: a missing JDK or language server, a
     /// failed import.</summary>

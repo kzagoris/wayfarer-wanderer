@@ -367,6 +367,66 @@ public sealed class BookmarksAndLocalHistoryTests : IDisposable
         }
     }
 
+    [AvaloniaFact]
+    public async Task RevertingAFilesMakingLeavesItWithUnsavedEditsOrAFolderInItsPlaceAndAnExplorerDeleteKeepsAFileNeverOpened()
+    {
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            LocalHistory history = window.LocalHistory!;
+            // A file made in the folder, then opened and edited without a save.
+            string made = Write("src/main/java/demo/Made.java", "package demo;\n\nclass Made {}\n");
+            await UntilAsync(history, () => history.Snapshot().Events.Any(e => e.Kind == HistoryKind.Created && PathNames.Same(e.Path!, made)));
+            window.OpenSource(made);
+            Edit(window, "// unsaved\n");
+            HistoryTab tab = window.ShowLocalHistory(made)!;
+            await tab.LoadAsync();
+            HistoryRow making = tab.Rows.Last();
+            Assert.Null(making.Version);
+            tab.Select(making);
+            await tab.RevertAsync();
+            Assert.True(File.Exists(made));
+            Assert.StartsWith("// unsaved\n", window.Editor.Document.Snapshot.ToString());
+            Assert.Contains("it has unsaved changes", window.StatusText);
+
+            // A folder standing where a file was made is no file to delete.
+            string other = Write("src/main/java/demo/Gone.java", "package demo;\n");
+            await UntilAsync(history, () => history.Snapshot().Events.Any(e => e.Kind == HistoryKind.Created && PathNames.Same(e.Path!, other)));
+            File.Delete(other);
+            Directory.CreateDirectory(other);
+            File.WriteAllText(Path.Combine(other, "Inside.txt"), "kept");
+            Assert.Equal("Not reverted: Gone.java: a folder stands where the file was", await window.RevertAsync([(other, null)], "Revert"));
+            Assert.True(File.Exists(Path.Combine(other, "Inside.txt")));
+
+            // A file never opened nor changed, deleted in the Explorer, keeps its content to put back.
+            string text = File.ReadAllText(helper);
+            Assert.True(await window.DeleteAsync([helper]));
+            await UntilAsync(history, () => history.Snapshot().Events.Any(e => e.Kind == HistoryKind.Deleted && PathNames.Same(e.Path!, helper)));
+            HistoryEvent deleted = history.Snapshot().Events.Last(e => e.Kind == HistoryKind.Deleted && PathNames.Same(e.Path!, helper));
+            Assert.Equal(text, System.Text.Encoding.UTF8.GetString(history.Content(deleted.Before!)!));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [Fact]
+    public void AFoldersRowIsOneASetEvenWhereItsEventsLieApart()
+    {
+        DateTimeOffset now = DateTimeOffset.Now;
+        string a = Path.Combine(root, "A.java"), b = Path.Combine(root, "B.java");
+        HistoryEvent[] events =
+        [
+            new(1, now, HistoryKind.Changed, a, null, "h1", "h2", "Revert to 10:00"),
+            new(2, now, HistoryKind.Label, null, null, null, null, "Between"),
+            new(1, now, HistoryKind.Deleted, b, null, "h3", null, "Revert to 10:00"),
+        ];
+        IReadOnlyList<HistoryRow> rows = HistoryRows.OfFolder(events, root);
+        Assert.Equal(["Revert to 10:00", "Between"], rows.Select(r => r.Title));
+        Assert.Equal(2, rows[0].Files.Count);
+    }
+
     private static int Changes(LocalHistory history, string path) =>
         history.Snapshot().Events.Count(e => e.Kind == HistoryKind.Changed && PathNames.Same(e.Path!, path));
 

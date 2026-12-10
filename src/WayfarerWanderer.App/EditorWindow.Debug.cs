@@ -330,6 +330,8 @@ public sealed partial class EditorWindow
     {
         if (closing) { args.Cancel = true; return; }
         ResetSemanticSession();
+        // Local History hears what the folder watcher heard last before the folder's history is written and let go of.
+        TellHistory();
         var session = Session;
         Task checks = IsLastWindow ? FinishUpdateCheck() : Task.CompletedTask;
         if (session is null && stoppedLanguageClients.IsCompleted && checks.IsCompleted) return;

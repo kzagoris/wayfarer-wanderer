@@ -29,11 +29,19 @@ public sealed partial class ProjectSession
     }
 
     /// <summary>The folder let go of: its open files' bookmarks stay where they were carried, and its Local History stops
-    /// recording (what is queued is still written).</summary>
-    private void LetGoOfMarks()
+    /// recording once what it was told is written (waited for a few seconds at most, so a quit right after a save keeps
+    /// it).</summary>
+    private async Task LetGoOfMarksAsync()
     {
         Bookmarks.DetachAll();
-        LocalHistory?.Release();
+        if (LocalHistory is { } history)
+        {
+            for (int waited = 0; waited < 3000 && history.IsRecording; waited += 20)
+            {
+                await Task.Delay(20);
+            }
+            history.Release();
+        }
         LocalHistory = null;
     }
 }

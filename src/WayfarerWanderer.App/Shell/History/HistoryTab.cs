@@ -40,13 +40,18 @@ public sealed class HistoryTab : DockPanel
     private readonly ListBox? fileList;
     private readonly Button revert;
     private readonly Button? revertSelection;
-    private readonly ConcurrentDictionary<string, string> texts = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string?> texts = new(StringComparer.Ordinal);
     private readonly EventHandler onStoreChanged;
     private IReadOnlyList<HistoryEvent> events = [];
     private IReadOnlyDictionary<string, string?> known = new Dictionary<string, string?>();
     private IReadOnlyList<HistoryRow> all = [];
     private IReadOnlyList<HistoryRow> rows = [];
     private IReadOnlyList<HistoryDifference> files = [];
+    /// <summary>The change set <see cref="files"/> were worked out for, so a revert never takes another row's.</summary>
+    private long? filesOf;
+    /// <summary>How many characters of versions <see cref="texts"/> holds, bounded by <see cref="TextsHeld"/>.</summary>
+    private long textsHeld;
+    private const long TextsHeld = 32L * 1024 * 1024;
     private (long Set, string Path, string? Version)? shownDiff;
     private int loads;
     private int filtering;
@@ -139,6 +144,7 @@ public sealed class HistoryTab : DockPanel
     private const string RevertSelectionTitle = "Revert Selection";
     private const string SelectActivity = "Select activity to view changes";
     private const string FileGone = "File does not exist";
+    private const string VersionGone = "This version is no longer kept";
 
     /// <summary>The file or folder the history is of, as it is named now.</summary>
     public string Path { get; }
@@ -211,7 +217,7 @@ public sealed class HistoryTab : DockPanel
     /// the chosen row's change set.</summary>
     public Task RevertAsync()
     {
-        if (Selected is not { } row || WhyNotRevert is not null)
+        if (Selected is not { } row || WhyNotRevert is not null || IsFolder && filesOf != row.Set)
         {
             return Task.CompletedTask;
         }
@@ -222,11 +228,15 @@ public sealed class HistoryTab : DockPanel
     /// <summary>Why Revert Selected and Later Changes has nothing to put back: no change chosen, or a folder's files all
     /// as they were before it; null where it puts files back.</summary>
     public string? WhyNotRevert => Selected is null ? "No row is chosen"
+        : IsFolder && filesOf != Selected.Set ? "The change's files are still being read"
         : IsFolder && files.Count == 0 ? "Nothing to put back"
+        : !IsFolder && Selected.Version is { } version && Missing(version) ? VersionGone
         : null;
 
     /// <summary>Why Revert Selection has nothing to put back: none of the chosen change's files chosen; null where it does.</summary>
-    public string? WhyNotRevertSelection => fileList?.SelectedItems is not { Count: > 0 } ? "No row is chosen" : null;
+    public string? WhyNotRevertSelection => fileList?.SelectedItems is not { Count: > 0 } ? "No row is chosen"
+        : filesOf != Selected?.Set ? "The change's files are still being read"
+        : null;
 
     /// <summary>The revert buttons greyed, their tips saying why, while they would put nothing back.</summary>
     private void Grey()
@@ -248,7 +258,7 @@ public sealed class HistoryTab : DockPanel
     /// <summary>Revert Selection: only the folder's files chosen, back as they were before the chosen row.</summary>
     public Task RevertSelectionAsync()
     {
-        if (Selected is not { } row || fileList?.SelectedItems is not { Count: > 0 } chosen)
+        if (Selected is not { } row || fileList?.SelectedItems is not { Count: > 0 } chosen || filesOf != row.Set)
         {
             return Task.CompletedTask;
         }
@@ -265,7 +275,7 @@ public sealed class HistoryTab : DockPanel
         IReadOnlyList<HistoryRow> from = all;
         IReadOnlyList<HistoryRow> kept = text.Length == 0 ? from
             : IsFolder ? [.. from.Where(r => r.Files.Any(f => System.IO.Path.GetFileName(f).Contains(text, StringComparison.OrdinalIgnoreCase)))]
-            : await BackgroundWork.Run(() => (IReadOnlyList<HistoryRow>)[.. from.Where(r => r.Version is { } version && TextOf(version).Contains(text, StringComparison.OrdinalIgnoreCase))]);
+            : await BackgroundWork.Run(() => (IReadOnlyList<HistoryRow>)[.. from.Where(r => r.Version is { } version && TextOf(version)?.Contains(text, StringComparison.OrdinalIgnoreCase) == true)]);
         if (filtered != filtering || closed)
         {
             return;
@@ -290,6 +300,7 @@ public sealed class HistoryTab : DockPanel
         if (Selected is not { } row)
         {
             files = [];
+            filesOf = null;
             if (fileList is not null)
             {
                 fileList.ItemsSource = files;
@@ -305,6 +316,14 @@ public sealed class HistoryTab : DockPanel
             return;
         }
         int show = ++shows;
+        // The last row's files are not this one's: nothing is put back until this row's are read.
+        if (filesOf != row.Set)
+        {
+            filesOf = null;
+            files = [];
+            fileList!.ItemsSource = files;
+            Grey();
+        }
         IReadOnlyList<HistoryEvent> readEvents = events;
         IReadOnlyDictionary<string, string?> readKnown = known;
         IReadOnlyList<HistoryDifference> found = await BackgroundWork.Run(() => HistoryRows.Since(readEvents, readKnown, row.Set, Path));
@@ -314,6 +333,7 @@ public sealed class HistoryTab : DockPanel
         }
         string? chosen = (fileList!.SelectedItem as HistoryDifference)?.Path;
         files = found;
+        filesOf = row.Set;
         fileList.ItemsSource = files;
         Grey();
         if (files.Count == 0)
@@ -345,9 +365,15 @@ public sealed class HistoryTab : DockPanel
             return;
         }
         int show = ++shows;
-        string before = version is null ? string.Empty : await BackgroundWork.Run(() => TextOf(version));
+        string? before = version is null ? string.Empty : await BackgroundWork.Run(() => TextOf(version));
         if (show != shows || closed)
         {
+            return;
+        }
+        // Pruned away, the version is no empty file to put back: it is said to be gone, and nothing is offered.
+        if (before is null)
+        {
+            ShowNothing(VersionGone);
             return;
         }
         OpenDocument? open = host.OpenOf(path);
@@ -385,9 +411,29 @@ public sealed class HistoryTab : DockPanel
         diffHost.Content = diffPlaceholder;
     }
 
-    /// <summary>A version's text, read once.</summary>
-    private string TextOf(string hash) =>
-        texts.GetOrAdd(hash, h => store.Content(h) is { } bytes ? FileText.FromBytes(bytes)?.Text ?? string.Empty : string.Empty);
+    /// <summary>A version's text, held once read while the versions held stay under <see cref="TextsHeld"/> characters
+    /// (a search through many versions of a large file reads each again rather than holding them all); null when the
+    /// history no longer keeps it.</summary>
+    private string? TextOf(string hash)
+    {
+        if (texts.TryGetValue(hash, out string? held))
+        {
+            return held;
+        }
+        string? text = store.Content(hash) is { } bytes ? FileText.FromBytes(bytes)?.Text ?? string.Empty : null;
+        if (Interlocked.Add(ref textsHeld, text?.Length ?? 0) <= TextsHeld)
+        {
+            texts.TryAdd(hash, text);
+        }
+        else
+        {
+            Interlocked.Add(ref textsHeld, -(text?.Length ?? 0));
+        }
+        return text;
+    }
+
+    /// <summary>Whether the history no longer keeps a version, as one pruned away while its file was still known.</summary>
+    private bool Missing(string hash) => texts.TryGetValue(hash, out string? held) ? held is null : !store.Has(hash);
 
     private static T Docked<T>(T control, Dock dock) where T : Control
     {

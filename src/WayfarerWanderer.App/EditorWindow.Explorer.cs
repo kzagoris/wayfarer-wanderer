@@ -815,6 +815,7 @@ public sealed partial class EditorWindow
         List<Trashed> trashed = [];
         foreach (string path in paths)
         {
+            CaptureForHistory(path);
             try
             {
                 if (Trash.Move(path) is { } went)
@@ -1059,6 +1060,7 @@ public sealed partial class EditorWindow
     /// <summary>Moves a file or folder, its open files following it; null once moved, else why not.</summary>
     private string? MoveOnDisk(string source, string target)
     {
+        CaptureForHistory(source);
         try
         {
             if (Directory.Exists(source))
