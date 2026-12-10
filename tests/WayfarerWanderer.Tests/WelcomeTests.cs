@@ -201,8 +201,11 @@ public class WelcomeTests
             // Exit; split by separators.
             Assert.Equal([EditorActions.NewProject, EditorActions.OpenWorkspace, EditorActions.OpenSource, AppActions.CloneRepository,
                 MainMenu.RecentProjects, AppActions.CloseSolution, "-", EditorActions.SaveSource, AppActions.SaveAll, "File Properties", "-",
-                AppActions.ShowSettings, EditorActions.ProjectStructure, "-", AppActions.Exit], Ids(MenuNamed(window, "File")));
+                AppActions.ShowSettings, EditorActions.ProjectStructure, "Local History", "-", AppActions.Exit], Ids(MenuNamed(window, "File")));
             MenuItem file = MenuNamed(window, "File");
+            // Local History, as IntelliJ IDEA's: Show History, then the project's, Recent Changes and Put Label.
+            MenuItem localHistory = file.Items.OfType<MenuItem>().Single(i => (string?)i.Header == "Local History");
+            Assert.Equal([AppActions.ShowLocalHistory, "-", AppActions.ShowProjectHistory, AppActions.RecentChanges, AppActions.PutLabel], Ids(localHistory));
             Assert.Equal(["Open…", "Save"], file.Items.OfType<MenuItem>()
                 .Where(i => (string?)i.Tag is EditorActions.OpenWorkspace or EditorActions.SaveSource).Select(i => (string?)i.Header));
             // File Properties holds the status bar widgets' menus, as IntelliJ IDEA's does.

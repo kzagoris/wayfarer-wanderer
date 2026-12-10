@@ -25,7 +25,7 @@ public class ToolDockTests
         try
         {
             Assert.Equal([ToolWindowIds.Explorer, ToolWindowIds.Build, ToolWindowIds.Tests, ToolWindowIds.Debug, ToolWindowIds.Run, ToolWindowIds.Terminal,
-                ToolWindowIds.Commit, ToolWindowIds.Git, ToolWindowIds.Find, ToolWindowIds.Problems], window.ToolDock.Windows.Select(w => w.Id));
+                ToolWindowIds.Commit, ToolWindowIds.Git, ToolWindowIds.Bookmarks, ToolWindowIds.LocalHistory, ToolWindowIds.Find, ToolWindowIds.Problems], window.ToolDock.Windows.Select(w => w.Id));
             Assert.False(window.ToolDock.IsShown(ToolWindowIds.Build));
             Click(window, StripeButton(window, ToolWindowIds.Build));
             Assert.True(window.ToolDock.IsShown(ToolWindowIds.Build));
