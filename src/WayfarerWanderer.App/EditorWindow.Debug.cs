@@ -33,7 +33,11 @@ public sealed partial class EditorWindow
     {
         CloseInlineDiff();
         path = Path.GetFullPath(path);
-        EditorTabs.Keep(Editor);
+        // Moving to another split, the editor still shows the file of the split it leaves, whose carets that one kept.
+        if (!switchingGroups)
+        {
+            EditorTabs.Keep(Editor);
+        }
         bool opened = !documents.TryGetValue(path, out var source);
         if (opened)
         {

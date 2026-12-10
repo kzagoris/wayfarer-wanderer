@@ -1,5 +1,5 @@
 // From Passenger 494009d7 src/Passenger.App/MainWindow.NavigationBar.cs, MIT (notices/Passenger/LICENSE): one bar over
-// Wayfarer's one editor, fed the outline the status bar's path asks the Java and Kotlin servers for; without a screen
+// Wayfarer's one editor (in whichever split is worked in), fed the outline the status bar's path asks the Java and Kotlin servers for; without a screen
 // reader's words.
 using Avalonia;
 using Avalonia.Controls;
@@ -20,7 +20,8 @@ public sealed partial class EditorWindow
     /// <summary>The bar over the editor.</summary>
     public NavigationBar NavigationBar { get; private set; } = null!;
 
-    /// <summary>The editor with its tab strip and navigation bar docked over it, which the dock's centre holds.</summary>
+    /// <summary>The splits, the first group's tab strip with the navigation and find bars docked over the editor, which the
+    /// dock's centre holds; the bars and the editor move to whichever split is worked in.</summary>
     private Control EditorWithBar()
     {
         AddEditorTabs();
@@ -36,8 +37,9 @@ public sealed partial class EditorWindow
         });
         DockPanel.SetDock(NavigationBar.Bar, Dock.Top);
         DockPanel.SetDock(FindBar, Dock.Top);
-        Grid center = EditorArea();
-        return new EditorDock(EditorTabs) { Children = { EditorTabs.TabStrip, NavigationBar.Bar, FindBar, center } };
+        editorCenter = EditorArea();
+        Furnish(splits.Active);
+        return splits.Surface;
     }
 
     /// <summary>The bar shown or hidden as Settings now says, the status bar's path naming the outline where it no longer does.</summary>

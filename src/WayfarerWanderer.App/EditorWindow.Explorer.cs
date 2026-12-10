@@ -1174,6 +1174,7 @@ public sealed partial class EditorWindow
             bool wasShown = SourcePath == open;
             if (documents.Remove(open, out var closed))
             {
+                TakeFromRestingGroups(closed);
                 Shell.Workspace.OpenDocument? candidate = EditorTabs.Remove(closed);
                 if (wasShown)
                 {
@@ -1195,6 +1196,11 @@ public sealed partial class EditorWindow
             if (next is not null && documents.ContainsKey(next.Path))
             {
                 OpenSource(next.Path);
+            }
+            else if (splits.IsSplit && EditorTabs.Tabs.Count == 0)
+            {
+                // The split worked in has no tab left: it goes, as one whose last tab closes.
+                Collapse(splits.Active);
             }
             else
             {

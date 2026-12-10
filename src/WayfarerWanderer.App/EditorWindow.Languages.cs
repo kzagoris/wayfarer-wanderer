@@ -46,6 +46,12 @@ public sealed partial class EditorWindow
             Editor.LineCommentPrefix = held.Language?.LineComment;
             Editor.BlockComment = held.Language?.BlockComment;
         }
+        // Another split showing it takes the new colours: the old ones are let go of.
+        foreach (CodeEditor resting in RestingEditors.Where(r => ReferenceEquals(r.Document, document)))
+        {
+            resting.Highlighter = held.Colours;
+            resting.Markup = MarkupOf(held.Language);
+        }
     }
 
     /// <summary>Lets go of a closed file's colours and folds, which then stop following its text.</summary>
@@ -65,6 +71,10 @@ public sealed partial class EditorWindow
     private void ForgetAllLanguages()
     {
         Editor.Highlighter = null;
+        foreach (Shell.Editors.EditorGroup group in splits.Groups)
+        {
+            Retire(group);
+        }
         foreach (Shown held in shown.Values)
         {
             held.Release();

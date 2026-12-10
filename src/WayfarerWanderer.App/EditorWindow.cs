@@ -98,6 +98,9 @@ public sealed partial class EditorWindow : Window
         Notices.Add(JavaAdviceNotice());
         frame = new DockPanel { Children = { bar, TrustBanner, asking, StatusLine(), new Panel { Children = { ToolDock, Notices } } } };
         Content = new Panel { Children = { frame, searchLayer } };
+        // A chord's second keystroke completing a window action (Ctrl+K, Ctrl+Right: Next Split in VS Code's keymap), which
+        // the editor's own keys resolve but cannot run and the window's single keystrokes never see whole.
+        AddHandler(KeyDownEvent, RunChord, RoutingStrategies.Bubble, handledEventsToo: true);
         // An editing action's keys (the clipboard's, Undo) are the editor's or a text box's where one has them; elsewhere
         // they run nothing, as a menu item for them would run them in the editor.
         KeyDown += (_, e) => e.Handled = FirstStart is null && keys.ActionFor(new Shortcut(Keystroke.From(e))) is { } pressed
@@ -106,6 +109,26 @@ public sealed partial class EditorWindow : Window
         Closing += (_, _) => KeepPlacement();
         Closing += CloseSession;
         Closed += (_, _) => ForgetAllLanguages();
+    }
+
+    /// <summary>The window's chords, followed as every key is pressed wherever the keys are.</summary>
+    private readonly KeymapDispatcher chords = new(AppActions.Keymap());
+
+    /// <summary>Runs the window action a chord completes, unless what has the keys took the second keystroke itself (an
+    /// editor's chord, Ctrl+K, Ctrl+C).</summary>
+    private void RunChord(object? sender, KeyEventArgs e)
+    {
+        if (FirstStart is not null)
+        {
+            return;
+        }
+        chords.Keymap = keys;
+        bool second = chords.IsPending;
+        string? action = chords.Press(e, out _, out _);
+        if (second && !e.Handled && action is not null && Actions.Registry[action] is { InEditor: false })
+        {
+            e.Handled = Actions.TryExecute(action);
+        }
     }
 
     private void RestorePlacement()

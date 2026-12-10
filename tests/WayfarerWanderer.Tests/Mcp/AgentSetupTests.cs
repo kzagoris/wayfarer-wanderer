@@ -116,6 +116,10 @@ public sealed class AgentSetupTests
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 UseShellExecute = false,
+                // Python reads its standard input in the console's code page on Windows unless told UTF-8.
+                StandardInputEncoding = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+                StandardOutputEncoding = System.Text.Encoding.UTF8,
+                Environment = { ["PYTHONUTF8"] = "1" },
             },
         };
         process.Start();

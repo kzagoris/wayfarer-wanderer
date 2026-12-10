@@ -1,6 +1,7 @@
 // From Passenger 494009d7 src/Passenger.App/MainWindow.ActiveEditor.cs and MainWindow.Settings.cs's ApplyTo, MIT
 // (notices/Passenger/LICENSE): over Wayfarer's one editor, each file's soft wrap and whitespace kept with its view.
 using Avalonia.Threading;
+using Passenger.Editor;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Settings;
 using WayfarerWanderer.App.Shell.Workspace;
@@ -38,6 +39,7 @@ public sealed partial class EditorWindow
             Shown view = ShownView!;
             view.SoftWrap = !view.SoftWrap;
             Editor.SoftWrap = view.SoftWrap;
+            FollowViewInSplits();
         })
         {
             WhyNot = _ => ShownView is null ? Refusals.NoFile : null,
@@ -49,6 +51,7 @@ public sealed partial class EditorWindow
             Shown view = ShownView!;
             view.ShowWhitespaces = !view.ShowWhitespaces;
             Editor.ShowWhitespaces = view.ShowWhitespaces;
+            FollowViewInSplits();
         })
         {
             WhyNot = _ => ShownView is null ? Refusals.NoFile : null,
@@ -93,21 +96,16 @@ public sealed partial class EditorWindow
     {
         AppSettings? before = editorLook;
         editorLook = next;
-        Editor.FontSize = next.CodeSize();
-        Editor.LineSpacing = next.EditorLineSpacing;
-        Editor.Ligatures = next.Ligatures;
-        Editor.ShowLineNumbers = next.ShowLineNumbers;
-        Editor.RainbowBraces = next.RainbowBraces;
-        Editor.ClosesTags = next.CloseTags;
-        Editor.TabStepsOverClosers = next.TabStepsOverClosers;
-        Editor.WrapIndent = next.SoftWrapIndent;
-        Editor.ZoomsWithWheel = next.WheelZoom;
-        Editor.MiddleClickScrolls = next.MiddleClick == MiddleClick.Autoscroll;
         bool hinted = ShowsHints;
-        Editor.ShowParameterHints = next.ParameterHints;
-        Editor.ShowTypeHints = next.TypeHints;
-        Editor.LineEndMessages = next.ProblemsAtLineEnd;
-        Editor.LineEndMessageOpacity = next.ProblemsAtLineEndOpacity / 100.0;
+        Look(Editor, next);
+        // The other splits' editors look as the one worked in does.
+        if (splits is not null)
+        {
+            foreach (CodeEditor resting in RestingEditors)
+            {
+                Look(resting, next);
+            }
+        }
         FollowDiagnosticsDelay(next.DiagnosticsDelay);
         FollowEditedLineHold(next.ProblemsHeldUntil, next.EditedLineDiagnosticsDelay);
         FollowProblemHolds(next.ProblemsHeldIn, next.ProblemsHeldPart);
@@ -124,6 +122,26 @@ public sealed partial class EditorWindow
         }
         Editor.InvalidateMeasure();
         Editor.InvalidateVisual();
+    }
+
+    /// <summary>An editor's look as Settings gives it: its font, spacing, line numbers, braces, tags, hints, wheel and
+    /// middle click, and the problems at a line's end.</summary>
+    private static void Look(CodeEditor editor, AppSettings next)
+    {
+        editor.FontSize = next.CodeSize();
+        editor.LineSpacing = next.EditorLineSpacing;
+        editor.Ligatures = next.Ligatures;
+        editor.ShowLineNumbers = next.ShowLineNumbers;
+        editor.RainbowBraces = next.RainbowBraces;
+        editor.ClosesTags = next.CloseTags;
+        editor.TabStepsOverClosers = next.TabStepsOverClosers;
+        editor.WrapIndent = next.SoftWrapIndent;
+        editor.ZoomsWithWheel = next.WheelZoom;
+        editor.MiddleClickScrolls = next.MiddleClick == MiddleClick.Autoscroll;
+        editor.ShowParameterHints = next.ParameterHints;
+        editor.ShowTypeHints = next.TypeHints;
+        editor.LineEndMessages = next.ProblemsAtLineEnd;
+        editor.LineEndMessageOpacity = next.ProblemsAtLineEndOpacity / 100.0;
     }
 
     /// <summary>The open files take a change to Settings' soft wrap or whitespace where it changes what Settings says of
@@ -150,6 +168,20 @@ public sealed partial class EditorWindow
         {
             Editor.SoftWrap = current.SoftWrap;
             Editor.ShowWhitespaces = current.ShowWhitespaces;
+        }
+        FollowViewInSplits();
+    }
+
+    /// <summary>The other splits' editors wrap and show whitespace as their file now does.</summary>
+    private void FollowViewInSplits()
+    {
+        foreach (CodeEditor resting in RestingEditors)
+        {
+            if (shown.GetValueOrDefault(resting.Document) is { } view)
+            {
+                resting.SoftWrap = view.SoftWrap;
+                resting.ShowWhitespaces = view.ShowWhitespaces;
+            }
         }
     }
 }

@@ -1,7 +1,8 @@
 // From Passenger 494009d7 src/Passenger.App/AppActions.cs, MIT (notices/Passenger/LICENSE), without the macOS shell
 // command's actions, Parameter Info's overload steps and the completion list's kind filters (Wayfarer has none of them).
-// Taken from v0.5.1: RunAnything on Ctrl tapped twice in every keymap (cf7a51450), and ReportProblem. Left at the stamp:
-// Choose Run and Debug Configuration, and the rest of v0.5.1's actions.
+// Taken from v0.5.1: RunAnything on Ctrl tapped twice in every keymap (cf7a51450), and ReportProblem. Taken from v0.5.2
+// (914d39e52): Next and Previous Split, on their keys. Left at the stamp: Choose Run and Debug Configuration, and the
+// rest of v0.5.1's and v0.5.2's actions.
 using Passenger.Editor;
 
 namespace WayfarerWanderer.App.Shell;
@@ -619,6 +620,10 @@ public static class AppActions
     public const string ResetZoom = "app.window.resetZoom";
     public const string FullScreen = "app.window.fullScreen";
 
+    // Rider's NextSplitter and PrevSplitter, the keys to the next and previous split of the window's editors: Alt+Tab and
+    // Alt+Shift+Tab in its Mac keymaps, Ctrl+K and Ctrl+Right or Left in its VS Code keymap, none in its other ones.
+    public const string NextSplit = "app.editor.nextSplit";
+    public const string PreviousSplit = "app.editor.previousSplit";
     public const string ExpandAll = "app.window.expandAll";
     public const string CollapseAll = "app.window.collapseAll";
 
@@ -921,6 +926,8 @@ public static class AppActions
                 .Bind(ZoomOut, "control alt MINUS")
                 .Bind(ResetZoom, "control alt 0")
                 .Bind(FullScreen, "alt shift ENTER")
+                .Bind(NextSplit, "alt TAB")
+                .Bind(PreviousSplit, "alt shift TAB")
                 .Bind(LastToolWindow, "alt shift F6")
                 .Bind(CloseToolTab, "control shift F4")
                 .Bind(HideAllToolWindows, "meta shift F12")
@@ -1258,6 +1265,8 @@ public static class AppActions
                 .Bind(ZoomOut, "control alt MINUS")
                 .Bind(ResetZoom, "control alt 0")
                 .Bind(FullScreen, "control meta F")
+                .Bind(NextSplit, "alt TAB")
+                .Bind(PreviousSplit, "alt shift TAB")
                 .Bind(HideSideWindows, "meta B")
                 .Bind(ViewBreakpoints, "meta shift F8")
                 .Bind(ShowCommit, "meta 0")
@@ -1386,6 +1395,8 @@ public static class AppActions
             .Bind(ZoomIn, "alt shift EQUALS")
             .Bind(ZoomOut, "alt shift MINUS")
             .Bind(ResetZoom, "alt shift 0")
+            .Bind(NextSplit, "control K , control RIGHT")
+            .Bind(PreviousSplit, "control K , control LEFT")
             .Bind(HideSideWindows, "control B")
             .Bind(CloseToolTab, "control shift F4")
             .Bind(ViewBreakpoints, "control shift F8")
@@ -1462,6 +1473,8 @@ public static class AppActions
                 .Bind(ZoomOut, "control alt MINUS")
                 .Bind(ResetZoom, "control alt 0")
                 .Bind(FullScreen, "control meta F")
+                .Bind(NextSplit, "alt TAB")
+                .Bind(PreviousSplit, "alt shift TAB")
                 .Bind(LastToolWindow, "F12")
                 .Bind(CloseToolTab, "control shift F4")
                 .Bind(Back, "meta OPEN_BRACKET", "meta alt LEFT", "button4")
@@ -1709,6 +1722,7 @@ public static class AppActions
         .Own(SplitRight, "control X , 3")
         .Own(SplitDown, "control X , 2")
         .Own(UnsplitAll, "control X , 1")
+        .Own(NextSplit, "control X , O")
         .Own(NextProjectWindow, "control X , control O")
         .Own(PreviousProjectWindow)
         .Own(Reformat)

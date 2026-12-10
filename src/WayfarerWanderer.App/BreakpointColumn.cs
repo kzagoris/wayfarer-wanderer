@@ -46,7 +46,8 @@ public sealed class BreakpointColumn(Action<int> clickLine) : IGutterColumn
         {
             sources[path] = set = [];
         }
-        if (set.Add(line) && selectedPath is not null && Passenger.Core.PathNames.Same(selectedPath, path))
+        // Any file's: another split may show it (Of).
+        if (set.Add(line))
         {
             Changed?.Invoke(this, EventArgs.Empty);
         }
@@ -59,10 +60,7 @@ public sealed class BreakpointColumn(Action<int> clickLine) : IGutterColumn
         {
             return false;
         }
-        if (selectedPath is not null && Passenger.Core.PathNames.Same(selectedPath, path))
-        {
-            Changed?.Invoke(this, EventArgs.Empty);
-        }
+        Changed?.Invoke(this, EventArgs.Empty);
         return true;
     }
 
@@ -92,13 +90,22 @@ public sealed class BreakpointColumn(Action<int> clickLine) : IGutterColumn
 
     public double Width(GutterFont font) => font.LineHeight;
 
-    public void Draw(GutterFrame frame)
+    public void Draw(GutterFrame frame) => Draw(frame, lines, ExecutionLine);
+
+    /// <summary>The breakpoints and the stopped-on line of the file a split's editor shows while another split has the
+    /// keys, drawn as this column draws the file shown (a press passes: the split takes the keys first).</summary>
+    internal IGutterColumn Of(Func<string?> path) => new Resting(this, path);
+
+    private HashSet<int> LinesOf(string? path) => path is not null && sources.TryGetValue(path, out HashSet<int>? set) ? set : [];
+
+    private int ExecutionIn(string? path) => executionPath is not null && path is not null && Passenger.Core.PathNames.Same(executionPath, path) ? executionLine : -1;
+
+    private static void Draw(GutterFrame frame, HashSet<int> lines, int execution)
     {
-        int execution = ExecutionLine;
         foreach (var line in frame.Lines)
         {
             var center = new Point(frame.Left + frame.Width / 2, line.Top + frame.LineHeight / 2);
-            if (IsMarked(line.Line))
+            if (lines.Contains(line.Line))
             {
                 double radius = Math.Min(6, frame.LineHeight / 3);
                 frame.Context.DrawEllipse(frame.Brush(TokenKeys.Editor_Breakpoint), null, center, radius, radius);
@@ -123,13 +130,14 @@ public sealed class BreakpointColumn(Action<int> clickLine) : IGutterColumn
     }
 
     /// <summary>The breakpoints' lines washed red, and the line the debugger stopped on blue over them, as IntelliJ shows them.</summary>
-    public void Tint(LineTints tints)
+    public void Tint(LineTints tints) => Tint(tints, lines, ExecutionLine);
+
+    private static void Tint(LineTints tints, HashSet<int> lines, int execution)
     {
         foreach (int line in lines)
         {
             if (line >= tints.First && line <= tints.Last) tints.Line(line, tints.Brush(TokenKeys.Editor_BreakpointLine));
         }
-        int execution = ExecutionLine;
         if (execution >= tints.First && execution <= tints.Last) tints.Line(execution, tints.Brush(TokenKeys.Editor_ExecutionLine));
     }
 
@@ -140,5 +148,23 @@ public sealed class BreakpointColumn(Action<int> clickLine) : IGutterColumn
 
         clickLine(press.Click.Line);
         return GutterAnswer.Taken;
+    }
+
+    /// <summary>One file's breakpoints, followed as the column's change.</summary>
+    private sealed class Resting(BreakpointColumn column, Func<string?> path) : IGutterColumn
+    {
+        public event EventHandler? Changed
+        {
+            add => column.Changed += value;
+            remove => column.Changed -= value;
+        }
+
+        public double Width(GutterFont font) => font.LineHeight;
+
+        public void Draw(GutterFrame frame) => BreakpointColumn.Draw(frame, column.LinesOf(path()), column.ExecutionIn(path()));
+
+        public void Tint(LineTints tints) => BreakpointColumn.Tint(tints, column.LinesOf(path()), column.ExecutionIn(path()));
+
+        public GutterAnswer Press(GutterPress press) => GutterAnswer.Passed;
     }
 }

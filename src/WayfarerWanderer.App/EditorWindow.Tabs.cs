@@ -1,8 +1,10 @@
-// From Passenger 494009d7 src/Passenger.App/MainWindow.Tabs.cs, MIT (notices/Passenger/LICENSE): the editor's tab strip
-// over Wayfarer's one editor, its actions (Next/Previous Tab, Pin Tab, Close Tab / Others / All / Unpinned / Left /
-// Right, Reopen Closed Tab), its context menu and its hidden tabs overflow popup.
+// From Passenger 914d39e52 src/Passenger.App/MainWindow.Tabs.cs, MIT (notices/Passenger/LICENSE): each split's tab
+// strip, its actions (Next/Previous Tab, Pin Tab, Close Tab / Others / All / Unpinned / Left / Right, Reopen Closed Tab,
+// Split Right and Down, Unsplit and Unsplit All, Next and Previous Split, Move to Opposite Group), its context menu and
+// its hidden tabs overflow popup; without Open Tab in New Window (Wayfarer runs one window a process).
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Layout;
 using Avalonia.VisualTree;
 using Passenger.Core;
 using Passenger.Text;
@@ -15,10 +17,11 @@ using A = WayfarerWanderer.App.Shell.AppActions;
 
 namespace WayfarerWanderer.App;
 
-/// <summary>The editor's tab strip (<see cref="Shell.Editors.EditorTabs"/>): open files as tabs over (or beside) the
+/// <summary>Each split's tab strip (<see cref="Shell.Editors.EditorTabs"/>): open files as tabs over (or beside) the
 /// editor, each with its icon, name, modified dot, close button, pin and context menu; plus Next/Previous Tab (a tool
-/// window's tabs or the Terminal's shells while they have the keys), Pin Tab, the close actions, Reopen Closed Tab, and the
-/// hidden tabs overflow popup.</summary>
+/// window's tabs or the Terminal's shells while they have the keys), Pin Tab, the close actions, Reopen Closed Tab, the
+/// splits' actions, and the hidden tabs overflow popup. The tab actions act on the split worked in, a tab's menu on its
+/// own split.</summary>
 public sealed partial class EditorWindow
 {
     private const string TabsGroup = "Editor Tabs";
@@ -26,26 +29,18 @@ public sealed partial class EditorWindow
 
     private readonly List<ClosedTab> closedTabs = [];
 
-    private sealed record ClosedTab(string Path, int Index, TextPosition Caret, Vector Scroll, bool Pinned);
+    /// <summary>A closed tab, with the split it was closed in (held weakly: a split gone is opened in the one worked in).</summary>
+    private sealed record ClosedTab(string Path, WeakReference<EditorGroup> Group, int Index, TextPosition Caret, Vector Scroll, bool Pinned);
 
-    /// <summary>The strip of open editor tabs.</summary>
-    public EditorTabs EditorTabs { get; private set; } = null!;
+    /// <summary>The strip of open editor tabs of the split worked in.</summary>
+    public EditorTabs EditorTabs => splits.Active.Tabs;
 
     /// <summary>The hidden-tabs popup while it is open: for tests.</summary>
     public HiddenTabsPopup? HiddenTabsShown => SearchShown as HiddenTabsPopup;
 
     private void AddEditorTabs()
     {
-        EditorTabs = new EditorTabs { TabsPlace = SettingsKept.Value.TabsPlace() };
-        EditorTabs.TabSelected += (_, document) =>
-        {
-            OpenSource(document.Path);
-            Editor.Focus();
-        };
-        EditorTabs.CloseRequested += (_, document) => CloseTab(document);
-        EditorTabs.HiddenTabsAsked += (_, _) => ShowHiddenTabs();
-        EditorTabs.MenuOpening += (_, opening) => FillTabMenu(opening);
-        EditorTabs.MaximizeRequested += (_, _) => ToolDock.ToggleHideAll();
+        splits = new EditorSplits(NewGroup());
 
         // Run from the terminal too, as its shells are tabs of their own.
         Actions.Registry.Add(new IdeAction(A.NextTab, "Next Tab", TabsGroup, c => StepTab(c, 1)) { WhyNot = c => WhyNotStepTab(c, NeedsOpenTab), FromTerminal = true });
@@ -102,6 +97,7 @@ public sealed partial class EditorWindow
                 StatusText = why;
             }
         }, _ => closedTabs.Count > 0 ? null : "No tab has been closed");
+        AddSplitActions();
 
         void AddTab(string id, string title, Action<ActionContext> run, Func<ActionContext, string?> whyNot) =>
             Actions.Registry.Add(new IdeAction(id, title, TabsGroup, run) { WhyNot = whyNot });
@@ -119,8 +115,14 @@ public sealed partial class EditorWindow
         }
     }
 
-    /// <summary>Moves the editor's tab strip where Settings or the theme says.</summary>
-    private void FollowEditorTabs(AppSettings settings) => EditorTabs.TabsPlace = settings.TabsPlace();
+    /// <summary>Moves every split's tab strip where Settings or the theme says.</summary>
+    private void FollowEditorTabs(AppSettings settings)
+    {
+        foreach (EditorGroup group in splits.Groups)
+        {
+            group.Tabs.TabsPlace = settings.TabsPlace();
+        }
+    }
 
     /// <summary>Switches to the next or previous open tab on the strip.</summary>
     private void CycleTab(int step)
@@ -167,39 +169,59 @@ public sealed partial class EditorWindow
             : null;
     }
 
-    /// <summary>Closes a tab, saving unsaved edits first as Passenger does; false if saving failed and the tab stays open.</summary>
-    public bool CloseTab(OpenDocument document)
+    /// <summary>Closes a tab of the split worked in, saving unsaved edits first as Passenger does; false if saving failed and
+    /// the tab stays open.</summary>
+    public bool CloseTab(OpenDocument document) => CloseTab(splits.Active, document);
+
+    /// <summary>Closes a split's tab: the file stays open in any other split showing it, and is saved first (false if that
+    /// failed, the tab staying) and let go of only with its last tab. A split left with no tab goes, its neighbour taking
+    /// its room.</summary>
+    public bool CloseTab(EditorGroup group, OpenDocument document) => CloseTab(group, document, remembered: true);
+
+    private bool CloseTab(EditorGroup group, OpenDocument document, bool remembered)
     {
-        if (!EditorTabs.Has(document))
+        EditorTabs tabs = group.Tabs;
+        if (!tabs.Has(document))
         {
             return true;
         }
-        if (document.IsModified && TrySaveDocument(document) is { } unsaved)
+        bool elsewhere = splits.Groups.Any(other => other != group && other.Tabs.Has(document));
+        if (!elsewhere && document.IsModified && TrySaveDocument(document) is { } unsaved)
         {
             StatusText = $"{document.Name} stays open, unsaved: {unsaved}";
             return false;
         }
-        EditorTabs.Keep(Editor);
-        int index = EditorTabs.IndexOf(document);
-        bool pinned = EditorTabs.IsPinned(document);
-        (SelectionSet selections, Vector scroll) = EditorTabs.ViewOf(document);
+        bool worked = group == splits.Active;
+        tabs.Keep(worked ? Editor : group.Resting ?? Editor);
+        int index = tabs.IndexOf(document);
+        bool pinned = tabs.IsPinned(document);
+        (SelectionSet selections, Vector scroll) = tabs.ViewOf(document);
         TextPosition caret = document.Text.Snapshot.GetPosition(Math.Min(selections.Primary.Caret, document.Text.Snapshot.Length));
-        bool wasShown = SourcePath is not null && PathNames.Same(SourcePath, document.Path);
-        OpenDocument? next = EditorTabs.Remove(document);
-        if (documents.Remove(document.Path))
+        bool wasShown = worked && SourcePath is not null && PathNames.Same(SourcePath, document.Path);
+        bool restingShown = !worked && tabs.Active == document;
+        OpenDocument? next = tabs.Remove(document);
+        if (!elsewhere && documents.Remove(document.Path))
         {
+            filesUsed.Went(document);
             ForgetOutline(document.Document);
             ForgetLanguage(document.Document);
             NotifyDocumentClosed(document.Path);
             DocumentClosed(document);
             PreviewersFollowOpenFiles();
         }
-        closedTabs.Add(new ClosedTab(document.Path, index, caret, scroll, pinned));
-        if (closedTabs.Count > ClosedTabsKept)
+        if (remembered)
         {
-            closedTabs.RemoveAt(0);
+            closedTabs.Add(new ClosedTab(document.Path, new WeakReference<EditorGroup>(group), index, caret, scroll, pinned));
+            if (closedTabs.Count > ClosedTabsKept)
+            {
+                closedTabs.RemoveAt(0);
+            }
         }
-        if (wasShown)
+        if (next is null && splits.IsSplit)
+        {
+            Collapse(group);
+        }
+        else if (wasShown)
         {
             if (next is not null)
             {
@@ -210,50 +232,62 @@ public sealed partial class EditorWindow
                 ClearEditor();
             }
         }
+        else if (restingShown && next is not null)
+        {
+            ShowResting(group, next);
+        }
         return true;
     }
 
     /// <summary>Close Other Tabs: every unpinned tab but <paramref name="keep"/>, which stays shown.</summary>
-    public void CloseOtherTabs(OpenDocument keep)
+    public void CloseOtherTabs(OpenDocument keep) => CloseOtherTabs(splits.Active, keep);
+
+    /// <summary>Close Other Tabs in a split: every unpinned tab of it but <paramref name="keep"/>, which stays shown.</summary>
+    private void CloseOtherTabs(EditorGroup group, OpenDocument keep)
     {
+        WorkIn(group);
         if (ShownFile != keep && EditorTabs.Has(keep))
         {
             OpenSource(keep.Path);
         }
-        CloseTabs((tab, _) => tab.Document != keep);
+        CloseTabs(group, (tab, _) => tab.Document != keep);
     }
 
-    /// <summary>Close All Tabs: every unpinned tab.</summary>
-    public void CloseAllTabs() => CloseTabs((_, _) => true);
+    /// <summary>Close All Tabs: every unpinned tab of the split worked in.</summary>
+    public void CloseAllTabs() => CloseTabs(splits.Active, (_, _) => true);
 
     /// <summary>Close Tabs to the Left or Right of <paramref name="of"/>, leaving pinned tabs open.</summary>
-    public void CloseTabsToSide(OpenDocument of, bool left)
+    public void CloseTabsToSide(OpenDocument of, bool left) => CloseTabsToSide(splits.Active, of, left);
+
+    private void CloseTabsToSide(EditorGroup group, OpenDocument of, bool left)
     {
-        int at = EditorTabs.IndexOf(of);
+        int at = group.Tabs.IndexOf(of);
         if (at < 0)
         {
             return;
         }
+        WorkIn(group);
         if (ShownFile != of)
         {
             OpenSource(of.Path);
         }
-        CloseTabs((_, index) => left ? index < at : index > at);
+        CloseTabs(group, (_, index) => left ? index < at : index > at);
     }
 
-    private void CloseTabs(Func<EditorTab, int, bool> which)
+    private void CloseTabs(EditorGroup group, Func<EditorTab, int, bool> which)
     {
-        foreach (OpenDocument each in EditorTabs.Unpinned(which))
+        foreach (OpenDocument each in group.Tabs.Unpinned(which))
         {
-            if (!CloseTab(each))
+            if (!CloseTab(group, each))
             {
                 return;
             }
         }
     }
 
-    /// <summary>Reopen Closed Tab: brings back the last closed tab at its former position, pinned if it was; returns null
-    /// once opened or why none could be reopened.</summary>
+    /// <summary>Reopen Closed Tab: brings back the last closed tab in the split it was closed in (if that split is still
+    /// there, else the one worked in) at its former position and carets, pinned if it was, whether or not another split
+    /// still has the file open; returns null once opened or why none could be reopened.</summary>
     public string? ReopenClosedTab()
     {
         while (closedTabs.Count > 0)
@@ -266,24 +300,31 @@ public sealed partial class EditorWindow
             }
             try
             {
-                bool had = documents.ContainsKey(closed.Path);
-                if (!had)
+                if (closed.Group.TryGetTarget(out EditorGroup? group) && splits.Groups.Contains(group))
+                {
+                    WorkIn(group);
+                }
+                if (documents.TryGetValue(closed.Path, out OpenDocument? open))
+                {
+                    // Still open in another split: its tab comes back where it was, at its carets, pinned if it was.
+                    if (!EditorTabs.Has(open))
+                    {
+                        EditorTabs.Add(open, closed.Index, closed.Pinned);
+                        EditorTabs.Remember(open, SelectionSet.Single(OffsetOf(open.Text.Snapshot, closed.Caret)), closed.Scroll);
+                    }
+                    OpenSource(closed.Path);
+                }
+                else
                 {
                     FileText file = FileText.Load(closed.Path) ?? throw new InvalidDataException($"Cannot open binary file '{closed.Path}'.");
                     OpenDocument opened = new(closed.Path, new TextDocument(file.Text), file);
                     documents[closed.Path] = opened;
                     FileOpened(opened);
-                    TextSnapshot text = opened.Text.Snapshot;
-                    TextPosition at = new(Math.Clamp(closed.Caret.Line, 0, text.LineCount - 1), Math.Max(0, closed.Caret.Column));
                     EditorTabs.Add(opened, closed.Index, closed.Pinned);
-                    EditorTabs.Remember(opened, SelectionSet.Single(text.GetOffset(at)), closed.Scroll);
+                    EditorTabs.Remember(opened, SelectionSet.Single(OffsetOf(opened.Text.Snapshot, closed.Caret)), closed.Scroll);
                     OpenSource(closed.Path);
                     opened.Decorations = Decorated(opened.Document);
                     DocumentOpened(opened);
-                }
-                else
-                {
-                    OpenSource(closed.Path);
                 }
                 Editor.Focus();
                 return null;
@@ -294,6 +335,9 @@ public sealed partial class EditorWindow
             }
         }
         return "No closed tab can be reopened";
+
+        static int OffsetOf(TextSnapshot text, TextPosition caret) =>
+            text.GetOffset(new TextPosition(Math.Clamp(caret.Line, 0, text.LineCount - 1), Math.Max(0, caret.Column)));
     }
 
     /// <summary>Leaves the editor empty once its last tab closes or its folder closes.</summary>
@@ -312,9 +356,11 @@ public sealed partial class EditorWindow
         ShowWelcomeWhenEmpty();
     }
 
-    /// <summary>Closes every open document and clears the tab strip (switching workspace or closing the project).</summary>
+    /// <summary>Closes every open document and clears the tab strips, the splits joined (switching workspace or closing the
+    /// project).</summary>
     private void ResetOpenDocuments()
     {
+        JoinSplitsEmptied();
         foreach (OpenDocument open in documents.Values.ToList())
         {
             ForgetLanguage(open.Document);
@@ -330,47 +376,56 @@ public sealed partial class EditorWindow
         }
     }
 
-    /// <summary>The tabs the strip hides, listed under its button, the one chosen gone to.</summary>
-    private void ShowHiddenTabs()
+    /// <summary>The tabs a split's strip hides, listed under its button, the one chosen gone to.</summary>
+    private void ShowHiddenTabs(EditorGroup group)
     {
-        List<OpenDocument> hidden = [.. EditorTabs.HiddenTabs.Select(tab => tab.Document)];
+        List<OpenDocument> hidden = [.. group.Tabs.HiddenTabs.Select(tab => tab.Document)];
         if (hidden.Count == 0)
         {
             return;
         }
-        Button button = EditorTabs.HiddenTabsButton;
+        Button button = group.Tabs.HiddenTabsButton;
         Point? under = button.TranslatePoint(new Point(button.Bounds.Width - PopupFrame.Medium, button.Bounds.Height), this);
         HiddenTabsPopup popup = new(hidden, Session?.Root);
         ShowSearch(popup, popup, chosen =>
         {
-            if (chosen is not null && EditorTabs.Has(chosen.Document))
+            if (chosen is not null && group.Tabs.Has(chosen.Document) && splits.Groups.Contains(group))
             {
+                WorkIn(group);
                 OpenSource(chosen.Document.Path);
                 Editor.Focus();
             }
         }, under);
     }
 
-    /// <summary>A tab's context menu, acting on the clicked tab: close, close others/all/unpinned/left/right, pin, copy path,
-    /// open in file manager, reopen closed tab.</summary>
-    private void FillTabMenu(TabMenu opening)
+    /// <summary>A tab's context menu, acting on the clicked tab of its split: close, close others/all/unpinned/left/right,
+    /// the splits, pin, copy path, open in file manager, reopen closed tab.</summary>
+    private void FillTabMenu(EditorGroup group, TabMenu opening)
     {
         OpenDocument file = opening.Document;
-        int at = EditorTabs.IndexOf(file);
-        bool pinned = EditorTabs.IsPinned(file);
+        EditorTabs tabs = group.Tabs;
+        int at = tabs.IndexOf(file);
+        bool pinned = tabs.IsPinned(file);
         opening.Menu.Items.Clear();
-        AddItem("Close", A.CloseTab, () => CloseTab(file), null);
-        AddItem("Close Other Tabs", A.CloseOtherTabs, () => CloseOtherTabs(file),
-            EditorTabs.Unpinned((tab, _) => tab.Document != file).Count > 0 ? null : "No other unpinned tab is open");
-        string? noUnpinned = EditorTabs.Unpinned((_, _) => true).Count > 0 ? null : "Every tab is pinned";
-        AddItem("Close All Tabs", A.CloseAllTabs, CloseAllTabs, noUnpinned);
-        AddItem("Close All but Pinned", A.CloseUnpinned, CloseAllTabs, noUnpinned);
-        AddItem("Close Tabs to the Left", A.CloseTabsLeft, () => CloseTabsToSide(file, left: true),
-            EditorTabs.Unpinned((_, index) => index < at).Count > 0 ? null : "No unpinned tab is to the left");
-        AddItem("Close Tabs to the Right", A.CloseTabsRight, () => CloseTabsToSide(file, left: false),
-            EditorTabs.Unpinned((_, index) => index > at).Count > 0 ? null : "No unpinned tab is to the right");
+        AddItem("Close", A.CloseTab, () => CloseTab(group, file), null);
+        AddItem("Close Other Tabs", A.CloseOtherTabs, () => CloseOtherTabs(group, file),
+            tabs.Unpinned((tab, _) => tab.Document != file).Count > 0 ? null : "No other unpinned tab is open");
+        string? noUnpinned = tabs.Unpinned((_, _) => true).Count > 0 ? null : "Every tab is pinned";
+        AddItem("Close All Tabs", A.CloseAllTabs, () => CloseTabs(group, (_, _) => true), noUnpinned);
+        AddItem("Close All but Pinned", A.CloseUnpinned, () => CloseTabs(group, (_, _) => true), noUnpinned);
+        AddItem("Close Tabs to the Left", A.CloseTabsLeft, () => CloseTabsToSide(group, file, left: true),
+            tabs.Unpinned((_, index) => index < at).Count > 0 ? null : "No unpinned tab is to the left");
+        AddItem("Close Tabs to the Right", A.CloseTabsRight, () => CloseTabsToSide(group, file, left: false),
+            tabs.Unpinned((_, index) => index > at).Count > 0 ? null : "No unpinned tab is to the right");
         opening.Menu.Items.Add(new Separator());
-        AddItem(pinned ? "Unpin Tab" : "Pin Tab", A.PinTab, () => EditorTabs.Pin(file, !pinned), null);
+        string? notSplit = splits.IsSplit ? null : NotSplit;
+        AddItem("Split Right", A.SplitRight, () => SplitGroup(group, file, Orientation.Horizontal), null);
+        AddItem("Split Down", A.SplitDown, () => SplitGroup(group, file, Orientation.Vertical), null);
+        AddItem("Move to Opposite Group", A.MoveToOppositeGroup, () => MoveToOpposite(group, file), notSplit);
+        AddItem("Unsplit", A.Unsplit, () => Unsplit(group, all: false), notSplit);
+        AddItem("Unsplit All", A.UnsplitAll, () => Unsplit(group, all: true), notSplit);
+        opening.Menu.Items.Add(new Separator());
+        AddItem(pinned ? "Unpin Tab" : "Pin Tab", A.PinTab, () => tabs.Pin(file, !pinned), null);
         opening.Menu.Items.Add(new Separator());
         AddItem("Copy Path", A.CopyPath, () => IdeErrors.Observe(CopyPathAsync(file.Path)), null);
         MenuItem openIn = new() { Header = "Open In" };

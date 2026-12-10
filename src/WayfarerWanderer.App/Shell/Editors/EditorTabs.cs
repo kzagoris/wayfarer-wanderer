@@ -1,6 +1,7 @@
-// From Passenger 494009d7 src/Passenger.App/Editors/EditorGroup.cs, MIT (notices/Passenger/LICENSE): the tab strip over
-// Wayfarer's one editor, its tabs' look (chosen mark, modified dot, close button, pin, side placement and hidden tabs
-// overflow) matching Passenger's; splits, previews and drag-to-split cut.
+// From Passenger 494009d7 src/Passenger.App/Editors/EditorGroup.cs, MIT (notices/Passenger/LICENSE): a group's tab
+// strip, its tabs' look (chosen mark, modified dot, close button, pin, side placement and hidden tabs overflow) matching
+// Passenger's, and v0.5.2's quieter open tab in a split not worked in (IsCurrent); the split's own editor, previews and
+// drag-to-split are elsewhere or cut (EditorSplits).
 using System.Collections.ObjectModel;
 using Avalonia;
 using Avalonia.Controls;
@@ -78,6 +79,26 @@ public sealed class EditorTabs
 
     private EditorTab? active;
     private EditorTabsPlace tabsPlace;
+    private bool isCurrent = true;
+
+    /// <summary>Raised as <see cref="IsCurrent"/> changes, for the tabs on the strip to look again.</summary>
+    private event EventHandler? CurrentChanged;
+
+    /// <summary>Whether this strip's group is the one worked in; another group's open tab is filled plainly, so the strong
+    /// one is where the keys go.</summary>
+    public bool IsCurrent
+    {
+        get => isCurrent;
+        set
+        {
+            if (value == isCurrent)
+            {
+                return;
+            }
+            isCurrent = value;
+            CurrentChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
 
     public EditorTabs()
     {
@@ -441,8 +462,10 @@ public sealed class EditorTabs
             ToolTip.SetTip(border, document.Path);
             border.Classes.Set(StyleClasses.Modified, document.IsModified);
             border.Classes.Set(StyleClasses.Active, tab.IsActive);
+            border.Classes.Set(StyleClasses.Elsewhere, !IsCurrent);
             pin.IsVisible = tab.IsPinned;
         }
+        void OnCurrentChanged(object? sender, EventArgs e) => border.Classes.Set(StyleClasses.Elsewhere, !IsCurrent);
         void PaintModified(object? sender, EventArgs e)
         {
             if (border.DataContext is EditorTab tab)
@@ -484,11 +507,14 @@ public sealed class EditorTabs
         border.AttachedToVisualTree += (_, _) =>
         {
             onStrip = true;
+            CurrentChanged += OnCurrentChanged;
             Follow();
+            border.Classes.Set(StyleClasses.Elsewhere, !IsCurrent);
         };
         border.DetachedFromVisualTree += (_, _) =>
         {
             onStrip = false;
+            CurrentChanged -= OnCurrentChanged;
             Follow();
         };
         ContextMenu menu = new();

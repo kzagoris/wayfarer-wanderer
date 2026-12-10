@@ -188,8 +188,15 @@ public class WelcomeTests
         try
         {
             // The menus the actions name a place in, in IntelliJ IDEA's order; none empty.
-            Assert.Equal(["File", "Edit", "View", "Navigate", "Code", "Refactor", "Build", "Run", "Tests", "Tools", "Git", "Help"],
+            Assert.Equal(["File", "Edit", "View", "Navigate", "Code", "Refactor", "Build", "Run", "Tests", "Tools", "Git", "Window", "Help"],
                 window.MainMenuEntries.Select(m => m.Title));
+            // Window: Editor Tabs (the tabs and the splits), then Move to Opposite Group.
+            Assert.Equal(["Editor Tabs", "-", AppActions.MoveToOppositeGroup], Ids(MenuNamed(window, "Window")));
+            MenuItem editorTabs = MenuNamed(window, "Window").Items.OfType<MenuItem>().Single(i => (string?)i.Header == "Editor Tabs");
+            Assert.Equal([AppActions.NextTab, AppActions.PreviousTab, AppActions.PinTab, "-", AppActions.CloseTab, AppActions.CloseOtherTabs,
+                AppActions.CloseAllTabs, AppActions.CloseUnpinned, AppActions.CloseTabsLeft, AppActions.CloseTabsRight, "-", AppActions.ReopenClosedTab,
+                AppActions.SplitRight, AppActions.SplitDown, AppActions.Unsplit, AppActions.UnsplitAll, AppActions.NextSplit, AppActions.PreviousSplit],
+                Ids(editorTabs));
             // File: projects (Recent Projects among them, then Close Project), saving and the file's properties, settings,
             // Exit; split by separators.
             Assert.Equal([EditorActions.NewProject, EditorActions.OpenWorkspace, EditorActions.OpenSource, AppActions.CloneRepository,

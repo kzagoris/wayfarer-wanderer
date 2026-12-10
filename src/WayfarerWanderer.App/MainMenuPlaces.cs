@@ -6,7 +6,7 @@ namespace WayfarerWanderer.App;
 /// <summary>Where the main menu lists each of Wayfarer's actions, in one table: the registry gives an action its places
 /// as it is added (<see cref="ActionRegistry.Places"/>), so the menus, Settings' Keymap page ("Main Menu | File") and
 /// any later action read them alike. The menus follow IntelliJ IDEA's: File, Edit, View, Navigate, Code, Refactor, Build, Run,
-/// Tests, Tools, Git and Help, each a run of groups split by separators.</summary>
+/// Tests, Tools, Git, Window and Help, each a run of groups split by separators.</summary>
 public static class MainMenuPlaces
 {
     private static readonly Dictionary<string, MenuPlace[]> Table = new(StringComparer.Ordinal)
@@ -180,6 +180,26 @@ public static class MainMenuPlaces
         [AppActions.ManageRemotes] = [new("Git", 3, 0)],
         [AppActions.CreateRepository] = [new("Git", 3, 1)],
         [AppActions.CommitSigning] = [new("Git", 3, 2)],
+
+        // Window: Editor Tabs (1, 0), as IntelliJ IDEA's, the tabs of the split worked in and the splits; then the tab moved
+        // to the split beside it.
+        [AppActions.NextTab] = [new("Window/Editor Tabs", 0, 0)],
+        [AppActions.PreviousTab] = [new("Window/Editor Tabs", 0, 1)],
+        [AppActions.PinTab] = [new("Window/Editor Tabs", 0, 2)],
+        [AppActions.CloseTab] = [new("Window/Editor Tabs", 1, 0)],
+        [AppActions.CloseOtherTabs] = [new("Window/Editor Tabs", 1, 1)],
+        [AppActions.CloseAllTabs] = [new("Window/Editor Tabs", 1, 2)],
+        [AppActions.CloseUnpinned] = [new("Window/Editor Tabs", 1, 3)],
+        [AppActions.CloseTabsLeft] = [new("Window/Editor Tabs", 1, 4)],
+        [AppActions.CloseTabsRight] = [new("Window/Editor Tabs", 1, 5)],
+        [AppActions.ReopenClosedTab] = [new("Window/Editor Tabs", 2, 0)],
+        [AppActions.SplitRight] = [new("Window/Editor Tabs", 2, 1)],
+        [AppActions.SplitDown] = [new("Window/Editor Tabs", 2, 2)],
+        [AppActions.Unsplit] = [new("Window/Editor Tabs", 2, 3)],
+        [AppActions.UnsplitAll] = [new("Window/Editor Tabs", 2, 4)],
+        [AppActions.NextSplit] = [new("Window/Editor Tabs", 2, 5)],
+        [AppActions.PreviousSplit] = [new("Window/Editor Tabs", 2, 6)],
+        [AppActions.MoveToOppositeGroup] = [new("Window", 2, 0)],
 
         [AppActions.CheckForUpdates] = [new("Help", 1, 0)],
         [AppActions.RestartToUpdate] = [new("Help", 1, 1)],
