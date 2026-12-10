@@ -15,6 +15,8 @@ public static class ToolWindowIds
     public const string Terminal = "terminal";
     public const string Git = "git";
     public const string Commit = "commit";
+    public const string Bookmarks = "bookmarks";
+    public const string LocalHistory = "localHistory";
 
     /// <summary>Every id above.</summary>
     public static IReadOnlySet<string> All { get; } = typeof(ToolWindowIds).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)

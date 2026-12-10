@@ -190,6 +190,8 @@ public sealed partial class EditorWindow
         ForgetPlaces();
         ResetOpenDocuments();
         Session = null;
+        UnbindBookmarks();
+        localHistoryView?.CloseAll();
         AgentsGoTo(null);
         await session.DisposeAsync();
         Unwatch();

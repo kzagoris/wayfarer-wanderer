@@ -300,6 +300,10 @@ public sealed partial class EditorWindow
             }
         });
         items.AddRange([Item(A.CopyPath), Sub("Open In", Item(A.RevealInFileManager), openTerminal)]);
+        if (node.Path is not null && LocalHistory is not null)
+        {
+            items.AddRange([new Separator(), Sub("Local History", Item(A.ShowLocalHistory))]);
+        }
         if (node.Path is { } versioned && Vcs.Repository?.IsInside(versioned) == true)
         {
             items.AddRange([new Separator(), Sub("Git", Item(A.AddToGitIgnore), Item(A.GoToIgnoringLine))]);
@@ -1161,6 +1165,9 @@ public sealed partial class EditorWindow
                 Title = $"Wayfarer Wanderer - {now}";
             }
         }
+        // Its bookmarks and its Local History follow it.
+        Session?.Bookmarks.Move(from, to);
+        Session?.LocalHistory?.Moved(from, to);
     }
 
     /// <summary>The open files a delete took away let go of: the one shown gives way to the next tab, or leaves the editor empty.</summary>

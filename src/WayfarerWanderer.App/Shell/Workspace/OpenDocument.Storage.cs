@@ -255,6 +255,20 @@ public sealed partial class OpenDocument
         Change(LineDiff.Edits(Text.Snapshot.ToString(), read.Text), carets, Current with { Encoding = to.Encoding, Bom = bom, Separator = separator }, write: false);
     }
 
+    /// <summary>Local History's revert: the file put back to a version's bytes, its text over the lines that differ and its
+    /// encoding, as one undoable step that writes the file (its undo and redo write it too). False, with nothing changed,
+    /// for bytes that are no text.</summary>
+    public bool Revert(byte[] bytes, SelectionSet carets)
+    {
+        if (FileText.FromBytes(bytes, null, () => EditorConfig.For(Path).Charset) is not { IsBinary: false } read)
+        {
+            return false;
+        }
+        LineSeparator separator = read.Text.Contains('\n', StringComparison.Ordinal) ? SeparatorOf(read) : Separator;
+        Change(LineDiff.Edits(Text.Snapshot.ToString(), read.Text), carets, Current with { Encoding = read.Encoding, Bom = read.HasBom, Separator = separator }, write: true);
+        return true;
+    }
+
     /// <summary>Convert: the text written in the encoding, as one undoable step whose undo and redo write it too. A character
     /// it cannot hold, converted anyway, becomes '?' in the text as on disk.</summary>
     public void ConvertTo(FileEncoding to, SelectionSet carets) =>

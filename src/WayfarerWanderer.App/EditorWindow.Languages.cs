@@ -96,6 +96,8 @@ public sealed partial class EditorWindow
             };
             // An address written in a comment or string is underlined, and Go to Declaration follows it.
             held.Decorations.SetAddresses(WrittenLink);
+            // Its bookmarks' ribbons, which every editor showing it draws.
+            held.Decorations.SetBookmarks(Bookmarks.LinesIn(path), Bookmarks.MnemonicsIn(path));
         }
         if (held.Language != language)
         {

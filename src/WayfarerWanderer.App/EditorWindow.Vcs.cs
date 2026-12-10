@@ -265,11 +265,21 @@ public sealed partial class EditorWindow
                 IncludeSubdirectories = true,
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
             };
-            FileSystemEventHandler heard = (_, e) => TreeChanged(e.FullPath, root);
+            FileSystemEventHandler heard = (_, e) =>
+            {
+                TreeChanged(e.FullPath, root);
+                HeardForHistory(e.FullPath, came: e.ChangeType == WatcherChangeTypes.Created);
+            };
             workingTree.Changed += heard;
             workingTree.Created += heard;
             workingTree.Deleted += heard;
-            workingTree.Renamed += (_, e) => TreeChanged(e.FullPath, root);
+            workingTree.Renamed += (_, e) =>
+            {
+                TreeChanged(e.FullPath, root);
+                // Local History hears a move as its old path gone and its new one come.
+                HeardForHistory(e.OldFullPath, came: false);
+                HeardForHistory(e.FullPath, came: true);
+            };
             workingTree.Error += (_, _) => treeQuiet?.Change(TreeQuiet, Timeout.InfiniteTimeSpan);
             workingTree.EnableRaisingEvents = true;
         }
@@ -309,6 +319,8 @@ public sealed partial class EditorWindow
     {
         Vcs.Attach(document);
         FollowFileMarks(document);
+        FollowBookmarks(document);
+        LookAt(document);
     }
 
     /// <summary>A file the window let go of: Git follows it no more.</summary>
@@ -316,6 +328,7 @@ public sealed partial class EditorWindow
     {
         Vcs.Detach(document);
         ForgetFileMarks(document);
+        ForgetBookmarks(document);
     }
 
     private async Task<string?> ChooseRemoteAsync(string title, IReadOnlyList<string> remotes)

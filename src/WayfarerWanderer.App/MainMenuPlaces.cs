@@ -88,6 +88,11 @@ public static class MainMenuPlaces
         [AppActions.RecentChangedFiles] = [new("Navigate", 3, 1)],
         [AppActions.NextError] = [new("Navigate", 4, 0)],
         [AppActions.PreviousError] = [new("Navigate", 4, 1)],
+        // Bookmarks (5, 0), as Rider's: Toggle Bookmark, Next and Previous Bookmark, the Bookmarks window.
+        [AppActions.ToggleBookmark] = [new("Navigate/Bookmarks", 0, 0)],
+        [AppActions.NextBookmark] = [new("Navigate/Bookmarks", 0, 1)],
+        [AppActions.PreviousBookmark] = [new("Navigate/Bookmarks", 0, 2)],
+        [AppActions.ShowBookmarks] = [new("Navigate/Bookmarks", 0, 3)],
 
         // Code and Refactor: the language servers'.
         [EditorWindow.CompleteAction] = [new("Code", 0, 0)],

@@ -2,6 +2,16 @@
 
 Work left for later, each with what it needs.
 
+## Local History's MCP tools
+
+**Status:** left out of Item 5 of the v0.5.2 port (2026-12-10).
+
+Upstream's `local_history`, `local_history_label` and `local_history_revert` let an agent read a file's or folder's
+versions, put a label and revert to a change set. Wayfarer's agents can run Show History, Put Label and Recent Changes
+through `ide_action`, but get no versions back as text. Porting them needs `Mcp/McpTools.cs` entries (and `Covered`),
+an agent's change sets named in the history (upstream's `AgentsChange`), and a revert entry point taking a path and a set
+(`RevertLocalHistoryAsync`).
+
 ## Avalonia: shaping with a disposed typeface kills the process
 
 **Status:** avoided in the tests (since 2026-11-29, `tests/WayfarerWanderer.Tests/WindowsCloseWithTheirTest.cs`); not

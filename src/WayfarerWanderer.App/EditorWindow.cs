@@ -230,6 +230,9 @@ public sealed partial class EditorWindow : Window
         lastLaunchDebugs = null;
         ProjectSession opened = new(root, () => BuildTool, () => TestsTool, () => DebugTool, () => RunTool);
         Session = opened;
+        opened.KeepMarks(KeptStateRoot, HistoryKeeping);
+        BindBookmarks(opened);
+        localHistoryView?.CloseAll();
         AgentsGoTo(root, opener);
         FollowImports(opened);
         // The folder is open at once: its name in the title and its files in the tree, while its model is imported.
@@ -344,6 +347,8 @@ public sealed partial class EditorWindow : Window
         AddRunAndDebugTools();
         AddTerminal();
         AddVcsToolWindows();
+        AddBookmarksWindow();
+        AddLocalHistory();
         ToolDock.Add(new ToolWindow(ToolWindowIds.Find, "Find", IconKeys.Search, MakeFindTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowFind, ActionTitle = "Find Tool Window" });
         ToolDock.Add(new ToolWindow(ToolWindowIds.Problems, "Problems", IconKeys.Problems, MakeProblemsTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowProblems, ActionTitle = "Problems Tool Window" });
         if (EditorApplication.State is { } state)

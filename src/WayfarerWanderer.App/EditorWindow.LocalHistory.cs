@@ -1,0 +1,275 @@
+// From Passenger 914d39e52 src/Passenger.App/MainWindow.LocalHistory.cs, MIT (notices/Passenger/LICENSE): English literals
+// in place of Words; without the agents' and refactorings' named change sets (Wayfarer's refactorings write through the
+// language server's edits, saved as any save is) and the command history's one step over many files (Wayfarer has none):
+// an open file is put back as its own undoable step, a closed one written, one made since moved to the Trash as the
+// Explorer's Delete does; the folder watcher's changes heard here and told to the history once they pause.
+using Passenger.Core;
+using Passenger.Text;
+using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.App.Shell.Docking;
+using WayfarerWanderer.App.Shell.History;
+using WayfarerWanderer.App.Shell.Workspace;
+
+namespace WayfarerWanderer.App;
+
+/// <summary>Local History: each version of the open folder's files saved, changed elsewhere ("External change"), deleted
+/// or moved, with labels (Put Label's), in its tool window. File › Local History has Show History (the file shown, or the
+/// Explorer's chosen row), Show Project History, Recent Changes and Put Label; the Explorer has Show History too. A version
+/// shows beside the file now, an arrow putting one change back in an open file; Revert puts the whole version back.</summary>
+public sealed partial class EditorWindow
+{
+    private const string LocalHistoryMenu = "File/Local History";
+    private const string LocalHistoryGroup = "Local History";
+
+    private LocalHistoryView? localHistoryView;
+    private string? keptStateRoot;
+
+    /// <summary>The folder watcher's changes not yet told to the history, and those of them that came (made, moved in).</summary>
+    private readonly HashSet<string> heardChanges = new(PathNames.Comparer);
+    private readonly HashSet<string> heardComing = new(PathNames.Comparer);
+    private Timer? historyQuiet;
+
+    /// <summary>How long the folder's changes pause before the history is told of them.</summary>
+    private static readonly TimeSpan HistoryQuiet = TimeSpan.FromMilliseconds(300);
+
+    /// <summary>Where the IDE keeps a folder's own state (its bookmarks and Local History): the application's state folder,
+    /// or one given (a test's); none, and the history keeps nothing.</summary>
+    public string? KeptStateRoot
+    {
+        get => keptStateRoot ?? EditorApplication.State?.Root;
+        set => keptStateRoot = value;
+    }
+
+    /// <summary>How long and how much Local History keeps, and its clock: 5 days of activity unless given.</summary>
+    public HistoryKeeping HistoryKeeping { get; set; } = new();
+
+    /// <summary>The open folder's Local History, or null with none open (or no state kept).</summary>
+    public LocalHistory? LocalHistory => Session?.LocalHistory;
+
+    /// <summary>The Local History tool window, built as it is first shown or asked for.</summary>
+    public LocalHistoryView LocalHistoryWindow => localHistoryView ?? (LocalHistoryView)ToolDock[ToolWindowIds.LocalHistory].Content;
+
+    private void AddLocalHistory()
+    {
+        ToolDock.Add(new ToolWindow(ToolWindowIds.LocalHistory, "Local History", IconKeys.History, () =>
+        {
+            localHistoryView = new LocalHistoryView();
+            localHistoryView.ActionRequested += (_, action) => Actions.TryExecute(action);
+            return localHistoryView;
+        }, ToolAnchor.BottomLeft)
+        {
+            Tools = () => localHistoryView?.Tabs,
+        });
+        Actions.Registry.Add(new IdeAction(AppActions.ShowLocalHistory, "Show Local History", LocalHistoryGroup, context => ShowLocalHistory(HistoryTarget(context)!))
+        {
+            TitleIn = _ => "Show History",
+            WhyNot = context => LocalHistory is null ? Refusals.NoFolder : HistoryTarget(context) is null ? Refusals.NoFile : null,
+            Menus = [new MenuPlace(LocalHistoryMenu, 0, 0)],
+        });
+        Actions.Registry.Add(new IdeAction(AppActions.ShowProjectHistory, "Show Local History for Project", LocalHistoryGroup, _ => ShowLocalHistory(Session!.Root))
+        {
+            TitleIn = _ => "Show Project History",
+            WhyNot = _ => LocalHistory is null ? Refusals.NoFolder : null,
+            Menus = [new MenuPlace(LocalHistoryMenu, 1, 0)],
+        });
+        Actions.Registry.Add(new IdeAction(AppActions.RecentChanges, "Recent Changes", LocalHistoryGroup, _ => IdeErrors.Observe(ShowRecentChangesAsync()))
+        {
+            WhyNot = _ => LocalHistory is null ? Refusals.NoFolder : null,
+            Menus = [new MenuPlace(LocalHistoryMenu, 1, 1)],
+        });
+        Actions.Registry.Add(new IdeAction(AppActions.PutLabel, "Put Label…", LocalHistoryGroup, _ => ShowPutLabel())
+        {
+            WhyNot = _ => LocalHistory is null ? Refusals.NoFolder : null,
+            Menus = [new MenuPlace(LocalHistoryMenu, 1, 2)],
+        });
+        // What another Wayfarer on the same state kept while the person was away is listed as they come back.
+        Activated += (_, _) => LocalHistory?.LookAgain();
+        historyQuiet = new Timer(_ => TellHistory(), null, Timeout.Infinite, Timeout.Infinite);
+        Closed += (_, _) => historyQuiet.Dispose();
+    }
+
+    /// <summary>What Show History is of: the Explorer's chosen row where its menu or keys ask, else the file shown.</summary>
+    private string? HistoryTarget(ActionContext context) => InExplorer(context) ? RowOf(context)?.Path : SourcePath;
+
+    /// <summary>A file the editor opened: its content is what the history knows of it from now.</summary>
+    private void LookAt(OpenDocument document)
+    {
+        if (LocalHistory is not { } history || !history.Keeps(document.Path))
+        {
+            return;
+        }
+        try
+        {
+            if (new FileInfo(document.Path).Length <= FileText.KeptLimit)
+            {
+                history.Looked(document.Path, FileText.Read(document.Path));
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // Gone or held as it opened: the history learns of it at its next save.
+        }
+    }
+
+    /// <summary>A change the folder watcher heard (on its own thread): told to the history once the changes pause.</summary>
+    private void HeardForHistory(string path, bool came)
+    {
+        lock (heardChanges)
+        {
+            heardChanges.Add(path);
+            if (came)
+            {
+                heardComing.Add(path);
+            }
+        }
+        historyQuiet?.Change(HistoryQuiet, Timeout.InfiniteTimeSpan);
+    }
+
+    /// <summary>The changes heard since the last pause told to the open folder's history.</summary>
+    private void TellHistory()
+    {
+        string[] paths;
+        string[] came;
+        lock (heardChanges)
+        {
+            paths = [.. heardChanges];
+            came = [.. heardComing];
+            heardChanges.Clear();
+            heardComing.Clear();
+        }
+        if (paths.Length > 0)
+        {
+            LocalHistory?.Noticed(paths, came);
+        }
+    }
+
+    /// <summary>Show History: a file's or folder's versions in a tab of the Local History window (the one open for it, if
+    /// any); null, with why in the status bar, for one outside the open folder.</summary>
+    public HistoryTab? ShowLocalHistory(string path)
+    {
+        if (LocalHistory is not { } history || Session is not { } session)
+        {
+            StatusText = Refusals.NoFolder;
+            return null;
+        }
+        string full = PathNames.Canonical(path);
+        if (!PathNames.Within(full, PathNames.Canonical(session.Root)))
+        {
+            StatusText = $"{Path.GetFileName(full)} is outside the open folder";
+            return null;
+        }
+        bool isFolder = Directory.Exists(full);
+        ToolDock.Show(ToolWindowIds.LocalHistory);
+        return LocalHistoryWindow.Show(full, Path.GetFileName(Path.TrimEndingDirectorySeparator(full)),
+            () => new HistoryTab(history, new HistoryHost(p => documents.GetValueOrDefault(p), ReadText, RevertAsync, Diffs), full, isFolder));
+    }
+
+    /// <summary>Recent Changes: the folder's change sets, newest first; the one chosen opens in the project's history.</summary>
+    public async Task<RecentChangesPopup?> ShowRecentChangesAsync()
+    {
+        if (LocalHistory is not { } history || Session is not { } session)
+        {
+            StatusText = Refusals.NoFolder;
+            return null;
+        }
+        string open = PathNames.Canonical(session.Root);
+        IReadOnlyList<HistoryEvent> events = history.Snapshot().Events;
+        IReadOnlyList<HistoryRow> rows = await BackgroundWork.Run(() => HistoryRows.OfFolder(events, open));
+        RecentChangesPopup popup = new(rows);
+        ShowSearch(popup, popup, chosen =>
+        {
+            if (chosen is not null)
+            {
+                IdeErrors.Observe(ShowSetAsync(open, chosen.Set));
+            }
+        });
+        return popup;
+    }
+
+    /// <summary>The project's history shown, its row of a change set chosen once the history has been read.</summary>
+    private async Task ShowSetAsync(string folder, long set)
+    {
+        if (ShowLocalHistory(folder) is { } tab)
+        {
+            await tab.LoadAsync();
+            tab.SelectSet(set);
+        }
+    }
+
+    /// <summary>Put Label: a name, put across the folder's history now.</summary>
+    public NamePopup? ShowPutLabel()
+    {
+        if (LocalHistory is not { } history)
+        {
+            StatusText = Refusals.NoFolder;
+            return null;
+        }
+        NamePopup popup = ClosingAsking(new NamePopup("Put Label", string.Empty, name =>
+        {
+            string label = name.Trim();
+            if (label.Length == 0)
+            {
+                return Task.FromResult<string?>("A label needs a name");
+            }
+            history.Label(label);
+            StatusText = $"Label {label} created";
+            return Task.FromResult<string?>(null);
+        }));
+        Ask(popup);
+        return popup;
+    }
+
+    /// <summary>Puts files back to versions, as one change set of the history named <paramref name="activity"/>: an open
+    /// file's text and encoding over the lines that differ, as its own undoable step that writes it
+    /// (<see cref="OpenDocument.Revert"/>); a closed one's bytes written as they were; one that did not exist then moved to
+    /// the Trash, which the Explorer's Undo brings it back from. Null once all are written, else why not.</summary>
+    public async Task<string?> RevertAsync(IReadOnlyList<(string Path, string? Version)> files, string activity)
+    {
+        if (LocalHistory is not { } history)
+        {
+            return Refusals.NoFolder;
+        }
+        List<string> refused = [];
+        List<string> doomed = [];
+        using (history.During(activity))
+        {
+            foreach ((string path, string? version) in files)
+            {
+                if (version is null)
+                {
+                    if (File.Exists(path) || Directory.Exists(path))
+                    {
+                        doomed.Add(path);
+                    }
+                    continue;
+                }
+                byte[]? bytes = await BackgroundWork.Run(() => history.Content(version));
+                if (bytes is null)
+                {
+                    refused.Add($"{Path.GetFileName(path)}: its version is no longer kept");
+                    continue;
+                }
+                try
+                {
+                    OpenDocument? open = documents.GetValueOrDefault(path);
+                    // An open file holding no text it can take (a binary file's) is written, and read again as any change on disk is.
+                    if (open is null || !open.Revert(bytes, Carets(open)))
+                    {
+                        FileText.Restore(path, bytes);
+                    }
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    refused.Add($"{Path.GetFileName(path)}: {error.Message}");
+                }
+            }
+            if (doomed.Count > 0 && !await DeleteAsync(doomed))
+            {
+                refused.Add($"{Plural.Listed([.. doomed.Select(Path.GetFileName).OfType<string>()])} could not be deleted");
+            }
+        }
+        string? problem = refused.Count == 0 ? null : $"Not reverted: {string.Join("; ", refused)}";
+        StatusText = problem ?? activity;
+        return problem;
+    }
+}

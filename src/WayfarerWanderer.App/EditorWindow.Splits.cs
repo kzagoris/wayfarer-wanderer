@@ -268,7 +268,9 @@ public sealed partial class EditorWindow
         Look(resting, SettingsKept.Effective);
         BlameColumn blame = new();
         restingBlames[resting] = blame;
-        resting.SetGutterColumns([blame, Breakpoints.Of(() => group.Tabs.Active?.Path)], [new ChangeColumn(resting)]);
+        // Its bookmarks are its file's decorations, which the resting editor shares.
+        resting.SetGutterColumns([blame, new Shell.Navigation.BookmarkColumn(resting), Breakpoints.Of(() => group.Tabs.Active?.Path)],
+            [new ChangeColumn(resting)]);
         resting.ZoomRequested += (_, points) => Zoom(SettingsKept.Value.CodeSize() + points);
         group.Resting = resting;
         group.Body.Children.Add(resting);

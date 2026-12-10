@@ -70,7 +70,7 @@ public sealed partial class EditorWindow
                 IdeErrors.Observe(ShowBlamedCommitAsync(document, line));
             }
         };
-        Editor.SetGutterColumns([Blame, Breakpoints], [changeBars]);
+        Editor.SetGutterColumns([Blame, new Shell.Navigation.BookmarkColumn(Editor), Breakpoints], [changeBars]);
     }
 
     /// <summary>The open file the editor shows, if any.</summary>
