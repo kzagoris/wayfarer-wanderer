@@ -396,6 +396,14 @@ public sealed partial class EditorWindow
                     NoteExpiredKotlinLanguageServer(expired);
                 throw;
             }
+            catch (LanguageServerHeldTooMuchException held)
+            {
+                Shell.UiThread.Post(() =>
+                {
+                    if (!lifetime.IsCancellationRequested) LanguageServerHeldTooMuch(language, held.Over);
+                });
+                throw;
+            }
             catch (LanguageServerMissingException missing)
             {
                 Shell.UiThread.Post(() =>

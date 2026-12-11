@@ -18,8 +18,8 @@ public sealed class HelperWatchdogTests
     [Fact]
     public void TheBoundIsHalfTheMachineUnlessTheVariableGivesAWholeNumberOfMegabytes()
     {
-        Assert.Equal(HelperMemory.Bound, HelperWatchdog.BoundOf(null, () => HelperMemory.Bound));
-        Assert.True(HelperMemory.Bound > 0);
+        Assert.Equal(HelperWatchdog.HalfTheMachine(), HelperWatchdog.BoundOf(null, HelperWatchdog.HalfTheMachine));
+        Assert.True(HelperWatchdog.HalfTheMachine() > 0);
         Assert.Equal(2048L * 1024 * 1024, HelperWatchdog.BoundOf("2048", () => 7));
         Assert.Equal(7, HelperWatchdog.BoundOf("", () => 7));
         Assert.Equal(7, HelperWatchdog.BoundOf("0", () => 7));
@@ -97,7 +97,8 @@ public sealed class HelperWatchdogTests
             Assert.True(first.HasExited);
             Assert.Equal("The Java language server grew to 3 GB of memory", first.OverMemory!.Message);
             window.LanguageServerMaybeHeldTooMuch("java", first);
-            Assert.Equal("The Java language server grew to 3 GB of memory and was started again", window.StatusText);
+            // No folder trusted here: said stopped, never started again (nor said to be).
+            Assert.Equal("The Java language server grew to 3 GB of memory and was stopped", window.StatusText);
 
             // Told again of the same client (its state said twice): answered once.
             window.StatusText = null;
@@ -115,7 +116,12 @@ public sealed class HelperWatchdogTests
             now += EditorWindow.RestartSpell;
             (JvmLanguageClient third, Process thirdProcess) = await StoppedForMemoryAsync(watcher);
             window.LanguageServerMaybeHeldTooMuch("java", third);
-            Assert.EndsWith("and was started again", window.StatusText, StringComparison.Ordinal);
+            Assert.Equal("The Java language server grew to 3 GB of memory and was stopped", window.StatusText);
+
+            // Stopped as it started (no client to tell of it): within the spell again, so left stopped.
+            window.LanguageServerHeldTooMuch("java", new HelperOverMemory("Java language server", 1, 4L * 1024 * 1024 * 1024, 1024));
+            Assert.Equal("The Java language server grew to 4 GB of memory again and was stopped; the next completion or rename starts it",
+                window.StatusText);
 
             foreach ((JvmLanguageClient client, Process process) in new[] { (first, firstProcess), (second, secondProcess), (third, thirdProcess) })
             {
@@ -162,6 +168,9 @@ public sealed class HelperWatchdogTests
     [Fact]
     public void TheHelpersFolderIsThisProcessesAndThoseOfWayfarersGoneAreRemoved()
     {
+        // Each user's own where the temporary folder is shared, the first one's made theirs alone.
+        Assert.Matches("^wayfarer-helpers-[0-9a-f]{12}$", Path.GetFileName(HelperFolders.Root()));
+        Assert.Equal(HelperFolders.UserMark(), HelperFolders.UserMark());
         string root = Path.Combine(Path.GetTempPath(), "wayfarer-helpers-test-" + Guid.NewGuid().ToString("N"));
         Func<string> was = HelperFolders.Root;
         try
@@ -269,8 +278,9 @@ public sealed class HelperWatchdogTests
     }
 }
 
-/// <summary>The tests that put their own watcher in <see cref="HelperWatchdog.Watcher"/> run one at a time.</summary>
-[CollectionDefinition(Name)]
+/// <summary>The tests that put their own watcher in <see cref="HelperWatchdog.Watcher"/> or their own
+/// <see cref="HelperFolders.Root"/> run alone, no other collection beside them (a previewer's command reads the folder).</summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
 public sealed class HelperWatchdogCollection
 {
     public const string Name = "Helper watchdog";

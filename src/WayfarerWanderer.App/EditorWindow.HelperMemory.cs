@@ -40,14 +40,20 @@ public partial class EditorWindow
         }
     }
 
-    /// <summary>A language server of the window's said its state: one stopped for its memory is said and, outside the
-    /// restart spell, started again. Answered once per client.</summary>
+    /// <summary>A language server of the window's said its state: one stopped for its memory is answered
+    /// (<see cref="LanguageServerHeldTooMuch"/>), once per client.</summary>
     internal void LanguageServerMaybeHeldTooMuch(string language, JvmLanguageClient client)
     {
-        if (client is not { HasExited: true, OverMemory: { } over } || !answeredForMemory.TryAdd(client, language))
+        if (client is { HasExited: true, OverMemory: { } over } && answeredForMemory.TryAdd(client, language))
         {
-            return;
+            LanguageServerHeldTooMuch(language, over);
         }
+    }
+
+    /// <summary>A language server of the window's was stopped for its memory, running or as it started: said, and outside
+    /// the restart spell started again in a trusted folder, the status bar saying it is back only once it is.</summary>
+    internal void LanguageServerHeldTooMuch(string language, HelperOverMemory over)
+    {
         DateTime now = HelperClock();
         if (restartedForMemory.TryGetValue(language, out DateTime last) && now - last < RestartSpell)
         {
@@ -55,17 +61,33 @@ public partial class EditorWindow
             return;
         }
         restartedForMemory[language] = now;
-        StatusText = $"{over.Message} and was started again";
         if (Session is not { IsTrusted: true })
         {
+            StatusText = $"{over.Message} and was stopped";
             return;
         }
+        string starting = $"{over.Message} and was stopped; starting it again…";
+        StatusText = starting;
         UnawaitedWork.Observe(StartAgainAsync());
 
         async Task StartAgainAsync()
         {
-            try { await StartedClientAsync(language); }
-            catch (Exception error) when (error is not OperationCanceledException) { /* reported on the first ask */ }
+            string said;
+            try
+            {
+                await StartedClientAsync(language);
+                said = $"{over.Message} and was started again";
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception error)
+            {
+                said = $"{over.Message} and was stopped; it could not be started again: {error.Message}";
+            }
+            // Unless something newer was said meanwhile.
+            if (StatusText == starting) StatusText = said;
         }
     }
 }

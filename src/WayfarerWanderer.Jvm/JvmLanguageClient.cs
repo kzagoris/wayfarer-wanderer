@@ -158,6 +158,9 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             // Disposal drains stderr. The expiry notice can arrive after the LSP pipe closes.
             if (kotlinHome is not null && client?.expiredBuild == true && !cancel.IsCancellationRequested)
                 throw new KotlinLanguageServerExpiredException(kotlinHome, error);
+            // Stopped for its memory as it started: said as such, so its window answers as for a running one.
+            if (client?.OverMemory is { } over && !cancel.IsCancellationRequested)
+                throw new LanguageServerHeldTooMuchException(over, error);
             throw;
         }
     }

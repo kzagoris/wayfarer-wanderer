@@ -10,6 +10,12 @@ public sealed class LanguageServerMissingException(string language, string messa
 }
 
 /// <summary>JetBrains' preview launcher refused to start because its build expired.</summary>
+/// <summary>A language server was stopped for the memory it held as it started (<see cref="HelperWatchdog"/>).</summary>
+public sealed class LanguageServerHeldTooMuchException(HelperOverMemory over, Exception inner) : IOException(over.Message + ", and was stopped.", inner)
+{
+    public HelperOverMemory Over { get; } = over;
+}
+
 public sealed class KotlinLanguageServerExpiredException(string home, Exception inner)
     : IOException("The JetBrains Kotlin language server build has expired. Update it to start Kotlin code intelligence.", inner)
 {

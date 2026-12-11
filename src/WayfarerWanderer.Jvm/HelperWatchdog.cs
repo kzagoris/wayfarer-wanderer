@@ -34,9 +34,14 @@ public static class HelperWatchdog
     public static event Action<HelperOverMemory>? Ended;
 
     /// <summary>The most a helper may hold: what <see cref="BoundVariable"/> says, else half the memory the machine gives
-    /// Wayfarer (<see cref="HelperMemory.Bound"/>). JDT LS runs with a 1 GB heap, so half of any machine is far past what a
-    /// helper needs, and one past it leaves the rest of the machine less than the helper alone.</summary>
-    public static long Bound => BoundOf(Environment.GetEnvironmentVariable(BoundVariable), () => HelperMemory.Bound);
+    /// Wayfarer (its physical memory, or a container's limit). JDT LS runs with a 1 GB heap, so half of any machine is far
+    /// past what a helper needs, and one past it leaves the rest of the machine less than the helper alone. Never throws:
+    /// it is read on the watcher's timer. Not <see cref="HelperMemory.Bound"/>, which a malformed variable of the
+    /// libraries' own, inherited from another program's environment, would make throw there.</summary>
+    public static long Bound => BoundOf(Environment.GetEnvironmentVariable(BoundVariable), HalfTheMachine);
+
+    /// <summary>Half the memory the machine gives this process.</summary>
+    internal static long HalfTheMachine() => GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / 2;
 
     /// <summary>The bound <paramref name="megabytes"/> gives, a whole number above 0, else <paramref name="otherwise"/>'s.</summary>
     internal static long BoundOf(string? megabytes, Func<long> otherwise) =>
