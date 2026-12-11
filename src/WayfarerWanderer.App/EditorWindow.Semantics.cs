@@ -329,9 +329,14 @@ public sealed partial class EditorWindow
         return client;
     }
 
+    /// <summary>The status words of each language server start running now, so a start that ends never puts back another's
+    /// that has ended meanwhile.</summary>
+    private readonly HashSet<string> liveStartingWords = new(StringComparer.Ordinal);
+
     /// <summary>The server of a language, started on the first ask and again after it exits. Starting belongs to the
     /// session, not to the ask that began it, so a keystroke's ask given up does not stop the server coming up.</summary>
-    private Task<JvmLanguageClient> StartedClientAsync(string language, bool restart = false)
+    /// <param name="startingWords">What the status bar says while it starts, in place of "Starting the … server…".</param>
+    private Task<JvmLanguageClient> StartedClientAsync(string language, bool restart = false, string? startingWords = null)
     {
         if (!restart && languageClients.TryGetValue(language, out var running) && !running.HasExited)
             return Task.FromResult(running);
@@ -360,8 +365,11 @@ public sealed partial class EditorWindow
                 foreach (string key in sentSources.Keys.Where(p => Language(p) == language).ToArray()) sentSources.Remove(key);
                 ForgetSentTexts(p => Language(p) == language);
             }
-            string message = language == "kotlin" ? "Starting the Kotlin language server…" : "Starting the Java language server…";
+            string message = startingWords ?? (language == "kotlin" ? "Starting the Kotlin language server…" : "Starting the Java language server…");
             string? was = StatusText;
+            // What was said is another start's words: put back only while that start still runs.
+            bool wasStarting = was is not null && liveStartingWords.Contains(was);
+            liveStartingWords.Add(message);
             StatusText = message;
             try
             {
@@ -417,7 +425,8 @@ public sealed partial class EditorWindow
             }
             finally
             {
-                if (StatusText == message) StatusText = was;
+                liveStartingWords.Remove(message);
+                if (StatusText == message) StatusText = wasStarting && !liveStartingWords.Contains(was!) ? null : was;
                 Shell.UiThread.Post(LanguageServerChanged);
             }
         }

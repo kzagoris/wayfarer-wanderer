@@ -75,11 +75,14 @@ public partial class EditorWindow
             string said;
             try
             {
-                await StartedClientAsync(language);
+                // The start says this attempt's words while it runs, rather than the plain "Starting the … server".
+                await StartedClientAsync(language, startingWords: starting);
                 said = $"{over.Message} and was started again";
             }
             catch (OperationCanceledException)
             {
+                // The folder closed under it: nothing is starting any more.
+                if (StatusText == starting) StatusText = null;
                 return;
             }
             catch (Exception error)

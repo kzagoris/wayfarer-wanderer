@@ -21,10 +21,13 @@ public static class HelperFolders
     internal static Func<string> Root { get; set; } = () => Path.Combine(UserTemporary.Folder(), Kept + "-" + UserMark());
 
     /// <summary>What tells this user's folder from another's where the temporary folder is shared (Linux's /tmp without
-    /// XDG_RUNTIME_DIR), the first user's made theirs alone: a short hash of the user's name and home.</summary>
+    /// XDG_RUNTIME_DIR), the first user's made theirs alone: a short hash of the account, its effective user id off Windows
+    /// (never HOME, which two launches of one account may set apart), its security identifier's name on Windows.</summary>
     internal static string UserMark()
     {
-        string user = Environment.UserName + "|" + Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string user = OperatingSystem.IsWindows()
+            ? Environment.UserDomainName + "\\" + Environment.UserName
+            : "uid " + Libc.EffectiveUserId().ToString(System.Globalization.CultureInfo.InvariantCulture);
         byte[] hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(user));
         return Convert.ToHexStringLower(hash.AsSpan(0, 6));
     }
