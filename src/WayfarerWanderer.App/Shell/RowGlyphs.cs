@@ -1,4 +1,5 @@
-// From Passenger 494009d7 src/Passenger.App/RowGlyphs.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 213a9ba5 src/Passenger.App/RowGlyphs.cs, MIT (notices/Passenger/LICENSE).
+using Passenger.Editor;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -31,8 +32,7 @@ public sealed class RowGlyphs : Control
 
     public RowGlyphs()
     {
-        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
-        ResourcesChanged += (_, _) => InvalidateVisual();
+        Tokens.Follow(this, InvalidateVisual);
         DoubleTapped += (_, e) => e.Handled |= OnChevron(e.GetPosition(this));
     }
 

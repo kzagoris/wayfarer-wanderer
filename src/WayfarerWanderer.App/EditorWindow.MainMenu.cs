@@ -62,7 +62,8 @@ public sealed partial class EditorWindow
         void AddEdit(string id, string title, Action<TextBox> inBox, bool? redo = null) =>
             Actions.Registry.Add(new IdeAction(id, title, "Edit", context =>
             {
-                if (redo is not { } again || !UndoInExplorer(context, again))
+                if (redo is not { } again || (!UndoInExplorer(context, again)
+                    && !(context.Focused is Passenger.Editor.CodeEditor && UndoThere(again))))
                 {
                     EditText(context, id, inBox);
                 }

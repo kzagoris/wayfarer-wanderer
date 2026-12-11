@@ -1,7 +1,8 @@
-<!-- From Passenger 2044e49b src/Passenger.App/Theme/ControlThemes.axaml, MIT (notices/Passenger/LICENSE). -->
+<!-- From Passenger 213a9ba5 src/Passenger.App/Theme/ControlThemes.axaml, MIT (notices/Passenger/LICENSE). -->
 <ResourceDictionary xmlns="https://github.com/avaloniaui"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-                    xmlns:app="using:WayfarerWanderer.App.Shell">
+                    xmlns:app="using:WayfarerWanderer.App.Shell"
+                    xmlns:editor="using:Passenger.Editor">
     <!-- Passenger's own themes for the controls it draws whole, in place of Fluent's: in App.axaml's resources, which a
          control finds before the Fluent theme's. Shell.axaml restyles the rest. -->
 
@@ -42,6 +43,8 @@
     <x:Double x:Key="Passenger.ScrollThumbHoverSize">8</x:Double>
     <CornerRadius x:Key="Passenger.ScrollThumbRadius">4</CornerRadius>
 
+    <!-- A thumb is a ScrollThumb (vendored Passenger.Editor), which drags its track's value itself: the track leaves
+         the drag to it (IgnoreThumbDrag), so the thumb stays under the pointer from press to release (#2914). -->
     <ControlTheme x:Key="Passenger.ScrollThumbTheme" TargetType="Thumb">
         <Setter Property="Background" Value="{DynamicResource Passenger.ScrollThumb}" />
         <Setter Property="CornerRadius" Value="{DynamicResource Passenger.ScrollThumbRadius}" />
@@ -78,7 +81,7 @@
                         <Track Minimum="{TemplateBinding Minimum}"
                                Maximum="{TemplateBinding Maximum}"
                                Value="{TemplateBinding Value, Mode=TwoWay}"
-                               DeferThumbDrag="{TemplateBinding ScrollViewer.IsDeferredScrollingEnabled}"
+                               IgnoreThumbDrag="True"
                                ViewportSize="{TemplateBinding ViewportSize}"
                                Orientation="{TemplateBinding Orientation}"
                                IsDirectionReversed="True">
@@ -88,7 +91,7 @@
                             <Track.IncreaseButton>
                                 <RepeatButton Name="PART_PageDownButton" Theme="{StaticResource Passenger.ScrollPageTheme}" AutomationProperties.Name="Page down" />
                             </Track.IncreaseButton>
-                            <Thumb Theme="{StaticResource Passenger.ScrollThumbTheme}"
+                            <editor:ScrollThumb Theme="{StaticResource Passenger.ScrollThumbTheme}"
                                    Width="{DynamicResource Passenger.ScrollThumbSize}"
                                    MinHeight="24"
                                    HorizontalAlignment="Center" />
@@ -106,7 +109,7 @@
                         <Track Minimum="{TemplateBinding Minimum}"
                                Maximum="{TemplateBinding Maximum}"
                                Value="{TemplateBinding Value, Mode=TwoWay}"
-                               DeferThumbDrag="{TemplateBinding ScrollViewer.IsDeferredScrollingEnabled}"
+                               IgnoreThumbDrag="True"
                                ViewportSize="{TemplateBinding ViewportSize}"
                                Orientation="{TemplateBinding Orientation}">
                             <Track.DecreaseButton>
@@ -115,7 +118,7 @@
                             <Track.IncreaseButton>
                                 <RepeatButton Name="PART_PageDownButton" Theme="{StaticResource Passenger.ScrollPageTheme}" AutomationProperties.Name="Page right" />
                             </Track.IncreaseButton>
-                            <Thumb Theme="{StaticResource Passenger.ScrollThumbTheme}"
+                            <editor:ScrollThumb Theme="{StaticResource Passenger.ScrollThumbTheme}"
                                    Height="{DynamicResource Passenger.ScrollThumbSize}"
                                    MinWidth="24"
                                    VerticalAlignment="Center" />

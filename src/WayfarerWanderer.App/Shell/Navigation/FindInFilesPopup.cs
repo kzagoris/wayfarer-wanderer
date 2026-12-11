@@ -1,4 +1,4 @@
-// From Passenger 8a1df7e4 src/Passenger.App/Navigation/FindInFilesPopup.cs, MIT (notices/Passenger/LICENSE), without
+// From Passenger 213a9ba5 src/Passenger.App/Navigation/FindInFilesPopup.cs, MIT (notices/Passenger/LICENSE), without
 // the Find window's button and key (Wayfarer has no Find window), the projects' labels (its scope is a module) and the
 // replace boxes shared with the editor's find bar.
 using Avalonia;
@@ -21,9 +21,10 @@ using WayfarerWanderer.App.Shell.ToolWindows;
 namespace WayfarerWanderer.App.Shell.Navigation;
 
 /// <summary>What Find in Files' scope offers and where it starts: the scope kept (or asked for from the Project tool
-/// window), the project's modules, the directories and file masks used lately, the latest first, and the named scopes.</summary>
+/// window), the project's modules, the directories and file masks used lately, the latest first, and the named scopes;
+/// a directory inside the open folder is shown from it (<paramref name="Folder"/>).</summary>
 public sealed record FindChoices(SearchScope Start, IReadOnlyList<SearchModule> Modules, IReadOnlyList<string> Directories,
-    IReadOnlyList<string> Scopes, IReadOnlyList<string> Masks);
+    IReadOnlyList<string> Scopes, IReadOnlyList<string> Masks, string? Folder);
 
 /// <summary>Find in Files (and Replace in Files): the query with Match case, Words and Regex (Alt+C, Alt+O, Alt+X), the
 /// scope (Project, Module, Directory with Recursively, or a named Scope: Alt+P, Alt+M, Alt+D, Alt+S, Alt+Y) and the file
@@ -57,6 +58,11 @@ public sealed class FindInFilesPopup : UserControl, IAnswers<SearchMatch?>
     private readonly Dictionary<SearchScopeKind, Control> details = [];
     private readonly IReadOnlyList<SearchModule> modules;
     private readonly ComboBox moduleBox;
+    /// <summary>The open folder, from which a directory inside it is shown and a directory typed is read.</summary>
+    private readonly string? folder;
+
+    /// <summary>The Directory scope's directory, one inside the open folder shown from it (<see cref="Shown"/>), so a deep
+    /// one's own name stands in sight.</summary>
     private readonly ComboBox directoryBox;
     private readonly ToggleButton recursive;
     private readonly ComboBox scopeBox;
@@ -121,8 +127,9 @@ public sealed class FindInFilesPopup : UserControl, IAnswers<SearchMatch?>
 
         moduleBox = Field(choices.Modules, editable: false);
         moduleBox.SelectedItem = choices.Modules.FirstOrDefault(m => m.Folder == choices.Start.Module) ?? choices.Modules.FirstOrDefault();
-        directoryBox = Field(choices.Directories, editable: true);
-        directoryBox.Text = choices.Start.Directory ?? string.Empty;
+        folder = choices.Folder;
+        directoryBox = Field(choices.Directories.Select(Shown).ToList(), editable: true);
+        directoryBox.Text = choices.Start.Directory is { } start ? Shown(start) : string.Empty;
         recursive = OptionToggles.Of(OptionToggles.Recursively);
         recursive.IsChecked = choices.Start.Recursive;
         Button browse = ToolButtons.Of(IconKeys.FolderOpen, "Choose a directory", () => IdeErrors.Observe(BrowseAsync()));
@@ -236,7 +243,7 @@ public sealed class FindInFilesPopup : UserControl, IAnswers<SearchMatch?>
     public SearchQuery Query => new(query.Text ?? string.Empty, matchCase.IsChecked == true, words.IsChecked == true, regex.IsChecked == true);
 
     /// <summary>Where the popup looks as it stands: the scope chosen, what each scope names, and the mask while it is on.</summary>
-    public SearchScope Scope => new(kind, (moduleBox.SelectedItem as SearchModule)?.Folder, directoryBox.Text?.Trim(), recursive.IsChecked == true,
+    public SearchScope Scope => new(kind, (moduleBox.SelectedItem as SearchModule)?.Folder, Directory, recursive.IsChecked == true,
         scopeBox.SelectedItem as string, maskOn.IsChecked == true ? maskBox.Text ?? string.Empty : null);
 
     /// <summary>The scope chosen, as its tab (or its Alt key) chooses it.</summary>
@@ -261,12 +268,17 @@ public sealed class FindInFilesPopup : UserControl, IAnswers<SearchMatch?>
         set => moduleBox.SelectedItem = modules.FirstOrDefault(m => m.Folder == value);
     }
 
-    /// <summary>The directory the Directory scope searches.</summary>
+    /// <summary>The directory the Directory scope searches, whole: one typed from the open folder is read from it.</summary>
     public string? Directory
     {
-        get => directoryBox.Text;
-        set => directoryBox.Text = value;
+        get => directoryBox.Text?.Trim() is { Length: > 0 } typed && folder is not null && !System.IO.Path.IsPathRooted(typed)
+            ? System.IO.Path.Combine(folder, typed) : directoryBox.Text?.Trim();
+        set => directoryBox.Text = value is null ? null : Shown(value);
     }
+
+    /// <summary>A directory as the Directory box shows it: from the open folder where it lies inside it, else whole.</summary>
+    private string Shown(string directory) =>
+        folder is not null && PathNames.IsUnder(directory, folder) ? PathNames.Shown(directory, folder) : directory;
 
     /// <summary>Whether the Directory scope searches the directory's subdirectories too.</summary>
     public bool Recursive
@@ -295,10 +307,6 @@ public sealed class FindInFilesPopup : UserControl, IAnswers<SearchMatch?>
             maskOn.IsChecked = value is not null;
         }
     }
-
-    /// <summary>The matches' number: a thousand and more past the limit.</summary>
-    private static string Count(int found) =>
-        found >= FileSearch.MostMatches ? $"{FileSearch.MostMatches}+ matches" : Plural.Of(found, "match", "matches");
 
     public string Text
     {
@@ -485,10 +493,7 @@ public sealed class FindInFilesPopup : UserControl, IAnswers<SearchMatch?>
             {
                 return;
             }
-            IReadOnlyList<SearchMatch> each = searched.Matches;
-            int files = each.Select(m => m.Path).Distinct().Count();
-            string said = each.Count == 0 ? "Nothing found" : $"{Count(each.Count)} in {Plural.Of(files, "file")}";
-            Show(searched, searched.StoppedIn(System.IO.Path.GetFileName) is { } stopped ? $"{said}: {stopped}" : said, (asked, where));
+            Show(searched, searched.Said(System.IO.Path.GetFileName), (asked, where));
         }
         catch (OperationCanceledException)
         {
@@ -522,7 +527,7 @@ public sealed class FindInFilesPopup : UserControl, IAnswers<SearchMatch?>
         {
             int start = shown.Snapshot.GetLineStart(line.Line);
             preview.SetHighlights([.. line.Matches.Select(m => new TextRange(start + m.Column, m.Length))], 0);
-            preview.GoTo(new TextPosition(line.Line, line.First.Column));
+            preview.GoTo(new TextRange(start + line.First.Column, line.First.Length));
         }
     }
 
@@ -575,71 +580,20 @@ public sealed class FindInFilesPopup : UserControl, IAnswers<SearchMatch?>
         HorizontalAlignment = HorizontalAlignment.Stretch,
     };
 
-    /// <summary>A line's row for whichever line the list hands its container: its text, every match on it in bold, and
-    /// where it is. Its runs are its own, kept from one line to the next and added to for a line with more matches.</summary>
+    /// <summary>A line's row for whichever line the list hands its container: its code around its first match, every match
+    /// on it in bold (<see cref="MarkedCode"/>), and where it is.</summary>
     private static Control Row(bool ligatures)
     {
-        List<Run> runs = [];
-        TextBlock text = new TextBlock
-        {
-            VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            Classes = { StyleClasses.Code },
-            Inlines = [],
-        };
-        if (!ligatures)
-        {
-            text.FontFeatures = new FontFeatureCollection { new FontFeature { Tag = "liga", Value = 0 }, new FontFeature { Tag = "calt", Value = 0 } };
-        }
+        MarkedCode code = new(ligatures);
         // Where the line is stays whole, its code giving way.
         TextBlock where = ListRow.DetailText();
         ShrinkingRow.SetKeepsWidth(where, true);
-        ShrinkingRow row = new() { Height = ListRow.Height, Margin = ListRow.Inset, Children = { text, where } };
+        ShrinkingRow row = new() { Height = ListRow.Height, Margin = ListRow.Inset, Children = { code.Words, where } };
         return row.Showing<SearchLine>(line =>
         {
-            string whole = line.LineText;
-            int indent = whole.Length - whole.TrimStart().Length;
-            string trimmed = whole[indent..];
-            int used = 0;
-            int at = 0;
-            foreach (SearchMatch match in line.Matches)
-            {
-                int start = Math.Clamp(match.Column - indent, at, trimmed.Length);
-                int end = Math.Clamp(match.Column + match.Length - indent, start, trimmed.Length);
-                Piece(trimmed[at..start], bold: false);
-                Piece(trimmed[start..end], bold: true);
-                at = end;
-            }
-            Piece(trimmed[at..], bold: false);
-            InlineCollection inlines = text.Inlines!;
-            while (inlines.Count > used)
-            {
-                inlines.RemoveAt(inlines.Count - 1);
-            }
-            while (inlines.Count < used)
-            {
-                inlines.Add(runs[inlines.Count]);
-            }
+            code.Show(line.LineText, line.Places);
             where.Text = $"{line.Name} {line.Line + 1}";
             ToolTip.SetTip(row, line.Path);
-
-            void Piece(string said, bool bold)
-            {
-                if (used == runs.Count)
-                {
-                    runs.Add(new Run());
-                }
-                Run run = runs[used++];
-                run.Text = said;
-                if (bold)
-                {
-                    run.FontWeight = FontWeight.Bold;
-                }
-                else
-                {
-                    run.ClearValue(TextElement.FontWeightProperty);
-                }
-            }
         });
     }
 }

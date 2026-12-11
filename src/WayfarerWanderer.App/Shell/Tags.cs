@@ -1,4 +1,5 @@
-// From Passenger 8a1df7e4 src/Passenger.App/Tags.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 213a9ba5 src/Passenger.App/Tags.cs, MIT (notices/Passenger/LICENSE).
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -57,6 +58,7 @@ public static class Tags
     {
         letter = new TextBlock { Classes = { StyleClasses.BadgeText }, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         letter.Bind(TextBlock.ForegroundProperty, letter.GetResourceObservable(TokenKeys.BadgeText));
+        AutomationProperties.SetAccessibilityView(letter, AccessibilityView.Raw);
         return new Border { Width = KindSize, Height = KindSize, Classes = { StyleClasses.KindBadge }, VerticalAlignment = VerticalAlignment.Center, Child = letter };
     }
 
@@ -64,6 +66,7 @@ public static class Tags
     public static Border Initials(out TextBlock letters)
     {
         letters = new TextBlock { Classes = { StyleClasses.BadgeText } };
+        AutomationProperties.SetAccessibilityView(letters, AccessibilityView.Raw);
         return new Border { Classes = { StyleClasses.Initials }, VerticalAlignment = VerticalAlignment.Center, Child = letters };
     }
 }

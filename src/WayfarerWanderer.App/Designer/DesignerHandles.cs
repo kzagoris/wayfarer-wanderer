@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Rendering;
+using Passenger.Editor;
 
 namespace WayfarerWanderer.App.Designer;
 
@@ -51,6 +52,8 @@ public sealed class DesignerHandles : Control, ICustomHitTest
     public DesignerHandles()
     {
         ClipToBounds = true;
+        // Its colours are the theme's as it draws, so a change of theme draws it again.
+        Tokens.Follow(this, InvalidateVisual);
     }
 
     /// <summary>The chosen element's box in the layer's coordinates, or null where no handles show: asked at every

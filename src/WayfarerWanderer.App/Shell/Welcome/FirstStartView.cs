@@ -53,7 +53,7 @@ public sealed class FirstStartView : UserControl, IOwnKeys
         this.titleOf = titleOf ?? FallbackTitle;
         Classes.Add(StyleClasses.FirstStart);
         Focusable = true;
-        KeyboardNavigation.SetTabNavigation(this, KeyboardNavigationMode.Cycle);
+        PopupFrame.HoldKeys(this);
         Looks = [.. Carried()];
 
         Image mark = new() { Classes = { StyleClasses.WelcomeMark }, Source = new Bitmap(AssetLoader.Open(new Uri("avares://WayfarerWanderer.App/Shell/Assets/wayfarer.png"))) };

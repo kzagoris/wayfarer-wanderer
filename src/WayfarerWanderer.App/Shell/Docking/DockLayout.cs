@@ -1,12 +1,12 @@
-// From Passenger 2044e49b src/Passenger.App/Docking/DockLayout.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 213a9ba5 src/Passenger.App/Docking/DockLayout.cs, MIT (notices/Passenger/LICENSE).
 using System.Text.Json.Nodes;
 using WayfarerWanderer.App.Shell.State;
 
 namespace WayfarerWanderer.App.Shell.Docking;
 
-/// <summary>Where each tool window was and whether it was open, and the areas' sizes, as the window last stood: kept
-/// in the store with the folder open, and as the one a folder without its own opens on. Only the window a person uses
-/// keeps it; a headless IDE (a screenshot, an agent's, a test's) starts on the defaults and keeps nothing.</summary>
+/// <summary>Where each tool window was and whether it was open, and the areas' sizes: the person's one layout, kept in
+/// the store as each window changed it and opened by every folder. Only the window a person uses keeps it; a headless IDE
+/// (a screenshot, an agent's, a test's) starts on the defaults and keeps nothing.</summary>
 public sealed record DockLayout : IStateDocument<DockLayout>
 {
     /// <summary>The widest an area is kept, past any screen: a size beyond it is the default's.</summary>

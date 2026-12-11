@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -8,6 +9,7 @@ using Passenger.Core;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Docking;
 using WayfarerWanderer.App.Shell.Explorer;
+using WayfarerWanderer.App.Shell.State;
 using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App;
@@ -65,6 +67,7 @@ public sealed partial class EditorWindow : Window
         Title = "Wayfarer Wanderer";
         Width = 860;
         Height = 540;
+        Opened += (_, _) => placementOpened = true;
         RestorePlacement();
         Editor.Keymap = keys;
         if (document != null)
@@ -118,6 +121,8 @@ public sealed partial class EditorWindow : Window
         // A chord's second keystroke completing a window action (Ctrl+K, Ctrl+Right: Next Split in VS Code's keymap), which
         // the editor's own keys resolve but cannot run and the window's single keystrokes never see whole.
         AddHandler(KeyDownEvent, RunChord, RoutingStrategies.Bubble, handledEventsToo: true);
+        // Undo and Redo by their keys in the editor reach the last multi-file command first, asked.
+        AddHandler(KeyDownEvent, HearUndoKeys, RoutingStrategies.Tunnel);
         // An editing action's keys (the clipboard's, Undo) are the editor's or a text box's where one has them; elsewhere
         // they run nothing, as a menu item for them would run them in the editor.
         KeyDown += (_, e) => e.Handled = FirstStart is null && keys.ActionFor(new Shortcut(Keystroke.From(e))) is { } pressed
@@ -148,6 +153,30 @@ public sealed partial class EditorWindow : Window
         }
     }
 
+    /// <summary>Maximized or full screen as it was asked to show (<see cref="ShowsIn"/>) until the platform first tells
+    /// its state once shown, as X11's does only once its window manager has taken it; normal where none was asked. The
+    /// main window is fitted only here, before it shows, so nothing moves it again in that state: a window closed
+    /// maximized or full screen reopens so, in place, on Linux too (#2891, as upstream's <c>IdeWindow.ShowsIn</c>).</summary>
+    private WindowState askedState;
+    private bool placementOpened;
+
+    /// <summary>The state the window shows in, asked before it is shown: maximized or full screen, it keeps the bounds it
+    /// was fitted to for when it is restored.</summary>
+    private void ShowsIn(WindowState state)
+    {
+        askedState = state is WindowState.Maximized or WindowState.FullScreen ? state : WindowState.Normal;
+        WindowState = state;
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == WindowStateProperty && placementOpened)
+        {
+            askedState = WindowState.Normal;
+        }
+    }
+
     private void RestorePlacement()
     {
         if (EditorApplication.State?.Placement.Value is not { } place || !place.KeepsPlace())
@@ -160,7 +189,7 @@ public sealed partial class EditorWindow : Window
         WindowStartupLocation = WindowStartupLocation.Manual;
         if (place.State is WindowState.Maximized or WindowState.FullScreen)
         {
-            WindowState = place.State;
+            ShowsIn(place.State);
         }
     }
 
@@ -171,7 +200,10 @@ public sealed partial class EditorWindow : Window
             return;
         }
         Shell.State.WindowPlacementState kept = state.Placement.Value;
-        bool normal = WindowState == WindowState.Normal;
+        // Maximized or full screen as asked of it, though the platform has told nothing since, keeps its normal bounds
+        // and its state, as a restored window's does.
+        WindowState shown = WindowState is WindowState.Maximized or WindowState.FullScreen ? WindowState : askedState;
+        bool normal = shown == WindowState.Normal && WindowState != WindowState.Minimized;
         double width = normal && Bounds.Width > 0 ? Bounds.Width : kept.KeepsPlace() ? kept.Width : Width;
         double height = normal && Bounds.Height > 0 ? Bounds.Height : kept.KeepsPlace() ? kept.Height : Height;
         state.Placement.Set(new Shell.State.WindowPlacementState
@@ -180,7 +212,7 @@ public sealed partial class EditorWindow : Window
             Y = normal ? Position.Y : kept.Y,
             Width = width,
             Height = height,
-            State = WindowState is WindowState.Maximized or WindowState.FullScreen ? WindowState : WindowState.Normal,
+            State = shown,
         }.Clamped());
     }
 
@@ -247,6 +279,12 @@ public sealed partial class EditorWindow : Window
         lastLaunchDebugs = null;
         ProjectSession opened = new(root, () => BuildTool, () => TestsTool, () => DebugTool, () => RunTool);
         Session = opened;
+        Commands.Clear();
+        // Every folder opens on the person's one layout, as another window changed it last.
+        if (EditorApplication.State is { } state)
+        {
+            TakePersonsLayout(state);
+        }
         opened.KeepMarks(KeptStateRoot, HistoryKeeping);
         BindBookmarks(opened);
         localHistoryView?.CloseAll();
@@ -372,11 +410,8 @@ public sealed partial class EditorWindow : Window
         ToolDock.Add(new ToolWindow(ToolWindowIds.Problems, "Problems", IconKeys.Problems, MakeProblemsTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowProblems, ActionTitle = "Problems Tool Window" });
         if (EditorApplication.State is { } state)
         {
-            if (state.Layout.IsKept)
-            {
-                ToolDock.Apply(state.Layout.Value);
-            }
-            ToolDock.LayoutChanged += (_, _) => state.Layout.Set(ToolDock.Capture());
+            TakePersonsLayout(state);
+            ToolDock.LayoutChanged += (_, _) => KeepDock(state);
         }
         // The theme's layout as the dock's default, laid over what the person has not arranged, now and as it changes.
         EventHandler followTheme = (_, _) =>
@@ -388,6 +423,42 @@ public sealed partial class EditorWindow : Window
         followTheme(null, EventArgs.Empty);
         Themes.LayoutChanged += followTheme;
         Closed += (_, _) => Themes.LayoutChanged -= followTheme;
+    }
+
+    /// <summary>The tool windows' layout as this window last took the person's or gave its own to it: what it changes from
+    /// this is its own change, told apart from what other windows changed meanwhile. Null where its next change is the
+    /// whole layout.</summary>
+    private DockLayout? laid;
+
+    /// <summary>The person's one layout laid over the tool windows, where one is kept: every folder, in every window, opens
+    /// on it, as it was changed last in any window.</summary>
+    private void TakePersonsLayout(StateStore state)
+    {
+        if (state.Layout.IsKept)
+        {
+            ToolDock.Apply(state.Layout.Value);
+        }
+        laid = ToolDock.Capture();
+    }
+
+    /// <summary>The window's change of layout made the person's, which another window takes at its next folder's opening,
+    /// never under the person at once: only what this one changed, put over the layout as others changed it since
+    /// (<see cref="StateFile.Merged{T}"/>), so no window's arrangement is lost to another's; the whole of it where
+    /// none is kept yet or the default was restored.</summary>
+    private void KeepDock(StateStore state)
+    {
+        DockLayout now = ToolDock.Capture();
+        StateDocument<DockLayout> persons = state.Layout;
+        persons.Set(laid is { } before && persons.IsKept ? StateFile.Merged(persons.Value, before, now) : now);
+        laid = now;
+    }
+
+    /// <summary>Restore Default Layout: the default laid in the window and made the whole of the person's layout, what
+    /// other windows changed of it too.</summary>
+    private void RestoreDefaultLayout()
+    {
+        laid = null;
+        ToolDock.RestoreDefault();
     }
 
     private BuildToolWindow MakeBuildTool()

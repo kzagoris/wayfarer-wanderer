@@ -30,6 +30,19 @@ public sealed partial class EditorWindow
     /// <summary>The layer over the whole window the search popups stand in.</summary>
     private readonly Panel searchLayer = new() { IsVisible = false };
 
+    /// <summary>How far below the window's top a centred popup stands past its tab strip, as the theme draws it: at the
+    /// strip's own height (38) a popup stands 64 below the top, as it always has.</summary>
+    private const double PopupPastTabs = 26;
+
+    /// <summary>Whether a centred popup's place follows a change of theme while it is open (<see cref="Tokens.Follow"/>).</summary>
+    private bool popupFollowsTheme;
+
+    /// <summary>How far below the window's top its centred popups open: under its tabs, as tall as the theme in force
+    /// draws them.</summary>
+    private double PopupTop() =>
+        this.TryFindResource(TokenKeys.TabStripHeight, ActualThemeVariant, out object? found) && found is double strip
+            ? PopupPastTabs + strip : 64;
+
     /// <summary>What a search popup does once it closes, however it closes; null while none is open.</summary>
     private Action? searchClosed;
 
@@ -117,9 +130,22 @@ public sealed partial class EditorWindow
         else
         {
             popup.HorizontalAlignment = HorizontalAlignment.Center;
-            popup.Margin = new Thickness(16, 64, 16, 16);
+            popup.Margin = new Thickness(16, PopupTop(), 16, 16);
+            if (!popupFollowsTheme)
+            {
+                popupFollowsTheme = true;
+                // Another theme's tabs stand otherwise, and a popup open under them follows, never standing lower for it.
+                Tokens.Follow(this, () =>
+                {
+                    if (SearchShown is { } open && open.HorizontalAlignment == HorizontalAlignment.Center)
+                    {
+                        open.Margin = new Thickness(16, PopupTop(), 16, 16);
+                    }
+                });
+            }
         }
         popup.MaxWidth = Math.Max(240, Bounds.Width - 32);
+        PopupFrame.HoldKeys(popup);
         searchLayer.Children.Clear();
         searchLayer.Children.Add(popup);
         searchLayer.IsVisible = true;

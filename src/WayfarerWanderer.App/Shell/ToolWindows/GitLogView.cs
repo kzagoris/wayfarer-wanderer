@@ -1,4 +1,4 @@
-// From Passenger 8a1df7e4 src/Passenger.App/ToolWindows/GitLogView.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 213a9ba5 src/Passenger.App/ToolWindows/GitLogView.cs, MIT (notices/Passenger/LICENSE).
 // Taken from v0.5.1: HEAD's commit chosen as the Log opens; Checkout Revision, Cherry-Pick and Revert Commit asked of the
 // window, which asks about changes in their way; Cherry-Pick greyed on commits the branch has; the filter's keys and
 // words typed on the log (ListFilter). Taken from 914d39e52: Interactively Rebase from Here asked of the window, and the
@@ -539,7 +539,8 @@ public sealed class GitLogView : DockPanel, IOwnKeys
         TextBlock then = Muted();
         then[DockProperty] = Dock.Right;
         then.MaxWidth = 280;
-        TextBlock words = new() { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        // A commit is heard by its subject, after its branches.
+        TextBlock words = ReusedRows.Names(new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
         RowIcon mark = new() { [DockProperty] = Dock.Right, IsVisible = false, Margin = new Thickness(Gaps.Small, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         string? marked = null;
         subject.Children.Add(mark);
@@ -657,8 +658,7 @@ public sealed class GitLogView : DockPanel, IOwnKeys
         public Graph()
         {
             // A theme, or a look laid over the application's resources (Settings), gives other brushes.
-            ActualThemeVariantChanged += (_, _) => Recolour();
-            ResourcesChanged += (_, _) => Recolour();
+            Tokens.Follow(this, Recolour);
         }
 
         /// <summary>Draws another commit's part of the graph.</summary>

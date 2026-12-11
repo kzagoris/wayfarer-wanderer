@@ -21,6 +21,10 @@ public sealed partial class EditorWindow
     private CancellationTokenSource? quickDocAsk;
     private (string Path, TextPosition Position)? quickDocTarget;
 
+    /// <summary>The word Quick Documentation showed the sticky card at the caret for, in the text then: the card goes
+    /// once the caret leaves it or the text changes under it; null for a card the pointer brought.</summary>
+    private (TextSnapshot Text, TextRange Word)? quickDocOfCaret;
+
     /// <summary>The Quick Documentation card over the editor: for tests.</summary>
     public QuickDocCard QuickDocCard => quickDocCard ??= NewQuickDocCard();
 
@@ -76,6 +80,17 @@ public sealed partial class EditorWindow
             IdeErrors.Observe(ShowQuickDocAtAsync(e.Offset, e.Point, sticky: false, startServer: false));
         };
 
+        Editor.SelectionChanged += (_, _) =>
+        {
+            if (quickDocCard is { IsOpen: true, IsSticky: true } && quickDocOfCaret is { } of
+                && (!ReferenceEquals(Editor.Document.Snapshot, of.Text)
+                    || Editor.Selections.Primary.Caret < of.Word.Start || Editor.Selections.Primary.Caret > of.Word.End))
+            {
+                quickDocOfCaret = null;
+                CloseQuickDoc();
+            }
+        };
+
         Editor.HoverEnded += (_, _) =>
         {
             if (quickDocCard is not { IsSticky: true })
@@ -96,6 +111,7 @@ public sealed partial class EditorWindow
         quickFixAsk?.Cancel();
         quickFixAsk = null;
         quickDocTarget = null;
+        quickDocOfCaret = null;
         quickDocCard?.Close();
     }
 
@@ -110,9 +126,14 @@ public sealed partial class EditorWindow
         CloseHintCard();
         int caret = Editor.Selections.Primary.Caret;
         TextPosition position = Editor.Document.Snapshot.GetPosition(caret);
-        if (quickDocCard is { IsOpen: true, IsSticky: false } && quickDocTarget == (path, position))
+        if (quickDocCard is { IsOpen: true } && quickDocTarget == (path, position))
         {
-            quickDocCard.MakeSticky();
+            // Pressed again while its card shows: the card takes the keys.
+            if (!quickDocCard.IsSticky)
+            {
+                quickDocCard.MakeSticky();
+            }
+            quickDocCard.TakeKeys();
             return;
         }
         bool shown = await ShowQuickDocAtAsync(caret, Editor.PointOf(caret), sticky: true, startServer: true);
@@ -184,6 +205,7 @@ public sealed partial class EditorWindow
 
             CloseHintCard();
             quickDocTarget = (path, position);
+            quickDocOfCaret = sticky ? (snapshot, TextNavigation.WordAt(snapshot, clamped)) : null;
             double lineTop = Editor.PointOf(clamped).Y;
             Point anchor = new(point.X, lineTop + Editor.LineHeight + 4);
             bool canGo = Language(path) is not null && (SemanticAvailable() || languageSessionInjected);

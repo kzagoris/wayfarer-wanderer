@@ -322,7 +322,7 @@ public sealed class JvmProjectHost : IAsyncDisposable
                     }
                     if (crashed is null && line.StartsWith("Unhandled exception", StringComparison.Ordinal))
                     {
-                        crashed = line.Length > 300 ? line[..300] + "…" : line;
+                        crashed = Passenger.Core.TextCuts.To(line, 301);
                     }
                 }
                 ErrorLine?.Invoke(ProcessId, line);

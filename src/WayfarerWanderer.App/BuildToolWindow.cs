@@ -23,6 +23,11 @@ public sealed class BuildToolWindow : UserControl
     /// <summary>The lines the filter lets through, as the list shows them.</summary>
     public IReadOnlyList<string> Shown => rows.Shown;
 
+    /// <summary>The most build output lines kept: a build writing without pause lets its oldest go a sixteenth of this
+    /// many at a time, now and then, never at every line, whose every row on screen a cut at the top moves and so draws
+    /// again (upstream's <c>OutputView.Trim</c>).</summary>
+    public const int MostLines = 10000;
+
     public ObservableCollection<string> Output { get; } = [];
 
     /// <summary>Raised when the user activates a build output line that names a source file and line (Enter or double-click).</summary>
@@ -86,6 +91,16 @@ public sealed class BuildToolWindow : UserControl
         foreach (string part in line.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
         {
             Output.Add(OutputDiagnostics.BuildText(part));
+        }
+        if (Output.Count > MostLines)
+        {
+            int drop = Output.Count - (MostLines - (MostLines / 16));
+            List<string> kept = [.. Output.Skip(drop)];
+            Output.Clear();
+            foreach (string keptLine in kept)
+            {
+                Output.Add(keptLine);
+            }
         }
         if (rows.Shown.Count > 0)
         {

@@ -51,7 +51,7 @@ public sealed class PasteHistoryPopup : SearchPopup<CopiedEntry>
             text.Text = entry.FirstLine;
             int count = entry.LineCount;
             lines.Text = count > 1 ? string.Create(CultureInfo.InvariantCulture, $"{count} lines") : string.Empty;
-            ToolTip.SetTip(row, entry.Text.Length > 2000 ? entry.Text[..2000] + "…" : entry.Text);
+            ToolTip.SetTip(row, Passenger.Core.TextCuts.To(entry.Text, 2001));
         });
     }
 }

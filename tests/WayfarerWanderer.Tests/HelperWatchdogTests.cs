@@ -53,7 +53,8 @@ public sealed class HelperWatchdogTests
                     ended = over;
                     throw new InvalidOperationException("gone already");
                 }, () => 1024);
-                watcher.Exceed(process, 5L * 1024 * 1024 * 1024);
+                // The end failed, so the answer is false: the next look asks again (HelperMemory.Watch's contract).
+                Assert.False(watcher.Exceed(process, 5L * 1024 * 1024 * 1024));
                 Assert.NotNull(ended);
                 Assert.Equal(process.Id, ended.ProcessId);
                 Assert.Equal(1024, ended.Bound);
@@ -263,10 +264,10 @@ public sealed class HelperWatchdogTests
 
         public bool Watches(Process process) => watching.ContainsKey(process);
 
-        public void Exceed(Process process, long held)
+        public bool Exceed(Process process, long held)
         {
             Assert.True(watching.TryRemove(process, out Func<long, bool>? over), "the process is watched");
-            Assert.True(over(held));
+            return over(held);
         }
 
         public void Dispose() => HelperWatchdog.Watcher = was;

@@ -262,11 +262,7 @@ internal static class Program
         try
         {
             return BuildAvaloniaApp()
-                .UsePlatformDetect()
-                // Draw menus and popups in the window's own overlay layer on Linux rather than separate X11
-                // override-redirect windows, so Wayland compositors with backdrop blur (e.g. Hyprland) do not blur
-                // their transparent shadow margins into a dark rectangle.
-                .With(new X11PlatformOptions { OverlayPopups = true })
+                .UseDesktopPlatform()
                 .AfterPlatformServicesSetup(_ =>
                 {
                     linuxScale?.Dispose();

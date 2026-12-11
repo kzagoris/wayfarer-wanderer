@@ -1,9 +1,10 @@
-// From Passenger 914d39e52 src/Passenger.App/History/LocalHistory.cs, MIT (notices/Passenger/LICENSE): without the
+// From Passenger 213a9ba5 src/Passenger.App/History/LocalHistory.cs, MIT (notices/Passenger/LICENSE): without the
 // activities over files alone (Over, its claims) and the saves named on a flow of their own (Activity.Own), which only
 // upstream's refactorings and agents' changes use; without the look before a Git operation (LookBeforeAsync) and a
 // delete's capture (CaptureAsync, Retaken, Deleted), whose deletions the folder watcher's notice keeps; the folders it
 // passes over Wayfarer's (version control, the IDE's and the build tools' own, dependencies, build output outside a
 // source tree) in place of IgnoredFolders and FolderWalk.
+using System.Diagnostics;
 using System.Globalization;
 using System.IO.Compression;
 using System.Text;
@@ -73,6 +74,11 @@ public sealed class LocalHistory
     /// before the record of the one that made it comes.</summary>
     private static readonly TimeSpan HeardWithin = TimeSpan.FromMinutes(1);
 
+    /// <summary>How long after a change made elsewhere to a file was kept it waits to be read for the next: a program
+    /// writing a file without pause (a log, a database in the open folder) has it read, hashed and kept whole this often
+    /// at most, its last write kept this long after it at most, where each of its writes was.</summary>
+    private static readonly TimeSpan ReadAgainAfter = TimeSpan.FromSeconds(10);
+
     /// <summary>Folders no one keeps a history of: version control, the IDE's and the build tools' own, and dependencies.</summary>
     private static readonly HashSet<string> PassedOver = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -107,6 +113,12 @@ public sealed class LocalHistory
 
     /// <summary>The saves of each path queued and not yet recorded, whose new content the disk may already hold.</summary>
     private readonly Dictionary<string, int> writing = new(PathNames.Comparer);
+
+    /// <summary>When a change made elsewhere to each file was last kept (<see cref="ReadAgainAfter"/>), a timestamp of
+    /// <see cref="Stopwatch.GetTimestamp"/>'s, and the files changed since that wait for their turn; on the gate.</summary>
+    private readonly Dictionary<string, long> readForElsewhere = new(PathNames.Comparer);
+    private readonly HashSet<string> waitingTurn = new(PathNames.Comparer);
+    private bool turnComing;
 
     /// <summary>Which of the files made or changed elsewhere that it does not know are read, on the queue.</summary>
     private readonly BulkArrivals arrivals = new();
@@ -256,7 +268,69 @@ public sealed class LocalHistory
         DateTime heard = DateTime.UtcNow;
         HashSet<string> come = new(came.Select(PathNames.Canonical).Where(c => kept.Contains(c, PathNames.Comparer)), PathNames.Comparer);
         (long set, string name) = Seen();
+        if (name == ExternalChange)
+        {
+            kept = InTurn(kept, come);
+            if (kept.Count == 0)
+            {
+                return;
+            }
+            come.IntersectWith(kept);
+        }
         Enqueue(() => RecordNotice(kept, come, set, name, time, heard));
+    }
+
+    /// <summary>The files of a change made elsewhere to read now: each but one known (come again too, as a program saving by
+    /// putting a new file in its place makes it) whose last such change was kept less than <see cref="ReadAgainAfter"/>
+    /// ago, which waits for its turn and is noticed again then, as it stands.</summary>
+    private List<string> InTurn(IEnumerable<string> files, IReadOnlySet<string> come)
+    {
+        long now = Stopwatch.GetTimestamp();
+        List<string> read = [];
+        TimeSpan? turn = null;
+        lock (gate)
+        {
+            foreach (string file in files)
+            {
+                if ((!come.Contains(file) || known.ContainsKey(file)) && readForElsewhere.TryGetValue(file, out long last) && Stopwatch.GetElapsedTime(last, now) < ReadAgainAfter)
+                {
+                    waitingTurn.Add(file);
+                    if (!turnComing)
+                    {
+                        turnComing = true;
+                        turn = ReadAgainAfter - Stopwatch.GetElapsedTime(last, now);
+                    }
+                    continue;
+                }
+                read.Add(file);
+            }
+            if (readForElsewhere.Count > WalkLimit)
+            {
+                foreach (string old in readForElsewhere.Where(r => Stopwatch.GetElapsedTime(r.Value, now) >= ReadAgainAfter).Select(r => r.Key).ToList())
+                {
+                    readForElsewhere.Remove(old);
+                }
+            }
+        }
+        if (turn is { } wait)
+        {
+            // Unheld: a program that never stops writing would keep the window from ever being quiet.
+            IdeErrors.Observe(Task.Delay(wait).ContinueWith(_ => TakeTurn(), TaskScheduler.Default));
+        }
+        return read;
+    }
+
+    /// <summary>The files waiting their turn are noticed again, as they stand now; one whose turn has yet to come waits on.</summary>
+    private void TakeTurn()
+    {
+        List<string> turn;
+        lock (gate)
+        {
+            turnComing = false;
+            turn = [.. waitingTurn];
+            waitingTurn.Clear();
+        }
+        Noticed(turn, []);
     }
 
     /// <summary>A file or folder moved here (a rename in the Project window): its history follows it.</summary>
@@ -879,6 +953,13 @@ public sealed class LocalHistory
                 continue;
             }
             Store(bytes);
+            if (name == ExternalChange)
+            {
+                lock (gate)
+                {
+                    readForElsewhere[path] = Stopwatch.GetTimestamp();
+                }
+            }
             made.Add(!isKnown
                 ? new HistoryEvent(isNew ? set : NewSet(), time, isNew ? HistoryKind.Created : HistoryKind.Seen, path, null, null, hash, isNew ? name : null)
                 : new HistoryEvent(set, time, was is null ? HistoryKind.Created : HistoryKind.Changed, path, null, was, hash, name));

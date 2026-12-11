@@ -35,6 +35,10 @@ public sealed class CompletionPopup
     private readonly TextBlock count = new() { FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
     private readonly Border footer;
     private IReadOnlyList<CompletionChoice> shown = [];
+    private IReadOnlyList<CompletionChoice> allChoices = [];
+    private Point lastCaretTop;
+    private double lastLineHeight;
+    private string lastTyped = string.Empty;
     private int selected = -1;
     private double rowHeight = 24;
 
@@ -62,6 +66,14 @@ public sealed class CompletionPopup
         {
             Classes = { StyleClasses.Popup }, MinWidth = 360, MaxWidth = 680, Child = body, Focusable = false, IsVisible = false,
         };
+        // Dark, light or another theme in force recolors the rows and marks as they stand, as it does the editor's.
+        Tokens.Follow(editor, () =>
+        {
+            if (IsOpen)
+            {
+                Show(allChoices, lastCaretTop, lastLineHeight, lastTyped);
+            }
+        });
     }
 
     /// <summary>A suggestion was clicked.</summary>
@@ -88,6 +100,10 @@ public sealed class CompletionPopup
     public void Show(IReadOnlyList<CompletionChoice> choices, Point caretTop, double lineHeight, string typed = "")
     {
         CompletionChoice? keep = Selected;
+        allChoices = choices;
+        lastCaretTop = caretTop;
+        lastLineHeight = lineHeight;
+        lastTyped = typed;
         shown = choices.Count > MostRows ? [.. choices.Take(MostRows)] : choices;
         Look look = new(this);
         rowHeight = look.RowHeight;

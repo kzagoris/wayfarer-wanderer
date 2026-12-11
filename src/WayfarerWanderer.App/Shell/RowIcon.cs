@@ -1,4 +1,4 @@
-// From Passenger 8a1df7e4 src/Passenger.App/RowIcon.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 213a9ba5 src/Passenger.App/RowIcon.cs, MIT (notices/Passenger/LICENSE).
 using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;
@@ -40,8 +40,7 @@ public sealed class RowIcon : Control
 
     public RowIcon()
     {
-        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
-        ResourcesChanged += (_, _) => InvalidateVisual();
+        Tokens.Follow(this, InvalidateVisual);
     }
 
     /// <summary>A glyph of a theme key's geometry, <see cref="GlyphSize"/> square: a tab's close or pin.</summary>

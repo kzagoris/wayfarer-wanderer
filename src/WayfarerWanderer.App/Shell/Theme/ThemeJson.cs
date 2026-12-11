@@ -46,6 +46,6 @@ public static class ThemeJson
     public static string Shown(JsonElement value)
     {
         string raw = value.GetRawText();
-        return raw.Length <= 40 ? raw : string.Concat(raw.AsSpan(0, 39), "…");
+        return Passenger.Core.TextCuts.To(raw, 40);
     }
 }

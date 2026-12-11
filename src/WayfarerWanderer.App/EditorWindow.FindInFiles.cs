@@ -79,7 +79,7 @@ public sealed partial class EditorWindow
         {
             return null;
         }
-        FindChoices choices = new(on ?? KeptScope(), Modules(), findDirectories, [RecentlyViewedScope, OpenFilesScope, CurrentFileScope], findMasks);
+        FindChoices choices = new(on ?? KeptScope(), Modules(), findDirectories, [RecentlyViewedScope, OpenFilesScope, CurrentFileScope], findMasks, Session.Root);
         FindInFilesPopup popup = new(SearchFilesAsync, TextOf, replace, SelectedWord(), choices, SettingsKept.Value.Ligatures);
         popup.ScopeChanged += (_, scope) => KeepFindScope(scope, closing: false);
         popup.DetachedFromVisualTree += (_, _) => KeepFindScope(popup.Scope, closing: true);
@@ -289,6 +289,9 @@ public sealed partial class EditorWindow
         }
         List<FileSearch.Replacing> closed = [];
         HashSet<string> changed = new(PathNames.Comparer);
+        // The whole replace is one command Undo in any editor reaches, asked: its open files' steps stay their own
+        // where they are newer than it, a closed file's write is put back whole.
+        using Shell.Editors.CommandHistory.Recording recording = Commands.Record("Replace in Files");
         foreach (FileSearch.Replacing plan in planned)
         {
             if (plan.Why is { } why)
@@ -303,6 +306,7 @@ public sealed partial class EditorWindow
                 }
                 else if (plan.Edits.Count > 0)
                 {
+                    recording.Watch(open);
                     ApplyEditsAsOneUndo(open, plan.Edits);
                     changed.Add(plan.Path);
                 }
@@ -330,6 +334,7 @@ public sealed partial class EditorWindow
                     refused.Add((plan.Path, FileSearch.ChangedWhy));
                     continue;
                 }
+                recording.Watch(open);
                 ApplyEditsAsOneUndo(open, plan.Edits);
                 changed.Add(plan.Path);
             }
@@ -344,6 +349,10 @@ public sealed partial class EditorWindow
             }
             else if (written is { } done)
             {
+                if (closed.FirstOrDefault(c => PathNames.Same(c.Path, path)) is { Closed: { } before, After: { } after })
+                {
+                    recording.WroteClosed(path, before, after);
+                }
                 changed.Add(path);
                 if (done.Converted is { } note)
                 {

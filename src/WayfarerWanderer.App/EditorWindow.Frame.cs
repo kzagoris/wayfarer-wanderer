@@ -33,7 +33,7 @@ public sealed partial class EditorWindow
         Frame(A.HideSideWindows, "Hide Side Windows", _ => ToolDock.ToggleHideSides(), null);
         Frame(A.HideAllToolWindows, "Hide All Tool Windows", _ => ToolDock.ToggleHideAll(), null);
         Frame(A.MaximizeToolWindow, "Maximize Tool Window", _ => ToolDock.ToggleMaximize(), _ => ToolDock.WhyNotMaximized());
-        Frame(A.RestoreDefaultLayout, "Restore Default Layout", _ => ToolDock.RestoreDefault(), null);
+        Frame(A.RestoreDefaultLayout, "Restore Default Layout", _ => RestoreDefaultLayout(), null);
         Frame(A.LastToolWindow, "Jump to Last Tool Window", _ => ToolDock.Activate(ToolDock.LastWithKeys!.Id),
             _ => ToolDock.LastWithKeys is null ? Refusals.NoToolWindowHadKeys : null);
         Frame(A.CloseToolTab, "Close Tool Window Tab", context =>

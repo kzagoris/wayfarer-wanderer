@@ -1,16 +1,20 @@
-// From Passenger 494009d7 src/Passenger.App/PopupFrame.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 213a9ba5 src/Passenger.App/PopupFrame.cs, MIT (notices/Passenger/LICENSE).
+using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Passenger.Editor;
 
 namespace WayfarerWanderer.App.Shell;
 
 /// <summary>What every popup over the window shares (Find Action, Go to File, Find in Files, a Git choice, a
 /// breakpoint's properties, a card): the frame (Shell.axaml's <c>Border.popup</c>), the room inside it, a width from one
-/// scale, the title's look (<c>TextBlock.paneTitle</c>), its options' check boxes, and its list's rows of
-/// <see cref="ListRow.Height"/>. A popup takes its width and room from here, never a number of its own.</summary>
+/// scale, the title's look (<c>TextBlock.paneTitle</c>), its options' check boxes, its list's rows of
+/// <see cref="ListRow.Height"/>, and the keys kept in it while it is open (<see cref="HoldKeys"/>). A popup takes its
+/// width and room from here, never a number of its own.</summary>
 public static class PopupFrame
 {
     /// <summary>A name to type (New Branch, Stash Changes, Rename, Find Shortcut).</summary>
@@ -43,17 +47,59 @@ public static class PopupFrame
         Widths.Where(w => w <= widest).FirstOrDefault(w => w >= natural, widest);
 
     /// <summary>An option of a popup beside its field (Match case, Show edited only, Also rename files): a check box at the
-    /// caption's step, as tall as its words; it leaves the keys with the field unless it <paramref name="takesKeys"/>
-    /// (one that turns its own field on, as File mask does).</summary>
-    public static CheckBox Option(string words, bool on, bool takesKeys = false) => new()
+    /// caption's step, as tall as its words, that Tab reaches and Space turns (<see cref="PopupOption"/>); a click turns it
+    /// and leaves the keys with the field unless it <paramref name="takesKeys"/> (one that turns its own field on, as File
+    /// mask does).</summary>
+    public static CheckBox Option(string words, bool on, bool takesKeys = false) => new PopupOption(takesKeys)
     {
         Classes = { StyleClasses.Caption },
         Content = words,
         IsChecked = on,
-        Focusable = takesKeys,
         MinHeight = 0,
         VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
     };
+
+    /// <summary>Keeps the keys in a popup while it is open, the one way every host of popups holds each it shows (the
+    /// window's popups, a page's own, the first start's question over the window): Tab and Shift+Tab go round its own tab
+    /// stops, never to the window behind it, and a field they bring the keys back to stands as they left it, its selection
+    /// and caret kept.</summary>
+    public static void HoldKeys(Control popup)
+    {
+        if (!holding.TryAdd(popup, popup))
+        {
+            return;
+        }
+        KeyboardNavigation.SetTabNavigation(popup, KeyboardNavigationMode.Cycle);
+        popup.AddHandler(InputElement.KeyDownEvent, KeepPlace, RoutingStrategies.Tunnel, handledEventsToo: true);
+        popup.AddHandler(InputElement.GotFocusEvent, PutBack, RoutingStrategies.Bubble, handledEventsToo: true);
+    }
+
+    /// <summary>The popups and hosts whose keys are held (<see cref="HoldKeys"/>), kept no longer than each.</summary>
+    private static readonly ConditionalWeakTable<Control, Control> holding = [];
+
+    /// <summary>Where each field a popup holds stood as Tab took the keys from it: its caret and selection.</summary>
+    private static readonly ConditionalWeakTable<TextBox, StrongBox<(int Caret, int Start, int End)>> left = [];
+
+    private static void KeepPlace(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Tab && e.Source is TextBox field)
+        {
+            left.AddOrUpdate(field, new StrongBox<(int, int, int)>((field.CaretIndex, field.SelectionStart, field.SelectionEnd)));
+        }
+    }
+
+    /// <summary>A field Tab brings the keys back to, which would select all of itself, stands as Tab took them from it.</summary>
+    private static void PutBack(object? sender, FocusChangedEventArgs e)
+    {
+        if (e.NavigationMethod != NavigationMethod.Tab || e.Source is not TextBox field || !left.TryGetValue(field, out StrongBox<(int Caret, int Start, int End)>? stood))
+        {
+            return;
+        }
+        int length = field.Text?.Length ?? 0;
+        field.CaretIndex = Math.Min(stood.Value.Caret, length);
+        field.SelectionStart = Math.Min(stood.Value.Start, length);
+        field.SelectionEnd = Math.Min(stood.Value.End, length);
+    }
 
     /// <summary>A popup as it shows, in the frame: itself where it is a frame or holds one as its content, else in a frame
     /// made round it (the one made when it was shown before).</summary>
@@ -75,6 +121,39 @@ public static class PopupFrame
     /// resizes the popup as a window is resized: <paramref name="popup"/> wider, and <paramref name="grows"/>, the part that
     /// takes the height it gains (its details, its list), taller.</summary>
     public static Control Resizable(Control content, Control popup, Control grows) => new Panel { Children = { content, new ResizeGrip(popup, grows) } };
+}
+
+/// <summary>A popup's option (<see cref="PopupFrame.Option"/>): one of its tab stops, which Space turns; Enter is the
+/// popup's, going on to it as from its field, never a turn; a press leaves the keys where they were unless it takes them.</summary>
+public sealed class PopupOption : CheckBox
+{
+    public PopupOption(bool takesKeys)
+    {
+        // Before the press reaches what it is on, where the keys would go to the first that takes them.
+        AddHandler(PointerPressedEvent, (_, _) => Focusable = takesKeys || IsFocused, RoutingStrategies.Tunnel, handledEventsToo: true);
+    }
+
+    protected override Type StyleKeyOverride => typeof(CheckBox);
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter)
+        {
+            base.OnKeyDown(e);
+        }
+    }
+
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        base.OnPointerReleased(e);
+        Focusable = true;
+    }
+
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+    {
+        base.OnPointerCaptureLost(e);
+        Focusable = true;
+    }
 }
 
 /// <summary>A popup's lower right corner, in its frame's room there (<see cref="PopupFrame.Resizable"/>): a drag from it
@@ -101,6 +180,7 @@ public sealed class ResizeGrip : Control
         VerticalAlignment = VerticalAlignment.Bottom;
         Margin = new Thickness(0, 0, -PopupFrame.Inset.Right, -PopupFrame.Inset.Bottom);
         Cursor = new Cursor(StandardCursorType.BottomRightCorner);
+        Tokens.Follow(this, InvalidateVisual);
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
@@ -154,7 +234,7 @@ public sealed class ResizeGrip : Control
     {
         // As hit as it is drawn, its whole square taking the press.
         context.FillRectangle(Brushes.Transparent, new Rect(Bounds.Size));
-        if (this.TryFindResource(TokenKeys.Icon, ActualThemeVariant, out object? found) && found is IBrush brush)
+        if (Tokens.Find(this, TokenKeys.Icon) is { } brush)
         {
             Pen pen = new(brush, 1);
             double size = Bounds.Width;

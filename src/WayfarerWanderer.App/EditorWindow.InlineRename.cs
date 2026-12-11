@@ -199,7 +199,7 @@ public sealed partial class EditorWindow
             IReadOnlyDictionary<string, TextEdit[]>? applied;
             try
             {
-                applied = await RenameSymbolAsync(rename.Path, at, newName);
+                applied = await RenameSymbolAsync(rename.Path, at, newName, rename.OldName);
             }
             finally
             {

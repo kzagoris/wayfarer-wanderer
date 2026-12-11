@@ -298,7 +298,7 @@ public sealed partial class EditorWindow
     public static string Badge(string name)
     {
         string[] words = [.. name.Split([' ', '-', '_', '.'], StringSplitOptions.RemoveEmptyEntries)];
-        string letters = words.Length >= 2 ? $"{words[0][0]}{words[1][0]}" : name.Length >= 2 ? name[..2] : name;
+        string letters = words.Length >= 2 ? $"{Passenger.Core.TextCuts.First(words[0], 1)}{Passenger.Core.TextCuts.First(words[1], 1)}" : Passenger.Core.TextCuts.First(name, 2);
         return letters.ToUpperInvariant();
     }
 

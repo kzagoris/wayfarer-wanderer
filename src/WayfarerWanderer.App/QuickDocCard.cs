@@ -14,6 +14,7 @@ using Avalonia.VisualTree;
 using Passenger.Editor;
 using WayfarerWanderer.App.Shell;
 using SyntaxLanguage = WayfarerWanderer.App.Shell.Languages.Language;
+using FocusRing = WayfarerWanderer.App.Shell.FocusRing;
 using TextRun = Avalonia.Controls.Documents.Run;
 
 namespace WayfarerWanderer.App;
@@ -49,6 +50,12 @@ public sealed class QuickDocCard
     private readonly Border footerBar;
     private TopLevel? watched;
     private QuickDoc? current;
+
+    /// <summary>Whether the keys are the card's (<see cref="TakeKeys"/>): until the focus leaves it or it closes.</summary>
+    private bool keysTaken;
+    private RichDocText? steppedBlock;
+    private int steppedAt = -1;
+    private Button? steppedButton;
     private int closeGeneration;
 
     /// <summary>Where the open card was asked to go: under <c>Below</c>, or above the line whose top is <c>LineTop</c>.</summary>
@@ -96,6 +103,15 @@ public sealed class QuickDocCard
         };
         AutomationProperties.SetName(frame, "Quick Documentation");
 
+        frame.AddHandler(InputElement.KeyDownEvent, OnCardKeyDown, RoutingStrategies.Bubble);
+        frame.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == InputElement.IsKeyboardFocusWithinProperty && e.NewValue is false)
+            {
+                keysTaken = false;
+                ClearStepped();
+            }
+        };
         frame.PointerEntered += (_, _) => closeGeneration++;
         frame.PointerExited += (_, _) =>
         {
@@ -172,6 +188,8 @@ public sealed class QuickDocCard
         Problems = problems;
         ProblemsNote = problems.Count > 0 ? problemsNote : null;
         IsSticky = sticky;
+        keysTaken = false;
+        ClearStepped();
         closeGeneration++;
 
         // The room in the card's own units, since it is drawn at the interface's scale.
@@ -340,6 +358,174 @@ public sealed class QuickDocCard
         return link;
     }
 
+    /// <summary>Gives the card the keys, as pressing Quick Documentation again while it shows does: the arrows and Page
+    /// keys scroll it, Tab and Shift+Tab step through its links (ringed, scrolled into sight), Enter follows the one
+    /// stepped to, Escape takes the card away and gives the keys back to the editor; none of these reaches the code.
+    /// Focused, its scroller holds the keys so arrow keys that would move the caret scroll the card instead.</summary>
+    public void TakeKeys()
+    {
+        if (!IsOpen)
+        {
+            return;
+        }
+        keysTaken = true;
+        frame.Focusable = true;
+        scroller.Focus();
+        if (!frame.IsKeyboardFocusWithin)
+        {
+            frame.Focus();
+        }
+    }
+
+    /// <summary>Whether a link is stepped to by the keys, and what it opens: for tests.</summary>
+    public Uri? SteppedLinkTarget => steppedBlock is { } block && steppedAt >= 0 && steppedAt < block.Links.Count ? block.Links[steppedAt].Target : null;
+
+    private void OnCardKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Handled || !keysTaken || !IsOpen || !frame.IsKeyboardFocusWithin)
+        {
+            return;
+        }
+        switch (e.Key)
+        {
+            case Key.Escape:
+                e.Handled = true;
+                Close();
+                break;
+            case Key.Tab:
+                e.Handled = true;
+                Step(e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? -1 : 1);
+                break;
+            case Key.Down:
+                e.Handled = true;
+                ScrollBy(DocLineHeight);
+                break;
+            case Key.Up:
+                e.Handled = true;
+                ScrollBy(-DocLineHeight);
+                break;
+            case Key.PageDown:
+                e.Handled = true;
+                ScrollBy(scroller.Bounds.Height);
+                break;
+            case Key.PageUp:
+                e.Handled = true;
+                ScrollBy(-scroller.Bounds.Height);
+                break;
+            case Key.Home:
+                e.Handled = true;
+                ScrollTo(0);
+                break;
+            case Key.End:
+                e.Handled = true;
+                ScrollTo(double.MaxValue);
+                break;
+            case Key.Enter when steppedBlock is { } block && steppedAt >= 0 && steppedAt < block.Links.Count:
+                e.Handled = true;
+                LinkClicked?.Invoke(block.Links[steppedAt].Target);
+                break;
+        }
+    }
+
+    private void ScrollBy(double dy) => ScrollTo(scroller.Offset.Y + dy);
+
+    private void ScrollTo(double y)
+    {
+        double max = Math.Max(0, scroller.Extent.Height - scroller.Bounds.Height);
+        scroller.Offset = new Point(scroller.Offset.X, Math.Clamp(y, 0, max));
+    }
+
+    /// <summary>One of the card's tab stops stepped to: a documentation link or a footer or fix button, in the order
+    /// they stand, round from either end.</summary>
+    private sealed record StepTarget(RichDocText? Block, int Link, Button? Button);
+
+    private List<StepTarget> StepTargets()
+    {
+        List<StepTarget> targets = [];
+        foreach (Visual visual in content.GetVisualDescendants())
+        {
+            if (visual is RichDocText block)
+            {
+                for (int link = 0; link < block.Links.Count; link++)
+                {
+                    targets.Add(new StepTarget(block, link, null));
+                }
+            }
+            else if (visual is Button { IsVisible: true } button)
+            {
+                targets.Add(new StepTarget(null, -1, button));
+            }
+        }
+        foreach (Visual visual in footerBar.GetVisualDescendants())
+        {
+            if (visual is Button { IsVisible: true } button)
+            {
+                targets.Add(new StepTarget(null, -1, button));
+            }
+        }
+        return targets;
+    }
+
+    private void Step(int direction)
+    {
+        List<StepTarget> targets = StepTargets();
+        if (targets.Count == 0)
+        {
+            return;
+        }
+        int current = steppedButton is { } heldButton ? targets.FindIndex(t => ReferenceEquals(t.Button, heldButton))
+            : steppedBlock is { } heldBlock && steppedAt >= 0 ? targets.FindIndex(t => ReferenceEquals(t.Block, heldBlock) && t.Link == steppedAt)
+            : -1;
+        int next = current < 0
+            ? direction > 0 ? 0 : targets.Count - 1
+            : (current + direction + targets.Count) % targets.Count;
+        ClearStepped();
+        StepTarget target = targets[next];
+        if (target.Block is { } block)
+        {
+            steppedBlock = block;
+            steppedAt = target.Link;
+            block.SteppedLink = target.Link;
+            ScrollLinkIntoSight(block, target.Link);
+        }
+        else if (target.Button is { } button)
+        {
+            steppedButton = button;
+            button.Focus();
+        }
+    }
+
+    private void ClearStepped()
+    {
+        if (steppedBlock is { } block)
+        {
+            block.SteppedLink = -1;
+        }
+        steppedBlock = null;
+        steppedAt = -1;
+        steppedButton = null;
+    }
+
+    /// <summary>Scrolls the card so the stepped-to link stands in sight.</summary>
+    private void ScrollLinkIntoSight(RichDocText block, int link)
+    {
+        Rect bounds = block.BoundsOfLink(link);
+        if (bounds == default || block.TranslatePoint(bounds.TopLeft, content) is not { } at)
+        {
+            return;
+        }
+        double view = scroller.Bounds.Height > 0 ? scroller.Bounds.Height : tallest;
+        double top = scroller.Offset.Y;
+        if (at.Y < top)
+        {
+            ScrollTo(at.Y);
+        }
+        else if (at.Y + bounds.Height > top + view)
+        {
+            ScrollTo(at.Y + bounds.Height - view);
+        }
+    }
+
     /// <summary>Promotes an open hover card to sticky (e.g., pressing Quick Documentation while already hovered).</summary>
     public void MakeSticky()
     {
@@ -371,6 +557,8 @@ public sealed class QuickDocCard
 
     public void Close()
     {
+        keysTaken = false;
+        ClearStepped();
         closeGeneration++;
         bool returnFocus = frame.IsKeyboardFocusWithin;
         frame.IsVisible = false;
@@ -896,6 +1084,54 @@ public sealed class QuickDocCard
         private readonly FontFamily codeFont;
         private readonly Action<Uri> openLink;
         private readonly List<(int Start, int End, Uri Target)> links = [];
+        private int steppedLink = -1;
+
+        /// <summary>The links in the words, in their order: where each stands and what it opens.</summary>
+        public IReadOnlyList<(int Start, int End, Uri Target)> Links => links;
+
+        /// <summary>The link the keys stepped to (a card's Tab), ringed as what has the keys is; -1 for none.</summary>
+        public int SteppedLink
+        {
+            get => steppedLink;
+            set
+            {
+                if (steppedLink != value)
+                {
+                    steppedLink = value;
+                    InvalidateVisual();
+                }
+            }
+        }
+
+        /// <summary>Where a link is drawn among the words, every line of it within.</summary>
+        public Rect BoundsOfLink(int index)
+        {
+            if (index < 0 || index >= links.Count)
+            {
+                return default;
+            }
+            (int start, int end, _) = links[index];
+            return TextLayout.HitTestTextRange(start, end - start)
+                .Aggregate(default(Rect), (all, run) => all == default ? run : all.Union(run));
+        }
+
+        protected override void RenderTextLayout(DrawingContext context, Point origin)
+        {
+            base.RenderTextLayout(context, origin);
+            if (steppedLink < 0 || steppedLink >= links.Count || Foreground is not { } ink)
+            {
+                return;
+            }
+            (int start, int end, _) = links[steppedLink];
+            Pen pen = new(ink);
+            Pen ring = new(Tokens.Brush(this, TokenKeys.Focus), FocusRing.RingWidth);
+            foreach (Rect run in TextLayout.HitTestTextRange(start, end - start))
+            {
+                double y = origin.Y + run.Bottom - 1;
+                context.DrawLine(pen, new Point(origin.X + run.Left, y), new Point(origin.X + run.Right, y));
+                context.DrawRectangle(null, ring, new RoundedRect(run.Translate(origin).Inflate(FocusRing.RingWidth / 2), FocusRing.RingWidth));
+            }
+        }
         private readonly StringBuilder shown = new();
 
         public RichDocText(FontFamily codeFont, Action<Uri> openLink)

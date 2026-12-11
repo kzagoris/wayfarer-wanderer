@@ -1,4 +1,4 @@
-// From Passenger 2044e49b src/Passenger.App/Theme/FocusRing.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 213a9ba5 src/Passenger.App/Theme/FocusRing.cs, MIT (notices/Passenger/LICENSE).
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -58,7 +58,12 @@ public sealed class FocusRing : Control
                 return (edge, radius);
             }
         }
-        return (whole, adorned is TemplatedControl templated ? templated.CornerRadius.TopLeft : 0);
+        return (whole, adorned switch
+        {
+            TemplatedControl templated => templated.CornerRadius.TopLeft,
+            Border frame => frame.CornerRadius.TopLeft,
+            _ => 0,
+        });
     }
 
     protected override Size ArrangeOverride(Size finalSize)

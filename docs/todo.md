@@ -2,6 +2,23 @@
 
 Work left for later, each with what it needs.
 
+## Cross-file Undo: upstream CommandHistory's remaining fidelity
+
+**Status:** left out of the v0.5.3 port (2026-12-11); Wayfarer's `Shell/Editors/CommandHistory` records Replace in
+Files, renames and Explorer moves at their call sites and puts them back whole, asking first.
+
+- **Ordered writes of closed files.** Upstream (`CommandHistory.InTurnAsync`) runs every write of a file not open —
+  a command's, Replace in Files', Undo's — in one order off the window's thread, so a write never lands over a newer
+  one asked for since. Wayfarer's writes go as they come.
+- **Folders let go while a move is put.** Upstream lets go of what builds in or watches inside the folders an Undo
+  moves (its `LetGo`), done once they may move. Wayfarer moves them as they stand.
+- **The command that is a file's next step.** Where a file's own newer steps stand between its editor's Undo and the
+  latest command, upstream reaches the command whose change is that file's next undo step (`ToUndo`, by step
+  identity) unasked, as a form's design takes its own. Wayfarer's reaching stops at the latest command: Undo there
+  is the file's own until its steps run out.
+- **Next/Previous Occurrence on a long line.** Upstream says a match far along a line cut the same way in the status
+  bar; Wayfarer's find bar says the count, and the editor shows the match.
+
 ## Helper memory and runtime hygiene: what Item 8 left out
 
 **Status:** left out of Item 8 of the v0.5.2 port (2026-12-11).

@@ -19,7 +19,8 @@ public sealed record HelperOverMemory(string Helper, int ProcessId, long Held, l
 /// <summary>Watches Wayfarer's long-lived helper processes through <see cref="HelperMemory"/> (every 15 seconds, on its own
 /// timer): one holding more than <see cref="Bound"/> is ended by its owner, said once (<see cref="Ended"/>), and started
 /// again by whoever needs it next, rather than left to take the machine down. Any thread. Wiring adapted from Passenger
-/// 914d39e52 src/Passenger.Lsp/LanguageServer.cs and src/Passenger.Workspace/ProjectHost.cs, MIT.</summary>
+/// 213a9ba5 src/Passenger.Lsp/LanguageServer.cs and src/Passenger.Workspace/ProjectHost.cs, MIT: its Watch answers
+/// whether the owner ended the helper, so a failed end asks again at the next look (#2937).</summary>
 public static class HelperWatchdog
 {
     /// <summary>The variable that gives <see cref="Bound"/> in megabytes, for a machine that needs another; a value there

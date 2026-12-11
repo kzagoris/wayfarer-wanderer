@@ -404,7 +404,7 @@ internal sealed partial class JdtImportHealth(WorkspaceSnapshot snapshot, IReadO
         string line = lines[1].Trim();
         if (line.Length == 0 || line.StartsWith("at ", StringComparison.Ordinal)) return null;
         string message = ExceptionPrefix().Replace(line, "");
-        return message.Length > 300 ? message[..300] + "…" : message;
+        return Passenger.Core.TextCuts.To(message, 301);
     }
 
     private static string FirstLine(string text)
@@ -418,7 +418,7 @@ internal sealed partial class JdtImportHealth(WorkspaceSnapshot snapshot, IReadO
         string? cause = details.Split('\n').Select(line => line.Trim())
             .LastOrDefault(line => line.StartsWith("Caused by: ", StringComparison.Ordinal));
         string summary = cause is null ? FirstLine(details) : ExceptionPrefix().Replace(cause["Caused by: ".Length..], "");
-        return summary.Length > 420 ? summary[..420] + "…" : summary;
+        return Passenger.Core.TextCuts.To(summary, 421);
     }
 
     internal static string? String(JsonElement owner, string name) =>

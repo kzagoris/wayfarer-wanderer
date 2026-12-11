@@ -1,4 +1,4 @@
-// From Passenger 8a1df7e4 src/Passenger.App/Vcs/NamePopup.cs, MIT (notices/Passenger/LICENSE): IAnswers cut, its width
+// From Passenger 213a9ba5 src/Passenger.App/Vcs/NamePopup.cs, MIT (notices/Passenger/LICENSE): IAnswers cut, its width
 // PopupFrame's Narrow.
 using Avalonia;
 using Avalonia.Controls;
@@ -70,7 +70,7 @@ public sealed class NamePopup : UserControl
             Padding = PopupFrame.Inset,
             Child = body,
         };
-        name.AddHandler(KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
+        AddHandler(KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
         Dispatcher.UIThread.Post(() =>
         {
             name.Focus();

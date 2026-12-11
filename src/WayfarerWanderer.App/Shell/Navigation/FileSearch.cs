@@ -1,4 +1,4 @@
-// From Passenger 8a1df7e4 src/Passenger.App/Workspace/FileSearch.cs and SearchScope.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 213a9ba5 src/Passenger.App/Workspace/FileSearch.cs and SearchScope.cs, MIT (notices/Passenger/LICENSE).
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -26,6 +26,9 @@ public sealed record SearchLine(IReadOnlyList<SearchMatch> Matches)
     public string LineText => First.LineText;
 
     public string Name => First.Name;
+
+    /// <summary>Its matches' stretches of the line, in its order, each a column and a length.</summary>
+    public IReadOnlyList<TextRange> Places => [.. Matches.Select(m => new TextRange(m.Column, m.Length))];
 
     /// <summary>Matches as a search gives them, file by file in each file's order, gathered into their lines.</summary>
     public static IReadOnlyList<SearchLine> Of(IReadOnlyList<SearchMatch> matches)
@@ -56,6 +59,25 @@ public sealed record FilesFound(IReadOnlyList<SearchMatch> Matches, IReadOnlyLis
     /// <summary>Where the search stopped, each file named as <paramref name="name"/> gives it; null when it stopped nowhere.</summary>
     public string? StoppedIn(Func<string, string> name) =>
         Stopped.Count == 0 ? null : Refusals.RegexStoppedIn(string.Join(", ", Stopped.Select(name)));
+
+    /// <summary>Whether the search stopped at the most matches it was asked for: the file it stopped in may hold more, and
+    /// the files after it were not searched.</summary>
+    public bool CutShort { get; init; }
+
+    /// <summary>How many matches it found, a thousand and more where it stopped at the most (<see cref="CutShort"/>).</summary>
+    public string Counted => CutShort ? string.Create(CultureInfo.InvariantCulture, $"{Matches.Count:N0}+ matches") : Plural.Of(Matches.Count, "match", "matches");
+
+    /// <summary>The files whose matches are listed in part: those a regex stopped in, and the one the most matches did.</summary>
+    public IReadOnlyCollection<string> InPart => CutShort && Matches.Count > 0 ? [.. Stopped, Matches[^1].Path] : Stopped;
+
+    /// <summary>What the search found, as Find in Files says it wherever it lists the matches: how many in how many files
+    /// (<see cref="Counted"/>), and where a regex stopped, each file named as <paramref name="name"/> gives it.</summary>
+    public string Said(Func<string, string> name)
+    {
+        string said = Matches.Count == 0 ? "Nothing found"
+            : $"{Counted} in {Plural.Of(Matches.Select(m => m.Path).Distinct().Count(), "file")}";
+        return StoppedIn(name) is { } stopped ? $"{said}: {stopped}" : said;
+    }
 
     /// <summary>How many matches in how many files.</summary>
     public static string Said(IReadOnlyCollection<SearchMatch> matches)
@@ -251,7 +273,7 @@ public static class FileSearch
                 break;
             }
         }
-        return new FilesFound(found, stopped);
+        return new FilesFound(found, stopped) { CutShort = found.Count >= most };
     }, cancellation);
 
     /// <summary>A closed file's text as the editor reads it; null for one that is binary, too large or unreadable.</summary>

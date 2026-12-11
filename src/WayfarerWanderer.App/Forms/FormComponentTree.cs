@@ -201,7 +201,7 @@ public sealed class FormComponentTree : DockPanel
         ArgumentNullException.ThrowIfNull(node);
         if (node.Property("text") is { Length: > 0 } text)
         {
-            return text.Length > 14 ? $"\"{text[..13]}…\"" : $"\"{text}\"";
+            return $"\"{Passenger.Core.TextCuts.To(text, 14)}\"";
         }
         return string.Empty;
     }

@@ -469,6 +469,7 @@ public sealed partial class EditorWindow
     private void Ask(Control popup)
     {
         CloseAsking();
+        PopupFrame.HoldKeys(popup);
         asking.Child = popup;
         asking.IsOpen = true;
     }
@@ -806,6 +807,7 @@ public sealed partial class EditorWindow
         {
             return $"{name} is already there";
         }
+        using Shell.Editors.CommandHistory.Recording recording = Commands.Record($"Rename {Path.GetFileName(path)} to {name}");
         if (MoveOnDisk(path, target) is { } unmoved)
         {
             return $"{Path.GetFileName(path)} could not be renamed: {unmoved}";
@@ -1055,6 +1057,8 @@ public sealed partial class EditorWindow
         List<string> put = [];
         List<string> refused = [];
         List<string> changed = [];
+        // A move of several files is one command Undo in an editor reaches, asked; a copy is not undone so.
+        using Shell.Editors.CommandHistory.Recording? recording = copy ? null : Commands.Record($"Move to {Path.GetFileName(into)}");
         foreach (string source in paths)
         {
             string name = Path.GetFileName(source);
@@ -1136,6 +1140,7 @@ public sealed partial class EditorWindow
             return error.Message;
         }
         FollowMoved(Path.GetFullPath(source), Path.GetFullPath(target));
+        Commands.NoteMove(Path.GetFullPath(source), Path.GetFullPath(target));
         return null;
     }
 

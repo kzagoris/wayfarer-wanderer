@@ -115,7 +115,7 @@ public sealed class StateStore
 
     public SettingsStore Settings { get; }
 
-    /// <summary>The tool windows' layout as it was changed last, which the window opens on.</summary>
+    /// <summary>The person's one layout of the tool windows, which every folder opens on, each window's change merged in.</summary>
     public StateDocument<Docking.DockLayout> Layout { get; }
 
     public StateDocument<WindowPlacementState> Placement { get; }

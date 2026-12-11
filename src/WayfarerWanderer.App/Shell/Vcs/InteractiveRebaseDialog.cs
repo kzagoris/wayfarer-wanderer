@@ -1,4 +1,4 @@
-// From Passenger 914d39e52 src/Passenger.App/Vcs/InteractiveRebaseDialog.cs, MIT (notices/Passenger/LICENSE): English
+// From Passenger 213a9ba5 src/Passenger.App/Vcs/InteractiveRebaseDialog.cs, MIT (notices/Passenger/LICENSE): English
 // literals in place of Words; each row's box a compact drop-down (Wayfarer has no CellDropDown).
 using System.Collections.ObjectModel;
 using Avalonia;
@@ -719,6 +719,8 @@ public sealed class InteractiveRebaseDialog : IdeWindow
 
         private int place = Through;
         private bool hollow;
+
+        public Lane() => Tokens.Follow(this, InvalidateVisual);
 
         public void Show(int at, bool kept)
         {

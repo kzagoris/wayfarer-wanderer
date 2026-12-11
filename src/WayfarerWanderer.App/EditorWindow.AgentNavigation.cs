@@ -436,8 +436,10 @@ public sealed partial class EditorWindow
             }
         }
         List<AgentRefactorFile> changed = [];
+        using Shell.Editors.CommandHistory.Recording recording = Commands.Record(label);
         foreach ((OpenDocument doc, TextEdit[] edits, int[] lines) in planned)
         {
+            recording.Watch(doc, saved: true);
             ApplyEditsAsOneUndo(doc, edits);
             (string? refused, _) = SaveDocumentForAgent(doc);
             if (refused is not null)

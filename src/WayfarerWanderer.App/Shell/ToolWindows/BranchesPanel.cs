@@ -390,7 +390,7 @@ public sealed class BranchesPanel : DockPanel
     }
 
     /// <summary>A name quoted for a menu, a long one cut short.</summary>
-    private static string Quoted(string name) => $"'{(name.Length > 40 ? name[..39] + "…" : name)}'";
+    private static string Quoted(string name) => $"'{Passenger.Core.TextCuts.To(name, 40)}'";
 
     /// <summary>Lists another folder's branches from now on, its session's working tree in place of the last's.</summary>
     public void Bind(VcsController next) => vcs = next;

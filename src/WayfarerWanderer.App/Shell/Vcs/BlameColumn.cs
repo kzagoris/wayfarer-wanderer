@@ -1,5 +1,6 @@
-// From Passenger 2044e49b src/Passenger.App/Vcs/BlameColumn.cs, MIT (notices/Passenger/LICENSE): following Wayfarer's OpenDocument's event in place of FollowedDocument.
+// From Passenger 213a9ba5 src/Passenger.App/Vcs/BlameColumn.cs, MIT (notices/Passenger/LICENSE): following Wayfarer's OpenDocument's event in place of FollowedDocument, and its labels are a plain list (no BlameLabels/CarriedBlame).
 using Avalonia;
+using Avalonia.Media;
 using Avalonia.Media.TextFormatting;
 using WayfarerWanderer.App.Shell.Workspace;
 using Passenger.Editor;
@@ -7,13 +8,27 @@ using Passenger.Editor;
 namespace WayfarerWanderer.App.Shell.Vcs;
 
 /// <summary>The gutter's annotations column at its left edge (Git blame): each line's commit muted, on a ground of its own
-/// with a rule after it, as wide as the longest; none while the file shows none. Read from the file shown as it changes
-/// them. A click on a line is <see cref="Pressed"/>'s.</summary>
+/// with a rule after it, as wide as the widest label of the file's commits drawn in the editor's font, each label held to its
+/// ground; none while the file shows none. Read from the file shown as it changes them. A click on a line is
+/// <see cref="Pressed"/>'s.</summary>
 public sealed class BlameColumn : IGutterColumn
 {
+    /// <summary>The room on a label's ground before it and after it, and the room left bare after the ground.</summary>
+    private const double Before = Gaps.Normal;
+    private const double After = Gaps.Tight;
+    private const double Bare = Gaps.Small;
+
+    /// <summary>How many widths are kept beside those of the labels shown before all are let go.</summary>
+    private const int MostKeptBeside = 256;
+
     private OpenDocument? document;
-    private IReadOnlyList<string?> measured = [];
-    private int longest;
+
+    /// <summary>How wide each label draws in <see cref="measuredFont"/>, so a label is laid out once for a font.</summary>
+    private readonly Dictionary<string, double> widths = new(StringComparer.Ordinal);
+    private IReadOnlyList<string?>? measured;
+    private GutterFont measuredFont;
+    private double width;
+    private string[]? distinct;
 
     public event EventHandler? Changed;
 
@@ -39,24 +54,63 @@ public sealed class BlameColumn : IGutterColumn
         {
             next.GutterAnnotationsChanged += OnAnnotationsChanged;
         }
-        Measure();
-    }
-
-    private void OnAnnotationsChanged(object? sender, EventArgs e) => Measure();
-
-    /// <summary>Finds the longest label once for each list, and has the editor draw them.</summary>
-    private void Measure()
-    {
-        IReadOnlyList<string?> labels = Labels;
-        if (!ReferenceEquals(labels, measured))
-        {
-            measured = labels;
-            longest = labels.Count == 0 ? 0 : labels.Max(l => l?.Length ?? 0);
-        }
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
-    public double Width(GutterFont font) => longest == 0 ? 0 : (longest * font.CharWidth) + 18;
+    private void OnAnnotationsChanged(object? sender, EventArgs e) => Changed?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>The label of each commit the lines hold, each once, kept while those labels are the same list.</summary>
+    private string[] Distinct()
+    {
+        IReadOnlyList<string?> labels = Labels;
+        if (distinct is null || !ReferenceEquals(labels, measured))
+        {
+            HashSet<string> seen = new(StringComparer.Ordinal);
+            foreach (string? label in labels)
+            {
+                if (!string.IsNullOrEmpty(label))
+                {
+                    seen.Add(label);
+                }
+            }
+            distinct = [.. seen];
+            measured = labels;
+        }
+        return distinct;
+    }
+
+    /// <summary>As wide as the widest label of the commits shown, each measured once for a font: a pause in typing with
+    /// Annotate open measures no label again.</summary>
+    public double Width(GutterFont font)
+    {
+        string[] labels = Distinct();
+        if (labels.Length == 0)
+        {
+            return 0;
+        }
+        if (font != measuredFont)
+        {
+            // Another font's widths are let go.
+            widths.Clear();
+            measuredFont = font;
+        }
+        else if (widths.Count > labels.Length + MostKeptBeside)
+        {
+            // Those of labels long gone (another file's) are let go.
+            widths.Clear();
+        }
+        double widest = 0;
+        foreach (string label in labels)
+        {
+            if (!widths.TryGetValue(label, out double wide))
+            {
+                widths[label] = wide = font.Measure(label);
+            }
+            widest = Math.Max(widest, wide);
+        }
+        width = Before + Math.Ceiling(widest) + After + Bare;
+        return width;
+    }
 
     public void Draw(GutterFrame frame)
     {
@@ -64,7 +118,9 @@ public sealed class BlameColumn : IGutterColumn
         {
             return;
         }
-        frame.Context.FillRectangle(frame.Brush(TokenKeys.Editor_CurrentLine), new Rect(frame.Left, 0, frame.Width - 6, frame.Height));
+        Rect strip = new(frame.Left, 0, Math.Max(0, frame.Width - Bare), frame.Height);
+        frame.Context.FillRectangle(frame.Brush(TokenKeys.Editor_CurrentLine), strip);
+        using DrawingContext.PushedState clip = frame.Context.PushClip(strip);
         foreach (GutterLine shown in frame.Lines)
         {
             if (shown.Line >= Labels.Count || Labels[shown.Line] is not { Length: > 0 } label)
@@ -72,7 +128,7 @@ public sealed class BlameColumn : IGutterColumn
                 continue;
             }
             TextLine text = frame.Label(label, TokenKeys.Editor_LineNumber);
-            text.Draw(frame.Context, new Point(frame.Left + 8, shown.Top + (frame.LineHeight - text.Height) / 2));
+            text.Draw(frame.Context, new Point(frame.Left + Before, shown.Top + (frame.LineHeight - text.Height) / 2));
         }
     }
 

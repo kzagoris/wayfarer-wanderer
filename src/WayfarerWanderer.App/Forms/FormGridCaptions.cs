@@ -5,6 +5,7 @@ using Avalonia.Controls.Documents;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Rendering;
+using Passenger.Editor;
 
 namespace WayfarerWanderer.App.Forms;
 
@@ -48,6 +49,8 @@ public sealed class FormGridCaptions : Control, ICustomHitTest
         Focusable = true;
         IsTabStop = false;
         ClipToBounds = true;
+        // Its colours are the theme's as it draws, so a change of theme draws it again.
+        Tokens.Follow(this, InvalidateVisual);
         ContextRequested += (_, e) =>
         {
             if (Bands?.Invoke() is not null && MenuAsked is { } asked)

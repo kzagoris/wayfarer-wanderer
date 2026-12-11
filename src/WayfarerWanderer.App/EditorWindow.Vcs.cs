@@ -25,6 +25,10 @@ public sealed partial class EditorWindow
     private GitWatcher? ownGit;
     private FileSystemWatcher? workingTree;
     private Timer? treeQuiet;
+
+    /// <summary>The folder's paths changed since Git was last asked, which its next read is told: a change of what git
+    /// ignores alone asks none.</summary>
+    private readonly HashSet<string> treePaths = new(PathNames.Comparer);
     private readonly TextBlock statusText = new() { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly GitBranchWidget branchButton = new();
 
@@ -72,7 +76,16 @@ public sealed partial class EditorWindow
     /// <summary>Git's actions and what the window does with what Git says, before the menus are made.</summary>
     private void AddVcs()
     {
-        treeQuiet = new Timer(_ => UiThread.Post(() => IdeErrors.Observe(Vcs.FolderChangedAsync(gitMoved: false))));
+        treeQuiet = new Timer(_ => UiThread.Post(() =>
+        {
+            List<string> paths;
+            lock (treePaths)
+            {
+                paths = [.. treePaths];
+                treePaths.Clear();
+            }
+            IdeErrors.Observe(Vcs.FolderChangedAsync(gitMoved: false, paths));
+        }));
         Vcs.SaveFirst = SaveAllFirstAsync;
         Vcs.MoveToTrash = TrashForGitAsync;
         Vcs.ChooseRemote = ChooseRemoteAsync;
@@ -299,6 +312,10 @@ public sealed partial class EditorWindow
     {
         if (!PathNames.Within(path, Path.Join(root, ".git")))
         {
+            lock (treePaths)
+            {
+                treePaths.Add(path);
+            }
             treeQuiet?.Change(TreeQuiet, Timeout.InfiniteTimeSpan);
         }
     }

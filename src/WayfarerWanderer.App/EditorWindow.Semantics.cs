@@ -735,7 +735,7 @@ public sealed partial class EditorWindow
     /// touched file (each saved already) as one change Undo Workspace Rename takes back. Applied at once, but after a
     /// review of its edits where the mixed Java and Kotlin rename could not be coordinated; each file's edits applied, or
     /// null when the review was declined.</summary>
-    private async Task<IReadOnlyDictionary<string, TextEdit[]>?> RenameSymbolAsync(string path, TextPosition caret, string newName)
+    private async Task<IReadOnlyDictionary<string, TextEdit[]>?> RenameSymbolAsync(string path, TextPosition caret, string newName, string? oldName = null)
     {
         var token = semanticLifetime.Token;
         var snapshot = Session!.Snapshot;
@@ -823,7 +823,21 @@ public sealed partial class EditorWindow
             }
         }
         Validate();
-        ApplyRename(changes, false);
+        using (Shell.Editors.CommandHistory.Recording recording = Commands.Record(oldName is { } old ? $"Rename {old} to {newName}" : $"Rename to {newName}"))
+        {
+            foreach (SemanticFileChange change in changes)
+            {
+                if (documents.Values.FirstOrDefault(d => PathNames.Same(d.Path, change.Path)) is { } doc)
+                {
+                    recording.Watch(doc, saved: true);
+                }
+                else
+                {
+                    recording.WroteClosed(change.Path, change.Before, change.After);
+                }
+            }
+            ApplyRename(changes, false);
+        }
         lastRename = changes;
         return applied;
 
