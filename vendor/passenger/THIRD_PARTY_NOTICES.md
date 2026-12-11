@@ -960,6 +960,59 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## .NET MAUI's C# expressions' prefixed types and interpolation holes
+
+Which hole of a C# expression in a .NET MAUI page's XAML is put in parentheses for an alias's member it names
+(`global::`), and where its alignment or format starts (`MauiExpressionCode.Aliased` in
+`src/Passenger.Xaml/Dialects/MauiExpressionCode.cs`), are found as MAUI's XAML source generator's own
+`WrapHoleGlobalAlias`, `TryFindInterpolationClauseIndex`, `MaskAliasQualifiers`, `FindInterpolationClauseIndexFallback`
+and `TrySkipBalancedGenericArguments` find them; which type named by a XAML prefix is written as its C# name, read again
+until nothing changes (`MauiExpressionCode.Prefixed`, `ReadOtherwise`), as its `ResolveXmlnsPrefixes`,
+`ResolveXmlnsPrefixesPass`, `GetLiteralSegmentSpans`, `OverlapsLiteralSegment`, `SpansFormatClauseStartBoundary`,
+`IsPrecededByMemberAccess`, `IsFollowedByMemberAccess`, `IsConditionalSeparatorColon` and `IsTupleElementLabelSyntax`
+read them, and an argument's name as its `IsNamedArgumentSyntax` reads one; what a name reaches from the page
+(`MauiExpressionScope` in `src/Passenger.Xaml/Dialects/MauiExpressionScope.cs`) as its `HasMemberInExpressionScope`,
+`HasExpressionRootInScope`, `HasNamespaceOrTypeInCompilationScope`, `TryCollectAccessibleNestedTypes`,
+`HasStaticOrNestedMember`, `HasImportedStaticMemberInCompilationScope`, `ResolveNamespaceSymbol` and
+`MemberResolver.HasMember` ask it; the call an argument stands in and the types its target and a member chain step
+through (`MauiExpressionScope.TakesParameter`, `PrefersPrefixedType`, and `src/Passenger.Xaml/Dialects/MauiCallText.cs`)
+as its `TryFindEnclosingArgumentListOpener`, `TryExtractInvocationTarget`, `TryHasMatchingParameterOnEnclosingCall`,
+`TryResolveExpressionTargetTypes`, `ShouldPreferXmlnsTypeOverExpressionRoot`, `CanExpressionRootStepMemberChain`,
+`StepReceiversForSegment`, `TryExtractMemberAccessSegments`, `ParseSegment` and the helpers they call find them, with
+`GetAllMembers` of `ITypeSymbolExtensions.cs`; the names an expression declares itself
+(`src/Passenger.Xaml/Dialects/MauiExpressionNames.cs`) as its `HasEnclosingLocalOrParameter`,
+`HasShallowVariableDeclaration` and `HasShallowStatementDeclaration` find them; and the C# name of a prefixed type no
+type has (`XamlExpressions` in `src/Passenger.Xaml/Features/XamlExpressions.cs`) as `ResolveXmlnsPrefixesPass` and
+`GetClrNamespace` of `XmlTypeExtensions.cs` write it. Each is ported from `src/Controls/src/SourceGen/` in
+https://github.com/dotnet/maui at tag 11.0.20 (commit 85a476d96bf7ec229fc2101ac8eb7e57fa7cf806), under the MIT License
+below.
+
+```
+The MIT License (MIT)
+
+Copyright (c) .NET Foundation and Contributors
+
+All rights reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## WinUI's XAML diagnostics
 
 The declarations through which Passenger's WinUI inspector calls WinUI's XAML diagnostics in a WinUI app

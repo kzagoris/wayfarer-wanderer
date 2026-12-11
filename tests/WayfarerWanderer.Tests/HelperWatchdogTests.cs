@@ -252,8 +252,8 @@ public sealed class HelperWatchdogTests
     /// when a process went past its bound.</summary>
     private sealed class FakeWatcher : IDisposable
     {
-        private readonly Func<Process, Func<long>, Action<long>, IDisposable> was = HelperWatchdog.Watcher;
-        private readonly ConcurrentDictionary<Process, Action<long>> watching = new();
+        private readonly Func<Process, Func<long>, Func<long, bool>, IDisposable> was = HelperWatchdog.Watcher;
+        private readonly ConcurrentDictionary<Process, Func<long, bool>> watching = new();
 
         public FakeWatcher() => HelperWatchdog.Watcher = (process, bound, over) =>
         {
@@ -265,8 +265,8 @@ public sealed class HelperWatchdogTests
 
         public void Exceed(Process process, long held)
         {
-            Assert.True(watching.TryRemove(process, out Action<long>? over), "the process is watched");
-            over(held);
+            Assert.True(watching.TryRemove(process, out Func<long, bool>? over), "the process is watched");
+            Assert.True(over(held));
         }
 
         public void Dispose() => HelperWatchdog.Watcher = was;

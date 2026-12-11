@@ -28,7 +28,7 @@ public static class HelperWatchdog
 
     /// <summary>What watches a process: <see cref="HelperMemory.Watch"/>, whose timer looks every 15 seconds; tests put
     /// their own here to say at once that a helper went past its bound.</summary>
-    internal static Func<Process, Func<long>, Action<long>, IDisposable> Watcher { get; set; } = HelperMemory.Watch;
+    internal static Func<Process, Func<long>, Func<long, bool>, IDisposable> Watcher { get; set; } = HelperMemory.Watch;
 
     /// <summary>A helper was ended for the memory it held, after its owner ended it; on the watcher's thread.</summary>
     public static event Action<HelperOverMemory>? Ended;
@@ -71,19 +71,24 @@ public static class HelperWatchdog
     }
 
     /// <summary>A helper past its bound: its owner ends it, the log says so, then <see cref="Ended"/>. An owner that fails
-    /// to end it is logged, never thrown onto the watcher's timer.</summary>
-    private static void Over(HelperOverMemory over, Action<HelperOverMemory> end)
+    /// to end it is logged, never thrown onto the watcher's timer, and answers false so the next look asks again
+    /// (vendor HelperMemory's <c>Func&lt;long, bool&gt;</c>).</summary>
+    private static bool Over(HelperOverMemory over, Action<HelperOverMemory> end)
     {
         PassengerLog.Write(over.LogLine);
+        bool ended;
         try
         {
             end(over);
+            ended = true;
         }
         catch (Exception error) when (error is InvalidOperationException or IOException or System.ComponentModel.Win32Exception)
         {
             PassengerLog.Write($"The {over.Helper} (process {over.ProcessId}) could not be ended: {error.Message}");
+            ended = false;
         }
         Ended?.Invoke(over);
+        return ended;
     }
 
     private sealed class Nothing : IDisposable

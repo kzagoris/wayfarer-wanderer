@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/Zaneris/passenger.git",
-  "commit": "914d39e5215dcadb44cc8c8313233866f0debdbe",
+  "commit": "213a9ba54be4508b43b70579d148f4da2197dd14",
   "keep": [
     ".editorconfig",
     ".gitattributes",

@@ -30,6 +30,11 @@ public sealed record VimResult(bool Taken, SelectionSet? Selections = null, IRea
     /// <summary>Keys for the editor to press in turn, as typed (a macro's): insert mode's typing its own to do.</summary>
     public IReadOnlyList<string>? Replay { get; init; }
 
+    /// <summary>How many of <see cref="Replay"/>'s first keys are played (a macro's, :normal's, a mapping's), whose changes
+    /// are one step of undo, as Vim's undo takes them, an insert session they leave open joining it; the rest, typed ahead
+    /// of a mapping, are each their own.</summary>
+    public int Played { get; init; }
+
     /// <summary>A search's matches for the editor to show by its own find; an empty query to show none (:noh); null to
     /// leave what is shown.</summary>
     public SearchQuery? Highlight { get; init; }
@@ -48,6 +53,11 @@ public sealed record VimResult(bool Taken, SelectionSet? Selections = null, IRea
     /// <summary>A change Vim's undo takes a step for whatever it changed: where <see cref="Edits"/> change no text, the
     /// host takes a step of nothing (<see cref="TextDocument.Unchanged"/>), so the next undo takes that back.</summary>
     public bool TakesStep { get; init; }
+
+    /// <summary>Whether the first of <see cref="Edits"/> belongs to the step of undo the text's last change went into, though
+    /// the host broke its undo since (a move did): an indent an insert left alone on a line taken back as the move ends the
+    /// insert, as Vim's autoindent takes it; the rest a step of their own.</summary>
+    public bool Amends { get; init; }
 
     /// <summary>The last of <see cref="Edits"/>, or null with none.</summary>
     public EditPlan? Edit => Edits is { Count: > 0 } edits ? edits[^1] : null;
@@ -89,9 +99,12 @@ public sealed partial class Vim(VimRegisters registers)
     /// <summary>The last change, for . to make again.</summary>
     private ChangeMade? lastChange;
 
-    /// <summary>The insert session under way: the command that began it and how, where its first caret began, the text's
-    /// length and the carets then, and the count to repeat its text by.</summary>
-    private (IReadOnlyList<string> Keys, int Count, string How, int First, int Length, int Carets, int Top)? inserting;
+    /// <summary>The insert session under way.</summary>
+    private InsertSession? inserting;
+
+    /// <summary>An arrow, Home, End or a Page key insert or replace mode left to the keymap, or a click, till the next key
+    /// (<see cref="FollowMoved"/>).</summary>
+    private MovedFrom? movedFrom;
 
     /// <summary>A put from + or * waiting for the clipboard's text.</summary>
     private (bool Before, int Count, bool CursorAfter)? clipboardPut;
@@ -239,6 +252,8 @@ public sealed partial class Vim(VimRegisters registers)
         {
             return mapped;
         }
+        // Shift+Tab is Tab but to a mapping, as Vim's insert mode takes it.
+        key = key == VimKeys.ShiftTab ? VimKeys.Tab : key;
         if (commandLine is not null)
         {
             return PressCommandLine(key, text, selections, view);
@@ -261,18 +276,14 @@ public sealed partial class Vim(VimRegisters registers)
         if (Mode is VimMode.Insert or VimMode.Replace)
         {
             OpenAtCarets(text, selections, view);
-        }
-        if (Mode == VimMode.Replace)
-        {
-            return PressReplace(key, text, selections, view);
-        }
-        if (Mode == VimMode.Insert)
-        {
-            if (key == VimKeys.Enter)
+            if (FollowMoved(text, selections, view) is not { } leftBlank)
             {
-                FollowLineBreak(text, selections, view);
+                return Typing(key, text, selections, view, made: false);
             }
-            return key == VimKeys.Escape ? LeaveInsert(text, selections, view) : VimResult.Left;
+            // The indent left on a line a caret moved off goes first, in the step before, as Vim's autoindent takes it back.
+            VimResult then = Typing(key, text.Apply(leftBlank.Edits), leftBlank.Selections, view, made: true);
+            return then.Edits is { Count: > 0 } edits ? then with { Edits = [leftBlank, .. edits], Amends = true }
+                : then with { Edits = [then.Selections is { } at ? leftBlank with { Selections = at } : leftBlank], Selections = null, Amends = true };
         }
         if (IsVisual(Mode))
         {
@@ -462,6 +473,19 @@ public sealed partial class Vim(VimRegisters registers)
         return carets;
     }
 
+    /// <summary>Whether insert and replace mode's Right (<paramref name="forward"/>) or Left leaves a caret where it stands,
+    /// at its line's end or start, which Vim's 'whichwrap' lets neither pass in those modes.</summary>
+    public static bool StaysInLine(TextSnapshot text, int caret, bool forward)
+    {
+        LineSpan line = text.GetLine(text.GetLineFromOffset(caret));
+        return caret == (forward ? line.End : line.Start);
+    }
+
+    /// <summary>Whether a line lies past the last line Vim's text holds, the empty line after a final line break the file
+    /// keeps (<paramref name="breakEnds"/>), which insert and replace mode's Up and Down never reach, as Vim's buffer has
+    /// no such line.</summary>
+    public static bool PastLastLine(TextSnapshot text, int line, bool breakEnds) => line > VimMotions.LastLine(text, breakEnds);
+
     private static bool IsVimKey(string key) =>
         VimKeys.IsTyped(key) || key is VimKeys.Backspace or VimKeys.Enter or VimKeys.Delete or VimKeys.Tab or VimKeys.CtrlV or VimKeys.CtrlO or VimKeys.CtrlI;
 
@@ -556,12 +580,187 @@ public sealed partial class Vim(VimRegisters registers)
         return new EditPlan(edits, SelectionSet.Single(carets.Items.Min(c => c.Caret)), EditKind.Joined);
     }
 
-    /// <summary>An insert session begun; only i, a, I, gI, A, o and O repeat what it types by their count.</summary>
-    private void Begin(Command command, string how, SelectionSet carets, int length)
+    /// <summary>An insert session begun, by a key that moved the carets where <paramref name="moved"/>; only i, a, I, gI, A,
+    /// o and O repeat what it types by their count.</summary>
+    private void Begin(Command command, string how, SelectionSet carets, int length, bool moved = false)
     {
-        inserting = (command.Keys, command.Count, how, carets.Items[0].Caret, length, carets.Count, carets.Items.Min(c => c.Caret));
+        inserting = new InsertSession(command.Keys, command.Count, how, carets.Items[0].Caret, length, carets.Count, carets.Items.Min(c => c.Caret)) { Moved = moved };
         lineBreaks = carets.Count == 1 ? [] : null;
+        movedFrom = null;
     }
+
+    /// <summary>An insert session: the command that began it and how, where its first caret began, the text's length and
+    /// the carets then, the first of them, and the count to repeat its text by; <see cref="Moved"/> where a key that moved
+    /// the carets began it (<see cref="FollowMoved"/>).</summary>
+    private sealed record InsertSession(IReadOnlyList<string> Keys, int Count, string How, int First, int Length, int Carets, int Top)
+    {
+        public bool Moved { get; init; }
+    }
+
+    /// <summary>What moved the carets in insert or replace mode, till the next key: the text and carets the arrow, Home,
+    /// End, Page key or click found, and whether it begins a new insert wherever the carets then stand, as Home and End
+    /// do, or only where they moved; <see cref="Made"/> where that text is what an edit of Vim mode's own makes of the
+    /// host's, which holds it as a snapshot of its own.</summary>
+    private sealed record MovedFrom(TextSnapshot Text, SelectionSet Carets, bool Always)
+    {
+        public bool Made { get; init; }
+    }
+
+    /// <summary>A key insert or replace mode takes: an arrow, Home, End or a Page key left to the keymap, which moves the
+    /// carets, where they went the next key telling (<see cref="FollowMoved"/>); in insert mode Enter followed and Escape
+    /// ending the session, the rest typed by the keymap; in replace mode typed over the text. <paramref name="made"/> where
+    /// the text is what an edit of Vim mode's own made of the host's (<see cref="MovedFrom.Made"/>).</summary>
+    private VimResult Typing([IdentifierOf(typeof(VimKeys))] string key, TextSnapshot text, SelectionSet selections, IVimView view, bool made)
+    {
+        if (key is VimKeys.Left or VimKeys.Right or VimKeys.Up or VimKeys.Down or VimKeys.Home or VimKeys.End or VimKeys.PageUp or VimKeys.PageDown)
+        {
+            movedFrom = new MovedFrom(text, selections, key is VimKeys.Home or VimKeys.End) { Made = made };
+            return VimResult.Left;
+        }
+        if (Mode == VimMode.Replace)
+        {
+            return PressReplace(key, text, selections, view);
+        }
+        if (key == VimKeys.Enter)
+        {
+            FollowLineBreak(text, selections, view);
+        }
+        return key == VimKeys.Escape ? LeaveInsert(text, selections, view) : VimResult.Left;
+    }
+
+    /// <summary>A click about to place the carets, which stand at <paramref name="carets"/> in <paramref name="text"/>: in
+    /// insert and replace mode the next key begins a new insert where they then stand, as after an arrow
+    /// (<see cref="FollowMoved"/>), unless an arrow's move already waits for it.</summary>
+    public void FollowClick(TextSnapshot text, SelectionSet carets)
+    {
+        if (Mode is VimMode.Insert or VimMode.Replace && movedFrom is null)
+        {
+            movedFrom = new MovedFrom(text, carets, Always: false);
+        }
+    }
+
+    /// <summary>The key after one insert or replace mode left to move the carets, or after a click (<see cref="movedFrom"/>):
+    /// where they moved, or Home or End was pressed, the insert so far ends where the move found it, as Vim's ends there
+    /// (<see cref="EndTyping"/>, <see cref="EndOver"/>), and a new one begins where the carets stand, as i begins one, its
+    /// undo going back there, replace mode typing over on; an indent the insert left alone on a line a caret moved off goes
+    /// (the plan given), as Vim's autoindent takes it back. A block's insert goes on whole.</summary>
+    private EditPlan? FollowMoved(TextSnapshot text, SelectionSet selections, IVimView view)
+    {
+        if (movedFrom is not { } moved)
+        {
+            return null;
+        }
+        movedFrom = null;
+        bool stayed = selections.Items.Select(c => (c.Anchor, c.Caret)).SequenceEqual(moved.Carets.Items.Select(c => (c.Anchor, c.Caret)));
+        bool unchanged = moved.Made ? text.Length == moved.Text.Length : ReferenceEquals(text, moved.Text);
+        if (blockStart is not null || !unchanged || (stayed && !moved.Always) || (Mode == VimMode.Replace ? replacing is null : inserting is null))
+        {
+            return null;
+        }
+        EditPlan? leftBlank = null;
+        if (Mode == VimMode.Replace && replacing is { } over)
+        {
+            leftBlank = Unindented(text, Leaving(moved.Carets, selections, text, IndentsLeft()), selections);
+            EndOver(over, text, moved.Carets);
+        }
+        else if (inserting is { } session)
+        {
+            leftBlank = LeftIndented(session, TypedIn(session, text, moved.Carets)) ? Unindented(text, Leaving(moved.Carets, selections, text), selections) : null;
+            EndTyping(session, text, moved.Carets, leftBlank is not null);
+        }
+        LandMarks(text, view);
+        NoteNamedMarks(text, view);
+        TextSnapshot after = leftBlank is null ? text : text.Apply(leftBlank.Edits);
+        SelectionSet carets = leftBlank?.Selections ?? selections;
+        Command again = new(["i"], 0, null, null, "i", null);
+        if (Mode == VimMode.Replace)
+        {
+            BeginOver(again, after, carets, moved: true);
+        }
+        else
+        {
+            Begin(again, "i", carets, after.Length, moved: true);
+        }
+        undoCursor = carets.HasMultiple ? null : CursorOf(after, carets.Primary.Caret);
+        stepBefore = view.UndoStep;
+        return leftBlank;
+    }
+
+    /// <summary>The carets of <paramref name="from"/> a move to <paramref name="to"/> took off their lines, of those
+    /// <paramref name="which"/> names where given; null with none.</summary>
+    private static SelectionSet? Leaving(SelectionSet from, SelectionSet to, TextSnapshot text, bool[]? which = null)
+    {
+        if (from.Count != to.Count)
+        {
+            return null;
+        }
+        List<Selection> leaving = [.. from.Items.Where((c, i) => (which is null || (i < which.Length && which[i]))
+            && text.GetLineFromOffset(c.Caret) != text.GetLineFromOffset(to.Items[i].Caret))];
+        return leaving.Count == 0 ? null : SelectionSet.Create(leaving, 0);
+    }
+
+    /// <summary>Whether an insert session that typed <paramref name="typed"/> leaves an indent alone on the line it stands
+    /// on, which Vim's autoindent takes back as insert mode ends or the cursor leaves the line: an o, O or cc that typed
+    /// nothing, or what was typed ending with a line break and blanks.</summary>
+    private static bool LeftIndented(InsertSession? session, string? typed) =>
+        session is { How: "o" or "O" or "cc" } && typed == string.Empty || typed is not null && BlankAfterBreak(typed);
+
+    /// <summary>What an insert session typed kept for . to type again and marked [ ] and . (<see cref="TypedMarks"/>), as it
+    /// ends at <paramref name="carets"/> in <paramref name="text"/> with no edit of its own, the indent it left alone on a
+    /// line kept out where it goes (<paramref name="unindented"/>); one a move began that typed nothing leaves both to the
+    /// insert before it.</summary>
+    private void EndTyping(InsertSession session, TextSnapshot text, SelectionSet carets, bool unindented)
+    {
+        string? typed = TypedIn(session, text, carets);
+        if (session.Moved && typed is "")
+        {
+            return;
+        }
+        List<(int At, string Indent)>? breaks = session.Carets == 1 && typed is not null ? BreaksIn(text, session.First, typed) : null;
+        KeepTyped(session, unindented && typed is not null ? TrimLastIndent(typed) : typed, breaks);
+        changeExtent = null;
+        if (BegunAt(session, text) is not { } startedAt)
+        {
+            return;
+        }
+        if (session.Carets > 1)
+        {
+            TypedOnLines(session.How, typed, startedAt, text, carets);
+        }
+        else
+        {
+            TypedMarks(session.How, typed, startedAt, text, carets);
+        }
+    }
+
+    /// <summary>What the session typed by the time the text is <paramref name="text"/> with the carets
+    /// <paramref name="selections"/>, its line breaks "\n": what the text grew by at its first caret, else (a line break
+    /// that took the blanks after it making the lengths differ) what stands before the first caret; null where neither reads.</summary>
+    private static string? TypedIn(InsertSession session, TextSnapshot text, SelectionSet selections)
+    {
+        if (selections.Count != session.Carets)
+        {
+            return null;
+        }
+        if (text.Length >= session.Length && (text.Length - session.Length) % session.Carets == 0 && session.First + ((text.Length - session.Length) / session.Carets) <= text.Length)
+        {
+            return text.GetText(session.First, (text.Length - session.Length) / session.Carets).Replace("\r\n", "\n", StringComparison.Ordinal);
+        }
+        return selections.Items.Min(c => c.Caret) is int top && top >= session.Top ? text.GetText(session.Top, top - session.Top).Replace("\r\n", "\n", StringComparison.Ordinal) : null;
+    }
+
+    /// <summary>Where the session's first caret began typing, its line and column in <paramref name="text"/>, an opened
+    /// line's start for o and O, for [ (<see cref="TypedMarks"/>); null past the text's end.</summary>
+    private static (int Line, int Column)? BegunAt(InsertSession session, TextSnapshot text) =>
+        session.First <= text.Length && text.GetLineFromOffset(session.First) is int began
+            ? (began, session.How is "o" or "O" ? 0 : session.First - text.GetLineStart(began)) : null;
+
+    /// <summary>What the session typed kept for . to type again as its command does, each line break it made again as Enter
+    /// makes it where <paramref name="breaks"/> reads them.</summary>
+    private void KeepTyped(InsertSession begun, string? typed, List<(int At, string Indent)>? breaks) =>
+        lastChange = typed is not null && breaks is { Count: > 0 } && WithoutIndents(typed, breaks) is ({ } made, { } at)
+            ? new ChangeMade(begun.Keys, begun.Count, made, changeExtent) { Breaks = at }
+            : new ChangeMade(begun.Keys, begun.Count, typed ?? string.Empty, changeExtent);
 
     /// <summary>Each line break Enter made in the insert session of one caret, where it put it and the indent it wrote after
     /// it; null where the session's text is kept as it stands (several carets, a break that wrote more, the host's edits).</summary>
@@ -617,7 +816,7 @@ public sealed partial class Vim(VimRegisters registers)
                 first = edit.Start;
             }
         }
-        inserting = (session.Keys, session.Count, session.How, first + moved, length + moved, session.Carets, first + moved);
+        inserting = session with { First = first + moved, Length = length + moved, Top = first + moved };
     }
 
     /// <summary>Escape in insert mode: the carets step back onto the text, a line the session indented and left blank loses
@@ -625,8 +824,9 @@ public sealed partial class Vim(VimRegisters registers)
     private VimResult LeaveInsert(TextSnapshot text, SelectionSet selections, IVimView view)
     {
         Mode = VimMode.Normal;
-        (IReadOnlyList<string> Keys, int Count, string How, int First, int Length, int Carets, int Top)? session = inserting;
+        InsertSession? session = inserting;
         inserting = null;
+        movedFrom = null;
         // A block's session, which marks what it wrote as a block (TypedOnLines) unless it typed a line break.
         bool block = blockStart is not null;
         if (blockStart is { } blockBegun && !blockChange && selections.Count == blockBegun.Lines.Length)
@@ -637,23 +837,13 @@ public sealed partial class Vim(VimRegisters registers)
                 : blockBegun.Lines.Length == 1 ? new UndoLines(blockTop, blockTop) { UndoPast = 1, RedoPast = 1 }
                 : new UndoLines(blockTop, blockBegun.Lines[^1]) { RedoDot = UndoDot.Next };
         }
-        string? typed = null;
-        if (session is { } s && selections.Count == s.Carets && text.Length >= s.Length && (text.Length - s.Length) % s.Carets == 0
-            && s.First + ((text.Length - s.Length) / s.Carets) <= text.Length)
-        {
-            typed = text.GetText(s.First, (text.Length - s.Length) / s.Carets).Replace("\r\n", "\n", StringComparison.Ordinal);
-        }
-        else if (session is { } trimmed && selections.Count == trimmed.Carets && selections.Items.Min(c => c.Caret) is int top && top >= trimmed.Top)
-        {
-            // A line break that took the blanks after it makes the lengths differ: what the first caret typed stands before it.
-            typed = text.GetText(trimmed.Top, top - trimmed.Top).Replace("\r\n", "\n", StringComparison.Ordinal);
-        }
+        string? typed = session is null ? null : TypedIn(session, text, selections);
+        // One a move began that typed nothing leaves . and the marks [ ] and . to the insert before it.
+        bool keeps = session is not { Moved: true } || typed is not "";
         List<(int At, string Indent)>? breaks = session is { Carets: 1 } one && typed is not null ? BreaksIn(text, one.First, typed) : null;
         // The lines the block's session began on, past which a line break it typed went.
         int lines = blockStart?.Text.LineCount ?? text.LineCount;
-        // Where the first caret's typing began, an opened line's start for o and O, for [ (TypedMarks).
-        (int Line, int Column)? typingFrom = session is { } single && single.First <= text.Length && text.GetLineFromOffset(single.First) is int began
-            ? (began, single.How is "o" or "O" ? 0 : single.First - text.GetLineStart(began)) : null;
+        (int Line, int Column)? typingFrom = session is null ? null : BegunAt(session, text);
         List<EditPlan> plans = [];
         if (blockStart is { } start && text.LineCount > start.Text.LineCount)
         {
@@ -702,7 +892,7 @@ public sealed partial class Vim(VimRegisters registers)
         }
         typingIntoEmptied = false;
         // A line the session indented and left blank loses its indent, as Vim's autoindent takes back.
-        bool indents = session is { How: "o" or "O" or "cc" } && typed == string.Empty || typed is not null && BlankAfterBreak(typed);
+        bool indents = LeftIndented(session, typed);
         int[]? indentAims = null;
         if (indents && Unindented(text, selections) is { } unindent)
         {
@@ -761,15 +951,13 @@ public sealed partial class Vim(VimRegisters registers)
                 (text, selections) = (text.Apply(blankAgain.Edits), blankAgain.Selections);
             }
         }
-        if (session is { } begun && !replaying)
+        if (session is { } begun && !replaying && keeps)
         {
-            lastChange = typed is not null && breaks is { Count: > 0 } && WithoutIndents(typed, breaks) is ({ } made, { } at)
-                ? new ChangeMade(begun.Keys, begun.Count, made, changeExtent) { Breaks = at }
-                : new ChangeMade(begun.Keys, begun.Count, typed ?? string.Empty, changeExtent);
+            KeepTyped(begun, typed, breaks);
         }
         changeExtent = null;
         Stopped(text, selections);
-        if (session is { } typing && typingFrom is { } startedAt)
+        if (session is { } typing && typingFrom is { } startedAt && keeps)
         {
             if (block && text.LineCount > lines && selections.Items.Min(c => c.Caret) is int stop && stop >= typing.First)
             {
@@ -1439,6 +1627,11 @@ public sealed partial class Vim(VimRegisters registers)
         return edits.Count == 0 ? null : new EditPlan(edits, TextEditing.MapThrough(carets, edits), EditKind.Joined);
     }
 
+    /// <summary>The blanks of each line one of <paramref name="leaving"/> stands at the end of, where the line holds nothing
+    /// else, taken out as the carets move to <paramref name="to"/>, where the plan leaves them; null with none.</summary>
+    private static EditPlan? Unindented(TextSnapshot text, SelectionSet? leaving, SelectionSet to) =>
+        leaving is not null && Unindented(text, leaving) is { } plan ? plan with { Selections = TextEditing.MapThrough(to, plan.Edits) } : null;
+
     /// <summary>The session's line breaks (<see cref="lineBreaks"/>) as places in what it typed, read from the text at
     /// <paramref name="first"/>; null where the text no longer holds a break at each, in order.</summary>
     private List<(int At, string Indent)>? BreaksIn(TextSnapshot text, int first, string typed)
@@ -1608,7 +1801,7 @@ public sealed partial class Vim(VimRegisters registers)
         }
         if (plans.Count == 0)
         {
-            return new VimResult(true, carets) { Request = asked, Replay = pressedAfter };
+            return new VimResult(true, carets) { Request = asked, Replay = pressedAfter, Played = pressedAfter?.Count ?? 0 };
         }
         plans[^1] = plans[^1] with { Selections = carets };
         return new VimResult(true, Edits: [.. plans.Select(p => p with { Kind = EditKind.Joined })]) { Request = asked };
