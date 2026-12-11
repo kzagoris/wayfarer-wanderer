@@ -50,6 +50,8 @@ public sealed partial class SettingsDialog : IdeWindow
         (KeymapPage, null, null),
         (EditorPage, null, null),
         (CodeFoldingPage, EditorPage, null),
+        (LiveTemplatesPage, EditorPage, "Live templates: the shortcuts that expand to code, and what Surround With offers around the code chosen."),
+        (PostfixCompletionPage, EditorPage, "Postfix templates: an expression, a dot and a name that wraps the expression."),
         (TerminalPage, null, null),
         (VersionControlPage, null, null),
         (BuildRunDebugPage, null, null),
@@ -524,6 +526,8 @@ public sealed partial class SettingsDialog : IdeWindow
 
         AddAgents(agents);
 
+        AddLiveTemplates();
+        AddPostfixTemplates();
         AddKeymap();
     }
 

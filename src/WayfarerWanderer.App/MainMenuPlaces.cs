@@ -129,6 +129,7 @@ public static class MainMenuPlaces
         [AppActions.Unwrap] = [new("Code", 1, 13)],
         [AppActions.AutoIndentLines] = [new("Code", 1, 14)],
         [AppActions.CopyReference] = [new("Code", 1, 15)],
+        [AppActions.SurroundWith] = [new("Code", 1, 16)],
         // Code's Reformat Code, after Folding, as IntelliJ IDEA lists it.
         [AppActions.Reformat] = [new("Code", 4, 0)],
         // Code's Folding (3, 0), its levels' submenus at (0, 3) and (0, 4).

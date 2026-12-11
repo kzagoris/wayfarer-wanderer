@@ -118,6 +118,21 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     /// after it and the caret between them where it takes arguments; off, its name alone.</summary>
     public bool CompletionParentheses { get; init; } = true;
 
+    /// <summary>The live templates a person changed or added, by their key, as differences from the built-in
+    /// ones (<see cref="TemplateChange"/>).</summary>
+    public Dictionary<string, TemplateChange> LiveTemplates { get; init; } = [];
+
+    /// <summary>Postfix Completion: the postfix templates turned off (false), by language and name; one not
+    /// named is on.</summary>
+    public Dictionary<string, bool> PostfixTemplates { get; init; } = [];
+
+    /// <summary>Postfix Completion itself: the templates after an expression's dot, typed and Tabbed into place.</summary>
+    public bool PostfixCompletion { get; init; } = true;
+
+    /// <summary>Show postfix templates in completion autopopup: whether the list after a dot offers them, which
+    /// Tab expands either way.</summary>
+    public bool PostfixInCompletion { get; init; } = true;
+
 
     /// <summary>Parameter name hints: an argument's parameter shown before it where the call does not say it.</summary>
     public bool ParameterHints { get; init; } = true;
@@ -576,6 +591,8 @@ public sealed record AppSettings : IStateDocument<AppSettings>
             ColourScheme = Named(ColourScheme),
             ThemeSources = [.. (ThemeSources ?? []).Where(s => s is not null && ThemeSource.Of(s, out _) is { Kind: ThemeSourceKind.Folder or ThemeSourceKind.GitHub or ThemeSourceKind.Web } source
                 && source != ThemeSource.Repository).Distinct(StringComparer.Ordinal)],
+            LiveTemplates = (LiveTemplates ?? []).Where(t => t.Value is not null).ToDictionary(t => t.Key, t => t.Value.Clamped()),
+            PostfixTemplates = PostfixTemplates ?? [],
         };
         foreach (Setting setting in Declared.All)
         {

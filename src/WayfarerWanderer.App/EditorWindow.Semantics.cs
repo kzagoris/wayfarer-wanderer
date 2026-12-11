@@ -6,6 +6,7 @@ using Avalonia.Layout;
 using Avalonia.Threading;
 using Passenger.Core;
 using Passenger.Text;
+using WayfarerWanderer.App.Shell.Editors;
 using WayfarerWanderer.App.Shell.Vcs;
 using WayfarerWanderer.Jvm;
 
@@ -488,7 +489,7 @@ public sealed partial class EditorWindow
             OnTypedForAssist(assist, text);
             return;
         }
-        if (semanticBusy || inlineRename is not null || !SemanticAvailable()) return;
+        if (semanticBusy || inlineRename is not null) return;
         char last = text[^1];
         if (completing is not null)
         {
@@ -526,8 +527,19 @@ public sealed partial class EditorWindow
         try
         {
             if (delay > TimeSpan.Zero) await Task.Delay(delay, token);
-            if (SourcePath is not { } path || !SemanticAvailable()) return;
+            if (SourcePath is not { } path) return;
             TextDocument document = Editor.Document;
+            if (!SemanticAvailable())
+            {
+                // No server to ask: the live and postfix templates Settings leaves on are offered alone.
+                int caret0 = Editor.Selections.Primary.Caret;
+                int wordStart0 = CompletionModel.WordStart(document.Snapshot, caret0);
+                IReadOnlyList<CompletionChoice> local = LocalTemplateChoices(document.Snapshot, path, wordStart0, caret0, 0);
+                if (local.Count == 0) return;
+                completing = new(path, document, wordStart0, null, local, false);
+                NarrowCompletion();
+                return;
+            }
             var client = await LanguageClientAsync(path, token);
             int caret = Editor.Selections.Primary.Caret;
             var snapshot = document.Snapshot;
@@ -540,7 +552,11 @@ public sealed partial class EditorWindow
             if (SourcePath != path || !ReferenceEquals(Editor.Document, document) || languageClients.GetValueOrDefault(Language(path)!) != client ||
                 CompletionModel.WordStart(document.Snapshot, Editor.Selections.Primary.Caret) != wordStart)
                 return;
-            var choices = CompletionModel.Parse(result, out bool incomplete);
+            var parsed = CompletionModel.Parse(result, out bool incomplete);
+            // The templates Settings leaves on ride along after the server's own, marked by their keys.
+            IReadOnlyList<CompletionChoice> localChoices = LocalTemplateChoices(document.Snapshot, path, wordStart,
+                Editor.Selections.Primary.Caret, parsed.Count);
+            IReadOnlyList<CompletionChoice> choices = [.. parsed, .. localChoices];
             completing = new(path, document, wordStart, client, choices, incomplete);
             NarrowCompletion();
             if (completionPopup is not { IsOpen: true } && explicitly)
@@ -617,6 +633,25 @@ public sealed partial class EditorWindow
         var snapshot = session.Document.Snapshot;
         int caret = Editor.Selections.Primary.Caret;
         if (caret < session.WordStart || CompletionModel.WordStart(snapshot, caret) != session.WordStart) return;
+        // A template or postfix item of our own: expanded by Snippet.Parse from its text, not the item's.
+        if (item.TryGetProperty("wayfarerTemplate", out JsonElement templateKey) && templateKey.GetString() is { } key)
+        {
+            if (Templates.All.FirstOrDefault(t => t.Key == key) is { } template)
+            {
+                ExpandLive(template, session.WordStart, caret);
+            }
+            Editor.Focus();
+            return;
+        }
+        if (item.TryGetProperty("wayfarerPostfix", out JsonElement postfixKey) && postfixKey.GetString() is { } pkey
+            && Templates.Postfix.FirstOrDefault(p => $"{p.Language}:{p.Name}" == pkey) is { } postfix
+            && session.WordStart > 0
+            && LiveTemplates.ExpressionBefore(snapshot.ToString(), session.WordStart - 1) is { } wrapped)
+        {
+            ExpandPostfix(postfix, wrapped, caret);
+            Editor.Focus();
+            return;
+        }
         try
         {
             if (CompletionModel.IsSnippet(item))

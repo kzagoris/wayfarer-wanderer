@@ -67,6 +67,8 @@ public sealed class SettingsPreview : IDisposable
         ShowNavigationBar = Shown(from.ShowNavigationBar, to.ShowNavigationBar, saved.ShowNavigationBar),
         RainbowBraces = Shown(from.RainbowBraces, to.RainbowBraces, saved.RainbowBraces),
         ParameterHints = Shown(from.ParameterHints, to.ParameterHints, saved.ParameterHints),
+        PostfixCompletion = Shown(from.PostfixCompletion, to.PostfixCompletion, saved.PostfixCompletion),
+        PostfixInCompletion = Shown(from.PostfixInCompletion, to.PostfixInCompletion, saved.PostfixInCompletion),
         TypeHints = Shown(from.TypeHints, to.TypeHints, saved.TypeHints),
         ProblemsAtLineEnd = Shown(from.ProblemsAtLineEnd, to.ProblemsAtLineEnd, saved.ProblemsAtLineEnd),
         ProblemsAtLineEndOpacity = Shown(from.ProblemsAtLineEndOpacity, to.ProblemsAtLineEndOpacity, saved.ProblemsAtLineEndOpacity),
