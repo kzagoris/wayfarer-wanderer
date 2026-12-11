@@ -196,9 +196,9 @@ public sealed partial class EditorWindow
         bool split = fxmlSplit || formSplit || composeShown;
         bool design = fxmlDesign || formDesign;
         // A Markdown file's, an SVG's or an HTML file's preview beside the editor or alone (EditorWindow.Previews.cs).
-        (bool code, bool divider, bool preview) = PreviewsFollowFile(path) ?? (!design, split, split || design);
+        (bool code, bool divider, bool preview, bool stacked) = PreviewsFollowFile(path) ?? (!design, split, split || design, false);
         // Design keeps the editor (its text, caret and undo are the designer's) but gives it no width, as does a preview alone.
-        designerLayout.Arrange(code: code, divider: divider, preview: preview, designing: design);
+        designerLayout.Arrange(code: code, divider: divider, preview: preview, designing: design, stacked: stacked);
         Editor.MinWidth = code ? 160 : 0;
         FxmlPreview.IsVisible = fxmlSplit || fxmlDesign;
         FxmlPreview.Designing = fxmlDesign;

@@ -1,14 +1,16 @@
 // From Passenger 914d39e52 src/Passenger.App/State/PreviewsState.cs, MIT (notices/Passenger/LICENSE): the kinds Wayfarer
-// previews (Markdown, SVG, HTML), each its layout alone (no form's or XAML's, and no split turned under the editor:
-// Wayfarer's previews stand beside it), with no toggles kept before layouts to rename.
+// previews (Markdown, SVG, HTML), each its layout alone (no form's or XAML's), with no toggles kept before layouts
+// to rename. Taken from 72f86ac48: the split turned under the editor (Stacked).
 using System.Text.Json.Nodes;
 
 namespace WayfarerWanderer.App.Shell.State;
 
-/// <summary>What a file with a preview of its own shows: its editor and the preview, its editor alone, or the preview alone.</summary>
+/// <summary>What a file with a preview of its own shows: its editor and the preview beside it, its editor and the
+/// preview under it, its editor alone, or the preview alone.</summary>
 public enum PaneView
 {
     Split,
+    Stacked,
     Editor,
     Preview,
 }

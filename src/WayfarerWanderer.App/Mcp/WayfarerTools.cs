@@ -428,6 +428,14 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
                     {
                         throw new InvalidOperationException(untrusted);
                     }
+                    // What an agent changes is kept in Local History under its tool's name, one change set a call.
+                    if (ChangingTools.Contains(active.ToolName) && window.LocalHistory is { } history)
+                    {
+                        using (history.During($"Agent {active.Connection.Agent}: {active.ToolName}"))
+                        {
+                            return await work();
+                        }
+                    }
                 }
                 return await work();
             });
@@ -449,6 +457,14 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
             throw new ModelContextProtocol.McpException($"{Faulted}{error.GetType().Name}: {error.Message}", error);
         }
     }
+
+    /// <summary>The tools that change the folder's files, whose saves Local History keeps under the tool's name
+    /// (<see cref="OnUi{T}"/>).</summary>
+    private static readonly HashSet<string> ChangingTools =
+    [
+        McpTools.Edit, McpTools.ReplaceInFiles, McpTools.Rename, McpTools.Refactor, McpTools.ApplyCodeAction,
+        McpTools.Format, McpTools.SaveAll, McpTools.LocalHistoryRevert, McpTools.LibraryAdd,
+    ];
 
     /// <summary>A tool's refusal in Wayfarer's words alone: an argument's without the parameter .NET names after them,
     /// which the words name already.</summary>

@@ -291,6 +291,29 @@ public sealed partial class EditorWindow
         return problem;
     }
 
+    /// <summary>Puts a file or folder back as it was before Local History's change set <paramref name="set"/>, as an
+    /// agent's <c>local_history_revert</c> asks: a folder's files that differ since the set, or a file's text before
+    /// it (none where it did not exist then). Null once put back, else why not.</summary>
+    public async Task<string?> RevertLocalHistoryAsync(string path, long set)
+    {
+        if (LocalHistory is not { } history)
+        {
+            return Refusals.NoFolder;
+        }
+        string full = PathNames.Canonical(path);
+        (IReadOnlyList<HistoryEvent> events, IReadOnlyDictionary<string, string?> known) = history.Snapshot();
+        if (Directory.Exists(full))
+        {
+            HistoryRow row = HistoryRows.OfFolder(events, full).FirstOrDefault(r => r.Set == set)
+                ?? throw new ArgumentException($"No change set {set} is in the history of {Path.GetFileName(full)}; local_history lists those there are");
+            IReadOnlyList<HistoryDifference> since = await BackgroundWork.Run(() => HistoryRows.Since(events, known, set, full));
+            return await RevertAsync([.. since.Select(d => (d.Path, d.Then))], HistoryTab.RevertName(row));
+        }
+        HistoryRow fileRow = HistoryRows.OfFile(events, known, full).FirstOrDefault(r => r.Set == set)
+            ?? throw new ArgumentException($"No change set {set} is in the history of {Path.GetFileName(full)}; local_history lists those there are");
+        return await RevertAsync([(full, fileRow.Version)], HistoryTab.RevertName(fileRow));
+    }
+
     /// <summary>Whether writing a path now would land outside the folder: it lies outside it, or it or a folder it is in
     /// (up to the open folder) is a link whose target does.</summary>
     private static bool LeadsOutOf(string path, string folder)

@@ -22,11 +22,19 @@ public sealed class DesignerLayout
 
     private int previews;
     private bool sides;
+    private bool stacked;
+
+    /// <summary>The editor, in the editor area's first column (or row, stacked).</summary>
+    private readonly Control editorControl;
+
+    /// <summary>The previews in the preview column (row, stacked), as added.</summary>
+    private readonly List<Control> previewControls = [];
 
     /// <param name="editor">The editor, in the editor area's first column.</param>
     public DesignerLayout(Control editor)
     {
         ArgumentNullException.ThrowIfNull(editor);
+        editorControl = editor;
         PreviewDivider = new HairlineDivider(GridResizeDirection.Columns) { IsVisible = false };
         LeftDivider = new HairlineDivider(GridResizeDirection.Columns) { IsVisible = false };
         RightDivider = new HairlineDivider(GridResizeDirection.Columns) { IsVisible = false };
@@ -68,6 +76,7 @@ public sealed class DesignerLayout
         Grid.SetColumn(preview, 2);
         EditorArea.Children.Insert(EditorArea.Children.IndexOf(PreviewDivider) + 1 + previews, preview);
         previews++;
+        previewControls.Add(preview);
     }
 
     /// <summary>Adds a designer's two sides, hidden until its file shows in Design, under every overlay.</summary>
@@ -90,14 +99,52 @@ public sealed class DesignerLayout
         Area.Children.Add(overlay);
     }
 
-    /// <summary>Gives the columns their widths: the editor's where the code shows, the hairline and the preview column's
-    /// where a preview does beside it or as the canvas, and the sides' where a designer shows. Sides that already show keep
-    /// the widths they were dragged to.</summary>
-    public void Arrange(bool code, bool divider, bool preview, bool designing)
+    /// <summary>Places the editor, the hairline and the previews for the editor area's rows or columns: beside one
+    /// another, or stacked with the editor over the preview and a row's hairline between them, which then splits
+    /// rows as the column hairline splits columns.</summary>
+    private void PlaceForStacked()
     {
-        EditorArea.ColumnDefinitions[0].Width = code ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        EditorArea.ColumnDefinitions[1].Width = divider ? new GridLength(1) : new GridLength(0);
-        EditorArea.ColumnDefinitions[2].Width = preview ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        EditorArea.RowDefinitions = new RowDefinitions(stacked ? "*,1,*" : "*");
+        Grid.SetRow(editorControl, 0);
+        Grid.SetColumn(editorControl, 0);
+        Grid.SetColumnSpan(editorControl, stacked ? 3 : 1);
+        Grid.SetRow(PreviewDivider, stacked ? 1 : 0);
+        Grid.SetColumn(PreviewDivider, stacked ? 0 : 1);
+        Grid.SetColumnSpan(PreviewDivider, stacked ? 3 : 1);
+        PreviewDivider.Splitter.ResizeDirection = stacked ? GridResizeDirection.Rows : GridResizeDirection.Columns;
+        PreviewDivider.Splitter.Classes.Set(StyleClasses.HairlineRows, stacked);
+        PreviewDivider.Splitter.Classes.Set(StyleClasses.Hairline, !stacked);
+        foreach (Control preview in previewControls)
+        {
+            Grid.SetRow(preview, stacked ? 2 : 0);
+            Grid.SetColumn(preview, stacked ? 0 : 2);
+            Grid.SetColumnSpan(preview, stacked ? 3 : 1);
+        }
+    }
+
+    /// <summary>Gives the columns their widths: the editor's where the code shows, the hairline and the preview column's
+    /// where a preview does beside it or as the canvas, and the sides' where a designer shows. Stacked, the editor is
+    /// over the preview with the hairline between them, each the whole width. Sides that already show keep
+    /// the widths they were dragged to.</summary>
+    public void Arrange(bool code, bool divider, bool preview, bool designing, bool stacked = false)
+    {
+        if (stacked != this.stacked)
+        {
+            this.stacked = stacked;
+            PlaceForStacked();
+        }
+        if (stacked)
+        {
+            EditorArea.RowDefinitions[0].Height = code ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+            EditorArea.RowDefinitions[1].Height = divider ? new GridLength(1) : new GridLength(0);
+            EditorArea.RowDefinitions[2].Height = preview ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        }
+        else
+        {
+            EditorArea.ColumnDefinitions[0].Width = code ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+            EditorArea.ColumnDefinitions[1].Width = divider ? new GridLength(1) : new GridLength(0);
+            EditorArea.ColumnDefinitions[2].Width = preview ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        }
         PreviewDivider.IsVisible = divider;
         if (designing != sides)
         {

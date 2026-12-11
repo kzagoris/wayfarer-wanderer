@@ -89,6 +89,41 @@ public sealed partial class EditorWindow
             preview.WebLinkClicked += (_, link) => IdeErrors.Observe(Launcher.LaunchUriAsync(link));
             preview.FileLinkClicked += (_, path) => OpenLinkedFile(path);
         }
+        // The Markdown preview follows the editor's scroll (its top line at the preview's top), and the editor
+        // follows the preview's scroll back, each guarded while the other is being moved.
+        bool followingPreview = false;
+        Editor.ScrollChanged += (_, _) =>
+        {
+            if (followingPreview || !MarkdownPreview.IsVisible)
+            {
+                return;
+            }
+            followingPreview = true;
+            try
+            {
+                MarkdownPreview.SyncToLine(Editor.LinesShown.First);
+            }
+            finally
+            {
+                followingPreview = false;
+            }
+        };
+        MarkdownPreview.Scrolled += (_, _) =>
+        {
+            if (followingPreview || !MarkdownPreview.IsVisible || MarkdownPreview.TopLine() is not { } line)
+            {
+                return;
+            }
+            followingPreview = true;
+            try
+            {
+                Editor.ScrollTo(new Avalonia.Vector(Editor.ScrollOffset.X, line * Editor.LineHeight));
+            }
+            finally
+            {
+                followingPreview = false;
+            }
+        };
         ToolTip.SetTip(PreviewLayouts.Add(PaneView.Editor, "Editor", "PreviewEditorOnly"), "Editor Only");
         ToolTip.SetTip(PreviewLayouts.Add(PaneView.Split, "Split", "PreviewEditorAndPreview"), "Editor and Preview");
         ToolTip.SetTip(PreviewLayouts.Add(PaneView.Preview, "Preview", "PreviewOnly"), "Preview Only");
@@ -152,9 +187,18 @@ public sealed partial class EditorWindow
         });
 
     /// <summary>A kind's layout chosen, as its action or its segment on the tab strip chooses it, the keys following what
-    /// shows: the preview alone takes them, the editor shown again gets them back.</summary>
+    /// shows: the preview alone takes them, the editor shown again gets them back. Editor and Preview chosen again
+    /// turns the split under the editor (Stacked), and choosing it a third time beside it again.</summary>
     public void ChooseLayout(PaneKind kind, PaneView view)
     {
+        if (view == PaneView.Split && Previews.Of(kind) == PaneView.Split)
+        {
+            view = PaneView.Stacked;
+        }
+        else if (view == PaneView.Split && Previews.Of(kind) == PaneView.Stacked)
+        {
+            view = PaneView.Split;
+        }
         bool focused = Editor.IsKeyboardFocusWithin || PreviewLayouts.IsKeyboardFocusWithin || PreviewOf(kind).IsKeyboardFocusWithin;
         SetLayout(kind, view);
         if (!focused)
@@ -194,9 +238,9 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>The file shown's preview laid out as its kind's layout says, and the others put away: the columns the
-    /// designers' layout gives the editor and the preview, or null where the file has no preview (a designer's file lays
-    /// them out itself).</summary>
-    private (bool Code, bool Divider, bool Preview)? PreviewsFollowFile(string? path)
+    /// designers' layout gives the editor and the preview (rows, stacked under it), or null where the file has no
+    /// preview (a designer's file lays them out itself).</summary>
+    private (bool Code, bool Divider, bool Preview, bool Stacked)? PreviewsFollowFile(string? path)
     {
         PaneKind? shown = KindOf(path);
         PreviewLayouts.IsVisible = shown is not null;
@@ -213,12 +257,12 @@ public sealed partial class EditorWindow
             return null;
         }
         PaneView view = Previews.Of(previewed);
-        PreviewLayouts.Choice = view;
+        PreviewLayouts.Choice = view == PaneView.Stacked ? PaneView.Split : view;
         if (view == PaneView.Preview && Editor.IsKeyboardFocusWithin)
         {
             PreviewOf(previewed).Focus();
         }
-        return (view != PaneView.Preview, view == PaneView.Split, view != PaneView.Editor);
+        return (view != PaneView.Preview, view is PaneView.Split or PaneView.Stacked, view != PaneView.Editor, view == PaneView.Stacked);
     }
 
     /// <summary>A file a preview's link names, opened in the editor; one not there said in the status bar.</summary>

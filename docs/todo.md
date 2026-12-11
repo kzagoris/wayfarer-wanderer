@@ -75,16 +75,7 @@ Files, renames and Explorer moves at their call sites and puts them back whole, 
   opacity and gradients. It names what it leaves out (text, images, filters, masks, patterns, markers, CSS rules). Svg.Skia
   (upstream's) would draw them; it is not a Wayfarer dependency yet. The picture is fitted to the room, not zoomed with
   upstream's `ZoomedPicture` keys.
-- **A preview following the editor's scroll.** Upstream's Markdown preview keeps the block at the editor's top line at
-  its own top, and the editor follows the preview's scroll back; it draws only the blocks in sight
-  (`MarkdownBlocks`) and keeps unchanged blocks' controls across an edit. Wayfarer's draws the whole page again as typing
-  pauses.
-- **The split turned under the editor.** Upstream's Editor and Preview, chosen again, stands the preview under the
-  editor (`PaneLayout.Stacked`); `DesignerLayout` has columns alone.
 - **Previews in resting splits.** A split not worked in shows a previewed file's code (as it does a designer's).
-- **What's New after an update.** Upstream opens the notes once as the first window starts after an update
-  (`UpdatesState.NotesShown`); Wayfarer's status line says "Help › What's New shows what changed" instead. Notes open in a
-  window of their own, not an editor tab.
 - **Compare with the clipboard.** Compare Files takes two files chosen together or one and a file picked, as upstream;
   IntelliJ's Compare with Clipboard has no action yet.
 - **Add as Link on Windows.** A symbolic link needs Developer Mode or an administrator there; refused otherwise, saying
@@ -94,9 +85,6 @@ Files, renames and Explorer moves at their call sites and puts them back whole, 
 
 **Status:** left out of Item 6 of the v0.5.2 port (2026-12-10).
 
-- **An editor context menu.** Wayfarer's editor has no right-click menu (`CodeEditor.ContextMenuRequested` has no
-  handler), so Call Hierarchy and Type Hierarchy are in Navigate and their keys alone. Once a menu exists, they belong in
-  it beside Go to Declaration and Find Usages, as IntelliJ IDEA lists them.
 - **Inspect This and Method Hierarchy.** Upstream's value tracking rides on Roslyn's extension; JDT LS has no such
   request. Method Hierarchy (IntelliJ's Ctrl+Shift+H) needs the overriding methods up and down the type hierarchy, which
   the servers do not answer as one request.
@@ -104,20 +92,6 @@ Files, renames and Explorer moves at their call sites and puts them back whole, 
   outlines; Markdown, JSON and XML files have one in the Structure window alone (`FileOutlines`).
 - **Recent Locations in the files' colours.** Its rows draw a place's lines in the code's font, the place's own line
   strong, not with a read-only editor and the file's highlighter as upstream's do.
-- **Back and Forward on one history.** Recent Locations keeps its own places (`RecentPlaces`, anchored in open files)
-  beside Back and Forward's offset lists; upstream's `NavigationHistory` holds both, and Last and Next Edit Location
-  (bound, not handled) would step through its places edited.
-
-## Local History's MCP tools
-
-**Status:** left out of Item 5 of the v0.5.2 port (2026-12-10).
-
-Upstream's `local_history`, `local_history_label` and `local_history_revert` let an agent read a file's or folder's
-versions, put a label and revert to a change set. Wayfarer's agents can run Show History, Put Label and Recent Changes
-through `ide_action`, but get no versions back as text. Porting them needs `Mcp/McpTools.cs` entries (and `Covered`),
-an agent's change sets named in the history (upstream's `AgentsChange`), and a revert entry point taking a path and a set
-(`RevertLocalHistoryAsync`).
-
 ## Avalonia: shaping with a disposed typeface kills the process
 
 **Status:** avoided in the tests (since 2026-11-29, `tests/WayfarerWanderer.Tests/WindowsCloseWithTheirTest.cs`); not

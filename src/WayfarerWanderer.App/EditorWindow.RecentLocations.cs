@@ -17,10 +17,12 @@ public sealed partial class EditorWindow
     /// <summary>How many lines either side of a place its row shows.</summary>
     private const int PlaceLinesAround = 2;
 
-    private readonly RecentPlaces recentPlaces = new();
+    /// <summary>The window's one navigation history: Back and Forward, Recent Locations' places and the
+    /// edited places Last and Next Edit Location step through.</summary>
+    private readonly NavigationHistory history = new();
 
     /// <summary>The places Recent Locations lists, for tests.</summary>
-    public RecentPlaces RecentPlaces => recentPlaces;
+    public RecentPlaces RecentPlaces => history.Places;
 
     private void AddRecentLocations() =>
         Actions.Registry.Add(new IdeAction(AppActions.RecentLocations, "Recent Locations", NavigateGroup, _ => ShowRecentLocations())
@@ -37,7 +39,7 @@ public sealed partial class EditorWindow
             return open;
         }
         RecentLocationsPopup popup = new(RecentLocationsAsync, changedOnly);
-        popup.Forgot += (_, place) => recentPlaces.Forget(place);
+        popup.Forgot += (_, place) => history.Places.Forget(place);
         ShowSearch(popup, popup, chosen =>
         {
             if (chosen is not null)
@@ -61,7 +63,7 @@ public sealed partial class EditorWindow
     public async Task<IReadOnlyList<RecentLocation>> RecentLocationsAsync(bool changedOnly, CancellationToken cancel = default)
     {
         (string, int)? here = Editor.IsVisible && SourcePath is { } caretFile ? (caretFile, Editor.CaretPosition.Line) : null;
-        IReadOnlyList<RecentPlace> places = recentPlaces.Recent(changedOnly, here);
+        IReadOnlyList<RecentPlace> places = history.Places.Recent(changedOnly, here);
         // What the window alone knows, read here: each open file's text as it is now and the member each place is in.
         (RecentPlace Place, TextSnapshot? Text, string? Member)[] asked = [.. places.Select(place =>
             documents.TryGetValue(place.Path, out Shell.Workspace.OpenDocument? open)
@@ -194,11 +196,11 @@ public sealed partial class EditorWindow
     {
         if (documents.TryGetValue(path, out Shell.Workspace.OpenDocument? open))
         {
-            recentPlaces.Visited(path, offset, open.Document);
+            history.Places.Visited(path, offset, open.Document);
         }
         else if (SourcePath is { } shown && PathNames.Same(shown, path))
         {
-            recentPlaces.Visited(path, offset, Editor.Document, carry: false);
+            history.Places.Visited(path, offset, Editor.Document, carry: false);
         }
     }
 }

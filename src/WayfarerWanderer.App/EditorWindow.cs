@@ -102,6 +102,7 @@ public sealed partial class EditorWindow : Window
         AddReformat();
         AddCodeStructure();
         AddTemplates();
+        AddContextMenus();
         AddReadAsText();
         AddActiveEditor();
         AddFrameActions();

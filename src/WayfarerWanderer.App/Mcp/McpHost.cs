@@ -52,14 +52,14 @@ public static class McpHost
         "extract_constant, inline), and code_actions / apply_code_action list and apply quick fixes and refactorings (every edit " +
         "is one Undo step, opening tabs behind the person's without moving their caret). diagnostics waits briefly for fresh problems after an " +
         "edit and lists the problems for a file or the whole workspace. A code tool waits for the language server and the folder's import to be " +
-        "done, so it never answers half a workspace.\n\n" +
+        "done, so it never answers half a workspace. What an agent changes is kept in Local History under its tool's name.\n\n" +
         "Build, run, test and debug through the IDE: build compiles with Maven or Gradle and reports diagnostics, run launches a main class or " +
         "Gradle task, stop stops running or debugged programs (detaching cleanly from an attached JVM), output reads Build / Run / Debug / Terminal output, tests_list and tests_run " +
         "discover and run JUnit tests, and hot_reload saves and reloads the changed code of a Compose for Desktop program that a Gradle module " +
         "runs under Run with Compose Hot Reload (Compose Hot Reload, not JDWP HotSwap: a debug session's classes are not swapped). Debug with breakpoint_set, " +
         "debug_start, debug_attach (JDWP host:port), debug_state, debug_step, debug_continue, debug_pause, debug_evaluate (reading or setting variables) and debug_input. " +
         "Manage dependencies, JDKs and project structure with library_search (Maven Central), library_add (IntelliJ, Maven and Gradle), jdks, and project_structure. " +
-        "Also version control (vcs_status, vcs_log including file/line history, vcs_commit, vcs_checkout, vcs_stash, vcs_resolve), the terminal " +
+        "Also version control (vcs_status, vcs_log including file/line history, vcs_commit, vcs_checkout, vcs_stash, vcs_resolve), Local History (local_history, local_history_label, local_history_revert), the terminal " +
         $"(terminal_run), settings (settings, settings_set — refusing mcpServer, agentFolders, checkForUpdates and the settings naming a program), IDE actions (ide_actions, " +
         $"ide_action, which refuses an action a tool does, naming it), and {Product.Name}'s own windows or a launched Swing/JavaFX app (app_windows, app_tree, app_screenshot, app_click, app_type, app_key, app_scroll with app ide, run or debug).";
 

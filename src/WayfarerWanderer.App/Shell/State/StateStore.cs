@@ -27,6 +27,9 @@ public sealed class StateStore
     /// <summary>The file of what each kind of file with a preview shows (<see cref="Previews"/>).</summary>
     public const string PreviewsFile = "previews.json";
 
+    /// <summary>The file of what the update check keeps (<see cref="Updates"/>).</summary>
+    public const string UpdatesFile = "updates.json";
+
     private static readonly Dictionary<string, StateStore> Shared = new(StringComparer.Ordinal);
 
     private readonly Dictionary<string, (ProjectState Documents, int Holds)> projects = new(StringComparer.Ordinal);
@@ -47,6 +50,7 @@ public sealed class StateStore
         FormViews = new(Path.Combine(root, FormViewsFile));
         AgentOffers = new(Path.Combine(root, AgentOffersFile));
         Previews = new(Path.Combine(root, PreviewsFile));
+        Updates = new(Path.Combine(root, UpdatesFile));
         // Before this process writes any: a change is written a moment after it is made, and only through this store.
         UsedBefore = File.Exists(Path.Combine(root, SettingsFile)) || File.Exists(Recent.Path) || Directory.Exists(Path.Combine(root, "workspaces"));
     }
@@ -141,6 +145,9 @@ public sealed class StateStore
     /// <summary>What a Markdown file, an SVG and an HTML file show: the editor, the preview, or both, every folder alike.</summary>
     public StateDocument<PreviewsState> Previews { get; }
 
+    /// <summary>What the update check keeps: the version whose release notes What's New showed last.</summary>
+    public StateDocument<UpdatesState> Updates { get; }
+
     public static StateStore Open(string root)
     {
         UiThread.Check();
@@ -207,6 +214,7 @@ public sealed class StateStore
         FormViews.Flush();
         AgentOffers.Flush();
         Previews.Flush();
+        Updates.Flush();
         foreach ((ProjectState documents, _) in projects.Values)
         {
             documents.Flush();

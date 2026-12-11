@@ -113,6 +113,7 @@ public partial class EditorApplication : Application
             // The theme asked first on a new state folder, over the folder the command line names; without one, the folder
             // open as Wayfarer last quit opens again, unless the start asked for a window with nothing open.
             bool firstStart = window.ShowFirstStartOnce();
+            window.ShowWhatsNewOnce();
             if (Launch.Folder is { } folder)
             {
                 if (Directory.Exists(folder))

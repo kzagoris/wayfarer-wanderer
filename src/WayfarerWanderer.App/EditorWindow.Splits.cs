@@ -272,6 +272,7 @@ public sealed partial class EditorWindow
         resting.SetGutterColumns([blame, new Shell.Navigation.BookmarkColumn(resting), Breakpoints.Of(() => group.Tabs.Active?.Path)],
             [new ChangeColumn(resting)]);
         resting.ZoomRequested += (_, points) => Zoom(SettingsKept.Value.CodeSize() + points);
+        resting.ContextMenuRequested += (_, at) => ShowEditorMenu(resting, at);
         group.Resting = resting;
         group.Body.Children.Add(resting);
         ShowResting(group, document);

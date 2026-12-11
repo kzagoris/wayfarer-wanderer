@@ -1,5 +1,5 @@
 // From Passenger 018932bc src/Passenger.App/Mcp/McpTools.cs, MIT (notices/Passenger/LICENSE): Wayfarer's set alone (the
-// .NET-only tools, Local History and debug_set_next_statement cut), its untrusted list the JVM's, and Covered the actions
+// .NET-only tools and debug_set_next_statement cut), its untrusted list the JVM's, and Covered the actions
 // Wayfarer's tools do.
 using WayfarerWanderer.App.Shell;
 
@@ -43,6 +43,9 @@ public static class McpTools
     public const string JavaImportStatus = "java_import_status";
     public const string LibraryAdd = "library_add";
     public const string LibrarySearch = "library_search";
+    public const string LocalHistory = "local_history";
+    public const string LocalHistoryLabel = "local_history_label";
+    public const string LocalHistoryRevert = "local_history_revert";
     public const string Open = "open";
     public const string Outline = "outline";
     public const string Output = "output";
@@ -104,6 +107,7 @@ public static class McpTools
         (DebugAttach, [AppActions.AttachToProcess]),
         (VcsCommit, [AppActions.Commit]),
         (VcsStash, [AppActions.Stash, AppActions.Unstash]),
+        (LocalHistoryLabel, [AppActions.PutLabel]),
         (SettingsSet, [AppActions.ShowSettings]));
 
     private static Dictionary<string, string> Covering(params (string Tool, string[] Actions)[] tools) =>

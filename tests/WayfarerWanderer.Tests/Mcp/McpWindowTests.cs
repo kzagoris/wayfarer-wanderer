@@ -125,13 +125,14 @@ public class McpWindowTests
                 McpTools.Definition, McpTools.Usages, McpTools.Hierarchy, McpTools.Diagnostics, McpTools.CodeActions, McpTools.FindInFiles,
                 McpTools.Output, McpTools.TestsList, McpTools.DebugState, McpTools.LibrarySearch, McpTools.Jdks, McpTools.JavaImportStatus,
                 McpTools.VcsStatus, McpTools.VcsLog, McpTools.Settings, McpTools.IdeActions,
+                McpTools.LocalHistory,
                 McpTools.AppWindows, McpTools.AppTree, McpTools.AppScreenshot];
-            string[] unaskedChanging = [McpTools.Open, McpTools.RequestFullAccess];
+            string[] unaskedChanging = [McpTools.Open, McpTools.RequestFullAccess, McpTools.LocalHistoryLabel];
             string[] asking = [McpTools.SaveAll, McpTools.Stop, McpTools.DebugStep, McpTools.DebugContinue, McpTools.DebugPause,
                 McpTools.Edit, McpTools.Rename, McpTools.Format, McpTools.ApplyCodeAction, McpTools.Refactor, McpTools.ReplaceInFiles,
                 McpTools.Build, McpTools.Run, McpTools.TestsRun, McpTools.HotReload,
                 McpTools.BreakpointSet, McpTools.DebugStart, McpTools.DebugAttach, McpTools.DebugEvaluate, McpTools.DebugInput,
-                McpTools.LibraryAdd, McpTools.ProjectStructure,
+                McpTools.LibraryAdd, McpTools.ProjectStructure, McpTools.LocalHistoryRevert,
                 McpTools.VcsCommit, McpTools.VcsCheckout, McpTools.VcsStash, McpTools.VcsResolve,
                 McpTools.TerminalRun, McpTools.SettingsSet, McpTools.IdeAction,
                 McpTools.AppClick, McpTools.AppType, McpTools.AppKey, McpTools.AppScroll];

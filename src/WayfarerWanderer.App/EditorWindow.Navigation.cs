@@ -59,11 +59,8 @@ public sealed partial class EditorWindow
     /// <summary>The actions run lately, the latest first, which Find Action lists before the rest.</summary>
     private readonly List<string> recentActions = [];
 
-    /// <summary>The places Back and Forward go to.</summary>
-    private readonly List<(string Path, int Offset)> placesBack = [];
-    private readonly List<(string Path, int Offset)> placesForward = [];
-
-    /// <summary>Whether Back or Forward is showing a file, which keeps the place it leaves itself.</summary>
+    /// <summary>Whether Back, Forward or Last/Next Edit Location is showing a file, which keeps the place it
+    /// leaves itself.</summary>
     private bool steppingPlaces;
 
     /// <summary>The search popup open over the window, if any.</summary>
@@ -78,8 +75,10 @@ public sealed partial class EditorWindow
     private void AddNavigation()
     {
         wordPlaces = new WordPlaces(Editor);
-        AddNavigate(AppActions.Back, "Back", _ => StepPlaces(-1), _ => placesBack.Count == 0 ? "No place to go back to" : null);
-        AddNavigate(AppActions.Forward, "Forward", _ => StepPlaces(1), _ => placesForward.Count == 0 ? "No place to go forward to" : null);
+        AddNavigate(AppActions.Back, "Back", _ => StepPlaces(-1), _ => history.CanBack ? null : "No place to go back to");
+        AddNavigate(AppActions.Forward, "Forward", _ => StepPlaces(1), _ => history.CanForward ? null : "No place to go forward to");
+        AddNavigate(AppActions.LastEditLocation, "Last Edit Location", _ => StepEdit(-1), _ => history.CanLastEdit ? null : "No earlier edit location");
+        AddNavigate(AppActions.NextEditLocation, "Next Edit Location", _ => StepEdit(1), _ => history.CanNextEdit ? null : "No later edit location");
         AddNavigate(AppActions.GoToEverything, "Search Everywhere", _ => ShowSearchEverywhere(), NeedsFolder, ["Go to Everything"]);
         AddNavigate(AppActions.GoToFile, "Go to File…", _ => IdeErrors.Observe(ShowGoToFileAsync()), NeedsFolder);
         AddNavigate(AppActions.GoToSymbol, "Go to Symbol…", _ => ShowGoToSymbol(), NeedsFolder, ["Go to Class"]);
@@ -630,8 +629,7 @@ public sealed partial class EditorWindow
         if (from is { } left && PathNames.Same(left.Path, SourcePath!)
             && Editor.Document.Snapshot.GetLineFromOffset(Math.Min(left.Offset, Editor.Document.Snapshot.Length)) != Editor.CaretPosition.Line)
         {
-            PushPlace(placesBack, left);
-            placesForward.Clear();
+            history.Left(left.Path, left.Offset);
             RememberPlaceLeft(left.Path, left.Offset);
         }
         Editor.Focus();
@@ -666,8 +664,7 @@ public sealed partial class EditorWindow
         RememberPlaceLeft(here.Path, here.Offset);
         if (!steppingPlaces)
         {
-            PushPlace(placesBack, here);
-            placesForward.Clear();
+            history.Left(here.Path, here.Offset);
         }
     }
 
@@ -688,10 +685,11 @@ public sealed partial class EditorWindow
                 {
                     Keep(editedFiles, now, PlacesKept);
                 }
-                // The place edited, for Recent Locations: the first edit's start, which the edits after it leave where it was.
+                // The place edited, for Recent Locations and Last/Next Edit Location: the first edit's start,
+                // which the edits after it leave where it was.
                 if (now is not null && change.Edits.Count > 0)
                 {
-                    recentPlaces.Edited(now, Math.Min(change.Edits[0].Start, change.After.Length), document);
+                    history.Edited(now, Math.Min(change.Edits[0].Start, change.After.Length), document);
                 }
             };
         }
@@ -700,45 +698,57 @@ public sealed partial class EditorWindow
     /// <summary>Back (a step of -1) or Forward (1): the caret goes to the place kept, the one it leaves kept the other way.</summary>
     private void StepPlaces(int step)
     {
-        List<(string Path, int Offset)> from = step < 0 ? placesBack : placesForward;
-        List<(string Path, int Offset)> to = step < 0 ? placesForward : placesBack;
-        while (from.Count > 0)
+        while ((step < 0 ? history.TakeBack() : history.TakeForward()) is { } place)
         {
-            (string path, int offset) = from[0];
-            from.RemoveAt(0);
-            if (!documents.ContainsKey(path) && !File.Exists(path))
+            if (!documents.ContainsKey(place.Path) && !File.Exists(place.Path))
             {
                 continue;
             }
             if (Here() is { } here)
             {
-                PushPlace(to, here);
+                history.SteppedTo(wasBack: step < 0, new HistoryPlace(here.Path, here.Offset));
             }
-            steppingPlaces = true;
-            try
-            {
-                if (!TryOpen(path))
-                {
-                    return;
-                }
-            }
-            finally
-            {
-                steppingPlaces = false;
-            }
-            Editor.GoTo(Editor.Document.Snapshot.GetPosition(Math.Min(offset, Editor.Document.Snapshot.Length)));
-            Editor.Focus();
+            GoToPlace(place);
             return;
         }
     }
 
-    private static void PushPlace(List<(string Path, int Offset)> places, (string Path, int Offset) place)
+    /// <summary>Last (-1) or Next (1) Edit Location: the caret to the edited place before or after the one last
+    /// edited (or stepped to), round none where there is none.</summary>
+    private void StepEdit(int step)
     {
-        places.Insert(0, place);
-        if (places.Count > PlacesKept)
+        HistoryPlace? place = step < 0 ? history.LastEdit() : history.NextEdit();
+        if (place is null)
         {
-            places.RemoveAt(places.Count - 1);
+            StatusText = step < 0 ? "No earlier edit location" : "No later edit location";
+            return;
         }
+        if (!documents.ContainsKey(place.Value.Path) && !File.Exists(place.Value.Path))
+        {
+            StatusText = $"{Path.GetFileName(place.Value.Path)} is not there";
+            return;
+        }
+        GoToPlace(place.Value);
+    }
+
+    /// <summary>Goes to a history place (Back, Forward, an edited place), keeping the place left out of the back
+    /// stack, as stepping through the history itself does.</summary>
+    private void GoToPlace(HistoryPlace place)
+    {
+        steppingPlaces = true;
+        try
+        {
+            if (!TryOpen(place.Path))
+            {
+                return;
+            }
+        }
+        finally
+        {
+            steppingPlaces = false;
+        }
+        Editor.GoTo(Editor.Document.Snapshot.GetPosition(Math.Min(place.Offset, Editor.Document.Snapshot.Length)));
+        Editor.Focus();
     }
 
     /// <summary>Puts an item first in a list of the latest, once, keeping at most <paramref name="most"/>.</summary>
@@ -756,11 +766,9 @@ public sealed partial class EditorWindow
     private void ForgetPlaces()
     {
         CloseSearch(focusEditor: false);
-        placesBack.Clear();
-        placesForward.Clear();
+        history.Clear();
         recentFiles.Clear();
         editedFiles.Clear();
         leftCarets.Clear();
-        recentPlaces.Clear();
     }
 }

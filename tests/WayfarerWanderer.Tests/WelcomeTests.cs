@@ -129,7 +129,7 @@ public class WelcomeTests
         {
             // In the tree's order, the pages with rows of their own (a group's own, Languages and Frameworks, lists those under it).
             Assert.Equal([SettingsDialog.Appearance, SettingsDialog.AccessibilityPage, SettingsDialog.SystemPage, SettingsDialog.DiagnosticsPage,
-                SettingsDialog.KeymapPage, SettingsDialog.EditorPage, SettingsDialog.CodeFoldingPage, SettingsDialog.TerminalPage, SettingsDialog.VersionControlPage,
+                SettingsDialog.KeymapPage, SettingsDialog.EditorPage, SettingsDialog.CodeFoldingPage, SettingsDialog.LiveTemplatesPage, SettingsDialog.PostfixCompletionPage, SettingsDialog.TerminalPage, SettingsDialog.VersionControlPage,
                 SettingsDialog.BuildRunDebugPage, SettingsDialog.JavaLanguageServerPage, SettingsDialog.McpServerPage], dialog.Pages);
             Assert.Contains(Themes.OwnName, dialog.ThemePicker.Listed);
             Assert.DoesNotContain("Passenger", dialog.ThemePicker.Listed);

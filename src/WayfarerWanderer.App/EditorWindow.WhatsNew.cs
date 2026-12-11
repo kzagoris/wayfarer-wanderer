@@ -1,6 +1,6 @@
 // From Passenger 914d39e52 src/Passenger.App/MainWindow.WhatsNew.cs, MIT (notices/Passenger/LICENSE): English literals;
 // the notes in a window of their own (Wayfarer's tabs are files'), those of a version the build does not carry asked of
-// Wayfarer's GitHub releases; not shown by itself after an update (the status line says Help › What's New shows them).
+// Wayfarer's GitHub releases; shown once by itself after an update (ShowWhatsNewOnce).
 using Avalonia.Controls;
 using Avalonia.Input;
 using Passenger.Core;
@@ -27,6 +27,10 @@ public sealed partial class EditorWindow
     /// <summary>What's New under way (its notes being read), which a second ask joins rather than opening another window.</summary>
     private Task<string?>? showingWhatsNew;
 
+    /// <summary>Whether the notes were shown once by itself already in this process, so a second window opening
+    /// beside the first does not show them again.</summary>
+    private static int whatsNewShownOnce;
+
     /// <summary>The What's New window while it is open.</summary>
     public WhatsNewWindow? WhatsNewShown => OwnedWindows.OfType<WhatsNewWindow>().FirstOrDefault();
 
@@ -37,6 +41,47 @@ public sealed partial class EditorWindow
         {
             Words = ["Release Notes"],
         });
+    }
+
+    /// <summary>The person's window as it starts (never a headless or agent's window, which keeps no state): the notes
+    /// of the version it is, once, when the state it keeps says an older Wayfarer ran here, its record of the notes
+    /// shown older or missing from an older Wayfarer's state, recorded as shown then. A fresh state records this
+    /// version and shows nothing: the first start's question greets a first start.</summary>
+    public void ShowWhatsNewOnce()
+    {
+        if (EditorApplication.State is not { } state)
+        {
+            return;
+        }
+        if (Interlocked.Exchange(ref whatsNewShownOnce, 1) != 0)
+        {
+            return;
+        }
+        WayfarerWanderer.App.Shell.State.UpdatesState kept = state.Updates.Value;
+        if (kept.NotesShown is { } shown)
+        {
+            if (VersionOrder.Instance.Compare(Notes.Version, shown) <= 0)
+            {
+                return;
+            }
+        }
+        else if (!state.UsedBefore)
+        {
+            state.Updates.Set(kept with { NotesShown = Notes.Version });
+            IdeErrors.Write($"What's New: a fresh state, which begins on Wayfarer {Notes.Version} with no notes shown");
+            return;
+        }
+        IdeErrors.Observe(ShowWhatsNewOnceAsync(state, kept));
+    }
+
+    private async Task ShowWhatsNewOnceAsync(WayfarerWanderer.App.Shell.State.StateStore state,
+        WayfarerWanderer.App.Shell.State.UpdatesState kept)
+    {
+        if (await ShowWhatsNewAsync() is null)
+        {
+            state.Updates.Set(kept with { NotesShown = Notes.Version });
+            IdeErrors.Write($"What's New: Wayfarer {Notes.Version}'s notes shown, after {kept.NotesShown ?? "an older Wayfarer"}");
+        }
     }
 
     /// <summary>The notes in their window, open or opened now; null once shown, else why not, which the status bar says too.</summary>
