@@ -9,6 +9,7 @@ namespace WayfarerWanderer.App;
 /// both as a trusted one does.</summary>
 public sealed partial class ProjectSession
 {
+    public Debugging.Breakpoints Breakpoints { get; } = new();
     private KeptFile<BookmarksState>? keptBookmarks;
 
     /// <summary>The folder's bookmarks, kept as they change.</summary>
@@ -23,6 +24,8 @@ public sealed partial class ProjectSession
     {
         string? folder = stateRoot is null ? null : ProjectState.FolderOf(stateRoot, Root);
         KeptFile<BookmarksState> kept = keptBookmarks = new(folder is null ? null : Path.Combine(folder, "bookmarks.json"), () => new BookmarksState());
+        Breakpoints.Keep(folder);
+        Breakpoints.Changed += SyncBreakpoints;
         Bookmarks.Restore(kept.Value);
         Bookmarks.Changed += (_, _) => kept.Change(_ => Bookmarks.Capture());
         LocalHistory = stateRoot is null ? null : LocalHistory.Open(Passenger.Core.PathNames.Canonical(Root), stateRoot, keeping);
@@ -33,6 +36,7 @@ public sealed partial class ProjectSession
     /// it).</summary>
     private async Task LetGoOfMarksAsync()
     {
+        Breakpoints.Flush();
         Bookmarks.DetachAll();
         if (LocalHistory is { } history)
         {

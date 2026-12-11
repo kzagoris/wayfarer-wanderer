@@ -70,7 +70,7 @@ public sealed partial class EditorWindow
             }
             return;
         }
-        await session.DebugAsync(chosen, Breakpoints.Snapshot());
+        await session.DebugAsync(chosen);
     }
 
     /// <summary>Whether a configuration's JDK can be launched on: a missing one shows the banner, one too old for the

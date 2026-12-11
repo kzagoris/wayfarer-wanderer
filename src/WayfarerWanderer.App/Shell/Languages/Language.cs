@@ -1,4 +1,4 @@
-// From Passenger 72f86ac4 src/Passenger.Languages/Language.cs, MIT (notices/Passenger/LICENSE), cut to Wayfarer's languages.
+// From Passenger d97d75a0f src/Passenger.Languages/Language.cs, MIT (notices/Passenger/LICENSE), cut to Wayfarer's languages.
 using Passenger.Editor;
 using Passenger.Text;
 
@@ -105,7 +105,10 @@ public sealed class Language
     public static readonly Language Json = new("json", "JSON", ["*.json", "*.jsonc"], line: "//", block: ("/*", "*/"),
         grammar: new("source.json", "JSON.tmLanguage.json"), folds: FoldScan.Json);
 
-    public static readonly Language Yaml = new("yaml", "YAML", ["*.yml", "*.yaml"], line: "#",
+    public static readonly Language GraphQL = new("graphql", "GraphQL", ["*.graphql", "*.gql", "*.graphqls"], line: "#",
+        grammar: new("source.graphql", "graphql.tmLanguage.json"));
+
+    public static readonly Language Yaml = new("yaml", "YAML", ["*.yml", "*.yaml", ".graphqlrc"], line: "#",
         grammar: new("source.yaml", "yaml.tmLanguage.json"));
 
     /// <summary>Java's properties files (<c>gradle.properties</c>, Spring's <c>application.properties</c>), an

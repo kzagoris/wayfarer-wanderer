@@ -83,6 +83,13 @@ public sealed class ProgramConsole : DockPanel, IJvmProgramHost
         if (old is not null) IdeErrors.Observe(old.DisposeAsync().AsTask());
     }
 
+    internal void Say(string text)
+    {
+        session ??= new TerminalSession();
+        view.Session = session;
+        session.Say(text.TrimEnd('\r', '\n') + "\r\n");
+    }
+
     public Task<IJvmProgram> StartAsync(ProcessStartInfo start, CancellationToken cancellationToken = default) =>
         UiThread.InvokeAsync(() => StartHereAsync(start, cancellationToken));
 

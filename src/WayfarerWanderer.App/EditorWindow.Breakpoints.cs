@@ -1,0 +1,209 @@
+using System.IO.Compression;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using Passenger.Core;
+using WayfarerWanderer.App.Debugging;
+using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.App.Shell.Navigation;
+using WayfarerWanderer.App.Shell.State;
+using WayfarerWanderer.Jvm;
+using A = WayfarerWanderer.App.Shell.AppActions;
+
+namespace WayfarerWanderer.App;
+
+public sealed partial class EditorWindow
+{
+    private LineBreakpoint? CurrentPoint => Breakpoints.At(Editor.CaretPosition.Line);
+
+    private void AddBreakpointActions()
+    {
+        Debugging.Breakpoints Model() => Breakpoints.Model;
+        string? NeedsPoint() => CurrentPoint == null ? "No breakpoint on this line" : null;
+        string? NeedsAny() => Model().All.Count == 0 ? "No breakpoints are set" : null;
+        void Add(string id, string title, Action run, Func<string?>? why = null) =>
+            Actions.Registry.Add(new IdeAction(id, title, "Debug", _ => run()) { WhyNot = _ => why?.Invoke() });
+
+        Add(A.EditBreakpoint, "Edit Breakpoint…", () => EditPoint(CurrentPoint!), NeedsPoint);
+        Add(A.ViewBreakpoints, "View Breakpoints…", () => ViewPoints(CurrentPoint));
+        Add(A.ToggleBreakpointEnabled, "Toggle Breakpoint Enabled", () =>
+        {
+            var point = CurrentPoint!;
+            point.Enabled = !point.Enabled;
+            point.Binding = null;
+            Model().Change();
+        }, NeedsPoint);
+        Add(A.ToggleTemporaryBreakpoint, "Toggle Temporary Breakpoint", () =>
+        {
+            if (CurrentPoint is { Temporary: true } old) Model().Remove(old);
+            else if (CurrentPoint is { } point) { point.Temporary = true; Model().Change(); }
+            else Model().Add(new LineBreakpoint(SourcePath!, Editor.CaretPosition.Line) { Temporary = true });
+        }, () => SourcePath == null ? "Open a source file" : null);
+        Add(A.ToggleMethodBreakpoint, "Toggle Method Breakpoint", () => IdeErrors.Observe(ToggleMethodAsync()),
+            () => SourcePath == null || Session == null || Path.GetExtension(SourcePath) is not (".java" or ".kt" or ".kts") ? "Open a Java or Kotlin source file in a project" :
+                !Session.IsTrusted ? "Trust the folder to read method symbols" : null);
+        Actions.Registry.Add(new IdeAction(A.MuteBreakpoints, "Mute Breakpoints", "Debug", _ => Model().Muted = !Model().Muted)
+        {
+            WhyNot = _ => Model().Muted ? null : NeedsAny(), IsChecked = _ => Model().Muted,
+        });
+        Add(A.RemoveAllBreakpoints, "Remove All Breakpoints…", () => IdeErrors.Observe(RemovePointsAsync()), NeedsAny);
+        Add(A.BreakpointsExport, "Export Breakpoints…", () => IdeErrors.Observe(TransferPointsAsync(true)), NeedsAny);
+        Add(A.BreakpointsImport, "Import Breakpoints…", () => IdeErrors.Observe(TransferPointsAsync(false)));
+        Breakpoints.Edit = EditPoint;
+        Breakpoints.Bind(Model());
+        Editor.GutterHovered += (_, click) =>
+        {
+            if (Editor.IsOnGutterColumn(Breakpoints, click.Position) && Breakpoints.At(click.Line) is { } point)
+            {
+                ToolTip.SetTip(Editor, point.Status);
+                ToolTip.SetIsOpen(Editor, true);
+            }
+            else ToolTip.SetTip(Editor, null);
+        };
+        Editor.HoverEnded += (_, _) => ToolTip.SetTip(Editor, null);
+        Editor.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (CurrentPoint != null && A.Presses(A.EditBreakpoint, e))
+            {
+                EditPoint(CurrentPoint);
+                e.Handled = true;
+            }
+        }, RoutingStrategies.Tunnel);
+    }
+
+    private async Task RemovePointsAsync()
+    {
+        var model = Breakpoints.Model;
+        if (await ConfirmAsync("Remove All Breakpoints", "Remove all breakpoints from this folder?", "Remove All"))
+            model.Restore([]);
+    }
+
+    private void EditPoint(LineBreakpoint point)
+    {
+        var popup = new BreakpointPopup(this, point);
+        ShowSearch(popup, popup, more => { if (more) ViewPoints(point); }, UnderLine(point.Shown, 440));
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (SearchShown == popup) popup.Properties.Condition.Focus();
+        }, DispatcherPriority.Loaded);
+    }
+
+    private Point? UnderLine(int line, double height)
+    {
+        var at = Editor.TranslatePoint(Editor.GutterPoint(line), this);
+        return at is { } p ? new Point(p.X, Math.Min(p.Y, Bounds.Height - height)) : null;
+    }
+
+    internal void GoToBreakpoint(LineBreakpoint point) => NavigateTo(point.Path, new(point.Line, 0));
+    private void ViewPoints(Breakpoint? point) => IdeErrors.Observe(new BreakpointsWindow(this, point).ShowDialog(this));
+
+    private async Task ToggleMethodAsync()
+    {
+        if (SourcePath is not { } path) return;
+        var caret = Editor.CaretPosition;
+        try
+        {
+            var symbols = await OutlineForAgentAsync(path, _ => { }, CancellationToken.None);
+            if (SourcePath != path) return;
+            var chain = symbols.Where(s => s.Spans(caret.Line)).OrderBy(s => s.Depth).ToArray();
+            var method = chain.LastOrDefault(s => s.Kind is SymbolKind.Method or SymbolKind.Function or SymbolKind.Constructor);
+            string type = string.Join('$', chain.Where(s => s.Kind is SymbolKind.Class or SymbolKind.Interface or SymbolKind.Enum)
+                .Select(s => s.Name.Split('<')[0]));
+            if (type.Length == 0 && path.EndsWith(".kt", StringComparison.OrdinalIgnoreCase)) type = Path.GetFileNameWithoutExtension(path) + "Kt";
+            if (method == null || type.Length == 0) { StatusText = "No method at the caret"; return; }
+            string package = Regex.Match(Editor.Document.Snapshot.ToString(), @"(?m)^\s*package\s+([\w.]+)").Groups[1].Value;
+            string name = (package.Length > 0 ? package + "." : "") + type + "." +
+                (method.Kind == SymbolKind.Constructor ? "<init>" : method.Name.Split('(')[0]);
+            var model = Breakpoints.Model;
+            if (model.All.OfType<MethodBreakpoint>().FirstOrDefault(p => p.Name == name) is { } old) model.Remove(old);
+            else model.Add(new MethodBreakpoint(name));
+            StatusText = name;
+        }
+        catch (Exception error) { StatusText = error.Message; }
+    }
+
+    private Task<string[]>? jdkExceptions;
+    internal async Task<IEnumerable<object>> ExceptionNamesAsync(string? query, CancellationToken cancel)
+    {
+        string? home = Session?.Snapshot?.Modules.FirstOrDefault()?.RuntimeToolchain.Home ?? JdkScanner.OnPath();
+        var names = await (jdkExceptions ??= Task.Run(() => ReadExceptions(home))).WaitAsync(cancel);
+        IEnumerable<string> found = [];
+        if (!string.IsNullOrWhiteSpace(query))
+        {
+            try
+            {
+                var rows = await WorkspaceSymbolsAsync(query, cancel);
+                found = rows.Where(r => r.Kind == SymbolKind.Class).Select(r => r.Detail == null ? r.Name : r.Detail + "." + r.Name);
+            }
+            catch (SearchFailed) { }
+        }
+        return found.Concat(names).Where(n => n.Contains(query ?? "", StringComparison.OrdinalIgnoreCase)).Distinct().Take(200);
+    }
+
+    private static string[] ReadExceptions(string? home)
+    {
+        List<string> names = ["Any exception", "java.lang.Exception", "java.lang.RuntimeException", "java.lang.IllegalArgumentException",
+            "java.lang.IllegalStateException", "java.lang.NullPointerException", "java.lang.Error", "java.io.IOException"];
+        try
+        {
+            if (home != null && JdkRegistry.SourcesOf(home) is { } source)
+            {
+                using var archive = ZipFile.OpenRead(source);
+                foreach (var item in archive.Entries)
+                {
+                    if (!item.Name.EndsWith("Exception.java", StringComparison.Ordinal) && !item.Name.EndsWith("Error.java", StringComparison.Ordinal)) continue;
+                    string path = item.FullName[..^5];
+                    if (path.Split('/')[0].Contains('.')) path = path[(path.IndexOf('/') + 1)..];
+                    names.Add(path.Replace('/', '.'));
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { }
+        return [.. names];
+    }
+
+    private async Task TransferPointsAsync(bool export)
+    {
+        var model = Breakpoints.Model;
+        try
+        {
+            if (export)
+            {
+                var file = await StorageProvider.SaveFilePickerAsync(new() { Title = "Export Breakpoints", SuggestedFileName = "breakpoints.json" });
+                if (file == null) return;
+                await using var stream = await file.OpenWriteAsync();
+                if (stream.CanSeek) stream.SetLength(0);
+                await JsonSerializer.SerializeAsync(stream, model.Capture(), StateFile.Options);
+            }
+            else
+            {
+                var file = (await StorageProvider.OpenFilePickerAsync(new() { Title = "Import Breakpoints" })).FirstOrDefault();
+                if (file == null) return;
+                await using var stream = await file.OpenReadAsync();
+                var points = await JsonSerializer.DeserializeAsync<JvmBreakpoint[]>(stream, StateFile.Options) ?? throw new JsonException();
+                if (model != Breakpoints.Model) return;
+                int added = model.Import(points);
+                StatusText = $"Imported {added} breakpoint(s)";
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException) { StatusText = ex.Message; }
+    }
+
+    private void ShowException(JvmDebugPause pause)
+    {
+        if (pause.Exception == null || pause.Frames.FirstOrDefault(f => f.Path != null) is not { } top) return;
+        var card = new ExceptionCard(pause, () =>
+        {
+            if (Clipboard is { } clipboard)
+                IdeErrors.Observe(clipboard.SetTextAsync(string.Join(Environment.NewLine, new[] { pause.Exception }.Concat(pause.Frames.Select(f => f.Display)))));
+        });
+        ShowSearch(card, card, frame => { if (frame != null) OpenFrame(frame); }, UnderLine(top.Line - 1, 260));
+        Dispatcher.UIThread.Post(() => { if (SearchShown == card) card.Focus(); }, DispatcherPriority.Loaded);
+    }
+}

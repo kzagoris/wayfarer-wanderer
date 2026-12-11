@@ -35,7 +35,7 @@ public sealed class EditorDebugTests
             window.OpenSource(first);
             Assert.Same(document, window.Editor.Document);
             Assert.True(window.Editor.Document.IsModified);
-            Assert.True(window.Breakpoints.IsMarked(0));
+            Assert.True(window.Breakpoints.IsMarked(1));
             Assert.True(window.Actions.TryExecute(EditorActions.SaveSource));
             Assert.StartsWith("// unsaved", File.ReadAllText(first));
         }

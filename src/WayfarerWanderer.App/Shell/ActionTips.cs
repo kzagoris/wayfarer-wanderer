@@ -1,7 +1,10 @@
-// From Passenger 72f86ac4 src/Passenger.App/ActionTips.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger d97d75a0f src/Passenger.App/ActionTips.cs, MIT (notices/Passenger/LICENSE).
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Data;
+using Avalonia.Media;
+using Avalonia.Media.TextFormatting;
 using Avalonia.VisualTree;
 
 namespace WayfarerWanderer.App.Shell;
@@ -25,6 +28,7 @@ public static class ActionTips
             // A hidden tool window's buttons are out of the tree when the keymap changes.
             control.AttachedToVisualTree += (_, _) => Show(control);
         }
+        control.GetValue(TipProperty)?.Hint?.Dispose();
         control.SetValue(TipProperty, new Tip(action, words, null));
         Show(control);
     }
@@ -32,6 +36,15 @@ public static class ActionTips
     /// <summary>Gives a block, a box's placeholder or a link's words naming an action's keys, made from the keys' display,
     /// null while nothing runs it.</summary>
     public static void SetWords(Control control, string action, Func<string?, string> words) => Say(control, action, keys => words(keys(action)));
+
+    /// <summary>Use the shorter placeholder when the full key hint only fits in a tooltip.</summary>
+    public static void SetWords(TextBox box, string action, Func<string?, string> words, Func<string?, string> shorter)
+    {
+        Say(box, action, keys => words(keys(action)), () => shorter(Keys(action)));
+    }
+
+    /// <summary>A field whose keys are handled locally and stay the same across keymaps.</summary>
+    public static void SetWords(TextBox box, string whole, string shorter) => Say(box, null, _ => whole, () => shorter);
 
     /// <summary>Gives a block words naming several actions' keys (a tool window's empty text naming each way to fill it),
     /// made from each one's keys' display as <c>keys(action)</c> gives it, null while nothing runs that one.</summary>
@@ -44,13 +57,24 @@ public static class ActionTips
     /// <summary>The action whose keys a control's tip names, or null for one with no such tip.</summary>
     public static string? ActionOf(Control control) => control.GetValue(TipProperty)?.Action;
 
-    private static void Say(Control control, string? action, Func<Func<string, string?>, string> words)
+    private static void Say(Control control, string? action, Func<Func<string, string?>, string> words, Func<string>? shorter = null)
     {
         if (control.GetValue(TipProperty) is null)
         {
             control.AttachedToVisualTree += (_, _) => Show(control);
         }
-        control.SetValue(TipProperty, new Tip(action, string.Empty, words));
+        if (control is TextBox box && shorter is not null && box.GetValue(TipProperty)?.Shorter is null)
+        {
+            box.SizeChanged += (_, change) =>
+            {
+                if (change.WidthChanged)
+                {
+                    Show(box);
+                }
+            };
+        }
+        control.GetValue(TipProperty)?.Hint?.Dispose();
+        control.SetValue(TipProperty, new Tip(action, string.Empty, words, shorter));
         Show(control);
     }
 
@@ -74,11 +98,21 @@ public static class ActionTips
     /// <summary>The tip in force, unless the button is showing its work's stage, which <see cref="ActionButtons"/> puts back.</summary>
     private static void Show(Control control)
     {
-        if (control.GetValue(TipProperty) is { Text: { } words })
+        if (control.GetValue(TipProperty) is { Text: { } words } tip)
         {
             if (control is TextBox box)
             {
-                box.PlaceholderText = words(Keys);
+                string whole = words(Keys);
+                string? cut = tip.Shorter is { } shorter && !Fits(box, whole) ? shorter() : null;
+                box.PlaceholderText = cut ?? whole;
+                // Keep the field's own description (for example, what Git Log searches) underneath the hint.
+                tip.Hint?.Dispose();
+                tip.Hint = null;
+                if (cut is not null)
+                {
+                    string hint = ToolTip.GetTip(box) is string description ? $"{whole}\n\n{description}" : whole;
+                    tip.Hint = box.SetValue(ToolTip.TipProperty, hint, BindingPriority.Animation);
+                }
             }
             else if (control is TextBlock block)
             {
@@ -95,5 +129,27 @@ public static class ActionTips
         }
     }
 
-    private sealed record Tip(string? Action, string Words, Func<Func<string, string?>, string>? Text);
+    /// <summary>Whether a box's placeholder of <paramref name="words"/> stands whole in the room for its text as last laid
+    /// out, measured as its placeholder block sets words; true before the box is laid out, as a later width asks again.</summary>
+    private static bool Fits(TextBox box, string words)
+    {
+        if (box.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault(v => v.Name == TextPart) is not { Bounds.Width: > 0 } room
+            || room.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(b => b.Name == PlaceholderPart) is not { } placeholder)
+        {
+            return true;
+        }
+        using TextLayout measured = new(words, new Typeface(placeholder.FontFamily, placeholder.FontStyle, placeholder.FontWeight, placeholder.FontStretch),
+            placeholder.FontSize, null, letterSpacing: placeholder.LetterSpacing);
+        return measured.WidthIncludingTrailingWhitespace <= room.Bounds.Width - placeholder.Margin.Left - placeholder.Margin.Right;
+    }
+
+    /// <summary>The block a box's template shows its placeholder in, inside the part its text scrolls in.</summary>
+    private const string PlaceholderPart = "PART_Placeholder";
+
+    private const string TextPart = "PART_ScrollViewer";
+
+    private sealed record Tip(string? Action, string Words, Func<Func<string, string?>, string>? Text, Func<string>? Shorter = null)
+    {
+        public IDisposable? Hint { get; set; }
+    }
 }

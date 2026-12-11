@@ -54,6 +54,7 @@ public partial class EditorApplication : Application
         classHandlersAdded = true;
         InterfaceScale.Install();
         MenuShadow.Install();
+        TrimmedTip.Install();
         // A tip at the pointer by a screen's foot opens above what it names, not over the pointer (Avalonia#19829).
         PointerTips.Install();
         // In-window menus write keys as the keymap does (Shift+Ctrl+R as ⇧⌃R on macOS), not as Fluent writes a KeyGesture.

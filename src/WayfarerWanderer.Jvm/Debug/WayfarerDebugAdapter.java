@@ -31,7 +31,7 @@ class WayfarerDebugAdapter {
     // Paused by the person (vm.suspend()), not by an event: resumed with vm.resume().
     private boolean paused;
     private final List<Path> roots = new ArrayList<>();
-    private final Map<Path, List<Integer>> breakpoints = new LinkedHashMap<>();
+    private final Map<Path, List<Point>> breakpoints = new LinkedHashMap<>();
     private final Map<Path, ClassPrepareRequest> onPrepare = new HashMap<>();
     // Frames and objects shown while the target is suspended; forgotten when it resumes.
     private final Map<Integer, Object> handles = new HashMap<>();
@@ -98,7 +98,12 @@ class WayfarerDebugAdapter {
                         "supportsConfigurationDoneRequest", true,
                         "supportsEvaluateForHovers", true,
                         "supportsSetVariable", true,
-                        "supportsCompletionsRequest", true);
+                        "supportsCompletionsRequest", true,
+                        "supportsConditionalBreakpoints", true, "supportsHitConditionalBreakpoints", true,
+                        "supportsLogPoints", true, "supportsFunctionBreakpoints", true,
+                        "supportsExceptionOptions", true, "supportsExceptionInfoRequest", true,
+                        "exceptionBreakpointFilters", List.of(map("filter", "caught", "label", "Caught"),
+                                map("filter", "uncaught", "label", "Uncaught")));
             case "listen":
                 listener =
                         Bootstrap.virtualMachineManager().listeningConnectors().stream()
@@ -141,6 +146,9 @@ class WayfarerDebugAdapter {
                     }
                 }
                 break;
+            case "setFunctionBreakpoints": return setSpecial(args, false);
+            case "setExceptionBreakpoints": return setSpecial(args, true);
+            case "exceptionInfo": return exceptionInfo;
             case "setBreakpoints":
                 return setBreakpoints(args);
             case "configurationDone":
@@ -2095,7 +2103,17 @@ class WayfarerDebugAdapter {
             List<Value> converted = arguments(method, args);
             // A breakpoint hit inside the call would wait on the event thread, which waits on us.
             var manager = vm.eventRequestManager();
-            List<BreakpointRequest> enabled = manager.breakpointRequests().stream().filter(EventRequest::isEnabled).toList();
+            List<EventRequest> enabled = new ArrayList<>();
+            enabled.addAll(manager.breakpointRequests());
+            enabled.addAll(manager.methodEntryRequests());
+            enabled.addAll(manager.methodExitRequests());
+            enabled.addAll(manager.exceptionRequests());
+            enabled.addAll(manager.classPrepareRequests());
+            enabled.addAll(manager.stepRequests());
+            enabled.removeIf(r -> !r.isEnabled());
+            // Invocation runs on the target thread while the event loop cannot service
+            // suspending requests. Recover prepares missed in this interval before resuming.
+            Set<ReferenceType> before = manager.classPrepareRequests().isEmpty() ? null : new HashSet<>(vm.allClasses());
             enabled.forEach(EventRequest::disable);
             ThreadReference thread = ref.thread();
             int options = ObjectReference.INVOKE_SINGLE_THREADED | (nonVirtual ? ObjectReference.INVOKE_NONVIRTUAL : 0);
@@ -2112,6 +2130,17 @@ class WayfarerDebugAdapter {
                 throw new EvaluationException("Method threw '" + thrown.exception().referenceType().name() + "' exception." + detail(thrown.exception(), thread));
             } finally {
                 enabled.forEach(EventRequest::enable);
+                if (before != null) {
+                    for (ReferenceType type : vm.allClasses()) {
+                        if (before.contains(type) || !type.isPrepared()) continue;
+                        for (var entry : breakpoints.entrySet())
+                            bind(type, entry.getKey(), entry.getValue(), true);
+                        for (Point point : functions)
+                            if (type.name().equals(point.watch)) prepareNamed(point, type);
+                        for (Point point : exceptions)
+                            if (type.name().equals(point.watch)) prepareNamed(point, type);
+                    }
+                }
             }
         }
 
@@ -2634,62 +2663,278 @@ class WayfarerDebugAdapter {
         Place place() throws Exception;
     }
 
+    private int nextPoint;
+    private record Counter(int id, boolean exit) {}
+    private final Map<Counter, Long> counts = new HashMap<>();
+    private Map<String, Object> exceptionInfo = Map.of();
+    private static final Pattern HIT = Pattern.compile("(==|>=|%)?\\s*([1-9]\\d*)");
+    private static final Pattern SLOT = Pattern.compile("\\{([^{}]+)}");
+
+    private final class Point {
+        final Map<String, Object> args;
+        final int id, line;
+        int bound;
+        boolean waiting;
+        String watch;
+        final Set<ReferenceType> prepared = new HashSet<>();
+        String error;
+        final List<EventRequest> requests = new ArrayList<>();
+        Point(Map<String, Object> args) {
+            this.args = args;
+            id = args.get("id") instanceof Number n ? n.intValue() : ++nextPoint;
+            line = args.get("line") instanceof Number n ? n.intValue() : 0;
+            if (!text("hitCondition").isEmpty()) {
+                Matcher match = HIT.matcher(text("hitCondition"));
+                try {
+                    if (!match.matches() || Long.parseLong(match.group(2)) <= 0) error = "Expected N, ==N, >=N or %N";
+                } catch (NumberFormatException e) { error = "Hit count is too large"; }
+            }
+        }
+        String text(String key) { return args.get(key) instanceof String s ? s.trim() : ""; }
+        void install(EventRequest request) {
+            request.putProperty("point", this);
+            request.setSuspendPolicy(EventRequest.SUSPEND_ALL);
+            requests.add(request);
+            request.enable();
+        }
+        Map<String, Object> status() {
+            boolean verified = error == null && !waiting && !requests.isEmpty();
+            var result = map("id", id, "verified", verified);
+            if (line > 0) result.put("line", bound > 0 ? bound : line);
+            if (!verified) result.put("message", error == null ? "Pending class load" : error);
+            return result;
+        }
+        void changed() { event("breakpoint", map("reason", "changed", "breakpoint", status())); }
+
+        boolean matches(Method method) {
+            String name = method.declaringType().name() + "." + method.name();
+            String wanted = text("name").replace(" ", "");
+            return wanted.equals(name) || wanted.equals(name + "(" + String.join(",", method.argumentTypeNames()) + ")");
+        }
+
+        boolean accepts(LocatableEvent e) {
+            if (e instanceof MethodEntryEvent || e instanceof MethodExitEvent) {
+                Method method = e instanceof MethodEntryEvent entry ? entry.method() : ((MethodExitEvent)e).method();
+                if (!matches(method)) return false;
+            }
+            String hit = text("hitCondition");
+            if (!hit.isEmpty()) {
+                Matcher match = HIT.matcher(hit);
+                if (!match.matches()) return false;
+                long n = Long.parseLong(match.group(2)), count = counts.merge(new Counter(id, e instanceof MethodExitEvent), 1L, Long::sum);
+                if (hit.startsWith("%") ? count % n != 0 : hit.startsWith(">=") ? count < n : count != n) return false;
+            }
+            FrameRef frame = new FrameRef(e.thread(), 0);
+            try {
+                if (!text("condition").isEmpty()) {
+                    Value value = new Evaluator(frame, false).run(text("condition"));
+                    if (!(value instanceof BooleanValue b)) throw new EvaluationException("Expected a boolean");
+                    if (!b.value()) return false;
+                }
+                boolean suspend = args.get("suspend") instanceof Boolean b ? b : text("logMessage").isEmpty();
+                if (!text("logMessage").isEmpty() || !suspend) {
+                    Matcher slots = SLOT.matcher(text("logMessage").isEmpty() ? "Breakpoint reached" : text("logMessage"));
+                    StringBuilder log = new StringBuilder();
+                    while (slots.find()) {
+                        Value value = new Evaluator(frame, false).run(slots.group(1));
+                        slots.appendReplacement(log, Matcher.quoteReplacement(value instanceof StringReference s ? s.value() : format(value)));
+                    }
+                    output(e.location() + " " + slots.appendTail(log));
+                }
+                if (!suspend && Boolean.TRUE.equals(args.get("temporary"))) {
+                    requests.forEach(EventRequest::disable);
+                    event("wayfarerHit", map("id", id));
+                }
+                return suspend;
+            } catch (Exception failure) {
+                output("Breakpoint condition or log expression at " + e.location() + ": " + message(failure));
+                return true;
+            }
+        }
+    }
+
+    private void output(String text) {
+        event("output", map("category", "console", "output", text + "\n"));
+    }
+
     private Object setBreakpoints(Map<String, Object> args) throws Exception {
         Path path = Path.of((String) object(args.get("source")).get("path")).normalize();
         var manager = vm.eventRequestManager();
-        manager.deleteEventRequests(
-                manager.breakpointRequests().stream()
-                        .filter(r -> path.equals(r.getProperty("path")))
-                        .toList());
+        for (Point old : breakpoints.getOrDefault(path, List.of())) manager.deleteEventRequests(old.requests);
         if (onPrepare.containsKey(path)) manager.deleteEventRequest(onPrepare.remove(path));
-        List<Integer> lines = new ArrayList<>();
-        for (Object point : (List<?>) args.get("breakpoints"))
-            lines.add(((Number) object(point).get("line")).intValue());
+        List<Point> lines = new ArrayList<>();
+        for (Object point : (List<?>) args.get("breakpoints")) lines.add(new Point(object(point)));
         breakpoints.remove(path);
         if (!lines.isEmpty()) {
             breakpoints.put(path, lines);
             ClassPrepareRequest prepare = manager.createClassPrepareRequest();
-            if (vm.canUseSourceNameFilters())
-                prepare.addSourceNameFilter(path.getFileName().toString());
-            prepare.setSuspendPolicy(EventRequest.SUSPEND_ALL);
+            if (vm.canUseSourceNameFilters()) prepare.addSourceNameFilter(path.getFileName().toString());
             prepare.enable();
             onPrepare.put(path, prepare);
             for (ReferenceType type : vm.allClasses())
-                if (type.isPrepared()) bind(type, path, lines);
+                if (type.isPrepared()) bind(type, path, lines, false);
         }
-        List<Object> result = new ArrayList<>();
-        for (int line : lines)
-            result.add(
-                    Map.of(
-                            "verified",
-                            manager.breakpointRequests().stream()
-                                    .anyMatch(
-                                            r ->
-                                                    path.equals(r.getProperty("path"))
-                                                            && r.location().lineNumber() == line),
-                            "line",
-                            line));
-        return Map.of("breakpoints", result);
+        return Map.of("breakpoints", lines.stream().map(Point::status).toList());
     }
 
-    private void bind(ReferenceType type, Path path, List<Integer> lines) throws Exception {
+    // A file can contain several independently loaded types. Never move a stop past
+    // another statement (for example out of an inner class into its caller).
+    private static boolean canMove(Path path, int line, int next) {
+        try (var source = Files.lines(path)) {
+            return source.skip(line - 1).limit(next - line).map(String::strip)
+                    .allMatch(s -> s.isEmpty() || s.startsWith("//") || s.startsWith("/*")
+                            || s.startsWith("*") || s.equals("{") || s.startsWith("@"));
+        } catch (IOException | UncheckedIOException ex) {
+            return false;
+        }
+    }
+
+    private void bind(ReferenceType type, Path path, List<Point> lines, boolean notify) throws Exception {
         String name = path.getFileName().toString();
         try {
             if (!type.sourceNames(null).contains(name)) return;
-            for (int line : lines) {
-                for (Location loc : type.locationsOfLine(null, name, line)) {
-                    if (!path.equals(source(loc))) continue;
-                    var manager = vm.eventRequestManager();
-                    if (manager.breakpointRequests().stream()
-                            .anyMatch(r -> r.location().equals(loc))) continue;
-                    BreakpointRequest point = manager.createBreakpointRequest(loc);
-                    point.putProperty("path", path);
-                    point.enable();
+            List<Location> locations = type.allLineLocations(null, name);
+            if (locations.isEmpty() || !path.equals(source(locations.get(0)))) return;
+            var manager = vm.eventRequestManager();
+            for (Point point : lines) {
+                if (point.line <= 0 || (point.error != null && !point.error.startsWith("No executable"))) continue;
+                int next = locations.stream().mapToInt(Location::lineNumber).filter(n -> n >= point.line).min().orElse(0);
+                // Executable text in a gap can belong to a nested type still to load.
+                if (next > point.line && !canMove(path, point.line, next)) continue;
+                var previous = point.status();
+                if (next == 0) {
+                    if (point.bound == 0) point.error = "No executable code at or after line " + point.line;
+                } else if (point.bound == 0 || next <= point.bound) {
+                    if (point.bound > next) {
+                        manager.deleteEventRequests(point.requests);
+                        point.requests.clear();
+                    }
+                    point.error = null;
+                    point.bound = next;
+                    for (Location loc : type.locationsOfLine(null, name, next)) {
+                        if (point.requests.stream().noneMatch(r -> ((BreakpointRequest)r).location().equals(loc)))
+                            point.install(manager.createBreakpointRequest(loc));
+                    }
                 }
+                if (notify && !previous.equals(point.status())) point.changed();
             }
         } catch (AbsentInformationException missing) {
-            /* No source information. */
+            // No source information.
         }
+    }
+
+    private final List<Point> exceptions = new ArrayList<>(), functions = new ArrayList<>();
+
+    private Object setSpecial(Map<String, Object> args, boolean exception) {
+        var manager = vm.eventRequestManager();
+        List<Point> points = exception ? exceptions : functions;
+        for (Point old : points) manager.deleteEventRequests(old.requests);
+        points.clear();
+        List<?> items = (List<?>)args.getOrDefault(exception ? "exceptionOptions" : "breakpoints", List.of());
+        if (exception && items.isEmpty() && args.get("filters") instanceof List<?> filters && !filters.isEmpty())
+            items = List.of(map("caught", filters.contains("caught"), "uncaught", filters.contains("uncaught")));
+        for (Object raw : items) {
+            var option = object(raw);
+            if (exception && option.get("path") instanceof List<?> path && !path.isEmpty()) {
+                var names = (List<?>)object(path.get(path.size() - 1)).get("names");
+                for (Object name : names) {
+                    var copy = new LinkedHashMap<>(option);
+                    copy.put("name", name);
+                    points.add(new Point(copy));
+                }
+            } else points.add(new Point(option));
+        }
+        for (Point point : points) {
+            if (point.error != null) continue;
+            String name = point.text("name");
+            if (exception) {
+                if (name.isEmpty() || name.equals("Any exception")) bindException(point, null);
+                else {
+                    watchType(point, name);
+                }
+            } else {
+                int dot = name.split("\\(", 2)[0].lastIndexOf('.');
+                if (dot <= 0 || dot == name.length() - 1) {
+                    point.error = "Expected fully.qualified.Type.method";
+                    continue;
+                }
+                String type = name.substring(0, dot);
+                watchType(point, type);
+            }
+        }
+        return Map.of("breakpoints", points.stream().map(Point::status).toList());
+    }
+
+    private void watchType(Point point, String name) {
+        point.watch = name;
+        point.waiting = true;
+        var prepare = vm.eventRequestManager().createClassPrepareRequest();
+        prepare.addClassFilter(name);
+        point.install(prepare);
+        for (ReferenceType type : vm.classesByName(name))
+            if (type.isPrepared()) bindNamed(point, type);
+    }
+
+    private void prepareNamed(Point point, ReferenceType type) {
+        var previous = point.status();
+        bindNamed(point, type);
+        if (!previous.equals(point.status())) point.changed();
+    }
+
+    private void bindNamed(Point point, ReferenceType type) {
+        if (!point.prepared.add(type)) return;
+        if (exceptions.contains(point)) {
+            point.waiting = false;
+            bindException(point, type);
+        } else if (functions.contains(point)) {
+            if (type.methods().stream().noneMatch(point::matches)) {
+                if (point.waiting) point.error = "No matching method in " + type.name();
+                return;
+            }
+            point.waiting = false;
+            point.error = null;
+            var manager = vm.eventRequestManager();
+            MethodEntryRequest entry = manager.createMethodEntryRequest();
+            entry.addClassFilter(type);
+            point.install(entry);
+            if (Boolean.TRUE.equals(point.args.get("exit"))) {
+                MethodExitRequest exit = manager.createMethodExitRequest();
+                exit.addClassFilter(type);
+                point.install(exit);
+            }
+        }
+    }
+
+    private void bindException(Point point, ReferenceType type) {
+        String mode = point.text("breakMode");
+        boolean caught = (boolean)point.args.getOrDefault("caught", mode.isEmpty() || mode.equals("always"));
+        boolean uncaught = (boolean)point.args.getOrDefault("uncaught", !mode.equals("never"));
+        if (!caught && !uncaught) { point.error = "Neither caught nor uncaught selected"; return; }
+        ExceptionRequest request = vm.eventRequestManager().createExceptionRequest(type, caught, uncaught);
+        if (!point.text("classFilter").isEmpty()) request.addClassFilter(point.text("classFilter"));
+        point.install(request);
+    }
+
+    private void describeException(ExceptionEvent e, Map<String, Object> body) throws Exception {
+        ObjectReference thrown = e.exception();
+        String type = thrown.referenceType().name();
+        Field field = thrown.referenceType().fieldByName("detailMessage");
+        String text = field != null && thrown.getValue(field) instanceof StringReference s ? s.value() : "";
+        if (text.isEmpty() && type.equals("java.lang.NullPointerException")) {
+            // HotSpot constructs helpful NPE messages lazily in getMessage().
+            try {
+                Method getter = thrown.referenceType().methodsByName("getMessage", "()Ljava/lang/String;").get(0);
+                Value detail = new Evaluator(new FrameRef(e.thread(), 0), false).invoke(thrown, getter, List.of(), false);
+                if (detail instanceof StringReference s) text = s.value();
+            } catch (Exception ignored) {
+                // Older runtimes can lack a useful detail.
+            }
+        }
+        body.put("description", type);
+        body.put("text", text);
+        String stack = String.join("\n", e.thread().frames().stream().map(f -> f.location().toString()).toList());
+        exceptionInfo = map("exceptionId", type, "description", text, "breakMode", e.catchLocation() == null ? "unhandled" : "always",
+                "details", map("typeName", type, "message", text, "stackTrace", stack));
     }
 
     private Path source(Location location) {
@@ -2698,6 +2943,7 @@ class WayfarerDebugAdapter {
             Path relPath = Path.of(relative);
             if (!relPath.isAbsolute()) {
                 for (Path root : roots) {
+                    if (!Files.isDirectory(root)) continue;
                     Path canonicalRoot = root.toRealPath();
                     Path candidate = canonicalRoot.resolve(relPath).normalize();
                     if (Files.isRegularFile(candidate)) {
@@ -2728,17 +2974,30 @@ class WayfarerDebugAdapter {
                 EventSet batch = vm.eventQueue().remove();
                 synchronized (this) {
                     LocatableEvent stop = null;
+                    List<Integer> hits = new ArrayList<>();
                     for (Event e : batch) {
                         if (e instanceof ClassPrepareEvent prepare) {
-                            for (var entry : breakpoints.entrySet())
-                                bind(prepare.referenceType(), entry.getKey(), entry.getValue());
-                        } else if (e instanceof StepEvent || e instanceof BreakpointEvent)
-                            stop = (LocatableEvent) e;
-                        else if (e instanceof VMDeathEvent) event("exited", Map.of());
+                            if (prepare.request().getProperty("point") instanceof Point point) {
+                                prepareNamed(point, prepare.referenceType());
+                            } else for (var entry : breakpoints.entrySet())
+                                if (onPrepare.get(entry.getKey()) == prepare.request())
+                                    bind(prepare.referenceType(), entry.getKey(), entry.getValue(), true);
+                        } else if (e instanceof StepEvent step) {
+                            if (stop == null) stop = step;
+                        } else if (e instanceof LocatableEvent loc && e.request().getProperty("point") instanceof Point point) {
+                            suspended = batch;
+                            if (point.accepts(loc)) {
+                                stop = loc;
+                                hits.add(point.id);
+                            }
+                            suspended = null;
+                        } else if (e instanceof VMDeathEvent) event("exited", Map.of());
                         else if (e instanceof VMDisconnectEvent) return;
                     }
-                    if (stop == null) batch.resume();
-                    else {
+                    if (stop == null) {
+                        if (suspended == null && !paused) unpin();
+                        batch.resume();
+                    } else {
                         // A breakpoint may interrupt an outstanding step.
                         vm.eventRequestManager()
                                 .deleteEventRequests(
@@ -2751,12 +3010,10 @@ class WayfarerDebugAdapter {
                         handles.clear();
                         suspended = batch;
                         stopped = stop.thread();
-                        event(
-                                "stopped",
-                                map(
-                                        "reason", stop instanceof StepEvent ? "step" : "breakpoint",
-                                        "threadId", stopped.uniqueID(),
-                                        "allThreadsStopped", true));
+                        var body = map("reason", stop instanceof StepEvent ? "step" : stop instanceof ExceptionEvent ? "exception" : "breakpoint",
+                                "threadId", stopped.uniqueID(), "hitBreakpointIds", hits, "allThreadsStopped", true);
+                        if (stop instanceof ExceptionEvent thrown) describeException(thrown, body);
+                        event("stopped", body);
                     }
                 }
             }

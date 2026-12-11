@@ -92,7 +92,7 @@ public sealed class SyntaxColourTests
         }
     }
 
-    private static async Task WaitForColours(TextMateHighlighter highlighter, TextSnapshot text)
+    internal static async Task WaitForColours(TextMateHighlighter highlighter, TextSnapshot text)
     {
         Stopwatch waited = Stopwatch.StartNew();
         while (!highlighter.HasRead(text) && highlighter.Failure is null && waited.Elapsed < TimeSpan.FromSeconds(30))

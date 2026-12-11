@@ -38,7 +38,6 @@ public sealed class DebugToolWindow : UserControl
     private readonly VariablesView variableView;
     private readonly TextBox evaluate = new()
     {
-        PlaceholderText = "Evaluate expression (Enter) or add a watch (Ctrl+Shift+Enter)",
         [Avalonia.Automation.AutomationProperties.NameProperty] = "Evaluate expression",
         Margin = new(4, 4, 4, 2),
         AcceptsReturn = true,
@@ -84,6 +83,7 @@ public sealed class DebugToolWindow : UserControl
         variableView.EvaluateRequested += EvaluateIn;
         variableView.RemoveRequested += RemoveWatch;
 
+        ActionTips.SetWords(evaluate, "Evaluate expression (Enter) or add a watch (Ctrl+Shift+Enter)", "Evaluate expression (Enter)");
         completion = new CompletionPopup(evaluate);
         completion.Chosen += Complete;
         evaluate.AddHandler(KeyDownEvent, EvaluateKeyDown, RoutingStrategies.Tunnel);
@@ -232,6 +232,7 @@ public sealed class DebugToolWindow : UserControl
             ShowTab(console: false);
             Status = pause.Reason switch
             {
+                "exception" => pause.Exception ?? "Paused on an exception",
                 "breakpoint" => "Paused at a breakpoint",
                 "step" => "Paused after a step",
                 "pause" => "Paused",
@@ -555,7 +556,7 @@ public sealed class DebugToolWindow : UserControl
         }
     }
 
-    private static int Kind(string kind) => kind switch
+    internal static int Kind(string kind) => kind switch
     {
         "method" or "function" => 2,
         "constructor" => 4,

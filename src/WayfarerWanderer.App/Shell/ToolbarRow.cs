@@ -1,4 +1,4 @@
-// From Passenger 018932bc src/Passenger.App/ToolbarRow.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger d97d75a0f src/Passenger.App/ToolbarRow.cs, MIT (notices/Passenger/LICENSE).
 using Avalonia;
 using Avalonia.Controls;
 
@@ -13,6 +13,10 @@ namespace WayfarerWanderer.App.Shell;
 /// (a header's title) gives a letter.</summary>
 public sealed class ToolbarRow : Panel
 {
+    /// <summary>Maximum label width and minimum widget width including the icon and chevron.</summary>
+    public const double WidgetWordsMost = 260;
+    public const double ReadableLeast = 104;
+
     private Control? Start => Children.FirstOrDefault(c => DockPanel.GetDock(c) != Dock.Right);
 
     private IEnumerable<Control> Ends => Children.Where(c => DockPanel.GetDock(c) == Dock.Right);

@@ -2,6 +2,11 @@
 
 Work left for later, each with what it needs.
 
+## Passenger changes through d97d75a0f (2026-12-11)
+
+The .NET profiler, Aspire, MAUI Hot Reload, mobile simulators, C# class diagrams and expanded C# hover
+documentation depend on Passenger's .NET tooling or Roslyn. They stay outside the JVM port.
+
 ## Passenger post-v0.5.3 port: what was left out (2026-12-11)
 
 **Status:** left out of the 72f86ac48 port, each for the reason given; the rest of v0.5.3..72f86ac48's shell

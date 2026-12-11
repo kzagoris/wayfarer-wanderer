@@ -1,4 +1,4 @@
-// From Passenger 8a1df7e4 src/Passenger.App/Theme/ThemePalettes.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger d97d75a0f src/Passenger.App/Theme/ThemePalettes.cs, MIT (notices/Passenger/LICENSE).
 using static WayfarerWanderer.App.Shell.ThemeColours;
 
 namespace WayfarerWanderer.App.Shell;
@@ -165,7 +165,7 @@ public static class ThemePalettes
         t["Tab.Active"] = tab;
         t["Tab.ActiveText"] = L("Tab.ActiveText", text, [tab], Text, dark);
         t["ChosenMark"] = L("ChosenMark", accent,
-            [panel, frame, popup, list, Over(hover, panel), row, Over(selected, panel), Over(selected, frame), Over(selected, popup), tab, stripe], Mark, dark);
+            [panel, frame, popup, list, Over(hover, panel), row, Over(selected, panel), Over(selected, frame), Over(selected, popup), tab, stripe, editor], Mark, dark);
         t["Modified"] = L("Modified", glance, [frame, panel], Mark, dark);
 
         t["Welcome.Tile"] = tile;

@@ -134,6 +134,7 @@ public sealed partial class EditorWindow : Window
         Opened += (_, _) => Editor.Focus();
         Closing += (_, _) => KeepPlacement();
         Closing += CloseSession;
+        Closed += (_, _) => Breakpoints.Model.Flush();
         Closed += (_, _) => ForgetAllLanguages();
     }
 
@@ -274,6 +275,7 @@ public sealed partial class EditorWindow : Window
         ProjectSession? previous = Session;
         ResetSemanticSession();
         Breakpoints.Reset();
+        jdkExceptions = null;
         ForgetPlaces();
         ResetOpenDocuments();
         FxmlPreviews.Restart();
@@ -290,6 +292,7 @@ public sealed partial class EditorWindow : Window
             TakePersonsLayout(state);
         }
         opened.KeepMarks(KeptStateRoot, HistoryKeeping);
+        Breakpoints.Bind(opened.Breakpoints);
         BindBookmarks(opened);
         localHistoryView?.CloseAll();
         AgentsGoTo(root, opener);
@@ -407,6 +410,7 @@ public sealed partial class EditorWindow : Window
         AddTerminal();
         AddVcsToolWindows();
         AddBookmarksWindow();
+        AddBreakpointActions();
         AddLocalHistory();
         AddStructureWindow();
         AddHierarchyWindow();

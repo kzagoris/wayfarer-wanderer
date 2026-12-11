@@ -140,7 +140,7 @@ public class EditorWindowTests
             Assert.Equal(1, editor.CaretPosition.Line);
             window.KeyPress(Key.F9, RawInputModifiers.None, PhysicalKey.F9, null);
             Assert.False(window.Breakpoints.IsMarked(1));
-            var action = Assert.Single(window.Actions.Find("breakPOINT"));
+            var action = Assert.Single(window.Actions.Find("breakPOINT"), a => a.Id == WayfarerWanderer.App.EditorActions.ToggleBreakpoint);
             Assert.Equal("app.debug.toggleBreakpoint", action.Id);
             Assert.True(action.TryExecute());
             Assert.True(window.Breakpoints.IsMarked(1));
@@ -165,7 +165,7 @@ public class EditorWindowTests
         try
         {
             Assert.False(ToggleMenuItem(window).IsEnabled);
-            Assert.False(Assert.Single(window.Actions.Find("breakpoint")).TryExecute());
+            Assert.False(Assert.Single(window.Actions.Find("breakpoint"), a => a.Id == WayfarerWanderer.App.EditorActions.ToggleBreakpoint).TryExecute());
             window.KeyPress(Key.F9, RawInputModifiers.None, PhysicalKey.F9, null);
             Assert.False(window.Breakpoints.IsMarked(0));
         }

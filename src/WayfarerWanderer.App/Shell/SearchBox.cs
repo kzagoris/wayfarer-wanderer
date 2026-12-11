@@ -1,4 +1,4 @@
-// From Passenger 72f86ac4 src/Passenger.App/SearchBox.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger d97d75a0f src/Passenger.App/SearchBox.cs, MIT (notices/Passenger/LICENSE).
 // Cut: FilterMenu, a list's Sort and Filter inside the field, which Wayfarer has no copy of. Taken from v0.5.2
 // (914d39e52): FindingIn and TakeKeys, by which Find gives a tool window's filter the keys; left at the stamp otherwise.
 using Avalonia;
@@ -38,7 +38,14 @@ public static class SearchBox
     public static TextBox Finding(string name)
     {
         TextBox box = Of(name);
-        ActionTips.SetWords(box, AppActions.Find, keys => keys is null ? name : $"{keys} to filter");
+        ActionTips.SetWords(box, AppActions.Find, keys => keys is null ? name : $"{keys} to filter", _ => "Filter");
+        return box;
+    }
+
+    public static TextBox Searching(string name)
+    {
+        TextBox box = Of(name);
+        ActionTips.SetWords(box, AppActions.Find, keys => ActionTips.Named(name, keys), _ => name);
         return box;
     }
 

@@ -165,7 +165,7 @@ public sealed partial class EditorWindow
         ToolDock.ShowBehind(ToolWindowIds.Debug);
         lastLaunchDebugs = true;
         DebugTool.Console.Reset();
-        Task running = session.DebugAsync(configuration, Breakpoints.Snapshot(), useGiven: true);
+        Task running = session.DebugAsync(configuration, useGiven: true);
         UpdateToolbar();
         _ = running.ContinueWith(_ => UiThread.Post(UpdateToolbar), TaskScheduler.Default);
         return running;

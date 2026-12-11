@@ -7,6 +7,7 @@ using Passenger.Editor;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Docking;
 using WayfarerWanderer.App.Shell.Editors;
+using WayfarerWanderer.App.Shell.History;
 using WayfarerWanderer.App.Shell.Vcs;
 using A = WayfarerWanderer.App.Shell.AppActions;
 
@@ -131,7 +132,8 @@ public sealed partial class EditorWindow
     /// <summary>The filter Find's keys go to in the tool window with the keys (<see cref="SearchBox.FindingIn"/>); null where
     /// none shows.</summary>
     private TextBox? FilterOf(ActionContext context) =>
-        ToolWindowWithKeys(context) is { IsBuilt: true } window ? SearchBox.FindingIn(window.Content, KeysAt(context)) : null;
+        ToolWindowWithKeys(context) is { IsBuilt: true } window && DiffViewAt(context) is null
+            ? SearchBox.FindingIn(window.Content, KeysAt(context)) : null;
 
     /// <summary>Find over the console with the keys wherever it stands (a run's part's, the Debug window's), else over the
     /// console of the tool window with them: the Terminal's scrollback and screen, the Run window's console, the Debug
@@ -150,10 +152,11 @@ public sealed partial class EditorWindow
     /// on in: a console's with the keys, else the editor's.</summary>
     private FindBar FindGoesOn(ActionContext context) => ConsoleFind(context) ?? Following();
 
-    /// <summary>The inline diff with the keys, where one is shown in the editor pane and the keys are in it; null where
+    /// <summary>The diff with the keys in the editor or Local History; null where
     /// none is (a diff in its own window takes its Find keys there).</summary>
     private DiffView? DiffViewAt(ActionContext context) =>
-        inlineDiffView is { } view && KeysAt(context) is { } keysAt && (keysAt == view || view.IsVisualAncestorOf(keysAt)) ? view : null;
+        KeysAt(context)?.FindAncestorOfType<DiffView>(includeSelf: true) is { } view
+            && (view == inlineDiffView || view.FindAncestorOfType<HistoryTab>() is not null) ? view : null;
 
     /// <summary>The find bar bound to the side of the inline diff with the keys, where one has them.</summary>
     private FindBar? DiffFind(ActionContext context) => DiffViewAt(context)?.FindForSide();

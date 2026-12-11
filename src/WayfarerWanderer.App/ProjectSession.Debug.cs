@@ -49,7 +49,7 @@ public sealed partial class ProjectSession
     /// <summary>Raised on the window's thread as the target runs on after a stop, or the session ends.</summary>
     public event Action? Resumed;
 
-    public Task DebugAsync(JvmLaunchConfiguration configuration, IReadOnlyDictionary<string, int[]> breakpoints, bool useGiven = false)
+    public Task DebugAsync(JvmLaunchConfiguration configuration, IReadOnlyDictionary<string, int[]>? breakpoints = null, bool useGiven = false)
     {
         WorkspaceTrust.Check(Root);
         if (IsRunning) throw new InvalidOperationException("Another workspace command is running.");
@@ -58,7 +58,7 @@ public sealed partial class ProjectSession
     }
 
     /// <summary>Attaches the interactive debugger to an external JVM listening for JDWP at <paramref name="host"/>:<paramref name="port"/>.</summary>
-    public Task AttachDebugAsync(string host, int port, IReadOnlyDictionary<string, int[]> breakpoints, int timeoutMs = 15000,
+    public Task AttachDebugAsync(string host, int port, IReadOnlyDictionary<string, int[]>? breakpoints = null, int timeoutMs = 15000,
         CancellationToken startupCancel = default)
     {
         WorkspaceTrust.Check(Root);
@@ -106,6 +106,16 @@ public sealed partial class ProjectSession
         {
             if (debugger == active && !running.IsCancellationRequested) update();
         });
+        active.ConsoleOutput += text => IfCurrent(() => DebugWindow.Console.Say(text));
+        active.Binding += result => IfCurrent(() =>
+        {
+            var point = Breakpoints.All.FirstOrDefault(p => p.Key == result.Id);
+            if (point == null || !point.Enabled || Breakpoints.Muted) return;
+            if (!result.Verified && result.Message != "Pending class load" && point.Binding?.Message != result.Message)
+                DebugWindow.Console.Say($"{point.Display}: {result.Message}");
+            Breakpoints.Report(result);
+        });
+        active.Hit += id => IfCurrent(() => Breakpoints.Hit(id));
         active.Output += line => IfCurrent(() => BuildWindow.Append(line));
         active.Ended += () => ended.TrySetResult();
         active.Paused += pause => IfCurrent(() =>
@@ -126,9 +136,15 @@ public sealed partial class ProjectSession
         {
             using CancellationTokenSource startup = CancellationTokenSource.CreateLinkedTokenSource(running.Token, start.StartupCancel);
             WorkspaceSnapshot snapshot = Snapshot ?? await ImportAsync(running.Token);
+            var initial = start.Breakpoints;
+            if (initial == null)
+            {
+                initial = new Dictionary<string, int[]>();
+                await active.ConfigureAsync(Breakpoints.Muted ? [] : Breakpoints.Capture());
+            }
             if (start.Attached)
             {
-                await active.AttachAsync(snapshot, start.Host, start.Port, start.Breakpoints!, start.TimeoutMs, startup.Token);
+                await active.AttachAsync(snapshot, start.Host, start.Port, initial, start.TimeoutMs, startup.Token);
             }
             else
             {
@@ -145,7 +161,7 @@ public sealed partial class ProjectSession
                     inspectorArg = preparedInspector.AgentArg;
                     ActiveDebugInspector = inspector;
                 }
-                await active.StartAsync(snapshot, effective, start.Breakpoints!, startup.Token, inspectorArg);
+                await active.StartAsync(snapshot, effective, initial, startup.Token, inspectorArg);
             }
             start.StartupCancel.ThrowIfCancellationRequested();
             ready = true;
@@ -183,6 +199,7 @@ public sealed partial class ProjectSession
             {
             }
             debugger = null;
+            Breakpoints.Report(null);
             IsPaused = false;
             LastPause = null;
             try { await active.DisposeAsync(); }
@@ -202,11 +219,14 @@ public sealed partial class ProjectSession
         }
     }
 
-    internal async Task UpdateBreakpointsAsync(string path, int[] lines)
+    internal Task SendingBreakpoints { get; private set; } = Task.CompletedTask;
+    private void SyncBreakpoints() => SendingBreakpoints = SendAsync();
+
+    private async Task SendAsync()
     {
         if (debugger is not { } active) return;
-        try { await active.UpdateBreakpointsAsync(path, lines); }
-        catch (Exception error) when (active == debugger) { DebugWindow.Status = error.Message; }
+        try { await active.ConfigureAsync(Breakpoints.Muted ? [] : Breakpoints.Capture()); }
+        catch (Exception error) { if (active == debugger) DebugWindow.Status = error.Message; }
     }
 
     /// <summary>Waits until a stop past <paramref name="beforeStops"/> or the session's end, at most <paramref name="limit"/>.</summary>
@@ -271,7 +291,11 @@ public sealed partial class ProjectSession
         LastPause = null;
         DebugWindow.ShowRunning();
         Resumed?.Invoke();
-        try { await command(active); }
+        try
+        {
+            await SendingBreakpoints;
+            await command(active);
+        }
         catch (Exception error) when (active == debugger)
         {
             IsPaused = true;

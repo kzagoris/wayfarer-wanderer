@@ -55,6 +55,7 @@ public sealed partial class EditorWindow
             Rule(),
             ActionButton(EditorActions.Continue, IconKeys.Resume, "Resume Program"),
             ActionButton(EditorActions.Pause, IconKeys.Pause, "Pause Program"),
+            ActionButton(AppActions.MuteBreakpoints, IconKeys.MuteBreakpoints, "Mute Breakpoints"),
             Rule(),
             ActionButton(EditorActions.StepOver, IconKeys.StepOver, "Step Over"),
             ActionButton(EditorActions.StepInto, IconKeys.StepInto, "Step Into"),
@@ -108,8 +109,10 @@ public sealed partial class EditorWindow
             MarkExecution(frame);
             UpdateToolbar();
         };
+        session.Paused += pause => { if (Session == session && pause.Reason == "exception") ShowException(pause); };
         session.Resumed += () =>
         {
+            if (SearchShown is Debugging.ExceptionCard) CloseSearch(focusEditor: true);
             Breakpoints.MarkExecution(null, 0);
             UpdateToolbar();
         };

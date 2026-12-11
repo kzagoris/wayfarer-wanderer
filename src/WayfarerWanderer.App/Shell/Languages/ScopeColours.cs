@@ -1,4 +1,4 @@
-// From Passenger 2044e49b src/Passenger.Languages/TextMate/ScopeColours.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger d97d75a0f src/Passenger.Languages/TextMate/ScopeColours.cs, MIT (notices/Passenger/LICENSE).
 using Passenger.Editor;
 
 namespace WayfarerWanderer.App.Shell.Languages;
@@ -111,6 +111,22 @@ internal static class ScopeColours
         ("meta.embedded.block.shellscript", TokenKind.Text),
         ("meta.embedded.block.xml", TokenKind.Text),
         ("meta.embedded.block.yaml", TokenKind.Text),
+
+        // GraphQL: types as classes, fields and keys as fields, arguments as parameters, a fragment as an operation.
+        ("support.type.graphql", TokenKind.Class),
+        ("support.type.builtin.graphql", TokenKind.Class),
+        ("support.type.enum.graphql", TokenKind.Class),
+        ("entity.scalar.graphql", TokenKind.Class),
+        ("variable.graphql", TokenKind.Field),
+        ("variable.arguments.graphql", TokenKind.Field),
+        ("string.unquoted.alias.graphql", TokenKind.Field),
+        ("constant.object.key.graphql", TokenKind.Field),
+        ("string.unquoted.graphql", TokenKind.Field),
+        ("variable.parameter.graphql", TokenKind.Parameter),
+        ("constant.character.enum.graphql", TokenKind.EnumMember),
+        ("support.type.location.graphql", TokenKind.EnumMember),
+        ("entity.name.fragment.graphql", TokenKind.Method),
+        ("variable.fragment.graphql", TokenKind.Method),
 
         // Shell: commands, their arguments and variables plain.
         ("string.unquoted.argument", TokenKind.Text),

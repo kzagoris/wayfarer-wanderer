@@ -51,11 +51,8 @@ public sealed class QuickDocCard
     private TopLevel? watched;
     private QuickDoc? current;
 
-    /// <summary>Whether the keys are the card's (<see cref="TakeKeys"/>): until the focus leaves it or it closes.</summary>
-    private bool keysTaken;
     private RichDocText? steppedBlock;
     private int steppedAt = -1;
-    private Button? steppedButton;
     private int closeGeneration;
 
     /// <summary>Where the open card was asked to go: under <c>Below</c>, or above the line whose top is <c>LineTop</c>.</summary>
@@ -101,6 +98,7 @@ public sealed class QuickDocCard
             MaxWidth = PopupFrame.Medium,
             Padding = new Thickness(0),
             Child = layout,
+            Focusable = true,
             IsHitTestVisible = true,
             IsVisible = false,
             ClipToBounds = false,
@@ -109,12 +107,18 @@ public sealed class QuickDocCard
         // Placed again as its size changes after it shows (its fixes or links landing), so it stays inside the editor.
         frame.SizeChanged += (_, e) => FollowSize(e.NewSize);
 
+        frame.GotFocus += (_, e) =>
+        {
+            if (e.Source != frame)
+            {
+                ClearStepped();
+            }
+        };
         frame.AddHandler(InputElement.KeyDownEvent, OnCardKeyDown, RoutingStrategies.Bubble);
         frame.PropertyChanged += (_, e) =>
         {
             if (e.Property == InputElement.IsKeyboardFocusWithinProperty && e.NewValue is false)
             {
-                keysTaken = false;
                 ClearStepped();
             }
         };
@@ -194,7 +198,6 @@ public sealed class QuickDocCard
         Problems = problems;
         ProblemsNote = problems.Count > 0 ? problemsNote : null;
         IsSticky = sticky;
-        keysTaken = false;
         ClearStepped();
         closeGeneration++;
 
@@ -395,8 +398,6 @@ public sealed class QuickDocCard
         {
             return;
         }
-        keysTaken = true;
-        frame.Focusable = true;
         scroller.Focus();
         if (!frame.IsKeyboardFocusWithin)
         {
@@ -409,7 +410,7 @@ public sealed class QuickDocCard
 
     private void OnCardKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Handled || !keysTaken || !IsOpen || !frame.IsKeyboardFocusWithin)
+        if (e.Handled || !IsOpen || !frame.IsKeyboardFocusWithin)
         {
             return;
         }
@@ -478,14 +479,14 @@ public sealed class QuickDocCard
                     targets.Add(new StepTarget(block, link, null));
                 }
             }
-            else if (visual is Button { IsVisible: true } button)
+            else if (visual is Button { IsEffectivelyVisible: true, IsEffectivelyEnabled: true, Focusable: true } button)
             {
                 targets.Add(new StepTarget(null, -1, button));
             }
         }
         foreach (Visual visual in footerBar.GetVisualDescendants())
         {
-            if (visual is Button { IsVisible: true } button)
+            if (visual is Button { IsEffectivelyVisible: true, IsEffectivelyEnabled: true, Focusable: true } button)
             {
                 targets.Add(new StepTarget(null, -1, button));
             }
@@ -500,9 +501,11 @@ public sealed class QuickDocCard
         {
             return;
         }
-        int current = steppedButton is { } heldButton ? targets.FindIndex(t => ReferenceEquals(t.Button, heldButton))
-            : steppedBlock is { } heldBlock && steppedAt >= 0 ? targets.FindIndex(t => ReferenceEquals(t.Block, heldBlock) && t.Link == steppedAt)
-            : -1;
+        int current = targets.FindIndex(t => t.Button?.IsFocused == true);
+        if (current < 0 && steppedBlock is { } heldBlock)
+        {
+            current = targets.FindIndex(t => ReferenceEquals(t.Block, heldBlock) && t.Link == steppedAt);
+        }
         int next = current < 0
             ? direction > 0 ? 0 : targets.Count - 1
             : (current + direction + targets.Count) % targets.Count;
@@ -520,8 +523,8 @@ public sealed class QuickDocCard
         }
         else if (target.Button is { } button)
         {
-            steppedButton = button;
-            button.Focus();
+            button.Focus(NavigationMethod.Tab);
+            button.BringIntoView();
         }
     }
 
@@ -533,7 +536,6 @@ public sealed class QuickDocCard
         }
         steppedBlock = null;
         steppedAt = -1;
-        steppedButton = null;
     }
 
     /// <summary>Scrolls the card so the stepped-to link stands in sight.</summary>
@@ -587,7 +589,6 @@ public sealed class QuickDocCard
 
     public void Close()
     {
-        keysTaken = false;
         ClearStepped();
         closeGeneration++;
         bool returnFocus = frame.IsKeyboardFocusWithin;
@@ -685,14 +686,8 @@ public sealed class QuickDocCard
                 MarkerKind.Info => TokenKeys.Editor_Info,
                 _ => TokenKeys.Editor_Warning,
             }));
-            SelectableTextBlock said = new()
-            {
-                Text = problem.Said,
-                FontWeight = FontWeight.SemiBold,
-                TextWrapping = TextWrapping.Wrap,
-            };
-            said.Bind(TextElement.ForegroundProperty, said.GetResourceObservable(TokenKeys.Text));
-            StackPanel words = new() { Spacing = Gaps.Hair, Children = { said } };
+            StackPanel words = new() { Spacing = Gaps.Hair };
+            AddMessage(words, problem.Said);
             if (problem.Code is { Length: > 0 } code)
             {
                 words.Children.Add(Muted(code));
@@ -704,6 +699,40 @@ public sealed class QuickDocCard
             list.Children.Add(Muted(note));
         }
         return list;
+    }
+
+    // From Passenger d97d75a0f src/Passenger.App/Debugging/ExceptionCard.cs, MIT (notices/Passenger/LICENSE).
+    private static void AddMessage(StackPanel words, string text)
+    {
+        const int firstLines = 5;
+        SelectableTextBlock message = new()
+        {
+            Text = text,
+            FontWeight = FontWeight.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = firstLines,
+        };
+        message.Bind(TextElement.ForegroundProperty, message.GetResourceObservable(TokenKeys.Text));
+        ToolTip.SetServiceEnabled(message, false);
+        Button toggle = PopupFrame.Action("Show Whole Message", Toggle);
+        toggle.HorizontalAlignment = HorizontalAlignment.Left;
+        toggle.IsVisible = false;
+        message.SizeChanged += (_, _) =>
+        {
+            var lines = message.TextLayout.TextLines;
+            toggle.IsVisible = message.MaxLines == 0 || lines.Count > 0
+                && (lines[^1].HasCollapsed || lines[^1].FirstTextSourceIndex + lines[^1].Length < text.Length);
+        };
+        words.Children.Add(message);
+        words.Children.Add(toggle);
+
+        void Toggle(Button action)
+        {
+            bool expand = message.MaxLines != 0;
+            message.MaxLines = expand ? 0 : firstLines;
+            action.Content = expand ? "Show First Lines" : "Show Whole Message";
+        }
     }
 
     private TextBlock Muted(string text)
@@ -966,7 +995,7 @@ public sealed class QuickDocCard
         Uri? sourceUri = !string.IsNullOrWhiteSpace(doc.SourceTarget) ? TryActionableUri(doc.SourceTarget) : null;
         FooterText = label ?? string.Empty;
 
-        DockPanel row = new() { HorizontalSpacing = Gaps.Small };
+        Grid row = new() { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = Gaps.Small };
 
         // Right-aligned compact action buttons (Go to Declaration + Copy), matching IDEA's bottom-right controls.
         StackPanel actions = new()
@@ -974,7 +1003,7 @@ public sealed class QuickDocCard
             Orientation = Orientation.Horizontal,
             Spacing = Gaps.Hair,
             VerticalAlignment = VerticalAlignment.Center,
-            [DockPanel.DockProperty] = Dock.Right,
+            [Grid.ColumnProperty] = 1,
         };
 
         if (canGoToDeclaration)
@@ -984,14 +1013,15 @@ public sealed class QuickDocCard
                 Close();
                 GoToDeclarationRequested?.Invoke();
             });
+            go.Focusable = true;
             go.Classes.Add(StyleClasses.Small);
             actions.Children.Add(go);
         }
 
         Button copy = ToolButtons.Of(IconKeys.Copy, "Copy Documentation", CopyToClipboard);
+        copy.Focusable = true;
         copy.Classes.Add(StyleClasses.Small);
         actions.Children.Add(copy);
-        row.Children.Add(actions);
 
         if (!string.IsNullOrWhiteSpace(label))
         {
@@ -1040,6 +1070,7 @@ public sealed class QuickDocCard
             });
         }
 
+        row.Children.Add(actions);
         footerBar.Child = row;
         footerBar.IsVisible = true;
     }

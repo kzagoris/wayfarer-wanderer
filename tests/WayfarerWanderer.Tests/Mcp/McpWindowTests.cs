@@ -148,7 +148,8 @@ public class McpWindowTests
             AssertHasParameters(tools, McpTools.ReplaceInFiles, "project");
             AssertHasParameters(tools, McpTools.Rename, "renameFiles", "force");
             AssertHasParameters(tools, McpTools.ApplyCodeAction, "choice", "name");
-            AssertHasParameters(tools, McpTools.BreakpointSet, "path", "line");
+            AssertHasParameters(tools, McpTools.BreakpointSet, "path", "line", "condition", "hitCondition", "logMessage",
+                "suspend", "enabled", "temporary", "exception", "caught", "uncaught", "method");
             JsonElement breakpointSchema = tools.Single(t => t.Name == McpTools.BreakpointSet).ProtocolTool.InputSchema;
             string[] required = breakpointSchema.TryGetProperty("required", out JsonElement requiredBySchema)
                 ? [.. requiredBySchema.EnumerateArray().Select(p => p.GetString() ?? string.Empty)]

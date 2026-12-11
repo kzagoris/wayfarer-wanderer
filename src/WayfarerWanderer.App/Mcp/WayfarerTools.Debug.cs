@@ -1,3 +1,4 @@
+using WayfarerWanderer.App.Debugging;
 using System.ComponentModel;
 using System.Globalization;
 using ModelContextProtocol.Server;
@@ -13,39 +14,61 @@ namespace WayfarerWanderer.App.Mcp;
 public sealed partial class WayfarerTools
 {
     [McpServerTool(Name = McpTools.BreakpointSet, Title = "Set a breakpoint", Destructive = true), Description(
-        "Sets or (with remove true) removes a line breakpoint at path:line (counting from 1), without switching the active " +
-        "editor tab. Bound immediately if a debug session is running. Returns the breakpoints currently set in that file.")]
+        "Set or remove a breakpoint by path and one-based line, exception (full name or Any exception), or method " +
+        "(package.Type.method optionally followed by parameter types in parentheses). Conditions use Java. " +
+        "hitCondition takes N, ==N, >=N or %N. logMessage expands {expressions}. Logs continue unless suspend is true. Omitted settings are kept. Use empty strings to clear expressions.")]
     public Task<IReadOnlyList<BreakpointInfo>> SetBreakpoint(
-        string? path = null,
-        int? line = null,
-        bool remove = false,
+        string? path = null, int? line = null, bool remove = false, string? condition = null, string? hitCondition = null,
+        string? logMessage = null, bool? suspend = null, bool? enabled = null, bool? temporary = null,
+        string? exception = null, bool? caught = null, bool? uncaught = null, string? method = null,
         CancellationToken cancel = default) => OnUi<IReadOnlyList<BreakpointInfo>>(cancel, async () =>
     {
-        if (path is null || line is null)
+        var model = window.Breakpoints.Model;
+        string? full = null;
+        Breakpoint point;
+        if (exception != null || method != null)
         {
-            throw new ArgumentException("A line breakpoint takes path and line");
-        }
-        string full = Resolve(Named(path));
-        if (line < 1)
-        {
-            throw new ArgumentException($"Line {line} is invalid: lines count from 1");
-        }
-        if (!remove)
-        {
-            string[] lines = await LinesOfAsync(full, cancel);
-            LineIn(lines, full, line.Value);
-            window.Breakpoints.Set(full, line.Value - 1);
+            if (path != null || line != null || exception != null && method != null || temporary == true)
+                throw new ArgumentException("Choose one location. Only line breakpoints may be temporary.");
+            if (exception != null)
+            {
+                var thrown = model.All.OfType<ExceptionBreakpoint>().FirstOrDefault(p => p.Name == exception) ?? new(exception);
+                if (string.IsNullOrWhiteSpace(exception) || !remove && !(caught ?? thrown.Caught) && !(uncaught ?? thrown.Uncaught))
+                    throw new ArgumentException("Give an exception type and select caught or uncaught.");
+                thrown.Caught = caught ?? thrown.Caught;
+                thrown.Uncaught = uncaught ?? thrown.Uncaught;
+                point = thrown;
+            }
+            else
+            {
+                if (!method!.Split('(')[0].Contains('.')) throw new ArgumentException("Give Type.method");
+                point = model.All.OfType<MethodBreakpoint>().FirstOrDefault(p => p.Name == method) ?? new MethodBreakpoint(method);
+            }
         }
         else
         {
-            window.Breakpoints.Remove(full, line.Value - 1);
+            if (path == null || line == null) throw new ArgumentException("A line breakpoint takes path and line");
+            full = Resolve(Named(path));
+            if (line < 1) throw new ArgumentException($"Line {line} is invalid: lines count from 1");
+            if (!remove) LineIn(await LinesOfAsync(full, cancel), full, line.Value);
+            var here = model.In(full).FirstOrDefault(p => p.Line == line - 1) ?? new(full, line.Value - 1);
+            here.Temporary = temporary ?? here.Temporary;
+            point = here;
         }
-        int[] current = window.Breakpoints.LinesFor(full);
-        if (window.Session is { IsDebugging: true } session)
+        if (remove) model.Remove(point);
+        else
         {
-            await session.UpdateBreakpointsAsync(full, current);
+            point.Apply(point.Capture() with
+            {
+                Condition = condition ?? point.Condition, HitCondition = hitCondition ?? point.HitCondition,
+                LogMessage = logMessage ?? point.LogMessage, Enabled = enabled ?? point.Enabled,
+                Suspend = suspend ?? (logMessage == null ? point.Suspend : string.IsNullOrWhiteSpace(logMessage)),
+            });
+            if (model.All.Contains(point)) model.Change();
+            else model.Add(point);
         }
-        return [.. current.Select(l => new BreakpointInfo(Relative(full), l, Enabled: true))];
+        if (window.Session is { } session) await session.SendingBreakpoints;
+        return AllBreakpoints(full);
     });
 
     [McpServerTool(Name = McpTools.DebugStart, Title = "Debug a configuration", Destructive = true), Description(
@@ -185,7 +208,7 @@ public sealed partial class WayfarerTools
     [McpServerTool(Name = McpTools.DebugState, Title = "Where the debugger is", ReadOnly = true), Description(
         "The debugger's state and, while paused, the stop: reason, thread, frames and top frame's variables. With reference " +
         "(a variable's or debug_evaluate's reference > 0), expands that object's fields or array elements. With of breakpoints, " +
-        "lists every line breakpoint currently set.")]
+        "lists all breakpoint kinds, settings and binding status.")]
     public Task<object> GetDebugState(
         string? session = null,
         string? of = null,
@@ -400,6 +423,7 @@ public sealed partial class WayfarerTools
         List<VariableInfo> variables = [.. pause.Variables.Select(v => ToVariableInfo(v, v.Name))];
         string statusPaused = pause.Reason switch
         {
+            "exception" => pause.Exception ?? "Paused on an exception",
             "breakpoint" => $"Paused at breakpoint{(location is null ? string.Empty : $" {location}")}",
             "step" => $"Paused after step{(location is null ? string.Empty : $" at {location}")}",
             "pause" => $"Paused{(location is null ? string.Empty : $" at {location}")}",
@@ -426,10 +450,15 @@ public sealed partial class WayfarerTools
         };
     }
 
-    private IReadOnlyList<BreakpointInfo> AllBreakpoints() =>
-        [.. window.Breakpoints.Snapshot()
-            .OrderBy(pair => pair.Key, PathNames.Comparer)
-            .SelectMany(pair => pair.Value.Select(l => new BreakpointInfo(Relative(pair.Key), l, Enabled: true)))];
+    private IReadOnlyList<BreakpointInfo> AllBreakpoints(string? path = null) =>
+        [.. window.Breakpoints.Model.All.Where(p => path == null || p is LineBreakpoint l && PathNames.Same(l.Path, path))
+            .Select(p =>
+            {
+                var b = p.Capture();
+                return new BreakpointInfo(b.Path == null ? null : Relative(b.Path), b.Line, b.Enabled, p.Status,
+                    b.Exception ? b.Name : null, b.Exception ? null : b.Name, b.Condition, b.HitCondition, b.LogMessage,
+                    p.Suspend, b.Temporary, b.Exception ? b.Caught : null, b.Exception ? b.Uncaught : null);
+            }).OrderBy(p => p.Path).ThenBy(p => p.Line)];
 
     private static VariableInfo ToVariableInfo(JvmDebugVariable variable, string? expression)
     {
@@ -439,7 +468,8 @@ public sealed partial class WayfarerTools
 }
 
 /// <summary>A breakpoint as breakpoint_set and debug_state of breakpoints report it.</summary>
-public sealed record BreakpointInfo(string Path, int Line, bool Enabled);
+public sealed record BreakpointInfo(string? Path, int Line, bool Enabled, string Status, string? Exception, string? Method,
+    string? Condition, string? HitCondition, string? LogMessage, bool Suspend, bool Temporary, bool? Caught, bool? Uncaught);
 
 /// <summary>The debugger's state as debug_start, debug_state, debug_step, debug_continue and debug_pause report it.</summary>
 public sealed record DebugSnapshot(

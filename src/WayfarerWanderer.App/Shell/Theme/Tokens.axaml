@@ -1,4 +1,4 @@
-<!-- From Passenger 8a1df7e4 src/Passenger.App/Theme/Tokens.axaml, MIT (notices/Passenger/LICENSE). -->
+<!-- From Passenger d97d75a0f src/Passenger.App/Theme/Tokens.axaml, MIT (notices/Passenger/LICENSE). -->
 <!-- Taken from v0.5.1: the chosen mark's Selected read. Left at the stamp: the tokens of parts Wayfarer has not
      taken. -->
 <ResourceDictionary xmlns="https://github.com/avaloniaui"
@@ -106,7 +106,7 @@
             <SolidColorBrush x:Key="Passenger.Hover" Color="#14A6C2FF" />
             <SolidColorBrush x:Key="Passenger.Selected" Color="#24A6C2FF" />
             <SolidColorBrush x:Key="Passenger.RowSelected" Color="#1B3366" />
-            <SolidColorBrush x:Key="Passenger.ChosenMark" Color="#5B8DFF" read:Mark="Panel Frame Popup List Hover RowSelected Selected Selected/Frame Selected/Popup Tab.Active Stripe.Selected" />
+            <SolidColorBrush x:Key="Passenger.ChosenMark" Color="#5B8DFF" read:Mark="Panel Frame Popup List Hover RowSelected Selected Selected/Frame Selected/Popup Tab.Active Stripe.Selected Editor.Background" />
             <SolidColorBrush x:Key="Passenger.Accent" Color="#FFBE50" read:Mark="Panel" />
             <SolidColorBrush x:Key="Passenger.AccentHover" Color="#F2AE3D" />
             <SolidColorBrush x:Key="Passenger.AccentPressed" Color="#E09B28" />

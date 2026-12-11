@@ -1,4 +1,4 @@
-// From Passenger 213a9ba5 src/Passenger.App/PopupFrame.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger d97d75a0f src/Passenger.App/PopupFrame.cs, MIT (notices/Passenger/LICENSE).
 using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;
@@ -17,6 +17,18 @@ namespace WayfarerWanderer.App.Shell;
 /// width and room from here, never a number of its own.</summary>
 public static class PopupFrame
 {
+    /// <summary>A link that takes the keys and runs its action on Enter.</summary>
+    public static Button Action(string words, Action<Button> act)
+    {
+        Button action = new() { Classes = { StyleClasses.Link, StyleClasses.Caption }, Content = words };
+        action.Click += (_, e) =>
+        {
+            e.Handled = true;
+            act(action);
+        };
+        return action;
+    }
+
     /// <summary>A name to type (New Branch, Stash Changes, Rename, Find Shortcut).</summary>
     public const double Narrow = 360;
 

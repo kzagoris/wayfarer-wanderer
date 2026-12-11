@@ -35,12 +35,12 @@ public sealed partial class EditorWindow
     private readonly StackPanel windowButtons = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(10, 0, 0, 0), IsVisible = false };
     private readonly Button maximizeButton = new() { Classes = { StyleClasses.WindowButton } };
     private readonly Shape maximizeGlyph = new() { Data = Geometry.Parse(RestoredGlyph) };
-    private readonly TextBlock projectName = new() { Classes = { StyleClasses.ProjectName }, Text = NoProject, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 240, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly TextBlock projectName = new() { Classes = { StyleClasses.ProjectName }, Text = NoProject, VerticalAlignment = VerticalAlignment.Center, MaxWidth = ToolbarRow.WidgetWordsMost, TextTrimming = TextTrimming.CharacterEllipsis };
     // The project's initials, as Shell.axaml's Border.initials.small draws them on the title bar's own colours.
     private readonly TextBlock projectBadgeText = new() { Classes = { StyleClasses.BadgeText } };
     private readonly Border projectBadge = new() { Classes = { StyleClasses.Initials, StyleClasses.Small }, VerticalAlignment = VerticalAlignment.Center, IsVisible = false };
-    private readonly TextBlock vcsName = new() { Text = NoVcs, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly TextBlock runConfigName = new() { Text = NoConfiguration, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 200, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly TextBlock vcsName = new() { Text = NoVcs, MaxWidth = ToolbarRow.WidgetWordsMost, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly TextBlock runConfigName = new() { Text = NoConfiguration, VerticalAlignment = VerticalAlignment.Center, MaxWidth = ToolbarRow.WidgetWordsMost, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly DispatcherTimer toolbarFollows = new() { Interval = TimeSpan.FromMilliseconds(300) };
 
     private const string NoProject = "No project";
@@ -64,27 +64,30 @@ public sealed partial class EditorWindow
     /// <summary>The toolbar made: its groups, its widgets' menus, and the title bar it becomes where the system allows.</summary>
     private Control Toolbar()
     {
-        // Each widget's least, which it gives way to as the toolbar narrows: as wide as its words meanwhile.
-        ShrinkingRow.SetLeast(ProjectWidget, 80);
-        ShrinkingRow.SetLeast(VcsWidget, 76);
-        ShrinkingRow.SetLeast(RunConfigWidget, 52);
+        // A trimmed label can measure shorter than its slot. Keep the whole slot for the widget and its content.
+        foreach (Button widget in new[] { ProjectWidget, VcsWidget, RunConfigWidget })
+        {
+            ShrinkingRow.SetLeast(widget, ToolbarRow.ReadableLeast);
+            widget.HorizontalAlignment = HorizontalAlignment.Stretch;
+            widget.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        }
         AddMainMenu();
         menuButton.Focusable = true;
 
         projectBadge.Child = projectBadgeText;
         ProjectWidget.Content = new DockPanel { Children = { Docked(projectBadge, Dock.Left), Docked(Chevron(), Dock.Right), projectName } };
-        ToolTip.SetTip(ProjectWidget, "Open, make or close a project");
+        TrimmedTip.Set(ProjectWidget, "Open, make or close a project");
         AutomationProperties.SetLabeledBy(ProjectWidget, projectName);
         ProjectWidget.Click += (_, _) => ShowWidgetMenu(ProjectWidget, ProjectMenu());
 
         PathIcon branch = IconOf(IconKeys.Branch);
         branch.Margin = new Thickness(0, 0, 6, 0);
         VcsWidget.Content = new DockPanel { Children = { Docked(branch, Dock.Left), Docked(Chevron(), Dock.Right), vcsName } };
-        ToolTip.SetTip(VcsWidget, NoVcs);
+        TrimmedTip.Set(VcsWidget, NoVcs);
         VcsWidget.Click += (_, _) => ShowWidgetMenu(VcsWidget, VcsMenu());
 
         RunConfigWidget.Content = new DockPanel { Children = { Docked(Chevron(), Dock.Right), runConfigName } };
-        ToolTip.SetTip(RunConfigWidget, "Run configuration");
+        TrimmedTip.Set(RunConfigWidget, "Run configuration");
         ShrinkingRow.SetGoesWhole(RunConfigWidget, true);
         RunConfigWidget.Click += (_, _) => ShowWidgetMenu(RunConfigWidget, RunConfigurationMenu());
 
@@ -236,13 +239,13 @@ public sealed partial class EditorWindow
             projectName.Text = name;
             projectBadgeText.Text = Badge(name);
             projectBadge.IsVisible = root is not null;
-            ToolTip.SetTip(ProjectWidget, root ?? "Open, make or close a project");
+            TrimmedTip.Set(ProjectWidget, root ?? "Open, make or close a project");
         }
         string vcs = Vcs.Repository is null ? NoVcs : Vcs.Branch ?? "Detached HEAD";
         if (vcsName.Text != vcs)
         {
             vcsName.Text = vcs;
-            ToolTip.SetTip(VcsWidget, Vcs.Repository is null ? NoVcs : $"Git branch: {vcs}");
+            TrimmedTip.Set(VcsWidget, Vcs.Repository is null ? NoVcs : $"Git branch: {vcs}");
         }
         JvmLaunchConfiguration? launch = CurrentLaunch();
         GradleRunConfiguration? gradleRun = SelectedGradleRun();
@@ -253,7 +256,7 @@ public sealed partial class EditorWindow
         {
             runConfigName.Text = configuration;
         }
-        ToolTip.SetTip(RunConfigWidget, gradleRun?.Task ?? launch?.MainClass ?? "Run configuration");
+        TrimmedTip.Set(RunConfigWidget, gradleRun?.Task ?? launch?.MainClass ?? "Run configuration");
         FollowActionButtons();
     }
 

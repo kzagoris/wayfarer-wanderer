@@ -153,7 +153,27 @@ public sealed class McpBuildTests
             JsonElement bpList = McpWindowTests.Json(bpAdded);
             Assert.Equal(1, bpList.GetArrayLength());
             Assert.Equal(6, bpList[0].GetProperty("line").GetInt32());
+            Assert.True(bpList[0].GetProperty("enabled").GetBoolean(), bpList.GetRawText());
+            Assert.True(bpList[0].GetProperty("suspend").GetBoolean(), bpList.GetRawText());
+            Assert.Equal("Enabled", bpList[0].GetProperty("status").GetString());
             Assert.Equal(prefixPath, window.SourcePath);
+
+            await McpWindowTests.CallAsync(agent, McpTools.BreakpointSet, new()
+            {
+                ["path"] = mainRel, ["line"] = 6, ["condition"] = "greeting != null",
+                ["logMessage"] = "hello {greeting}", ["hitCondition"] = "1",
+            });
+            var disabled = McpWindowTests.Json(await McpWindowTests.CallAsync(agent, McpTools.BreakpointSet,
+                new() { ["path"] = mainRel, ["line"] = 6, ["enabled"] = false }))[0];
+            Assert.False(disabled.GetProperty("suspend").GetBoolean());
+            Assert.Equal("Off", disabled.GetProperty("status").GetString());
+            Assert.Equal("greeting != null", disabled.GetProperty("condition").GetString());
+            Assert.Equal("1", disabled.GetProperty("hitCondition").GetString());
+            Assert.Equal("hello {greeting}", disabled.GetProperty("logMessage").GetString());
+            await McpWindowTests.CallAsync(agent, McpTools.BreakpointSet, new()
+            {
+                ["path"] = mainRel, ["line"] = 6, ["enabled"] = true, ["suspend"] = true,
+            });
 
             CallToolResult allBps = await McpWindowTests.CallAsync(agent, McpTools.DebugState, new() { ["of"] = "breakpoints" });
             Assert.Contains(McpWindowTests.Json(allBps).EnumerateArray(), b =>
@@ -165,7 +185,9 @@ public sealed class McpBuildTests
                 ["waitSeconds"] = 90,
             }, TimeSpan.FromMinutes(3));
             JsonElement startJson = McpWindowTests.Json(started);
-            Assert.Equal("paused", startJson.GetProperty("state").GetString());
+            Assert.True(startJson.GetProperty("state").GetString() == "paused",
+                $"{startJson} {window.DebugTool.Console.Text} {string.Join(", ", window.Breakpoints.Model.All.Select(p => p.Status))}");
+            Assert.Contains("hello Hello, Wayfarer", window.DebugTool.Console.Text);
             Assert.Contains("Main.java:6", startJson.GetProperty("location").GetString() ?? string.Empty, StringComparison.Ordinal);
             Assert.True(startJson.GetProperty("frames").GetArrayLength() >= 1);
             Assert.Contains(startJson.GetProperty("variables").EnumerateArray(), v =>

@@ -125,16 +125,19 @@ public sealed partial class EditorWindow
     /// <summary>A file opened: its bookmarks move with its text, and its ribbons show.</summary>
     private void FollowBookmarks(OpenDocument document)
     {
-        if (Session is not { } session || followedMarks.ContainsKey(document))
+        var session = Session;
+        if (followedMarks.ContainsKey(document))
         {
             return;
         }
-        session.Bookmarks.Attach(document.Path, document.Document);
-        EventHandler<DocumentChangedEventArgs> follow = (_, _) =>
+        Breakpoints.Model.Attach(document.Path, document.Document);
+        session?.Bookmarks.Attach(document.Path, document.Document);
+        EventHandler<DocumentChangedEventArgs> follow = (_, change) =>
         {
             if (Session == session)
             {
-                session.Bookmarks.Follow(document.Path);
+                Breakpoints.Model.Follow(document.Path, change);
+                session?.Bookmarks.Follow(document.Path);
             }
         };
         document.Document.Changed += follow;
@@ -149,6 +152,7 @@ public sealed partial class EditorWindow
         {
             document.Document.Changed -= follow;
         }
+        Breakpoints.Model.Detach(document.Path);
         Session?.Bookmarks.Detach(document.Path);
     }
 

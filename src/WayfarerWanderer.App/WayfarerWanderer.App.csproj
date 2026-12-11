@@ -39,6 +39,7 @@
                                ../../vendor/passenger/src/Passenger.Languages/TextMate/Grammars/groovy.tmLanguage.json;
                                ../../vendor/passenger/src/Passenger.Languages/TextMate/Grammars/xml.tmLanguage.json;
                                ../../vendor/passenger/src/Passenger.Languages/TextMate/Grammars/yaml*.tmLanguage.json;
+                               ../../vendor/passenger/src/Passenger.Languages/TextMate/Grammars/graphql.tmLanguage.json;
                                ../../vendor/passenger/src/Passenger.Languages/TextMate/Grammars/ini.tmLanguage.json;
                                ../../vendor/passenger/src/Passenger.Languages/TextMate/Grammars/JSON.tmLanguage.json;
                                ../../vendor/passenger/src/Passenger.Languages/TextMate/Grammars/markdown.tmLanguage.json;

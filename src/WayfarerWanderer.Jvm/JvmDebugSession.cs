@@ -46,6 +46,7 @@ public sealed record JvmDebugPause(IReadOnlyList<JvmDebugFrame> Frames, IReadOnl
 {
     public long ThreadId { get; init; }
 
+    public string? Exception { get; init; }
     public string Reason { get; init; } = string.Empty;
 
     public IReadOnlyList<JvmDebugThread> Threads { get; init; } = [];
@@ -59,7 +60,7 @@ public sealed record JvmDebugPause(IReadOnlyList<JvmDebugFrame> Frames, IReadOnl
 /// the request that starts them, breakpoints set before the session is ready are held and set after, and a wait for a
 /// stop or the end returns once either has happened. The DAP conversation is a seam (<see cref="IDapTransportFactory"/>),
 /// so a test drives the whole session in memory without a JDK.</summary>
-public sealed class JvmDebugSession : IAsyncDisposable
+public sealed partial class JvmDebugSession : IAsyncDisposable
 {
     private readonly SemaphoreSlim lifecycle = new(1);
     private readonly CancellationTokenSource stopping = new();
@@ -137,7 +138,7 @@ public sealed class JvmDebugSession : IAsyncDisposable
 
             // The adapter listens and the target connects out to it, so the target never exposes a
             // JDWP port. The adapter accepts one connection and then stops listening.
-            dap.OnEvent<JsonElement>("stopped", body => _ = InspectAsync(dap, body));
+            Listen(dap);
             dap.Start();
             await dap.RequestAsync("initialize", InitializeArguments, cancel).ConfigureAwait(false);
             var listening = await dap.RequestAsync<JsonElement>("listen", new { }, cancel).ConfigureAwait(false);
@@ -162,6 +163,7 @@ public sealed class JvmDebugSession : IAsyncDisposable
             await attach.ConfigureAwait(false);
             foreach (var (path, lines) in breakpoints)
                 await SetBreakpointsAsync(dap, path, lines, cancel).ConfigureAwait(false);
+            await SyncAsync(dap, cancel).ConfigureAwait(false);
             await dap.RequestAsync("configurationDone", new { }, cancel).ConfigureAwait(false);
             await MarkReadyAsync(dap, cancel).ConfigureAwait(false);
             _ = ObserveEndAsync(exited, TransportCompletion());
@@ -192,7 +194,7 @@ public sealed class JvmDebugSession : IAsyncDisposable
         {
             DapConnection dap = await ConnectAsync(snapshot, cancel).ConfigureAwait(false);
             TaskCompletionSource terminated = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            dap.OnEvent<JsonElement>("stopped", body => _ = InspectAsync(dap, body));
+            Listen(dap);
             dap.OnEvent<JsonElement>("terminated", _ =>
             {
                 remoteTerminated = true;
@@ -206,6 +208,7 @@ public sealed class JvmDebugSession : IAsyncDisposable
             await dap.RequestAsync("attach", new { host = host.Trim(), port, timeout = clampedTimeout, sourcePaths = roots }, cancel).ConfigureAwait(false);
             foreach (var (path, lines) in breakpoints)
                 await SetBreakpointsAsync(dap, path, lines, cancel).ConfigureAwait(false);
+            await SyncAsync(dap, cancel).ConfigureAwait(false);
             await dap.RequestAsync("configurationDone", new { }, cancel).ConfigureAwait(false);
             await MarkReadyAsync(dap, cancel).ConfigureAwait(false);
             _ = ObserveEndAsync(terminated.Task, TransportCompletion());
@@ -250,6 +253,7 @@ public sealed class JvmDebugSession : IAsyncDisposable
             pending = [.. pendingBreakpoints];
             pendingBreakpoints.Clear();
         }
+        await SyncAsync(dap, cancel).ConfigureAwait(false);
         foreach (var (path, lines) in pending)
             await SetBreakpointsAsync(dap, path, lines, cancel).ConfigureAwait(false);
     }
@@ -417,6 +421,7 @@ public sealed class JvmDebugSession : IAsyncDisposable
                 JvmDebugPause pause = new(frames, [.. variables.Select(v => $"{v.Name} = {v.Value}")])
                 {
                     ThreadId = id,
+                    Exception = stopped.TryGetProperty("description", out var type) ? type.GetString() + (stopped.TryGetProperty("text", out var text) && text.GetString() is { Length: > 0 } detail ? ": " + detail : "") : null,
                     Reason = stopped.TryGetProperty("reason", out var reason) ? reason.GetString() ?? "" : "",
                     Threads = threads,
                     Variables = variables,

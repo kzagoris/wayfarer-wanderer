@@ -149,12 +149,21 @@ Studio, VS Code, and Emacs keymaps are included as well.
   <img src="docs/readme/keymap.webp" width="560" alt="Settings, Keymap page with IntelliJ IDEA chosen: Build Current Module is Ctrl+F9, Back is Ctrl+Alt+Left, Branches is Ctrl+Shift+backtick.">
 </p>
 
+Press **Quick Documentation** again to focus the card. Use <kbd>Tab</kbd> and <kbd>Shift</kbd>+<kbd>Tab</kbd>
+to move between links and actions, then <kbd>Enter</kbd> to activate one. Long diagnostics offer **Show Whole Message**.
+
 ### Debugging with inline values
 
 Set a breakpoint with <kbd>Ctrl</kbd>+<kbd>F8</kbd>, start a debug session with
 <kbd>Shift</kbd>+<kbd>F9</kbd> (or attach to an already-running JVM over JDWP via **Run › Attach to JVM…**), and step through code using <kbd>F8</kbd> and <kbd>F7</kbd>. When
 execution pauses, the Debug tab lists the call stack and local variables while the editor displays
 variable values inline next to each line.
+
+Right-click a breakpoint or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F8</kbd> on its line to edit it.
+Set a Java condition (also in Kotlin), a hit count such as `%5`, or a log message like `count = {count}`.
+Clear **Suspend** to log and continue. **Remove once hit** makes a breakpoint temporary.
+Breakpoints follow edits and are saved per folder. **Run › View Breakpoints** also manages method entry
+and exit, caught and uncaught exceptions, and muting. Use the Run menu to import or export JSON.
 
 <p align="center">
   <img src="docs/readme/debugger.webp" width="100%" alt="Paused at a breakpoint on line 10 of Main.java. Inline values show name = Wanderer and line = Hello, Wanderer. The Debug tab lists the frame main:10 and the locals args, travellers, name and line.">
@@ -183,6 +192,10 @@ module in the project tree opens it here.
 <p align="center">
   <img src="docs/readme/project-structure.webp" width="760" alt="Project Structure, Modules page, with the app module chosen: its JDK is temurin-24 at language level 17, and the Sources tab lists app/src/main/java as Sources, resources as Resources, and the test folders as Tests and Test Resources.">
 </p>
+
+### GraphQL
+
+Wayfarer colours GraphQL operations and schemas in `.graphql`, `.gql` and `.graphqls` files and opens `.graphqlrc` as YAML.
 
 ### Git files
 

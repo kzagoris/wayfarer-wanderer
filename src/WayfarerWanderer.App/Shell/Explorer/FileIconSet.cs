@@ -1,4 +1,4 @@
-// From Passenger 8a1df7e4 src/Passenger.App/Explorer/FileIconSet.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger d97d75a0f src/Passenger.App/Explorer/FileIconSet.cs, MIT (notices/Passenger/LICENSE).
 namespace WayfarerWanderer.App.Shell.Explorer;
 
 /// <summary>A shape of Passenger's file icons (<c>FileIcon.*</c>, Theme/FileIconSet.axaml) in one of their colours
@@ -132,6 +132,8 @@ public static class FileIconSet
         ("nuxt.config.", new("Nuxt", Green)),
         ("babel.config.", new("Babel", Yellow)),
         (".babelrc", new("Babel", Yellow)),
+        (".graphqlrc", new("GraphQL", Pink)),
+        ("graphql.config.", new("GraphQL", Pink)),
         ("svelte.config.", new("Svelte", Red)),
         ("tsconfig", new("Config", Blue)),
         ("jsconfig", new("ConfigJs", Yellow)),
@@ -223,6 +225,7 @@ public static class FileIconSet
         [".db"] = new("SQLite", Blue),
         [".graphql"] = new("GraphQL", Pink),
         [".gql"] = new("GraphQL", Pink),
+        [".graphqls"] = new("GraphQL", Red),
         [".prisma"] = new("Prisma", Blue),
         [".http"] = new("Code", Red),
         [".rest"] = new("Code", Red),

@@ -12,7 +12,7 @@ and under what terms. The licence texts it refers to are beside it: `MIT.txt`, `
 
 ## TextMate grammars
 
-The grammars are embedded in the application. Each is a file of Visual Studio Code's own extensions
+The grammars are embedded in the application. Most come from Visual Studio Code's own extensions
 (https://github.com/microsoft/vscode, MIT, Copyright (c) 2015 - present Microsoft Corporation), unchanged, from the
 project its header names:
 
@@ -28,6 +28,8 @@ project its header names:
   bundle textmate/xml.tmbundle, under the TextMate bundle licence below.
 - `JSON.tmLanguage.json` (VS Code 1.144.0, `extensions/json`): from microsoft/vscode-JSON.tmLanguage
   (https://github.com/microsoft/vscode-JSON.tmLanguage), MIT, Copyright (c) 2015 simonzack, zertosh, benvie.
+- `graphql.tmLanguage.json` from [graphql/graphiql](https://github.com/graphql/graphiql/tree/53c2c605/packages/vscode-graphql-syntax),
+  vscode-graphql-syntax 2.0.0, unchanged. MIT, Copyright (c) 2021 GraphQL Contributors.
 - `yaml.tmLanguage.json`, with `yaml-1.0.tmLanguage.json`, `yaml-1.1.tmLanguage.json`, `yaml-1.2.tmLanguage.json`,
   `yaml-1.3.tmLanguage.json` and `yaml-embedded.tmLanguage.json`, which it reads by (VS Code 1.144.0,
   `extensions/yaml`): from RedCMD/YAML-Syntax-Highlighter (https://github.com/RedCMD/YAML-Syntax-Highlighter) at

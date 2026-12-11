@@ -730,6 +730,11 @@ public static class AppActions
     public const string LiveTreeRefresh = "app.liveTree.refresh";
 
     // The breakpoints' windows, the window's to show.
+    public const string ToggleTemporaryBreakpoint = "app.debug.toggleTemporaryBreakpoint";
+    public const string ToggleMethodBreakpoint = "app.debug.toggleMethodBreakpoint";
+    public const string RemoveAllBreakpoints = "app.debug.removeAllBreakpoints";
+    public const string BreakpointsExport = "app.breakpoints.export";
+    public const string BreakpointsImport = "app.breakpoints.import";
     public const string EditBreakpoint = "app.breakpoints.edit";
     public const string ViewBreakpoints = "app.breakpoints.view";
 
@@ -879,6 +884,12 @@ public static class AppActions
             .Bind(NextRegion, OperatingSystem.IsMacOS() ? "control meta BACK_QUOTE" : "control alt BACK_QUOTE")
             .Bind(PreviousRegion, OperatingSystem.IsMacOS() ? "control meta shift BACK_QUOTE" : "control alt shift BACK_QUOTE")
             .Bind(ReadAsText, OperatingSystem.IsMacOS() ? "control meta R" : "control alt R");
+        string command = OperatingSystem.IsMacOS() ? "meta" : "control";
+        keymap.Bind(ToggleTemporaryBreakpoint, command + " alt shift F8")
+            .Bind(ToggleMethodBreakpoint, command + " alt shift M")
+            .Bind(RemoveAllBreakpoints, command + " shift F9");
+        if (keymap.ShortcutsFor(MuteBreakpoints).Count == 0) keymap.Bind(MuteBreakpoints, command + " alt shift F10");
+        if (keymap.ShortcutsFor(ToggleBreakpointEnabled).Count == 0) keymap.Bind(ToggleBreakpointEnabled, command + " alt shift B");
         keymap = Structural(keymap, preset, OperatingSystem.IsMacOS());
         keymap = Choosers(keymap, preset, OperatingSystem.IsMacOS());
         if (preset != KeymapPreset.Emacs)

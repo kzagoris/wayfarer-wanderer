@@ -1,4 +1,4 @@
-// From Passenger 914d39e52 src/Passenger.App/History/HistoryTab.cs, MIT (notices/Passenger/LICENSE): English literals in
+// From Passenger d97d75a0f src/Passenger.App/History/HistoryTab.cs, MIT (notices/Passenger/LICENSE): English literals in
 // place of HistoryWords; the diff's right side the open file's own text, else the disk's read-only (Wayfarer's window
 // lends no document of a file not open, so an arrow puts a change back only in an open file).
 using System.Collections.Concurrent;
@@ -79,7 +79,7 @@ public sealed class HistoryTab : DockPanel
         diffPlaceholder = new EmptyState(SelectActivity);
         diffHost.Content = diffPlaceholder;
 
-        filter = SearchBox.Of(isFolder ? "Search changes by file name" : "Search changes by content");
+        filter = SearchBox.Searching(isFolder ? "Search changes by file name" : "Search changes by content");
         TypedText.Hear(filter, () => IdeErrors.Observe(FilterAsync()));
         revert = ToolButtons.Of(IconKeys.Rollback, RevertSelectedAndLater, () => IdeErrors.Observe(RevertAsync()));
         Border top = ToolBars.Top(new DockPanel

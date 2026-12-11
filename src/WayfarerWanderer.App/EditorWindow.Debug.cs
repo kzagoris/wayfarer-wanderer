@@ -200,8 +200,6 @@ public sealed partial class EditorWindow
     private void ToggleCurrentBreakpoint()
     {
         Breakpoints.Toggle(Editor.CaretPosition.Line);
-        if (SourcePath is { } path && Session is { } session)
-            UnawaitedWork.Observe(session.UpdateBreakpointsAsync(path, Breakpoints.DebugLines()));
     }
 
     private void OpenFrame(JvmDebugFrame frame)
@@ -295,7 +293,7 @@ public sealed partial class EditorWindow
         }
         ToolDock.ShowBehind(Shell.ToolWindowIds.Debug);
         DebugTool.Console.Reset();
-        await session.AttachDebugAsync(target.Host, target.Port, Breakpoints.Snapshot());
+        await session.AttachDebugAsync(target.Host, target.Port);
     }
 
     internal Task StartAttachDebugForAgentAsync(ProjectSession session, string host, int port, int timeoutMs = 15000,
@@ -304,7 +302,7 @@ public sealed partial class EditorWindow
         Shell.UiThread.Check();
         ToolDock.ShowBehind(Shell.ToolWindowIds.Debug);
         DebugTool.Console.Reset();
-        return session.AttachDebugAsync(host, port, Breakpoints.Snapshot(), timeoutMs, startupCancel);
+        return session.AttachDebugAsync(host, port, timeoutMs: timeoutMs, startupCancel: startupCancel);
     }
 
     private void DebugCurrent()
