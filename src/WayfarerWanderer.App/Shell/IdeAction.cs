@@ -1,4 +1,4 @@
-// From Passenger 8a1df7e4 src/Passenger.App/IdeAction.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 72f86ac4 src/Passenger.App/IdeAction.cs, MIT (notices/Passenger/LICENSE).
 using Passenger.Editor;
 using Passenger.Text;
 
@@ -41,6 +41,9 @@ public sealed record IdeAction(string Id, string Title, string Group, Action<Act
     /// <summary>Other names Find Action finds it by, such as an older name a person may still type (Split Vertically
     /// for Split Right).</summary>
     public IReadOnlyList<string> Words { get; init; } = [];
+
+    /// <summary>Names of what it shows that Find Action finds it by too: a tool window's tabs (the Git window's Log).</summary>
+    public IReadOnlyList<string> Shows { get; init; } = [];
 
     /// <summary>The action whose work this one starts, which <see cref="ActionWork"/> holds it under while it works: its own
     /// unless it shares another's (Rebuild Solution is a build, as Build Solution is).</summary>

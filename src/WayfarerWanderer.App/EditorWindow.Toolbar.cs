@@ -41,7 +41,6 @@ public sealed partial class EditorWindow
     private readonly Border projectBadge = new() { Classes = { StyleClasses.Initials, StyleClasses.Small }, VerticalAlignment = VerticalAlignment.Center, IsVisible = false };
     private readonly TextBlock vcsName = new() { Text = NoVcs, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TextBlock runConfigName = new() { Text = NoConfiguration, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 200, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly List<(Button Button, string Action, string Tip)> toolbarActions = [];
     private readonly DispatcherTimer toolbarFollows = new() { Interval = TimeSpan.FromMilliseconds(300) };
 
     private const string NoProject = "No project";
@@ -51,13 +50,13 @@ public sealed partial class EditorWindow
     private const string MaximizedGlyph = "M0.5,2.5 H7.5 V9.5 H0.5 Z M2.5,2.5 V0.5 H9.5 V7.5 H7.5";
 
     /// <summary>The project's widget on the toolbar.</summary>
-    public Button ProjectWidget { get; } = new() { Classes = { StyleClasses.Widget }, Margin = new Thickness(0, 0, 2, 0), MinWidth = 80 };
+    public Button ProjectWidget { get; } = new() { Classes = { StyleClasses.Widget }, Margin = new Thickness(0, 0, 2, 0) };
 
     /// <summary>Git's widget on the toolbar.</summary>
-    public Button VcsWidget { get; } = new() { Classes = { StyleClasses.Widget }, MinWidth = 76 };
+    public Button VcsWidget { get; } = new() { Classes = { StyleClasses.Widget } };
 
     /// <summary>The run configuration's widget on the toolbar.</summary>
-    public Button RunConfigWidget { get; } = new() { Classes = { StyleClasses.Widget }, MinWidth = 52 };
+    public Button RunConfigWidget { get; } = new() { Classes = { StyleClasses.Widget } };
 
     /// <summary>Whether the toolbar is the window's title bar.</summary>
     public bool TitleBarMerged { get; private set; }
@@ -65,6 +64,10 @@ public sealed partial class EditorWindow
     /// <summary>The toolbar made: its groups, its widgets' menus, and the title bar it becomes where the system allows.</summary>
     private Control Toolbar()
     {
+        // Each widget's least, which it gives way to as the toolbar narrows: as wide as its words meanwhile.
+        ShrinkingRow.SetLeast(ProjectWidget, 80);
+        ShrinkingRow.SetLeast(VcsWidget, 76);
+        ShrinkingRow.SetLeast(RunConfigWidget, 52);
         AddMainMenu();
         menuButton.Focusable = true;
 
@@ -163,9 +166,8 @@ public sealed partial class EditorWindow
             glyph.Classes.Add(iconClass);
         }
         ActionButtons.Bind(button, action, Actions.Registry, id => RunFromMenu(id));
-        // Shown greyed, the button says why in its tip (UpdateToolbar).
+        // Shown greyed, the button says why in its tip (ActionButtons.Follow).
         ToolTip.SetShowOnDisabled(button, true);
-        toolbarActions.Add((button, action, tip));
         return button;
     }
 
@@ -252,28 +254,13 @@ public sealed partial class EditorWindow
             runConfigName.Text = configuration;
         }
         ToolTip.SetTip(RunConfigWidget, gradleRun?.Task ?? launch?.MainClass ?? "Run configuration");
-        ActionContext context = Actions.Registry.Context();
-        foreach ((Button button, string action, string tip) in toolbarActions)
-        {
-            if (ActionButtons.IsWorking(button))
-            {
-                button.IsEnabled = true;
-                continue;
-            }
-            // Greyed, it says why after its name, as every greyed action does; its keys' tip back once it can run.
-            string? why = Actions.Registry.WhyNot(action, context);
-            bool was = button.IsEnabled;
-            button.IsEnabled = why is null;
-            if (why is not null)
-            {
-                ToolTip.SetTip(button, $"{tip}: {why}");
-            }
-            else if (!was)
-            {
-                ToolTip.SetTip(button, ActionTips.Of(button) ?? tip);
-            }
-        }
+        FollowActionButtons();
     }
+
+    /// <summary>The buttons bound to the window's actions, the toolbar's, greyed as their actions are, each tip saying why
+    /// (<see cref="ActionButtons.Follow"/>): asked again as what greys a bound action changes (the run, the work, the trust,
+    /// the configurations, the projects read), and while the toolbar follows a few times a second.</summary>
+    private void FollowActionButtons() => ActionButtons.Follow(Actions.Registry);
 
     /// <summary>The toolbar's label for <paramref name="launch"/>: the simple class name when unique across the
     /// workspace, or <c>module · SimpleName</c> when another runnable main shares that simple name.</summary>

@@ -1,4 +1,4 @@
-// From Passenger 213a9ba5 src/Passenger.App/Navigation/FindInFilesPopup.cs, MIT (notices/Passenger/LICENSE), without
+// From Passenger 72f86ac4 src/Passenger.App/Navigation/FindInFilesPopup.cs, MIT (notices/Passenger/LICENSE), without
 // the Find window's button and key (Wayfarer's Find tool window takes its results instead), the projects' labels
 // (its scope is a module) and the replace boxes shared with the editor's find bar.
 using Avalonia;
@@ -592,7 +592,7 @@ public sealed class FindInFilesPopup : UserControl, IAnswers<SearchMatch?>
         return row.Showing<SearchLine>(line =>
         {
             code.Show(line.LineText, line.Places);
-            where.Text = $"{line.Name} {line.Line + 1}";
+            where.Text = FilePlace.Of(line.Path, line.Line);
             ToolTip.SetTip(row, line.Path);
         });
     }

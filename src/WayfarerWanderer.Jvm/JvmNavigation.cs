@@ -26,6 +26,11 @@ public sealed record JvmHierarchyItem(
 /// <summary>One incoming or outgoing call hierarchy edge: the caller/callee item and each 0-based call-site position.</summary>
 public sealed record JvmCallItem(JvmHierarchyItem Item, IReadOnlyList<(int Line, int Column)> Ranges);
 
+/// <summary>One stretch a language server says folds (<c>textDocument/foldingRange</c>): where it begins and ends (0-based
+/// lines and columns, the end column null where the server gives only whole lines), and what it holds when the server says
+/// (<c>comment</c>, <c>imports</c> or <c>region</c>).</summary>
+public sealed record JvmFoldingRange(int StartLine, int? StartCharacter, int EndLine, int? EndCharacter, string? Kind);
+
 /// <summary>Parses LSP navigation, type hierarchy and call hierarchy responses from JDT LS and kotlin-lsp.</summary>
 public static class JvmNavigation
 {
@@ -164,6 +169,37 @@ public static class JvmNavigation
         26 => "type parameter",
         _ => "symbol",
     };
+
+    /// <summary>Parses a <c>FoldingRange[]</c> response (<c>textDocument/foldingRange</c>), or none where it is not one.</summary>
+    public static IReadOnlyList<JvmFoldingRange> ParseFoldingRanges(JsonElement answer)
+    {
+        if (answer.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+        List<JvmFoldingRange> found = [];
+        foreach (JsonElement item in answer.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object
+                || !Number(item, "startLine", out int startLine) || !Number(item, "endLine", out int endLine))
+            {
+                continue;
+            }
+            found.Add(new JvmFoldingRange(startLine,
+                Number(item, "startCharacter", out int startCharacter) ? startCharacter : null,
+                endLine,
+                Number(item, "endCharacter", out int endCharacter) ? endCharacter : null,
+                String(item, "kind")));
+        }
+        return found;
+
+        static bool Number(JsonElement owner, string property, out int value)
+        {
+            value = 0;
+            return owner.TryGetProperty(property, out JsonElement number) && number.ValueKind == JsonValueKind.Number
+                && number.TryGetInt32(out value) && value >= 0;
+        }
+    }
 
     private static bool TryReadRange(JsonElement range, out int line, out int col, out int endLine, out int endCol)
     {

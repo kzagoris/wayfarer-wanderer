@@ -1,4 +1,4 @@
-// From Passenger 2044e49b src/Passenger.App/Vcs/GitWatcher.cs, MIT (notices/Passenger/LICENSE): on a FileSystemWatcher of
+// From Passenger 72f86ac4 src/Passenger.App/Vcs/GitWatcher.cs, MIT (notices/Passenger/LICENSE): on a FileSystemWatcher of
 // its own in place of Passenger's WatchedTree.
 using Passenger.Core;
 
@@ -74,11 +74,53 @@ public sealed class GitWatcher : IDisposable
     /// refs, or a folder its refs are kept in (<see cref="HoldsRefs"/>).</summary>
     public static bool Moves(ReadOnlySpan<char> name) => name is "HEAD" or "index" or "packed-refs" || HoldsRefs(name);
 
-    /// <summary>Whether a path in a Git folder says Git's state moved: its first name below the folder does (<see cref="Moves"/>).</summary>
+    /// <summary>Whether a path below Git's (common) folder is the folder git keeps linked worktrees in, or one worktree's own
+    /// there: each is watched where every folder is watched on its own.</summary>
+    public static bool HoldsWorktrees(ReadOnlySpan<char> below) => WorktreeParts(below, out _) is 0 or 1;
+
+    /// <summary>Whether a path below Git's (common) folder says a linked worktree moved, though no ref did: the folder of them
+    /// or one's own come or gone (git worktree add, remove or prune), or what one's own says of it (HEAD, locked, gitdir:
+    /// what it has checked out, a lock, which git worktree add takes off once its checkout is done, and where its folder is);
+    /// its index, written as it is worked in, is passed over.</summary>
+    public static bool WorktreeMoves(ReadOnlySpan<char> below) => WorktreeParts(below, out ReadOnlySpan<char> name) switch
+    {
+        0 or 1 => true,
+        2 => name is "HEAD" or "locked" or "gitdir",
+        _ => false,
+    };
+
+    /// <summary>How many names stand below the folder of linked worktrees in a path below Git's (common) folder, the last of
+    /// them <paramref name="last"/>; -1 for a path outside it.</summary>
+    private static int WorktreeParts(ReadOnlySpan<char> below, out ReadOnlySpan<char> last)
+    {
+        last = default;
+        if (!below.StartsWith("worktrees", StringComparison.Ordinal))
+        {
+            return -1;
+        }
+        ReadOnlySpan<char> rest = below["worktrees".Length..];
+        int count = 0;
+        while (!rest.IsEmpty)
+        {
+            if (rest.IndexOfAny(PathNames.Separators) != 0)
+            {
+                return -1;
+            }
+            rest = rest[1..];
+            int end = rest.IndexOfAny(PathNames.Separators);
+            last = end < 0 ? rest : rest[..end];
+            rest = end < 0 ? [] : rest[end..];
+            count++;
+        }
+        return count;
+    }
+
+    /// <summary>Whether a path in a Git folder says Git's state moved: its first name below the folder does (<see cref="Moves"/>),
+    /// or a linked worktree moved there (<see cref="WorktreeMoves"/>).</summary>
     public static bool MovesAt(string path, string gitFolder)
     {
         ReadOnlySpan<char> parts = PathNames.Below(path, gitFolder);
-        return !parts.IsEmpty && Moves(First(parts));
+        return !parts.IsEmpty && (Moves(First(parts)) || WorktreeMoves(parts));
     }
 
     private void OnChanged(object sender, FileSystemEventArgs e) => Heard(e.FullPath);

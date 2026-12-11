@@ -5,6 +5,7 @@ using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Passenger.Core;
 
 namespace WayfarerWanderer.Jvm;
 
@@ -359,28 +360,37 @@ public sealed class JdkDownloader
         }
     }
 
+    /// <summary>The most one file of a JDK archive unpacks to, and a tar.gz together: a JDK's files are tens of megabytes
+    /// at most and whole archives a gigabyte or two, where these refuse a bomb before it fills the disk.</summary>
+    private const long MostJdkEntry = 4L << 30;
+    private const long MostJdkArchive = 8L << 30;
+
     /// <summary>Unpacks a zip or tar.gz archive into <paramref name="staging"/>, keeping Unix modes and links; refuses
-    /// an entry or link that would land outside it.</summary>
+    /// an entry or link that would land outside it, and any file unpacking past what a JDK holds.</summary>
     public static void Unpack(string archive, string type, string staging, CancellationToken cancel = default)
     {
         string root = Path.GetFullPath(staging);
         if (type == "zip")
         {
-            using ZipArchive zip = ZipFile.OpenRead(archive);
-            foreach (ZipArchiveEntry entry in zip.Entries)
+            using ZipEntries zip = ZipEntries.Open(archive);
+            foreach (ZipEntry entry in zip.Entries)
             {
                 cancel.ThrowIfCancellationRequested();
-                string path = Inside(root, entry.FullName);
-                if (entry.FullName.EndsWith('/') || entry.FullName.EndsWith('\\'))
+                string path = Inside(root, entry.Path);
+                if (entry.Path.EndsWith('/') || entry.Path.EndsWith('\\'))
                 {
                     Directory.CreateDirectory(path);
                     continue;
                 }
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                entry.ExtractToFile(path, overwrite: true);
+                using (Stream held = entry.Open(MostJdkEntry))
+                using (FileStream written = new(path, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    held.CopyTo(written);
+                }
                 if (!OperatingSystem.IsWindows())
                 {
-                    File.SetUnixFileMode(path, ModeOf(entry.FullName, entry.ExternalAttributes));
+                    File.SetUnixFileMode(path, ModeOf(entry.Path, 0));
                 }
             }
             return;
@@ -390,8 +400,8 @@ public sealed class JdkDownloader
             throw new JdkDownloadFailed($"Wayfarer does not unpack {type} archives.");
         }
         using FileStream file = File.OpenRead(archive);
-        using GZipStream gzip = new(file, CompressionMode.Decompress);
-        using TarReader tar = new(gzip);
+        using Stream unpacked = Streams.Unpacking(file, Packing.GZip, MostJdkArchive, Words.Verbatim(Path.GetFileName(archive)));
+        using TarReader tar = new(unpacked);
         List<(string Path, string Target)> links = [];
         while (tar.GetNextEntry() is { } entry)
         {

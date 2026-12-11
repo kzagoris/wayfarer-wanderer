@@ -1,4 +1,4 @@
-// From Passenger 914d39e52 src/Passenger.App/Vcs/WorktreesPopup.cs, MIT (notices/Passenger/LICENSE): English literals in
+// From Passenger 72f86ac4 src/Passenger.App/Vcs/WorktreesPopup.cs, MIT (notices/Passenger/LICENSE): English literals in
 // place of Words, narrowed as Run Anything narrows (FuzzyMatch.Narrowed, Wayfarer's ChoicePopup.Narrowed).
 using Avalonia;
 using Avalonia.Automation;
@@ -20,11 +20,14 @@ public sealed record WorktreeRow(string Label, string Detail, WorktreeInfo Workt
 /// <summary>Open Worktree…: a search box over the repository's worktrees, this window's first, its name strong behind a
 /// tick and its mark in the chosen mark's colour, and the next one chosen as it opens; narrowed as Run Anything narrows.
 /// Enter or a double-click takes the one chosen, <see cref="ApartKey"/> takes it for a window of its own
-/// (<see cref="InNewWindow"/>), as the search's hint says, Escape gives up. Both Enters are its own (<see cref="IOwnKeys"/>),
-/// so no keymap runs them while it has the keys.</summary>
-public sealed class WorktreesPopup : SearchPopup<WorktreeRow>, IOwnKeys
+/// (<see cref="InNewWindow"/>), Delete removes it and leaves the rest listed (<see cref="RemoveAsync"/>), as the search's
+/// hint says, Escape gives up. Both Enters are its own (<see cref="IOwnKeys"/>), so no keymap runs them while it has the
+/// keys.</summary>
+public sealed class WorktreesPopup : SearchPopup<WorktreeRow>
 {
-    private readonly IReadOnlyList<WorktreeRow> worktrees;
+    private readonly Func<WorktreeRow, Task<IReadOnlyList<WorktreeRow>?>> remove;
+    private IReadOnlyList<WorktreeRow> worktrees;
+    private bool removing;
 
     /// <summary>The key that takes the choice for a window of its own: Ctrl+Enter (Cmd+Enter on the Mac).</summary>
     public static KeyModifiers ApartModifiers => Keystroke.Command;
@@ -32,10 +35,13 @@ public sealed class WorktreesPopup : SearchPopup<WorktreeRow>, IOwnKeys
     /// <summary>The words of <see cref="ApartModifiers"/> with Enter, as the hint says them.</summary>
     public static string ApartKey => OperatingSystem.IsMacOS() ? "⌘Enter" : "Ctrl+Enter";
 
-    public WorktreesPopup(string title, IReadOnlyList<WorktreeRow> worktrees)
-        : base(title, $"Open a worktree; {ApartKey} opens it in a new window", PopupFrame.Medium)
+    /// <param name="remove">Removes a worktree once the person agrees: the worktrees left to list, or null where nothing
+    /// was removed (refused, saying why, or not agreed to).</param>
+    public WorktreesPopup(string title, IReadOnlyList<WorktreeRow> worktrees, Func<WorktreeRow, Task<IReadOnlyList<WorktreeRow>?>> remove)
+        : base(title, $"Open a worktree; {ApartKey} for a new window, {ListKeys.RemoveKeys} to remove it", PopupFrame.Medium)
     {
-        this.worktrees = [.. worktrees.OrderByDescending(w => w.Here)];
+        this.remove = remove;
+        this.worktrees = worktrees;
         QueryChanged();
     }
 
@@ -55,9 +61,46 @@ public sealed class WorktreesPopup : SearchPopup<WorktreeRow>, IOwnKeys
         {
             return;
         }
-        IReadOnlyList<WorktreeRow> found = FuzzyMatch.Narrowed(worktrees, Query, w => w.Label, w => w.Detail);
+        IReadOnlyList<WorktreeRow> found = Found();
         Show(found, "No worktree matches", Query.Length == 0 && found is [{ Here: true }, _, ..] ? 1 : 0);
     }
+
+    private IReadOnlyList<WorktreeRow> Found() => FuzzyMatch.Narrowed([.. worktrees.OrderByDescending(w => w.Here)], Query, w => w.Label, w => w.Detail);
+
+    /// <summary>Nothing is taken while a worktree is being removed: the one chosen may be the one going.</summary>
+    public override void Choose()
+    {
+        if (!removing)
+        {
+            base.Choose();
+        }
+    }
+
+    /// <summary>Removes the worktree chosen, one at a time: once it is gone the popup lists those left, the row that came
+    /// into its place chosen; one kept (refused, or not agreed to) leaves the list as it was.</summary>
+    public async Task RemoveAsync()
+    {
+        if (removing || Selected is not { } chosen)
+        {
+            return;
+        }
+        removing = true;
+        try
+        {
+            if (await remove(chosen) is { } left)
+            {
+                int at = Rows.ToList().IndexOf(chosen);
+                worktrees = left;
+                Show(Found(), "No worktree matches", at);
+            }
+        }
+        finally
+        {
+            removing = false;
+        }
+    }
+
+    protected override void Remove(WorktreeRow chosen) => IdeErrors.Observe(RemoveAsync());
 
     protected override bool TakesKey(KeyEventArgs e)
     {
@@ -65,11 +108,15 @@ public sealed class WorktreesPopup : SearchPopup<WorktreeRow>, IOwnKeys
         {
             return false;
         }
-        ChooseApart();
+        if (!removing)
+        {
+            InNewWindow = true;
+            Choose();
+        }
         return true;
     }
 
-    bool IOwnKeys.TakesKey(KeyEventArgs e) => e.Key == Key.Enter;
+    protected override bool OwnsKey(KeyEventArgs e) => e.Key == Key.Enter;
 
     /// <summary>A worktree's row: a tick's column, filled for this window's alone so every row's mark and name line up,
     /// its mark, in the chosen mark's colour for this window's, what it has checked out, strong for this window's, and

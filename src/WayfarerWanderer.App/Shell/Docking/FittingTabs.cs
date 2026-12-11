@@ -1,4 +1,4 @@
-// From Passenger 018932bc src/Passenger.App/Docking/FittingTabs.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 72f86ac4 src/Passenger.App/Docking/FittingTabs.cs, MIT (notices/Passenger/LICENSE).
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -97,7 +97,7 @@ internal sealed class FittingTabs : Panel
         }
         gone.Clear();
         List<Control> tabs = [.. Tabs];
-        TabsInSight.Fitted fitted = sight.Fit([.. tabs.Select(t => (object)windows[t])], [.. tabs.Select(t => Along(t.DesiredSize))],
+        TabsInSight.Fitted fitted = sight.Fit([.. tabs.Select(t => (object)windows[t])], [.. tabs.Select(t => Along(t.DesiredSize))], [.. tabs.Select(t => ShrinkingRow.LeadOf(t, down))],
             kept is null ? -1 : tabs.IndexOf(kept), Along(availableSize), Along(More.DesiredSize), Fills);
         gone.UnionWith(tabs.Where((_, i) => !fitted.Standing[i]));
         cut = fitted.Cut >= 0 ? tabs[fitted.Cut] : null;

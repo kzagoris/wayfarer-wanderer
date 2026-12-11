@@ -126,7 +126,12 @@ public sealed class SyntaxColourTests
     }
 
     [Fact]
-    public void CodeHasNoFoldScan() => Assert.Null(Highlighters.FoldsFor(Language.Java, new TextDocument("class A {\n}")));
+    public void CodeFoldsByItsServerWhereItOffersRanges()
+    {
+        Assert.IsType<ServerFolds>(Highlighters.FoldsFor(Language.Java, new TextDocument("class A {\n}")));
+        Assert.IsType<ServerFolds>(Highlighters.FoldsFor(Language.Kotlin, new TextDocument("class A {\n}")));
+        Assert.Null(Highlighters.FoldsFor(Language.PlainText, new TextDocument("notes\n")));
+    }
 
     /// <summary>A Java file opened in the window is shown in its grammar's colours, and a text file opened after it in none.</summary>
     [AvaloniaFact]

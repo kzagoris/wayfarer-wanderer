@@ -1,4 +1,4 @@
-// From Passenger 494009d7 src/Passenger.Languages/Language.cs, MIT (notices/Passenger/LICENSE), cut to Wayfarer's languages.
+// From Passenger 72f86ac4 src/Passenger.Languages/Language.cs, MIT (notices/Passenger/LICENSE), cut to Wayfarer's languages.
 using Passenger.Editor;
 using Passenger.Text;
 
@@ -63,7 +63,7 @@ public sealed class Language
     });
 
     private Language(string id, string name, IReadOnlyList<FilePattern> patterns, string? line = null,
-        (string Start, string End)? block = null, GrammarFile? grammar = null, Func<TextDocument, IFoldFinder>? folds = null)
+        (string Start, string End)? block = null, GrammarFile? grammar = null, Func<TextDocument, IFoldFinder>? folds = null, bool serverFolds = false)
     {
         Id = id;
         Name = name;
@@ -72,6 +72,7 @@ public sealed class Language
         BlockComment = block;
         Grammar = grammar;
         Folds = folds;
+        FoldsByServer = serverFolds;
         All.Add(this);
     }
 
@@ -83,12 +84,14 @@ public sealed class Language
     public static readonly Language GitAttributes = new("gitattributes", "Git Attributes", [".gitattributes"], line: "#",
         grammar: new("source.gitattributes", "gitattributes.tmLanguage.json"));
 
+    /// <summary>Java, folded as its server answers (<see cref="ServerFolds"/>) where it offers folding ranges.</summary>
     public static readonly Language Java = new("java", "Java", ["*.java"], line: "//", block: ("/*", "*/"),
-        grammar: new("source.java", "java.tmLanguage.json"));
+        grammar: new("source.java", "java.tmLanguage.json"), serverFolds: true);
 
-    /// <summary>Kotlin, its scripts too (a Gradle build's <c>.gradle.kts</c>).</summary>
+    /// <summary>Kotlin, its scripts too (a Gradle build's <c>.gradle.kts</c>), folded as its server answers where it offers
+    /// folding ranges.</summary>
     public static readonly Language Kotlin = new("kotlin", "Kotlin", ["*.kt", "*.kts"], line: "//", block: ("/*", "*/"),
-        grammar: new("source.kotlin", "Kotlin.tmLanguage.json"));
+        grammar: new("source.kotlin", "Kotlin.tmLanguage.json"), serverFolds: true);
 
     /// <summary>Groovy, Gradle's Groovy builds (<c>build.gradle</c>, <c>settings.gradle</c>) and Jenkins pipelines too.</summary>
     public static readonly Language Groovy = new("groovy", "Groovy", ["*.groovy", "*.gradle", "*.gvy", "Jenkinsfile"],
@@ -138,6 +141,9 @@ public sealed class Language
 
     /// <summary>What scans a file of the language for its folds; null for a language with none.</summary>
     internal Func<TextDocument, IFoldFinder>? Folds { get; }
+
+    /// <summary>Whether a file of the language folds as its server answers (<see cref="ServerFolds"/>).</summary>
+    internal bool FoldsByServer { get; }
 
     /// <summary>The language a file is in, by its name.</summary>
     public static Language ForPath(string path)

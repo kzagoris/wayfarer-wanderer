@@ -1,4 +1,4 @@
-// From Passenger 8a1df7e4 src/Passenger.App/SearchBox.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 72f86ac4 src/Passenger.App/SearchBox.cs, MIT (notices/Passenger/LICENSE).
 // Cut: FilterMenu, a list's Sort and Filter inside the field, which Wayfarer has no copy of. Taken from v0.5.2
 // (914d39e52): FindingIn and TakeKeys, by which Find gives a tool window's filter the keys; left at the stamp otherwise.
 using Avalonia;
@@ -47,8 +47,8 @@ public static class SearchBox
     /// first: null where none shows, so Find's keys go elsewhere.</summary>
     public static TextBox? FindingIn(Visual view, Visual? keys = null)
     {
-        List<TextBox> showing = [.. view.GetVisualDescendants().OfType<TextBox>()
-            .Where(box => ActionTips.ActionOf(box) == AppActions.Find && box.IsEffectivelyVisible && box.IsEffectivelyEnabled)];
+        List<TextBox> showing = [.. PaneSplit.MainFirst(view.GetVisualDescendants().OfType<TextBox>()
+            .Where(box => ActionTips.ActionOf(box) == AppActions.Find && box.IsEffectivelyVisible && box.IsEffectivelyEnabled))];
         for (Visual? part = showing.Count > 1 ? keys : null; part is not null && part != view; part = part.GetVisualParent())
         {
             if (showing.FirstOrDefault(box => box == part || part.IsVisualAncestorOf(box)) is { } near)

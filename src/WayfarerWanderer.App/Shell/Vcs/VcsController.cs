@@ -1,4 +1,4 @@
-// From Passenger 213a9ba5 src/Passenger.App/Vcs/VcsController.cs, MIT (notices/Passenger/LICENSE): without agents' calls,
+// From Passenger 72f86ac4 src/Passenger.App/Vcs/VcsController.cs, MIT (notices/Passenger/LICENSE): without agents' calls,
 // containers' secrets or .NET's gitignore, its Git folders watched by Wayfarer's own GitWatcher,
 // its change bars' typing pause its own (Wayfarer has no TypingPauses).
 // Taken from 914d39e52: worktrees (New, Open and Remove Worktree), interactive rebase, Update Submodules, the Stashes
@@ -265,8 +265,9 @@ public sealed class VcsController : IDisposable
     /// when it did, never for a save.</summary>
     public event EventHandler? HistoryChanged;
 
-    /// <summary>The refs' hash and HEAD's commit as the history was last read.</summary>
-    private (UInt128 Refs, string? Head)? knownHistory;
+    /// <summary>The refs' hash, HEAD's commit and the linked worktrees (<see cref="Git.LinkedWorktreesStamp"/>) as the
+    /// history was last read: a worktree made, removed or checked out anew moves no ref, yet the branches and the log list it.</summary>
+    private (UInt128 Refs, string? Head, string Worktrees)? knownHistory;
 
     /// <summary>Whether Git's own state moving is heard, by the folder watcher where Git's folder is the open folder's .git
     /// and by <see cref="gitWatchers"/> where it is elsewhere, so files changed alone leave the history unread.</summary>
@@ -684,6 +685,7 @@ public sealed class VcsController : IDisposable
         IReadOnlyList<string>? submodules = null;
         MergeState? merge = null;
         UInt128? refs = null;
+        string? worktrees = null;
         (int Ahead, int Behind)? divergence = null;
         string? failure = null;
         long begun = 0;
@@ -695,6 +697,7 @@ public sealed class VcsController : IDisposable
             submodules = await repository.SubmodulesAsync();
             merge = await repository.MergeStateAsync(status.Branch, status.Head);
             refs = history ? await repository.RefsAsync() : null;
+            worktrees = history ? repository.LinkedWorktreesStamp : null;
             divergence = await DivergenceAsync(repository, status, refs ?? knownHistory?.Refs);
         }
         catch (InvalidOperationException failed)
@@ -753,9 +756,9 @@ public sealed class VcsController : IDisposable
             return;
         }
         Refreshed?.Invoke(this, EventArgs.Empty);
-        if (status is not null && refs is { } read && (read, status.Head) != knownHistory)
+        if (status is not null && refs is { } read && worktrees is not null && (read, status.Head, worktrees) != knownHistory)
         {
-            knownHistory = (read, status.Head);
+            knownHistory = (read, status.Head, worktrees);
             HistoryChanged?.Invoke(this, EventArgs.Empty);
         }
     }
@@ -783,6 +786,18 @@ public sealed class VcsController : IDisposable
         (int Ahead, int Behind)? found = await repository.DivergenceAsync();
         counted = (of, found);
         return found;
+    }
+
+    /// <summary>What the next worktree's move to the Trash waits for, and done once it waits (<see cref="HoldNextTrash"/>).</summary>
+    private (Task Until, TaskCompletionSource Holding)? trashHeld;
+
+    /// <summary>Holds the next worktree's move to the Trash, on its worker before the folder moves, until
+    /// <paramref name="until"/> ends, for a test of what the window does meanwhile: done once it is held.</summary>
+    public Task HoldNextTrash(Task until)
+    {
+        TaskCompletionSource holding = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        trashHeld = (until, holding);
+        return holding.Task;
     }
 
     /// <summary>What the next read of the status waits for once git has answered it (<see cref="HoldNextRead"/>).</summary>
@@ -1916,8 +1931,10 @@ public sealed class VcsController : IDisposable
     public async Task<int?> WorktreeChangesAsync(WorktreeInfo worktree) =>
         git is { } repository && worktree.Gone is null ? await repository.WorktreeChangesAsync(worktree.Folder) : null;
 
-    /// <summary>A working tree removed: its folder moved to the Trash, its changes no commit holds with it (none where the
-    /// folder is gone already), then forgotten by git; told where the folder went. Its branch and commits stay.</summary>
+    /// <summary>A working tree removed, held as Open Worktree…'s work from the person's yes to its end (a second ask told
+    /// so): its folder moved to the Trash off the window's thread, as a large one takes a while (the Recycle Bin reads every
+    /// file), its changes no commit holds with it (none where the folder is gone already), then forgotten by git; told where
+    /// the folder went. Its branch and commits stay.</summary>
     public async Task<VcsOutcome> RemoveWorktreeAsync(WorktreeInfo worktree)
     {
         UiThread.Check();
@@ -1925,6 +1942,11 @@ public sealed class VcsController : IDisposable
         {
             return Report(false, NoRepository);
         }
+        if (!Begin(AppActions.Worktrees, $"Removing the worktree {worktree.Name}…", out Working? removal, stoppable: false))
+        {
+            return Report(false, UnderWay(AppActions.Worktrees));
+        }
+        using Working? heldRemoval = removal;
         // Read again as it is now: locked, made the main one, or shown here since the person was asked, it stays.
         IReadOnlyList<WorktreeInfo> now = await repository.WorktreesAsync();
         if (now.FirstOrDefault(w => PathNames.Same(PathNames.Canonical(w.Folder), PathNames.Canonical(worktree.Folder))) is not { } current)
@@ -1947,9 +1969,19 @@ public sealed class VcsController : IDisposable
         Trashed? went = null;
         if (worktree.Gone is null)
         {
+            (Task Until, TaskCompletionSource Holding)? hold = trashHeld;
+            trashHeld = null;
             try
             {
-                went = await BackgroundWork.Run(() => Trash.Move(worktree.Folder));
+                went = await BackgroundWork.Run(async () =>
+                {
+                    if (hold is { } holding)
+                    {
+                        holding.Holding.SetResult();
+                        await holding.Until;
+                    }
+                    return Trash.Move(worktree.Folder);
+                });
             }
             catch (Exception refused) when (refused is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
             {

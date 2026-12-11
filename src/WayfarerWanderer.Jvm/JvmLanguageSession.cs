@@ -163,6 +163,13 @@ public sealed class JvmLanguageSession : IAsyncDisposable
         return await client.ImplementationAsync(path, line, column, cancel).ConfigureAwait(false);
     }
 
+    /// <summary>What folds in a file, as its server answers.</summary>
+    public async Task<IReadOnlyList<JvmFoldingRange>> FoldingRangesAsync(string path, CancellationToken cancel)
+    {
+        JvmLanguageClient client = await clientFor(path, cancel).ConfigureAwait(false);
+        return await client.FoldingRangesAsync(path, cancel).ConfigureAwait(false);
+    }
+
     public async Task<IReadOnlyList<JvmHierarchyItem>> PrepareTypeHierarchyAsync(string path, int line, int column, CancellationToken cancel)
     {
         JvmLanguageClient client = await clientFor(path, cancel).ConfigureAwait(false);

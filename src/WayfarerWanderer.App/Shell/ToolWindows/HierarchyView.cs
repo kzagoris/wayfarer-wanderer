@@ -1,4 +1,4 @@
-// From Passenger 914d39e52 src/Passenger.App/ToolWindows/HierarchyView.cs, MIT (notices/Passenger/LICENSE): English
+// From Passenger 72f86ac4 src/Passenger.App/ToolWindows/HierarchyView.cs, MIT (notices/Passenger/LICENSE): English
 // literals in place of Words; a node holds the language server's item it was made of, whatever the server (Wayfarer's are
 // JDT LS and kotlin-lsp); without Inspect This (no value tracking here); each level's ask given up as the hierarchy shown
 // changes; top-level statements' names cut (no Java or Kotlin symbol has one).
@@ -376,7 +376,7 @@ public sealed class HierarchyView : DockPanel
             SymbolPopup.ShowBadge(badge, letter, ref badgeBrush, row.Node.Kind);
             name.Text = row.Node.Name;
             name.FontWeight = row.Depth == 0 ? FontWeight.SemiBold : FontWeight.Normal;
-            place.Text = string.Create(CultureInfo.InvariantCulture, $"{System.IO.Path.GetFileName(row.Node.Path)}:{row.Node.Where.Line + 1}");
+            place.Text = Navigation.FilePlace.Of(row.Node.Path, row.Node.Where.Line);
             detail.Text = row.Node.Detail;
             detail.IsVisible = !string.IsNullOrEmpty(row.Node.Detail);
             ToolTip.SetTip(line, row.Node.Path);

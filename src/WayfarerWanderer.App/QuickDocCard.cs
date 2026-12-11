@@ -61,6 +61,10 @@ public sealed class QuickDocCard
     /// <summary>Where the open card was asked to go: under <c>Below</c>, or above the line whose top is <c>LineTop</c>.</summary>
     private (Point Below, double LineTop) placedAt;
 
+    /// <summary>The size the open card was placed at, and whether it waits to be placed again as it changes.</summary>
+    private Size placedSize;
+    private bool placingAgain;
+
     /// <summary>The most the card's words are given before it is held to the editor's room (<see cref="Place"/>).</summary>
     private double tallest = MaxCardHeight;
 
@@ -102,6 +106,8 @@ public sealed class QuickDocCard
             ClipToBounds = false,
         };
         AutomationProperties.SetName(frame, "Quick Documentation");
+        // Placed again as its size changes after it shows (its fixes or links landing), so it stays inside the editor.
+        frame.SizeChanged += (_, e) => FollowSize(e.NewSize);
 
         frame.AddHandler(InputElement.KeyDownEvent, OnCardKeyDown, RoutingStrategies.Bubble);
         frame.PropertyChanged += (_, e) =>
@@ -272,7 +278,28 @@ public sealed class QuickDocCard
             : Math.Max(Gaps.Normal, top.Y - size.Height - Gaps.Tight);
         Canvas.SetLeft(frame, left);
         Canvas.SetTop(frame, y);
+        placedSize = frame.DesiredSize;
         return true;
+    }
+
+    /// <summary>The open card laid out at another size than it was placed at, placed again as it was once the layout that
+    /// changed it is done: under or over its line, held inside the editor as its new size needs.</summary>
+    private void FollowSize(Size now)
+    {
+        if (!IsOpen || placingAgain || placedSize == default
+            || Math.Abs(now.Width - placedSize.Width) < 0.5 && Math.Abs(now.Height - placedSize.Height) < 0.5)
+        {
+            return;
+        }
+        placingAgain = true;
+        UiThread.Post(() =>
+        {
+            placingAgain = false;
+            if (IsOpen && (Math.Abs(frame.Bounds.Size.Width - placedSize.Width) >= 0.5 || Math.Abs(frame.Bounds.Size.Height - placedSize.Height) >= 0.5))
+            {
+                Place();
+            }
+        });
     }
 
     /// <summary>Offers <paramref name="fixes"/> for the problems the open card shows, under them: the first fix for a

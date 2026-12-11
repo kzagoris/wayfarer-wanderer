@@ -1,4 +1,4 @@
-// From Passenger 8a1df7e4 src/Passenger.App/Theme/VsCodeThemes.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 72f86ac4 src/Passenger.App/Theme/VsCodeThemes.cs, MIT (notices/Passenger/LICENSE).
 using System.Globalization;
 using System.IO.Compression;
 using System.Text.Json;
@@ -249,20 +249,21 @@ public static partial class VsCodeThemes
             why = $"the .vsix is {Sizes.Said(bytes.Length)}, more than the {Sizes.Said(MostVsixBytes)} {Passenger.Core.Product.Name} reads";
             return null;
         }
-        Dictionary<string, ZipArchiveEntry> entries = new(StringComparer.Ordinal);
+        Dictionary<string, ZipEntry> entries = new(StringComparer.Ordinal);
         try
         {
-            ZipArchive zip = new(new MemoryStream(bytes, writable: false), ZipArchiveMode.Read);
+            // Never disposed: the reader below reads through it for the extension's life, from the caller's bytes.
+            ZipEntries zip = ZipEntries.Read(new MemoryStream(bytes, writable: false));
             if (zip.Entries.Count > MostEntries)
             {
                 why = $"the .vsix holds {Numbers.Said(zip.Entries.Count)} files, more than the {Numbers.Said(MostEntries)} {Passenger.Core.Product.Name} reads";
                 return null;
             }
-            foreach (ZipArchiveEntry entry in zip.Entries)
+            foreach (ZipEntry entry in zip.Entries)
             {
-                if (entry.FullName.StartsWith(ExtensionFolder, StringComparison.Ordinal))
+                if (entry.Path.StartsWith(ExtensionFolder, StringComparison.Ordinal))
                 {
-                    entries[entry.FullName[ExtensionFolder.Length..]] = entry;
+                    entries[entry.Path[ExtensionFolder.Length..]] = entry;
                 }
             }
         }
@@ -278,7 +279,7 @@ public static partial class VsCodeThemes
         }
         return path =>
         {
-            if (!entries.TryGetValue(path, out ZipArchiveEntry? entry))
+            if (!entries.TryGetValue(path, out ZipEntry? entry))
             {
                 // A theme's path in its manifest may differ in letter case from the file, which VS Code finds on most systems.
                 entry = entries.FirstOrDefault(e => e.Key.Equals(path, StringComparison.OrdinalIgnoreCase)).Value;
@@ -295,11 +296,12 @@ public static partial class VsCodeThemes
             {
                 lock (entries)
                 {
-                    using Stream stream = entry.Open();
-                    return Streams.Bounded(stream, ThemeFiles.MostBytes) is { } read
-                        ? (read, null)
-                        : (null, $"the .vsix's {path} is more than the {Sizes.Said(ThemeFiles.MostBytes)} a theme file may hold");
+                    return (entry.Bytes(ThemeFiles.MostBytes), null);
                 }
+            }
+            catch (PastMostException)
+            {
+                return (null, $"the .vsix's {path} is more than the {Sizes.Said(ThemeFiles.MostBytes)} a theme file may hold");
             }
             catch (InvalidDataException error)
             {

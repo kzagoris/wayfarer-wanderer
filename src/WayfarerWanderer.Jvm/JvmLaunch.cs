@@ -243,9 +243,9 @@ public sealed record JavaFxModules(IReadOnlyList<(string Name, string Jar)> Modu
     {
         try
         {
-            using System.IO.Compression.ZipArchive archive = System.IO.Compression.ZipFile.OpenRead(jar);
-            return archive.Entries.Any(e => e.FullName == "module-info.class" ||
-                (e.FullName.StartsWith("META-INF/versions/", StringComparison.Ordinal) && e.FullName.EndsWith("/module-info.class", StringComparison.Ordinal)));
+            using ZipEntries archive = ZipEntries.Open(jar);
+            return archive.Entries.Any(e => e.Path == "module-info.class" ||
+                (e.Path.StartsWith("META-INF/versions/", StringComparison.Ordinal) && e.Path.EndsWith("/module-info.class", StringComparison.Ordinal)));
         }
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or InvalidDataException)
         {

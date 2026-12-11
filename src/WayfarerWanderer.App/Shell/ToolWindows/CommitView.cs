@@ -1,4 +1,4 @@
-// From Passenger 494009d7 src/Passenger.App/ToolWindows/CommitView.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 72f86ac4 src/Passenger.App/ToolWindows/CommitView.cs, MIT (notices/Passenger/LICENSE).
 // Taken from v0.5.1: a group kept across a refresh only with its depth and name, and the branch line's count and
 // resolve kept whole as it narrows; Amend greyed during a merge or a cherry-pick. Taken from 914d39e52: the message
 // history's button and the message committed told to the window. Left at the stamp: Stashes (the Git window's tab in
@@ -433,6 +433,8 @@ public sealed class CommitView : DockPanel, IOwnKeys
         Children.Add(top);
         Children.Add(form);
         Children.Add(new Panel { Children = { list, placeholder } });
+        // However short the window, three rows of the changes stay in sight: the form scrolls first.
+        SizeChanged += (_, e) => form.MaxHeight = Math.Max(0, e.NewSize.Height - top.Bounds.Height - (ListRow.Height * 3));
         vcs.Changed += OnChanged;
         vcs.BusyChanged += OnBusyChanged;
         vcs.Refreshed += OnSigning;

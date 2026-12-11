@@ -1,4 +1,4 @@
-// From Passenger 8a1df7e4 src/Passenger.App/ToolWindows/EmptyState.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 72f86ac4 src/Passenger.App/ToolWindows/EmptyState.cs, MIT (notices/Passenger/LICENSE).
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -14,7 +14,7 @@ namespace WayfarerWanderer.App.Shell.ToolWindows;
 public sealed class EmptyState : StackPanel
 {
     private readonly TextBlock words = new() { Classes = { StyleClasses.EmptyText } };
-    private readonly Button link = new() { Classes = { StyleClasses.Link }, HorizontalAlignment = HorizontalAlignment.Center, IsVisible = false };
+    private Button link;
     private string? offered;
 
     public EmptyState()
@@ -22,14 +22,23 @@ public sealed class EmptyState : StackPanel
         VerticalAlignment = VerticalAlignment.Center;
         ClipToBounds = true;
         Children.Add(words);
+        link = Link();
         Children.Add(link);
-        link.Click += (_, _) =>
+    }
+
+    /// <summary>The link asking for what is offered, named by its action as every button asking for one is, so a test or a
+    /// screen reader finds it; made anew where the action changes, its name set before it is styled.</summary>
+    private Button Link()
+    {
+        Button created = new() { Classes = { StyleClasses.Link }, HorizontalAlignment = HorizontalAlignment.Center, IsVisible = false };
+        created.Click += (_, _) =>
         {
             if (offered is { } action)
             {
                 ActionRequested?.Invoke(this, action);
             }
         };
+        return created;
     }
 
     /// <summary>One saying <paramref name="text"/>.</summary>
@@ -59,6 +68,14 @@ public sealed class EmptyState : StackPanel
             return;
         }
         string named = title ?? action;
+        if (link.Name != action)
+        {
+            Button fresh = Link();
+            fresh.Name = action;
+            Children[Children.IndexOf(link)] = fresh;
+            link = fresh;
+        }
+        link.IsVisible = true;
         ActionTips.SetWords(link, action, keys => ActionTips.Named(named, keys));
         // The link sits under the words as their next line, not a paragraph apart.
         words.Margin = new Thickness(Gaps.Group, Gaps.Group, Gaps.Group, Gaps.Tight);

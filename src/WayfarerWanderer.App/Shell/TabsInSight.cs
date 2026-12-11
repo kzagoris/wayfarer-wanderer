@@ -1,4 +1,4 @@
-// From Passenger 018932bc src/Passenger.App/TabsInSight.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 72f86ac4 src/Passenger.App/TabsInSight.cs, MIT (notices/Passenger/LICENSE).
 namespace WayfarerWanderer.App.Shell;
 
 /// <summary>Which tabs of a row short of room stand whole, one rule wherever a row of tabs overflows (a place's titled tabs
@@ -49,12 +49,12 @@ public sealed class TabsInSight
         lastOpen = null;
     }
 
-    /// <summary>Which of a row's tabs (each by its key and the room it takes, in their order) stand whole in
-    /// <paramref name="room"/>, with Hidden Tabs' (<paramref name="lister"/>) taken where any must go; the open one
+    /// <summary>Which of a row's tabs (each by its key, its room and its room to its icon's end) stand whole in
+    /// <paramref name="room"/>, Hidden Tabs' (<paramref name="lister"/>) taken where any must go; the open one
     /// (<paramref name="open"/>, -1 for none) always among them. A row that fills its room (<paramref name="fills"/>) brings
-    /// those out of sight in, in their order, while each fits whole; the tab cut at its end is the first then left out
-    /// (<see cref="Fitted.Cut"/>), none along a row that fills no room.</summary>
-    public Fitted Fit(IReadOnlyList<object> keys, IReadOnlyList<double> widths, int open, double room, double lister, bool fills)
+    /// those out of sight in, in their order, while each fits whole, the next cut at its end (<see cref="Fitted.Cut"/>)
+    /// where the room left holds its icon (<paramref name="leads"/>); none is cut in a row that fills no room.</summary>
+    public Fitted Fit(IReadOnlyList<object> keys, IReadOnlyList<double> widths, IReadOnlyList<double> leads, int open, double room, double lister, bool fills)
     {
         if (open >= 0 && !Equals(keys[open], lastOpen))
         {
@@ -99,7 +99,7 @@ public sealed class TabsInSight
             }
             if (used + widths[i] > left)
             {
-                return new Fitted(standing, i);
+                return new Fitted(standing, left - used >= leads[i] ? i : -1);
             }
             standing[i] = true;
             used += widths[i];

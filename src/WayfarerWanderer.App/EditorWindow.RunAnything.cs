@@ -1,4 +1,4 @@
-// After Passenger 018932bc src/Passenger.App/MainWindow.RunAnything.cs, MIT (notices/Passenger/LICENSE): Run Anything
+// After Passenger 72f86ac4 src/Passenger.App/MainWindow.RunAnything.cs, MIT (notices/Passenger/LICENSE): Run Anything
 // over Wayfarer's configurations (Current File and the Gradle ones). Choose and Run or Debug left out: the toolbar's
 // configuration menu is Wayfarer's chooser.
 using WayfarerWanderer.App.Shell;
@@ -32,7 +32,7 @@ public sealed partial class EditorWindow
             return null;
         }
         RunOffer[] offered = [.. ConfigurationOffers(session),
-            .. session.RecentCommands.Read().Select(c => new RunOffer(c, "Recent, in the Terminal", Command: c) { Recent = true })];
+            .. session.RecentCommands.Read().Select(c => new RunOffer(c, $"Run again in the Terminal; {Shell.ListKeys.RemoveKeys} forgets it", Command: c) { Recent = true })];
         RunOffersPopup popup = new("Run Anything", "Type a configuration or a command line; Shift+Enter debugs", offered,
             "Nothing to run yet: type a command line to run it in the Terminal");
         popup.Forgot += (_, command) => session.RecentCommands.Forget(command);

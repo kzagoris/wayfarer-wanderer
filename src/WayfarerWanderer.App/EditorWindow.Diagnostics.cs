@@ -560,6 +560,11 @@ public sealed partial class EditorWindow
             ApplyDiagnosticsToDocument(document, list, version, quiet);
         }
         RefreshProblemsViews();
+        // With its diagnostics, what folds in the shown file as it stands.
+        if (SourcePath is { } shownPath && PathNames.Same(shownPath, canonical))
+        {
+            IdeErrors.Observe(AskServerFoldsAsync());
+        }
     }
 
     /// <summary>The server's answer for the text of an open source as last sent, with the warnings it no longer gives from

@@ -358,7 +358,7 @@ public sealed class WindowFeaturesTests : IDisposable
             window.UpdateToolbar();
             Button build = window.GetVisualDescendants().OfType<Button>().First(b => ActionButtons.GetAction(b) == EditorActions.Build);
             Assert.False(build.IsEnabled);
-            Assert.Equal($"Build project: {window.Actions.Registry.WhyNot(EditorActions.Build, window.Actions.Registry.Context())}", ToolTip.GetTip(build));
+            Assert.Equal($"{ActionTips.Of(build)}: {window.Actions.Registry.WhyNot(EditorActions.Build, window.Actions.Registry.Context())}", ToolTip.GetTip(build));
             Assert.True(ToolTip.GetShowOnDisabled(build));
 
             ActionPopup find = window.ShowFindAction("Run Anything");

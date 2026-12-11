@@ -74,6 +74,7 @@ public sealed partial class EditorWindow
             Action = AppActions.ShowGit,
             ActionTitle = "Git Tool Window",
             Tools = () => gitView?.Tabs,
+            TabNames = ["Log"],
         });
     }
 

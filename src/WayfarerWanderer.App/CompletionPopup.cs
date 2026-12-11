@@ -39,6 +39,10 @@ public sealed class CompletionPopup
     private Point lastCaretTop;
     private double lastLineHeight;
     private string lastTyped = string.Empty;
+
+    /// <summary>The size the list was placed at, and whether it waits to be placed again as it changes.</summary>
+    private Size placedSize;
+    private bool placingAgain;
     private int selected = -1;
     private double rowHeight = 24;
 
@@ -72,6 +76,28 @@ public sealed class CompletionPopup
             if (IsOpen)
             {
                 Show(allChoices, lastCaretTop, lastLineHeight, lastTyped);
+            }
+        });
+        // Placed again as its size changes after it shows (its rows coming), so it stays inside the editor.
+        frame.SizeChanged += (_, e) => FollowSize(e.NewSize);
+    }
+
+    /// <summary>The open list laid out at another size than it was placed at, placed again under its caret's row once the
+    /// layout that changed it is done.</summary>
+    private void FollowSize(Size now)
+    {
+        if (!IsOpen || placingAgain || placedSize == default
+            || Math.Abs(now.Width - placedSize.Width) < 0.5 && Math.Abs(now.Height - placedSize.Height) < 0.5)
+        {
+            return;
+        }
+        placingAgain = true;
+        UiThread.Post(() =>
+        {
+            placingAgain = false;
+            if (IsOpen && (Math.Abs(frame.Bounds.Size.Width - placedSize.Width) >= 0.5 || Math.Abs(frame.Bounds.Size.Height - placedSize.Height) >= 0.5))
+            {
+                PlaceAt(lastCaretTop, lastLineHeight);
             }
         });
     }
@@ -176,6 +202,7 @@ public sealed class CompletionPopup
         double left = Math.Max(0, Math.Min(at.X - (TextInset * scale), room.Width - size.Width));
         Canvas.SetLeft(frame, left);
         Canvas.SetTop(frame, top);
+        placedSize = frame.DesiredSize;
         return true;
     }
 

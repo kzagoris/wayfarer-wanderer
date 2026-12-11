@@ -1,4 +1,4 @@
-// From Passenger 914d39e52 src/Passenger.App/ToolWindows/BookmarksView.cs, MIT (notices/Passenger/LICENSE): English
+// From Passenger 72f86ac4 src/Passenger.App/ToolWindows/BookmarksView.cs, MIT (notices/Passenger/LICENSE): English
 // literals in place of Words; a file told apart from another of its name by its folder (Wayfarer has no projects'
 // names to tell them by).
 using System.Globalization;
@@ -130,20 +130,21 @@ public sealed class BookmarksView : DockPanel
         }
     }
 
-    /// <summary>A bookmark's row: its file and line ("Main.java:4", told apart from another of its name as "Main.java:4
-    /// (src/main/java/demo)"), a numbered one's digit before it, then the line's code, muted.</summary>
+    /// <summary>A bookmark's row: its file's icon, its file and line ("Main.java:4", told apart from another of its name as
+    /// "Main.java:4 (src/main/java/demo)"), a numbered one's digit before it, then the line's code, muted, which gives way
+    /// first as the window narrows.</summary>
     private Control Row()
     {
-        TextBlock where = new() { Classes = { StyleClasses.Strong }, Width = 220, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-        TextBlock text = new() { Classes = { StyleClasses.Code }, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        RowIcon icon = new() { Margin = new Thickness(0, 0, Gaps.Small, 0), VerticalAlignment = VerticalAlignment.Center };
+        TextBlock where = new() { Classes = { StyleClasses.Strong }, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, Gaps.Wide, 0) };
+        TextBlock text = new() { Classes = { StyleClasses.Code }, VerticalAlignment = VerticalAlignment.Center };
         text.Classes.Add(StyleClasses.Muted);
-        // The line takes what the row leaves, so a narrow window ends it in an ellipsis rather than cutting it off.
-        DockPanel.SetDock(where, Dock.Left);
-        DockPanel row = new() { Height = ListRow.Height, Margin = new Thickness(Gaps.Normal, 0), Children = { where, text } };
+        ShrinkingRow row = new() { Height = ListRow.Height, Margin = new Thickness(Gaps.Normal, 0), Children = { icon, where, text } };
         return row.Showing<Bookmark>(bookmark =>
         {
-            string place = string.Create(CultureInfo.InvariantCulture, $"{bookmark.Name}:{bookmark.Line + 1}");
-            string told = apart.TryGetValue(bookmark.Path, out string? apartBy) ? $"{place} ({apartBy})" : place;
+            icon.Data = Explorer.FileIcons.ForFile(bookmark.Path);
+            icon.ForegroundKey = Explorer.FileIcons.TintForFile(bookmark.Path);
+            string told = Navigation.FilePlace.Of(bookmark.Path, bookmark.Line, apart);
             where.Text = bookmark.Mnemonic is { } digit ? $"{digit}  {told}" : told;
             ToolTip.SetTip(where, bookmark.Path);
             text.Text = lineText(bookmark.Path, bookmark.Line).Trim();

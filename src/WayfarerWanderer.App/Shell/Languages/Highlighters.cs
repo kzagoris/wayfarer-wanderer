@@ -1,4 +1,4 @@
-// From Passenger 2044e49b src/Passenger.Languages/Highlighters.cs, MIT (notices/Passenger/LICENSE), its C# parse cut.
+// From Passenger 72f86ac4 src/Passenger.Languages/Highlighters.cs, MIT (notices/Passenger/LICENSE), its C# parse cut.
 using Passenger.Editor;
 using Passenger.Text;
 
@@ -14,6 +14,7 @@ public static class Highlighters
     /// <summary>The colours of a file by the language its name says it is in.</summary>
     public static IHighlighter? ForPath(string path, TextDocument document) => For(Language.ForPath(path), document);
 
-    /// <summary>What finds a file's folds, by its language's scan; null for a language with none.</summary>
-    public static IFoldFinder? FoldsFor(Language language, TextDocument document) => language.Folds?.Invoke(document);
+    /// <summary>What finds a file's folds, by its language's scan or its server's answers; null for a language with none.</summary>
+    public static IFoldFinder? FoldsFor(Language language, TextDocument document) =>
+        language.FoldsByServer ? new ServerFolds(document) : language.Folds?.Invoke(document);
 }

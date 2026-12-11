@@ -1,4 +1,4 @@
-// From Passenger 8a1df7e4 src/Passenger.App/ActionRegistry.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 72f86ac4 src/Passenger.App/ActionRegistry.cs, MIT (notices/Passenger/LICENSE).
 using Avalonia.Controls;
 using Avalonia.Input;
 using Passenger.Editor;
@@ -130,11 +130,15 @@ public sealed class ActionRegistry(Func<ActionContext> context, Func<Keymap> key
         }
         string typed = query.Trim();
         IEnumerable<string> Names(IdeAction action) => [action.Title, .. action.Words];
+        // What an action is named ranks before what it shows (a tool window's tabs), which ranks before its group's words.
         return InMenuOrder([.. All
-            .Where(a => words.All(w => Names(a).Any(n => n.Contains(w, StringComparison.OrdinalIgnoreCase)) || a.Group.Contains(w, StringComparison.OrdinalIgnoreCase)
+            .Where(a => words.All(w => Names(a).Any(n => n.Contains(w, StringComparison.OrdinalIgnoreCase))
+                || a.Shows.Any(n => n.Contains(w, StringComparison.OrdinalIgnoreCase)) || a.Group.Contains(w, StringComparison.OrdinalIgnoreCase)
                 || a.Id.Contains(w, StringComparison.OrdinalIgnoreCase)))
             .OrderBy(a => Names(a).Any(n => n.StartsWith(typed, StringComparison.OrdinalIgnoreCase)) ? 0
-                : Names(a).Any(n => words.All(w => n.Contains(w, StringComparison.OrdinalIgnoreCase))) ? 1 : 2)
+                : Names(a).Any(n => words.All(w => n.Contains(w, StringComparison.OrdinalIgnoreCase))) ? 1
+                : a.Shows.Any(n => n.StartsWith(typed, StringComparison.OrdinalIgnoreCase)) ? 2
+                : a.Shows.Any(n => words.All(w => n.Contains(w, StringComparison.OrdinalIgnoreCase))) ? 3 : 4)
             .ThenBy(a => a.Title.Length)]);
     }
 

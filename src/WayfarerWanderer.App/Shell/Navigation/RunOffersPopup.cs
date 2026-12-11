@@ -1,4 +1,4 @@
-// From Passenger 018932bc src/Passenger.App/Run/RunOffersPopup.cs and Vcs/ChoicePopup.cs (Narrowed, RowOf), MIT
+// From Passenger 72f86ac4 src/Passenger.App/Run/RunOffersPopup.cs and Vcs/ChoicePopup.cs (Narrowed, RowOf), MIT
 // (notices/Passenger/LICENSE): Run Anything alone, without Choose and Run or Debug; Words as English literals.
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -22,7 +22,7 @@ public sealed record RunOffer(string Label, string Detail, string? Configuration
 /// <see cref="Otherwise"/>), Escape gives up, and Delete, with nothing typed, forgets a command line run before. What is
 /// typed is offered as a command line of its own, after what it found. Enter and Shift+Enter are its own
 /// (<see cref="IOwnKeys"/>), so no keymap runs them while it has the keys.</summary>
-public sealed class RunOffersPopup : SearchPopup<RunOffer>, IOwnKeys
+public sealed class RunOffersPopup : SearchPopup<RunOffer>
 {
     private readonly List<RunOffer> choices;
     private readonly string nothing;
@@ -66,17 +66,23 @@ public sealed class RunOffersPopup : SearchPopup<RunOffer>, IOwnKeys
         Show(found, nothing, Math.Max(chosen, 0));
     }
 
+    /// <summary>A command line run before forgotten, the row that came into its place chosen; a configuration or an action
+    /// stays.</summary>
+    protected override void Remove(RunOffer chosen)
+    {
+        if (chosen is not { Recent: true, Command: { } command })
+        {
+            return;
+        }
+        int at = Rows.ToList().IndexOf(chosen);
+        choices.Remove(chosen);
+        QueryChanged();
+        ChooseAt(Math.Min(at, Rows.Count - 1));
+        Forgot?.Invoke(this, command);
+    }
+
     protected override bool TakesKey(KeyEventArgs e)
     {
-        if (e.Key is Key.Delete or Key.Back && e.KeyModifiers == KeyModifiers.None && Query.Length == 0 && Selected is { Recent: true, Command: { } command } chosen)
-        {
-            int at = Rows.ToList().IndexOf(chosen);
-            choices.Remove(chosen);
-            QueryChanged();
-            ChooseAt(Math.Min(at, Rows.Count - 1));
-            Forgot?.Invoke(this, command);
-            return true;
-        }
         if (e.Key != Key.Enter || e.KeyModifiers != KeyModifiers.Shift)
         {
             return false;
@@ -86,7 +92,7 @@ public sealed class RunOffersPopup : SearchPopup<RunOffer>, IOwnKeys
         return true;
     }
 
-    bool IOwnKeys.TakesKey(KeyEventArgs e) => e.Key == Key.Enter;
+    protected override bool OwnsKey(KeyEventArgs e) => e.Key == Key.Enter;
 
     /// <summary>A choice's row: its name, greyed where it cannot run here, its tip saying why, and what it says beside that
     /// at the right, muted.</summary>

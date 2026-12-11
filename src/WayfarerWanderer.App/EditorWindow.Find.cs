@@ -59,10 +59,14 @@ public sealed partial class EditorWindow
         {
             WhyNot = WhyFindGoesNowhere,
         });
-        AddFinding(A.FindWordAtCaret, "Find Word at Caret", () => FindBar.FindAtCaret(forward: true));
-        AddFinding(A.FindPreviousWordAtCaret, "Find Previous Word at Caret", () => FindBar.FindAtCaret(forward: false));
-        AddFinding(A.FindInSelection, "Find in Selection", FindBar.ToggleInSelection);
-        AddFinding(A.IncrementalSearch, "Incremental Search", FindBar.OpenEmpty);
+        Actions.Registry.Add(new IdeAction(A.FindWordAtCaret, "Find Word at Caret", EditorGroup,
+            context => FindGoesOn(context).FindAtCaret(forward: true)) { WhyNot = WhyNotFindFromCaret });
+        Actions.Registry.Add(new IdeAction(A.FindPreviousWordAtCaret, "Find Previous Word at Caret", EditorGroup,
+            context => FindGoesOn(context).FindAtCaret(forward: false)) { WhyNot = WhyNotFindFromCaret });
+        Actions.Registry.Add(new IdeAction(A.FindInSelection, "Find in Selection", EditorGroup,
+            context => FindGoesOn(context).ToggleInSelection()) { WhyNot = WhyNotFindFromCaret });
+        Actions.Registry.Add(new IdeAction(A.IncrementalSearch, "Incremental Search", EditorGroup,
+            context => FindGoesOn(context).OpenEmpty()) { WhyNot = WhyFindGoesNowhere });
         // What had the keys before a menu took them, so Edit › Find from the menu finds where the person was.
         AddHandler(GotFocusEvent, (_, e) =>
         {
@@ -82,15 +86,6 @@ public sealed partial class EditorWindow
             }
         }, RoutingStrategies.Bubble);
 
-        void AddFinding(string id, string title, Action run, Func<string?>? whyNot = null) =>
-            Actions.Registry.Add(new IdeAction(id, title, EditorGroup, _ =>
-            {
-                Following();
-                run();
-            })
-            {
-                WhyNot = _ => (whyNot ?? WhyNoFindBar)(),
-            });
     }
 
     /// <summary>What last had the keys outside a menu.</summary>
@@ -117,21 +112,30 @@ public sealed partial class EditorWindow
     private TextBox? FilterOf(ActionContext context) =>
         ToolWindowWithKeys(context) is { IsBuilt: true } window ? SearchBox.FindingIn(window.Content, KeysAt(context)) : null;
 
-    /// <summary>Find over the console of the tool window with the keys: the Terminal's scrollback and screen, the Run
-    /// window's console, the Debug window's while it shows its console.</summary>
-    private FindBar? ConsoleFind(ActionContext context) => ToolWindowWithKeys(context)?.Id switch
-    {
-        ToolWindowIds.Terminal => TerminalPanel.Find,
-        ToolWindowIds.Run => runTool?.Console.Find,
-        ToolWindowIds.Debug => debugTool is { ShowsConsole: true } debug ? debug.Console.Find : null,
-        _ => null,
-    };
+    /// <summary>Find over the console with the keys wherever it stands (a run's part's, the Debug window's), else over the
+    /// console of the tool window with them: the Terminal's scrollback and screen, the Run window's console, the Debug
+    /// window's while it shows its console.</summary>
+    private FindBar? ConsoleFind(ActionContext context) =>
+        (KeysAt(context) as Visual)?.FindAncestorOfType<ProgramConsole>(includeSelf: true)?.Find
+        ?? ToolWindowWithKeys(context)?.Id switch
+        {
+            ToolWindowIds.Terminal => TerminalPanel.Find,
+            ToolWindowIds.Run => runTool?.Console.Find,
+            ToolWindowIds.Debug => debugTool is { ShowsConsole: true } debug ? debug.Console.Find : null,
+            _ => null,
+        };
 
-    /// <summary>The find bar Find Next and Find Previous go on in: a console's with the keys, else the editor's.</summary>
+    /// <summary>The find bar Find Next and Find Previous, Find Word at Caret, Find in Selection and Incremental Search go
+    /// on in: a console's with the keys, else the editor's.</summary>
     private FindBar FindGoesOn(ActionContext context) => ConsoleFind(context) ?? Following();
 
-    /// <summary>Why Find Next and Find Previous go nowhere: no console has the keys and no file is shown.</summary>
+    /// <summary>Why the find bar's actions go nowhere: no console has the keys and no file is shown.</summary>
     private string? WhyFindGoesNowhere(ActionContext context) => ConsoleFind(context) is not null ? null : WhyNoFindBar();
+
+    /// <summary>Why Find Word at Caret and Find in Selection go nowhere: as the find bar's other actions, or the keys are
+    /// in a terminal, whose Find looks for what is typed in it.</summary>
+    private string? WhyNotFindFromCaret(ActionContext context) =>
+        ConsoleFind(context) is { SearchesTerminal: true } ? "The Terminal's Find looks for what is typed in it" : WhyFindGoesNowhere(context);
 
     /// <summary>Why Replace greys: the keys are in a console or the Terminal, whose text only its program writes, or in a
     /// tool window whose Find filters its list, or no file is shown, or the file is read-only.</summary>

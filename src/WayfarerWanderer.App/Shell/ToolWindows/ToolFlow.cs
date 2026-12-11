@@ -1,4 +1,4 @@
-// From Passenger 8a1df7e4 src/Passenger.App/ToolWindows/ToolFlow.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 72f86ac4 src/Passenger.App/ToolWindows/ToolFlow.cs, MIT (notices/Passenger/LICENSE).
 using Avalonia;
 using Avalonia.Controls;
 
@@ -13,15 +13,21 @@ public sealed class ToolFlow : Panel
     /// <summary>How a part fills its row, if it does.</summary>
     public static readonly AttachedProperty<ToolLayout.Fills?> FillsProperty = AvaloniaProperty.RegisterAttached<ToolFlow, Control, ToolLayout.Fills?>("Fills");
 
+    /// <summary>The bar's width under which a part begins a row, so what stands before it keeps its row whatever its width
+    /// (what follows a find field in a narrow bar); 0 for none.</summary>
+    public static readonly AttachedProperty<double> BreaksUnderProperty = AvaloniaProperty.RegisterAttached<ToolFlow, Control, double>("BreaksUnder");
+
     private readonly List<(Control[] Parts, ToolLayout.Piece[] Pieces)> rows = [];
 
     // Words coming to a part that fills may move it to a row of its own, which its measure, held to its row, never tells.
-    static ToolFlow() => AffectsParentMeasure<ToolFlow>(FillsProperty, TextBlock.TextProperty);
+    static ToolFlow() => AffectsParentMeasure<ToolFlow>(FillsProperty, BreaksUnderProperty, TextBlock.TextProperty);
 
     /// <summary>The space between parts, and between rows.</summary>
     public double Spacing { get; init; } = 2;
 
     public static void SetFills(Control part, ToolLayout.Fills fills) => part.SetValue(FillsProperty, fills);
+
+    public static void SetBreaksUnder(Control part, double width) => part.SetValue(BreaksUnderProperty, width);
 
     /// <summary>A part that only takes what its row leaves, so those after it stand at the row's end.</summary>
     public static Control Spring()
@@ -39,7 +45,7 @@ public sealed class ToolFlow : Panel
         {
             parts[i].Measure(new Size(double.PositiveInfinity, availableSize.Height));
             ToolLayout.Fills? fills = parts[i].GetValue(FillsProperty);
-            pieces[i] = new ToolLayout.Piece(fills is null ? parts[i].DesiredSize.Width : LeastOf(parts[i], fills), fills);
+            pieces[i] = new ToolLayout.Piece(fills is null ? parts[i].DesiredSize.Width : LeastOf(parts[i], fills), fills, parts[i].GetValue(BreaksUnderProperty));
         }
         double room = double.IsInfinity(availableSize.Width) ? pieces.Sum(p => p.Width + Spacing) : availableSize.Width;
         IReadOnlyList<int> starts = ToolLayout.RowStarts(pieces, room, Spacing);

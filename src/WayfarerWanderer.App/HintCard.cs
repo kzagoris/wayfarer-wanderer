@@ -18,6 +18,13 @@ public sealed class HintCard
     private readonly StackPanel parts = new() { Spacing = Gaps.Small };
     private readonly Border frame;
 
+    /// <summary>Where the open card was asked to go, the size it was placed at, and whether it waits to be placed again as
+    /// its size changes.</summary>
+    private Point placedBelow;
+    private double placedLineTop;
+    private Size placedSize;
+    private bool placingAgain;
+
     public HintCard(CodeEditor editor)
     {
         this.editor = editor;
@@ -31,6 +38,8 @@ public sealed class HintCard
             IsVisible = false,
         };
         AutomationProperties.SetName(frame, "Hint");
+        // Placed again as its size changes after it shows, so it stays inside the editor.
+        frame.SizeChanged += (_, e) => FollowSize(e.NewSize);
     }
 
     public bool IsOpen => frame.IsVisible && frame.Parent is not null;
@@ -53,8 +62,17 @@ public sealed class HintCard
                     : new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap });
             }
         }
+        placedBelow = below;
+        placedLineTop = lineTop;
+        Place();
+    }
+
+    /// <summary>Puts the open card under where it was asked to go, or over its line where it does not fit under it, inside
+    /// the editor; nothing shown where it has no words or no layer to stand on.</summary>
+    private void Place()
+    {
         if (parts.Children.Count == 0 || OverlayLayer.GetOverlayLayer(editor) is not { } layer
-            || editor.TranslatePoint(below, layer) is not { } place || editor.TranslatePoint(new Point(below.X, lineTop), layer) is not { } top)
+            || editor.TranslatePoint(placedBelow, layer) is not { } place || editor.TranslatePoint(new Point(placedBelow.X, placedLineTop), layer) is not { } top)
         {
             parts.Children.Clear();
             return;
@@ -71,6 +89,27 @@ public sealed class HintCard
         Size room = TopLevel.GetTopLevel(editor)?.ClientSize ?? layer.Bounds.Size;
         Canvas.SetLeft(frame, Math.Max(0, Math.Min(place.X, room.Width - size.Width)));
         Canvas.SetTop(frame, place.Y + size.Height > room.Height ? Math.Max(0, top.Y - size.Height - Gaps.Hair) : place.Y);
+        placedSize = frame.DesiredSize;
+    }
+
+    /// <summary>The open card laid out at another size than it was placed at, placed again as it was once the layout that
+    /// changed it is done.</summary>
+    private void FollowSize(Size now)
+    {
+        if (!IsOpen || placingAgain || placedSize == default
+            || Math.Abs(now.Width - placedSize.Width) < 0.5 && Math.Abs(now.Height - placedSize.Height) < 0.5)
+        {
+            return;
+        }
+        placingAgain = true;
+        UiThread.Post(() =>
+        {
+            placingAgain = false;
+            if (IsOpen && (Math.Abs(frame.Bounds.Size.Width - placedSize.Width) >= 0.5 || Math.Abs(frame.Bounds.Size.Height - placedSize.Height) >= 0.5))
+            {
+                Place();
+            }
+        });
     }
 
     public void Close()

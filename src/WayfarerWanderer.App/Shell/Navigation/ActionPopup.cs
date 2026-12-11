@@ -1,4 +1,4 @@
-// From Passenger 8a1df7e4 src/Passenger.App/Navigation/ActionPopup.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 72f86ac4 src/Passenger.App/Navigation/ActionPopup.cs, MIT (notices/Passenger/LICENSE).
 // Taken from v0.5.1: a greyed row says why in its tip (8d1489e12). Left at the stamp: the move to Words.
 using Avalonia;
 using Avalonia.Controls;
@@ -7,8 +7,9 @@ using Avalonia.Media;
 
 namespace WayfarerWanderer.App.Shell.Navigation;
 
-/// <summary>Find Action: every action by name, the recently run ones first, narrowed as words are typed, each with its
-/// group and shortcuts and greyed where it cannot run; Enter or a double-click runs the chosen one, Escape gives up.</summary>
+/// <summary>Find Action: every action by name, narrowed as words are typed, those that can run where it was opened before
+/// those greyed, each part in its order (the recently run ones leading while nothing is typed), each with its group and
+/// shortcuts and greyed where it cannot run; Enter or a double-click runs the chosen one, Escape gives up.</summary>
 public sealed class ActionPopup : SearchPopup<IdeAction>
 {
     private readonly ActionRegistry actions;
@@ -34,11 +35,14 @@ public sealed class ActionPopup : SearchPopup<IdeAction>
             return;
         }
         IReadOnlyList<IdeAction> found = actions.Find(Query);
+        // What can run now first, each part in the order the words found it, or by group with nothing typed.
+        ILookup<bool, IdeAction> runs = found.ToLookup(action => actions.WhyNot(action.Id, context) is null);
+        IEnumerable<IdeAction> runnable = runs[true];
         if (Query.Trim().Length == 0)
         {
-            found = [.. recent.Select(id => found.FirstOrDefault(a => a.Id == id)).OfType<IdeAction>(), .. found.Where(a => !recent.Contains(a.Id))];
+            runnable = [.. recent.Select(id => runs[true].FirstOrDefault(a => a.Id == id)).OfType<IdeAction>(), .. runs[true].Where(a => !recent.Contains(a.Id))];
         }
-        Show(found, "No actions match");
+        Show([.. runnable, .. runs[false]], "No actions match");
     }
 
     /// <summary>An action's row: its title, greyed where it cannot run, its group, and its shortcuts at the right.</summary>

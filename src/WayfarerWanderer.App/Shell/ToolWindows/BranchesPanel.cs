@@ -1,4 +1,4 @@
-// From Passenger 494009d7 src/Passenger.App/ToolWindows/BranchesPanel.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 72f86ac4 src/Passenger.App/ToolWindows/BranchesPanel.cs, MIT (notices/Passenger/LICENSE).
 // Taken from v0.5.1: Checkout and Merge into Current asked of the window, which asks about changes in their way; the
 // filter's keys and words typed on the rows (ListFilter). Left at
 // the stamp: tags, remotes and push (Phase 3), and the move to Words; its New Branch fix is for a window-wide action
@@ -132,7 +132,7 @@ public sealed class BranchesPanel : DockPanel
             }
             Activate(node);
             return true;
-        }, new ListActs { Keys = Take });
+        }, new ListActs { Keys = Take, Remove = () => Request(DeleteRequested, WhyNotDelete) });
         // A listing again passes through no choice, which would grey every button for that moment and let go of one pressed.
         list.SelectionChanged += (_, _) =>
         {
@@ -359,12 +359,16 @@ public sealed class BranchesPanel : DockPanel
 
     /// <summary>Why a working tree cannot be removed: the main one holds the repository itself, git keeps a locked one, and
     /// one a window shows is closed there first.</summary>
-    private string? WhyNotRemove(WorktreeInfo worktree) => worktree switch
+    private string? WhyNotRemove(WorktreeInfo worktree) => WhyNotRemove(worktree, vcs, WhyNotRemoveWorktree);
+
+    /// <summary>Why a working tree cannot be removed, as its row here and Open Worktree… refuse it: a repository's own
+    /// reasons, then <paramref name="elsewhere"/>'s, another window showing it.</summary>
+    public static string? WhyNotRemove(WorktreeInfo worktree, VcsController vcs, Func<WorktreeInfo, string?>? elsewhere) => worktree switch
     {
         { IsMain: true } => $"{worktree.Name} is the repository's main worktree, which holds the repository itself",
         { Locked: { } reason } => reason.Length > 0 ? $"{worktree.Name} is locked: {reason}" : $"{worktree.Name} is locked",
         _ when vcs.Shows(worktree) => $"This window shows {worktree.Name}: open another to remove it",
-        _ => WhyNotRemoveWorktree?.Invoke(worktree),
+        _ => elsewhere?.Invoke(worktree),
     };
 
     /// <summary>A working tree's folder as its row here and Open Worktree… name it: its name, told apart from another of the
@@ -692,9 +696,9 @@ public sealed class BranchesPanel : DockPanel
     /// <summary>Why Mark/Unmark As Favorite can't act: a tag is never a favourite (<see cref="GitBranchesState.Holds"/>).</summary>
     private static string? WhyNotFavorite(BranchInfo? branch) => branch is { Kind: not RefKind.Tag } ? null : Refusals.NoBranchChosen;
 
-    /// <summary>Rider's keys here, beside the tree's (<see cref="TreeKeys"/>): Delete (Backspace too on the Mac) deletes, F2 or
-    /// Shift+F6 renames a local branch on the Mac (Rename's Ctrl+R, R elsewhere, which the window routes here), and
-    /// Ctrl+Alt+N (Cmd+Alt+N) makes one from the chosen.</summary>
+    /// <summary>Rider's keys here, beside the tree's (<see cref="TreeKeys"/>, whose Remove keys delete the branch chosen, as
+    /// every list's do): F2 or Shift+F6 renames a local branch on the Mac (Rename's Ctrl+R, R elsewhere, which the window
+    /// routes here), and Ctrl+Alt+N (Cmd+Alt+N) makes one from the chosen.</summary>
     private bool Take(KeyEventArgs e)
     {
         bool mac = OperatingSystem.IsMacOS();
@@ -703,12 +707,7 @@ public sealed class BranchesPanel : DockPanel
             return false;
         }
         KeyModifiers command = Keystroke.Command;
-        if (node.Branch is { } branch && (e.Key == Key.Delete && e.KeyModifiers == KeyModifiers.None
-            || mac && e.Key == Key.Back && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Meta) && WhyNotDelete(branch) is null)
-        {
-            DeleteRequested?.Invoke(this, branch);
-        }
-        else if (mac && node.Branch is { Kind: RefKind.Local } local && (e.Key == Key.F2 && e.KeyModifiers == KeyModifiers.None || e.Key == Key.F6 && e.KeyModifiers == KeyModifiers.Shift))
+        if (mac && node.Branch is { Kind: RefKind.Local } local && (e.Key == Key.F2 && e.KeyModifiers == KeyModifiers.None || e.Key == Key.F6 && e.KeyModifiers == KeyModifiers.Shift))
         {
             RenameRequested?.Invoke(this, local);
         }

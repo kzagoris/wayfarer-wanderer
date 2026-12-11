@@ -1,4 +1,4 @@
-// From Passenger 91ab762a src/Passenger.App/Settings/SettingsDialog.cs, MIT (notices/Passenger/LICENSE): its Appearance,
+// From Passenger 72f86ac4 src/Passenger.App/Settings/SettingsDialog.cs, MIT (notices/Passenger/LICENSE): its Appearance,
 // System Settings, Trusted Folders, Editor, Code Folding, Terminal, Version Control, Keymap, MCP Server and Diagnostics
 // pages; the .NET, template, code style and tool pages cut.
 // Taken from v0.5.1: Fill icons on plain folders on Appearance; the pages in a tree of groups (ef3d1512b, 586233fda),
@@ -110,6 +110,9 @@ public sealed partial class SettingsDialog : IdeWindow
     /// there is no search.</summary>
     private string[] kept = [];
 
+    /// <summary>What the link under "Nothing matches" asks for: the search emptied.</summary>
+    private const string ClearSearchId = "settings.clearSearch";
+
     /// <summary>Whether a search (or Find Actions by Shortcut) narrows the pages.</summary>
     private bool searching;
 
@@ -169,23 +172,25 @@ public sealed partial class SettingsDialog : IdeWindow
         // The scroll bar shows over the scrolled page's right, so the gutter is inside it: the bar stands there, beside the rows.
         body = new StackPanel { Spacing = Gaps.Wide, Margin = new Thickness(0, 0, Gutter, 0) };
         nothing = new ToolWindows.EmptyState("Nothing matches") { IsVisible = false };
+        nothing.Offer(ClearSearchId, "Clear Search");
+        nothing.ActionRequested += (_, _) =>
+        {
+            Query = string.Empty;
+            search.Focus();
+        };
 
         ok.Click += (_, _) => Ok();
         applyButton.Click += (_, _) => Apply();
 
-        DockPanel left = new() { Width = 240 };
-        DockPanel.SetDock(search, Dock.Top);
-        left.Children.Add(search);
-        left.Children.Add(new Panel { Children = { pages, nothing } });
-        Border leftPane = new() { BorderThickness = Hairlines.After, Child = left };
-        leftPane.Bind(Border.BorderBrushProperty, leftPane.GetResourceObservable(TokenKeys.Divider));
+        Border leftPane = DialogSide.Of(search, pages, 240);
         DockPanel right = new() { Margin = new Thickness(Gaps.Page, Gaps.Group, 0, 0) };
         DockPanel.SetDock(heading, Dock.Top);
         DockPanel.SetDock(pageTop, Dock.Top);
         right.Children.Add(heading);
         right.Children.Add(pageTop);
-        right.Children.Add(new ScrollViewer { Content = body });
-        DockPanel.SetDock(leftPane, Dock.Left);
+        ScrollViewer rows = new() { Content = body };
+        // Where a search keeps nothing, it says so in the page's place, where the eye goes for what it found.
+        right.Children.Add(new Panel { Children = { rows, nothing } });
         Content = DialogFooter.Page(new DockPanel { Children = { leftPane, right } }, DialogFooter.OkCancel(ok, () => Close(false), more: applyButton));
         Filter();
         Opened += (_, _) => Dispatcher.UIThread.Post(() => search.Focus(), DispatcherPriority.Loaded);
@@ -349,6 +354,11 @@ public sealed partial class SettingsDialog : IdeWindow
         foreach (Option option in options.Where(o => o.Page == Page))
         {
             body.Children.Add(option.Row);
+        }
+        // A page of its own rows says first what it is for, as the page above it says under its link.
+        if (!searching && body.Children.Count > 0 && Page is { } own && AboutOf(own) is { } about)
+        {
+            body.Children.Insert(0, MutedText.Wrapped(about));
         }
         // A page with nothing of its own to show (a group of pages) lists the pages under it.
         if (Page is { } page && !options.Any(o => o.Page == page) && page != KeymapPage)

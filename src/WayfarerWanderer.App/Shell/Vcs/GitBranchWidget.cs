@@ -1,4 +1,4 @@
-// From Passenger 494009d7 src/Passenger.App/MainWindow.axaml (GitBranchButton), MainWindow.GitStatus.cs and
+// From Passenger 72f86ac4 src/Passenger.App/MainWindow.axaml (GitBranchButton), MainWindow.GitStatus.cs and
 // MainWindow.Vcs.cs (ShowBranchesAsync, Listed), MIT (notices/Passenger/LICENSE): the branch widget alone, without the
 // sync and changed-files widgets beside it. Taken from 018932bc (MainWindow.Vcs.cs' BranchMenus): each remote's
 // branches under Remote, a local branch saying what it tracks; left out, the menu's type-to-search (MenuSearch).
@@ -23,7 +23,8 @@ public sealed class GitBranchWidget : Button
     {
         Classes.Add(StyleClasses.StatusItem);
         IsVisible = false;
-        MinWidth = 96;
+        // As wide as its words, giving way to this least as the bar narrows.
+        ShrinkingRow.SetLeast(this, 96);
         PathIcon branch = new() { Width = 12, Height = 12, VerticalAlignment = VerticalAlignment.Center };
         branch.Bind(PathIcon.DataProperty, branch.GetResourceObservable(IconKeys.Branch));
         branch.Bind(PathIcon.ForegroundProperty, branch.GetResourceObservable(TokenKeys.TextMuted));

@@ -1,4 +1,5 @@
-// From Passenger 2044e49b src/Passenger.App/ActionButtons.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 72f86ac4 src/Passenger.App/ActionButtons.cs, MIT (notices/Passenger/LICENSE).
+using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -6,8 +7,9 @@ using Avalonia.Layout;
 namespace WayfarerWanderer.App.Shell;
 
 /// <summary>A button that runs one of the window's actions (the toolbar's Build, Run, Debug, Stop): a click asks for the
-/// action as its keys do, and from the moment its work begins until it is done the button shows it, a ring turning round
-/// its icon and its tip saying the stage. One call per button, so a new button gets it all.</summary>
+/// action as its keys do, it greys as its action does, its tip saying why (<see cref="Follow"/>), and from the moment its
+/// work begins until it is done the button shows it, a ring turning round its icon and its tip saying the stage. One call
+/// per button, so a new button gets it all.</summary>
 public static class ActionButtons
 {
     /// <summary>How far the ring stands out from the icon it surrounds on every side.</summary>
@@ -26,6 +28,9 @@ public static class ActionButtons
     /// <summary>Whether the button shows its action's work under way.</summary>
     public static bool IsWorking(Control button) => button.GetValue(WorkingProperty);
 
+    /// <summary>The buttons bound to each window's actions (<see cref="Bind"/>), which <see cref="Follow"/> greys.</summary>
+    private static readonly ConditionalWeakTable<ActionRegistry, List<(Button Button, string Id)>> Bound = [];
+
     /// <summary>Makes the button run the action through <paramref name="request"/> (the window's, which says why one cannot
     /// run) and show its work, its tip naming the action's keys (<see cref="ActionTips"/>).</summary>
     public static void Bind(Button button, string id, ActionRegistry actions, Func<string, bool> request)
@@ -33,6 +38,32 @@ public static class ActionButtons
         button.Click += (_, _) => request(id);
         ActionTips.Set(button, id, ToolTip.GetTip(button) as string ?? actions[id]?.Title ?? id);
         Show(button, id, actions);
+        Bound.GetOrCreateValue(actions).Add((button, id));
+    }
+
+    /// <summary>Each button bound to the window's actions greyed as its action is now, in the window's context, its tip
+    /// saying why after its name and keys (<see cref="ToolButtons.Grey"/>), set only where that changed: the one way a
+    /// bound button greys, asked again as what greys an action changes. One whose action's work is under way keeps its
+    /// ring and stage until the work ends.</summary>
+    public static void Follow(ActionRegistry actions)
+    {
+        if (!Bound.TryGetValue(actions, out List<(Button Button, string Id)>? bound))
+        {
+            return;
+        }
+        ActionContext context = actions.Context();
+        foreach ((Button button, string id) in bound)
+        {
+            if (IsWorking(button))
+            {
+                continue;
+            }
+            string? why = actions.WhyNot(id, context);
+            if (button.IsEnabled != (why is null) || !Equals(ToolButtons.WhyGreyed(button), why))
+            {
+                ToolButtons.Grey(button, why, ActionTips.Of(button));
+            }
+        }
     }
 
     /// <summary>Marks a tool window's button as running an action it asks for its own way, so the window shows that
@@ -63,7 +94,7 @@ public static class ActionButtons
             button.SetValue(WorkingProperty, under is not null);
             // A tip naming the action's keys names those of the keymap in force now.
             string? words = ActionTips.Of(button) ?? tip;
-            ToolTip.SetTip(button, under is null ? words : $"{words}: {under.Stage}");
+            ToolTip.SetTip(button, under is null ? ToolButtons.Refusing(button, words) : $"{words}: {under.Stage}");
             if (under is not null && shown is null && button.Content is Control icon)
             {
                 // Over the icon, standing out past it without growing the button, so nothing on the toolbar moves.

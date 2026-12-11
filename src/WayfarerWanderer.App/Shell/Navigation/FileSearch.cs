@@ -1,4 +1,4 @@
-// From Passenger 213a9ba5 src/Passenger.App/Workspace/FileSearch.cs and SearchScope.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 72f86ac4 src/Passenger.App/Workspace/FileSearch.cs and SearchScope.cs, MIT (notices/Passenger/LICENSE).
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -30,19 +30,28 @@ public sealed record SearchLine(IReadOnlyList<SearchMatch> Matches)
     /// <summary>Its matches' stretches of the line, in its order, each a column and a length.</summary>
     public IReadOnlyList<TextRange> Places => [.. Matches.Select(m => new TextRange(m.Column, m.Length))];
 
-    /// <summary>Matches as a search gives them, file by file in each file's order, gathered into their lines.</summary>
+    /// <summary>Matches gathered into their lines, a line once however its matches were given, each place on it once, in
+    /// the line's order, the lines in the order their first match was given.</summary>
     public static IReadOnlyList<SearchLine> Of(IReadOnlyList<SearchMatch> matches)
     {
         List<SearchLine> lines = [];
-        List<SearchMatch>? on = null;
+        Dictionary<(string Path, int Line), List<SearchMatch>> byLine = [];
         foreach (SearchMatch match in matches)
         {
-            if (on is null || on[0].Line != match.Line || on[0].Path != match.Path)
+            if (!byLine.TryGetValue((match.Path, match.Line), out List<SearchMatch>? on))
             {
                 on = [];
+                byLine.Add((match.Path, match.Line), on);
                 lines.Add(new SearchLine(on));
             }
-            on.Add(match);
+            if (!on.Any(m => m.Column == match.Column && m.Length == match.Length))
+            {
+                on.Add(match);
+            }
+        }
+        foreach (SearchLine line in lines)
+        {
+            ((List<SearchMatch>)line.Matches).Sort((a, b) => a.Column.CompareTo(b.Column));
         }
         return lines;
     }

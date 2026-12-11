@@ -1,4 +1,4 @@
-// From Passenger 494009d7 src/Passenger.App/Docking/ToolWindow.cs, MIT (notices/Passenger/LICENSE): what it serves is
+// From Passenger 72f86ac4 src/Passenger.App/Docking/ToolWindow.cs, MIT (notices/Passenger/LICENSE): what it serves is
 // asked of DockHost.WhyUnserved, without ToolWindowServes' kinds of .NET project, and with no agents' calls.
 using Avalonia;
 using Avalonia.Controls;
@@ -6,6 +6,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
+using WayfarerWanderer.App.Shell.ToolWindows;
 
 namespace WayfarerWanderer.App.Shell.Docking;
 
@@ -96,7 +97,7 @@ public sealed class ToolWindow(string id, string title, string icon, Func<Contro
         {
             return true;
         }
-        List<Control> shown = [.. view.GetVisualDescendants().OfType<Control>().Where(c => c.IsEffectivelyVisible && c.IsEffectivelyEnabled)];
+        List<Control> shown = [.. PaneSplit.MainFirst(view.GetVisualDescendants().OfType<Control>().Where(c => c.IsEffectivelyVisible && c.IsEffectivelyEnabled))];
         foreach (Control each in shown)
         {
             switch (each)
@@ -168,6 +169,9 @@ public sealed class ToolWindow(string id, string title, string icon, Func<Contro
     /// <summary>Where the menus list its action, besides View's Tool Windows.</summary>
     public IReadOnlyList<MenuPlace> Menus { get; init; } = [];
 
+    /// <summary>The names of the tabs it always holds (the Git window's Log), by which Find Action finds its action too.</summary>
+    public IReadOnlyList<string> TabNames { get; init; } = [];
+
     /// <summary>What its action does in place of showing it with the keys (<see cref="TakeKeys"/>): the terminal's leaves
     /// it again from inside.</summary>
     public Action? Activate { get; init; }
@@ -202,6 +206,7 @@ public sealed class ToolWindow(string id, string title, string icon, Func<Contro
         ? new IdeAction(id, ActionTitle ?? Title, "Tool Windows", _ => (Activate ?? (() => dock.Activate(Id)))())
         {
             Menus = Menus,
+            Shows = TabNames,
             FromTerminal = true,
             WhyNot = _ => Unserved,
         }

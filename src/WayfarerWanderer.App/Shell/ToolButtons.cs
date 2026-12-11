@@ -1,4 +1,5 @@
-// From Passenger 8a1df7e4 src/Passenger.App/ToolButtons.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 72f86ac4 src/Passenger.App/ToolButtons.cs, MIT (notices/Passenger/LICENSE).
+using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -109,8 +110,20 @@ public static class ToolButtons
     {
         string? name = AutomationProperties.GetName(button);
         button.IsEnabled = why is null;
-        ToolTip.SetTip(button, why is null ? tip ?? name : name is null ? why : $"{name}: {why}");
+        button.SetValue(WhyGreyedProperty, why);
+        string? said = tip ?? name;
+        ToolTip.SetTip(button, why is null ? tip ?? name : said is null ? why : $"{said}: {why}");
     }
+
+    /// <summary>An action's tip said again (another keymap) as <see cref="Grey"/> left it: after why the control is greyed,
+    /// while it is.</summary>
+    public static string? Refusing(Control button, string? tip) =>
+        button.GetValue(WhyGreyedProperty) is { } why && !button.IsEnabled ? tip is null ? why : $"{tip}: {why}" : tip;
+
+    /// <summary>Why <see cref="Grey"/> greyed a control, null while it acts.</summary>
+    public static string? WhyGreyed(Control button) => button.IsEnabled ? null : button.GetValue(WhyGreyedProperty);
+
+    private static readonly AttachedProperty<string?> WhyGreyedProperty = AvaloniaProperty.RegisterAttached<Control, string?>("WhyGreyed", typeof(ToolButtons));
 
     private static T Made<T>(T button, Control mark, string tip)
         where T : Button

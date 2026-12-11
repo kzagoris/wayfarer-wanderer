@@ -1,4 +1,4 @@
-<!-- From Passenger 494009d7 src/Passenger.App/Theme/Shell.axaml, MIT (notices/Passenger/LICENSE). -->
+<!-- From Passenger 72f86ac4 src/Passenger.App/Theme/Shell.axaml, MIT (notices/Passenger/LICENSE). -->
 <!-- Cut: ValueField's in-row box (no values typed in a row here); the Markdown preview's page is a StackPanel.mdPage
      (Shell/Previews draws every block); kept: popupTitle and the tabs' tabClose/tabPin (ShellClasses). -->
 <!-- Taken from v0.5.1: the focused tool window's header marked, and the tool tabs' band and marks at their foot.
@@ -223,8 +223,10 @@
         <Setter Property="HorizontalAlignment" Value="Right" />
         <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
+    <!-- Stretched to the place the row gives it: its own width side by side, the widest's one under another. -->
     <Style Selector="StackPanel.footer > Button">
         <Setter Property="MinWidth" Value="80" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
     </Style>
     <!-- A footer's button whose words are wider than the dialog, its answers one under another, ends them in an ellipsis
          rather than standing past the dialog's edge, as tall as the others (DialogFooter's FittingRow); a question's title

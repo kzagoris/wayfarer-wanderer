@@ -1,5 +1,6 @@
 using Passenger.Editor;
 using Passenger.Text;
+using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Languages;
 using WayfarerWanderer.App.Shell.Settings;
 using SyntaxLanguage = WayfarerWanderer.App.Shell.Languages.Language;
@@ -24,6 +25,8 @@ public sealed partial class EditorWindow
         Editor.Markup = MarkupOf(held.Language);
         Editor.LineCommentPrefix = held.Language?.LineComment;
         Editor.BlockComment = held.Language?.BlockComment;
+        // What folds in it as its server answers, where its language folds by server.
+        IdeErrors.Observe(AskServerFoldsAsync());
     }
 
     /// <summary>The markup whose tags Enter indents by and typing closes (Settings' Close tags): XML's for XML.</summary>
@@ -124,6 +127,9 @@ public sealed partial class EditorWindow
         public IHighlighter? Colours { get; private set; }
 
         private IFoldFinder? folds;
+
+        /// <summary>What finds this text's folds: its language's scan, or its server's answers.</summary>
+        public IFoldFinder? Finder => folds;
 
         /// <summary>Takes a language's colours and fold scan in place of the last language's, whose folds go with it.</summary>
         public void Speak(SyntaxLanguage language, IHighlighter? colours, IFoldFinder? finder)

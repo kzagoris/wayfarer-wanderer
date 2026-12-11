@@ -1,4 +1,4 @@
-// From Passenger 914d39e52 src/Passenger.App/Navigation/RecentLocationsPopup.cs, MIT (notices/Passenger/LICENSE): English
+// From Passenger 72f86ac4 src/Passenger.App/Navigation/RecentLocationsPopup.cs, MIT (notices/Passenger/LICENSE): English
 // literals in place of Words; IntelliJ IDEA's "Show changed only" for upstream's "edited only"; a place's lines drawn in the
 // code's font, its own line strong, rather than by a read-only editor in the file's colours.
 using System.Globalization;
@@ -51,7 +51,7 @@ public sealed class RecentLocationsPopup : SearchPopup<RecentLocation>
     private CancellationTokenSource? reading;
 
     public RecentLocationsPopup(Func<bool, CancellationToken, Task<IReadOnlyList<RecentLocation>>> places, bool changedOnly)
-        : base(string.Empty, "A file's name, a member or code", PopupFrame.Wide, option: ("Show changed only", changedOnly), listHeight: PlacesHeight)
+        : base(string.Empty, $"A file's name, a member or code; {ListKeys.RemoveKeys} forgets a place", PopupFrame.Wide, option: ("Show changed only", changedOnly), listHeight: PlacesHeight)
     {
         this.places = places;
         Reload();
@@ -78,15 +78,7 @@ public sealed class RecentLocationsPopup : SearchPopup<RecentLocation>
 
     protected override void OptionTurned() => Reload();
 
-    protected override bool TakesKey(KeyEventArgs e)
-    {
-        if (e.Key is Key.Delete or Key.Back && Query.Length == 0 && Selected is { } chosen)
-        {
-            Forget(chosen);
-            return true;
-        }
-        return false;
-    }
+    protected override void Remove(RecentLocation chosen) => Forget(chosen);
 
     /// <summary>Done once the places asked for last are listed, for a test.</summary>
     public Task Loading { get; private set; } = Task.CompletedTask;

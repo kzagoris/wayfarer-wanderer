@@ -1,4 +1,4 @@
-// From Passenger 8a1df7e4 src/Passenger.App/ActionTips.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 72f86ac4 src/Passenger.App/ActionTips.cs, MIT (notices/Passenger/LICENSE).
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -91,7 +91,7 @@ public static class ActionTips
         }
         else if (!ActionButtons.IsWorking(control))
         {
-            ToolTip.SetTip(control, Of(control));
+            ToolTip.SetTip(control, ToolButtons.Refusing(control, Of(control)));
         }
     }
 

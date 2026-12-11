@@ -1,4 +1,4 @@
-// From Passenger 914d39e52 src/Passenger.App/ShrinkingRow.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 72f86ac4 src/Passenger.App/ShrinkingRow.cs, MIT (notices/Passenger/LICENSE).
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -89,6 +89,20 @@ public sealed class ShrinkingRow : Panel
         }
     }
 
+    /// <summary>The room a tab takes from its start to its icon's end, an icon's room before its words where it has none:
+    /// the least a tab cut at a row's end shows (<see cref="TabsInSight.Fit"/>), so it says there are more rather than
+    /// standing as a sliver.</summary>
+    public static double LeadOf(Control tab, bool down = false)
+    {
+        Thickness padding = tab switch
+        {
+            Border border => border.Padding,
+            TemplatedControl templated => templated.Padding,
+            _ => default,
+        };
+        return (down ? tab.Margin.Top + padding.Top : tab.Margin.Left + padding.Left) + RowIcon.Size;
+    }
+
     /// <summary>The children gone whole as the row was last measured, in their order.</summary>
     public IReadOnlyList<Control> GoneWhole => [.. Children.Where((_, i) => Gone(i))];
 
@@ -160,7 +174,7 @@ public sealed class ShrinkingRow : Panel
         {
             int[] tabs = [.. Enumerable.Range(0, going.Length).Where(i => Children[i].IsVisible)];
             TabsInSight.Fitted fitted = sight.Fit([.. tabs.Select(i => (object)Children[i])], [.. tabs.Select(i => widths[i] + Spacing)],
-                Array.FindIndex(tabs, i => IsOpenTab(Children[i])), availableSize.Width + Spacing, lister is null ? 0 : listerWidth + Spacing, fills: true);
+                [.. tabs.Select(i => LeadOf(Children[i]) + Spacing)], Array.FindIndex(tabs, i => IsOpenTab(Children[i])), availableSize.Width + Spacing, lister is null ? 0 : listerWidth + Spacing, fills: true);
             for (int k = 0; k < tabs.Length; k++)
             {
                 going[tabs[k]] = !fitted.Standing[k];
@@ -204,6 +218,16 @@ public sealed class ShrinkingRow : Panel
             double give = Math.Min(excess, Math.Max(0, widths[i] - Least(Children[i], i)));
             widths[i] -= give;
             excess -= give;
+        }
+        // Every other at its least: one kept whole gives way too, last first, ending in its ellipsis, not at the row's edge.
+        for (int i = Children.Count - 1; i >= 0 && excess > 0; i--)
+        {
+            if (Children[i].IsVisible && GetKeepsWidth(Children[i]))
+            {
+                double give = Math.Min(excess, widths[i]);
+                widths[i] -= give;
+                excess -= give;
+            }
         }
         double height = 0;
         for (int i = 0; i < Children.Count; i++)
@@ -294,8 +318,8 @@ public sealed class ShrinkingRow : Panel
         _ => null,
     };
 
-    /// <summary>A child that never gives way, so those before it give way first: a package's version and its tags after
-    /// its name, which is cut before them.</summary>
+    /// <summary>A child that gives way last, so those before it give way first: a package's version and its tags after its
+    /// name, which is cut before them; only where every other is at its least is it cut too.</summary>
     public static readonly AttachedProperty<bool> KeepsWidthProperty = AvaloniaProperty.RegisterAttached<ShrinkingRow, Control, bool>("KeepsWidth");
 
     public static bool GetKeepsWidth(Control child) => child.GetValue(KeepsWidthProperty);

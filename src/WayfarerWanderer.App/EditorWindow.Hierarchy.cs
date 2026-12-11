@@ -1,4 +1,4 @@
-// From Passenger 914d39e52 src/Passenger.App/MainWindow.Hierarchy.cs, MIT (notices/Passenger/LICENSE): English literals;
+// From Passenger 72f86ac4 src/Passenger.App/MainWindow.Hierarchy.cs, MIT (notices/Passenger/LICENSE): English literals;
 // asked of the JVM language servers (JDT LS, kotlin-lsp) for the Java or Kotlin file shown, as Find Usages asks them, the
 // JDK's classes read from the server's jdt:// places as Go to Declaration reads them; without Inspect This (no value
 // tracking here) and generated code's copies.
@@ -75,8 +75,8 @@ public sealed partial class EditorWindow
         return null;
     }
 
-    /// <summary>Type Hierarchy: the type at the caret's supertypes, and the types that derive from it (first with
-    /// <paramref name="subtypes"/>).</summary>
+    /// <summary>Type Hierarchy: the type at the caret's supertypes, and the types that derive from it, first with
+    /// <paramref name="subtypes"/> or where it has no base but Object (an interface, a class deriving from nothing).</summary>
     public async Task<string?> ShowTypeHierarchyAsync(bool subtypes = false)
     {
         (HierarchyNode? top, string? origin, string? why) = await PrepareHierarchyAsync("type hierarchy", c => c.HasTypeHierarchy,
@@ -85,13 +85,29 @@ public sealed partial class EditorWindow
         {
             return why;
         }
+        IReadOnlyList<JvmHierarchyItem>? above;
+        try
+        {
+            above = await (await LanguageClientAsync(origin, semanticLifetime.Token)).SupertypesAsync(Item(top), semanticLifetime.Token);
+        }
+        catch (Exception error) when (error is IOException or InvalidOperationException or JsonException or KeyNotFoundException or TimeoutException)
+        {
+            return Said($"The type hierarchy could not be read: {error.Message}");
+        }
+        bool aboveObject = above is { Count: > 0 };
         ToolDock.Show(ToolWindowIds.Hierarchy);
         await HierarchyWindow.ShowAsync($"Hierarchy of {top.Name}", top,
             new HierarchyDirection("Supertypes", async (of, cancel) =>
-                await NodesAsync(await (await LanguageClientAsync(origin, cancel)).SupertypesAsync(Item(of), cancel), cancel)),
+            {
+                // The root's are those just asked for, once; any other level's, and the root's again, asked as it opens.
+                IReadOnlyList<JvmHierarchyItem> types = ReferenceEquals(of, top) && above is { } askedTop ? askedTop
+                    : await (await LanguageClientAsync(origin, cancel)).SupertypesAsync(Item(of), cancel);
+                above = null;
+                return await NodesAsync(types, cancel);
+            }),
             new HierarchyDirection("Subtypes", async (of, cancel) =>
                 await NodesAsync(await (await LanguageClientAsync(origin, cancel)).SubtypesAsync(Item(of), cancel), cancel)),
-            first: !subtypes);
+            first: !subtypes && aboveObject);
         return null;
     }
 

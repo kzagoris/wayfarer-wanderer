@@ -1,4 +1,4 @@
-// From Passenger 914d39e52 src/Passenger.App/MainWindow.Worktrees.cs, MIT (notices/Passenger/LICENSE): English literals in
+// From Passenger 72f86ac4 src/Passenger.App/MainWindow.Worktrees.cs, MIT (notices/Passenger/LICENSE): English literals in
 // place of Words; a window of its own is another Wayfarer started on the folder as an agent's attach starts one
 // (InstalledApp: the AppImage, a Velopack install's current folder, a Mac bundle), as Wayfarer runs one window a process.
 using Passenger.Core;
@@ -76,7 +76,8 @@ public sealed partial class EditorWindow
 
     /// <summary>Open Worktree…: the repository's worktrees to choose from, each by what it has checked out with its folder's
     /// name beside it, this window's first and marked so; another chosen opens through <see cref="OpenWorktree"/>, in a
-    /// window of its own where asked (<see cref="WorktreesPopup.InNewWindow"/>). Null, said, with no other worktree.</summary>
+    /// window of its own where asked (<see cref="WorktreesPopup.InNewWindow"/>), and its Delete removes the one chosen as
+    /// Remove Worktree… does, the rest read again. Null, said, with no other worktree.</summary>
     public async Task<WorktreesPopup?> ShowWorktreesAsync()
     {
         VcsController vcs = Vcs;
@@ -94,8 +95,8 @@ public sealed partial class EditorWindow
         {
             return null;
         }
-        WorktreesPopup popup = new("Open Worktree", [.. worktrees.Where(w => w.Gone is null)
-            .Select(w => new WorktreeRow(BranchesPanel.CheckedOut(w), BranchesPanel.Named(w, worktrees), w, vcs.Shows(w)))]);
+        WorktreesPopup popup = new("Open Worktree", Listed(worktrees), async chosen =>
+            vcs == Vcs && await RemoveWorktreeAsync(chosen.Worktree) ? Listed(await vcs.WorktreesAsync()) : null);
         ShowSearch(popup, popup, chosen =>
         {
             if (chosen is { Here: false })
@@ -104,6 +105,9 @@ public sealed partial class EditorWindow
             }
         });
         return popup;
+
+        IReadOnlyList<WorktreeRow> Listed(IReadOnlyList<WorktreeInfo> read) => [.. read.Where(w => w.Gone is null)
+            .Select(w => new WorktreeRow(BranchesPanel.CheckedOut(w), BranchesPanel.Named(w, read), w, vcs.Shows(w)))];
     }
 
     /// <summary>The one way a worktree opens (Open Worktree…, the branches panel's Open, New Worktree…): showing what this
@@ -126,11 +130,17 @@ public sealed partial class EditorWindow
         UnawaitedWork.Observe(OpenWorkspaceInteractiveAsync(opened));
     }
 
-    /// <summary>Remove Worktree…: once the person agrees, told what goes to the Trash with its folder (its changes no commit
-    /// holds, the files git ignores there), the folder moved there and the worktree forgotten by git.</summary>
-    public async Task RemoveWorktreeAsync(WorktreeInfo worktree)
+    /// <summary>Remove Worktree… in the branches panel, and Delete in Open Worktree…: refused, said, by the one rule
+    /// (<see cref="BranchesPanel.WhyNotRemove"/>) or while another removal is under way, before the question and once it is
+    /// answered; else, the person agreeing, told what goes to the Trash with its folder (its changes no commit holds, the
+    /// files git ignores there), the folder moved there and the worktree forgotten by git. Whether it went.</summary>
+    public async Task<bool> RemoveWorktreeAsync(WorktreeInfo worktree)
     {
         VcsController vcs = Vcs;
+        if (Refused())
+        {
+            return false;
+        }
         int? changes = await vcs.WorktreeChangesAsync(worktree);
         int orphaned = await vcs.OrphanedByAsync(worktree);
         string? branch = worktree.BranchName;
@@ -155,17 +165,23 @@ public sealed partial class EditorWindow
         {
             WorktreeQuestion = null;
         }
-        if (!agreed || vcs != Vcs)
+        // Asked again once answered: a window may have opened the worktree while the question stood.
+        if (!agreed || vcs != Vcs || Refused())
         {
-            return;
-        }
-        // A window of this Wayfarer may have opened it while the person was asked.
-        if (WhyNotRemoveWorktree(worktree) is { } shown)
-        {
-            StatusText = shown;
-            return;
+            return false;
         }
         await vcs.RemoveWorktreeAsync(worktree);
+        return true;
+
+        bool Refused()
+        {
+            if ((Actions.Registry.Work.Of(AppActions.Worktrees) is { } under ? ActionWork.Busy(under) : BranchesPanel.WhyNotRemove(worktree, vcs, WhyNotRemoveWorktree)) is not { } refused)
+            {
+                return false;
+            }
+            StatusText = refused;
+            return true;
+        }
     }
 
     /// <summary>Why a worktree cannot be removed while a window of this Wayfarer shows it; null where none does. A window of

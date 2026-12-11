@@ -53,7 +53,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     {
         JvmLanguageClient client = new(transport, null, false, null, root, language, snapshot, null)
         {
-            HasHover = true, HasReferences = true, HasImplementation = true, HasTypeHierarchy = true, HasCallHierarchy = true,
+            HasHover = true, HasReferences = true, HasImplementation = true, HasTypeHierarchy = true, HasCallHierarchy = true, HasFoldingRanges = true,
             Formats = true, FormatsRanges = true, HasInlayHints = true, ResolvesInlayHints = true,
             Commands = commands?.ToHashSet(StringComparer.Ordinal) ?? new HashSet<string>(StringComparer.Ordinal),
         };
@@ -111,6 +111,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
                         documentSymbol = new { hierarchicalDocumentSymbolSupport = true },
                         references = new { dynamicRegistration = false },
                         implementation = new { dynamicRegistration = false, linkSupport = true },
+                        foldingRange = new { dynamicRegistration = false },
                         typeHierarchy = new { dynamicRegistration = false },
                         callHierarchy = new { dynamicRegistration = false },
                         // Reformat Code: the whole file, or the selected lines where the server formats a range.
@@ -130,6 +131,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             client.HasHover = hover.ValueKind is JsonValueKind.True or JsonValueKind.Object;
             client.HasReferences = Offered(capabilities, "referencesProvider");
             client.HasImplementation = Offered(capabilities, "implementationProvider");
+            client.HasFoldingRanges = Offered(capabilities, "foldingRangeProvider");
             client.HasTypeHierarchy = Offered(capabilities, "typeHierarchyProvider");
             client.HasCallHierarchy = Offered(capabilities, "callHierarchyProvider");
             client.Formats = Offered(capabilities, "documentFormattingProvider");
@@ -224,6 +226,10 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     /// <summary>Whether the server finds implementations (<c>textDocument/implementation</c>).</summary>
     public bool HasImplementation { get; private set; }
 
+    /// <summary>Whether the server says what folds in a file (<c>textDocument/foldingRange</c>), as it said when it started
+    /// or registered since.</summary>
+    public bool HasFoldingRanges { get; private set; }
+
     /// <summary>Whether the server supports type hierarchy (<c>textDocument/prepareTypeHierarchy</c>).</summary>
     public bool HasTypeHierarchy { get; private set; }
 
@@ -263,6 +269,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             else if (method.ValueEquals("textDocument/rangeFormatting")) FormatsRanges = on;
             else if (method.ValueEquals("textDocument/references")) HasReferences = on;
             else if (method.ValueEquals("textDocument/implementation")) HasImplementation = on;
+            else if (method.ValueEquals("textDocument/foldingRange")) HasFoldingRanges = on;
             else if (method.ValueEquals("textDocument/prepareTypeHierarchy")) HasTypeHierarchy = on;
             else if (method.ValueEquals("textDocument/prepareCallHierarchy")) HasCallHierarchy = on;
         }
@@ -413,6 +420,16 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             position = new { line, character = column },
         }, cancel).ConfigureAwait(false);
         return JvmNavigation.ParseLocations(answer);
+    }
+
+    /// <summary>What folds in a file, as its server answers (<c>textDocument/foldingRange</c>).</summary>
+    public async Task<IReadOnlyList<JvmFoldingRange>> FoldingRangesAsync(string path, CancellationToken cancel)
+    {
+        JsonElement answer = await RequestAsync("textDocument/foldingRange", new
+        {
+            textDocument = new { uri = new Uri(path).AbsoluteUri },
+        }, cancel).ConfigureAwait(false);
+        return JvmNavigation.ParseFoldingRanges(answer);
     }
 
     /// <summary>Prepares the type hierarchy root items at 0-based <paramref name="line"/>:<paramref name="column"/>.</summary>

@@ -306,9 +306,9 @@ internal static partial class JdtlsRuntime
         {
             try
             {
-                using System.IO.Compression.ZipArchive archive = System.IO.Compression.ZipFile.OpenRead(jar);
-                if (archive.GetEntry("META-INF/MANIFEST.MF") is not { } entry) continue;
-                using StreamReader reader = new(entry.Open());
+                using ZipEntries archive = ZipEntries.Open(jar);
+                if (archive.Entry("META-INF/MANIFEST.MF") is not { } entry) continue;
+                using StreamReader reader = new(entry.Open(ZipEntries.MostManifest));
                 // Manifest lines wrap at 72 bytes, a continuation starting with a space.
                 string manifest = reader.ReadToEnd().Replace("\r\n ", "").Replace("\n ", "");
                 foreach (System.Text.RegularExpressions.Match match in JavaSe().Matches(manifest))

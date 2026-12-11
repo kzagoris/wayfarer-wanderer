@@ -2,6 +2,29 @@
 
 Work left for later, each with what it needs.
 
+## Passenger post-v0.5.3 port: what was left out (2026-12-11)
+
+**Status:** left out of the 72f86ac48 port, each for the reason given; the rest of v0.5.3..72f86ac48's shell
+improvements are ported (FindMarks routing, Open Worktree… Delete and worktree watching, ActionButtons.Follow,
+usages by line, server folding ranges, cards following their size, and the uiux054 sweeps' applicable items).
+
+- **Declaration-excluded usage counts.** Upstream counts a symbol's usages without its declaration
+  (`Usage.Uses`), alike in the signpost, Show Usages, the Find window and Highlight Usages in File. Wayfarer has no
+  signposts and no Show Usages popup, and its servers' references carry no declaration kind to tell one place from
+  the rest, so its counts include the declaration JDT LS and kotlin-lsp return.
+- **Table files.** Upstream's GridPlace, TableSort.AsAsked and Collation.ShownNumbered table sorting serve its
+  CSV/workbook/.resx table viewer and DB Deck, neither of which Wayfarer has; the vendored Collation.ShownNumbered
+  is there for a table view to take.
+- **Passenger's own templates in the language in force** (TemplateWords) and the template lists' row height:
+  Wayfarer's New Item and New Project make JVM files and projects of their own, with no template list to name.
+- **--click-name by action id.** Upstream's launch options take an action's dotted id; Wayfarer has no such launch
+  option (its screenshots go through the MCP app tools).
+- **Empty consoles' caret line** (CodeEditor.MarksCaretLine): Wayfarer's Build window is a list and its Run/Debug
+  consoles are terminals, so no editor stands empty under words for the bar to draw across; the vendored property
+  is there for a console editor to take.
+- **Refactoring check lists as one Tab stop**: Wayfarer has no Extract Interface / Push Members Down / Extract
+  Style dialogs; CheckRows.BoxOf and the box's reader name are ported for when it gains any.
+
 ## Cross-file Undo: upstream CommandHistory's remaining fidelity
 
 **Status:** left out of the v0.5.3 port (2026-12-11); Wayfarer's `Shell/Editors/CommandHistory` records Replace in
