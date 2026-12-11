@@ -412,6 +412,12 @@ public static class AppActions
     // Where the chosen configuration's app runs (a device, an emulator or a simulator), the widget beside the configuration's.
     public const string ChooseRunTarget = "app.chooseRunTarget";
 
+    // Rider's ChooseRunConfiguration and ChooseDebugConfiguration (Choose and Run, or Debug), bound as its keymaps
+    // bind them (Choosers in Keymap(preset, shortcuts)): a popup of the folder's configurations runs or debugs the
+    // one chosen.
+    public const string ChooseRunConfiguration = "app.chooseRunConfiguration";
+    public const string ChooseDebugConfiguration = "app.chooseDebugConfiguration";
+
     // The build configuration and platform every build takes, the widget before the run configuration's: no keys of Rider's.
     public const string ChooseBuildConfiguration = "app.chooseBuildConfiguration";
 
@@ -731,6 +737,13 @@ public static class AppActions
     public const string ShowCommit = "app.vcs.showCommit";
     public const string Commit = "app.vcs.commit";
     public const string Push = "app.vcs.push";
+
+    // Rider's Git.Commit.And.Push.Executor (Commit and Push), Vcs.QuickListPopupAction (VCS Operations, the Git
+    // menu's actions in a quick popup) and Git.CreateNewBranch (New Branch…), bound as its keymaps bind them
+    // (Choosers in Keymap(preset, shortcuts)).
+    public const string CommitAndPush = "app.vcs.commitAndPush";
+    public const string VcsOperations = "app.vcs.operations";
+    public const string NewBranch = "app.vcs.newBranch";
     public const string Branches = "app.vcs.branches";
     public const string NextChange = "app.vcs.nextChange";
     public const string PreviousChange = "app.vcs.previousChange";
@@ -780,6 +793,9 @@ public static class AppActions
     // Git.Revert.Abort: no keys in its Visual Studio keymaps or their parents.
     public const string ResolveConflicts = "app.vcs.resolveConflicts";
     public const string ContinueRebase = "app.vcs.continueRebase";
+
+    /// <summary>Skip Commit: the commit a rebase stopped at for its conflicts left out, the rest replayed.</summary>
+    public const string SkipRebase = "app.vcs.skipRebase";
     public const string AbortRebase = "app.vcs.abortRebase";
     public const string AbortMerge = "app.vcs.abortMerge";
     public const string AbortCherryPick = "app.vcs.abortCherryPick";
@@ -864,6 +880,7 @@ public static class AppActions
             .Bind(PreviousRegion, OperatingSystem.IsMacOS() ? "control meta shift BACK_QUOTE" : "control alt shift BACK_QUOTE")
             .Bind(ReadAsText, OperatingSystem.IsMacOS() ? "control meta R" : "control alt R");
         keymap = Structural(keymap, preset, OperatingSystem.IsMacOS());
+        keymap = Choosers(keymap, preset, OperatingSystem.IsMacOS());
         if (preset != KeymapPreset.Emacs)
         {
             // The Switcher's keys are the same in every keymap of Rider's but Emacs's, whose own list gives it Ctrl+X, B.
@@ -1040,6 +1057,58 @@ public static class AppActions
             Bind(CollapseSelection, "meta PERIOD");
             Bind(CollapseBlock, "meta shift PERIOD");
             Bind(GoToTest, "meta U , G", "meta U , meta G");
+        }
+        return keymap;
+    }
+
+    /// <summary>Choose Run and Debug Configuration's keys, Commit and Push's, VCS Operations' and New Branch's,
+    /// as Rider's keymaps bind them, over a preset's own, each key only where the preset has not given it
+    /// another action.</summary>
+    private static Keymap Choosers(Keymap keymap, KeymapPreset preset, bool mac)
+    {
+        void Bind(string action, params string[] keys)
+        {
+            string[] free = [.. keys.Where(key =>
+                (MouseShortcut.IsMouse(key) ? keymap.ActionFor(MouseShortcut.Parse(key)) : keymap.ActionFor(Shortcut.Parse(key))) is null)];
+            if (free.Length > 0)
+            {
+                keymap.Bind(action, free);
+            }
+        }
+
+        if (preset == KeymapPreset.Emacs)
+        {
+            return keymap;
+        }
+        if (preset == KeymapPreset.IntelliJ)
+        {
+            Bind(ChooseRunConfiguration, mac ? "control alt R" : "alt shift F10");
+            Bind(ChooseDebugConfiguration, mac ? "control alt D" : "alt shift F9");
+            Bind(CommitAndPush, mac ? "meta alt K" : "control alt K");
+            Bind(VcsOperations, mac ? "control V" : "alt BACK_QUOTE");
+        }
+        else if (preset == KeymapPreset.VSCode)
+        {
+            Bind(ChooseRunConfiguration, mac ? "meta SEMICOLON , A" : "control SEMICOLON , A");
+            Bind(ChooseDebugConfiguration, mac ? "control alt D" : "alt shift F9");
+            Bind(CommitAndPush, mac ? "meta alt K" : "control alt K");
+            Bind(VcsOperations, mac ? "control V" : "alt BACK_QUOTE");
+        }
+        else if (!mac)
+        {
+            Bind(ChooseRunConfiguration, "control alt shift R");
+            Bind(ChooseDebugConfiguration, "alt shift F9");
+            Bind(NewBranch, "control alt N");
+            Bind(CommitAndPush, "control alt shift K");
+            Bind(VcsOperations, "control alt Q");
+        }
+        else
+        {
+            Bind(ChooseRunConfiguration, "meta alt shift R");
+            Bind(ChooseDebugConfiguration, "control alt D");
+            Bind(NewBranch, "meta alt N");
+            Bind(CommitAndPush, "meta alt K");
+            Bind(VcsOperations, "control V");
         }
         return keymap;
     }

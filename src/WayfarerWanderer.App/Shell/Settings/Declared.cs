@@ -152,6 +152,11 @@ public static class Declared
             "How tool windows are named and gone between: by their icons on the stripes down the window's sides, or by tabs with "
             + "their names, no stripe standing. A drag on an icon, a tab or a header moves the window."));
 
+    public static readonly ChoiceSetting<WideLayout> WideLayout = new(s => s.WideLayout, (s, v) => s with { WideLayout = v },
+        [(Shell.WideLayout.OnceWide, "Once the window is wide enough"), (Shell.WideLayout.Always, "Always"), (Shell.WideLayout.Never, "Never")],
+        new(D.Appearance, "Wide layout", "wide layout ultrawide side tool windows bottom height full height between sides arrangement layout",
+            $"When the side tool windows run the whole height of the window, the bottom ones between them: once the window is wide for its height ({Docking.DockHost.WideFrom}× wide until {Docking.DockHost.WideUntil}×), always, or never. Each layout keeps its own sizes for the sides and the bottom."));
+
     public static readonly ThemedChoiceSetting<ClosedToolWindows> ClosedToolWindows = new(s => s.ClosedToolWindows, s => s.ClosedWindows(),
         (s, v) => s with { ClosedToolWindows = v },
         [(Shell.ClosedToolWindows.KeepIcons, "Keep their icons or tabs"), (Shell.ClosedToolWindows.LeaveStripe, "Leave until opened again")],
@@ -169,6 +174,11 @@ public static class Declared
         new(D.Appearance, "Always select opened file", "project explorer tree follow track sync locate active file tab autoscroll from source",
             "The Project tool window selects the active file as a tab is switched to or a file opened. Off, it keeps the chosen row until "
             + "Select Opened File asks for the active file. The Project window's options menu turns this on and off too."));
+
+    public static readonly ToggleSetting PlainFolderIcons = new(s => s.PlainFolderIcons, (s, v) => s with { PlainFolderIcons = v },
+        new(D.Appearance, "Show icons on plain folders", "folder folders plain icon icons chevron alone beside project explorer tree shown hidden",
+            "Whether a plain folder, one Wayfarer draws nothing apart for, shows a folder's icon beside its chevron in the Project window, "
+            + "or its chevron alone. Folders Wayfarer draws apart (.git, node_modules, a module's) keep theirs either way."));
 
     public static readonly ToggleSetting FilledFolderIcons = new(s => s.FilledFolderIcons, (s, v) => s with { FilledFolderIcons = v },
         new(D.Appearance, "Fill icons on plain folders", "folder folders icon icons filled fill solid outline outlined plain module project explorer tree commit",

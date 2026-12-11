@@ -483,6 +483,57 @@ public sealed partial class EditorWindow
         {
             WhyNot = _ => Vcs.Repository is null ? Vcs.NoRepository : null,
         });
+        // In the Commit window the commit is made and pushed; elsewhere the window is shown to write its message.
+        Actions.Registry.Add(new IdeAction(AppActions.CommitAndPush, "Commit and Push…", "Git", context =>
+        {
+            if (ToolWindowWithKeys(context)?.Id == ToolWindowIds.Commit)
+            {
+                IdeErrors.Observe(CommitAndPushAsync());
+            }
+            else
+            {
+                ToolDock.Show(ToolWindowIds.Commit);
+                IdeErrors.Observe(Vcs.RefreshAsync());
+                CommitView.FocusMessage();
+            }
+        })
+        {
+            WhyNot = _ => WhyNotGit(onFile: false, remote: true, null),
+        });
+        Actions.Registry.Add(new IdeAction(AppActions.VcsOperations, "VCS Operations…", "Git", context => ShowVcsOperations(context))
+        {
+            WhyNot = _ => Session is null ? Refusals.NoFolder : null,
+            Words = ["Git Operations", "Quick List", "Version Control"],
+        });
+        // From the branch chosen in the branches panel where it has the keys, else from the head.
+        Actions.Registry.Add(new IdeAction(AppActions.NewBranch, "New Branch…", "Git", context => ShowNewBranch(context))
+        {
+            WhyNot = _ => Vcs.Repository is null ? Vcs.NoRepository : null,
+        });
+        Actions.Registry.Add(new IdeAction(AppActions.ContinueRebase, "Continue Rebase", "Git", _ => IdeErrors.Observe(ContinueRebase()))
+        {
+            WhyNot = _ => Vcs.Repository is null ? Vcs.NoRepository : Vcs.WhyNotContinueRebase,
+        });
+        Actions.Registry.Add(new IdeAction(AppActions.SkipRebase, "Skip Commit", "Git", _ => IdeErrors.Observe(SkipRebase()))
+        {
+            WhyNot = _ => Vcs.Repository is null ? Vcs.NoRepository : Vcs.WhyNotSkip,
+        });
+        foreach ((string id, string title, MergeOperation operation) in new[]
+        {
+            (AppActions.AbortRebase, "Abort Rebase", MergeOperation.Rebase),
+            (AppActions.AbortMerge, "Abort Merge", MergeOperation.Merge),
+            (AppActions.AbortCherryPick, "Abort Cherry-Pick", MergeOperation.CherryPick),
+            (AppActions.AbortRevert, "Abort Revert", MergeOperation.Revert),
+        })
+        {
+            string abortTitle = title;
+            MergeOperation abortOperation = operation;
+            Actions.Registry.Add(new IdeAction(id, title, "Git", _ => IdeErrors.Observe(AbortUnderWayAsync()))
+            {
+                WhyNot = _ => Vcs.Repository is null ? Vcs.NoRepository
+                    : Vcs.Merge.Operation != abortOperation ? $"{abortTitle}: nothing is under way to abort" : null,
+            });
+        }
         // The Commit window's message history: the messages committed here, the one chosen taken into the message.
         Actions.Registry.Add(new IdeAction(AppActions.CommitMessageHistory, "Commit Message History", "Git", _ => ShowCommitMessageHistory())
         {
@@ -572,6 +623,83 @@ public sealed partial class EditorWindow
         : Vcs.Repository is not { } repository ? Vcs.NoRepository
         : session.CommitMessages.Of(repository.Root).Count == 0 ? "No message has been committed from the Commit window yet"
         : null;
+
+    /// <summary>Commit and Push from the Commit window: every open file saved, then its commit made and pushed.</summary>
+    private async Task CommitAndPushAsync()
+    {
+        if (SaveAllModified() is { } unsaved)
+        {
+            StatusText = unsaved;
+            return;
+        }
+        await CommitView.CommitAsync(push: true);
+    }
+
+    /// <summary>Continue Rebase, Skip Commit and the Aborts, said in the status line once done.</summary>
+    private async Task ContinueRebase() => StatusText = (await Vcs.ContinueRebaseAsync()).Message;
+
+    private async Task SkipRebase() => StatusText = (await Vcs.SkipRebaseAsync()).Message;
+
+    private async Task AbortUnderWayAsync() => StatusText = (await Vcs.AbortAsync()).Message;
+
+    /// <summary>VCS Operations: the Git menu's actions that can run where it was asked, in the menu's order with
+    /// their keys, in a popup narrowed as words are typed; the one chosen runs there. The popup shown, for
+    /// tests.</summary>
+    public VcsOperationsPopup? ShowVcsOperations(ActionContext context)
+    {
+        IdeAction[] offered =
+        [
+            .. Actions.Registry.All
+                .Where(a => a.Id != AppActions.VcsOperations
+                    && a.Menus.Any(m => m.Path == "Git" || m.Path.StartsWith("Git/", StringComparison.Ordinal))
+                    && a.CanRun(context))
+                .OrderBy(a => a.Menus.Where(m => m.Path.StartsWith("Git", StringComparison.Ordinal)).Min(m => (m.Group, m.Order)))
+                .ThenBy(a => a.Title, StringComparer.Ordinal),
+        ];
+        if (offered.Length == 0)
+        {
+            StatusText = "No VCS operations available here";
+            return null;
+        }
+        VcsOperationsPopup popup = new(offered, id => Actions.Registry.Shortcut(id));
+        ShowSearch(popup, popup, chosen =>
+        {
+            if (chosen is not null)
+            {
+                RunFromMenu(chosen.Id, context);
+            }
+        });
+        return popup;
+    }
+
+    /// <summary>Create New Branch: from the branch chosen in the branches panel where it has the keys, else
+    /// from the head, checked out at once.</summary>
+    public void ShowNewBranch(ActionContext context)
+    {
+        if ((context.Focused as Visual)?.FindAncestorOfType<BranchesPanel>(includeSelf: true)?.Selected?.Branch is { } from)
+        {
+            Ask(ClosingAsking(new NamePopup($"New Branch from {from.Name}", string.Empty,
+                async name => (await NewBranchFromAsync(name, from))?.Problem)));
+            return;
+        }
+        Ask(ClosingAsking(new NamePopup("Create New Branch", string.Empty,
+            async name => (await NewBranchAtHeadAsync(name))?.Problem)));
+    }
+
+    /// <summary>New Branch made at the head, checked out.</summary>
+    private async Task<VcsOutcome?> NewBranchAtHeadAsync(string name)
+    {
+        string trimmed = name.Trim();
+        if (await WhyNotNewBranchAsync(trimmed) is { } refused)
+        {
+            return RefusedChange(refused);
+        }
+        if (await Vcs.CommitAtAsync("HEAD") is not { } head)
+        {
+            return RefusedChange("HEAD is not known yet");
+        }
+        return await NewBranchAtAsync(trimmed, head);
+    }
 
     /// <summary>Commit Message History: the messages committed in the repository, newest first, the one chosen put in the
     /// Commit window's message whole; null, said, where none was committed yet.</summary>

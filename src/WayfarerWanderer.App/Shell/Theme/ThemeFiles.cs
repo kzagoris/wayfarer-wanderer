@@ -101,6 +101,32 @@ public sealed record ThemeFile(string Name, string Description, IReadOnlyDiction
     /// <summary>The VS Code colour theme it is laid over, or null for none.</summary>
     public VsCodeBase? Base { get; init; }
 
+    /// <summary>The icons it gives in the default set's place under Dark, each resource key's SVG beside the
+    /// theme's file.</summary>
+    public IReadOnlyDictionary<string, string> DarkIcons { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
+
+    /// <summary>The icons it gives under Light, as <see cref="DarkIcons"/>.</summary>
+    public IReadOnlyDictionary<string, string> LightIcons { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
+
+    /// <summary>The icons it gives under a variant.</summary>
+    public IReadOnlyDictionary<string, string> IconsOf(bool dark) => dark ? DarkIcons : LightIcons;
+
+    /// <summary>The VS Code file icon theme drawing its files and folders under Dark (<c>iconTheme</c>), by its
+    /// extension's id and its label, or by its JSON's file beside the theme's; null for none.</summary>
+    public VsCodeBase? DarkIconTheme { get; init; }
+
+    /// <summary>The VS Code file icon theme drawing its files and folders under Light, as <see cref="DarkIconTheme"/>.</summary>
+    public VsCodeBase? LightIconTheme { get; init; }
+
+    /// <summary>The VS Code file icon theme under a variant, or null for none.</summary>
+    public VsCodeBase? IconThemeOf(bool dark) => dark ? DarkIconTheme : LightIconTheme;
+
+    /// <summary>Each VS Code file icon theme it names, each once.</summary>
+    public IEnumerable<VsCodeBase> IconThemes => ((VsCodeBase?[])[DarkIconTheme, LightIconTheme]).OfType<VsCodeBase>().Distinct();
+
+    /// <summary>Every icon's file it names, each once.</summary>
+    public IEnumerable<string> IconFiles => DarkIcons.Values.Concat(LightIcons.Values).Distinct(StringComparer.Ordinal);
+
     /// <summary>The picture drawn under a variant, or null for none.</summary>
     public BackgroundValue? BackgroundOf(bool dark) => dark ? DarkBackground : LightBackground;
 
@@ -130,6 +156,9 @@ public static partial class ThemeFiles
 
     /// <summary>The most a theme file may hold.</summary>
     public const int MostBytes = 1024 * 1024;
+
+    /// <summary>The most an icon's SVG may hold.</summary>
+    public const int MostIconBytes = 256 * 1024;
 
     private const int Deepest = 10;
     private const int LongestName = 64;
@@ -210,6 +239,10 @@ public static partial class ThemeFiles
             WorkOutLaterTokens(sections, tokens);
         }
         (BackgroundValue? dark, BackgroundValue? light) = code ? (null, null) : Background(file, JsonMembers.Value(root, "background"), problems);
+        (Dictionary<string, string>? darkIcons, Dictionary<string, string>? lightIcons) =
+            code ? (null, null) : Icons(file, JsonMembers.Value(root, "icons"), problems);
+        (VsCodeBase? iconDark, VsCodeBase? iconLight) =
+            code ? (null, null) : IconTheme(file, JsonMembers.Value(root, Member.IconTheme), problems);
         return new ThemeFile(name, description, sections[0], sections[1], sections[2])
         {
             Fonts = code ? ThemeFonts.None : Fonts(file, JsonMembers.Value(root, "fonts"), problems),
@@ -218,6 +251,10 @@ public static partial class ThemeFiles
             Languages = Languages(file, JsonMembers.Value(root, "languages"), tokens, plain, problems),
             Layout = code ? null : Layout(file, JsonMembers.Value(root, "layout"), problems),
             Base = Base(file, JsonMembers.Value(root, Member.VsCode), problems),
+            DarkIcons = darkIcons is null ? new Dictionary<string, string>(StringComparer.Ordinal) : darkIcons,
+            LightIcons = lightIcons is null ? new Dictionary<string, string>(StringComparer.Ordinal) : lightIcons,
+            DarkIconTheme = iconDark,
+            LightIconTheme = iconLight,
         };
     }
 

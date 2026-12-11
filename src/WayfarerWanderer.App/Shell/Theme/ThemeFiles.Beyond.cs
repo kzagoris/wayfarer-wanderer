@@ -86,7 +86,7 @@ public static partial class ThemeFiles
     private const double OwnOpacity = 0.15;
     private const int LongestLanguage = 40;
 
-    private static readonly string[] Beyond = ["fonts", "background", "languages", "layout", Member.VsCode];
+    private static readonly string[] Beyond = ["fonts", "background", "languages", "layout", Member.VsCode, "icons", Member.IconTheme];
     private static readonly string[] PictureTypes = [".png", ".jpg", ".jpeg", ".webp"];
     private static readonly (string Word, BackgroundPlaces Place)[] PlaceWords =
         [("editor", BackgroundPlaces.Editor), ("toolWindows", BackgroundPlaces.ToolWindows), ("frame", BackgroundPlaces.Frame), ("welcome", BackgroundPlaces.Welcome)];
@@ -284,7 +284,77 @@ public static partial class ThemeFiles
         return read;
     }
 
-    private static VsCodeBase? Base(string file, JsonElement? named, List<string> problems)
+    private static VsCodeBase? Base(string file, JsonElement? named, List<string> problems) =>
+        Extension(file, named, Member.VsCode, problems);
+
+    /// <summary>The icons a theme gives in the default set's place under Dark and under Light, each key's SVG beside the
+    /// theme's file, the same under both or <c>{"dark": …, "light": …}</c>, either of which may be left out.</summary>
+    private static (Dictionary<string, string>? Dark, Dictionary<string, string>? Light) Icons(string file, JsonElement? icons, List<string> problems)
+    {
+        if (icons is null)
+        {
+            return (null, null);
+        }
+        if (icons.Value.ValueKind != JsonValueKind.Object || icons.Value.EnumerateObject().Count() > MostIconEntries)
+        {
+            throw new FormatException($"gives icons as {ThemeJson.Shown(icons.Value)}: icons is an object of an icon key to its SVG beside the theme's file, at most {MostIconEntries} of them");
+        }
+        Dictionary<string, string> dark = new(StringComparer.Ordinal);
+        Dictionary<string, string> light = new(StringComparer.Ordinal);
+        foreach (JsonProperty icon in icons.Value.EnumerateObject())
+        {
+            if (!IconKeyName(icon.Name))
+            {
+                problems.Add($"{file}: an icon it gives as \"{icon.Name}\" names no icon key Wayfarer draws, so it was passed over");
+                continue;
+            }
+            if (icon.Value.ValueKind == JsonValueKind.Object)
+            {
+                PassOver(file, icon.Value, ["dark", "light"], $"icons' {icon.Name}", problems);
+                foreach ((string variant, Dictionary<string, string> into) in ((string, Dictionary<string, string>)[])[("dark", dark), ("light", light)])
+                {
+                    if (JsonMembers.Value(icon.Value, variant) is { } given)
+                    {
+                        into[icon.Name] = Svg($"icons' {icon.Name} under {variant}", given);
+                    }
+                }
+                continue;
+            }
+            dark[icon.Name] = light[icon.Name] = Svg($"icons' {icon.Name}", icon.Value);
+        }
+        return (dark, light);
+
+        static string Svg(string where, JsonElement value) =>
+            value.ValueKind == JsonValueKind.String && Inside(value.GetString()!, [".svg"]) ? value.GetString()!
+            : throw new FormatException($"gives {where} as {ThemeJson.Shown(value)}: it is an SVG beside the theme's file, its folders joined by /, with no .., ending .svg");
+
+        static bool IconKeyName(string name) =>
+            name.Length is > 0 and <= 128 && char.IsLetter(name[0]) && name.All(c => char.IsLetterOrDigit(c) || c is '.' or '_' or '-');
+    }
+
+    /// <summary>The most icons a theme's <c>icons</c> may give.</summary>
+    private const int MostIconEntries = 2000;
+
+    /// <summary>The VS Code file icon theme a theme draws its files and folders with under Dark and under Light: one for
+    /// both, or <c>{"dark": …, "light": …}</c>, either of which may be left out.</summary>
+    private static (VsCodeBase? Dark, VsCodeBase? Light) IconTheme(string file, JsonElement? named, List<string> problems)
+    {
+        if (named is { ValueKind: JsonValueKind.Object } given && (JsonMembers.Value(given, "dark") is not null || JsonMembers.Value(given, "light") is not null))
+        {
+            PassOver(file, given, ["dark", "light"], Member.IconTheme, problems);
+            return (Of("dark"), Of("light"));
+        }
+        VsCodeBase? both = Of(null);
+        return (both, both);
+
+        VsCodeBase? Of(string? variant) =>
+            Extension(file, variant is null ? named : JsonMembers.Value(named!.Value, variant),
+                variant is null ? Member.IconTheme : $"{Member.IconTheme}'s {variant}", problems);
+    }
+
+    /// <summary>A VS Code extension's theme a theme names under <paramref name="member"/>: by its extension's Open VSX id,
+    /// its label and the version pinned, or by its JSON's file beside the theme's.</summary>
+    private static VsCodeBase? Extension(string file, JsonElement? named, string member, List<string> problems)
     {
         if (named is null)
         {
@@ -292,15 +362,15 @@ public static partial class ThemeFiles
         }
         if (named.Value.ValueKind != JsonValueKind.Object)
         {
-            throw new FormatException($"gives vscode as {ThemeJson.Shown(named.Value)}: vscode is {{\"id\": \"publisher.extension\", \"theme\": \"its label\"}}, its version optional, "
+            throw new FormatException($"gives {member} as {ThemeJson.Shown(named.Value)}: {member} is {{\"id\": \"publisher.extension\", \"theme\": \"its label\"}}, its version optional, "
                 + "or {\"file\": \"a VS Code theme's JSON beside the theme's\"}");
         }
-        PassOver(file, named.Value, [Member.Id, Member.Theme, Member.Version, Member.File], Member.VsCode, problems);
+        PassOver(file, named.Value, [Member.Id, Member.Theme, Member.Version, Member.File], member, problems);
         if (JsonMembers.Value(named.Value, Member.File) is { } beside)
         {
             if (beside.ValueKind != JsonValueKind.String || !Inside(beside.GetString()!, [".json"]) || JsonMembers.Value(named.Value, Member.Id) is not null)
             {
-                throw new FormatException($"gives vscode's file as {ThemeJson.Shown(beside)}: it is a VS Code theme's JSON beside the theme's file, its folders joined by /, "
+                throw new FormatException($"gives {member}'s file as {ThemeJson.Shown(beside)}: it is a VS Code theme's JSON beside the theme's file, its folders joined by /, "
                     + "with no .., ending .json, given instead of an id");
             }
             return new VsCodeBase(null, null, null, beside.GetString());
@@ -308,13 +378,13 @@ public static partial class ThemeFiles
         string id = Words(named.Value, Member.Id, LongestName * 4, needed: true);
         if (!ExtensionId().IsMatch(id))
         {
-            throw new FormatException($"gives vscode's id as \"{id}\": it is an extension's Open VSX id, publisher.extension");
+            throw new FormatException($"gives {member}'s id as \"{id}\": it is an extension's Open VSX id, publisher.extension");
         }
         string theme = Words(named.Value, Member.Theme, LongestName * 2, needed: true);
         string? version = JsonMembers.Value(named.Value, Member.Version) is null ? null : Words(named.Value, Member.Version, LongestName, needed: true);
         if (version is not null && !IsVersion(version))
         {
-            throw new FormatException($"gives vscode's version as \"{version}\": it is the extension's version, as 2.25.1");
+            throw new FormatException($"gives {member}'s version as \"{version}\": it is the extension's version, as 2.25.1");
         }
         return new VsCodeBase(id, theme, version);
     }
@@ -382,6 +452,7 @@ public static partial class ThemeFiles
         public const string Format = "format";
         public const string Name = "name";
         public const string VsCode = "vscode";
+        public const string IconTheme = "iconTheme";
         public const string Id = "id";
         public const string Theme = "theme";
         public const string Version = "version";

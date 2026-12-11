@@ -58,6 +58,8 @@ public sealed class SettingsPreview : IDisposable
         FollowSystemContrast = Shown(from.FollowSystemContrast, to.FollowSystemContrast, saved.FollowSystemContrast),
         StatePalette = Shown(from.StatePalette, to.StatePalette, saved.StatePalette),
         FilledFolderIcons = Shown(from.FilledFolderIcons, to.FilledFolderIcons, saved.FilledFolderIcons),
+        WideLayout = Shown(from.WideLayout, to.WideLayout, saved.WideLayout),
+        PlainFolderIcons = Shown(from.PlainFolderIcons, to.PlainFolderIcons, saved.PlainFolderIcons),
         EditorFontFamily = Shown(from.EditorFontFamily, to.EditorFontFamily, saved.EditorFontFamily),
         EditorFontSize = Shown(from.EditorFontSize, to.EditorFontSize, saved.EditorFontSize),
         EditorLineSpacing = Shown(from.EditorLineSpacing, to.EditorLineSpacing, saved.EditorLineSpacing),

@@ -521,6 +521,7 @@ public sealed partial class EditorWindow : Window
     {
         ToolDock.TitledTabs = settings.ToolWindowsAs() == ToolWindowLook.TitledTabs;
         ToolDock.ClosesOffStripe = settings.ClosedWindows() == ClosedToolWindows.LeaveStripe;
+        ToolDock.Wide = settings.WideLayout;
     }
 
     /// <summary>A file chosen in the Explorer, opened in the editor: a binary file has no text to show, so it stays as it was.</summary>

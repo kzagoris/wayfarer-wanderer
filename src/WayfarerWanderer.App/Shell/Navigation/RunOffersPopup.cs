@@ -15,6 +15,10 @@ public sealed record RunOffer(string Label, string Detail, string? Configuration
 {
     /// <summary>Whether it is a command line run before, kept with the folder, which Delete forgets.</summary>
     public bool Recent { get; init; }
+
+    /// <summary>An action of the window's to run where it is asked (Edit Configurations, last in Choose Run
+    /// Configuration's list), instead of a configuration or a command line.</summary>
+    public string? Action { get; init; }
 }
 
 /// <summary>Run Anything: a search box over what can be run, narrowed as words are typed (<see cref="FuzzyMatch.Narrowed"/>);
@@ -26,12 +30,16 @@ public sealed class RunOffersPopup : SearchPopup<RunOffer>
 {
     private readonly List<RunOffer> choices;
     private readonly string nothing;
+    private readonly bool commands;
 
-    public RunOffersPopup(string title, string placeholder, IReadOnlyList<RunOffer> choices, string nothing)
+    /// <param name="commands">Whether what is typed is offered as a command line (Run Anything); Choose Run
+    /// Configuration's list offers configurations and the action at its end alone.</param>
+    public RunOffersPopup(string title, string placeholder, IReadOnlyList<RunOffer> choices, string nothing, bool commands = true)
         : base(title, placeholder, PopupFrame.Medium)
     {
         this.choices = [.. choices];
         this.nothing = nothing;
+        this.commands = commands;
         QueryChanged();
     }
 
@@ -54,7 +62,7 @@ public sealed class RunOffersPopup : SearchPopup<RunOffer>
             return;
         }
         List<RunOffer> found = [.. FuzzyMatch.Narrowed(choices, Query, c => c.Label, c => c.Detail)];
-        if (Typed.Length > 0 && !found.Any(c => c.Command == Typed))
+        if (commands && Typed.Length > 0 && !found.Any(c => c.Command == Typed))
         {
             found.Add(new RunOffer(Typed, InTerminal, Command: Typed));
         }

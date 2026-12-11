@@ -1,5 +1,6 @@
 // From Passenger 2044e49b src/Passenger.App/Theme/ThemeImages.cs, MIT (notices/Passenger/LICENSE).
 using System.Buffers.Binary;
+using System.Xml;
 using Passenger.Core;
 
 namespace WayfarerWanderer.App.Shell;
@@ -45,6 +46,27 @@ public static class ThemeImages
                 + $"and {ThemeFiles.MostImagePixels / 1_000_000} million in all";
         }
         return null;
+    }
+
+    /// <summary>Why an icon's file cannot stand in for one of Wayfarer's own, naming it: more than an icon may hold, or no
+    /// SVG, read as far as its first element; null where it can. What it draws is read as it is first drawn.</summary>
+    public static string? IconWhyNot(string name, ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length > ThemeFiles.MostIconBytes)
+        {
+            return $"{name} is {Sizes.Said(bytes.Length)}, more than the {Sizes.Said(ThemeFiles.MostIconBytes)} an icon may hold";
+        }
+        try
+        {
+            using XmlReader reader = XmlReader.Create(new MemoryStream(bytes.ToArray()),
+                new XmlReaderSettings { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null });
+            return reader.MoveToContent() == XmlNodeType.Element && reader.LocalName == "svg" ? null
+                : $"{name} is no SVG: its first element is {reader.LocalName}";
+        }
+        catch (XmlException error)
+        {
+            return $"{name} is no SVG: {error.Message}";
+        }
     }
 
     /// <summary>Every picture a theme names, each read through <paramref name="read"/> by its path beside the theme's file and

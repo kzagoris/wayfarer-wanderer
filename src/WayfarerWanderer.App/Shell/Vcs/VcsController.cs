@@ -2810,6 +2810,33 @@ public sealed class VcsController : IDisposable
     /// <summary>Why Continue Rebase cannot go on while a conflict is left.</summary>
     public const string ContinueRefused = "Resolve conflicts in order to continue rebase";
 
+    /// <summary>Skip Commit, where a rebase stopped for its conflicts: that commit left out and the rest replayed, held as
+    /// its action's work.</summary>
+    public async Task<VcsOutcome> SkipRebaseAsync()
+    {
+        if (WhyNotSkip is { } refused)
+        {
+            return Report(false, refused);
+        }
+        if (!Begin(AppActions.SkipRebase, "Skipping the commit…", out Working? work))
+        {
+            return Report(false, UnderWay(AppActions.SkipRebase));
+        }
+        using Working? held = work;
+        return await SignedSwitchAsync((repository, signer) => repository.SkipRebaseAsync(signer), "Rebase successful", "Git rebase", "Rebase stopped due to conflicts");
+    }
+
+    /// <summary>Why Skip Commit cannot leave a commit out now: no rebase under way, or one stopped at a step of its list,
+    /// whose commit is made already; null where it stopped for conflicts.</summary>
+    public string? WhyNotSkip => Merge.Operation is not MergeOperation.Rebase ? "No rebase in progress"
+        : Merge.Stop is not null ? $"{Merge.UnderWay?.Shown}: the commit was already made, so it cannot be skipped"
+        : null;
+
+    /// <summary>Why Continue Rebase cannot go on now: no rebase under way, or a conflict left.</summary>
+    public string? WhyNotContinueRebase => Merge.Operation is not MergeOperation.Rebase ? "No rebase in progress"
+        : Conflicts.Count > 0 ? ContinueRefused
+        : null;
+
     /// <summary>A file's text as the last commit has it, or null when it has none (new, or outside the tree) or it is
     /// binary there (<see cref="HeadAsync"/>).</summary>
     public async Task<string?> HeadTextAsync(string path) => (await HeadAsync(path))?.Text;

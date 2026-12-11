@@ -18,22 +18,61 @@ public static class FileIcons
     /// <summary>Whether a plain folder's icon is drawn filled rather than outlined, a module's folder's then outlined.</summary>
     public static bool FillsPlainFolders { get; private set; }
 
+    /// <summary>Whether a plain folder, one the set draws nothing apart for, shows a folder's icon beside its chevron, or
+    /// its chevron alone.</summary>
+    public static bool ShowsPlainFolders { get; private set; } = true;
+
     /// <summary>Told as plain folders' look changes, for the icons shown to be drawn again.</summary>
     public static event EventHandler? FoldersRestyled;
 
     /// <summary>Draws plain folders' icons filled or outlined in every window, each folder's icon drawn again.</summary>
-    public static void FillPlainFolders(bool filled)
+    public static void FillPlainFolders(bool filled) => ShowPlainFolders(ShowsPlainFolders, filled);
+
+    /// <summary>Shows plain folders' icons or their chevrons alone, filled or outlined, in every window, each folder's
+    /// icon drawn again.</summary>
+    public static void ShowPlainFolders(bool shown, bool filled)
     {
-        if (filled != FillsPlainFolders)
+        if (shown != ShowsPlainFolders || filled != FillsPlainFolders)
         {
+            ShowsPlainFolders = shown;
             FillsPlainFolders = filled;
             FoldersRestyled?.Invoke(null, EventArgs.Empty);
         }
     }
 
-    public static Geometry For(ExplorerNode node) => Look(node) is { } look
-        ? Find<Geometry>(Shaped(look))
-        : Find<Geometry>(FolderLook(node.IsExpanded, filled: (node.JvmFolder == JvmFolder.Module) != FillsPlainFolders));
+    /// <summary>The theme's VS Code file icon theme laid for the variant in force, or null for none.</summary>
+    private static IconThemeIcons? ThemedIcons() =>
+        Application.Current is { } app && app.TryFindResource(IconThemeIcons.Key, app.ActualThemeVariant, out object? value) && value is IconThemeIcons icons
+            ? icons : null;
+
+    /// <summary>A node's icon: the theme's file icon theme's where it names the file or folder, else the set's shape, a plain
+    /// folder's folder icon where Settings shows plain folders' icons (null, its chevron alone, where it does not).</summary>
+    public static Geometry? For(ExplorerNode node)
+    {
+        if (node.Kind == NodeKind.Folder)
+        {
+            if (ThemedIcons()?.Folder(node.Name, node.IsExpanded) is { Icon: { } folderPicture })
+            {
+                return folderPicture;
+            }
+            if (Look(node) is { } look)
+            {
+                return Find<Geometry>(Shaped(look));
+            }
+            return ShowsPlainFolders
+                ? Find<Geometry>(FolderLook(node.IsExpanded, filled: (node.JvmFolder == JvmFolder.Module) != FillsPlainFolders))
+                : null;
+        }
+        return FileIconOf(node.Path ?? node.Name);
+    }
+
+    /// <summary>A file's icon by its path: the theme's file icon theme's where it names the file, else the set's shape.</summary>
+    private static Geometry FileIconOf(string path)
+    {
+        string name = Path.GetFileName(path);
+        string? folder = Path.GetDirectoryName(path) is { } dir ? Path.GetFileName(dir) : null;
+        return ThemedIcons()?.File(name, folder) is { Icon: { } picture } ? picture : ForFile(path);
+    }
 
     /// <summary>A folder's icon in one of its two looks, outlined (a plain folder's, unless Settings fills them) or filled
     /// (a module's folder's, unless Settings fills plain ones).</summary>
@@ -53,9 +92,11 @@ public static class FileIcons
     private static string Shaped(FileIconLook look) => $"FileIcon.{look.Shape}";
 
     /// <summary>A folder's icon by its name, as the Explorer draws a folder on disk.</summary>
-    public static Geometry ForFolder(string name, bool open) => FileIconSet.ForFolder(name) is { } look
-        ? Find<Geometry>(Shaped(look))
-        : Find<Geometry>(FolderLook(open, FillsPlainFolders));
+    public static Geometry ForFolder(string name, bool open) =>
+        ThemedIcons()?.Folder(name, open) is { Icon: { } picture } ? picture
+        : FileIconSet.ForFolder(name) is { } look
+            ? Find<Geometry>(Shaped(look))
+            : Find<Geometry>(FolderLook(open, FillsPlainFolders));
 
     public static string TintForFolder(string name) => FileIconSet.ForFolder(name) is { } look ? Tint(look) : TokenKeys.File_Folder;
 

@@ -29,7 +29,11 @@ public sealed record VsCodeContribution(string Label, string UiTheme, string Pat
 
 /// <summary>An extension as its <c>package.json</c> names it: <c>publisher.name</c>, its version and name for a person, and the
 /// colour themes it contributes.</summary>
-public sealed record VsCodeExtension(string Id, string Version, string DisplayName, IReadOnlyList<VsCodeContribution> Themes);
+public sealed record VsCodeExtension(string Id, string Version, string DisplayName, IReadOnlyList<VsCodeContribution> Themes)
+{
+    /// <summary>The file icon themes it contributes (<c>contributes.iconThemes</c>).</summary>
+    public IReadOnlyList<VsCodeIconContribution> IconThemes { get; init; } = [];
+}
 
 /// <summary>A VS Code colour theme's files taken from its extension: the manifest and the files the theme was read from,
 /// by their paths in the extension, its version, and the theme as read.</summary>
@@ -97,7 +101,10 @@ public static partial class VsCodeThemes
             }
             themes.Add(new VsCodeContribution(label, ui, Inside(path, ".")!));
         }
-        return new VsCodeExtension($"{publisher}.{name}", version, display, themes);
+        return new VsCodeExtension($"{publisher}.{name}", version, display, themes)
+        {
+            IconThemes = VsCodeIconThemes.Contributed(file, root, problems),
+        };
     });
 
     /// <summary>A theme an extension contributes, read from its file and those it includes, each through

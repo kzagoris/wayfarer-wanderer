@@ -195,6 +195,7 @@ public sealed partial class EditorWindow
             if (version == "HEAD")
             {
                 StageIn(path, view);
+                FollowHead(path, view);
             }
             return view;
         }));
@@ -376,6 +377,26 @@ public sealed partial class EditorWindow
         void Follow(object? sender, EventArgs e) => IdeErrors.Observe(FollowDiskAsync());
         async Task FollowDiskAsync() => view.FollowDisk(await BackgroundWork.Run(() => ReadText(path)));
         view.AttachedToVisualTree += (_, _) => Vcs.Changed += Follow;
+        view.DetachedFromVisualTree += (_, _) => Vcs.Changed -= Follow;
+    }
+
+    /// <summary>A diff against the last commit takes the commit's text anew as HEAD moves (a commit of some of its
+    /// changes, an amend, a checkout) while it is shown, and as it is shown again.</summary>
+    private void FollowHead(string path, DiffView view)
+    {
+        void Follow(object? sender, EventArgs e) => IdeErrors.Observe(FollowHeadAsync());
+        async Task FollowHeadAsync()
+        {
+            if (await Vcs.HeadTextAsync(path) is { } head)
+            {
+                view.FollowHead(head);
+            }
+        }
+        view.AttachedToVisualTree += (_, _) =>
+        {
+            Vcs.Changed += Follow;
+            Follow(null, EventArgs.Empty);
+        };
         view.DetachedFromVisualTree += (_, _) => Vcs.Changed -= Follow;
     }
 

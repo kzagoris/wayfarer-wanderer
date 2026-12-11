@@ -1,6 +1,6 @@
 // After Passenger 72f86ac4 src/Passenger.App/MainWindow.RunAnything.cs, MIT (notices/Passenger/LICENSE): Run Anything
-// over Wayfarer's configurations (Current File and the Gradle ones). Choose and Run or Debug left out: the toolbar's
-// configuration menu is Wayfarer's chooser.
+// over Wayfarer's configurations (Current File and the Gradle ones), and Choose and Run or Debug, its popups
+// running what is chosen through the window's Run and Debug as Run Anything does.
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Navigation;
 using WayfarerWanderer.Jvm;
@@ -17,12 +17,47 @@ public sealed partial class EditorWindow
     /// <summary>The configuration id Run Anything gives Current File.</summary>
     private const string CurrentFileOffer = "current-file";
 
-    private void AddRunAnything() =>
+    private void AddRunAnything()
+    {
         Actions.Registry.Add(new IdeAction(AppActions.RunAnything, "Run Anything…", "Run", _ => ShowRunAnything())
         {
             WhyNot = _ => Session is null ? Refusals.NoFolder : null,
             Words = ["Command", "Terminal", "Run configuration"],
         });
+        Actions.Registry.Add(new IdeAction(AppActions.ChooseRunConfiguration, "Choose Run Configuration…", "Run", _ => ShowConfigurationChoice(debug: false))
+        {
+            WhyNot = _ => Session is null ? Refusals.NoFolder : null,
+            Words = ["Run configuration", "Choose Run Configuration"],
+        });
+        Actions.Registry.Add(new IdeAction(AppActions.ChooseDebugConfiguration, "Choose Debug Configuration…", "Run", _ => ShowConfigurationChoice(debug: true))
+        {
+            WhyNot = _ => Session is null ? Refusals.NoFolder : null,
+            Words = ["Debug configuration", "Choose Debug Configuration"],
+        });
+        Actions.Registry.Add(new IdeAction(AppActions.EditConfigurations, "Edit Configurations…", "Run",
+            _ => IdeErrors.Observe(EditGradleRunAsync(SelectedGradleRun())))
+        {
+            WhyNot = _ => Session is not { Snapshot.BuildSystem: JvmBuildSystem.Gradle } ? "Gradle configurations are edited for a Gradle project"
+                : Session.IsRunning ? "A build or run is under way" : null,
+        });
+    }
+
+    /// <summary>Choose and Run, or Debug: a configuration chosen runs or is debugged (Shift+Enter the other
+    /// way), and Edit Configurations is offered last.</summary>
+    public RunOffersPopup? ShowConfigurationChoice(bool debug)
+    {
+        if (Session is not { } session)
+        {
+            return null;
+        }
+        RunOffer[] offered = [.. ConfigurationOffers(session),
+            new RunOffer("Edit Configurations…", string.Empty) { Action = AppActions.EditConfigurations }];
+        RunOffersPopup popup = new(debug ? "Debug Configuration" : "Run Configuration",
+            debug ? "Choose a configuration to debug; Shift+Enter runs it" : "Choose a configuration to run; Shift+Enter debugs it",
+            offered, "No run configuration matches", commands: false);
+        ShowSearch(popup, popup, chosen => Take(chosen, popup.Otherwise != debug));
+        return popup;
+    }
 
     /// <summary>Run Anything: a configuration chosen runs (Shift+Enter debugs it), a command line runs in a Terminal tab.</summary>
     public RunOffersPopup? ShowRunAnything()
@@ -61,6 +96,11 @@ public sealed partial class EditorWindow
     /// action; a command line in a Terminal tab of its own.</summary>
     private void Take(RunOffer? chosen, bool debug)
     {
+        if (chosen?.Action is { } action)
+        {
+            RunFromMenu(action);
+            return;
+        }
         if (chosen?.Configuration is { } id && Session is { } session)
         {
             if (session.Snapshot?.BuildSystem == JvmBuildSystem.Gradle)

@@ -254,11 +254,21 @@ public static class Themes
         {
             byte[]? kept = source == ThemeSource.BuiltIn ? BuiltInThemes.Bytes(code, theme.Name) : KeptThemes.Bytes(source, code, theme.Name);
             ThemeFile? file = kept is null ? null : (code ? ThemeFiles.ReadCodeColours(theme.Name, kept, kinds) : ThemeFiles.ReadTheme(theme.Name, kept, kinds)).Read;
-            why = file?.Base is { Id: not null }
-                ? await Passenger.Core.BackgroundWork.Run(() => VsCodeBases.KeepAsync(source, code, theme.Name, file, CancellationToken.None))
-                : source.Kind is ThemeSourceKind.BuiltIn or ThemeSourceKind.Added or ThemeSourceKind.OpenVsx
-                ? $"{theme.Name} is no longer kept: {(source.Kind == ThemeSourceKind.OpenVsx ? "choose it again from VS Code themes" : "add its file again")} in {Settings.SettingsDialog.PlaceOfPage(Settings.SettingsDialog.Appearance)}"
-                : await Passenger.Core.BackgroundWork.Run(() => FetchOnceAsync(source, code, theme.Name, kinds));
+            why = null;
+            if (file?.Base is { Id: not null })
+            {
+                why = await Passenger.Core.BackgroundWork.Run(() => VsCodeBases.KeepAsync(source, code, theme.Name, file, CancellationToken.None));
+            }
+            if (why is null && file is not null && file.IconThemes.Any(t => t.Id is not null))
+            {
+                why = await Passenger.Core.BackgroundWork.Run(() => VsCodeIconSets.KeepAsync(source, code, theme.Name, file, CancellationToken.None));
+            }
+            if (why is null && file?.Base is not { Id: not null } && !(file is not null && file.IconThemes.Any(t => t.Id is not null)))
+            {
+                why = source.Kind is ThemeSourceKind.BuiltIn or ThemeSourceKind.Added or ThemeSourceKind.OpenVsx
+                    ? $"{theme.Name} is no longer kept: {(source.Kind == ThemeSourceKind.OpenVsx ? "choose it again from VS Code themes" : "add its file again")} in {Settings.SettingsDialog.PlaceOfPage(Settings.SettingsDialog.Appearance)}"
+                    : await Passenger.Core.BackgroundWork.Run(() => FetchOnceAsync(source, code, theme.Name, kinds));
+            }
         }
         finally
         {
@@ -305,7 +315,25 @@ public static class Themes
             if (file.Read.Read is { } theme && theme.Name == name && file.Bytes is { } whole)
             {
                 (Dictionary<string, byte[]> images, string? unseen) = await ThemeSourceReads.ImagesAsync(file, reached, CancellationToken.None);
-                return unseen ?? await VsCodeBases.KeepAsync(source, code, name, theme, CancellationToken.None) ?? KeptThemes.Keep(source, code, name, whole, images);
+                if (unseen is not null)
+                {
+                    return unseen;
+                }
+                (Dictionary<string, byte[]> iconFiles, string? iconWhy) = await VsCodeIconSets.BesideAsync(theme,
+                    path => ThemeSourceReads.BytesAsync(reached, ThemeImages.Beside(file.Path, path), ThemeFiles.MostBytes, CancellationToken.None));
+                if (iconWhy is not null)
+                {
+                    return iconWhy;
+                }
+                foreach ((string path2, byte[] bytes2) in iconFiles)
+                {
+                    images[path2] = bytes2;
+                }
+                if (await VsCodeIconSets.KeepByIdAsync(source, code, name, theme, images, CancellationToken.None) is { } iconFetch)
+                {
+                    IdeErrors.Write($"Themes: {iconFetch}");
+                }
+                return await VsCodeBases.KeepAsync(source, code, name, theme, CancellationToken.None) ?? KeptThemes.Keep(source, code, name, whole, images);
             }
         }
         return $"{source.Shown} lists no {(code ? "code colour scheme" : "theme")} named {name} that reads whole";
@@ -372,6 +400,11 @@ public static class Themes
         {
             laid.Add(palette);
             merged.Add(palette);
+        }
+        if (theme is not null && ThemeIcons.Dictionary(theme, images) is { } icons)
+        {
+            laid.Add(icons);
+            merged.Add(icons);
         }
         TakeAccentFromTokens(app);
         if ((theme?.Shows ?? ThemeShows.Both) != shows)

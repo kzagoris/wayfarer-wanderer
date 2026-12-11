@@ -654,7 +654,7 @@ public sealed class ExplorerNode : Observable, ITreeRow
 
     public Thickness Indent => new(Depth * Gaps.Indent, 0, 0, 0);
     public double Opacity => IsDimmed || IsCut ? ListRow.Dimmed : 1;
-    public Geometry Icon => FileIcons.For(this);
+    public Geometry? Icon => FileIcons.For(this);
 
     /// <summary>Its icon drawn again, as Settings changed how folders look.</summary>
     internal void RedrawIcon() => Raise(nameof(Icon));

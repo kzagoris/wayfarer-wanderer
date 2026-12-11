@@ -434,9 +434,11 @@ public sealed partial class SettingsDialog : IdeWindow
         Add(Declared.MainMenuBar);
         Add(Declared.EditorTabs);
         Add(Declared.ToolWindowLook);
+        Add(Declared.WideLayout);
         Add(Declared.ClosedToolWindows);
         Add(Declared.FindResults);
         Add(Declared.AlwaysSelectOpenedFile);
+        Add(Declared.PlainFolderIcons);
         Add(Declared.FilledFolderIcons);
 
         Add(Declared.EditorFontFamily);

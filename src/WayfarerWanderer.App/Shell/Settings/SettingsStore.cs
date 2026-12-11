@@ -236,9 +236,9 @@ public sealed class SettingsStore : IDisposable
         {
             Themes.UseStates(coloured, after.StatePalette);
         }
-        if (before is null || before.FilledFolderIcons != after.FilledFolderIcons)
+        if (before is null || before.PlainFolderIcons != after.PlainFolderIcons || before.FilledFolderIcons != after.FilledFolderIcons)
         {
-            Explorer.FileIcons.FillPlainFolders(after.FilledFolderIcons);
+            Explorer.FileIcons.ShowPlainFolders(after.PlainFolderIcons, after.FilledFolderIcons);
         }
         FontsInForce(after);
         if (Avalonia.Application.Current is { } careted && (before is null || before.CaretWidth != after.CaretWidth))

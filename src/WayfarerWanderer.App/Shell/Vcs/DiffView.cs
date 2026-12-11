@@ -1,6 +1,6 @@
 // From Passenger 494009d7 src/Passenger.App/Vcs/DiffView.cs, MIT (notices/Passenger/LICENSE): Find over the side with
 // the keys, bound to that side when asked (ShowFind). Taken from v0.5.1: sides a drag on the strip between them
-// resizes. Left at the stamp: following HEAD, and the move to Words.
+// resizes. Taken from 72f86ac48: following HEAD (FollowHead). Left at the stamp: the move to Words.
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -69,8 +69,8 @@ public sealed class DiffView : DockPanel, IOwnKeys
         IsEditable = editable;
         NoFile = noFile;
         Left = new CodeEditor { IsReadOnly = true, ChangeBackgrounds = true };
-        TextDocument head = new(diff.Head);
-        Left.Show(head, SelectionSet.Single(0), default);
+        headDocument = new(diff.Head);
+        Left.Show(headDocument, SelectionSet.Single(0), default);
         Right = new CodeEditor { IsReadOnly = !editable, ChangeBackgrounds = true };
         Right.Show(mine, SelectionSet.Single(0), default);
         DiffSigns.Give(Left);
@@ -141,7 +141,7 @@ public sealed class DiffView : DockPanel, IOwnKeys
                 return;
             }
             away = null;
-            Left.Show(head, left.Left, left.LeftScroll);
+            Left.Show(headDocument, left.Left, left.LeftScroll);
             Right.Show(mine, left.Right, left.RightScroll);
             mine.Changed += OnMineChanged;
             Show(shown);
@@ -518,8 +518,46 @@ public sealed class DiffView : DockPanel, IOwnKeys
         }
     }
 
+    /// <summary>The last commit's text on the left, taking it anew where HEAD moved (see <see cref="FollowHead"/>).</summary>
+    private readonly TextDocument headDocument;
+
+    /// <summary>The last commit's text last given to <see cref="FollowHead"/>, so the same text given again costs nothing.</summary>
+    private string? headFollowed;
+
+    /// <summary>A head text being compared against the file's as it stands, off the window's thread.</summary>
+    private async Task CompareHeadAsync()
+    {
+        TextSnapshot text = Right.Document.Snapshot;
+        string head = headDocument.Snapshot.ToString();
+        int generation = ++comparing;
+        bool alike = shown.BreaksStoredAlike;
+        FileDiff diff = await BackgroundWork.Run(() => FileDiff.Compare(head, text).StoringBreaksAlike(alike));
+        if (generation == comparing)
+        {
+            Show(diff);
+        }
+    }
+
     /// <summary>The copy is taking its text from disk, no edit of this view's.</summary>
     private bool taking;
+
+    /// <summary>The last commit's text where HEAD moved (a commit, an amend, a checkout), its file's text in both:
+    /// the left side shows it, and the differences are worked out again against the file as it stands, off the
+    /// window's thread.</summary>
+    public void FollowHead(string text)
+    {
+        if (away is not null || ReferenceEquals(text, headFollowed))
+        {
+            return;
+        }
+        headFollowed = text;
+        if (text == shown.Head)
+        {
+            return;
+        }
+        headDocument.SetText(text, Left.Selections);
+        IdeErrors.Observe(CompareHeadAsync());
+    }
 
     /// <summary>The file changed from this view: typed in on its side, or a difference put back by its band.</summary>
     public event EventHandler? Edited;

@@ -446,6 +446,14 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     /// (Counter.razor.cs under Counter.razor), on until the Explorer's File Nesting... turns it off.</summary>
     public bool NestFiles { get; init; } = true;
 
+    /// <summary>When the side tool windows run the window's whole height, the bottom ones between them: once the
+    /// window is wide for its height, always, or never. Each layout keeps its own sizes.</summary>
+    public WideLayout WideLayout { get; init; }
+
+    /// <summary>Whether a plain folder, one Wayfarer draws nothing apart for, shows a folder's icon beside its chevron, or
+    /// its chevron alone.</summary>
+    public bool PlainFolderIcons { get; init; } = true;
+
     /// <summary>Whether a plain folder's icon is drawn filled rather than as an outline, a module's folder's then as the
     /// outline, so neither passes for the other.</summary>
     public bool FilledFolderIcons { get; init; }

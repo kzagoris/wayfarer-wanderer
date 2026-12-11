@@ -119,6 +119,16 @@ public sealed class RowIcon : Control
         double stretch = Math.Min(arranged.Width / extent.Width, arranged.Height / extent.Height);
         Geometry drawn = StretchedOf(data, Matrix.CreateTranslation(-(Vector)extent.Position) * Matrix.CreateScale(stretch, stretch));
         Matrix turn = turned ? Turn(bounds) : Matrix.Identity;
+        // A theme's SVG icon draws itself fitted into the same box, its own colours kept.
+        if (data is IconPicture picture)
+        {
+            using (context.PushTransform(turn))
+            using (context.PushTransform(Matrix.CreateTranslation(at.X, at.Y)))
+            {
+                picture.Draw(context, new Rect(0, 0, shown.Width, shown.Height), brush);
+            }
+            return;
+        }
         // The clip pushed before the turn, so it stands square to the device's pixels.
         using (context.PushClip(Whole(new Rect(shown).TransformToAABB(Matrix.CreateTranslation(at.X, at.Y) * turn), scale)))
         using (context.PushTransform(turn))
