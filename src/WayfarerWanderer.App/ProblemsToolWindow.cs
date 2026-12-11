@@ -78,6 +78,18 @@ public sealed class ProblemsToolWindow : UserControl
         }
     }
 
+    /// <summary>Chooses a problem in the list (Next and Previous Occurrence step here): its row, where the filter
+    /// lets it through.</summary>
+    public void Choose(JvmDiagnostic diagnostic)
+    {
+        int at = rows.Shown.Select(r => r.Diagnostic).ToList().IndexOf(diagnostic);
+        if (at >= 0)
+        {
+            list.SelectedIndex = at;
+            list.ScrollIntoView(rows.Shown[at]);
+        }
+    }
+
     public static string FormatCounts(int errors, int warnings, int total)
     {
         if (total == 0)

@@ -121,6 +121,18 @@ public sealed class FindToolWindow : UserControl
         }
     }
 
+    /// <summary>Chooses the line holding a match in the list (Next and Previous Occurrence step here): its row,
+    /// where the filter lets it through.</summary>
+    public void Choose(SearchMatch match)
+    {
+        int at = rows.Shown.Select(r => r.Line).ToList().FindIndex(line => line.Matches.Contains(match));
+        if (at >= 0)
+        {
+            list.SelectedIndex = at;
+            list.ScrollIntoView(rows.Shown[at]);
+        }
+    }
+
     /// <summary>One line with matches: its line, its file as shown, what the filter looks for in it, and which of its
     /// matches was opened last (-1 for none yet).</summary>
     private sealed class Row(SearchLine line, string relativePath)

@@ -294,6 +294,11 @@ public static class AppActions
     public const string FindNext = "app.findNext";
     public const string FindPrevious = "app.findPrevious";
 
+    // Rider's NextOccurrence and PreviousOccurrence (Next/Previous Usage in Find Results), over the Find window's
+    // matches or Problems' list, bound as its keymaps bind them (Structural in Keymap(preset, shortcuts)).
+    public const string NextOccurrence = "app.find.nextOccurrence";
+    public const string PreviousOccurrence = "app.find.previousOccurrence";
+
     // Rider's FindWordAtCaret and FindPrevWordAtCaret, the word at the caret looked for again forward and back (Ctrl+F3 and
     // Ctrl+Shift+F3, Cmd on the Mac's Visual Studio keymap); ToggleFindInSelection, the find bar's In Selection (Ctrl+Alt+E
     // outside the Visual Studio keymaps); and IncrementalSearch, the find bar opened empty (Ctrl+I, Cmd+I, in them).
@@ -458,6 +463,31 @@ public static class AppActions
     public const string GoToTypeDeclaration = "app.code.goToTypeDeclaration";
     public const string BaseSymbols = "app.code.baseSymbols";
     public const string DerivedSymbols = "app.code.derivedSymbols";
+
+    // Moves by the code's structure, as Rider's keymaps bind them (Structural in Keymap(preset, shortcuts)): its
+    // MethodUp and MethodDown, GotoNext/PrevElementUnderCaretUsage's cousins here, ReSharperGoto/SelectContainingDeclaration,
+    // EditorCodeBlockStart/End and their WithSelection forms, MoveStatementUp/Down, MoveElementLeft/Right, Unwrap and
+    // AutoIndentLines; with CollapseSelection and CollapseBlock (its Fold Selection and Fold Block), CopyReference,
+    // ShowFilePath and GoToTest.
+    public const string MethodUp = "app.editor.methodUp";
+    public const string MethodDown = "app.editor.methodDown";
+    public const string GoToContainingDeclaration = "app.editor.goToContainingDeclaration";
+    public const string SelectContainingDeclaration = "app.editor.selectContainingDeclaration";
+    public const string CodeBlockStart = "app.editor.codeBlockStart";
+    public const string CodeBlockEnd = "app.editor.codeBlockEnd";
+    public const string CodeBlockStartWithSelection = "app.editor.codeBlockStartWithSelection";
+    public const string CodeBlockEndWithSelection = "app.editor.codeBlockEndWithSelection";
+    public const string ShowFilePath = "app.showFilePath";
+    public const string CollapseSelection = "app.editor.collapseSelection";
+    public const string CollapseBlock = "app.editor.collapseBlock";
+    public const string CopyReference = "app.copyReference";
+    public const string MoveStatementUp = "app.editor.moveStatementUp";
+    public const string MoveStatementDown = "app.editor.moveStatementDown";
+    public const string MoveElementLeft = "app.editor.moveElementLeft";
+    public const string MoveElementRight = "app.editor.moveElementRight";
+    public const string Unwrap = "app.editor.unwrap";
+    public const string AutoIndentLines = "app.editor.autoIndentLines";
+    public const string GoToTest = "app.goToTest";
 
     public const string FindUsages = "app.code.findUsages";
 
@@ -833,6 +863,7 @@ public static class AppActions
             .Bind(NextRegion, OperatingSystem.IsMacOS() ? "control meta BACK_QUOTE" : "control alt BACK_QUOTE")
             .Bind(PreviousRegion, OperatingSystem.IsMacOS() ? "control meta shift BACK_QUOTE" : "control alt shift BACK_QUOTE")
             .Bind(ReadAsText, OperatingSystem.IsMacOS() ? "control meta R" : "control alt R");
+        keymap = Structural(keymap, preset, OperatingSystem.IsMacOS());
         if (preset != KeymapPreset.Emacs)
         {
             // The Switcher's keys are the same in every keymap of Rider's but Emacs's, whose own list gives it Ctrl+X, B.
@@ -882,6 +913,133 @@ public static class AppActions
                 }
             }
             keymap.Set(Now(action), keys, gestures);
+        }
+        return keymap;
+    }
+
+    /// <summary>The structural moves' keys over a preset's own, as Rider's keymaps bind them: Move Statement and
+    /// Element, Method Up and Down, the containing declaration, code block start and end (with selection), Unwrap,
+    /// Auto-Indent Lines, Collapse Selection and Block, Copy Reference, Show File Path, Go to Test, and Next and
+    /// Previous Occurrence. Bound after the preset's own, each key only where the preset has not given it another
+    /// action (the editor's Clone Caret Below keeps Ctrl+Alt+Down in $default, where Rider's own list clears it
+    /// for Next Occurrence in its Visual Studio keymap alone).</summary>
+    private static Keymap Structural(Keymap keymap, KeymapPreset preset, bool mac)
+    {
+        void Bind(string action, params string[] keys)
+        {
+            string[] free = [.. keys.Where(Free)];
+            if (free.Length > 0)
+            {
+                keymap.Bind(action, free);
+            }
+
+            bool Free(string key) =>
+                (MouseShortcut.IsMouse(key) ? keymap.ActionFor(MouseShortcut.Parse(key)) : keymap.ActionFor(Shortcut.Parse(key))) is null;
+        }
+
+        if (preset == KeymapPreset.Emacs)
+        {
+            Bind(MethodUp, "alt UP", "control alt A");
+            Bind(MethodDown, "alt DOWN", "control alt E");
+            Bind(CodeBlockStart, "control OPEN_BRACKET", "control alt OPEN_BRACKET");
+            Bind(CodeBlockEnd, "control CLOSE_BRACKET", "control alt CLOSE_BRACKET");
+            Bind(AutoIndentLines, "control alt I", "control alt Q");
+            return keymap;
+        }
+        Bind(AutoIndentLines, "control alt I");
+        Bind(CopyReference, mac ? "meta alt shift C" : "control alt shift C");
+        Bind(NextOccurrence, mac ? "meta alt DOWN" : "control alt DOWN");
+        Bind(PreviousOccurrence, mac ? "meta alt UP" : "control alt UP");
+        Bind(MoveElementLeft, mac ? "meta alt shift LEFT" : "control alt shift LEFT");
+        Bind(MoveElementRight, mac ? "meta alt shift RIGHT" : "control alt shift RIGHT");
+        Bind(Unwrap, mac ? "meta shift DELETE" : "control shift DELETE");
+        if (preset == KeymapPreset.IntelliJ)
+        {
+            Bind(MoveStatementUp, mac ? "meta shift UP" : "control shift UP");
+            Bind(MoveStatementDown, mac ? "meta shift DOWN" : "control shift DOWN");
+            Bind(ShowFilePath, mac ? "meta alt F12" : "control alt F12");
+            Bind(GoToTest, mac ? "meta shift T" : "control shift T");
+            if (mac)
+            {
+                Bind(MethodUp, "control shift UP");
+                Bind(MethodDown, "control shift DOWN");
+                Bind(GoToContainingDeclaration, "control OPEN_BRACKET");
+                Bind(SelectContainingDeclaration, "control shift OPEN_BRACKET");
+                Bind(CodeBlockStart, "meta alt OPEN_BRACKET");
+                Bind(CodeBlockEnd, "meta alt CLOSE_BRACKET");
+                Bind(CodeBlockStartWithSelection, "meta alt shift OPEN_BRACKET");
+                Bind(CodeBlockEndWithSelection, "meta alt shift CLOSE_BRACKET");
+                Bind(CollapseSelection, "meta PERIOD");
+                Bind(CollapseBlock, "meta shift PERIOD");
+            }
+            else
+            {
+                Bind(MethodUp, "alt UP");
+                Bind(MethodDown, "alt DOWN");
+                Bind(GoToContainingDeclaration, "alt shift OPEN_BRACKET");
+                Bind(SelectContainingDeclaration, "control alt shift OPEN_BRACKET");
+                Bind(CodeBlockStart, "control OPEN_BRACKET");
+                Bind(CodeBlockEnd, "control CLOSE_BRACKET");
+                Bind(CodeBlockStartWithSelection, "control shift OPEN_BRACKET");
+                Bind(CodeBlockEndWithSelection, "control shift CLOSE_BRACKET");
+                Bind(CollapseSelection, "control PERIOD");
+                Bind(CollapseBlock, "control shift PERIOD");
+            }
+        }
+        else if (preset == KeymapPreset.VSCode)
+        {
+            Bind(ShowFilePath, mac ? "meta alt F12" : "control alt F12");
+            if (mac)
+            {
+                Bind(MethodUp, "control shift UP");
+                Bind(MethodDown, "control shift DOWN");
+                Bind(GoToContainingDeclaration, "control OPEN_BRACKET");
+                Bind(SelectContainingDeclaration, "control shift OPEN_BRACKET");
+                Bind(CodeBlockEnd, "control CLOSE_BRACKET");
+                Bind(CodeBlockStartWithSelection, "meta alt shift OPEN_BRACKET");
+                Bind(CodeBlockEndWithSelection, "meta alt shift CLOSE_BRACKET");
+                Bind(CollapseBlock, "meta K , meta L");
+            }
+            else
+            {
+                Bind(GoToContainingDeclaration, "alt shift OPEN_BRACKET");
+                Bind(SelectContainingDeclaration, "control alt shift OPEN_BRACKET");
+                Bind(CodeBlockStart, "control OPEN_BRACKET");
+                Bind(CodeBlockEnd, "control CLOSE_BRACKET");
+                Bind(CollapseBlock, "control K , control L");
+            }
+        }
+        else if (!mac)
+        {
+            // Visual Studio's, Windows and Linux.
+            Bind(MoveStatementUp, "control alt shift UP");
+            Bind(MoveStatementDown, "control alt shift DOWN");
+            Bind(GoToContainingDeclaration, "control OPEN_BRACKET");
+            Bind(SelectContainingDeclaration, "control shift OPEN_BRACKET");
+            Bind(CodeBlockStart, "alt shift OPEN_BRACKET");
+            Bind(CodeBlockEnd, "alt shift CLOSE_BRACKET");
+            Bind(CodeBlockStartWithSelection, "control alt shift OPEN_BRACKET");
+            Bind(CodeBlockEndWithSelection, "control alt shift CLOSE_BRACKET");
+            Bind(CollapseSelection, "control M , H", "control M , control H");
+            Bind(CollapseBlock, "control shift PERIOD");
+            Bind(NextOccurrence, "F8");
+            Bind(PreviousOccurrence, "shift F8");
+            Bind(GoToTest, "control U , G", "control U , control G");
+        }
+        else
+        {
+            // Visual Studio's, macOS.
+            Bind(MoveStatementUp, "meta shift UP");
+            Bind(MoveStatementDown, "meta shift DOWN");
+            Bind(GoToContainingDeclaration, "meta OPEN_BRACKET");
+            Bind(SelectContainingDeclaration, "meta alt OPEN_BRACKET");
+            Bind(CodeBlockStart, "alt shift OPEN_BRACKET");
+            Bind(CodeBlockEnd, "meta alt CLOSE_BRACKET");
+            Bind(CodeBlockStartWithSelection, "meta alt shift OPEN_BRACKET");
+            Bind(CodeBlockEndWithSelection, "meta alt shift CLOSE_BRACKET");
+            Bind(CollapseSelection, "meta PERIOD");
+            Bind(CollapseBlock, "meta shift PERIOD");
+            Bind(GoToTest, "meta U , G", "meta U , meta G");
         }
         return keymap;
     }

@@ -93,6 +93,11 @@ public static class MainMenuPlaces
         // The hierarchies, as IntelliJ IDEA's Navigate lists them: Type Hierarchy, then Call Hierarchy.
         [AppActions.TypeHierarchy] = [new("Navigate", 2, 3)],
         [AppActions.CallHierarchy] = [new("Navigate", 2, 4)],
+        [AppActions.GoToContainingDeclaration] = [new("Navigate", 2, 5)],
+        [AppActions.GoToTest] = [new("Navigate", 2, 6)],
+        [AppActions.NextOccurrence] = [new("Navigate", 2, 7)],
+        [AppActions.PreviousOccurrence] = [new("Navigate", 2, 8)],
+        [AppActions.ShowFilePath] = [new("Navigate", 2, 9)],
         [AppActions.RecentFiles] = [new("Navigate", 3, 0)],
         [AppActions.RecentLocations] = [new("Navigate", 3, 1)],
         [AppActions.RecentChangedFiles] = [new("Navigate", 3, 2)],
@@ -109,6 +114,21 @@ public static class MainMenuPlaces
         [AppActions.QuickFix] = [new("Code", 0, 1)],
         // Code's Generate (1, 0): IntelliJ's Generate list, Form main() first.
         [AppActions.GenerateFormMain] = [new("Code/Generate", 0, 0)],
+        // Code's structural moves (1, 2–…): by the code's structure, as IntelliJ IDEA lists its moves.
+        [AppActions.MethodUp] = [new("Code", 1, 2)],
+        [AppActions.MethodDown] = [new("Code", 1, 3)],
+        [AppActions.CodeBlockStart] = [new("Code", 1, 4)],
+        [AppActions.CodeBlockEnd] = [new("Code", 1, 5)],
+        [AppActions.CodeBlockStartWithSelection] = [new("Code", 1, 6)],
+        [AppActions.CodeBlockEndWithSelection] = [new("Code", 1, 7)],
+        [AppActions.SelectContainingDeclaration] = [new("Code", 1, 8)],
+        [AppActions.MoveStatementUp] = [new("Code", 1, 9)],
+        [AppActions.MoveStatementDown] = [new("Code", 1, 10)],
+        [AppActions.MoveElementLeft] = [new("Code", 1, 11)],
+        [AppActions.MoveElementRight] = [new("Code", 1, 12)],
+        [AppActions.Unwrap] = [new("Code", 1, 13)],
+        [AppActions.AutoIndentLines] = [new("Code", 1, 14)],
+        [AppActions.CopyReference] = [new("Code", 1, 15)],
         // Code's Reformat Code, after Folding, as IntelliJ IDEA lists it.
         [AppActions.Reformat] = [new("Code", 4, 0)],
         // Code's Folding (3, 0), its levels' submenus at (0, 3) and (0, 4).
@@ -122,6 +142,8 @@ public static class MainMenuPlaces
         [EditorKeys.UnfoldDocComments] = [new("Code/Folding", 2, 0)],
         [EditorKeys.FoldDocComments] = [new("Code/Folding", 2, 1)],
         [EditorKeys.ToggleFold] = [new("Code/Folding", 3, 0)],
+        [AppActions.CollapseBlock] = [new("Code/Folding", 3, 1)],
+        [AppActions.CollapseSelection] = [new("Code/Folding", 3, 2)],
         [EditorKeys.UnfoldToLevel1] = [new("Code/Folding/Expand to Level", 0, 0)],
         [EditorKeys.UnfoldToLevel2] = [new("Code/Folding/Expand to Level", 0, 1)],
         [EditorKeys.UnfoldToLevel3] = [new("Code/Folding/Expand to Level", 0, 2)],
