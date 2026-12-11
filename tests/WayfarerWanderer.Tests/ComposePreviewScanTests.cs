@@ -129,7 +129,7 @@ public sealed class ComposePreviewScanTests
         (System.Diagnostics.ProcessStartInfo? start, string? whyNot) = ComposePreviewer.Command(module, jar);
         Assert.Null(whyNot);
         Assert.Equal(Path.Combine(jdk, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java"), start!.FileName);
-        Assert.Equal(["-Djava.awt.headless=true", "-cp", jar + Path.PathSeparator + compose, ComposePreviewer.MainClass], start.ArgumentList);
+        Assert.Equal([.. HelperFolders.JvmOptions(), "-Djava.awt.headless=true", "-cp", jar + Path.PathSeparator + compose, ComposePreviewer.MainClass], start.ArgumentList);
         Assert.Equal(root, start.WorkingDirectory);
     }
 

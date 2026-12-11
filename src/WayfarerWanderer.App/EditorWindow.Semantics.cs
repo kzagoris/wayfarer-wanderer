@@ -379,7 +379,11 @@ public sealed partial class EditorWindow
                 ClearMissingLanguageServer(language);
                 client.StatusChanged += () => Shell.UiThread.Post(() =>
                 {
-                    if (languageClients.GetValueOrDefault(language) == client) LanguageServerChanged();
+                    if (languageClients.GetValueOrDefault(language) == client)
+                    {
+                        LanguageServerChanged();
+                        LanguageServerMaybeHeldTooMuch(language, client);
+                    }
                 });
                 FollowHints(client);
                 FollowDiagnostics(client);

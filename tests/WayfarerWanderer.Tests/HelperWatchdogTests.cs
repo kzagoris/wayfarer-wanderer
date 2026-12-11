@@ -1,0 +1,277 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using Avalonia.Headless.XUnit;
+using Passenger.Core;
+using WayfarerWanderer.App;
+using WayfarerWanderer.App.Previews;
+using WayfarerWanderer.Jvm;
+using Xunit;
+
+namespace WayfarerWanderer.Tests;
+
+/// <summary>Wayfarer's helpers watched for the memory they hold: the bound, a helper past it ended and said once, a
+/// language server stopped and started again by its window (once in a spell), a previewer's end saying why, and the
+/// helpers' own temporary folder that goes with the Wayfarer that made it.</summary>
+[Collection(HelperWatchdogCollection.Name)]
+public sealed class HelperWatchdogTests
+{
+    [Fact]
+    public void TheBoundIsHalfTheMachineUnlessTheVariableGivesAWholeNumberOfMegabytes()
+    {
+        Assert.Equal(HelperMemory.Bound, HelperWatchdog.BoundOf(null, () => HelperMemory.Bound));
+        Assert.True(HelperMemory.Bound > 0);
+        Assert.Equal(2048L * 1024 * 1024, HelperWatchdog.BoundOf("2048", () => 7));
+        Assert.Equal(7, HelperWatchdog.BoundOf("", () => 7));
+        Assert.Equal(7, HelperWatchdog.BoundOf("0", () => 7));
+        Assert.Equal(7, HelperWatchdog.BoundOf("-5", () => 7));
+        Assert.Equal(7, HelperWatchdog.BoundOf("1.5", () => 7));
+        Assert.Equal(7, HelperWatchdog.BoundOf(" 12", () => 7));
+        Assert.Equal(7, HelperWatchdog.BoundOf("99999999999999999999", () => 7));
+    }
+
+    [Fact]
+    public void WhatAHelperHoldsIsReadForAProcessThatRuns()
+    {
+        Assert.True(HelperMemory.Of(Environment.ProcessId) is > 0);
+    }
+
+    [Fact]
+    public async Task AHelperPastItsBoundIsEndedThenSaidOnceAndAFailingEndIsNotThrown()
+    {
+        using FakeWatcher watcher = new();
+        using Process process = Waiting();
+        try
+        {
+            List<HelperOverMemory> said = [];
+            Action<HelperOverMemory> heard = over => { lock (said) said.Add(over); };
+            HelperWatchdog.Ended += heard;
+            try
+            {
+                HelperOverMemory? ended = null;
+                using IDisposable watch = HelperWatchdog.Watch(process, "Java language server", over =>
+                {
+                    ended = over;
+                    throw new InvalidOperationException("gone already");
+                }, () => 1024);
+                watcher.Exceed(process, 5L * 1024 * 1024 * 1024);
+                Assert.NotNull(ended);
+                Assert.Equal(process.Id, ended.ProcessId);
+                Assert.Equal(1024, ended.Bound);
+                Assert.Equal("The Java language server grew to 5 GB of memory", ended.Message);
+                Assert.Contains($"(process {process.Id}) held 5 GB, past the 1 KB a helper may hold", ended.LogLine, StringComparison.Ordinal);
+                lock (said) Assert.Equal([ended], said);
+                Assert.DoesNotContain("Passenger", ended.Message, StringComparison.Ordinal);
+            }
+            finally
+            {
+                HelperWatchdog.Ended -= heard;
+            }
+        }
+        finally
+        {
+            await End(process);
+        }
+    }
+
+    [Fact]
+    public async Task AProcessThatHasGoneIsNotWatched()
+    {
+        using FakeWatcher watcher = new();
+        Process process = Waiting();
+        await End(process);
+        process.Dispose();
+        using IDisposable watch = HelperWatchdog.Watch(process, "FXML previewer", _ => Assert.Fail("ended"));
+        Assert.False(watcher.Watches(process));
+    }
+
+    [AvaloniaFact]
+    public async Task ALanguageServerPastItsBoundIsStoppedAndItsWindowStartsItAgainOnceInASpell()
+    {
+        using FakeWatcher watcher = new();
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        DateTime now = new(2026, 12, 11, 9, 0, 0, DateTimeKind.Utc);
+        window.HelperClock = () => now;
+        try
+        {
+            (JvmLanguageClient first, Process firstProcess) = await StoppedForMemoryAsync(watcher);
+            Assert.True(first.HasExited);
+            Assert.Equal("The Java language server grew to 3 GB of memory", first.OverMemory!.Message);
+            window.LanguageServerMaybeHeldTooMuch("java", first);
+            Assert.Equal("The Java language server grew to 3 GB of memory and was started again", window.StatusText);
+
+            // Told again of the same client (its state said twice): answered once.
+            window.StatusText = null;
+            window.LanguageServerMaybeHeldTooMuch("java", first);
+            Assert.Null(window.StatusText);
+
+            // Another server past the bound within the spell is left stopped.
+            now += EditorWindow.RestartSpell - TimeSpan.FromMinutes(1);
+            (JvmLanguageClient second, Process secondProcess) = await StoppedForMemoryAsync(watcher);
+            window.LanguageServerMaybeHeldTooMuch("java", second);
+            Assert.Equal("The Java language server grew to 3 GB of memory again and was stopped; the next completion or rename starts it",
+                window.StatusText);
+
+            // Past the spell, it is started again.
+            now += EditorWindow.RestartSpell;
+            (JvmLanguageClient third, Process thirdProcess) = await StoppedForMemoryAsync(watcher);
+            window.LanguageServerMaybeHeldTooMuch("java", third);
+            Assert.EndsWith("and was started again", window.StatusText, StringComparison.Ordinal);
+
+            foreach ((JvmLanguageClient client, Process process) in new[] { (first, firstProcess), (second, secondProcess), (third, thirdProcess) })
+            {
+                await client.DisposeAsync();
+            }
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [Fact]
+    public async Task ALanguageServerWithinItsBoundSaysNothingOfMemory()
+    {
+        using FakeWatcher watcher = new();
+        Process process = Waiting();
+        ProcessLanguageTransport transport = new(process, "Kotlin language server");
+        JvmLanguageClient client = JvmLanguageClient.Attach(transport, "kotlin", Path.GetTempPath());
+        Assert.False(client.HasExited);
+        Assert.Null(client.OverMemory);
+        Assert.Equal(process.Id, transport.ProcessId);
+        Assert.True(watcher.Watches(process));
+        await client.DisposeAsync();
+        Assert.True(client.HasExited);
+        Assert.Null(client.OverMemory);
+        // Disposed, the transport is watched no more.
+        Assert.False(watcher.Watches(process));
+    }
+
+    [Fact]
+    public async Task APreviewerPastItsBoundIsStoppedItsEndSayingWhy()
+    {
+        using FakeWatcher watcher = new();
+        Process process = Waiting();
+        using PreviewProcess<FormPreviewRequest> previewer = new(process, "form previewer");
+        TaskCompletionSource<string> ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        previewer.Ended += (_, why) => ended.TrySetResult(why);
+        watcher.Exceed(process, 6L * 1024 * 1024 * 1024);
+        string why = await ended.Task.WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
+        Assert.Equal("The form previewer grew to 6 GB of memory, and was stopped; the next drawing starts it again", why);
+    }
+
+    [Fact]
+    public void TheHelpersFolderIsThisProcessesAndThoseOfWayfarersGoneAreRemoved()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "wayfarer-helpers-test-" + Guid.NewGuid().ToString("N"));
+        Func<string> was = HelperFolders.Root;
+        try
+        {
+            // A Wayfarer that ended without removing its own, and a folder named for no process.
+            string gone = Path.Combine(root, int.MaxValue.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            string other = Path.Combine(root, "notes");
+            Directory.CreateDirectory(Path.Combine(gone, "wayfarer-lsp-abc"));
+            Directory.CreateDirectory(other);
+            HelperFolders.Root = () => root;
+            HelperFolders.Reset();
+
+            string own = HelperFolders.Own()!;
+            Assert.Equal(Path.Combine(root, Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture)), own);
+            Assert.True(Directory.Exists(own));
+            Assert.False(Directory.Exists(gone));
+            Assert.True(Directory.Exists(other));
+            Assert.Same(own, HelperFolders.Own());
+
+            string state = HelperFolders.Private("wayfarer-lsp-");
+            Assert.Equal(own, Path.GetDirectoryName(state));
+            Assert.StartsWith("wayfarer-lsp-", Path.GetFileName(state), StringComparison.Ordinal);
+            Assert.True(Directory.Exists(state));
+            Assert.NotEqual(state, HelperFolders.Private("wayfarer-lsp-"));
+
+            Assert.Equal(["-Djava.io.tmpdir=" + own], HelperFolders.JvmOptions());
+        }
+        finally
+        {
+            HelperFolders.Root = was;
+            HelperFolders.Reset();
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
+    public void JdtLanguageServerAndPreviewersRunWithTheHelpersFolderAsTheirTemporaryOne()
+    {
+        string option = Assert.Single(HelperFolders.JvmOptions());
+        JvmToolchain none = new(null, null, null);
+        JvmModule module = new("app", "app", Path.GetTempPath(), [], new JvmClasspath([], [], [Path.Combine(Path.GetTempPath(), "lib.jar")]),
+            none, none, new JvmToolchain(Path.GetTempPath(), 21, null), [], []);
+        (ProcessStartInfo? start, _) = JvmPreviewers.Command(module, "previewer.jar", "app.Main", ["-Djava.awt.headless=true"]);
+        Assert.Equal(option, start!.ArgumentList[0]);
+        Assert.Equal("-Djava.awt.headless=true", start.ArgumentList[1]);
+    }
+
+    /// <summary>A client over a waiting process stopped for holding 3 GB: the window is told as its state changes.</summary>
+    private static async Task<(JvmLanguageClient, Process)> StoppedForMemoryAsync(FakeWatcher watcher)
+    {
+        Process process = Waiting();
+        ProcessLanguageTransport transport = new(process, "Java language server");
+        JvmLanguageClient client = JvmLanguageClient.Attach(transport, "java", Path.GetTempPath());
+        TaskCompletionSource changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.StatusChanged += () => { if (client.HasExited) changed.TrySetResult(); };
+        watcher.Exceed(process, 3L * 1024 * 1024 * 1024);
+        await changed.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        return (client, process);
+    }
+
+    /// <summary>A process that waits on its standard input until it closes or is killed.</summary>
+    private static Process Waiting()
+    {
+        ProcessStartInfo start = OperatingSystem.IsWindows()
+            ? new("cmd.exe", ["/d", "/c", "more"])
+            : new("cat");
+        start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
+        start.UseShellExecute = false;
+        return Process.Start(start)!;
+    }
+
+    private static async Task End(Process process)
+    {
+        ChildProcesses.Kill(process);
+        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
+    }
+
+    /// <summary>Stands in for <see cref="HelperMemory.Watch"/>: what it watches is kept until disposed, and a test says
+    /// when a process went past its bound.</summary>
+    private sealed class FakeWatcher : IDisposable
+    {
+        private readonly Func<Process, Func<long>, Action<long>, IDisposable> was = HelperWatchdog.Watcher;
+        private readonly ConcurrentDictionary<Process, Action<long>> watching = new();
+
+        public FakeWatcher() => HelperWatchdog.Watcher = (process, bound, over) =>
+        {
+            watching[process] = over;
+            return new Ended(() => watching.TryRemove(process, out _));
+        };
+
+        public bool Watches(Process process) => watching.ContainsKey(process);
+
+        public void Exceed(Process process, long held)
+        {
+            Assert.True(watching.TryRemove(process, out Action<long>? over), "the process is watched");
+            over(held);
+        }
+
+        public void Dispose() => HelperWatchdog.Watcher = was;
+
+        private sealed class Ended(Action end) : IDisposable
+        {
+            public void Dispose() => end();
+        }
+    }
+}
+
+/// <summary>The tests that put their own watcher in <see cref="HelperWatchdog.Watcher"/> run one at a time.</summary>
+[CollectionDefinition(Name)]
+public sealed class HelperWatchdogCollection
+{
+    public const string Name = "Helper watchdog";
+}

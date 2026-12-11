@@ -2,6 +2,26 @@
 
 Work left for later, each with what it needs.
 
+## Helper memory and runtime hygiene: what Item 8 left out
+
+**Status:** left out of Item 8 of the v0.5.2 port (2026-12-11).
+
+- **global.json at 11.0.101.** Upstream pins SDK 11.0.101 (runtime 11.0.1, its security fixes). This machine has SDK
+  11.0.100 alone, and `rollForward: latestFeature` never goes below the version named, so the pin stays at 11.0.100 until
+  11.0.101 is installed here. The release workflow already installs 11.0.101 beside it, which the roll-forward picks, so
+  published builds carry runtime 11.0.1. Once it is installed: set `global.json` to 11.0.101 and drop the extra line.
+- **The Kotlin language server's temporary folder.** JDT LS, the JVM project host and the previewers run with
+  `-Djava.io.tmpdir` in this Wayfarer's helper folder (`HelperFolders`), which the next Wayfarer removes when this one is
+  gone. kotlin-lsp starts through its own launcher script, which takes no JVM option Wayfarer could add without its
+  environment (`JAVA_OPTS`), and an environment variable would reach the Gradle daemons it starts, which outlive it; it
+  keeps the system's temporary folder.
+- **The JVM's own sockets and pipes.** HotSpot puts its attach socket (`.java_pidN`) and `hsperfdata_USER` in `/tmp` on
+  Linux and the user's temporary folder on macOS whatever `java.io.tmpdir` says, and cleans `hsperfdata` up itself at the
+  next JVM's start; upstream's `HelperTemporary` is for .NET runtimes' diagnostic sockets, and Wayfarer starts no .NET
+  helper (its `--mcp` sockets are swept by `McpHost` already).
+- **A setting for the bound.** The bound is half the machine (`HelperMemory.Bound`), or `WAYFARER_HELPER_MEMORY_MB`;
+  Settings has no row for it, as upstream has none.
+
 ## Previews, Explorer and updates: what Item 7 left out
 
 **Status:** left out of Item 7 of the v0.5.2 port (2026-12-11).

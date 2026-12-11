@@ -87,11 +87,14 @@ public sealed class FormPreviewWireTests
             Assert.Null(whyNot);
             Assert.NotNull(start);
             Assert.StartsWith(jdk17, start!.FileName, StringComparison.Ordinal);
-            Assert.Equal("-Djava.awt.headless=true", start.ArgumentList[0]);
-            Assert.Equal("-cp", start.ArgumentList[1]);
-            Assert.Contains(jar!, start.ArgumentList[2], StringComparison.Ordinal);
-            Assert.Contains(outDir, start.ArgumentList[2], StringComparison.Ordinal);
-            Assert.Equal(FormPreviewer.MainClass, start.ArgumentList[3]);
+            // The helpers' own temporary folder first (HelperFolders), then the previewer's options.
+            List<string> arguments = [.. start.ArgumentList.Skip(HelperFolders.JvmOptions().Count)];
+            Assert.Equal(HelperFolders.JvmOptions(), start.ArgumentList.Take(HelperFolders.JvmOptions().Count));
+            Assert.Equal("-Djava.awt.headless=true", arguments[0]);
+            Assert.Equal("-cp", arguments[1]);
+            Assert.Contains(jar!, arguments[2], StringComparison.Ordinal);
+            Assert.Contains(outDir, arguments[2], StringComparison.Ordinal);
+            Assert.Equal(FormPreviewer.MainClass, arguments[3]);
 
             JvmToolchain old = new(jdk8, 8, null);
             JvmModule legacy = module with { RuntimeToolchain = old, CompileToolchain = old, ImportToolchain = old };

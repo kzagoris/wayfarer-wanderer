@@ -91,7 +91,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
             Process process = await ChildProcesses.StartAsync(start).ConfigureAwait(false);
             ChildProcesses.HoldFamily(process);
-            ProcessLanguageTransport transport = new(process);
+            ProcessLanguageTransport transport = new(process, language == "kotlin" ? "Kotlin language server" : "Java language server");
             client = new(transport, state, ownsState, stateLock, root, language, snapshot, previousJavaProblems)
             {
                 BundleProblem = bundleProblem, bundles = bundles,
@@ -180,7 +180,8 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
                 // Another window owns this workspace's cache, or the cache folder is not writable: use a private temp folder.
             }
         }
-        return (Directory.CreateTempSubdirectory("wayfarer-lsp-").FullName, true, null);
+        // In this Wayfarer's own helper folder, which the next Wayfarer removes should this one end without deleting it.
+        return (HelperFolders.Private("wayfarer-lsp-"), true, null);
     }
 
     private static void PrepareJdtCache(string state)
@@ -207,6 +208,9 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     }
 
     public bool HasExited => transport.HasExited;
+
+    /// <summary>Why the server was stopped for the memory it held (<see cref="HelperWatchdog"/>); null for one that was not.</summary>
+    public HelperOverMemory? OverMemory => (transport as ProcessLanguageTransport)?.OverMemory;
 
     /// <summary>Whether the server said it gives hover documentation (<c>textDocument/hover</c>).</summary>
     public bool HasHover { get; private set; }

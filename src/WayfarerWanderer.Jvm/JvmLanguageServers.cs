@@ -119,7 +119,7 @@ public static class JvmLanguageServers
         string config = Path.Combine(jdt, OperatingSystem.IsWindows() ? "config_win" : OperatingSystem.IsMacOS() ? "config_mac" : "config_linux");
         string jar = Directory.GetFiles(Path.Combine(jdt, "plugins"), "org.eclipse.equinox.launcher_*.jar").Single();
         return ChildProcesses.Command(runtime,
-            ["-Xms64m", "-Xmx1G",
+            [.. HelperFolders.JvmOptions(), "-Xms64m", "-Xmx1G",
              "-XX:+UseG1GC", "-XX:+UseStringDeduplication",
              "-XX:GCTimeRatio=4", "-XX:AdaptiveSizePolicyWeight=90",
              "-XX:MinHeapFreeRatio=10", "-XX:MaxHeapFreeRatio=25",

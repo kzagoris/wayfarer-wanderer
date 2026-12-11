@@ -110,6 +110,7 @@ public sealed partial class EditorWindow : Window
         Control bar = Toolbar();
         DockPanel.SetDock(bar, Dock.Top);
         AddMissingJdkNotices();
+        AddHelperMemoryNotices();
         Notices.Add(MissingLanguageServerBanner());
         Notices.Add(JavaAdviceNotice());
         frame = new DockPanel { Children = { bar, TrustBanner, asking, StatusLine(), new Panel { Children = { ToolDock, Notices } } } };

@@ -17,6 +17,9 @@ public sealed class ProjectHostFailed(string reason, Exception? inner = null, bo
     public bool HostEnded { get; } = hostEnded;
 }
 
+/// <summary>A JVM project host ended for the memory it held: the folders it served and what it held.</summary>
+public sealed record HostHeldTooMuch(IReadOnlyList<string> Folders, HelperOverMemory Over);
+
 /// <summary>How a host is started and watched. The defaults are the product's; tests shorten them.</summary>
 public sealed record ProjectHostOptions
 {
@@ -24,6 +27,9 @@ public sealed record ProjectHostOptions
 
     /// <summary>How long the host has to write its first line.</summary>
     public TimeSpan StartLimit { get; init; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>The most the host's process may hold before it is ended; null for <see cref="HelperWatchdog.Bound"/>.</summary>
+    public Func<long>? MemoryBound { get; init; }
 
     /// <summary>How often a host with a request waiting is pinged.</summary>
     public TimeSpan PingInterval { get; init; } = TimeSpan.FromSeconds(5);
@@ -58,6 +64,7 @@ public sealed class JvmProjectHost : IAsyncDisposable
     private volatile bool gone;
     private string? crashed;
     private string? endedBecause;
+    private IDisposable? memory;
 
     private JvmProjectHost(Process process, ProjectHostOptions options, HostReady ready, ToolingJvm jvm)
     {
@@ -122,7 +129,7 @@ public sealed class JvmProjectHost : IAsyncDisposable
         options ??= ProjectHostOptions.Default;
         string jar = Locate() ?? throw new ProjectHostFailed("The JVM project host is missing from Wayfarer's folder (jvm-host/host.jar).");
         // Run in the host's own folder, never the workspace's, which may be deleted under it.
-        ProcessStartInfo start = ChildProcesses.Command(jvm.Java, ["-Xss4m", "-XX:+UseSerialGC", "-jar", jar], Path.GetDirectoryName(jar));
+        ProcessStartInfo start = ChildProcesses.Command(jvm.Java, [.. HelperFolders.JvmOptions(), "-Xss4m", "-XX:+UseSerialGC", "-jar", jar], Path.GetDirectoryName(jar));
         foreach (KeyValuePair<string, string> variable in options.Environment)
         {
             start.Environment[variable.Key] = variable.Value;
@@ -168,6 +175,8 @@ public sealed class JvmProjectHost : IAsyncDisposable
         _ = Task.Run(() => host.ReadAsync(output));
         _ = Task.Run(() => host.ReadErrorsAsync(ChildProcesses.Errors(process)));
         _ = Task.Run(() => host.WatchAsync(host.watching.Token));
+        host.memory = HelperWatchdog.Watch(process, "JVM project host", over => UnawaitedWork.Observe(ProjectHosts.EndHeldTooMuchAsync(host, over)),
+            options.MemoryBound);
         return host;
     }
 
@@ -370,6 +379,7 @@ public sealed class JvmProjectHost : IAsyncDisposable
     private void Fail(string why, bool hostEnded)
     {
         gone = true;
+        memory?.Dispose();
         watching.Cancel();
         foreach (KeyValuePair<int, Pending> waiting in pending)
         {
@@ -587,6 +597,30 @@ public static class ProjectHosts
         {
             Gate.Release();
         }
+    }
+
+    /// <summary>A host held more of the machine's memory than a helper may (<see cref="HelperWatchdog.Bound"/>) and was
+    /// ended: the folders it served, and what it held. Raised on any thread, after the host left the running ones.</summary>
+    public static event Action<HostHeldTooMuch>? HeldTooMuch;
+
+    /// <summary>Ends a host that held more of the machine's memory than a helper may, at once: what was asked of it fails
+    /// as at a host's own end, and the next ask starts one anew (<see cref="ForAsync"/>). Said to the windows of the
+    /// folders it served (<see cref="HeldTooMuch"/>).</summary>
+    internal static async Task EndHeldTooMuchAsync(JvmProjectHost host, HelperOverMemory over)
+    {
+        host.End($"it grew to {Sizes.Said(over.Held)} of memory");
+        string[] served;
+        await Gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            Running.Remove(host);
+            served = [.. host.Served];
+        }
+        finally
+        {
+            Gate.Release();
+        }
+        HeldTooMuch?.Invoke(new HostHeldTooMuch(served, over));
     }
 
     /// <summary>The hosts running now, for tests and the IDE's log.</summary>

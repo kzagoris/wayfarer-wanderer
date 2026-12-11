@@ -7,7 +7,9 @@ using Passenger.Core;
 namespace WayfarerWanderer.Jvm;
 
 /// <summary>A language server's standard streams as a <see cref="ILanguageTransport"/>: JSON-RPC messages framed by
-/// <c>Content-Length</c> headers, its error stream kept for the last word on why it ended.</summary>
+/// <c>Content-Length</c> headers, its error stream kept for the last word on why it ended. Named, its process is watched
+/// for the memory it holds (<see cref="HelperWatchdog"/>): one past the bound is killed, which ends the conversation with
+/// that as its last word.</summary>
 public sealed class ProcessLanguageTransport : ILanguageTransport
 {
     private readonly Process process;
@@ -23,17 +25,37 @@ public sealed class ProcessLanguageTransport : ILanguageTransport
     /// may do so before its client subscribes, so they wait for the first listener, at most <see cref="MostEarly"/>.</summary>
     private readonly List<string> early = [];
     private const int MostEarly = 200;
+    private readonly IDisposable? memory;
+    private HelperOverMemory? overMemory;
+    private volatile bool over;
 
-    public ProcessLanguageTransport(Process process)
+    /// <summary>A transport over a started server's process; <paramref name="helper"/>, its name as a person reads it
+    /// ("Java language server"), watches the memory it holds.</summary>
+    public ProcessLanguageTransport(Process process, string? helper = null)
     {
         this.process = process;
         input = process.StandardInput.BaseStream;
         output = new BufferedStream(process.StandardOutput.BaseStream);
         errors = ReadErrorsAsync();
         reader = ReadAsync();
+        memory = helper is null ? null : HelperWatchdog.Watch(process, helper, HeldTooMuch);
     }
 
-    public bool HasExited => reader.IsCompleted;
+    /// <summary>Whether the conversation is over: true from the moment its stream ended, as <see cref="Ended"/> is raised.</summary>
+    public bool HasExited => over || reader.IsCompleted;
+
+    /// <summary>The server's process id, null where it cannot be read.</summary>
+    public int? ProcessId
+    {
+        get
+        {
+            try { return process.Id; }
+            catch (InvalidOperationException) { return null; }
+        }
+    }
+
+    /// <summary>Why the server was killed for the memory it held (<see cref="HelperWatchdog"/>); null for one that was not.</summary>
+    public HelperOverMemory? OverMemory => Volatile.Read(ref overMemory);
 
     public string LastError => Volatile.Read(ref lastError);
 
@@ -79,15 +101,29 @@ public sealed class ProcessLanguageTransport : ILanguageTransport
         while (await process.StandardError.ReadLineAsync().ConfigureAwait(false) is { } line)
         {
             if (string.IsNullOrWhiteSpace(line)) continue;
-            Volatile.Write(ref lastError, line);
-            Action<string>? listening;
-            lock (heard)
-            {
-                listening = errorLine;
-                if (listening is null && early.Count < MostEarly) early.Add(line);
-            }
-            listening?.Invoke(line);
+            Heard(line);
         }
+    }
+
+    /// <summary>A line of the server's error stream, or the transport's own last word, told to whoever listens.</summary>
+    private void Heard(string line)
+    {
+        Volatile.Write(ref lastError, line);
+        Action<string>? listening;
+        lock (heard)
+        {
+            listening = errorLine;
+            if (listening is null && early.Count < MostEarly) early.Add(line);
+        }
+        listening?.Invoke(line);
+    }
+
+    /// <summary>The server held more memory than a helper may: said as its last word, then killed, so its end says why.</summary>
+    private void HeldTooMuch(HelperOverMemory held)
+    {
+        Volatile.Write(ref overMemory, held);
+        Heard(held.Message + ", and was stopped.");
+        Kill();
     }
 
     private async Task ReadAsync()
@@ -121,6 +157,7 @@ public sealed class ProcessLanguageTransport : ILanguageTransport
         }
         finally
         {
+            over = true;
             Ended?.Invoke();
         }
     }
@@ -131,6 +168,7 @@ public sealed class ProcessLanguageTransport : ILanguageTransport
 
     public async ValueTask DisposeAsync()
     {
+        memory?.Dispose();
         await Task.WhenAll(errors, reader).ConfigureAwait(false);
         process.Dispose();
         writes.Dispose();

@@ -73,7 +73,7 @@ public static class JvmPreviewers
         }
         string java = Path.Combine(home, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java");
         string path = string.Join(Path.PathSeparator, [jar, .. DirectJvmLaunchAdapter.WithMainOutputs(module, classpath)]);
-        return (ChildProcesses.Command(java, [.. options, "-cp", path, mainClass], module.Root), null);
+        return (ChildProcesses.Command(java, [.. HelperFolders.JvmOptions(), .. options, "-cp", path, mainClass], module.Root), null);
     }
 
     /// <summary>A previewer's jar beside the app (<c>name/name.jar</c>), else under the repository's

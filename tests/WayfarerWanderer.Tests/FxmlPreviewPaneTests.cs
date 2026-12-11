@@ -379,7 +379,7 @@ public sealed class FxmlPreviewPaneTests : IDisposable
         (ProcessStartInfo? start, string? whyNot) = FxmlPreviewer.Command(module, jar);
         Assert.Null(whyNot);
         Assert.Equal(Path.Combine(jdk, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java"), start!.FileName);
-        Assert.Equal(["-cp", jar + Path.PathSeparator + javafx, FxmlPreviewer.MainClass], start.ArgumentList);
+        Assert.Equal([.. HelperFolders.JvmOptions(), "-cp", jar + Path.PathSeparator + javafx, FxmlPreviewer.MainClass], start.ArgumentList);
         Assert.Equal(root, start.WorkingDirectory);
         Assert.Equal([Path.Combine(root, "src", "main", "resources")], FxmlPreviewer.ResourceRoots(module));
         Assert.Contains("no JDK", FxmlPreviewer.Command(module with { RuntimeToolchain = new JvmToolchain(null, null, null) }, jar).WhyNot, StringComparison.Ordinal);

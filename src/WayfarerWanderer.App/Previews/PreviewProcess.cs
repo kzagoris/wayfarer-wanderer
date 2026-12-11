@@ -38,10 +38,20 @@ public class PreviewProcess<TRequest> : IPreviewTransport<TRequest> where TReque
     private string lastError = string.Empty;
     private bool ended;
     private bool disposed;
+    private readonly IDisposable? memory;
+    private volatile string? stoppedFor;
 
-    public PreviewProcess(Process process)
+    /// <summary>A previewer over its started process; <paramref name="helper"/>, its name as a person reads it ("FXML
+    /// previewer"), watches the memory it holds (<see cref="HelperWatchdog"/>): one past the bound is killed, its end
+    /// saying why, and the next drawing starts another.</summary>
+    public PreviewProcess(Process process, string? helper = null)
     {
         this.process = process;
+        memory = helper is null ? null : HelperWatchdog.Watch(process, helper, over =>
+        {
+            stoppedFor = over.Message + ", and was stopped; the next drawing starts it again";
+            ChildProcesses.Kill(process);
+        });
         Task heard = ChildProcesses.Hear(process, Heard, line =>
         {
             if (line.Trim().Length > 0)
@@ -72,7 +82,7 @@ public class PreviewProcess<TRequest> : IPreviewTransport<TRequest> where TReque
         }
         (ProcessStartInfo? start, string? whyNot) = previewer.Command(module, jar);
         (Process? process, string? failed) = Start(start, whyNot);
-        return process is null ? (null, failed) : (new PreviewProcess<TRequest>(process), null);
+        return process is null ? (null, failed) : (new PreviewProcess<TRequest>(process, previewer.Name), null);
     }
 
     /// <summary>A previewer's command started with its pipes, or why it could not be: no command (with
@@ -155,7 +165,7 @@ public class PreviewProcess<TRequest> : IPreviewTransport<TRequest> where TReque
         }
         if (!disposed)
         {
-            Ended?.Invoke(this, lastError.Length > 0 ? lastError : "The previewer stopped");
+            Ended?.Invoke(this, stoppedFor ?? (lastError.Length > 0 ? lastError : "The previewer stopped"));
         }
     }
 
@@ -170,6 +180,7 @@ public class PreviewProcess<TRequest> : IPreviewTransport<TRequest> where TReque
             disposed = true;
         }
         GC.SuppressFinalize(this);
+        memory?.Dispose();
         UnawaitedWork.Observe(StopAsync());
     }
 
