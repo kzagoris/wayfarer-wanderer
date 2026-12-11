@@ -223,12 +223,23 @@ public sealed partial class EditorWindow
         {
             TextDocument document = file.Text;
             string? was = StatusText;
-            try
+            void Fallback(int runFirst, int runLast)
             {
-                foreach ((int first, int last) in runs)
+                // The braces' own layout, the lines asked for only: where the server formats no range, the
+                // whole file is never reformatted in its place.
+                if (CodeStructure.AutoIndent(Editor.Document.Snapshot.ToString(), runFirst, runLast, file.Indentation.Options.Unit, KotlinFile) is { } edit)
                 {
-                    TextRange within = new(snapshot.GetLine(first).Start, snapshot.GetLine(last).End - snapshot.GetLine(first).Start);
-                    IReadOnlyDictionary<string, object> options = Reformatting.Options(file.Indentation.Options, file.Conventions);
+                    Editor.ApplyEdits(edit.Edits);
+                }
+                StatusText = $"Indented {runLast - runFirst + 1} {(runLast - runFirst + 1 == 1 ? "line" : "lines")} of {file.Name}";
+            }
+            foreach ((int first, int last) in runs)
+            {
+                snapshot = Editor.Document.Snapshot;
+                TextRange within = new(snapshot.GetLine(first).Start, snapshot.GetLine(last).End - snapshot.GetLine(first).Start);
+                IReadOnlyDictionary<string, object> options = Reformatting.Options(file.Indentation.Options, file.Conventions);
+                try
+                {
                     (ChangeTracker asked, System.Text.Json.JsonElement answer, TextRange? ranged, string? note) =
                         await AskFormatAsync(path, language, document, within, options, semanticLifetime.Token);
                     using (asked)
@@ -238,18 +249,35 @@ public sealed partial class EditorWindow
                             StatusText = was;
                             return;
                         }
-                        StatusText = Applied(asked, answer, ranged, file) + note;
+                        if (ranged is null)
+                        {
+                            Fallback(first, last);
+                        }
+                        else
+                        {
+                            StatusText = Applied(asked, answer, ranged, file) + note;
+                        }
                     }
-                    snapshot = Editor.Document.Snapshot;
                 }
-                return;
+                catch (Exception error) when (error is OperationCanceledException or IOException or InvalidOperationException
+                    or System.Text.Json.JsonException or TimeoutException or InvalidDataException or KeyNotFoundException or NotSupportedException)
+                {
+                    if (semanticLifetime.IsCancellationRequested)
+                    {
+                        StatusText = error is NotSupportedException ? error.Message : $"Auto-Indent Lines failed: {error.Message}";
+                        return;
+                    }
+                    if (SourcePath != path || !ReferenceEquals(Editor.Document, document))
+                    {
+                        StatusText = was;
+                        return;
+                    }
+                    // The server could not lay the lines out: they are laid out by their braces, never the file whole.
+                    Fallback(first, last);
+                }
+                snapshot = Editor.Document.Snapshot;
             }
-            catch (Exception error) when (error is OperationCanceledException or IOException or InvalidOperationException
-                or System.Text.Json.JsonException or TimeoutException or InvalidDataException or KeyNotFoundException or NotSupportedException)
-            {
-                StatusText = error is NotSupportedException ? error.Message : $"Auto-Indent Lines failed: {error.Message}";
-                return;
-            }
+            return;
         }
         foreach ((int first, int last) in runs)
         {
@@ -439,10 +467,19 @@ public sealed partial class EditorWindow
             return;
         }
         List<JvmDiagnostic> problems = [.. ProblemsTool.Shown];
-        int chosenAt = forward
-            ? problems.FindIndex(p => AfterProblem(p, here))
-            : problems.FindLastIndex(p => BeforeProblem(p, here));
-        int target = chosenAt >= 0 ? chosenAt : forward ? 0 : problems.Count - 1;
+        // Stepped by index in the list as shown (by severity first), so none is skipped because its place
+        // comes before an earlier one's: the caret only chooses the first row, at the problem it stands on
+        // or the nearest after (before) it by place, and every step after is the next (previous) row.
+        int exactAt = problems.FindIndex(p => AtProblem(p, here));
+        int target;
+        if (exactAt >= 0)
+        {
+            target = (exactAt + (forward ? 1 : -1) + problems.Count) % problems.Count;
+        }
+        else
+        {
+            target = Nearest(problems, here, forward);
+        }
         JvmDiagnostic problem = problems[target];
         ProblemsTool.Choose(problem);
         NavigateTo(problem.Path, new TextPosition(problem.StartLine, problem.StartColumn));
@@ -457,6 +494,31 @@ public sealed partial class EditorWindow
             string.Compare(match.Path, here.Path, StringComparison.OrdinalIgnoreCase) < 0
             || string.Equals(match.Path, here.Path, StringComparison.OrdinalIgnoreCase)
                 && (match.Line < here.Line || match.Line == here.Line && match.Column < here.Column);
+
+        static int Nearest(List<JvmDiagnostic> problems, (string Path, int Line, int Column) here, bool forward)
+        {
+            int best = -1;
+            for (int i = 0; i < problems.Count; i++)
+            {
+                JvmDiagnostic problem = problems[i];
+                bool candidate = forward ? AfterProblem(problem, here) : BeforeProblem(problem, here);
+                if (candidate && (best < 0 || (forward ? ComparePlace(problem, problems[best]) < 0 : ComparePlace(problem, problems[best]) > 0)))
+                {
+                    best = i;
+                }
+            }
+            return best >= 0 ? best : forward ? 0 : problems.Count - 1;
+        }
+
+        static int ComparePlace(JvmDiagnostic a, JvmDiagnostic b)
+        {
+            int byPath = string.Compare(a.Path, b.Path, StringComparison.OrdinalIgnoreCase);
+            return byPath != 0 ? byPath : a.StartLine != b.StartLine ? a.StartLine - b.StartLine : a.StartColumn - b.StartColumn;
+        }
+
+        static bool AtProblem(JvmDiagnostic problem, (string Path, int Line, int Column) here) =>
+            string.Equals(problem.Path, here.Path, StringComparison.OrdinalIgnoreCase)
+            && problem.StartLine == here.Line && problem.StartColumn == here.Column;
 
         static bool AfterProblem(JvmDiagnostic problem, (string Path, int Line, int Column) here) =>
             string.Compare(problem.Path, here.Path, StringComparison.OrdinalIgnoreCase) > 0

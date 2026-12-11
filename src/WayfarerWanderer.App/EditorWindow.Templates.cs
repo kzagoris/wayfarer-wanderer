@@ -72,14 +72,16 @@ public sealed partial class EditorWindow
         string word = snapshot.GetText(start, caret - start);
         string text = snapshot.ToString();
         if (start > 0 && snapshot[start - 1] == '.'
-            && LiveTemplates.ExpressionBefore(text, start - 1) is { } expr
+            && LiveTemplates.ExpressionBefore(text, start - 1, language == "kotlin") is { } expr
             && Templates.PostfixFor(language).FirstOrDefault(t => t.Name == word
                 && (!t.Statement || LiveTemplates.WholeStatement(text, expr))) is { } postfix)
         {
             ExpandPostfix(postfix, expr, caret);
             return true;
         }
-        if (Templates.In(language).FirstOrDefault(t => t.Abbreviation == word) is not { } template)
+        // A live template only where its scope stands, and never in a string or comment.
+        if (Templates.In(language).FirstOrDefault(t => t.Abbreviation == word
+                && LiveTemplates.AvailableAt(text, start, t.Scope, language == "kotlin")) is not { } template)
         {
             return false;
         }
@@ -148,7 +150,9 @@ public sealed partial class EditorWindow
         }
         List<CompletionChoice> choices = [];
         int index = firstIndex;
-        foreach (LiveTemplate template in Templates.In(language))
+        string contextText = snapshot.ToString();
+        foreach (LiveTemplate template in Templates.In(language)
+            .Where(t => LiveTemplates.AvailableAt(contextText, wordStart, t.Scope, language == "kotlin")))
         {
             JsonElement item = ChoiceJson(item =>
             {
@@ -166,9 +170,9 @@ public sealed partial class EditorWindow
         }
         string typed = snapshot.GetText(wordStart, caret - wordStart);
         if (Templates.PostfixInCompletion && typed.Length > 0 && wordStart > 0 && snapshot[wordStart - 1] == '.'
-            && LiveTemplates.ExpressionBefore(snapshot.ToString(), wordStart - 1) is { } expr)
+            && LiveTemplates.ExpressionBefore(contextText, wordStart - 1, language == "kotlin") is { } expr)
         {
-            string text = snapshot.ToString();
+            string text = contextText;
             foreach (PostfixTemplate postfix in Templates.PostfixFor(language))
             {
                 if (postfix.Statement && !LiveTemplates.WholeStatement(text, expr))
@@ -283,6 +287,12 @@ public sealed partial class EditorWindow
     /// indentation, which the template's lines take.</summary>
     private void Surround(LiveTemplate template, TextRange range)
     {
+        // A template with no $SELECTION$ would throw the chosen code away: never put it over the selection.
+        if (!template.Text.Contains("$SELECTION$", StringComparison.Ordinal))
+        {
+            StatusText = "Nothing to surround here";
+            return;
+        }
         TextSnapshot text = Editor.Document.Snapshot;
         int lineStart = text.GetLineStart(text.GetLineFromOffset(range.Start));
         int indented = lineStart;

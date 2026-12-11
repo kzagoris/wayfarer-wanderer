@@ -152,7 +152,7 @@ public static class LiveTemplates
             "System.out.println(\"$VAR$ = \" + $VAR$);", C("VAR", "value")),
         T("java", "psvm", "Main method", TemplateScope.Member, "public static void main(String[] args)\n{\n\t$END$\n}"),
         T("java", "fori", "For loop with an index", TemplateScope.Statement,
-            "for (int $INDEX$ = 0; $INDEX$ < $UPPER$; $INDEX$++)\n{\n\t$END$\n}", C("INDEX", "i"), C("UPPER", "length"))
+            "for (int $INDEX$ = 0; $INDEX$ < $UPPER$; $INDEX$++)\n{\n\t$SELECTION$$END$\n}", C("INDEX", "i"), C("UPPER", "length"))
             with { Surround = SurroundScope.Statements, Mnemonic = '3' },
         T("java", "iter", "For loop over a collection or array", TemplateScope.Statement,
             "for ($TYPE$ $ITEM$ : $LIST$)\n{\n\t$END$\n}", C("TYPE", "String"), C("ITEM", "item"), C("LIST", "list")),
@@ -185,7 +185,7 @@ public static class LiveTemplates
         T("kotlin", "main", "Main function", TemplateScope.Member, "fun main() {\n\t$END$\n}"),
         T("kotlin", "psvm", "Main function", TemplateScope.Member, "fun main() {\n\t$END$\n}"),
         T("kotlin", "fori", "For loop over a range", TemplateScope.Statement,
-            "for ($INDEX$ in 0 until $UPPER$)\n{\n\t$END$\n}", C("INDEX", "i"), C("UPPER", "length"))
+            "for ($INDEX$ in 0 until $UPPER$)\n{\n\t$SELECTION$$END$\n}", C("INDEX", "i"), C("UPPER", "length"))
             with { Surround = SurroundScope.Statements, Mnemonic = '3' },
         T("kotlin", "iter", "For loop over a collection", TemplateScope.Statement,
             "for ($ITEM$ in $LIST$)\n{\n\t$END$\n}", C("ITEM", "item"), C("LIST", "list")),
@@ -301,9 +301,16 @@ public static class LiveTemplates
     /// <summary>The built-in postfix templates of both languages.</summary>
     public static IReadOnlyList<PostfixTemplate> PostfixBuiltIn { get; } = [.. JavaPostfix, .. KotlinPostfix];
 
-    /// <summary>The expression ending just before a dot, read backwards over its names, dots and balanced
-    /// brackets: null where the dot holds no expression (a number, a lone dot, whitespace before it).</summary>
-    public static PostfixExpression? ExpressionBefore(string text, int dot)
+    /// <summary>The expression ending just before a dot, read backwards over its tokens: names, literals whole
+    /// (a bracket inside a string or comment pairs nothing), calls and indexes balanced, and the dots between
+    /// them, a Kotlin safe-call chain's <c>?.</c> among them, so the whole chain is the expression and not its
+    /// tail. Null where the dot holds no expression (a number, a lone dot, whitespace before it, a dot in a
+    /// string or comment).</summary>
+    public static PostfixExpression? ExpressionBefore(string text, int dot) => ExpressionBefore(text, dot, kotlin: false);
+
+    /// <summary>The expression ending just before a dot where <paramref name="kotlin"/> (nested block
+    /// comments), as <see cref="ExpressionBefore(string, int)"/>.</summary>
+    public static PostfixExpression? ExpressionBefore(string text, int dot, bool kotlin)
     {
         if (dot <= 0 || dot >= text.Length || text[dot] != '.')
         {
@@ -313,41 +320,291 @@ public static class LiveTemplates
         {
             return null;
         }
-        int depth = 0;
-        int i = dot - 1;
-        while (i >= 0)
+        List<Token> tokens = Tokenize(text, kotlin);
+        int dotAt = tokens.FindIndex(t => t.Kind is TokenKind.Dot && t.Start == dot
+            || t.Kind == TokenKind.SafeDot && t.Start == dot - 1);
+        if (dotAt <= 0)
+        {
+            return null;
+        }
+        Dictionary<int, int> matches = Matches(tokens);
+        int cursor = dotAt - 1;
+        int start = -1;
+        while (true)
+        {
+            while (cursor >= 0 && tokens[cursor].Kind == TokenKind.Comment)
+            {
+                cursor--;
+            }
+            if (cursor < 0)
+            {
+                return null;
+            }
+            Token token = tokens[cursor];
+            if (token.Kind == TokenKind.Close)
+            {
+                if (!matches.TryGetValue(cursor, out int open))
+                {
+                    return null;
+                }
+                start = open;
+                cursor = open - 1;
+                while (cursor >= 0 && tokens[cursor].Kind == TokenKind.Comment)
+                {
+                    cursor--;
+                }
+                if (cursor >= 0 && IsSegmentEnd(text, tokens[cursor]))
+                {
+                    continue;
+                }
+                if (cursor >= 0 && tokens[cursor].Kind == TokenKind.Symbol && text[tokens[cursor].Start] == '>'
+                    && GenericOpenBefore(text, tokens, cursor) is { } genericOpen)
+                {
+                    start = genericOpen;
+                    cursor = genericOpen - 1;
+                    while (cursor >= 0 && tokens[cursor].Kind == TokenKind.Comment)
+                    {
+                        cursor--;
+                    }
+                    if (cursor >= 0 && IsSegmentEnd(text, tokens[cursor]))
+                    {
+                        continue;
+                    }
+                }
+                break;
+            }
+            if (token.Kind is TokenKind.Name or TokenKind.Literal or TokenKind.Number)
+            {
+                start = cursor;
+                int before = cursor - 1;
+                while (before >= 0 && tokens[before].Kind == TokenKind.Comment)
+                {
+                    before--;
+                }
+                if (before >= 0 && tokens[before].Kind is TokenKind.Dot or TokenKind.SafeDot)
+                {
+                    cursor = before - 1;
+                    continue;
+                }
+                break;
+            }
+            return null;
+        }
+        if (start < 0)
+        {
+            return null;
+        }
+        Token first = tokens[start];
+        // The expression must begin a value: a name, a literal, or a bracketed stretch; a number is none.
+        if (first.Kind == TokenKind.Number || first.Kind is not (TokenKind.Name or TokenKind.Literal or TokenKind.Open))
+        {
+            return null;
+        }
+        if (first.Kind == TokenKind.Open && first.Bracket == '{')
+        {
+            return null;
+        }
+        string expr = text[first.Start..dot];
+        return expr.Length == 0 ? null : new PostfixExpression(first.Start, expr, NameFor(expr));
+    }
+
+    private enum TokenKind
+    {
+        Name,
+        Number,
+        Literal,
+        Comment,
+        Dot,
+        SafeDot,
+        Open,
+        Close,
+        Symbol,
+    }
+
+    private readonly record struct Token(TokenKind Kind, int Start, int End, char Bracket = '\0');
+
+    /// <summary>A text's tokens for reading an expression backwards: names and numbers whole, strings,
+    /// characters and text blocks whole as literals, comments whole, <c>?.</c> a token of its own, each
+    /// bracket a token saying which it is.</summary>
+    private static List<Token> Tokenize(string text, bool kotlin)
+    {
+        List<Token> tokens = [];
+        int i = 0;
+        while (i < text.Length)
         {
             char c = text[i];
-            if (c is ')' or ']' or '}')
+            if (char.IsWhiteSpace(c))
+            {
+                i++;
+                continue;
+            }
+            if (c == '/' && i + 1 < text.Length && text[i + 1] == '/')
+            {
+                int end = text.IndexOf('\n', i);
+                int stop = end < 0 ? text.Length : end;
+                tokens.Add(new Token(TokenKind.Comment, i, stop));
+                i = stop;
+                continue;
+            }
+            if (c == '/' && i + 1 < text.Length && text[i + 1] == '*')
+            {
+                int depth = 1;
+                int at = i + 2;
+                while (at < text.Length && depth > 0)
+                {
+                    if (kotlin && at + 1 < text.Length && text[at] == '/' && text[at + 1] == '*')
+                    {
+                        depth++;
+                        at += 2;
+                        continue;
+                    }
+                    if (at + 1 < text.Length && text[at] == '*' && text[at + 1] == '/')
+                    {
+                        depth--;
+                        at += 2;
+                        continue;
+                    }
+                    at++;
+                }
+                tokens.Add(new Token(TokenKind.Comment, i, at));
+                i = at;
+                continue;
+            }
+            if (c == '"' && i + 2 < text.Length && text[i + 1] == '"' && text[i + 2] == '"')
+            {
+                int end = text.IndexOf("\"\"\"", i + 3, StringComparison.Ordinal);
+                int stop = end < 0 ? text.Length : end + 3;
+                tokens.Add(new Token(TokenKind.Literal, i, stop));
+                i = stop;
+                continue;
+            }
+            if (c is '"' or '\'')
+            {
+                int at = i + 1;
+                while (at < text.Length && text[at] != c && text[at] != '\n')
+                {
+                    at += text[at] == '\\' ? 2 : 1;
+                }
+                int stop = at < text.Length && text[at] == c ? at + 1 : at;
+                tokens.Add(new Token(TokenKind.Literal, i, Math.Min(stop, text.Length)));
+                i = stop;
+                continue;
+            }
+            if (char.IsLetter(c) || c is '_' or '$')
+            {
+                int end = i + 1;
+                while (end < text.Length && (char.IsLetterOrDigit(text[end]) || text[end] is '_' or '$'))
+                {
+                    end++;
+                }
+                tokens.Add(new Token(TokenKind.Name, i, end));
+                i = end;
+                continue;
+            }
+            if (char.IsDigit(c))
+            {
+                int end = i + 1;
+                while (end < text.Length && (char.IsLetterOrDigit(text[end]) || text[end] == '_'))
+                {
+                    end++;
+                }
+                tokens.Add(new Token(TokenKind.Number, i, end));
+                i = end;
+                continue;
+            }
+            if (c == '?' && i + 1 < text.Length && text[i + 1] == '.')
+            {
+                tokens.Add(new Token(TokenKind.SafeDot, i, i + 2));
+                i += 2;
+                continue;
+            }
+            if (c == '.' && i + 1 < text.Length && text[i + 1] == '.')
+            {
+                tokens.Add(new Token(TokenKind.Symbol, i, i + 2));
+                i += 2;
+                continue;
+            }
+            if (c is '(' or '[' or '{')
+            {
+                tokens.Add(new Token(TokenKind.Open, i, i + 1, c));
+            }
+            else if (c is ')' or ']' or '}')
+            {
+                tokens.Add(new Token(TokenKind.Close, i, i + 1, c));
+            }
+            else if (c == '.' )
+            {
+                tokens.Add(new Token(TokenKind.Dot, i, i + 1));
+            }
+            else
+            {
+                tokens.Add(new Token(TokenKind.Symbol, i, i + 1));
+            }
+            i++;
+        }
+        return tokens;
+    }
+
+    /// <summary>Each bracket token's pair, by token index, either way.</summary>
+    private static Dictionary<int, int> Matches(List<Token> tokens)
+    {
+        Dictionary<int, int> matches = [];
+        List<int> open = [];
+        for (int i = 0; i < tokens.Count; i++)
+        {
+            if (tokens[i].Kind == TokenKind.Open)
+            {
+                open.Add(i);
+            }
+            else if (tokens[i].Kind == TokenKind.Close)
+            {
+                char want = tokens[i].Bracket == ')' ? '(' : tokens[i].Bracket == ']' ? '[' : '{';
+                int at = open.FindLastIndex(o => tokens[o].Bracket == want);
+                if (at >= 0)
+                {
+                    int paired = open[at];
+                    matches[paired] = i;
+                    matches[i] = paired;
+                    open.RemoveRange(at, open.Count - at);
+                }
+            }
+        }
+        return matches;
+    }
+
+    /// <summary>Whether a token can end the segment before a call's or index's bracket: a name (no keyword that
+    /// takes a parenthesised stretch of its own), a literal, a number, or a closing bracket.</summary>
+    private static bool IsSegmentEnd(string text, Token token) =>
+        token.Kind is TokenKind.Literal or TokenKind.Number or TokenKind.Close
+        || token.Kind == TokenKind.Name && text[token.Start..token.End] is not ("if" or "while" or "for" or "switch" or "catch" or "return" or "throw");
+
+    /// <summary>The <c>&lt;</c> token matching the <c>&gt;</c> at <paramref name="close"/> (a generic call's
+    /// type arguments), or null where none balances within a few tokens.</summary>
+    private static int? GenericOpenBefore(string text, List<Token> tokens, int close)
+    {
+        int depth = 0;
+        for (int i = close; i >= 0 && i > close - 200; i--)
+        {
+            Token token = tokens[i];
+            if (token.Kind != TokenKind.Symbol)
+            {
+                continue;
+            }
+            char c = text[token.Start];
+            if (c == '>')
             {
                 depth++;
             }
-            else if (c is '(' or '[' or '{')
+            else if (c == '<' && --depth == 0)
             {
-                if (depth == 0)
-                {
-                    break;
-                }
-                depth--;
+                return i;
             }
-            else if (depth == 0 && !(char.IsLetterOrDigit(c) || c is '_' or '$' or '.'))
+            else if (c is ';' or '=')
             {
-                break;
+                return null;
             }
-            i--;
         }
-        int start = i + 1;
-        string expr = text[start..dot];
-        if (expr.Length == 0 || expr.All(char.IsDigit))
-        {
-            return null;
-        }
-        // The expression must begin a value: a letter, _, $, or an opening bracket or quote.
-        if (!(char.IsLetter(expr[0]) || expr[0] is '_' or '$' or '(' or '"' or '\''))
-        {
-            return null;
-        }
-        return new PostfixExpression(start, expr, NameFor(expr));
+        return null;
     }
 
     /// <summary>The name .var suggests: a call's or member's name without its Get, lower-cased at the start,
@@ -427,6 +684,91 @@ public static class LiveTemplates
         }
     }
 
+    /// <summary>Whether a template of <paramref name="scope"/> may be expanded at <paramref name="at"/> (the
+    /// shortcut's first letter) in <paramref name="text"/>: never inside a string or comment, and by the place
+    /// itself — a statement where statements stand (a method, function, control or bare block's inside), a
+    /// member where members stand (a type's body, or a Kotlin file's top level), a type where a type may be
+    /// declared (a file's top level in Java, or a member's place). A scope of <see cref="TemplateScope.None"/>
+    /// goes anywhere in code.</summary>
+    public static bool AvailableAt(string text, int at, TemplateScope scope, bool kotlin = false)
+    {
+        at = Math.Clamp(at, 0, text.Length);
+        bool[] code = CodeStructure.CodeMask(text, kotlin);
+        if (at < text.Length && !code[at] || at == text.Length && at > 0 && !code[at - 1])
+        {
+            return false;
+        }
+        if (scope == TemplateScope.None)
+        {
+            return true;
+        }
+        TemplateScope here = ContextAt(text, code, at, kotlin);
+        return scope switch
+        {
+            TemplateScope.Statement => here == TemplateScope.Statement,
+            TemplateScope.Member => here == TemplateScope.Member,
+            TemplateScope.Type => here is TemplateScope.Type or TemplateScope.Member,
+            _ => true,
+        };
+    }
+
+    /// <summary>The place <paramref name="at"/> stands in, as a template scope: by the smallest brace block
+    /// holding it (a type's body for members, any other block for statements), or the file's top level.</summary>
+    private static TemplateScope ContextAt(string text, bool[] code, int at, bool kotlin)
+    {
+        CodeStructure.Block? innermost = null;
+        foreach (CodeStructure.Block each in CodeStructure.BraceBlocks(text, kotlin))
+        {
+            if (each.Open < at && at < each.Close && (innermost is null || each.Close - each.Open < innermost.Value.Close - innermost.Value.Open))
+            {
+                innermost = each;
+            }
+        }
+        if (innermost is not { } block)
+        {
+            return kotlin ? TemplateScope.Member : TemplateScope.Type;
+        }
+        return IsTypeBlock(text, code, block) ? TemplateScope.Member : TemplateScope.Statement;
+    }
+
+    /// <summary>Whether a brace block is a type's body: its header (back to the last <c>;</c> or brace) names a
+    /// type with <c>class</c>, <c>interface</c>, <c>enum</c>, <c>record</c> or <c>object</c> not called as a method.</summary>
+    private static bool IsTypeBlock(string text, bool[] code, CodeStructure.Block block)
+    {
+        int start = block.Open;
+        while (start > 0 && !(code[start - 1] && text[start - 1] is ';' or '{' or '}'))
+        {
+            start--;
+        }
+        for (int i = start; i < block.Open; i++)
+        {
+            if (!code[i] || !(char.IsLetter(text[i]) || text[i] == '_'))
+            {
+                continue;
+            }
+            int end = i + 1;
+            while (end < block.Open && (char.IsLetterOrDigit(text[end]) || text[end] is '_' or '$'))
+            {
+                end++;
+            }
+            string word = text[i..end];
+            if (word is "class" or "interface" or "enum" or "record" or "object")
+            {
+                int next = end;
+                while (next < block.Open && char.IsWhiteSpace(text[next]))
+                {
+                    next++;
+                }
+                if (next >= block.Open || text[next] != '(')
+                {
+                    return true;
+                }
+            }
+            i = end - 1;
+        }
+        return false;
+    }
+
     /// <summary>Whether an expression stands as its own statement (near enough for a statement postfix
     /// template): at its line's first word, or after a brace or semicolon.</summary>
     public static bool WholeStatement(string text, PostfixExpression expr)
@@ -483,7 +825,8 @@ public sealed class TemplateSet
     /// <summary>What Surround With offers around code of a language standing as <paramref name="where"/>:
     /// those with a digit by them first (1 to 9, then 0), then the rest by name.</summary>
     public IReadOnlyList<LiveTemplate> Around(string language, SurroundScope where) =>
-        [.. All.Where(t => t.Enabled && t.ForLanguage(language) && (t.Surround == where
+        // A surround template with no $SELECTION$ in it would throw the chosen code away, so it is never offered.
+        [.. All.Where(t => t.Enabled && t.ForLanguage(language) && t.Text.Contains("$SELECTION$", StringComparison.Ordinal) && (t.Surround == where
                 || where == SurroundScope.Lines && t.Surround == SurroundScope.Statements
                 || t.Surround == SurroundScope.Everywhere))
             .OrderBy(t => t.Mnemonic is { } digit ? (digit == '0' ? 10 : digit - '0') : 11)

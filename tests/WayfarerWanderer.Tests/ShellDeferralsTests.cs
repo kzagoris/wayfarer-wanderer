@@ -105,6 +105,60 @@ public sealed class ShellDeferralsTests : IDisposable
     }
 
     [Fact]
+    public void EditPlacesFollowTheirTextAndLastEditStartsFromWhereTheCaretStands()
+    {
+        string text = string.Join('\n', Enumerable.Range(0, 20).Select(i => $"line{i}")) + "\n";
+        TextDocument document = new(text);
+        NavigationHistory history = new();
+        history.Edited("/a.java", document.Snapshot.GetLineStart(2), document);
+        history.Edited("/a.java", document.Snapshot.GetLineStart(15), document);
+        Assert.Equal(2, history.Edits.Count);
+
+        // Text inserted before an edited place carries it along.
+        document.Edit([new TextEdit(0, 0, "x\ny\n")], SelectionSet.Single(0), SelectionSet.Single(4));
+        Assert.Equal(document.Snapshot.GetLineStart(17), history.Edits[1].Offset);
+
+        int newest = history.Edits[1].Offset;
+        // Standing on the newest edit, Last goes to the one before it.
+        Assert.Equal(history.Edits[0].Offset, history.LastEdit(("/a.java", newest))?.Offset);
+        // Standing elsewhere (navigated away), Last goes to the newest edit itself, not past it.
+        Assert.Equal(newest, history.LastEdit(("/a.java", 0))?.Offset);
+
+        // One edit only: from elsewhere it is still there to go to; standing on it, there is no earlier.
+        NavigationHistory single = new();
+        single.Edited("/a.java", document.Snapshot.GetLineStart(3), document);
+        int only = single.Edits[0].Offset;
+        Assert.True(single.CanLastEditFrom(("/a.java", 0)));
+        Assert.Equal(only, single.LastEdit(("/a.java", 0))?.Offset);
+        Assert.False(single.CanLastEditFrom(("/a.java", only)));
+        Assert.Null(single.LastEdit(("/a.java", only)));
+        Assert.False(single.CanNextEditFrom(("/a.java", only)));
+    }
+
+    [AvaloniaFact]
+    public async Task LastEditLocationGoesToTheOnlyEditFromElsewhereInTheWindow()
+    {
+        string main = Write("src/main/java/demo/Main.java",
+            string.Join('\n', Enumerable.Range(0, 12).Select(i => $"line{i}")) + "\n");
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            window.OpenSource(main);
+            TextSnapshot snapshot = window.Editor.Document.Snapshot;
+            window.Editor.ApplyEdits([new TextEdit(snapshot.GetLineStart(3), 0, "x")]);
+            window.Editor.GoTo(new TextPosition(10, 0));
+            Assert.True(window.RunFromMenu(A.LastEditLocation));
+            Assert.Equal(3, window.Editor.CaretPosition.Line);
+            Assert.False(window.RunFromMenu(A.LastEditLocation));
+        }
+        finally
+        {
+            window.Close();
+        }
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    [Fact]
     public void UpdatesStateClampsItsNotesShown()
     {
         Assert.Null(new UpdatesState { NotesShown = " " }.Clamped().NotesShown);
@@ -237,6 +291,161 @@ public sealed class ShellDeferralsTests : IDisposable
             window.Close();
         }
         Dispatcher.UIThread.RunJobs();
+    }
+
+    [AvaloniaFact]
+    public async Task MarkdownReverseScrollUsesVisualRowsWithWrappingAndARedrawKeepsItsBlock()
+    {
+        string longLine = string.Join(' ', Enumerable.Repeat("word", 60));
+        var lines = new List<string>();
+        for (int i = 0; i < 6; i++)
+        {
+            lines.Add(longLine);
+        }
+        lines.Add("## Later");
+        for (int i = 0; i < 30; i++)
+        {
+            lines.Add(longLine);
+        }
+        int headingLine = lines.IndexOf("## Later");
+        string notes = Write("notes.md", string.Join('\n', lines) + "\n");
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            window.OpenSource(notes);
+            window.Editor.SoftWrap = true;
+            window.UpdateLayout();
+            await Until(() => window.MarkdownPreview.Drawn > 0);
+            Assert.True(window.MarkdownPreview.IsVisible);
+            Assert.True(window.Editor.PointOf(window.Editor.Document.Snapshot.GetLineStart(headingLine)).Y >= 0);
+
+            // The preview scrolled to the heading scrolls the editor by visual rows: its wrapped lines
+            // above take rows of their own, so line-times-height would land lines early.
+            window.MarkdownPreview.SyncToLine(headingLine);
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(headingLine, window.Editor.LinesShown.First);
+
+            // A redraw (typing pauses) restores the preview's scroll to the same block once its new
+            // blocks are arranged, not before.
+            int drawn = window.MarkdownPreview.Drawn;
+            window.Editor.Document.Edit([new TextEdit(0, 1, "W")], window.Editor.Selections, window.Editor.Selections);
+            await Until(() => window.MarkdownPreview.Drawn > drawn);
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(headingLine, window.MarkdownPreview.TopLine());
+        }
+        finally
+        {
+            window.Close();
+        }
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    [AvaloniaFact]
+    public async Task MarkdownReverseScrollUsesVisualRowsWithFolds()
+    {
+        var lines = new List<string> { "# One", "" };
+        for (int i = 0; i < 16; i++)
+        {
+            lines.Add($"Paragraph {i}.");
+        }
+        lines.Add("## Later");
+        for (int i = 0; i < 40; i++)
+        {
+            lines.Add($"More {i}.");
+        }
+        int headingLine = lines.IndexOf("## Later");
+        string notes = Write("notes.md", string.Join('\n', lines) + "\n");
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            window.OpenSource(notes);
+            TextSnapshot snapshot = window.Editor.Document.Snapshot;
+            window.Editor.SetFoldRegions([new Passenger.Editor.FoldRegion(
+                snapshot.GetLineStart(2), snapshot.GetLine(10).End, Passenger.Editor.FoldPlaceholder.Hidden, Folded: true)]);
+            window.UpdateLayout();
+            await Until(() => window.MarkdownPreview.Drawn > 0);
+            Assert.Contains(window.Editor.FoldRegions, r => r.Folded);
+
+            window.MarkdownPreview.SyncToLine(headingLine);
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(headingLine, window.Editor.LinesShown.First);
+        }
+        finally
+        {
+            window.Close();
+        }
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    [AvaloniaFact]
+    public async Task ChoosingAThemeInThePickerKeepsItsIconsAndItsFileIconThemeBesideIt()
+    {
+        string? prior = Environment.GetEnvironmentVariable(StateStore.Variable);
+        string state = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-theme-state-").FullName);
+        Environment.SetEnvironmentVariable(StateStore.Variable, state);
+        try
+        {
+            Write("theme-source/passenger-themes.json", "{\"themes\": [\"themes/icons-theme.json\"]}");
+            Write("theme-source/themes/icons-theme.json", """
+                {
+                  "format": 1,
+                  "name": "Iconic",
+                  "icons": { "FileIcon.Java": "icons/java.svg" },
+                  "iconTheme": { "dark": { "file": "icons/dark-icons.json" } }
+                }
+                """);
+            Write("theme-source/themes/icons/java.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"4\" height=\"4\"/></svg>");
+            Write("theme-source/themes/icons/file.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"2\" height=\"2\"/></svg>");
+            Write("theme-source/themes/icons/dark-icons.json", """
+                {
+                  "iconDefinitions": {
+                    "java": { "iconPath": "java.svg" },
+                    "file": { "iconPath": "file.svg" }
+                  },
+                  "file": "file",
+                  "fileExtensions": { "java": "java" }
+                }
+                """);
+            ThemeSource source = new(ThemeSourceKind.Folder, Path.Combine(root, "theme-source"));
+            ListedTheme listed = await ThemeSourceReads.FileAsync(source, source, "themes/icons-theme.json", false, ThemeResources.Kinds, TestContext.Current.CancellationToken);
+            Assert.NotNull(listed.Read.Read);
+            Assert.Null(await ThemeListing.KeepAsync(listed, "Iconic"));
+
+            // Its own icon, its icon theme's JSON and that theme's SVGs are all kept beside it.
+            Assert.NotNull(KeptThemes.Beside(source, false, "Iconic", "icons/java.svg"));
+            Assert.NotNull(KeptThemes.Beside(source, false, "Iconic", "iconTheme/beside/icons/dark-icons.json"));
+            Assert.NotNull(KeptThemes.Beside(source, false, "Iconic", "iconTheme/beside/icons/java.svg"));
+
+            // The typed runtime reader takes SVGs and icon JSON (a bitmap reader refused both).
+            Assert.NotNull(KeptThemes.Asset(source, false, "Iconic", "icons/java.svg"));
+            Assert.NotNull(KeptThemes.Asset(source, false, "Iconic", "iconTheme/beside/icons/dark-icons.json"));
+            Assert.Null(KeptThemes.Asset(source, false, "Iconic", "icons/java.png"));
+
+            // Laid from those kept assets, the theme gives its icon and its file icon theme.
+            Avalonia.Controls.ResourceDictionary? laid = ThemeIcons.Dictionary(listed.Read.Read!,
+                path => KeptThemes.Asset(source, false, "Iconic", path));
+            Assert.NotNull(laid);
+            Avalonia.Styling.ThemeVariant dark = Avalonia.Styling.ThemeVariant.Dark;
+            System.Collections.Generic.IDictionary<object, object?> darkIcons =
+                (System.Collections.Generic.IDictionary<object, object?>)laid!.ThemeDictionaries[dark];
+            Assert.True(darkIcons.ContainsKey("FileIcon.Java"));
+            Assert.True(darkIcons.ContainsKey(IconThemeIcons.Key));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(StateStore.Variable, prior);
+            try
+            {
+                Directory.Delete(state, recursive: true);
+            }
+            catch (IOException)
+            {
+                // A watcher still letting go: the temporary folder is the system's to clear.
+            }
+        }
     }
 
     [AvaloniaFact]

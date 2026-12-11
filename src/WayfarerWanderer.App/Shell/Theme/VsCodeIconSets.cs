@@ -70,11 +70,19 @@ public static class VsCodeIconSets
                 return (files, $"{theme.Name}'s file icon theme {json} is refused: {whole.Refused}");
             }
             files[$"{KeptUnder(wanted)}/{json}"] = bytes;
+            long retained = files.Values.Sum(f => (long)f.Length);
             foreach (string svg in icons.Icons.Values.Distinct(StringComparer.Ordinal))
             {
                 (byte[]? drawn, string? unread) = await read(svg);
                 if (drawn is not null && ThemeImages.IconWhyNot(svg, drawn) is null)
                 {
+                    // A theme's SVGs together are held to their budget, each file to its own already.
+                    if (retained + drawn.Length > ThemeFiles.MostThemeIconBytes)
+                    {
+                        IdeErrors.Write($"Themes: {theme.Name}'s icons together are more than the {Sizes.Said(ThemeFiles.MostThemeIconBytes)} Wayfarer keeps for one theme, so the rest are passed over and keep Wayfarer's icons");
+                        break;
+                    }
+                    retained += drawn.Length;
                     files[$"{KeptUnder(wanted)}/{svg}"] = drawn;
                 }
                 else

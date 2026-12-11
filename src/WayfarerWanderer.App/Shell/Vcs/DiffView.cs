@@ -68,6 +68,9 @@ public sealed class DiffView : DockPanel, IOwnKeys
         this.highlighting = highlighting;
         IsEditable = editable;
         NoFile = noFile;
+        rightMissing = noFile == MergeSide.Right;
+        headMissing = noFile == MergeSide.Left;
+        headFollowed = diff.Head;
         Left = new CodeEditor { IsReadOnly = true, ChangeBackgrounds = true };
         headDocument = new(diff.Head);
         Left.Show(headDocument, SelectionSet.Single(0), default);
@@ -369,8 +372,13 @@ public sealed class DiffView : DockPanel, IOwnKeys
     public CodeEditor Right { get; }
 
     /// <summary>The side whose version has no such file, null where both have it: the left's for a file new since its
-    /// version, the right's for one gone (while its text is empty, so a file come back on disk shows).</summary>
-    public MergeSide? NoFile { get; }
+    /// version, the right's for one gone (while its text is empty, so a file come back on disk shows). Refreshed as
+    /// HEAD gains or loses the file (<see cref="FollowHead"/>).</summary>
+    public MergeSide? NoFile { get; private set; }
+
+    /// <summary>Whether the file's own version has no such file, as it was given: what the left side's pane gives
+    /// way to where HEAD gains the file a right side missing still lacks.</summary>
+    private readonly bool rightMissing;
 
     private FindBar? find;
     private CodeEditor? findSide;
@@ -493,11 +501,24 @@ public sealed class DiffView : DockPanel, IOwnKeys
 
     private Func<TextSnapshot, TextEdit, string, Task<string?>>? putsBackOnDisk;
 
-    /// <summary>Whether a change can be put back: in the open file's text, or written to a file not open.</summary>
-    public bool RollsBack => IsEditable || putsBackOnDisk is not null;
+    /// <summary>Whether a change can be put back, in kind: in the open file's text, or written to a file not open.</summary>
+    private bool CanRollBack => IsEditable || putsBackOnDisk is not null;
 
-    /// <summary>Why no change of the diff can be put back: its file's side is a version of its own.</summary>
-    public string? WhyNotRollBack => RollsBack ? null : Refusals.ReadOnly(named.Right);
+    /// <summary>Whether the differences shown are no longer of the sides as they stand: either the file's text or
+    /// the last commit's has moved since they were found, so putting a change back from them could take the wrong
+    /// lines. A comparison is then under way (or due) to show fresh ones.</summary>
+    private bool SidesStale => !ReferenceEquals(Right.Document.Snapshot, shown.Text)
+        || headDocument.Snapshot.ToString() != shown.Head;
+
+    /// <summary>Whether a change can be put back now: of a kind that can, and while the differences shown are of
+    /// the sides as they stand.</summary>
+    public bool RollsBack => CanRollBack && !SidesStale;
+
+    /// <summary>Why no change of the diff can be put back now: its file's side is a version of its own, or a side
+    /// moved since the differences were found.</summary>
+    public string? WhyNotRollBack => SidesStale && CanRollBack
+        ? "The file changed since its differences were found: roll the change back again"
+        : CanRollBack ? null : Refusals.ReadOnly(named.Right);
 
     /// <summary>The copy of a file not open takes its text from disk (<paramref name="text"/>, null where it can't be read)
     /// where that differs, after something wrote it: a change put back, its Undo, another program.</summary>
@@ -524,39 +545,33 @@ public sealed class DiffView : DockPanel, IOwnKeys
     /// <summary>The last commit's text last given to <see cref="FollowHead"/>, so the same text given again costs nothing.</summary>
     private string? headFollowed;
 
-    /// <summary>A head text being compared against the file's as it stands, off the window's thread.</summary>
-    private async Task CompareHeadAsync()
-    {
-        TextSnapshot text = Right.Document.Snapshot;
-        string head = headDocument.Snapshot.ToString();
-        int generation = ++comparing;
-        bool alike = shown.BreaksStoredAlike;
-        FileDiff diff = await BackgroundWork.Run(() => FileDiff.Compare(head, text).StoringBreaksAlike(alike));
-        if (generation == comparing)
-        {
-            Show(diff);
-        }
-    }
+    /// <summary>Whether the last commit's version has no such file, as last given to <see cref="FollowHead"/> (or as
+    /// the diff was made).</summary>
+    private bool headMissing;
 
     /// <summary>The copy is taking its text from disk, no edit of this view's.</summary>
     private bool taking;
 
-    /// <summary>The last commit's text where HEAD moved (a commit, an amend, a checkout), its file's text in both:
-    /// the left side shows it, and the differences are worked out again against the file as it stands, off the
-    /// window's thread.</summary>
-    public void FollowHead(string text)
+    /// <summary>The last commit's text where HEAD moved (a commit, an amend, a checkout), or null where HEAD no
+    /// longer has the file: the left side shows it (or its pane where there is none), and the differences are
+    /// worked out again against the file as it stands, in the one comparison pipeline
+    /// (<see cref="CompareAsync"/>), off the window's thread. Where HEAD gains a file the left side had none of,
+    /// its pane gives way to its lines; where it loses one, the pane comes back.</summary>
+    public void FollowHead(string? text)
     {
-        if (away is not null || ReferenceEquals(text, headFollowed))
+        bool missing = text is null;
+        string head = text ?? string.Empty;
+        if (away is not null || head == headFollowed && missing == headMissing)
         {
             return;
         }
-        headFollowed = text;
-        if (text == shown.Head)
-        {
-            return;
-        }
-        headDocument.SetText(text, Left.Selections);
-        IdeErrors.Observe(CompareHeadAsync());
+        headFollowed = head;
+        headMissing = missing;
+        NoFile = missing ? MergeSide.Left : rightMissing ? MergeSide.Right : null;
+        headDocument.SetText(head, Left.Selections);
+        ShowFiles();
+        bands.Refresh();
+        IdeErrors.Observe(CompareAsync());
     }
 
     /// <summary>The file changed from this view: typed in on its side, or a difference put back by its band.</summary>
@@ -611,7 +626,10 @@ public sealed class DiffView : DockPanel, IOwnKeys
             return readOnly;
         }
         TextSnapshot compared = shown.Text;
-        if (!ReferenceEquals(Right.Document.Snapshot, compared) || !Hunks.Contains(hunk))
+        // Either side moving since the differences were found (the file edited, HEAD moved) leaves them of
+        // texts no longer shown: nothing is put back from them.
+        if (!ReferenceEquals(Right.Document.Snapshot, compared) || headDocument.Snapshot.ToString() != shown.Head
+            || !Hunks.Contains(hunk))
         {
             return "The file changed since its differences were found: roll the change back again";
         }
@@ -654,15 +672,20 @@ public sealed class DiffView : DockPanel, IOwnKeys
     /// What came of it, in words.</summary>
     public async Task<(bool RolledBack, string Said)> RollBackAtCaretAsync()
     {
-        if (WhyNotRollBack is { } readOnly)
+        if (!CanRollBack)
         {
-            return (false, readOnly);
+            return (false, Refusals.ReadOnly(named.Right));
         }
         bool head = Left.IsKeyboardFocusWithin;
-        // Typed in just before, the differences shown are of an older text, whose changes may stand elsewhere now.
-        while (!ReferenceEquals(Right.Document.Snapshot, shown.Text) && away is null)
+        // Typed in, or HEAD moved, just before: the differences shown are of older texts, whose changes may
+        // stand elsewhere now. Work them out again of the sides as they stand, then roll back from those.
+        while (SidesStale && away is null)
         {
             await CompareAsync();
+        }
+        if (WhyNotRollBack is { } stale)
+        {
+            return (false, stale);
         }
         if (away is not null)
         {
@@ -702,22 +725,31 @@ public sealed class DiffView : DockPanel, IOwnKeys
         }
     }
 
-    /// <summary>Compares the file's text as it is now, off the window's thread, unless the differences shown are of it;
-    /// a newer text's answer wins.</summary>
+    /// <summary>Compares the sides as they stand now — the last commit's text in its document and the file's text —
+    /// off the window's thread, unless the differences shown are already of both; a newer comparison's answer (of
+    /// a newer text, or of HEAD moved) wins, and one whose sides moved while it ran is worked out again of the
+    /// sides as they then stand, never shown of a side superseded.</summary>
     private async Task CompareAsync()
     {
         TextSnapshot text = Right.Document.Snapshot;
+        string head = headDocument.Snapshot.ToString();
         int generation = ++comparing;
-        if (ReferenceEquals(text, shown.Text))
+        if (ReferenceEquals(text, shown.Text) && head == shown.Head)
         {
             return;
         }
-        FileDiff from = shown;
-        FileDiff diff = await BackgroundWork.Run(() => from.Compare(text));
-        if (generation == comparing)
+        bool alike = shown.BreaksStoredAlike;
+        FileDiff diff = await BackgroundWork.Run(() => FileDiff.Compare(head, text).StoringBreaksAlike(alike));
+        if (generation != comparing)
         {
-            Show(diff);
+            return;
         }
+        if (!ReferenceEquals(Right.Document.Snapshot, text) || headDocument.Snapshot.ToString() != head)
+        {
+            await CompareAsync();
+            return;
+        }
+        Show(diff);
     }
 
     private void Show(FileDiff diff)

@@ -187,6 +187,54 @@ public sealed class CodeStructureTests : IDisposable
     }
 
     [Fact]
+    public void AutoIndentPreservesALeadingBlockCommentAndOnlyReplacesTheIndent()
+    {
+        string text = "class Main {\nvoid a() {\n/* keep */ one();\n}\n}\n";
+        CodeStructure.StructuralEdit? edit = CodeStructure.AutoIndent(text, 0, 4, "    ");
+        Assert.NotNull(edit);
+        Assert.Equal("class Main {\n    void a() {\n        /* keep */ one();\n    }\n}\n", Applied(text, edit!));
+
+        // Leading spaces before the comment are the indent; the comment itself is never eaten.
+        string spaced = "class Main {\nvoid a() {\n  /* keep */ one();\n}\n}\n";
+        CodeStructure.StructuralEdit? spacedEdit = CodeStructure.AutoIndent(spaced, 0, 4, "    ");
+        Assert.NotNull(spacedEdit);
+        Assert.Equal("        /* keep */ one();", Applied(spaced, spacedEdit!).Split('\n')[2]);
+    }
+
+    [Fact]
+    public void MoveElementKeepsGenericArgumentsTogetherAndTheCaretWithItsElement()
+    {
+        string call = "foo(new HashMap<String, Integer>(), beta, gamma);";
+        int caret = At(call, "Integer");
+        CodeStructure.StructuralEdit right = CodeStructure.MoveElement(call, caret, right: true)!;
+        string moved = Applied(call, right);
+        Assert.Equal("foo(beta, new HashMap<String, Integer>(), gamma);", moved);
+        // The caret lands on the same word in the element it rode with, not where the beside element stood.
+        Assert.Equal(moved.IndexOf("Integer", StringComparison.Ordinal), right.Caret);
+
+        string pair = "foo(pair<K, V>, x);";
+        CodeStructure.StructuralEdit pairRight = CodeStructure.MoveElement(pair, At(pair, "pair"), right: true)!;
+        Assert.Equal("foo(x, pair<K, V>);", Applied(pair, pairRight));
+
+        // A comparison is no generic span: its comma still separates.
+        string compare = "foo(a < b, c);";
+        CodeStructure.StructuralEdit compareRight = CodeStructure.MoveElement(compare, At(compare, "a <"), right: true)!;
+        Assert.Equal("foo(c, a < b);", Applied(compare, compareRight));
+    }
+
+    [Fact]
+    public void MoveStatementDownCarriesTheCaretThroughTheEarlierEdit()
+    {
+        string text = "class Main {\n    void a() {\n        longstatementname();\n        x();\n    }\n}\n";
+        int caret = At(text, "longstatementname") + 5;
+        CodeStructure.StructuralEdit down = CodeStructure.MoveStatement(text, caret, caret, up: false, semicolons: true)!;
+        string moved = Applied(text, down);
+        Assert.True(moved.IndexOf("x();", StringComparison.Ordinal) < moved.IndexOf("longstatementname", StringComparison.Ordinal), moved);
+        Assert.Equal(moved.IndexOf("longstatementname", StringComparison.Ordinal) + 5, down.Caret);
+        Assert.Equal(moved.IndexOf("longstatementname", StringComparison.Ordinal) + 5, down.Anchor);
+    }
+
+    [Fact]
     public void TestCandidatesSwapMainAndTestTreesAndNames()
     {
         string main = "/work/src/main/java/demo/Main.java";
@@ -242,6 +290,61 @@ public sealed class CodeStructureTests : IDisposable
             Assert.True(window.RunFromMenu(WayfarerWanderer.App.Shell.AppActions.NextOccurrence));
             Assert.Equal(main, window.SourcePath);
             Assert.Equal(3, window.Editor.CaretPosition.Line);
+        }
+        finally
+        {
+            window.Close();
+        }
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    [AvaloniaFact]
+    public async Task AutoIndentInTheWindowKeepsALeadingBlockComment()
+    {
+        string main = Write("src/main/java/demo/Main.java",
+            "class Main {\n    void a() {\n/* keep */ one();\n    }\n}\n");
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            window.OpenSource(main);
+            window.Editor.GoTo(new TextPosition(2, 4));
+            Assert.True(window.RunFromMenu(WayfarerWanderer.App.Shell.AppActions.AutoIndentLines));
+            string text = window.Editor.Document.Snapshot.ToString();
+            Assert.Contains("        /* keep */ one();", text, StringComparison.Ordinal);
+        }
+        finally
+        {
+            window.Close();
+        }
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    [AvaloniaFact]
+    public async Task NextOccurrenceStepsThroughSeveritySortedProblemsByIndexWithoutSkipping()
+    {
+        // Sorted by severity first: the error (later in the file) is row 1, the warning (earlier) row 2.
+        string main = Write("src/main/java/demo/Main.java",
+            string.Join('\n', Enumerable.Range(0, 12).Select(i => $"line{i}")) + "\n");
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            window.OpenSource(main);
+            window.ProblemsTool.Update([
+                new JvmDiagnostic(main, 1, 0, 1, 1, JvmDiagnosticSeverity.Warning, "early warning"),
+                new JvmDiagnostic(main, 10, 0, 10, 1, JvmDiagnosticSeverity.Error, "late error"),
+            ], root);
+            window.Editor.GoTo(new TextPosition(10, 0));
+            // At the error (row 1): next is the warning (row 2), not a wrap back to the error by place.
+            Assert.True(window.RunFromMenu(WayfarerWanderer.App.Shell.AppActions.NextOccurrence));
+            Assert.Equal(1, window.Editor.CaretPosition.Line);
+            Assert.Contains("Occurrence 2 of 2", window.StatusText, StringComparison.Ordinal);
+            // And on round to the error again.
+            Assert.True(window.RunFromMenu(WayfarerWanderer.App.Shell.AppActions.NextOccurrence));
+            Assert.Equal(10, window.Editor.CaretPosition.Line);
+            Assert.Contains("Occurrence 1 of 2", window.StatusText, StringComparison.Ordinal);
+            // Previous goes back by index too.
+            Assert.True(window.RunFromMenu(WayfarerWanderer.App.Shell.AppActions.PreviousOccurrence));
+            Assert.Equal(1, window.Editor.CaretPosition.Line);
         }
         finally
         {

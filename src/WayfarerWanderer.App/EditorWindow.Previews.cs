@@ -4,6 +4,7 @@
 // code), the layouts on segments of the tab strip; no split turned under the editor, and no XAML or form previews.
 using Avalonia.Controls;
 using Passenger.Core;
+using Passenger.Text;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Previews;
 using WayfarerWanderer.App.Shell.State;
@@ -117,7 +118,13 @@ public sealed partial class EditorWindow
             followingPreview = true;
             try
             {
-                Editor.ScrollTo(new Avalonia.Vector(Editor.ScrollOffset.X, line * Editor.LineHeight));
+                // The source line's visual row, not its number times a line's height: wrapped lines take
+                // rows of their own and folded ones none, so the editor is scrolled to where the line
+                // stands (its point's row, with the scroll it already has).
+                TextSnapshot snapshot = Editor.Document.Snapshot;
+                int offset = snapshot.GetLineStart(Math.Clamp(line, 0, Math.Max(0, snapshot.LineCount - 1)));
+                double rowTop = Editor.PointOf(offset).Y + Editor.ScrollOffset.Y;
+                Editor.ScrollTo(new Avalonia.Vector(Editor.ScrollOffset.X, rowTop));
             }
             finally
             {

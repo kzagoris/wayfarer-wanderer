@@ -137,9 +137,13 @@ public sealed partial class WayfarerTools
     public Task<string> LocalHistoryRevert(string path, long set, CancellationToken cancel = default) =>
         OnUi(cancel, async () =>
     {
+        // Bound to the workspace this call started in, with its own token: the revert stands down where the
+        // folder changed under it or the agent gave up, however long its awaits take.
+        ProjectSession? session = window.Session;
+        long generation = window.WorkspaceGeneration;
         (LocalHistory history, string full) = HistoryOf(path);
         await UntilNotRecording(history, cancel);
-        if (await window.RevertLocalHistoryAsync(full, set) is { } problem)
+        if (await window.RevertLocalHistoryAsync(full, set, cancel, session, generation) is { } problem)
         {
             throw new InvalidOperationException(problem);
         }

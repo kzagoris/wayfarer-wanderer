@@ -33,7 +33,7 @@ public static class CodeStructure
 
     /// <summary>Which characters are code: not in a string, a character, a text block or a comment (Kotlin's block
     /// comments nest). The marks of those are not code either.</summary>
-    private static bool[] CodeMask(string text, bool nestedComments)
+    internal static bool[] CodeMask(string text, bool nestedComments)
     {
         bool[] code = new bool[text.Length];
         Array.Fill(code, true);
@@ -458,8 +458,9 @@ public static class CodeStructure
             ? [new TextEdit(beside.Start, beside.End - beside.Start, movingText), new TextEdit(movingSpan.Start, movingSpan.End - movingSpan.Start, besideText)]
             : [new TextEdit(movingSpan.Start, movingSpan.End - movingSpan.Start, besideText), new TextEdit(beside.Start, beside.End - beside.Start, movingText)];
         // The moving text lands where the beside span stood, whichever way it moved; the gap between the two
-        // statements (their separating whitespace and comments) stays between them.
-        int movingNewStart = beside.Start;
+        // statements (their separating whitespace and comments) stays between them. Going down, the edit before
+        // it (the beside text put where the moving stood) shifts where it lands by its length's change.
+        int movingNewStart = ThroughEdits(beside.Start, edits);
         int anchorRel = selectionStart - movingSpan.Start;
         int caretRel = selectionEnd - movingSpan.Start;
         string movingRaw = text[movingSpan.Start..movingSpan.End];
@@ -520,9 +521,12 @@ public static class CodeStructure
             return new StructuralEdit([new TextEdit(holding.Start, 0, insert), delete], anchor, landed);
         }
         string insertDown = eol + ownerIndent + movingText;
-        int landedDown = holding.End + eol.Length + ownerIndent.Length + MappedOffset(movingRaw, caretRel, movingIndent, ownerIndent);
-        int anchorDown = holding.End + eol.Length + ownerIndent.Length + MappedOffset(movingRaw, anchorRel, movingIndent, ownerIndent);
-        return new StructuralEdit([delete, new TextEdit(holding.End, 0, insertDown)], anchorDown, landedDown);
+        TextEdit[] downEdits = [delete, new TextEdit(holding.End, 0, insertDown)];
+        // The deleted lines before the owner's end shift where the inserted text lands.
+        int insertedAt = ThroughEdits(holding.End, downEdits);
+        int landedDown = insertedAt + eol.Length + ownerIndent.Length + MappedOffset(movingRaw, caretRel, movingIndent, ownerIndent);
+        int anchorDown = insertedAt + eol.Length + ownerIndent.Length + MappedOffset(movingRaw, anchorRel, movingIndent, ownerIndent);
+        return new StructuralEdit(downEdits, anchorDown, landedDown);
     }
 
     // Move Element.
@@ -554,6 +558,11 @@ public static class CodeStructure
                 else if (text[i] is '}' or ')' or ']')
                 {
                     depth--;
+                }
+                else if (text[i] == '<' && GenericEnd(text, code, i, close) is { } genericEnd)
+                {
+                    // A generic <...> span: its commas are type arguments, no list separators.
+                    i = genericEnd;
                 }
                 else if (text[i] == ',' && depth == 0)
                 {
@@ -603,6 +612,49 @@ public static class CodeStructure
         }
     }
 
+    /// <summary>The offset of the <c>&gt;</c> closing a generic span opened at <paramref name="open"/>, or null where
+    /// the <c>&lt;</c> opens none: it must stand hard against a type name (a letter, <c>&gt;</c>, <c>?</c> or <c>]</c>
+    /// before it, no space, which a comparison's <c>&lt;</c> rarely does), and what follows to its close must be what
+    /// type arguments are made of (names, dots, commas, <c>?</c>, brackets, <c>&amp;</c>, a star), nested <c>&lt;…&gt;</c>
+    /// included, <c>&gt;&gt;</c> closing two. An operator or a bracketed stretch ends the search with no span.</summary>
+    private static int? GenericEnd(string text, bool[] code, int open, int limit)
+    {
+        if (open == 0)
+        {
+            return null;
+        }
+        char before = text[open - 1];
+        if (!(char.IsLetterOrDigit(before) || before is '_' or '$' or '>' or '?' or ']'))
+        {
+            return null;
+        }
+        int depth = 0;
+        for (int i = open; i < limit; i++)
+        {
+            if (!code[i])
+            {
+                continue;
+            }
+            char c = text[i];
+            if (c == '<')
+            {
+                depth++;
+            }
+            else if (c == '>')
+            {
+                if (--depth == 0)
+                {
+                    return i;
+                }
+            }
+            else if (!(char.IsLetterOrDigit(c) || c is '_' or '$' or '.' or ',' or '?' or '[' or ']' or '&' or '*' or '@' or ':' or ' ' or '\t' or '\n' or '\r'))
+            {
+                return null;
+            }
+        }
+        return null;
+    }
+
     /// <summary>Two spans swapped where they stand, the caret carried with the first: it lands where the beside
     /// span stood, as far into the moving text as it stood in it.</summary>
     private static StructuralEdit Swap(string text, (int Start, int End) moving, (int Start, int End) beside, int caret, bool right)
@@ -612,9 +664,17 @@ public static class CodeStructure
         TextEdit[] edits = right
             ? [new TextEdit(moving.Start, moving.End - moving.Start, besideText), new TextEdit(beside.Start, beside.End - beside.Start, movingText)]
             : [new TextEdit(beside.Start, beside.End - beside.Start, movingText), new TextEdit(moving.Start, moving.End - moving.Start, besideText)];
-        int to = beside.Start + (caret - moving.Start);
+        // Swapping rightward, the beside text first put where the moving stood shifts where the moving text
+        // lands by how much longer or shorter it is; the caret goes with it.
+        int to = ThroughEdits(beside.Start, edits) + (caret - moving.Start);
         return new StructuralEdit(edits, to, to);
     }
+
+    /// <summary>Where <paramref name="destination"/> (an offset in the text before <paramref name="edits"/>, where
+    /// one of them stands) lands once they are all applied: shifted by every edit starting before it, whose
+    /// length changed; an edit standing at it (the one putting text where the destination is) does not shift it.</summary>
+    private static int ThroughEdits(int destination, IReadOnlyList<TextEdit> edits) =>
+        destination + edits.Where(e => e.Start < destination).Sum(e => e.Text.Length - e.Length);
 
     /// <summary>Move Element in XML: the attribute of the tag the caret is in, swapped with the one to its right
     /// where <paramref name="right"/>, else its left.</summary>
@@ -1099,10 +1159,16 @@ public static class CodeStructure
             {
                 int level = Math.Max(0, depth - (said[firstCode] == '}' ? 1 : 0));
                 string wanted = string.Concat(Enumerable.Repeat(unit, level));
-                string now = said[..firstCode];
-                if (now != wanted)
+                // Only the leading spaces and tabs are the line's indent: what follows them (a comment
+                // before the code, say) stays, moved only by the indent before it.
+                int leading = 0;
+                while (leading < said.Length && said[leading] is ' ' or '\t')
                 {
-                    edits.Add(new TextEdit(lineStart, firstCode, wanted));
+                    leading++;
+                }
+                if (said[..leading] != wanted)
+                {
+                    edits.Add(new TextEdit(lineStart, leading, wanted));
                 }
             }
             for (int i = 0; i < said.Length; i++)

@@ -57,10 +57,13 @@ public sealed partial class EditorWindow
         tabs.HiddenTabsAsked += (_, _) => ShowHiddenTabs(group);
         tabs.MenuOpening += (_, opening) => FillTabMenu(group, opening);
         tabs.MaximizeRequested += (_, _) => ToolDock.ToggleHideAll();
-        // A press on another group's text works in that group, the editor moving there with the keys.
+        // A press on another group's text works in that group, the editor moving there with the keys. A
+        // right press is left to the resting editor itself (its caret goes to the click and it asks for its
+        // menu): its menu then works in the group, made active there first.
         group.Body.AddHandler(PointerPressedEvent, (_, e) =>
         {
-            if (group.Resting is null || group == splits.Active)
+            if (group.Resting is null || group == splits.Active
+                || e.Properties.PointerUpdateKind == PointerUpdateKind.RightButtonPressed)
             {
                 return;
             }

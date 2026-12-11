@@ -88,9 +88,35 @@ public abstract class PagePreview : FilePreview
                 ((Control)Page.Children[first + i]).Tag = placed[i].Line;
             }
         }
-        if (followedLine is { } line)
+        if (followedLine is not null)
         {
-            SyncToLine(line);
+            RestoreScrollAfterLayout();
+        }
+    }
+
+    /// <summary>Whether a redrawn page's scroll restore waits for its next layout.</summary>
+    private bool restorePending;
+
+    /// <summary>Restores the followed line's scroll once the redrawn blocks are laid out and arranged: reading
+    /// their places before that would stand them where the last page left them (or nowhere), and the restore
+    /// would land wrong. The latest followed line wins where several redraws come.</summary>
+    private void RestoreScrollAfterLayout()
+    {
+        if (restorePending)
+        {
+            return;
+        }
+        restorePending = true;
+        Page.LayoutUpdated += Restored;
+
+        void Restored(object? sender, EventArgs e)
+        {
+            Page.LayoutUpdated -= Restored;
+            restorePending = false;
+            if (followedLine is { } now)
+            {
+                SyncToLine(now);
+            }
         }
     }
 

@@ -130,7 +130,7 @@ public static class ThemeListing
             }
             foreach ((ListedTheme listed, string name, byte[] bytes) in held)
             {
-                (Dictionary<string, byte[]> images, string? unseen) = await ThemeSourceReads.ImagesAsync(listed, listed.Source.Reached, CancellationToken.None);
+                (Dictionary<string, byte[]> images, string? unseen) = await ThemeSourceReads.DependenciesAsync(listed, listed.Source.Reached, CancellationToken.None);
                 bool changed = unseen is null && (KeptThemes.Bytes(listed.Source, listed.Code, name) is not { } kept || !kept.AsSpan().SequenceEqual(bytes)
                     || images.Any(i => KeptThemes.Beside(listed.Source, listed.Code, name, i.Key) is not { } beside || !beside.AsSpan().SequenceEqual(i.Value)));
                 if (unseen is not null || changed)
@@ -206,9 +206,11 @@ public static class ThemeListing
     {
         string? why = await BackgroundWork.Run(async () =>
         {
-            (Dictionary<string, byte[]> images, string? unseen) = await ThemeSourceReads.ImagesAsync(listed, listed.Source.Reached, CancellationToken.None);
+            // Kept with everything it needs beside it — pictures, its VS Code base, its icons and its file
+            // icon themes — as a fetched theme is, so choosing it here draws its icons at once and offline.
+            (Dictionary<string, byte[]> files, string? unseen) = await ThemeSourceReads.DependenciesAsync(listed, listed.Source.Reached, CancellationToken.None);
             return unseen ?? (listed.Read.Read is { } file ? await VsCodeBases.KeepAsync(listed.Source, listed.Code, name, file, CancellationToken.None) : null)
-                ?? KeptThemes.Keep(listed.Source, listed.Code, name, listed.Bytes!, images);
+                ?? KeptThemes.Keep(listed.Source, listed.Code, name, listed.Bytes!, files);
         });
         await LookKeptAsync([listed.Source]);
         return why;

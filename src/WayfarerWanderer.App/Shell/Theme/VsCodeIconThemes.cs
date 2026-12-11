@@ -185,6 +185,7 @@ public static class VsCodeIconThemes
     {
         Dictionary<string, byte[]> svgs = new(StringComparer.Ordinal);
         List<string> passed = [];
+        long retained = 0;
         foreach (string path in theme.Icons.Values.Distinct(StringComparer.Ordinal))
         {
             (byte[]? bytes, string? why) = files(path);
@@ -194,7 +195,15 @@ public static class VsCodeIconThemes
                 passed.Add($"{refused}, so the files it stands for keep Wayfarer's icons");
                 continue;
             }
-            svgs[path] = bytes!;
+            // All of a theme's SVGs are retained together, so their total is held to its own budget (each is
+            // already held to a file's): past it, no more are read in at all.
+            if (retained + bytes!.Length > ThemeFiles.MostThemeIconBytes)
+            {
+                passed.Add($"{theme.Name}'s icons together are more than the {Sizes.Said(ThemeFiles.MostThemeIconBytes)} Wayfarer keeps for one theme, so the rest were passed over and the files they stand for keep Wayfarer's icons");
+                break;
+            }
+            retained += bytes.Length;
+            svgs[path] = bytes;
         }
         return (svgs, passed);
     }

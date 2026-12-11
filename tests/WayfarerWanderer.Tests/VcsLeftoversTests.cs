@@ -128,6 +128,29 @@ public sealed class VcsLeftoversTests : IDisposable
         Assert.Equal(new VsCodeIconMatch("folderOpen", false), theme.FolderIcon("other", open: true, dark: true));
     }
 
+    [Fact]
+    public void AnIconThemesSvgsTogetherAreHeldToTheirBudgetAndReadingStopsThere()
+    {
+        Dictionary<string, string> icons = [];
+        for (int i = 0; i < 500; i++)
+        {
+            icons[$"icon{i}"] = $"icons/{i}.svg";
+        }
+        VsCodeIconAssociations empty = new(null, null, null, new Dictionary<string, string>(), new Dictionary<string, string>(),
+            new Dictionary<string, string>(), new Dictionary<string, string>(), new Dictionary<string, string>());
+        VsCodeIconTheme theme = new("Big", icons, empty, empty);
+        byte[] big = Encoding.UTF8.GetBytes("<svg xmlns=\"http://www.w3.org/2000/svg\">" + new string('x', 200_000) + "</svg>");
+        int reads = 0;
+        (Dictionary<string, byte[]> svgs, IReadOnlyList<string> passed) = VsCodeIconThemes.Svgs(theme, _ =>
+        {
+            reads++;
+            return (big, null);
+        });
+        Assert.True(svgs.Values.Sum(v => (long)v.Length) <= ThemeFiles.MostThemeIconBytes);
+        Assert.True(reads < icons.Count, reads.ToString());
+        Assert.Contains(passed, p => p.Contains("together", StringComparison.Ordinal));
+    }
+
     [AvaloniaFact]
     public void AThemeFileNamesItsIconsAndItsIconThemes()
     {
@@ -164,6 +187,50 @@ public sealed class VcsLeftoversTests : IDisposable
         view.FollowHead("one\ntwo\n");
         await Until(() => view.Hunks.Count == 0);
         Assert.Equal("No differences", view.Said);
+    }
+
+    [AvaloniaFact]
+    public async Task AHeadChangeDuringAnEditIsComparedOfBothSidesAsTheyStandAndNoStaleRollbackRuns()
+    {
+        TextDocument mine = new("one\ntwo\nthree\n");
+        FileDiff diff = FileDiff.Compare("one\ntwo\n", mine.Snapshot);
+        DiffView view = new("Main.java", diff, mine, editable: true);
+        DiffHunk stale = view.Hunks[0];
+
+        // HEAD moves and the file is edited before any comparison of the new sides can land.
+        view.FollowHead("one\nTWO\nthree\n");
+        mine.SetText("one\ntwo\nthree\nfour\n", SelectionSet.Single(0));
+
+        // The differences shown are of neither side as it stands: rollback is refused, nothing written.
+        Assert.False(view.RollsBack);
+        Assert.NotNull(await view.RevertAsync(stale));
+        Assert.Equal("one\ntwo\nthree\nfour\n", mine.Snapshot.ToString());
+
+        await Until(() => view.Compared.Head == "one\nTWO\nthree\n"
+            && ReferenceEquals(view.Compared.Text, mine.Snapshot));
+        Assert.Equal("one\nTWO\nthree\n", view.Left.Document.Snapshot.ToString());
+        Assert.Equal("one\ntwo\nthree\nfour\n", view.Right.Document.Snapshot.ToString());
+        Assert.True(view.Hunks.Count >= 2, view.Said);
+        Assert.True(view.RollsBack);
+    }
+
+    [AvaloniaFact]
+    public async Task ADiffRefreshesItsMissingFilePaneAsHeadGainsAndLosesTheFile()
+    {
+        TextDocument mine = new("one\n");
+        FileDiff diff = FileDiff.Compare("", mine.Snapshot);
+        DiffView view = new("Main.java", diff, mine, editable: false, noFile: MergeSide.Left);
+        Assert.Equal(MergeSide.Left, view.NoFile);
+        Assert.False(view.Left.IsVisible);
+
+        view.FollowHead("one\n");
+        await Until(() => view.NoFile is null && view.Hunks.Count == 0);
+        Assert.True(view.Left.IsVisible);
+
+        view.FollowHead(null);
+        await Until(() => view.NoFile == MergeSide.Left && view.Hunks.Count == 1);
+        Assert.False(view.Left.IsVisible);
+        Assert.Single(view.Hunks);
     }
 
     [AvaloniaFact]

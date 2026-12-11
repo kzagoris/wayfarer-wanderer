@@ -59,6 +59,41 @@ public static class KeptThemes
         }
     }
 
+    /// <summary>An icon-theme asset kept beside a theme's file, by its path there: an SVG (held to an icon's own
+    /// size and checked as an SVG), or a JSON (an icon theme's own, or its extension's manifest; held to a theme
+    /// file's size). Nothing else — a background picture is <see cref="Image"/>'s, with its own checks — and
+    /// nothing outside the theme's folder. Null where none is kept, it is too large, or it is no such asset.</summary>
+    public static byte[]? Asset(ThemeSource source, bool code, string name, string path)
+    {
+        string folder = Path.GetDirectoryName(PathOf(source, code, name))!;
+        string file = Path.GetFullPath(Path.Combine(folder, path.Replace('/', Path.DirectorySeparatorChar)));
+        if (!PathNames.IsUnder(file, folder))
+        {
+            return null;
+        }
+        bool svg = path.EndsWith(".svg", StringComparison.OrdinalIgnoreCase);
+        bool json = path.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
+        if (!svg && !json)
+        {
+            return null;
+        }
+        try
+        {
+            long most = svg ? ThemeFiles.MostIconBytes : ThemeFiles.MostBytes;
+            if (!File.Exists(file) || new FileInfo(file).Length > most)
+            {
+                return null;
+            }
+            byte[] bytes = File.ReadAllBytes(file);
+            return bytes.Length <= most && (!svg || ThemeImages.IconWhyNot(path, bytes) is null) ? bytes : null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            IdeErrors.Write($"Themes: the kept {file} could not be read: {error.Message}");
+            return null;
+        }
+    }
+
     /// <summary>Keeps a theme's file as read, with the pictures it names beside it (each by its path there), over any copy kept
     /// before; why not where it cannot be written.</summary>
     public static string? Keep(ThemeSource source, bool code, string name, byte[] bytes, IReadOnlyDictionary<string, byte[]>? images = null)

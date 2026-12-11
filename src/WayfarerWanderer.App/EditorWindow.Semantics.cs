@@ -634,9 +634,12 @@ public sealed partial class EditorWindow
         int caret = Editor.Selections.Primary.Caret;
         if (caret < session.WordStart || CompletionModel.WordStart(snapshot, caret) != session.WordStart) return;
         // A template or postfix item of our own: expanded by Snippet.Parse from its text, not the item's.
+        string language = TemplateLanguage(session.Path) ?? string.Empty;
         if (item.TryGetProperty("wayfarerTemplate", out JsonElement templateKey) && templateKey.GetString() is { } key)
         {
-            if (Templates.All.FirstOrDefault(t => t.Key == key) is { } template)
+            // Re-checked as it is accepted: the place may no longer be where the template's scope stands.
+            if (Templates.All.FirstOrDefault(t => t.Key == key) is { } template
+                && LiveTemplates.AvailableAt(snapshot.ToString(), session.WordStart, template.Scope, language == "kotlin"))
             {
                 ExpandLive(template, session.WordStart, caret);
             }
@@ -646,7 +649,8 @@ public sealed partial class EditorWindow
         if (item.TryGetProperty("wayfarerPostfix", out JsonElement postfixKey) && postfixKey.GetString() is { } pkey
             && Templates.Postfix.FirstOrDefault(p => $"{p.Language}:{p.Name}" == pkey) is { } postfix
             && session.WordStart > 0
-            && LiveTemplates.ExpressionBefore(snapshot.ToString(), session.WordStart - 1) is { } wrapped)
+            && LiveTemplates.ExpressionBefore(snapshot.ToString(), session.WordStart - 1, language == "kotlin") is { } wrapped
+            && (!postfix.Statement || LiveTemplates.WholeStatement(snapshot.ToString(), wrapped)))
         {
             ExpandPostfix(postfix, wrapped, caret);
             Editor.Focus();

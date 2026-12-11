@@ -139,9 +139,14 @@ public sealed class LocalHistory
     private long lastSet;
     private DateOnly prunedOn;
     private int sincePrune;
-    private (long Set, string Name)? activity;
-    private int activityDepth;
-    private (long Set, string Name, DateTime Until)? lingering;
+    /// <summary>The named activity of the flow now running, if any: an ambient carried with the async flow that
+    /// opened it (an agent call, a revert), so overlapping calls each name their own saves and a save made by
+    /// anyone else meanwhile — a person's own — is named by neither. Scoped to its paths where it names some.</summary>
+    private readonly AsyncLocal<ActivityScope?> currentActivity = new();
+
+    /// <summary>The last ended activity, whose name what the folder watcher sees changed a moment after it still
+    /// takes (its paths where it named some).</summary>
+    private (long Set, string Name, DateTime Until, HashSet<string>? Paths)? lingering;
 
     private LocalHistory(string folder, string stateFolder, HistoryKeeping keeping)
     {
@@ -203,42 +208,64 @@ public sealed class LocalHistory
         }
     }
 
-    /// <summary>Names what is recorded until disposed, one change set (an activity: a revert): the saves made meanwhile, and
-    /// what the folder watcher sees changed meanwhile and a moment after. Nested, the outermost names them.</summary>
-    public Activity During(string name)
+    /// <summary>Names what is recorded until disposed, one change set (an activity: a revert, an agent's call): the
+    /// saves made by the flow that opened it while it is under way, and what the folder watcher sees changed by
+    /// them a moment after it ends. Nested in one flow, the innermost names them.</summary>
+    public Activity During(string name) => During(name, null);
+
+    /// <summary>Names what is recorded until disposed, for <paramref name="paths"/> alone (a folder among them names
+    /// all under it): saves of other paths by the same flow are not this activity's.</summary>
+    public Activity During(string name, IEnumerable<string>? paths)
+    {
+        ActivityScope scope = new(NewSet(), name,
+            paths is null ? null : [.. paths.Select(PathNames.Canonical)], currentActivity.Value);
+        currentActivity.Value = scope;
+        return new Activity(this, scope);
+    }
+
+    private void End(ActivityScope scope)
     {
         lock (gate)
         {
-            if (activityDepth++ == 0)
-            {
-                activity = (NewSet(), name);
-            }
-            return new Activity(this);
+            lingering = (scope.Set, scope.Name, DateTime.UtcNow + Lingering, scope.Paths);
+        }
+        if (ReferenceEquals(currentActivity.Value, scope))
+        {
+            currentActivity.Value = scope.Previous;
         }
     }
 
-    private void End()
+    /// <summary>One named activity: its change set, its name, its paths where it names only some, and the activity
+    /// it was opened inside.</summary>
+    internal sealed class ActivityScope(long set, string name, HashSet<string>? paths, ActivityScope? previous)
     {
-        lock (gate)
-        {
-            if (--activityDepth == 0 && activity is { } ended)
-            {
-                lingering = (ended.Set, ended.Name, DateTime.UtcNow + Lingering);
-                activity = null;
-            }
-        }
+        public long Set { get; } = set;
+
+        public string Name { get; } = name;
+
+        public HashSet<string>? Paths { get; } = paths;
+
+        public ActivityScope? Previous { get; } = previous;
     }
 
     /// <summary>An activity under way until disposed (<see cref="During"/>).</summary>
-    public sealed class Activity(LocalHistory history) : IDisposable
+    public sealed class Activity : IDisposable
     {
+        private readonly LocalHistory history;
+        private readonly ActivityScope scope;
         private int ended;
+
+        internal Activity(LocalHistory history, ActivityScope scope)
+        {
+            this.history = history;
+            this.scope = scope;
+        }
 
         public void Dispose()
         {
             if (Interlocked.Exchange(ref ended, 1) == 0)
             {
-                history.End();
+                history.End(scope);
             }
         }
     }
@@ -270,7 +297,7 @@ public sealed class LocalHistory
         DateTimeOffset time = Keeping.Clock();
         DateTime heard = DateTime.UtcNow;
         HashSet<string> come = new(came.Select(PathNames.Canonical).Where(c => kept.Contains(c, PathNames.Comparer)), PathNames.Comparer);
-        (long set, string name) = Seen();
+        (long set, string name) = Seen(kept);
         if (name == ExternalChange)
         {
             kept = InTurn(kept, come);
@@ -368,7 +395,7 @@ public sealed class LocalHistory
         {
             return;
         }
-        (long set, string? name) = Named();
+        (long set, string? name) = Named(from, to);
         DateTimeOffset time = Keeping.Clock();
         Enqueue(() => Append([new HistoryEvent(set, time, HistoryKind.Moved, from, to, null, null, name)]));
     }
@@ -454,31 +481,39 @@ public sealed class LocalHistory
         return false;
     }
 
-    /// <summary>The set and name a save is kept under: the activity under way, else a set of its own.</summary>
-    private (long Set, string? Name) Named()
+    /// <summary>Whether an activity naming <paramref name="paths"/> (none: every path) names <paramref name="path"/>:
+    /// it is one of them, or under a folder among them.</summary>
+    private static bool Covers(HashSet<string>? paths, string path) =>
+        paths is null || paths.Any(p => PathNames.Within(path, p));
+
+    /// <summary>The set and name a save of <paramref name="path"/> is kept under: the activity of the flow saving
+    /// it, where it names the path, else a set of its own.</summary>
+    private (long Set, string? Name) Named(string path, string? also = null)
     {
-        lock (gate)
-        {
-            return activity is { } named ? (named.Set, named.Name) : (NewSet(), null);
-        }
+        ActivityScope? scope = currentActivity.Value;
+        return scope is not null && (Covers(scope.Paths, path) || also is not null && Covers(scope.Paths, also))
+            ? (scope.Set, scope.Name)
+            : (NewSet(), null);
     }
 
-    /// <summary>The set and name what the folder watcher saw is kept under: the activity under way or just ended, else an
-    /// external change.</summary>
-    private (long Set, string Name) Seen()
+    /// <summary>The set and name what the folder watcher saw changed is kept under: the activity of the flow that
+    /// noticed it (or just ended, for the changes it made that the watcher hears after), where it names one of
+    /// the paths, else an external change.</summary>
+    private (long Set, string Name) Seen(IReadOnlyCollection<string> paths)
     {
+        ActivityScope? scope = currentActivity.Value;
+        if (scope is not null && paths.Any(p => Covers(scope.Paths, p)))
+        {
+            return (scope.Set, scope.Name);
+        }
         lock (gate)
         {
-            if (activity is { } named)
-            {
-                return named;
-            }
-            if (lingering is { } after && DateTime.UtcNow < after.Until)
+            if (lingering is { } after && DateTime.UtcNow < after.Until && paths.Any(p => Covers(after.Paths, p)))
             {
                 return (after.Set, after.Name);
             }
-            return (NewSet(), ExternalChange);
         }
+        return (NewSet(), ExternalChange);
     }
 
     private long NewSet() => Interlocked.Increment(ref lastSet);
@@ -497,7 +532,7 @@ public sealed class LocalHistory
             {
                 return;
             }
-            (long set, string? name) = Named();
+            (long set, string? name) = Named(full);
             DateTimeOffset time = Keeping.Clock();
             lock (gate)
             {

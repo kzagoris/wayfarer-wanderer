@@ -167,7 +167,7 @@ public static class Themes
     /// it names again.</summary>
     public static void Wear(Application app, ThemeFile? theme, ThemeFile? scheme)
     {
-        Lay(app, theme, scheme, _ => null);
+        Lay(app, theme, scheme, _ => null, _ => null);
         applied = false;
     }
 
@@ -222,10 +222,15 @@ public static class Themes
         SourcedTheme? wanted = InHighContrast ? SourcedTheme.BuiltIn(ThemeSource.HighContrast) : Look;
         ThemeFile? theme = wanted is { } look ? Kept(false, look) ?? Fetched(false, look) : null;
         ThemeFile? scheme = !InHighContrast && Scheme is { } colours ? Kept(true, colours) ?? Fetched(true, colours) : null;
-        Func<string, byte[]?> images = theme is null || wanted is not { From: { } source } shown ? _ => null
+        // Backgrounds are read as pictures (PNG, JPEG or WebP, checked as such); icons are read as assets
+        // (SVGs and icon-theme JSON, each held to its own size): one reader for both would refuse every icon.
+        Func<string, byte[]?> backgrounds = theme is null || wanted is not { From: { } source } shown ? _ => null
             : source == ThemeSource.BuiltIn ? image => BuiltInThemes.Image(false, shown.Name, image)
             : image => KeptThemes.Image(source, false, shown.Name, image);
-        Lay(app, theme, scheme, images);
+        Func<string, byte[]?> icons = theme is null || wanted is not { From: { } iconSource } iconShown ? _ => null
+            : iconSource == ThemeSource.BuiltIn ? path => BuiltInThemes.Asset(false, iconShown.Name, path)
+            : path => KeptThemes.Asset(iconSource, false, iconShown.Name, path);
+        Lay(app, theme, scheme, backgrounds, icons);
         Say();
     }
 
@@ -314,24 +319,11 @@ public static class Themes
             ListedTheme file = await ThemeSourceReads.FileAsync(source, reached, path, code, kinds, CancellationToken.None);
             if (file.Read.Read is { } theme && theme.Name == name && file.Bytes is { } whole)
             {
-                (Dictionary<string, byte[]> images, string? unseen) = await ThemeSourceReads.ImagesAsync(file, reached, CancellationToken.None);
+                // Everything it needs beside it, as choosing it in the picker keeps it.
+                (Dictionary<string, byte[]> images, string? unseen) = await ThemeSourceReads.DependenciesAsync(file, reached, CancellationToken.None);
                 if (unseen is not null)
                 {
                     return unseen;
-                }
-                (Dictionary<string, byte[]> iconFiles, string? iconWhy) = await VsCodeIconSets.BesideAsync(theme,
-                    path => ThemeSourceReads.BytesAsync(reached, ThemeImages.Beside(file.Path, path), ThemeFiles.MostBytes, CancellationToken.None));
-                if (iconWhy is not null)
-                {
-                    return iconWhy;
-                }
-                foreach ((string path2, byte[] bytes2) in iconFiles)
-                {
-                    images[path2] = bytes2;
-                }
-                if (await VsCodeIconSets.KeepByIdAsync(source, code, name, theme, images, CancellationToken.None) is { } iconFetch)
-                {
-                    IdeErrors.Write($"Themes: {iconFetch}");
                 }
                 return await VsCodeBases.KeepAsync(source, code, name, theme, CancellationToken.None) ?? KeptThemes.Keep(source, code, name, whole, images);
             }
@@ -371,7 +363,7 @@ public static class Themes
 
     internal static int BraceLevels { get; private set; } = 3;
 
-    private static void Lay(Application app, ThemeFile? theme, ThemeFile? scheme, Func<string, byte[]?> images)
+    private static void Lay(Application app, ThemeFile? theme, ThemeFile? scheme, Func<string, byte[]?> backgrounds, Func<string, byte[]?> icons)
     {
         BraceLevels = 3;
         while (BraceLevels < 6)
@@ -401,10 +393,10 @@ public static class Themes
             laid.Add(palette);
             merged.Add(palette);
         }
-        if (theme is not null && ThemeIcons.Dictionary(theme, images) is { } icons)
+        if (theme is not null && ThemeIcons.Dictionary(theme, icons) is { } iconDictionary)
         {
-            laid.Add(icons);
-            merged.Add(icons);
+            laid.Add(iconDictionary);
+            merged.Add(iconDictionary);
         }
         TakeAccentFromTokens(app);
         if ((theme?.Shows ?? ThemeShows.Both) != shows)
@@ -413,7 +405,7 @@ public static class Themes
             UseVariant(app, chosenVariant);
         }
         ThemeLanguages.Use(theme, scheme);
-        ThemeBackdrops.Use(theme, images);
+        ThemeBackdrops.Use(theme, backgrounds);
         ThemeFonts fonts = theme?.Fonts ?? ThemeFonts.None;
         if (fonts != Fonts)
         {

@@ -96,6 +96,70 @@ public sealed class TemplatesTests : IDisposable
     }
 
     [Fact]
+    public void SurroundForiKeepsTheSelectionAndCustomOnesWithoutOneAreNotOffered()
+    {
+        LiveTemplate javaFori = LiveTemplates.BuiltIn.First(t => t.Language == "java" && t.Abbreviation == "fori");
+        Assert.Contains("$SELECTION$", javaFori.Text, StringComparison.Ordinal);
+        LiveTemplate kotlinFori = LiveTemplates.BuiltIn.First(t => t.Language == "kotlin" && t.Abbreviation == "fori");
+        Assert.Contains("$SELECTION$", kotlinFori.Text, StringComparison.Ordinal);
+        Assert.Contains(TemplateSet.Default.Around("java", SurroundScope.Statements), t => t.Key == javaFori.Key);
+        Assert.Contains(TemplateSet.Default.Around("kotlin", SurroundScope.Statements), t => t.Key == kotlinFori.Key);
+
+        LiveTemplate without = new("mine", "Mine", TemplateScope.None, "if (true) {\n\t$END$\n}", [])
+        {
+            Key = "user:mine",
+            Language = "java",
+            Surround = SurroundScope.Statements,
+        };
+        LiveTemplate with = without with { Key = "user:with", Text = "if (true) {\n\t$SELECTION$\n}" };
+        TemplateSet set = new([without, with], []);
+        Assert.DoesNotContain(set.Around("java", SurroundScope.Statements), t => t.Key == "user:mine");
+        Assert.Contains(set.Around("java", SurroundScope.Statements), t => t.Key == "user:with");
+    }
+
+    [Fact]
+    public void TemplateScopeIsEnforcedByPlaceAndNeverInsideAStringOrComment()
+    {
+        string java = "class Main {\n    void run() {\n        sout\n        psvm\n    }\n    psvm\n    String s = \"sout\";\n    // sout\n}\n";
+        int inMethod = java.IndexOf("sout", StringComparison.Ordinal);
+        Assert.True(LiveTemplates.AvailableAt(java, inMethod, TemplateScope.Statement));
+        Assert.False(LiveTemplates.AvailableAt(java, java.IndexOf("psvm", StringComparison.Ordinal), TemplateScope.Member));
+        int atMember = java.LastIndexOf("psvm", StringComparison.Ordinal);
+        Assert.True(LiveTemplates.AvailableAt(java, atMember, TemplateScope.Member));
+        Assert.False(LiveTemplates.AvailableAt(java, atMember, TemplateScope.Statement));
+        int inString = java.IndexOf("sout\"", StringComparison.Ordinal);
+        Assert.False(LiveTemplates.AvailableAt(java, inString, TemplateScope.Statement));
+        Assert.False(LiveTemplates.AvailableAt(java, inString, TemplateScope.None));
+        int inComment = java.IndexOf("// sout", StringComparison.Ordinal) + 3;
+        Assert.False(LiveTemplates.AvailableAt(java, inComment, TemplateScope.Statement));
+        // A Java file's top level is a type's place, not a member's.
+        Assert.True(LiveTemplates.AvailableAt(java, 0, TemplateScope.Type));
+        Assert.False(LiveTemplates.AvailableAt(java, 0, TemplateScope.Member));
+
+        string kotlin = "fun top() {\n    sout\n}\nsout\n";
+        Assert.True(LiveTemplates.AvailableAt(kotlin, kotlin.IndexOf("sout", StringComparison.Ordinal), TemplateScope.Statement));
+        Assert.True(LiveTemplates.AvailableAt(kotlin, kotlin.LastIndexOf("sout", StringComparison.Ordinal), TemplateScope.Member, kotlin: true));
+    }
+
+    [Fact]
+    public void PostfixExpressionsSkipLiteralsAndCommentsAndReadSafeCallChainsWhole()
+    {
+        static string Expr(string text)
+        {
+            int dot = text.LastIndexOf(".var", StringComparison.Ordinal);
+            return LiveTemplates.ExpressionBefore(text, dot, kotlin: true)?.Text ?? "<none>";
+        }
+
+        Assert.Equal("foo(\")\")", Expr("foo(\")\").var"));
+        Assert.Equal("foo(\"(\")", Expr("foo(\"(\").var"));
+        Assert.Equal("foo(/* ) */ x)", Expr("foo(/* ) */ x).var"));
+        Assert.Equal("a?.b?.c", Expr("a?.b?.c.var"));
+        Assert.Equal("a?.b", Expr("a?.b.var"));
+        Assert.Equal("\"a.b\"", Expr("\"a.b\".var"));
+        Assert.Null(LiveTemplates.ExpressionBefore("\"a.var\"", 2, kotlin: true));
+    }
+
+    [Fact]
     public void TemplateChangesRoundTripThroughTheSettings()
     {
         LiveTemplate sout = LiveTemplates.BuiltIn.First(t => t.Language == "java" && t.Abbreviation == "sout");
@@ -190,6 +254,64 @@ public sealed class TemplatesTests : IDisposable
             Assert.Contains("if (true)", text, StringComparison.Ordinal);
             Assert.Contains("one();", text, StringComparison.Ordinal);
             Assert.Contains("two();", text, StringComparison.Ordinal);
+        }
+        finally
+        {
+            window.Close();
+        }
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    [AvaloniaFact]
+    public async Task TabDoesNotExpandATemplateInTheWrongScopeOrInAString()
+    {
+        string main = Write("src/main/java/demo/Main.java",
+            "package demo;\n\nclass Main {\n    void run() {\n        psvm\n        String s = \"sout\";\n    }\n    sout\n}\n");
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            window.OpenSource(main);
+            window.Editor.Focus();
+            // psvm (a member template) inside a method: Tab leaves it.
+            window.Editor.GoTo(new TextPosition(4, 12));
+            window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+            Dispatcher.UIThread.RunJobs();
+            Assert.DoesNotContain("public static void main", window.Editor.Document.Snapshot.ToString(), StringComparison.Ordinal);
+            // sout (a statement template) at member level: Tab leaves it.
+            window.Editor.GoTo(new TextPosition(7, 8));
+            window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+            Dispatcher.UIThread.RunJobs();
+            Assert.DoesNotContain("System.out.println", window.Editor.Document.Snapshot.ToString(), StringComparison.Ordinal);
+            // sout inside a string: Tab leaves it.
+            window.Editor.GoTo(new TextPosition(5, 25));
+            window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+            Dispatcher.UIThread.RunJobs();
+            string text = window.Editor.Document.Snapshot.ToString();
+            Assert.DoesNotContain("System.out.println", text, StringComparison.Ordinal);
+            Assert.Contains("\"sout\"", text, StringComparison.Ordinal);
+        }
+        finally
+        {
+            window.Close();
+        }
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    [AvaloniaFact]
+    public async Task TabAfterAKotlinSafeCallChainVarWrapsTheWholeChain()
+    {
+        string main = Write("src/main/kotlin/demo/Main.kt",
+            "package demo\n\nfun run() {\n    value?.name.var\n}\n");
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            window.OpenSource(main);
+            window.Editor.Focus();
+            window.Editor.GoTo(new TextPosition(3, 19));
+            window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+            Dispatcher.UIThread.RunJobs();
+            string text = window.Editor.Document.Snapshot.ToString();
+            Assert.Contains("var name = value?.name", text, StringComparison.Ordinal);
         }
         finally
         {

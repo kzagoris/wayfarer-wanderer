@@ -161,7 +161,7 @@ public sealed partial class EditorWindow
         bool isFolder = Directory.Exists(full);
         ToolDock.Show(ToolWindowIds.LocalHistory);
         return LocalHistoryWindow.Show(full, Path.GetFileName(Path.TrimEndingDirectorySeparator(full)),
-            () => new HistoryTab(history, new HistoryHost(p => documents.GetValueOrDefault(p), ReadText, RevertAsync, Diffs), full, isFolder));
+            () => new HistoryTab(history, new HistoryHost(p => documents.GetValueOrDefault(p), ReadText, (files, activity) => RevertAsync(files, activity), Diffs), full, isFolder));
     }
 
     /// <summary>Recent Changes: the folder's change sets, newest first; the one chosen opens in the project's history.</summary>
@@ -224,21 +224,44 @@ public sealed partial class EditorWindow
     /// (<see cref="OpenDocument.Revert"/>); a closed one's bytes written as they were; one that did not exist then moved to
     /// the Trash, which the Explorer's Undo brings it back from. A file left alone and said why: one whose path now leads
     /// out of the folder (a link put in its way), a folder standing where the file was, and an open file with unsaved
-    /// edits that would go to the Trash. Null once all are written, else why not.</summary>
-    public async Task<string?> RevertAsync(IReadOnlyList<(string Path, string? Version)> files, string activity)
+    /// edits that would go to the Trash. Null once all are written, else why not. Where <paramref name="session"/>
+    /// and <paramref name="generation"/> are given (an agent's call), the revert is bound to that workspace: it
+    /// stops — writing and deleting nothing more — where the folder changed under it or <paramref name="cancel"/>
+    /// was cancelled, and every write and delete re-checks, at its boundary, that the path still lies in the
+    /// folder by its links as it stands then, not only as it stood when the version's bytes were read.</summary>
+    public async Task<string?> RevertAsync(IReadOnlyList<(string Path, string? Version)> files, string activity,
+        CancellationToken cancel = default, ProjectSession? session = null, long generation = -1)
     {
-        if (LocalHistory is not { } history || Session is not { } session)
+        if (LocalHistory is not { } history || Session is not { } current)
         {
             return Refusals.NoFolder;
         }
-        string folder = PathNames.Canonical(session.Root);
+        ProjectSession expected = session ?? current;
+        long expectedGeneration = generation >= 0 ? generation : WorkspaceGeneration;
+        cancel.ThrowIfCancellationRequested();
+        if (!ReferenceEquals(Session, expected) || WorkspaceGeneration != expectedGeneration
+            || !ReferenceEquals(LocalHistory, history))
+        {
+            return "Not reverted: the open folder changed before the revert ran";
+        }
+        string folder = PathNames.Canonical(expected.Root);
+        bool StillCurrent() => ReferenceEquals(Session, expected) && WorkspaceGeneration == expectedGeneration
+            && ReferenceEquals(LocalHistory, history);
         List<string> refused = [];
         List<string> doomed = [];
-        using (history.During(activity))
+        bool stopped = false;
+        using (history.During(activity, files.Select(f => f.Path)))
         {
             foreach ((string path, string? version) in files)
             {
+                cancel.ThrowIfCancellationRequested();
                 string name = Path.GetFileName(path);
+                if (!StillCurrent())
+                {
+                    refused.Add($"{name}: the open folder changed while the revert ran");
+                    stopped = true;
+                    break;
+                }
                 if (LeadsOutOf(path, folder))
                 {
                     refused.Add($"{name}: its path now leads outside the open folder");
@@ -261,10 +284,29 @@ public sealed partial class EditorWindow
                     }
                     continue;
                 }
-                byte[]? bytes = await BackgroundWork.Run(() => history.Content(version));
+                byte[]? bytes = await BackgroundWork.Run(() => history.Content(version), cancel);
+                cancel.ThrowIfCancellationRequested();
                 if (bytes is null)
                 {
                     refused.Add($"{name}: its version is no longer kept");
+                    continue;
+                }
+                // Checked again at the write, after the await: the folder may have changed, and a link may
+                // have been put in the path's way while its bytes were read.
+                if (!StillCurrent())
+                {
+                    refused.Add($"{name}: the open folder changed while the revert ran");
+                    stopped = true;
+                    break;
+                }
+                if (LeadsOutOf(path, folder))
+                {
+                    refused.Add($"{name}: its path now leads outside the open folder");
+                    continue;
+                }
+                if (Directory.Exists(path))
+                {
+                    refused.Add($"{name}: a folder stands where the file was");
                     continue;
                 }
                 try
@@ -273,6 +315,11 @@ public sealed partial class EditorWindow
                     // An open file holding no text it can take (a binary file's) is written, and read again as any change on disk is.
                     if (open is null || !open.Revert(bytes, Carets(open)))
                     {
+                        if (LeadsOutOf(path, folder))
+                        {
+                            refused.Add($"{name}: its path now leads outside the open folder");
+                            continue;
+                        }
                         FileText.Restore(path, bytes);
                     }
                 }
@@ -281,9 +328,30 @@ public sealed partial class EditorWindow
                     refused.Add($"{name}: {error.Message}");
                 }
             }
-            if (doomed.Count > 0 && !await DeleteAsync(doomed))
+            if (!stopped)
             {
-                refused.Add($"{Plural.Listed([.. doomed.Select(Path.GetFileName).OfType<string>()])} could not be deleted");
+                cancel.ThrowIfCancellationRequested();
+                // Every delete re-checks the folder and the path's links at its boundary too.
+                List<string> deletable = [];
+                foreach (string path in doomed)
+                {
+                    if (!StillCurrent())
+                    {
+                        refused.Add($"{Path.GetFileName(path)}: the open folder changed while the revert ran");
+                    }
+                    else if (LeadsOutOf(path, folder))
+                    {
+                        refused.Add($"{Path.GetFileName(path)}: its path now leads outside the open folder");
+                    }
+                    else
+                    {
+                        deletable.Add(path);
+                    }
+                }
+                if (deletable.Count > 0 && StillCurrent() && !await DeleteAsync(deletable))
+                {
+                    refused.Add($"{Plural.Listed([.. deletable.Select(Path.GetFileName).OfType<string>()])} could not be deleted");
+                }
             }
         }
         string? problem = refused.Count == 0 ? null : $"Not reverted: {string.Join("; ", refused)}";
@@ -293,25 +361,36 @@ public sealed partial class EditorWindow
 
     /// <summary>Puts a file or folder back as it was before Local History's change set <paramref name="set"/>, as an
     /// agent's <c>local_history_revert</c> asks: a folder's files that differ since the set, or a file's text before
-    /// it (none where it did not exist then). Null once put back, else why not.</summary>
-    public async Task<string?> RevertLocalHistoryAsync(string path, long set)
+    /// it (none where it did not exist then). Null once put back, else why not. Bound where given to the call's
+    /// workspace (<paramref name="session"/>, <paramref name="generation"/>) and cancelled with its token: after
+    /// every await it stands down where either no longer holds, before anything is written.</summary>
+    public async Task<string?> RevertLocalHistoryAsync(string path, long set, CancellationToken cancel = default,
+        ProjectSession? session = null, long generation = -1)
     {
-        if (LocalHistory is not { } history)
+        if (LocalHistory is not { } history || Session is not { } current)
         {
             return Refusals.NoFolder;
         }
+        ProjectSession expected = session ?? current;
+        long expectedGeneration = generation >= 0 ? generation : WorkspaceGeneration;
+        if (!ReferenceEquals(Session, expected) || WorkspaceGeneration != expectedGeneration)
+        {
+            return "Not reverted: the open folder changed before the revert ran";
+        }
+        cancel.ThrowIfCancellationRequested();
         string full = PathNames.Canonical(path);
         (IReadOnlyList<HistoryEvent> events, IReadOnlyDictionary<string, string?> known) = history.Snapshot();
         if (Directory.Exists(full))
         {
             HistoryRow row = HistoryRows.OfFolder(events, full).FirstOrDefault(r => r.Set == set)
                 ?? throw new ArgumentException($"No change set {set} is in the history of {Path.GetFileName(full)}; local_history lists those there are");
-            IReadOnlyList<HistoryDifference> since = await BackgroundWork.Run(() => HistoryRows.Since(events, known, set, full));
-            return await RevertAsync([.. since.Select(d => (d.Path, d.Then))], HistoryTab.RevertName(row));
+            IReadOnlyList<HistoryDifference> since = await BackgroundWork.Run(() => HistoryRows.Since(events, known, set, full), cancel);
+            cancel.ThrowIfCancellationRequested();
+            return await RevertAsync([.. since.Select(d => (d.Path, d.Then))], HistoryTab.RevertName(row), cancel, expected, expectedGeneration);
         }
         HistoryRow fileRow = HistoryRows.OfFile(events, known, full).FirstOrDefault(r => r.Set == set)
             ?? throw new ArgumentException($"No change set {set} is in the history of {Path.GetFileName(full)}; local_history lists those there are");
-        return await RevertAsync([(full, fileRow.Version)], HistoryTab.RevertName(fileRow));
+        return await RevertAsync([(full, fileRow.Version)], HistoryTab.RevertName(fileRow), cancel, expected, expectedGeneration);
     }
 
     /// <summary>Whether writing a path now would land outside the folder: it lies outside it, or it or a folder it is in

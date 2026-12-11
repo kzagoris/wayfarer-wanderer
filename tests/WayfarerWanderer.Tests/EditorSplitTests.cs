@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
@@ -137,6 +138,44 @@ public sealed class EditorSplitTests : IDisposable
             Assert.Equal(service, window.SourcePath);
             Assert.Equal(["Main.java", "OrderService.java"], left.Tabs.Tabs.Select(t => t.Document.Name));
             Assert.Equal(["Main.java"], right.Tabs.Tabs.Select(t => t.Document.Name));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task RightClickingARestingSplitWorksInItAndOpensItsMenuAtTheClick()
+    {
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            window.OpenSource(main);
+            EditorGroup left = window.Splits.Active;
+            Assert.True(window.RunFromMenu(AppActions.SplitRight));
+            window.OpenSource(service);
+            Assert.Same(left, window.Splits.Groups[0]);
+            CodeEditor resting = Assert.IsType<CodeEditor>(left.Resting);
+            Assert.Same(window.FindOpenDocument(main), resting.Document);
+            window.UpdateLayout();
+
+            // A real right press on the resting editor's text (its void run line).
+            TextSnapshot snapshot = resting.Document.Snapshot;
+            int line = snapshot.GetLineFromOffset(snapshot.ToString().IndexOf("void run", StringComparison.Ordinal));
+            Point inResting = resting.PointOf(snapshot.GetLineStart(line) + 6);
+            Point inWindow = resting.TranslatePoint(inResting, window)!.Value;
+            window.MouseDown(inWindow, MouseButton.Right, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+
+            // Its group is worked in (the editor and its file there), the caret at the click, menu open.
+            Assert.Same(left, window.Splits.Active);
+            Assert.Equal(main, window.SourcePath);
+            Assert.Equal(line, window.Editor.CaretPosition.Line);
+            Assert.NotNull(window.OpenContextMenu);
+            window.OpenContextMenu?.Close();
+            window.MouseUp(inWindow, MouseButton.Right, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
         }
         finally
         {

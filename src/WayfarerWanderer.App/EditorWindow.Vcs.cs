@@ -357,6 +357,7 @@ public sealed partial class EditorWindow
         FollowBookmarks(document);
         LookAt(document);
         history.Places.Attach(document.Path, document.Document);
+        history.Attach(document.Path, document.Document);
     }
 
     /// <summary>A file the window let go of: Git follows it no more.</summary>
@@ -366,6 +367,7 @@ public sealed partial class EditorWindow
         ForgetFileMarks(document);
         ForgetBookmarks(document);
         history.Places.Release(document.Document);
+        history.Release(document.Document);
     }
 
     private async Task<string?> ChooseRemoteAsync(string title, IReadOnlyList<string> remotes)

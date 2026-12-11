@@ -412,6 +412,102 @@ public sealed class BookmarksAndLocalHistoryTests : IDisposable
     }
 
     [Fact]
+    public async Task OverlappingCallsNameOnlyTheirOwnSavesInTheHistory()
+    {
+        string a = Write("src/A.java", "a\n");
+        string b = Write("src/B.java", "b\n");
+        string c = Write("src/C.java", "c\n");
+        LocalHistory history = LocalHistory.Open(root, state, new HistoryKeeping());
+        try
+        {
+            foreach (string path in new[] { a, b, c })
+            {
+                history.Looked(path, File.ReadAllBytes(path));
+            }
+            await DrainedAsync(history);
+
+            Task first = Task.Run(async () =>
+            {
+                using (history.During("agent-one"))
+                {
+                    await Task.Delay(300, TestContext.Current.CancellationToken);
+                    FileText.Save(a, "a changed\n", System.Text.Encoding.UTF8, bom: false);
+                }
+            }, TestContext.Current.CancellationToken);
+            await Task.Delay(60, TestContext.Current.CancellationToken);
+            using (history.During("agent-two"))
+            {
+                FileText.Save(b, "b changed\n", System.Text.Encoding.UTF8, bom: false);
+            }
+            // A save by nobody (as a person's own) while the first call is still under way.
+            FileText.Save(c, "c changed\n", System.Text.Encoding.UTF8, bom: false);
+            await first;
+            await DrainedAsync(history);
+
+            HistoryEvent Changed(string path) =>
+                history.Snapshot().Events.Last(e => e.Kind == HistoryKind.Changed && PathNames.Same(e.Path!, path));
+            Assert.Equal("agent-one", Changed(a).Name);
+            Assert.Equal("agent-two", Changed(b).Name);
+            Assert.Null(Changed(c).Name);
+        }
+        finally
+        {
+            history.Release();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task ARevertThroughALinkOutOfTheFolderIsRefusedACancelledOneWritesNothingAndAStaleWorkspaceOneIsRefused()
+    {
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            LocalHistory history = window.LocalHistory!;
+            string target = Write("src/main/java/demo/Linked.java", "package demo;\n\nclass Linked {}\n");
+            await UntilAsync(history, () => history.Snapshot().Events.Any(e => PathNames.Same(e.Path!, target) && e.After is not null));
+            string before = history.Snapshot().Events.First(e => PathNames.Same(e.Path!, target) && e.After is not null).After!;
+            File.WriteAllText(target, "changed\n");
+            await UntilAsync(history, () => history.Snapshot().Events.Any(e => e.Kind == HistoryKind.Changed && PathNames.Same(e.Path!, target)));
+
+            // The file replaced by a link out of the folder: reverting through it writes nothing outside.
+            string outsideFolder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-history-outside-").FullName);
+            string outside = Path.Combine(outsideFolder, "Outside.java");
+            File.WriteAllText(outside, "outside\n");
+            File.Delete(target);
+            File.CreateSymbolicLink(target, outside);
+            string? refused = await window.RevertAsync([(target, before)], "Revert");
+            Assert.Contains("leads outside", refused, StringComparison.Ordinal);
+            Assert.Equal("outside\n", File.ReadAllText(outside));
+
+            // A cancelled revert writes nothing.
+            string other = Write("src/main/java/demo/Other.java", "package demo;\n\nclass Other {}\n");
+            await UntilAsync(history, () => history.Snapshot().Events.Any(e => PathNames.Same(e.Path!, other) && e.After is not null));
+            string otherBefore = history.Snapshot().Events.First(e => PathNames.Same(e.Path!, other) && e.After is not null).After!;
+            File.WriteAllText(other, "other changed\n");
+            await UntilAsync(history, () => history.Snapshot().Events.Any(e => e.Kind == HistoryKind.Changed && PathNames.Same(e.Path!, other)));
+            using CancellationTokenSource cancelled = new();
+            cancelled.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => window.RevertAsync([(other, otherBefore)], "Revert", cancelled.Token));
+            Assert.Equal("other changed\n", File.ReadAllText(other));
+
+            // A revert bound to the workspace it started in stands down once the folder has changed.
+            ProjectSession startedSession = window.Session!;
+            long startedGeneration = window.WorkspaceGeneration;
+            string second = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-history-second-").FullName);
+            File.WriteAllText(Path.Combine(second, "pom.xml"), "<project />\n");
+            await window.OpenWorkspaceAsync(second, TestContext.Current.CancellationToken);
+            string? stale = await window.RevertAsync([(other, otherBefore)], "Revert", default, startedSession, startedGeneration);
+            Assert.Contains("open folder changed", stale, StringComparison.Ordinal);
+            Assert.Equal("other changed\n", File.ReadAllText(other));
+        }
+        finally
+        {
+            window.Close();
+        }
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    [Fact]
     public void AFoldersRowIsOneASetEvenWhereItsEventsLieApart()
     {
         DateTimeOffset now = DateTimeOffset.Now;

@@ -146,6 +146,58 @@ public static class ThemeSourceReads
         return (images, why ?? unread);
     }
 
+    /// <summary>Every file a listed theme needs beside it to be worn whole, by where each is kept beside its
+    /// file: its background pictures and the VS Code base it names as a file (<see cref="ImagesAsync"/>), the
+    /// SVGs of its own icons, and its VS Code file icon themes — as files beside it, and by their extension's
+    /// id fetched from Open VSX where not kept. The one path import, choosing in the picker, fetching at a
+    /// start and refreshing all take, so a theme picked anywhere is kept with the same icons everywhere. Why
+    /// not, naming what cannot be had, where a background, the base beside it, an icon theme beside it or one
+    /// of its own icons cannot be read or is refused, or its icons together pass their budget; an icon theme
+    /// by id that cannot be fetched is passed over with its files keeping the default icons (it is fetched
+    /// again when the theme is laid, where it is kept by then).</summary>
+    public static async Task<(Dictionary<string, byte[]> Files, string? Why)> DependenciesAsync(ListedTheme listed, ThemeSource reached, CancellationToken cancel)
+    {
+        (Dictionary<string, byte[]> files, string? why) = await ImagesAsync(listed, reached, cancel);
+        if (why is not null || listed.Read.Read is not { } theme)
+        {
+            return (files, why);
+        }
+        long retained = 0;
+        foreach (string icon in theme.IconFiles)
+        {
+            (byte[]? bytes, string? unread) = await BytesAsync(reached, ThemeImages.Beside(listed.Path, icon), ThemeFiles.MostIconBytes, cancel);
+            if (bytes is null)
+            {
+                return (files, $"{theme.Name}'s icon {icon} could not be read: {unread}");
+            }
+            if (ThemeImages.IconWhyNot($"{theme.Name}'s icon {icon}", bytes) is { } refused)
+            {
+                return (files, refused);
+            }
+            if (retained + bytes.Length > ThemeFiles.MostThemeIconBytes)
+            {
+                return (files, $"{theme.Name}'s icons together are more than the {Sizes.Said(ThemeFiles.MostThemeIconBytes)} Wayfarer keeps for one theme");
+            }
+            retained += bytes.Length;
+            files[icon] = bytes;
+        }
+        (Dictionary<string, byte[]> besideIcons, string? unreadIcons) = await VsCodeIconSets.BesideAsync(theme,
+            path => BytesAsync(reached, ThemeImages.Beside(listed.Path, path), ThemeFiles.MostBytes, cancel));
+        foreach ((string path, byte[] bytes) in besideIcons)
+        {
+            files[path] = bytes;
+        }
+        if (unreadIcons is not null)
+        {
+            return (files, unreadIcons);
+        }
+        if (await VsCodeIconSets.KeepByIdAsync(listed.Source, listed.Code, theme.Name, theme, files, cancel) is { } byId)
+        {
+            IdeErrors.Write($"Themes: {byId}");
+        }
+        return (files, null);
+    }
+
     /// <summary>A picture beside a file named by the person, by its path there.</summary>
     public static (byte[]? Bytes, string? Why) BesideFile(string file, string image) =>
         System.IO.Path.GetDirectoryName(file) is { } folder ? FromFolder(folder, image, ThemeFiles.MostImageBytes) : (null, $"{file} is no file");

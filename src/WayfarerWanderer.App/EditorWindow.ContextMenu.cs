@@ -55,7 +55,12 @@ public sealed partial class EditorWindow
             {
                 return;
             }
-            splits.SetActive(group);
+            // Work in its group (the editor, its bars and its file move there, at the carets the resting
+            // editor was left at — the click's, where it was a click), then open the menu at the place asked,
+            // in the editor now active there: the point is in the resting editor's own coordinates, which the
+            // editor worked in shares (same text, scroll and gutter), so it stands at the click there too.
+            WorkIn(group);
+            Editor.Focus();
         }
         if (!Editor.IsVisible || SourcePath is null)
         {

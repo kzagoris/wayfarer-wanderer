@@ -77,8 +77,8 @@ public sealed partial class EditorWindow
         wordPlaces = new WordPlaces(Editor);
         AddNavigate(AppActions.Back, "Back", _ => StepPlaces(-1), _ => history.CanBack ? null : "No place to go back to");
         AddNavigate(AppActions.Forward, "Forward", _ => StepPlaces(1), _ => history.CanForward ? null : "No place to go forward to");
-        AddNavigate(AppActions.LastEditLocation, "Last Edit Location", _ => StepEdit(-1), _ => history.CanLastEdit ? null : "No earlier edit location");
-        AddNavigate(AppActions.NextEditLocation, "Next Edit Location", _ => StepEdit(1), _ => history.CanNextEdit ? null : "No later edit location");
+        AddNavigate(AppActions.LastEditLocation, "Last Edit Location", _ => StepEdit(-1), _ => history.CanLastEditFrom(Here()) ? null : "No earlier edit location");
+        AddNavigate(AppActions.NextEditLocation, "Next Edit Location", _ => StepEdit(1), _ => history.CanNextEditFrom(Here()) ? null : "No later edit location");
         AddNavigate(AppActions.GoToEverything, "Search Everywhere", _ => ShowSearchEverywhere(), NeedsFolder, ["Go to Everything"]);
         AddNavigate(AppActions.GoToFile, "Go to File…", _ => IdeErrors.Observe(ShowGoToFileAsync()), NeedsFolder);
         AddNavigate(AppActions.GoToSymbol, "Go to Symbol…", _ => ShowGoToSymbol(), NeedsFolder, ["Go to Class"]);
@@ -713,11 +713,11 @@ public sealed partial class EditorWindow
         }
     }
 
-    /// <summary>Last (-1) or Next (1) Edit Location: the caret to the edited place before or after the one last
-    /// edited (or stepped to), round none where there is none.</summary>
+    /// <summary>Last (-1) or Next (1) Edit Location: the caret to the edited place before the one it stands on
+    /// (or, standing elsewhere, the latest edit), or after the one it stands on, where there is one.</summary>
     private void StepEdit(int step)
     {
-        HistoryPlace? place = step < 0 ? history.LastEdit() : history.NextEdit();
+        HistoryPlace? place = step < 0 ? history.LastEdit(Here()) : history.NextEdit(Here());
         if (place is null)
         {
             StatusText = step < 0 ? "No earlier edit location" : "No later edit location";

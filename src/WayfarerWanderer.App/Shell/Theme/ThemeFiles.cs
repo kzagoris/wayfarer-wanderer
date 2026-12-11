@@ -160,6 +160,10 @@ public static partial class ThemeFiles
     /// <summary>The most an icon's SVG may hold.</summary>
     public const int MostIconBytes = 256 * 1024;
 
+    /// <summary>The most icon SVGs together may hold for one theme, all of them retained as they are kept and
+    /// drawn: per-file limits alone would let thousands of icons hold gigabytes for a single theme.</summary>
+    public const long MostThemeIconBytes = 16L * 1024 * 1024;
+
     private const int Deepest = 10;
     private const int LongestName = 64;
     private const int LongestDescription = 1000;

@@ -387,10 +387,8 @@ public sealed partial class EditorWindow
         void Follow(object? sender, EventArgs e) => IdeErrors.Observe(FollowHeadAsync());
         async Task FollowHeadAsync()
         {
-            if (await Vcs.HeadTextAsync(path) is { } head)
-            {
-                view.FollowHead(head);
-            }
+            // Null where HEAD has no such file (gained or lost since): the diff follows into its missing pane.
+            view.FollowHead(await Vcs.HeadTextAsync(path));
         }
         view.AttachedToVisualTree += (_, _) =>
         {

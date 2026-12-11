@@ -25,7 +25,7 @@ public sealed class NavigationHistory
 
     private readonly List<HistoryPlace> back = [];
     private readonly List<HistoryPlace> forward = [];
-    private readonly List<HistoryPlace> edits = [];
+    private readonly List<EditPlace> edits = [];
     private int editCursor = -1;
 
     /// <summary>The places Recent Locations lists: those left and edited, carried by anchors in open files.</summary>
@@ -43,8 +43,30 @@ public sealed class NavigationHistory
     /// <summary>Whether Next Edit Location has a later edited place: the cursor is before the last edit.</summary>
     public bool CanNextEdit => editCursor >= 0 && editCursor < edits.Count - 1;
 
-    /// <summary>The edited places in the order they were edited, for tests.</summary>
-    public IReadOnlyList<HistoryPlace> Edits => edits;
+    /// <summary>Whether Last Edit Location from <paramref name="here"/> (the caret's place, where it is known) has
+    /// a place: at an edited place, one before it; anywhere else, the latest edit itself.</summary>
+    public bool CanLastEditFrom((string Path, int Offset)? here)
+    {
+        if (here is not { } at)
+        {
+            return CanLastEdit;
+        }
+        return ExactEdit(at) is { } exact ? exact > 0 : edits.Count > 0;
+    }
+
+    /// <summary>Whether Next Edit Location from <paramref name="here"/> has a place: at an edited place, one after
+    /// it; anywhere else is as the cursor stands.</summary>
+    public bool CanNextEditFrom((string Path, int Offset)? here)
+    {
+        if (here is not { } at)
+        {
+            return CanNextEdit;
+        }
+        return ExactEdit(at) is { } exact ? exact < edits.Count - 1 : CanNextEdit;
+    }
+
+    /// <summary>The edited places in the order they were edited, as they stand now, for tests.</summary>
+    public IReadOnlyList<HistoryPlace> Edits => [.. edits.Select(e => e.Read())];
 
     /// <summary>A place left (a navigation's start, or a file left for another): on the back stack, Forward's
     /// places given up.</summary>
@@ -77,16 +99,17 @@ public sealed class NavigationHistory
         }
         if (edits.Count > 0 && text is not null)
         {
-            HistoryPlace last = edits[^1];
+            HistoryPlace last = edits[^1].Read();
             int lastLine = last.Offset <= text.Snapshot.Length ? text.Snapshot.GetLineFromOffset(last.Offset) : line;
             if (PathNames.Same(last.Path, path) && Math.Abs(lastLine - line) < RecentPlaces.NearLines)
             {
-                edits[^1] = new HistoryPlace(path, clamped);
+                edits[^1].Freeze();
+                edits[^1] = new EditPlace(path, clamped, text);
                 editCursor = edits.Count - 1;
                 return;
             }
         }
-        edits.Add(new HistoryPlace(path, clamped));
+        edits.Add(new EditPlace(path, clamped, text));
         editCursor = edits.Count - 1;
         if (edits.Count > EditsKept)
         {
@@ -98,11 +121,69 @@ public sealed class NavigationHistory
 
     /// <summary>Last Edit Location: the edited place before the cursor, the cursor moved to it; null where
     /// there is none.</summary>
-    public HistoryPlace? LastEdit() => CanLastEdit ? edits[--editCursor] : null;
+    public HistoryPlace? LastEdit() => CanLastEdit ? edits[--editCursor].Read() : null;
 
     /// <summary>Next Edit Location: the edited place after the cursor, the cursor moved to it; null where
     /// there is none.</summary>
-    public HistoryPlace? NextEdit() => CanNextEdit ? edits[++editCursor] : null;
+    public HistoryPlace? NextEdit() => CanNextEdit ? edits[++editCursor].Read() : null;
+
+    /// <summary>Last Edit Location from <paramref name="here"/> (the caret's place): where the caret stands on
+    /// an edited place, the one before it; anywhere else (navigated away since the last edit or step), the
+    /// latest edit itself, the cursor moved to it. Null where there is none.</summary>
+    public HistoryPlace? LastEdit((string Path, int Offset)? here)
+    {
+        if (here is { } at)
+        {
+            editCursor = ExactEdit(at) ?? edits.Count;
+        }
+        return LastEdit();
+    }
+
+    /// <summary>Next Edit Location from <paramref name="here"/>: where the caret stands on an edited place, the
+    /// one after it, the cursor moved to it; anywhere else, as the cursor stands. Null where there is none.</summary>
+    public HistoryPlace? NextEdit((string Path, int Offset)? here)
+    {
+        if (here is { } at && ExactEdit(at) is { } exact)
+        {
+            editCursor = exact;
+        }
+        return NextEdit();
+    }
+
+    /// <summary>The index of the edited place the caret stands exactly on (its file and offset as they stand
+    /// now), or null where it stands on none.</summary>
+    private int? ExactEdit((string Path, int Offset) at)
+    {
+        for (int i = 0; i < edits.Count; i++)
+        {
+            HistoryPlace place = edits[i].Read();
+            if (PathNames.Same(place.Path, at.Path) && place.Offset == at.Offset)
+            {
+                return i;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>A file's text let go of (its last tab closed): its edited places stay where they were last read,
+    /// as <see cref="RecentPlaces"/> places do.</summary>
+    public void Release(TextDocument text)
+    {
+        foreach (EditPlace place in edits.Where(e => ReferenceEquals(e.Text, text)))
+        {
+            place.Freeze();
+        }
+    }
+
+    /// <summary>A file opened again: its edited places let go of as it closed are carried by its text again, each
+    /// at the offset last read, as <see cref="RecentPlaces"/> places are.</summary>
+    public void Attach(string path, TextDocument text)
+    {
+        foreach (EditPlace place in edits.Where(e => e.Text is null && PathNames.Same(e.Path, path)))
+        {
+            place.Attach(text);
+        }
+    }
 
     /// <summary>A file or folder renamed or moved: its places in every list go with it.</summary>
     public void Moved(string from, string to)
@@ -110,17 +191,64 @@ public sealed class NavigationHistory
         Places.Moved(from, to);
         Move(back, from, to);
         Move(forward, from, to);
-        Move(edits, from, to);
+        foreach (EditPlace place in edits.Where(e => PathNames.Within(e.Path, from)))
+        {
+            place.Path = PathNames.Moved(place.Path, from, to);
+        }
     }
 
     /// <summary>Forgets every place: the folder closed or another opened.</summary>
     public void Clear()
     {
         Places.Clear();
+        foreach (EditPlace place in edits)
+        {
+            place.Freeze();
+        }
         back.Clear();
         forward.Clear();
         edits.Clear();
         editCursor = -1;
+    }
+
+    /// <summary>An edited place kept: carried by an anchor in its file's text while that is held, as a
+    /// <see cref="RecentPlaces"/> place is, so text inserted before it shifts where it is gone to; let go of as
+    /// its file closes, it stays where it was last read, and is carried again once the file opens again.</summary>
+    private sealed class EditPlace(string path, int offset, TextDocument? text)
+    {
+        private Anchor? anchor = text?.AnchorAt(offset, AnchorGravity.Before);
+        private int offset = offset;
+
+        public string Path { get; set; } = path;
+
+        public TextDocument? Text { get; private set; } = text;
+
+        /// <summary>The place as it stands now, its anchor read where the file is open.</summary>
+        public HistoryPlace Read()
+        {
+            if (anchor is { IsLive: true } held && Text is { } heldText)
+            {
+                offset = Math.Clamp(held.Offset, 0, heldText.Snapshot.Length);
+            }
+            return new HistoryPlace(Path, offset);
+        }
+
+        /// <summary>Carried by a text again, the file opened again, at the offset last read.</summary>
+        public void Attach(TextDocument heldText)
+        {
+            Text = heldText;
+            offset = Math.Clamp(offset, 0, heldText.Snapshot.Length);
+            anchor = heldText.AnchorAt(offset, AnchorGravity.Before);
+        }
+
+        /// <summary>Stays where it was last read, its text let go of.</summary>
+        public void Freeze()
+        {
+            Read();
+            anchor?.Remove();
+            anchor = null;
+            Text = null;
+        }
     }
 
     private static HistoryPlace? Take(List<HistoryPlace> places)

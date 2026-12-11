@@ -55,6 +55,29 @@ public static class BuiltInThemes
         return ThemeImages.WhyNot(image, bytes) is null ? bytes : null;
     }
 
+    /// <summary>An icon-theme asset a built-in theme names beside its file (an SVG or a JSON, as
+    /// <see cref="KeptThemes.Asset"/> reads kept ones), or null where none is carried or it is no such asset.</summary>
+    public static byte[]? Asset(bool code, string name, string path)
+    {
+        bool svg = path.EndsWith(".svg", StringComparison.OrdinalIgnoreCase);
+        if (!svg && !path.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        if (Listed(ThemeResources.Kinds).Listed.FirstOrDefault(l => l.Code == code && l.Read.Read?.Name == name) is not { } listed)
+        {
+            return null;
+        }
+        Uri place = new(Root, ThemeImages.Beside(listed.Path, path));
+        if (!AssetLoader.Exists(place))
+        {
+            return null;
+        }
+        byte[] bytes = Read(ThemeImages.Beside(listed.Path, path));
+        long most = svg ? ThemeFiles.MostIconBytes : ThemeFiles.MostBytes;
+        return bytes.Length <= most && (!svg || ThemeImages.IconWhyNot(path, bytes) is null) ? bytes : null;
+    }
+
     private static ListedTheme File(string path, bool code, IReadOnlyDictionary<string, ThemeTokenKind> kinds)
     {
         byte[] bytes = Read(path);
