@@ -48,20 +48,32 @@ public sealed class HelperWatchdogTests
             try
             {
                 HelperOverMemory? ended = null;
+                bool fails = true;
                 using IDisposable watch = HelperWatchdog.Watch(process, "Java language server", over =>
                 {
                     ended = over;
-                    throw new InvalidOperationException("gone already");
+                    if (fails)
+                    {
+                        throw new InvalidOperationException("gone already");
+                    }
+                    return true;
                 }, () => 1024);
-                // The end failed, so the answer is false: the next look asks again (HelperMemory.Watch's contract).
+                // The end failed: nothing is said (Ended is only for an end that held), the watch stands, and the
+                // next look asks again (HelperMemory.Watch's contract).
                 Assert.False(watcher.Exceed(process, 5L * 1024 * 1024 * 1024));
                 Assert.NotNull(ended);
                 Assert.Equal(process.Id, ended.ProcessId);
                 Assert.Equal(1024, ended.Bound);
                 Assert.Equal("The Java language server grew to 5 GB of memory", ended.Message);
                 Assert.Contains($"(process {process.Id}) held 5 GB, past the 1 KB a helper may hold", ended.LogLine, StringComparison.Ordinal);
-                lock (said) Assert.Equal([ended], said);
+                lock (said) Assert.Empty(said);
+                Assert.True(watcher.Watches(process));
                 Assert.DoesNotContain("Passenger", ended.Message, StringComparison.Ordinal);
+                // Asked again, and this time the end holds: said once, the watch let go.
+                fails = false;
+                Assert.True(watcher.Exceed(process, 5L * 1024 * 1024 * 1024));
+                lock (said) Assert.Equal([ended], said);
+                Assert.False(watcher.Watches(process));
             }
             finally
             {
@@ -81,7 +93,11 @@ public sealed class HelperWatchdogTests
         Process process = Waiting();
         await End(process);
         process.Dispose();
-        using IDisposable watch = HelperWatchdog.Watch(process, "FXML previewer", _ => Assert.Fail("ended"));
+        using IDisposable watch = HelperWatchdog.Watch(process, "FXML previewer", _ =>
+        {
+            Assert.Fail("ended");
+            return true;
+        });
         Assert.False(watcher.Watches(process));
     }
 
@@ -266,8 +282,14 @@ public sealed class HelperWatchdogTests
 
         public bool Exceed(Process process, long held)
         {
-            Assert.True(watching.TryRemove(process, out Func<long, bool>? over), "the process is watched");
-            return over(held);
+            Assert.True(watching.TryGetValue(process, out Func<long, bool>? over), "the process is watched");
+            bool ended = over(held);
+            // Let go only where the end held: a failed end is asked again at the next look, as HelperMemory does.
+            if (ended)
+            {
+                watching.TryRemove(process, out _);
+            }
+            return ended;
         }
 
         public void Dispose() => HelperWatchdog.Watcher = was;

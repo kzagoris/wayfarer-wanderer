@@ -25,6 +25,14 @@ public sealed class CommandHistory
     private readonly List<Command> undone = [];
     private Recording? making;
 
+    /// <summary>What <see cref="Clear"/> has been called since the history opened: a put under way is tied to it, so a
+    /// folder left (which clears) mid-put rolls back instead of landing its stacks on a history no longer its own.</summary>
+    private long generation;
+
+    /// <summary>Whether a put is under way: puts are serialized, one at a time, so a second Undo asked while one runs
+    /// is refused rather than interleaving its moves and writes with the first's.</summary>
+    private bool putting;
+
     /// <summary>Follows what a command changes from now until the recording is disposed: the open files it is told to
     /// watch (<see cref="Recording.Watch"/>), the closed files it writes (<see cref="Recording.WroteClosed"/>) and the
     /// files it moves (<see cref="Recording.Move"/>, or <see cref="NoteMove"/> where the move is made inside one).
@@ -39,17 +47,22 @@ public sealed class CommandHistory
     /// <summary>Notes a move the command being made just made, where one is being made.</summary>
     internal void NoteMove(string from, string to) => making?.Move(from, to);
 
-    /// <summary>Forgets every command, as a folder closing does.</summary>
+    /// <summary>Forgets every command, as a folder closing does; a put under way is left to roll itself back (its
+    /// generation no longer matches), never to move what is no longer here.</summary>
     public void Clear()
     {
         done.Clear();
         undone.Clear();
         making = null;
+        generation++;
     }
 
-    /// <summary>The latest command (taken back, given true) a file's editor reaches over its own steps: none of the
-    /// file's own has moved its way since the command did (<see cref="TextDocument.MovedAt"/>), and the command was not
-    /// passed over from such an editor nor declined in this one; null where Undo there is the file's own.</summary>
+    /// <summary>The latest command (taken back, given true) a file's editor reaches over its own steps: the step the
+    /// command itself made in this file is still the next one to undo (to redo), so the file's own Undo takes the
+    /// whole command with it rather than its part alone; where the command made no step here (a closed file, since
+    /// opened), none of the file's own has moved its way since the command did (<see cref="TextDocument.MovedAt"/>);
+    /// and the command was not passed over from such an editor nor declined in this one; null where Undo there is
+    /// the file's own.</summary>
     public Command? Reaching(OpenDocument document, bool redo)
     {
         List<Command> stack = redo ? undone : done;
@@ -58,11 +71,18 @@ public sealed class CommandHistory
             return null;
         }
         Command latest = stack[^1];
-        bool changed = latest.Texts.Any(t => ReferenceEquals(t.Document, document)
-            || t.Document is null && PathNames.Same(t.Path, document.Path));
-        if (latest.DeclinedIn.Contains(document.Path) || (!changed && latest.PassedOver is not null))
+        TextPart? part = latest.Texts.FirstOrDefault(t => ReferenceEquals(t.Document, document))
+            ?? latest.Texts.FirstOrDefault(t => PathNames.Same(t.Path, document.Path));
+        if (latest.DeclinedIn.Contains(document.Path) || (part is null && latest.PassedOver is not null))
         {
             return null;
+        }
+        if (part?.Step is { } step)
+        {
+            // The command's own step, recorded as it was made: while it is still the next to undo (to redo) the
+            // command reaches here whole, its timestamp (taken before its own edits) saying nothing against it.
+            object? next = redo ? document.Text.NextRedo : document.Text.NextUndo;
+            return ReferenceEquals(next, step) ? latest : null;
         }
         long? moved = TextDocument.MovedAt(redo ? document.Text.NextRedo : document.Text.NextUndo);
         return moved is { } at && at > latest.At ? null : latest;
@@ -91,18 +111,19 @@ public sealed class CommandHistory
 
     /// <summary>Why a command cannot be taken back (or made again) now, naming the first file changed or moved since;
     /// null when it can: every text still as the command left it (its after text, for an undo), every move's two ends
-    /// as they stand.</summary>
-    public string? Blocked(Command command, bool redo)
+    /// as they stand. Each part is read as it stands now (<paramref name="openNow"/>, where given): a file the
+    /// command changed open whose tab has since closed is read from disk, never from the document it was changed in,
+    /// which nothing follows any more.</summary>
+    public string? Blocked(Command command, bool redo, Func<TextPart, OpenDocument?>? openNow = null)
     {
         foreach (TextPart part in command.Texts)
         {
             string wanted = redo ? part.Before : part.After;
-            string? standing = part.Document is { } doc
-                ? doc.Text.Snapshot.ToString()
-                : FileText.Load(part.Path)?.Text;
+            OpenDocument? open = openNow is not null ? openNow.Invoke(part) : part.Document;
+            string? standing = open is { } doc ? doc.Text.Snapshot.ToString() : FileText.Load(part.Path)?.Text;
             if (standing != wanted)
             {
-                return standing is null && part.Document is null
+                return standing is null && open is null
                     ? $"{Path.GetFileName(part.Path)} is gone or cannot be read"
                     : $"{Path.GetFileName(part.Path)} changed since";
             }
@@ -124,44 +145,108 @@ public sealed class CommandHistory
         static bool Stands(string path) => File.Exists(path) || Directory.Exists(path);
     }
 
-    /// <summary>Whether a command changed a file's text: the document itself where it was open, else its path.</summary>
+    /// <summary>Whether a command changed a file's text: the document itself where it was open, else its path (the
+    /// file reopened in a new tab is still the file it left).</summary>
     public static bool Changed(Command command, OpenDocument document) =>
-        command.Texts.Any(t => ReferenceEquals(t.Document, document));
+        command.Texts.Any(t => ReferenceEquals(t.Document, document) || PathNames.Same(t.Path, document.Path));
 
     /// <summary>Takes a command back (or makes it again, given true): its texts put to what they were (or are again),
-    /// its moves moved back (or again), each applied by the window (<paramref name="applyText"/>,
-    /// <paramref name="applyMove"/>). It answers why not where a put failed; on success it stands in the other stack,
-    /// its declines and passed-over forgotten, set against when the put began.</summary>
+    /// its moves moved back (or again), each applied by the window (<paramref name="applyTexts"/>,
+    /// <paramref name="applyMoves"/>). It answers why not where a put failed, rolling back whatever it had already
+    /// applied so the command stands as it stood and may be put again; on success it stands in the other stack,
+    /// its declines and passed-over forgotten, set against when the put began. One put at a time, in the folder it
+    /// began in: another asked while one runs, or the folder left mid-put, is refused (the running one rolled
+    /// back), never interleaved or landed on another folder's history.</summary>
     public async Task<string?> PutAsync(Command command, bool redo,
         Func<IReadOnlyList<TextPart>, bool, Task<string?>> applyTexts,
         Func<IReadOnlyList<MovePart>, bool, Task<string?>> applyMoves)
     {
         List<Command> from = redo ? undone : done;
         List<Command> to = redo ? done : undone;
-        int at = from.IndexOf(command);
-        if (at < 0)
+        if (!from.Contains(command))
         {
             return "the history has let it go";
         }
+        if (putting)
+        {
+            return "another undo is under way";
+        }
+        putting = true;
         long began = Stopwatch.GetTimestamp();
-        if (await applyMoves(command.Moves, redo) is { } failedMove)
+        long atGeneration = generation;
+        bool movesApplied = false;
+        try
         {
-            return failedMove;
+            if (await applyMoves(command.Moves, redo) is { } failedMove)
+            {
+                return failedMove;
+            }
+            movesApplied = command.Moves.Count > 0;
+            if (atGeneration != generation)
+            {
+                await RollBackMovesAsync(command, redo, applyMoves);
+                return "the history has let it go";
+            }
+            if (await applyTexts(command.Texts, redo) is { } failedText)
+            {
+                if (movesApplied)
+                {
+                    await RollBackMovesAsync(command, redo, applyMoves);
+                }
+                return failedText;
+            }
+            if (atGeneration != generation || !from.Remove(command))
+            {
+                // Left mid-put (the folder changed under it) or let go meanwhile: what was applied goes back, the
+                // command stays where it was (or nowhere, as the history now stands).
+                await RollBackAsync(command, redo, applyTexts, applyMoves, movesApplied);
+                return "the history has let it go";
+            }
+            to.Add(command);
+            while (to.Count > Limit)
+            {
+                to.RemoveAt(0);
+            }
+            command.At = began;
+            command.PassedOver = null;
+            command.DeclinedIn.Clear();
+            return null;
         }
-        if (await applyTexts(command.Texts, redo) is { } failedText)
+        finally
         {
-            return failedText;
+            putting = false;
         }
-        from.RemoveAt(at);
-        to.Add(command);
-        while (to.Count > Limit)
+
+        static async Task RollBackMovesAsync(Command command, bool redo,
+            Func<IReadOnlyList<MovePart>, bool, Task<string?>> applyMoves)
         {
-            to.RemoveAt(0);
+            try
+            {
+                await applyMoves(command.Moves, !redo);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                Debug.WriteLine($"CommandHistory: undoing {command.Name}'s moves failed: {error.Message}");
+            }
         }
-        command.At = began;
-        command.PassedOver = null;
-        command.DeclinedIn.Clear();
-        return null;
+
+        static async Task RollBackAsync(Command command, bool redo,
+            Func<IReadOnlyList<TextPart>, bool, Task<string?>> applyTexts,
+            Func<IReadOnlyList<MovePart>, bool, Task<string?>> applyMoves, bool movesApplied)
+        {
+            try
+            {
+                await applyTexts(command.Texts, !redo);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                Debug.WriteLine($"CommandHistory: undoing {command.Name}'s texts failed: {error.Message}");
+            }
+            if (movesApplied)
+            {
+                await RollBackMovesAsync(command, redo, applyMoves);
+            }
+        }
     }
 
     private void Keep(Command command)
@@ -204,11 +289,12 @@ public sealed class CommandHistory
     }
 
     /// <summary>One file's text a command changed: as it was and as it is, its document where it was open, its stored
-    /// form where it was written closed (<see cref="Closed"/>), and whether putting it writes it saved
-    /// (<see cref="Saved"/>, as a rename's does).</summary>
+    /// form where it was written closed (<see cref="Closed"/>), whether putting it writes it saved
+    /// (<see cref="Saved"/>, as a rename's does), and the undo step the command itself made in it where it was open
+    /// (<see cref="Step"/>).</summary>
     public sealed class TextPart
     {
-        internal TextPart(string path, string before, string after, OpenDocument? document, FileText? closed, bool saved)
+        internal TextPart(string path, string before, string after, OpenDocument? document, FileText? closed, bool saved, object? step = null)
         {
             Path = path;
             Before = before;
@@ -216,6 +302,7 @@ public sealed class CommandHistory
             Document = document;
             Closed = closed;
             Saved = saved;
+            Step = step;
         }
 
         public string Path { get; }
@@ -231,6 +318,12 @@ public sealed class CommandHistory
 
         /// <summary>Whether putting this part writes the file saved, as a rename's edits are saved as they are applied.</summary>
         public bool Saved { get; }
+
+        /// <summary>The undo step the command itself made in this file's document, where it was open: the same object
+        /// for as long as it is that step (<see cref="TextDocument.NextUndo"/>), so Undo in that file knows the step
+        /// is its own and moves it with the whole command; null where the file was written closed. Updated where a
+        /// put had to make a new step in its place.</summary>
+        internal object? Step { get; set; }
     }
 
     /// <summary>One file or folder a command moved, from where it was to where it stands.</summary>
@@ -243,7 +336,7 @@ public sealed class CommandHistory
         private readonly CommandHistory history;
         private readonly string name;
         private readonly long started = Stopwatch.GetTimestamp();
-        private readonly Dictionary<string, (OpenDocument Document, string Before, bool Saved)> watching = new(PathNames.Comparer);
+        private readonly Dictionary<string, Watched> watching = new(PathNames.Comparer);
         private readonly List<TextPart> closed = [];
         private readonly List<MovePart> moves = [];
         private bool disposed;
@@ -255,13 +348,44 @@ public sealed class CommandHistory
         }
 
         /// <summary>Watches an open file the command changes: its text as it stands now against as it stands when the
-        /// recording ends; <paramref name="saved"/> where the command writes it saved.</summary>
+        /// recording ends (or where <see cref="AfterApplying"/> took it); <paramref name="saved"/> where the command
+        /// writes it saved.</summary>
         public void Watch(OpenDocument document, bool saved = false)
         {
             if (!watching.ContainsKey(document.Path))
             {
-                watching[document.Path] = (document, document.Text.Snapshot.ToString(), saved);
+                watching[document.Path] = new Watched(document, document.Text.Snapshot.ToString(), saved);
             }
+        }
+
+        /// <summary>Takes a watched file's text and own undo step as the command applying its edits left them, called
+        /// at once after each file is changed: where the recording goes on to await (a closed file's write), typing
+        /// in the file meanwhile is the person's own, never this command's.</summary>
+        public void AfterApplying(OpenDocument document)
+        {
+            if (watching.TryGetValue(document.Path, out Watched? watched) && ReferenceEquals(watched.Document, document))
+            {
+                watched.After = document.Text.Snapshot.ToString();
+                watched.Step = document.Text.NextUndo;
+                watched.Captured = true;
+            }
+        }
+
+        /// <summary>One watched open file: as it was, as the command left it where taken, and the step it made there.</summary>
+        private sealed class Watched(OpenDocument document, string before, bool saved)
+        {
+            public OpenDocument Document { get; } = document;
+
+            public string Before { get; } = before;
+
+            public bool Saved { get; } = saved;
+
+            public string? After { get; set; }
+
+            public object? Step { get; set; }
+
+            /// <summary>Whether <see cref="After"/> was taken by the command itself, against what stands at disposal.</summary>
+            public bool Captured { get; set; }
         }
 
         /// <summary>A closed file the command wrote: its text before (<paramref name="before"/>'s) and after
@@ -284,12 +408,13 @@ public sealed class CommandHistory
                 history.making = null;
             }
             List<TextPart> texts = [.. closed];
-            foreach ((string path, (OpenDocument document, string before, bool saved)) in watching)
+            foreach ((string path, Watched watched) in watching)
             {
-                string after = document.Text.Snapshot.ToString();
-                if (after != before)
+                string after = watched.Captured ? watched.After! : watched.Document.Text.Snapshot.ToString();
+                if (after != watched.Before)
                 {
-                    texts.Add(new TextPart(path, before, after, document, null, saved));
+                    object? step = watched.Captured ? watched.Step : watched.Document.Text.NextUndo;
+                    texts.Add(new TextPart(path, watched.Before, after, watched.Document, null, watched.Saved, step));
                 }
             }
             moves.RemoveAll(m => PathNames.Same(m.From, m.To));

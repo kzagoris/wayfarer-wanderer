@@ -449,7 +449,9 @@ public sealed partial class EditorWindow : Window
     {
         DockLayout now = ToolDock.Capture();
         StateDocument<DockLayout> persons = state.Layout;
-        persons.Set(laid is { } before && persons.IsKept ? StateFile.Merged(persons.Value, before, now) : now);
+        persons.Set(laid is { } before && persons.IsKept
+            ? StateFile.Merged(persons.Value, before, now).WithMineShownAtEachAnchor(now)
+            : now);
         laid = now;
     }
 

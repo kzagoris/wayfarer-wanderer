@@ -164,6 +164,7 @@ public sealed partial class EditorWindow
             TextSnapshot snapshot = document.Snapshot;
             int clamped = Math.Clamp(offset, 0, snapshot.Length);
             TextPosition position = snapshot.GetPosition(clamped);
+            TextRange word = sticky ? TextNavigation.WordAt(snapshot, clamped) : default;
             IReadOnlyList<Marker> problems = ProblemsAt(clamped);
             string? markdown;
             try
@@ -176,7 +177,10 @@ public sealed partial class EditorWindow
                 markdown = null;
             }
             if (ask.IsCancellationRequested || SourcePath != path || !ReferenceEquals(Editor.Document, document)
-                || !ReferenceEquals(document.Snapshot, snapshot) || (string.IsNullOrWhiteSpace(markdown) && problems.Count == 0))
+                || !ReferenceEquals(document.Snapshot, snapshot)
+                // The caret at which documentation was asked may have left its word while the server answered.
+                || CaretLeftWord(sticky, word)
+                || (string.IsNullOrWhiteSpace(markdown) && problems.Count == 0))
             {
                 if (!sticky && !ask.IsCancellationRequested)
                 {
@@ -198,14 +202,15 @@ public sealed partial class EditorWindow
                 return (parsed, parsed.IsEmpty ? null : QuickDocFooter(parsed, module));
             }, ask.Token);
             if (ask.IsCancellationRequested || SourcePath != path || !ReferenceEquals(Editor.Document, document)
-                || !ReferenceEquals(document.Snapshot, snapshot) || (doc.IsEmpty && problems.Count == 0))
+                || !ReferenceEquals(document.Snapshot, snapshot) || CaretLeftWord(sticky, word)
+                || (doc.IsEmpty && problems.Count == 0))
             {
                 return false;
             }
 
             CloseHintCard();
             quickDocTarget = (path, position);
-            quickDocOfCaret = sticky ? (snapshot, TextNavigation.WordAt(snapshot, clamped)) : null;
+            quickDocOfCaret = sticky ? (snapshot, word) : null;
             double lineTop = Editor.PointOf(clamped).Y;
             Point anchor = new(point.X, lineTop + Editor.LineHeight + 4);
             bool canGo = Language(path) is not null && (SemanticAvailable() || languageSessionInjected);
@@ -225,6 +230,18 @@ public sealed partial class EditorWindow
             }
             ask.Dispose();
         }
+    }
+
+    /// <summary>Whether a sticky (caret-asked) documentation's caret has left the word it was asked at since the ask
+    /// began: its result must not open over another word.</summary>
+    private bool CaretLeftWord(bool sticky, TextRange word)
+    {
+        if (!sticky)
+        {
+            return false;
+        }
+        int caret = Editor.Selections.Primary.Caret;
+        return caret < word.Start || caret > word.End;
     }
 
     private async Task<string?> HoverMarkdownAtAsync(string path, TextDocument document, TextPosition position, bool startServer, CancellationToken cancel)

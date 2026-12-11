@@ -441,6 +441,7 @@ public sealed partial class EditorWindow
         {
             recording.Watch(doc, saved: true);
             ApplyEditsAsOneUndo(doc, edits);
+            recording.AfterApplying(doc);
             (string? refused, _) = SaveDocumentForAgent(doc);
             if (refused is not null)
             {

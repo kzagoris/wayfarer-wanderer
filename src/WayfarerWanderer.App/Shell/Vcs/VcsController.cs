@@ -58,6 +58,10 @@ public sealed class VcsController : IDisposable
     private int opened;
     private TaskCompletionSource? opening;
 
+    /// <summary>What ends a working-tree lookup still under way: cancelled as the folder is left or another opened, so
+    /// git is not left holding the folder it looked in (on Windows, keeping it from being left alone).</summary>
+    private CancellationTokenSource? lookupStop;
+
     /// <summary>Reads go one at a time, so an older read never lands after a newer one (a save's status after the
     /// commit's); those asked for while one runs are one read when it ends, answered together, reading the history
     /// too when any of them asked for it.</summary>
@@ -326,13 +330,15 @@ public sealed class VcsController : IDisposable
     {
         UiThread.Check();
         int generation = ++opened;
+        lookupStop?.Cancel();
+        lookupStop = new CancellationTokenSource();
         TaskCompletionSource lookup = new(TaskCreationOptions.RunContinuationsAsynchronously);
         opening = lookup;
-        GitLookup found;
+        GitLookup found = new(null, null);
         try
         {
             bool trusted = WorkspaceTrust.Trusts(folder);
-            found = await Git.OpenAsync(folder);
+            found = await Git.OpenAsync(folder, lookupStop.Token);
             if (generation != opened)
             {
                 return;
@@ -340,9 +346,17 @@ public sealed class VcsController : IDisposable
             foundTrusted = trusted;
             Take(folder, found);
         }
+        catch (OperationCanceledException) when (lookupStop.IsCancellationRequested)
+        {
+            // The folder was left (or another opened) while git looked: the lookup is dropped, git ended with it.
+        }
         finally
         {
             lookup.TrySetResult();
+        }
+        if (generation != opened)
+        {
+            return;
         }
         await RefreshAsync();
         if (generation == opened && Refused is { } refused)
@@ -415,6 +429,7 @@ public sealed class VcsController : IDisposable
     {
         UiThread.Check();
         opened++;
+        lookupStop?.Cancel();
         Unwatch();
         git = null;
         Refused = null;
@@ -436,6 +451,7 @@ public sealed class VcsController : IDisposable
     {
         UiThread.Check();
         opened++;
+        lookupStop?.Cancel();
         Unwatch();
         foreach (OpenDocument document in documents.Keys.ToList())
         {
@@ -792,7 +808,16 @@ public sealed class VcsController : IDisposable
         int generation = opened;
         Git? held = git;
         bool trusted = WorkspaceTrust.Trusts(folder);
-        GitLookup found = await Git.OpenAsync(folder);
+        GitLookup found;
+        try
+        {
+            found = await Git.OpenAsync(folder, lookupStop?.Token ?? CancellationToken.None);
+        }
+        catch (OperationCanceledException) when (lookupStop?.IsCancellationRequested == true)
+        {
+            // The folder was left while git looked: nothing was taken.
+            return false;
+        }
         if (generation != opened || git != held)
         {
             return false;

@@ -308,6 +308,8 @@ public sealed partial class EditorWindow
                 {
                     recording.Watch(open);
                     ApplyEditsAsOneUndo(open, plan.Edits);
+                    // Taken now, not at disposal: closed writes await below, and typing here meanwhile is not the replace's.
+                    recording.AfterApplying(open);
                     changed.Add(plan.Path);
                 }
             }
@@ -336,6 +338,7 @@ public sealed partial class EditorWindow
                 }
                 recording.Watch(open);
                 ApplyEditsAsOneUndo(open, plan.Edits);
+                recording.AfterApplying(open);
                 changed.Add(plan.Path);
             }
         }

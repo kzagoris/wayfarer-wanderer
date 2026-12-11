@@ -487,6 +487,9 @@ public sealed class QuickDocCard
             steppedAt = target.Link;
             block.SteppedLink = target.Link;
             ScrollLinkIntoSight(block, target.Link);
+            // Back to the card itself: a button stepped from keeps the keys otherwise, and its Enter (its own
+            // action) runs before the card's handler that follows the stepped-to link.
+            frame.Focus();
         }
         else if (target.Button is { } button)
         {

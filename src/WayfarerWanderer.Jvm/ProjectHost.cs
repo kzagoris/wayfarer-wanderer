@@ -175,8 +175,12 @@ public sealed class JvmProjectHost : IAsyncDisposable
         _ = Task.Run(() => host.ReadAsync(output));
         _ = Task.Run(() => host.ReadErrorsAsync(ChildProcesses.Errors(process)));
         _ = Task.Run(() => host.WatchAsync(host.watching.Token));
-        host.memory = HelperWatchdog.Watch(process, "JVM project host", over => UnawaitedWork.Observe(ProjectHosts.EndHeldTooMuchAsync(host, over)),
-            options.MemoryBound);
+        host.memory = HelperWatchdog.Watch(process, "JVM project host", over =>
+        {
+            // EndHeldTooMuchAsync ends the host before its first await: observed, and ended, by the time it returns.
+            UnawaitedWork.Observe(ProjectHosts.EndHeldTooMuchAsync(host, over));
+            return true;
+        }, options.MemoryBound);
         return host;
     }
 

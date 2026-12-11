@@ -1,7 +1,10 @@
-// From Passenger 914d39e52 src/Passenger.App/PointerTips.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 914d39e52 src/Passenger.App/PointerTips.cs, MIT (notices/Passenger/LICENSE), with the overlay
+// host's pointer moves heard too (Passenger's later PointerTips): a tip in an overlay host (Linux) is not under the
+// top level's own pointer moves, and would open at a stale place without them.
 using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Primitives.PopupPositioning;
 using Avalonia.Data;
 using Avalonia.Input;
@@ -29,6 +32,16 @@ public static class PointerTips
     {
         InputElement.PointerMovedEvent.AddClassHandler<TopLevel>(
             (top, e) => Pointers.GetValue(top, static _ => new StrongBox<Point>()).Value = e.GetPosition(top), RoutingStrategies.Tunnel, handledEventsToo: true);
+        // A tip opens in an overlay host on Linux, outside the top level's own moves: its pointer is the last over
+        // the host, in the top level's coordinates, so the tip opens where the pointer now stands.
+        InputElement.PointerMovedEvent.AddClassHandler<OverlayPopupHost>(
+            (host, e) =>
+            {
+                if (TopLevel.GetTopLevel(host) is { } top)
+                {
+                    Pointers.GetValue(top, static _ => new StrongBox<Point>()).Value = e.GetPosition(top);
+                }
+            }, RoutingStrategies.Tunnel, handledEventsToo: true);
         ToolTip.ToolTipOpeningEvent.AddClassHandler<Control>(Opening);
         ToolTip.IsOpenProperty.Changed.AddClassHandler<Control>((host, change) =>
         {

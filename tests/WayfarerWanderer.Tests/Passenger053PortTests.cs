@@ -12,8 +12,10 @@ using Passenger.Editor;
 using Passenger.Text;
 using WayfarerWanderer.App;
 using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.App.Shell.Docking;
 using WayfarerWanderer.App.Shell.History;
 using WayfarerWanderer.App.Shell.Navigation;
+using WayfarerWanderer.App.Shell.State;
 using WayfarerWanderer.App.Shell.Vcs;
 
 namespace WayfarerWanderer.Tests;
@@ -326,6 +328,260 @@ public sealed class Passenger053PortTests : IDisposable
         File.WriteAllText(tracked, "package demo;\n\nclass A { int x; }\n");
         await controller.FolderChangedAsync(gitMoved: false, [tracked]).WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
         Assert.True(controller.StatusReads > reads);
+    }
+
+    [AvaloniaFact]
+    public async Task UndoInAChangedTabTakesTheWholeReplaceBack()
+    {
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            string a = Path.Combine(root, "src/main/java/demo/A.java");
+            string b = Path.Combine(root, "src/main/java/demo/B.java");
+            window.OpenSource(a);
+            await ReplaceHelloAsync(window);
+            Assert.Contains("bye", Standing(window, a), StringComparison.Ordinal);
+
+            // Undo in A itself, a file the replace changed: the whole command is asked and taken back, not A's
+            // part alone as its own step (the command was timestamped before its own edit in A).
+            window.Editor.Focus();
+            window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, null);
+            Control asked = Assert.IsAssignableFrom<Control>(window.Asking);
+            Assert.Contains(Words(asked), w => w.Contains("Replace in Files", StringComparison.Ordinal));
+            Click(Buttons(asked).First(btn => Equals(btn.Content, "Undo")));
+            await UntilAsync(() => Standing(window, a).Contains("hello", StringComparison.Ordinal)
+                && File.ReadAllText(b).Contains("hello", StringComparison.Ordinal));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task UndoRefusesWhenATabClosedFileWasChangedOnDisk()
+    {
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            string a = Path.Combine(root, "src/main/java/demo/A.java");
+            string b = Path.Combine(root, "src/main/java/demo/B.java");
+            string c = Path.Combine(root, "src/main/java/demo/C.java");
+            window.OpenSource(a);
+            window.OpenSource(b);
+            await ReplaceHelloAsync(window);
+            Assert.Contains("bye", Standing(window, b), StringComparison.Ordinal);
+
+            // B's tab closes, and B changes on disk: the retained document must not validate a put over it.
+            window.OpenSource(b);
+            Assert.True(window.CloseTab(window.ShownDocument!));
+            Assert.Null(window.FindOpenDocument(b));
+            File.WriteAllText(b, "package demo;\n\nclass B { String greeting = \"elsewhere\"; }\n");
+
+            window.OpenSource(c);
+            window.Editor.Focus();
+            window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, null);
+            Settle(window);
+            // Refused at once, no question asked (the Find popup is still up, but no Undo question replaces it).
+            Assert.Contains("Cannot undo Replace in Files", window.StatusText ?? string.Empty, StringComparison.Ordinal);
+            Assert.Contains("B.java changed since", window.StatusText ?? string.Empty, StringComparison.Ordinal);
+            Assert.Contains("bye", Standing(window, a), StringComparison.Ordinal);
+            Assert.Contains("elsewhere", File.ReadAllText(b), StringComparison.Ordinal);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task AFailedUndoAfterOneFileUndonePutsItBackAndMayBeTriedAgain()
+    {
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            string a = Path.Combine(root, "src/main/java/demo/A.java");
+            string b = Path.Combine(root, "src/main/java/demo/B.java");
+            string c = Path.Combine(root, "src/main/java/demo/C.java");
+            window.OpenSource(a);
+            await ReplaceHelloAsync(window);
+
+            // A cannot take its part back (its text is read-only now): B, put first (closed), goes back to as the
+            // replace left it, and the command stands to be put again once A can.
+            TextDocument aText = window.FindOpenDocument(a)!;
+            aText.IsReadOnly = true;
+            window.OpenSource(c);
+            window.Editor.Focus();
+            window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, null);
+            Control asked = Assert.IsAssignableFrom<Control>(window.Asking);
+            Click(Buttons(asked).First(btn => Equals(btn.Content, "Undo")));
+            await UntilAsync(() => (window.StatusText ?? string.Empty).StartsWith("Cannot undo", StringComparison.Ordinal));
+            Assert.Contains("bye", Standing(window, a), StringComparison.Ordinal);
+            Assert.Contains("bye", File.ReadAllText(b), StringComparison.Ordinal);
+
+            aText.IsReadOnly = false;
+            window.OpenSource(a);
+            window.Editor.Focus();
+            window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, null);
+            Control askedAgain = Assert.IsAssignableFrom<Control>(window.Asking);
+            Click(Buttons(askedAgain).First(btn => Equals(btn.Content, "Undo")));
+            await UntilAsync(() => Standing(window, a).Contains("hello", StringComparison.Ordinal)
+                && File.ReadAllText(b).Contains("hello", StringComparison.Ordinal));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task QuickDocumentationTabFromAButtonToALinkKeepsEnterForTheLink()
+    {
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            window.OpenSource(Path.Combine(root, "src/main/java/demo/A.java"));
+            Settle(window);
+            QuickDoc doc = QuickDocParser.Parse("See [the docs](https://example.com/docs) here.", "java");
+            Uri? followed = null;
+            QuickFix? chosen = null;
+            window.QuickDocCard.LinkClicked += uri => followed = uri;
+            window.QuickDocCard.FixChosen += fix => chosen = fix;
+            Point at = window.Editor.PointOf(0);
+            Marker problem = new(new TextRange(0, 5), MarkerKind.Error, "Broken");
+            window.QuickDocCard.Show(doc, new Point(at.X, at.Y + window.Editor.LineHeight + 4), at.Y, sticky: true,
+                problems: [problem]);
+            window.QuickDocCard.ShowFixes([new QuickFix("Fix it", "quickfix", true, window.SourcePath!, window.Editor.Document.Snapshot, [])], null);
+            Settle(window);
+            window.QuickDocCard.TakeKeys();
+
+            // On to the fix button first (the problems stand above the documentation), which takes the keys itself.
+            window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+            Assert.IsAssignableFrom<Button>(window.FocusManager?.GetFocusedElement());
+            // On to the link: the keys are the card's again, not the button's left behind.
+            window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+            Assert.Equal(new Uri("https://example.com/docs"), window.QuickDocCard.SteppedLinkTarget);
+            Assert.IsNotType<Button>(window.FocusManager?.GetFocusedElement());
+            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            Assert.Equal(new Uri("https://example.com/docs"), followed);
+            Assert.Null(chosen);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task FindRowsCycleThroughMatchesOnALine()
+    {
+        FindToolWindow find = new();
+        List<SearchMatch> chosen = [];
+        find.MatchChosen += (_, match) => chosen.Add(match);
+        SearchMatch[] matches =
+        [
+            new("/repo/A.java", 3, 0, 5, "hello and hello and hello"),
+            new("/repo/A.java", 3, 10, 5, "hello and hello and hello"),
+            new("/repo/A.java", 3, 20, 5, "hello and hello and hello"),
+            new("/repo/A.java", 4, 0, 5, "hello"),
+        ];
+        find.Show("hello", new FilesFound(matches, []), "/repo");
+        find.OpenSelected();
+        find.OpenSelected();
+        find.OpenSelected();
+        find.OpenSelected();
+        Assert.Equal([0, 10, 20, 0], chosen.Select(m => m.Column));
+        find.OpenSelected(previous: true);
+        Assert.Equal(20, chosen[^1].Column);
+    }
+
+    [AvaloniaFact]
+    public void BuildTrimmingKeepsTheSelectedLineAndRaisesOneChange()
+    {
+        BuildToolWindow build = new();
+        for (int i = 0; i <= BuildToolWindow.MostLines; i++)
+        {
+            build.Output.Add($"line {i}");
+        }
+        ListBox lines = build.GetLogicalDescendants().OfType<ListBox>().First();
+        lines.SelectedItem = "line 5000";
+        List<System.Collections.Specialized.NotifyCollectionChangedAction> actions = [];
+        build.Output.CollectionChanged += (_, e) => actions.Add(e.Action);
+
+        build.Append("trigger");
+
+        int kept = BuildToolWindow.MostLines - (BuildToolWindow.MostLines / 16);
+        Assert.Equal(kept, build.Output.Count);
+        Assert.Equal("trigger", build.Output[^1]);
+        // The new line's own adding, then the trim as one reset: no per-line removals and addings back.
+        Assert.Equal([
+            System.Collections.Specialized.NotifyCollectionChangedAction.Add,
+            System.Collections.Specialized.NotifyCollectionChangedAction.Reset], actions);
+        Assert.Equal("line 5000", lines.SelectedItem as string);
+    }
+
+    [Fact]
+    public void TwoWindowsShowingDifferentToolsAtOneAnchorMergeToTheLatestChoice()
+    {
+        DockLayout At(bool buildShown, bool testsShown) => new()
+        {
+            Windows = new Dictionary<string, DockedWindow>
+            {
+                ["Build"] = new(ToolAnchor.BottomLeft, 0, buildShown),
+                ["Tests"] = new(ToolAnchor.BottomLeft, 1, testsShown),
+            },
+        };
+        DockLayout from = At(false, false);
+        DockLayout disk = StateFile.Merged(from, from, At(true, false));
+        DockLayout merged = StateFile.Merged(disk, from, At(false, true));
+        // Merged value by value, both stand shown; as one choice per anchor, the latest (Tests) is the one shown.
+        DockLayout kept = merged.WithMineShownAtEachAnchor(At(false, true));
+        Assert.False(kept.Windows["Build"].Shown);
+        Assert.True(kept.Windows["Tests"].Shown);
+    }
+
+    [AvaloniaFact]
+    public async Task LocalHistoryRenameStaysPairedWhenItsSourceWaitsItsTurn()
+    {
+        string source = Write("src/main/java/demo/History.java", "package demo;\n\nclass History { int one; }\n");
+        string moved = Path.Combine(root, "src/main/java/demo/HistoryRenamed.java");
+        LocalHistory history = LocalHistory.Open(root, state, new HistoryKeeping());
+        TimeSpan was = LocalHistory.ReadAgainAfter;
+        LocalHistory.ReadAgainAfter = TimeSpan.FromMilliseconds(300);
+        try
+        {
+            history.Looked(source, File.ReadAllBytes(source));
+            await SettledAsync(history);
+            // An external change, kept now: a rename straight after has its source paced (deferred to its turn).
+            string second = "package demo;\n\nclass History { int two; }\n";
+            File.WriteAllText(source, second);
+            history.Noticed([source], []);
+            await UntilAsync(() => history.Snapshot().Events.Any(e => e.Kind == HistoryKind.Changed
+                && PathNames.Same(e.Path!, source) && e.After == LocalHistory.Hash(System.Text.Encoding.UTF8.GetBytes(second))));
+            File.Move(source, moved);
+            history.Noticed([source, moved], [moved]);
+            await UntilAsync(() => history.Snapshot().Events.Any(e => e.Kind == HistoryKind.Moved
+                && PathNames.Same(e.Path!, source) && PathNames.Same(e.To!, moved)));
+            IReadOnlyList<HistoryEvent> events = history.Snapshot().Events;
+            Assert.Single(events, e => e.Kind == HistoryKind.Moved);
+            Assert.DoesNotContain(events, e => e.Kind == HistoryKind.Created && PathNames.Same(e.Path!, moved));
+            Assert.DoesNotContain(events, e => e.Kind == HistoryKind.Deleted && PathNames.Same(e.Path!, source));
+        }
+        finally
+        {
+            LocalHistory.ReadAgainAfter = was;
+            history.Release();
+        }
+    }
+
+    /// <summary>Replace in Files over the fixture's files (A open, B closed), as the cross-file Undo tests ask it.</summary>
+    private async Task ReplaceHelloAsync(EditorWindow window)
+    {
+        FindInFilesPopup popup = window.ShowFindInFiles(replace: true)!;
+        popup.Text = "hello";
+        await Searched(popup);
+        string replaced = await window.ReplaceInFilesAsync(popup.Query, "bye", popup.Matches);
+        Assert.Contains("Replaced", replaced, StringComparison.Ordinal);
     }
 
     /// <summary>A file's text as it stands: its open editor's where it is open (a replace there is not saved), else the disk's.</summary>

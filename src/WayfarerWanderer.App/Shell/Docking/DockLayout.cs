@@ -35,6 +35,27 @@ public sealed record DockLayout : IStateDocument<DockLayout>
         BottomHeight = Size(BottomHeight),
     };
 
+    /// <summary>This layout (another window's merged keeping of the person's), with the docked tool
+    /// <paramref name="mine"/> shows at each anchor as the one shown there: which tool an anchor shows is one choice,
+    /// not each tool's own, or two windows opening different tools at one anchor independently would each keep theirs
+    /// shown, and the next folder would resolve between them by order instead of by the latest choice. Where
+    /// <paramref name="mine"/> shows none at an anchor, what stands there stays.</summary>
+    public DockLayout WithMineShownAtEachAnchor(DockLayout mine)
+    {
+        Dictionary<string, DockedWindow> windows = new(Windows);
+        foreach (IGrouping<ToolAnchor, KeyValuePair<string, DockedWindow>> anchor in mine.Windows
+            .Where(w => w.Value.Shown && w.Value.Mode == ToolMode.Docked).GroupBy(w => w.Value.Anchor))
+        {
+            string chosen = anchor.OrderBy(w => w.Value.Order).First().Key;
+            foreach (string other in windows.Where(w => w.Key != chosen && w.Value.Shown
+                && w.Value.Mode == ToolMode.Docked && w.Value.Anchor == anchor.Key).Select(w => w.Key).ToList())
+            {
+                windows[other] = windows[other] with { Shown = false };
+            }
+        }
+        return this with { Windows = windows };
+    }
+
     private static double Size(double value) => value is >= 0 and <= LargestArea ? value : 0;
 }
 

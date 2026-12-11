@@ -11,7 +11,9 @@ namespace WayfarerWanderer.App;
 
 /// <summary>The Find tool window: keeps Find in Files results when Settings keeps them in the Find window, so each match
 /// can be visited without running the search again, narrowed by its filter. A line with matches is listed once, every
-/// match on it bold (<see cref="MarkedCode"/>), the line cut around its first match where it runs long.</summary>
+/// match on it bold (<see cref="MarkedCode"/>), the line cut around its first match where it runs long; opening a
+/// listed line goes to its next match on that line (Enter again, or double-click again, to the one after it, round;
+/// Shift+Enter to the one before), so matches after the first on a line are reached too.</summary>
 public sealed class FindToolWindow : UserControl
 {
     private readonly TextBlock summary = new() { Classes = { StyleClasses.Muted, StyleClasses.Caption }, VerticalAlignment = VerticalAlignment.Center };
@@ -31,14 +33,14 @@ public sealed class FindToolWindow : UserControl
         {
             if (e.Key == Key.Enter)
             {
-                OpenSelected();
+                OpenSelected(previous: e.KeyModifiers.HasFlag(KeyModifiers.Shift));
                 e.Handled = true;
             }
         };
         ReusedRows.Use(list, MakeRow);
 
         Border header = FilterBar.Of(summary, Filter);
-        rows.Over(Filter, list, OpenSelected);
+        rows.Over(Filter, list, () => OpenSelected());
         Content = new DockPanel { Children = { header, list } };
     }
 
@@ -103,17 +105,32 @@ public sealed class FindToolWindow : UserControl
         rows.Use([]);
     }
 
-    public void OpenSelected()
+    /// <summary>Opens the selected line's next match (its previous, given true), round its matches: the row stands
+    /// for every match on its line, so opening it again goes to the next one, and the last wraps to the first.</summary>
+    public void OpenSelected(bool previous = false)
     {
-        if (list.SelectedItem is Row row)
+        if (list.SelectedItem is Row row && row.Line.Matches.Count > 0)
         {
-            MatchChosen?.Invoke(this, row.Line.First);
+            int count = row.Line.Matches.Count;
+            int at = previous
+                ? (row.Opened - 1 + count) % count
+                : (row.Opened + 1) % count;
+            row.Opened = at;
+            MatchChosen?.Invoke(this, row.Line.Matches[at]);
         }
     }
 
-    /// <summary>One line with matches: its line, its file as shown, and what the filter looks for in it.</summary>
-    private sealed record Row(SearchLine Line, string RelativePath)
+    /// <summary>One line with matches: its line, its file as shown, what the filter looks for in it, and which of its
+    /// matches was opened last (-1 for none yet).</summary>
+    private sealed class Row(SearchLine line, string relativePath)
     {
+        public SearchLine Line { get; } = line;
+
+        public string RelativePath { get; } = relativePath;
+
+        /// <summary>The match on the line last opened, by its place among the line's: the next opening goes after it.</summary>
+        public int Opened { get; set; } = -1;
+
         public string Said => $"{RelativePath}:{Line.Line + 1}:{Line.First.Column + 1}  {Line.LineText.Trim()}";
     }
 }

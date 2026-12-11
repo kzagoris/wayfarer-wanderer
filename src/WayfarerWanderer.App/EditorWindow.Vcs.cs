@@ -29,6 +29,10 @@ public sealed partial class EditorWindow
     /// <summary>The folder's paths changed since Git was last asked, which its next read is told: a change of what git
     /// ignores alone asks none.</summary>
     private readonly HashSet<string> treePaths = new(PathNames.Comparer);
+
+    /// <summary>Whether the folder watcher lost changes (its buffer overflowed): the paths it kept meanwhile are
+    /// incomplete, so the next read is a full one, told no paths at all. Under <see cref="treePaths"/>' lock.</summary>
+    private bool treeOverflow;
     private readonly TextBlock statusText = new() { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly GitBranchWidget branchButton = new();
 
@@ -78,11 +82,13 @@ public sealed partial class EditorWindow
     {
         treeQuiet = new Timer(_ => UiThread.Post(() =>
         {
-            List<string> paths;
+            List<string>? paths;
             lock (treePaths)
             {
-                paths = [.. treePaths];
+                // Changes lost to an overflow: what was kept is not what changed, so Git reads the whole tree.
+                paths = treeOverflow ? null : [.. treePaths];
                 treePaths.Clear();
+                treeOverflow = false;
             }
             IdeErrors.Observe(Vcs.FolderChangedAsync(gitMoved: false, paths));
         }));
@@ -288,12 +294,22 @@ public sealed partial class EditorWindow
             workingTree.Deleted += heard;
             workingTree.Renamed += (_, e) =>
             {
+                // Both ends: the destination alone may sit in a folder git ignores while the tracked source's
+                // leaving it is the change Git must read.
+                TreeChanged(e.OldFullPath, root);
                 TreeChanged(e.FullPath, root);
                 // Local History hears a move as its old path gone and its new one come.
                 HeardForHistory(e.OldFullPath, came: false);
                 HeardForHistory(e.FullPath, came: true);
             };
-            workingTree.Error += (_, _) => treeQuiet?.Change(TreeQuiet, Timeout.InfiniteTimeSpan);
+            workingTree.Error += (_, _) =>
+            {
+                lock (treePaths)
+                {
+                    treeOverflow = true;
+                }
+                treeQuiet?.Change(TreeQuiet, Timeout.InfiniteTimeSpan);
+            };
             workingTree.EnableRaisingEvents = true;
         }
         catch (Exception error) when (error is IOException or ArgumentException or PlatformNotSupportedException or UnauthorizedAccessException)

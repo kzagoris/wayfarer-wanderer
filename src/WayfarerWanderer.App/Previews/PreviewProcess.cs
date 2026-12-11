@@ -49,8 +49,9 @@ public class PreviewProcess<TRequest> : IPreviewTransport<TRequest> where TReque
         this.process = process;
         memory = helper is null ? null : HelperWatchdog.Watch(process, helper, over =>
         {
-            stoppedFor = over.Message + ", and was stopped; the next drawing starts it again";
             ChildProcesses.Kill(process);
+            stoppedFor = over.Message + ", and was stopped; the next drawing starts it again";
+            return true;
         });
         Task heard = ChildProcesses.Hear(process, Heard, line =>
         {

@@ -59,14 +59,26 @@ public sealed partial class EditorWindow
         return true;
     }
 
+    /// <summary>The document open now for a part: the one it was changed in while that tab still stands, else the one
+    /// open at its path now; null where the file is closed (its tab let go, or never opened), to be read from disk.</summary>
+    private OpenDocument? OpenNow(CommandHistory.TextPart part) =>
+        part.Document is { } doc && documents.Values.Contains(doc) ? doc : documents.GetValueOrDefault(part.Path);
+
+    /// <summary>Whether the folder this Undo began in is still the open one.</summary>
+    private bool StillInFolder(ProjectSession? session, long generation) =>
+        ReferenceEquals(Session, session) && WorkspaceGeneration == generation;
+
     /// <summary>Takes a command back (or makes it again), asked first. Reached from an editor of a file it left:
     /// declined, that editor takes its file's own step at once and passes the command over from then on; refused, the
-    /// same, so a file's own steps stay its own to take.</summary>
+    /// same, so a file's own steps stay its own to take. Tied to the folder it began in: left while the question or
+    /// the put runs, the put is rolled back by <see cref="CommandHistory.PutAsync"/> and nothing lands here.</summary>
     private async Task UndoCommandAsync(CommandHistory.Command command, bool redo, OpenDocument document)
     {
+        ProjectSession? session = Session;
+        long generation = WorkspaceGeneration;
         string verb = redo ? "Redo" : "Undo";
         bool left = !CommandHistory.Changed(command, document);
-        if (Commands.Blocked(command, redo) is { } changed)
+        if (Commands.Blocked(command, redo, OpenNow) is { } changed)
         {
             StatusText = $"Cannot {(redo ? "redo" : "undo")} {command.Name}: {changed}";
             if (left)
@@ -85,8 +97,12 @@ public sealed partial class EditorWindow
             }
             return;
         }
+        if (!StillInFolder(session, generation))
+        {
+            return;
+        }
         // Asked again, as a file may have changed while the question was open.
-        if (Commands.Blocked(command, redo) is { } since)
+        if (Commands.Blocked(command, redo, OpenNow) is { } since)
         {
             StatusText = $"Cannot {(redo ? "redo" : "undo")} {command.Name}: {since}";
             if (left)
@@ -96,6 +112,10 @@ public sealed partial class EditorWindow
             return;
         }
         string? failed = await Commands.PutAsync(command, redo, ApplyCommandTextsAsync, ApplyCommandMovesAsync);
+        if (!StillInFolder(session, generation))
+        {
+            return;
+        }
         if (failed is not null)
         {
             StatusText = $"Cannot {(redo ? "redo" : "undo")} {command.Name}: {failed}";
@@ -127,37 +147,81 @@ public sealed partial class EditorWindow
     /// <summary>The shown editor's own Undo or Redo step, as its keys would take it.</summary>
     private void StepOwn(bool redo) => Editor.TryExecute(redo ? Passenger.Editor.EditorActions.Redo : Passenger.Editor.EditorActions.Undo);
 
-    /// <summary>A command's texts put to what they were (or made again): an open file's as one edit of its own, saved
-    /// where the command saved it; a closed file's written in its own storage, off the window's thread.</summary>
+    /// <summary>One text part put by <see cref="ApplyCommandTextsAsync"/>, kept so a failure later in the same put
+    /// can put it back: the part, its document where it was open, and whether its own step was moved to put it.</summary>
+    private sealed record AppliedText(CommandHistory.TextPart Part, OpenDocument? Open, bool Stepped);
+
+    /// <summary>A command's texts put to what they were (or made again), each revalidated against what stands now
+    /// immediately before it is written: an open file's by moving the step the command made in it where that step is
+    /// still its next (else as one edit of its own, recorded as the part's step), saved where the command saved it;
+    /// a closed file's by writing the text on disk, in its own storage, off the window's thread, only where that text
+    /// is still as the command left it. Where a later part fails, the parts already put go back as they were, so no
+    /// put half-lands.</summary>
     private async Task<string?> ApplyCommandTextsAsync(IReadOnlyList<CommandHistory.TextPart> parts, bool redo)
     {
-        List<string> changed = [];
+        List<AppliedText> applied = [];
+        async Task<string?> FailAsync(string why)
+        {
+            await RollBackTextsAsync(applied, redo);
+            if (applied.Count > 0)
+            {
+                CameOrWent([.. applied.Select(a => a.Part.Path)]);
+            }
+            return why;
+        }
+
         foreach (CommandHistory.TextPart part in parts)
         {
             string target = redo ? part.After : part.Before;
-            if (part.Document is { } doc && documents.Values.Contains(doc))
+            string wanted = redo ? part.Before : part.After;
+            if (OpenNow(part) is { } doc)
             {
+                if (doc.Text.Snapshot.ToString() != wanted)
+                {
+                    return await FailAsync(doc.Text.Snapshot.ToString() == target
+                        ? $"{Path.GetFileName(part.Path)} is already as {(redo ? "redone" : "undone")}"
+                        : $"{Path.GetFileName(part.Path)} changed since");
+                }
                 if (doc.Text.Snapshot.ToString() != target)
                 {
-                    ApplyEditsAsOneUndo(doc, [new TextEdit(0, doc.Text.Snapshot.Length, target)]);
+                    bool stepped = MoveOwnStep(doc, part, redo);
+                    if (!stepped)
+                    {
+                        ApplyEditsAsOneUndo(doc, [new TextEdit(0, doc.Text.Snapshot.Length, target)]);
+                        part.Step = doc.Text.NextUndo;
+                    }
+                    AppliedText put = new(part, doc, stepped);
+                    applied.Add(put);
+                    if (doc.Text.Snapshot.ToString() != target)
+                    {
+                        return await FailAsync($"{Path.GetFileName(part.Path)} could not be {(redo ? "redone" : "undone")}");
+                    }
                     if (part.Saved)
                     {
                         (string? refused, _) = SaveDocumentForAgent(doc);
                         if (refused is not null)
                         {
-                            return $"{doc.Name} ({refused})";
+                            return await FailAsync($"{doc.Name} ({refused})");
                         }
                     }
-                    changed.Add(doc.Path);
                 }
             }
-            else if ((part.Closed ?? FileText.Load(part.Path)) is { } stored)
+            else
             {
-                string? failed = await BackgroundWork.Run(() =>
+                string? failure = await BackgroundWork.Run(() =>
                 {
+                    FileText? standing = FileText.Load(part.Path);
+                    if (standing is null)
+                    {
+                        return "gone";
+                    }
+                    if (standing.Text != wanted)
+                    {
+                        return "changed";
+                    }
                     try
                     {
-                        FileText.SaveOver(part.Path, stored, target);
+                        FileText.SaveOver(part.Path, standing, target);
                         return null;
                     }
                     catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -165,34 +229,130 @@ public sealed partial class EditorWindow
                         return error.Message;
                     }
                 }, CancellationToken.None);
-                if (failed is not null)
+                if (failure is not null)
                 {
-                    return $"{Path.GetFileName(part.Path)} ({failed})";
+                    return await FailAsync(failure == "gone"
+                        ? $"{Path.GetFileName(part.Path)} is gone or cannot be read"
+                        : failure == "changed"
+                            ? $"{Path.GetFileName(part.Path)} changed since"
+                            : $"{Path.GetFileName(part.Path)} ({failure})");
                 }
-                changed.Add(part.Path);
+                applied.Add(new AppliedText(part, null, false));
+            }
+        }
+        if (applied.Count > 0)
+        {
+            CameOrWent([.. applied.Select(a => a.Part.Path)]);
+        }
+        return null;
+
+        // Moves the part's own step where it is still the next to undo (to redo), as the shown editor's own Undo
+        // does where it shows the file: the same step travels with the whole command either way.
+        bool MoveOwnStep(OpenDocument doc, CommandHistory.TextPart part, bool again)
+        {
+            object? next = again ? doc.Text.NextRedo : doc.Text.NextUndo;
+            if (part.Step is null || !ReferenceEquals(next, part.Step))
+            {
+                return false;
+            }
+            if (ReferenceEquals(Editor.Document, doc.Text))
+            {
+                Editor.TryExecute(again ? Passenger.Editor.EditorActions.Redo : Passenger.Editor.EditorActions.Undo);
+            }
+            else if (again)
+            {
+                doc.Text.Redo();
             }
             else
             {
-                return $"{Path.GetFileName(part.Path)} is gone or cannot be read";
+                doc.Text.Undo();
             }
+            return true;
         }
-        if (changed.Count > 0)
-        {
-            CameOrWent(changed);
-        }
-        return null;
     }
 
-    /// <summary>A command's moves moved back (or again), its open files following each as an Explorer move's do.</summary>
+    /// <summary>Puts texts already put by a failed put back as they were (the other way), best effort: an open file's
+    /// step moved back where it was moved, else one edit of its own; a closed file's written back on disk.</summary>
+    private async Task RollBackTextsAsync(IReadOnlyList<AppliedText> applied, bool redo)
+    {
+        for (int i = applied.Count - 1; i >= 0; i--)
+        {
+            AppliedText put = applied[i];
+            string back = redo ? put.Part.Before : put.Part.After;
+            try
+            {
+                if (put.Open is { } doc)
+                {
+                    if (put.Stepped)
+                    {
+                        if (ReferenceEquals(Editor.Document, doc.Text))
+                        {
+                            Editor.TryExecute(redo ? Passenger.Editor.EditorActions.Undo : Passenger.Editor.EditorActions.Redo);
+                        }
+                        else if (redo)
+                        {
+                            doc.Text.Undo();
+                        }
+                        else
+                        {
+                            doc.Text.Redo();
+                        }
+                    }
+                    else if (doc.Text.Snapshot.ToString() != back)
+                    {
+                        ApplyEditsAsOneUndo(doc, [new TextEdit(0, doc.Text.Snapshot.Length, back)]);
+                        put.Part.Step = doc.Text.NextUndo;
+                    }
+                }
+                else
+                {
+                    string path = put.Part.Path;
+                    await BackgroundWork.Run(() =>
+                    {
+                        if (FileText.Load(path) is { } standing && standing.Text != back)
+                        {
+                            try
+                            {
+                                FileText.SaveOver(path, standing, back);
+                            }
+                            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                            {
+                                IdeErrors.Write($"Undo: {Path.GetFileName(path)} could not be put back: {error.Message}");
+                            }
+                        }
+                        return true;
+                    }, CancellationToken.None);
+                }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                IdeErrors.Write($"Undo: {Path.GetFileName(put.Part.Path)} could not be put back: {error.Message}");
+            }
+        }
+    }
+
+    /// <summary>A command's moves moved back (or again), its open files following each as an Explorer move's do; where
+    /// a later move fails, the moves already made go back, so no put half-lands.</summary>
     private Task<string?> ApplyCommandMovesAsync(IReadOnlyList<CommandHistory.MovePart> parts, bool redo)
     {
+        List<CommandHistory.MovePart> applied = [];
         foreach (CommandHistory.MovePart move in parts)
         {
             (string from, string to) = redo ? (move.From, move.To) : (move.To, move.From);
             if (MoveOnDisk(from, to) is { } why)
             {
+                for (int i = applied.Count - 1; i >= 0; i--)
+                {
+                    CommandHistory.MovePart done = applied[i];
+                    MoveOnDisk(redo ? done.To : done.From, redo ? done.From : done.To);
+                }
+                if (applied.Count > 0)
+                {
+                    CameOrWent([.. applied.SelectMany(m => new[] { m.From, m.To })]);
+                }
                 return Task.FromResult<string?>($"{Path.GetFileName(to)} ({why})");
             }
+            applied.Add(move);
             CameOrWent([from, to]);
         }
         return Task.FromResult<string?>(null);

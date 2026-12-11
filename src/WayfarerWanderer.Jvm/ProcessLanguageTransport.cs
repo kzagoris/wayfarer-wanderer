@@ -118,12 +118,14 @@ public sealed class ProcessLanguageTransport : ILanguageTransport
         listening?.Invoke(line);
     }
 
-    /// <summary>The server held more memory than a helper may: said as its last word, then killed, so its end says why.</summary>
-    private void HeldTooMuch(HelperOverMemory held)
+    /// <summary>The server held more memory than a helper may: killed, then said as its last word, so its end says why;
+    /// true where it was ended, told to the watchdog so a failed kill is asked again at its next look.</summary>
+    private bool HeldTooMuch(HelperOverMemory held)
     {
+        Kill();
         Volatile.Write(ref overMemory, held);
         Heard(held.Message + ", and was stopped.");
-        Kill();
+        return true;
     }
 
     private async Task ReadAsync()

@@ -19,8 +19,9 @@ public sealed record HelperOverMemory(string Helper, int ProcessId, long Held, l
 /// <summary>Watches Wayfarer's long-lived helper processes through <see cref="HelperMemory"/> (every 15 seconds, on its own
 /// timer): one holding more than <see cref="Bound"/> is ended by its owner, said once (<see cref="Ended"/>), and started
 /// again by whoever needs it next, rather than left to take the machine down. Any thread. Wiring adapted from Passenger
-/// 213a9ba5 src/Passenger.Lsp/LanguageServer.cs and src/Passenger.Workspace/ProjectHost.cs, MIT: its Watch answers
-/// whether the owner ended the helper, so a failed end asks again at the next look (#2937).</summary>
+/// 213a9ba5 src/Passenger.Lsp/LanguageServer.cs and src/Passenger.Workspace/ProjectHost.cs, MIT: <see cref="Watch"/>'s
+/// owner answers whether it ended the helper, so a failed end is asked again at the next look and <see cref="Ended"/>
+/// is raised only where the end held (#2937).</summary>
 public static class HelperWatchdog
 {
     /// <summary>The variable that gives <see cref="Bound"/> in megabytes, for a machine that needs another; a value there
@@ -52,9 +53,10 @@ public static class HelperWatchdog
 
     /// <summary>Watches <paramref name="process"/>, named <paramref name="helper"/> as a person reads it ("Java language
     /// server"): the first look that finds it past <paramref name="bound"/> (<see cref="Bound"/> by default) calls
-    /// <paramref name="end"/>, which ends it, then raises <see cref="Ended"/>, once. Disposed, or the process gone, it is
-    /// looked at no more. A process that has already gone is not watched.</summary>
-    public static IDisposable Watch(Process process, string helper, Action<HelperOverMemory> end, Func<long>? bound = null)
+    /// <paramref name="end"/>, which ends it and answers whether it did; only where it answered true is
+    /// <see cref="Ended"/> raised, once, where it answered false (or threw ending it) the next look asks again.
+    /// Disposed, or the process gone, it is looked at no more. A process that has already gone is not watched.</summary>
+    public static IDisposable Watch(Process process, string helper, Func<HelperOverMemory, bool> end, Func<long>? bound = null)
     {
         ArgumentNullException.ThrowIfNull(process);
         ArgumentNullException.ThrowIfNull(end);
@@ -71,24 +73,27 @@ public static class HelperWatchdog
         return Watcher(process, limit, held => Over(new HelperOverMemory(helper, id, held, limit()), end));
     }
 
-    /// <summary>A helper past its bound: its owner ends it, the log says so, then <see cref="Ended"/>. An owner that fails
-    /// to end it is logged, never thrown onto the watcher's timer, and answers false so the next look asks again
-    /// (vendor HelperMemory's <c>Func&lt;long, bool&gt;</c>).</summary>
-    private static bool Over(HelperOverMemory over, Action<HelperOverMemory> end)
+    /// <summary>A helper past its bound: its owner ends it and answers whether it did, the log says so, then
+    /// <see cref="Ended"/> where it did. An owner that fails to end it is logged, never thrown onto the watcher's
+    /// timer, answers false so the next look asks again, and raises nothing (vendor HelperMemory's
+    /// <c>Func&lt;long, bool&gt;</c>).</summary>
+    private static bool Over(HelperOverMemory over, Func<HelperOverMemory, bool> end)
     {
         PassengerLog.Write(over.LogLine);
         bool ended;
         try
         {
-            end(over);
-            ended = true;
+            ended = end(over);
         }
         catch (Exception error) when (error is InvalidOperationException or IOException or System.ComponentModel.Win32Exception)
         {
             PassengerLog.Write($"The {over.Helper} (process {over.ProcessId}) could not be ended: {error.Message}");
             ended = false;
         }
-        Ended?.Invoke(over);
+        if (ended)
+        {
+            Ended?.Invoke(over);
+        }
         return ended;
     }
 

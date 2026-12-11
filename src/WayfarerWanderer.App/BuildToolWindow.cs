@@ -1,3 +1,5 @@
+using System.Collections.Specialized;
+using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
@@ -28,7 +30,29 @@ public sealed class BuildToolWindow : UserControl
     /// again (upstream's <c>OutputView.Trim</c>).</summary>
     public const int MostLines = 10000;
 
-    public ObservableCollection<string> Output { get; } = [];
+    public ObservableCollection<string> Output { get; } = new TrimmingOutput();
+
+    /// <summary>The output lines, trimmed from the front whole: removing a prefix raises one reset, not a removal and
+    /// an adding back per kept line (thousands of notifications, and the selection lost with them).</summary>
+    private sealed class TrimmingOutput : ObservableCollection<string>
+    {
+        /// <summary>Drops the first <paramref name="count"/> lines as one change of the whole list.</summary>
+        public void RemovePrefix(int count)
+        {
+            if (count <= 0 || Count == 0)
+            {
+                return;
+            }
+            CheckReentrancy();
+            for (int i = 0, drop = Math.Min(count, Count); i < drop; i++)
+            {
+                Items.RemoveAt(0);
+            }
+            OnPropertyChanged(new PropertyChangedEventArgs(nameof(Count)));
+            OnPropertyChanged(new PropertyChangedEventArgs("Item[]"));
+            OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+        }
+    }
 
     /// <summary>Raised when the user activates a build output line that names a source file and line (Enter or double-click).</summary>
     internal event EventHandler<OutputDiagnostics.SourceLocation>? LocationChosen;
@@ -95,11 +119,12 @@ public sealed class BuildToolWindow : UserControl
         if (Output.Count > MostLines)
         {
             int drop = Output.Count - (MostLines - (MostLines / 16));
-            List<string> kept = [.. Output.Skip(drop)];
-            Output.Clear();
-            foreach (string keptLine in kept)
+            // The selected line survives or goes with the prefix, said by keeping it where it stands.
+            string? selected = lines.SelectedItem as string;
+            ((TrimmingOutput)Output).RemovePrefix(drop);
+            if (selected is not null && rows.Shown.Contains(selected))
             {
-                Output.Add(keptLine);
+                lines.SelectedItem = selected;
             }
         }
         if (rows.Shown.Count > 0)
