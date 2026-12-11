@@ -446,9 +446,11 @@ public sealed partial class EditorWindow
 
     /// <summary>A .fxml file's outline for the navigation bar: its objects, each under the one holding it
     /// (<c>VBox › Button#convertBtn</c>).</summary>
-    private IReadOnlyList<SymbolRow> FxmlOutline(string path)
+    private IReadOnlyList<SymbolRow> FxmlOutline(string path) => FxmlOutline(path, Editor.Document.Snapshot);
+
+    /// <summary>A .fxml file's outline read from one text of it (a resting group's).</summary>
+    private static IReadOnlyList<SymbolRow> FxmlOutline(string path, TextSnapshot text)
     {
-        TextSnapshot text = Editor.Document.Snapshot;
         return [.. FxmlElements.Instances(FxmlElements.Scan(text.ToString())).Select(row =>
         {
             TextPosition at = text.GetPosition(row.Element.Start);

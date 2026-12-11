@@ -50,6 +50,7 @@ public sealed partial class EditorWindow
             return;
         }
         NavigationBar.IsOn = settings.ShowNavigationBar;
+        RestingBarsFollow();
         ShowBreadcrumbs();
     }
 

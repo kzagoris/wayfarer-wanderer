@@ -95,6 +95,105 @@ public sealed class EditorSplitTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task TheCodeStandsStillAsTheNavigationBarMovesBetweenTheGroups()
+    {
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            // The Java server outlines each file: its package, its type and, in Main, its method.
+            TestLanguageSession.Install(window, root, responder: TestLanguageSession.For("textDocument/documentSymbol", asked =>
+                TestLanguageSession.Json(asked.GetProperty("params").GetProperty("textDocument").GetProperty("uri").GetString()!.EndsWith("Main.java", StringComparison.Ordinal)
+                    ? MainOutline : ServiceOutline)));
+            window.OpenSource(main);
+            EditorGroup left = window.Splits.Active;
+            window.Editor.GoTo(new TextPosition(3, 6));
+            await Settled(window, () => window.NavigationBar.Shown.SequenceEqual(["demo", "Main", "run()"]));
+            Assert.True(window.RunFromMenu(AppActions.SplitRight));
+            EditorGroup right = window.Splits.Active;
+            window.OpenSource(service);
+            window.Editor.GoTo(new TextPosition(2, 8));
+            await Settled(window, () => window.NavigationBar.Shown.SequenceEqual(["demo", "OrderService"]));
+            Assert.Same(right.Dock, window.NavigationBar.Bar.Parent);
+
+            // The group left keeps a still bar naming where its caret is, as high as the bar itself.
+            Control still = Assert.IsAssignableFrom<Control>(left.RestingBar);
+            Assert.Same(left.Dock, still.Parent);
+            Assert.Equal(["demo", "Main", "run"], Said(still));
+            Assert.Equal(window.NavigationBar.Bar.Bounds.Height, still.Bounds.Height);
+            double leftTop = FirstLine(Assert.IsType<CodeEditor>(left.Resting));
+            double rightTop = FirstLine(window.Editor);
+            Assert.Equal(leftTop, rightTop);
+
+            // Worked in the other group, the bar moves and the still copy with it the other way; no line moves.
+            Assert.True(window.RunFromMenu(AppActions.NextSplit));
+            window.UpdateLayout();
+            Assert.Same(left.Dock, window.NavigationBar.Bar.Parent);
+            Assert.Null(left.RestingBar);
+            Assert.Equal(["demo", "OrderService"], Said(Assert.IsAssignableFrom<Control>(right.RestingBar)));
+            Assert.Equal(leftTop, FirstLine(window.Editor));
+            Assert.Equal(rightTop, FirstLine(Assert.IsType<CodeEditor>(right.Resting)));
+
+            // A press on the still bar works in its group.
+            Point on = right.RestingBar!.TranslatePoint(new Point(8, 8), window)!.Value;
+            window.MouseDown(on, MouseButton.Left);
+            window.MouseUp(on, MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Same(right, window.Splits.Active);
+
+            // A file the server has not outlined yet holds the bar's place with its name; turned off, there is no bar.
+            Assert.Equal(["Helper.java"], Said(window.NavigationBar.Still(helper, null, default, willOutline: true)!));
+            window.NavigationBar.IsOn = false;
+            Assert.False(window.NavigationBar.Bar.IsVisible);
+            Assert.Null(window.NavigationBar.Still(main, null, default, willOutline: true));
+        }
+        finally
+        {
+            window.Close();
+        }
+
+        double FirstLine(CodeEditor editor)
+        {
+            window.UpdateLayout();
+            return editor.TranslatePoint(editor.PointOf(0), window)!.Value.Y;
+        }
+
+        static IReadOnlyList<string> Said(Control bar) =>
+            [.. bar.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible && t.Text is { Length: > 1 }).Select(t => t.Text!)];
+    }
+
+    private const string MainOutline = """
+        [{ "name": "demo", "kind": 4, "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 13 } },
+           "selectionRange": { "start": { "line": 0, "character": 8 }, "end": { "line": 0, "character": 12 } } },
+         { "name": "Main", "kind": 5, "range": { "start": { "line": 2, "character": 0 }, "end": { "line": 5, "character": 1 } },
+           "selectionRange": { "start": { "line": 2, "character": 6 }, "end": { "line": 2, "character": 10 } },
+           "children": [
+             { "name": "run()", "detail": ": void", "kind": 6, "range": { "start": { "line": 3, "character": 4 }, "end": { "line": 4, "character": 5 } },
+               "selectionRange": { "start": { "line": 3, "character": 9 }, "end": { "line": 3, "character": 12 } } }
+           ] }]
+        """;
+
+    private const string ServiceOutline = """
+        [{ "name": "demo", "kind": 4, "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 13 } },
+           "selectionRange": { "start": { "line": 0, "character": 8 }, "end": { "line": 0, "character": 12 } } },
+         { "name": "OrderService", "kind": 5, "range": { "start": { "line": 2, "character": 0 }, "end": { "line": 2, "character": 21 } },
+           "selectionRange": { "start": { "line": 2, "character": 6 }, "end": { "line": 2, "character": 18 } } }]
+        """;
+
+    /// <summary>Waits, running the window's work, until a condition holds; fails after five seconds.</summary>
+    private static async Task Settled(EditorWindow window, Func<bool> holds)
+    {
+        for (int i = 0; i < 500 && !holds(); i++)
+        {
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+        Dispatcher.UIThread.RunJobs();
+        window.UpdateLayout();
+        Assert.True(holds());
+    }
+
+    [AvaloniaFact]
     public async Task NextAndPreviousSplitMoveTheKeysAndTheEditorBetweenTheGroups()
     {
         EditorWindow window = await OpenAsync();

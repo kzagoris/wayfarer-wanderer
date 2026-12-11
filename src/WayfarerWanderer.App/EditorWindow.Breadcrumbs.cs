@@ -66,7 +66,7 @@ public sealed partial class EditorWindow
             outline = [];
             outlined = null;
         }
-        NavigationBar.Show(path);
+        NavigationBar.Show(path, path is not null && WillOutline(path));
         if (switched && text is not null && path is not null)
         {
             if (IsFxml(path))
@@ -92,6 +92,18 @@ public sealed partial class EditorWindow
     }
 
     private void ForgetOutline(TextDocument document) => cachedOutlines.Remove(document);
+
+    /// <summary>Whether a file will have an outline for the navigation bar: a .fxml file's is read from its text, a Java or
+    /// Kotlin file's asked of its server in a folder trusted (or a session given), once the server is up.</summary>
+    private bool WillOutline(string path) =>
+        IsFxml(path) || Language(path) is not null
+            && (languageSessionInjected || Session is { IsTrusted: true } session && PathNames.IsUnder(path, session.Root));
+
+    /// <summary>The outline known for a file's text, for a resting group's bar: a .fxml file's read from it, else the one
+    /// its server last gave; null where none is known yet.</summary>
+    private IReadOnlyList<SymbolRow>? KnownOutline(string path, TextDocument text) =>
+        IsFxml(path) ? FxmlOutline(path, text.Snapshot)
+            : cachedOutlines.TryGetValue(text, out (int Version, IReadOnlyList<SymbolRow> Rows) cached) ? cached.Rows : null;
 
     /// <summary>A .fxml file's outline, read from its text (no server reads FXML): its objects for the bar and the path.</summary>
     private void ShowFxmlOutline(string path)
@@ -158,6 +170,7 @@ public sealed partial class EditorWindow
             if (document is not null)
             {
                 cachedOutlines[document] = (version, symbols);
+                RestingBarsFollow();
             }
             if (asked == outlining && SourcePath == path)
             {

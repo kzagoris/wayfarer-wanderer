@@ -303,6 +303,49 @@ public sealed partial class EditorWindow
         {
             blame.Show(document);
         }
+        ShowRestingBar(group);
+    }
+
+    /// <summary>A resting group's still navigation bar, for its file at its caret, where the bar would show for it; a
+    /// press on it works in the group, as one on its text does.</summary>
+    private void ShowRestingBar(EditorGroup group)
+    {
+        if (group.RestingBar is { } was)
+        {
+            group.Dock.Children.Remove(was);
+            group.RestingBar = null;
+        }
+        if (group.Resting is not { } resting || group.Tabs.Active is not { } document)
+        {
+            return;
+        }
+        if (NavigationBar.Still(document.Path, KnownOutline(document.Path, document.Document), resting.CaretPosition, WillOutline(document.Path)) is not { } still)
+        {
+            return;
+        }
+        still.PointerPressed += (_, e) =>
+        {
+            e.Handled = true;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (splits.Groups.Contains(group) && group != splits.Active)
+                {
+                    WorkIn(group);
+                    Editor.Focus();
+                }
+            });
+        };
+        group.RestingBar = still;
+        group.Dock.Children.Insert(1, still);
+    }
+
+    /// <summary>The resting groups' bars follow the setting and the outlines known.</summary>
+    private void RestingBarsFollow()
+    {
+        foreach (EditorGroup group in splits.Groups.Where(g => g.Resting is not null))
+        {
+            ShowRestingBar(group);
+        }
     }
 
     /// <summary>Lets go of a group's resting editor, which then holds nothing it showed.</summary>
@@ -313,6 +356,7 @@ public sealed partial class EditorWindow
             return;
         }
         group.Resting = null;
+        ShowRestingBar(group);
         resting.SetGutterColumns([], []);
         if (restingBlames.Remove(resting, out BlameColumn? blame))
         {

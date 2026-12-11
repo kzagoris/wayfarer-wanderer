@@ -23,8 +23,10 @@ public sealed record NavigationList(string Title, IReadOnlyList<SymbolRow> Rows,
 /// file's package, type and member), each part a button listing what stands beside it to go to, and after them, where the
 /// caret is in none of what the innermost holds, a mark listing that. The bar follows the caret once it rests in another
 /// part, so a key moving within one costs nothing. Shown while the setting has it and the file has an outline with
-/// something in it, a narrow editor shortening its parts, the outermost going first (<see cref="PathCrumbs"/>). Left and
-/// Right move along it, Down opens a part's list as Enter and Space do, Escape gives the editor the keys back.</summary>
+/// something in it, a narrow editor shortening its parts, the outermost going first (<see cref="PathCrumbs"/>); for a file
+/// that will have one (<see cref="Show"/>'s outlinable), shown at once with the file's name in its place, so the outline
+/// coming moves no line of the code under it. Left and Right move along it, Down opens a part's list as Enter and Space do,
+/// Escape gives the editor the keys back. A group not worked in shows a still copy of it (<see cref="Still"/>).</summary>
 public sealed class NavigationBar
 {
     /// <summary>What a screen reader calls the bar.</summary>
@@ -36,8 +38,13 @@ public sealed class NavigationBar
     private readonly CodeEditor editor;
     private readonly PathCrumbs crumbs = new() { VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true, Margin = new Thickness(Gaps.Small, 0) };
     private readonly List<Part> parts = [];
+    private readonly TextBlock waiting = Waiting();
     private readonly Debounce follow;
     private bool on = true;
+
+    /// <summary>Whether the file shown will have an outline (a Java, Kotlin or FXML file), so the bar holds its place
+    /// before the outline comes.</summary>
+    private bool outlinable;
 
     /// <summary>The file shown, null for none.</summary>
     private string? file;
@@ -63,6 +70,8 @@ public sealed class NavigationBar
     public NavigationBar(CodeEditor editor)
     {
         this.editor = editor;
+        crumbs.Children.Add(new TextBlock { IsVisible = false });
+        crumbs.Children.Add(waiting);
         Bar = ToolBars.OfEditor(crumbs);
         Bar.IsVisible = false;
         AutomationProperties.SetName(Bar, Said);
@@ -90,7 +99,7 @@ public sealed class NavigationBar
         set
         {
             on = value;
-            Bar.IsVisible = on && HasOutline;
+            Fit();
         }
     }
 
@@ -109,8 +118,9 @@ public sealed class NavigationBar
     /// <summary>Whether the bar's last mark lists what the innermost part holds (the file's top where it shows no part).</summary>
     public bool ListsMore => listed is not null;
 
-    /// <summary>The file the editor shows now; null for none.</summary>
-    public void Show(string? shown)
+    /// <summary>The file the editor shows now, null for none, and whether it will have an outline: such a file's bar
+    /// shows at once, its name standing in for the path until the outline comes.</summary>
+    public void Show(string? shown, bool willOutline = false)
     {
         if (shown != file)
         {
@@ -120,7 +130,8 @@ public sealed class NavigationBar
             awaited = -2;
         }
         file = shown;
-        Bar.IsVisible = on && HasOutline;
+        outlinable = shown is not null && willOutline;
+        Fit();
         ShowPath(force: true);
     }
 
@@ -134,7 +145,7 @@ public sealed class NavigationBar
         }
         outline = rows is null ? Outline<SymbolRow>.Empty : OutlineOf(rows);
         outlined = rows is not null;
-        Bar.IsVisible = on && HasOutline;
+        Fit();
         ShowPath(force: true);
     }
 
@@ -166,6 +177,68 @@ public sealed class NavigationBar
     }
 
     private sealed record Node(SymbolRow Row, List<Node> Children);
+
+    /// <summary>Shown while the setting has it and the file has an outline, or will.</summary>
+    private void Fit()
+    {
+        Bar.IsVisible = on && (HasOutline || outlinable);
+        waiting.Text = file is null ? null : System.IO.Path.GetFileName(file);
+        waiting.IsVisible = !HasOutline;
+    }
+
+    /// <summary>A still copy of the bar for a group not worked in: what the bar would show for a file with these rows
+    /// (null where none are known yet) at a caret, on the same ground and at the same height, so the code under it stands
+    /// where it does as the bar comes and goes with the editor; nothing in it takes the pointer or the keys. Null where the
+    /// bar would not show.</summary>
+    public Border? Still(string shown, IReadOnlyList<SymbolRow>? rows, TextPosition caret, bool willOutline)
+    {
+        bool has = rows is { Count: > 0 };
+        if (!on || (!has && !willOutline))
+        {
+            return null;
+        }
+        PathCrumbs held = new() { VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true, Margin = crumbs.Margin, IsHitTestVisible = false };
+        TextBlock name = Waiting();
+        name.Text = System.IO.Path.GetFileName(shown);
+        name.IsVisible = !has;
+        held.Children.Add(new TextBlock { IsVisible = false });
+        held.Children.Add(name);
+        if (has)
+        {
+            Outline<SymbolRow> from = OutlineOf(rows!);
+            (int[] at, int? lists) = Where(from, caret);
+            List<Part> heldParts = [];
+            Lay(from, at, lists, shown, i =>
+            {
+                while (heldParts.Count <= i)
+                {
+                    Part made = new();
+                    made.Button.Focusable = false;
+                    held.Children.Add(made.Mark);
+                    held.Children.Add(made.Button);
+                    heldParts.Add(made);
+                }
+                return heldParts[i];
+            }, heldParts);
+        }
+        Border still = ToolBars.OfEditor(held);
+        AutomationProperties.SetName(still, Said);
+        return still;
+    }
+
+    /// <summary>The file's name where the path will be, in a part's type and place.</summary>
+    private static TextBlock Waiting()
+    {
+        TextBlock name = new()
+        {
+            FontSize = 12,
+            Margin = new Thickness(2, 0),
+            TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        name.Bind(TextBlock.ForegroundProperty, name.GetResourceObservable(TokenKeys.TextMuted));
+        return name;
+    }
 
     /// <summary>The caret moved: once it rests in another part of the outline, the path follows it.</summary>
     private void CaretMoved()
@@ -213,18 +286,7 @@ public sealed class NavigationBar
         pathAt = at;
         path = [.. at.Select(i => outline.Rows[i])];
         listed = lists;
-        for (int i = 0; i < path.Length; i++)
-        {
-            PartAt(i).ShowRow(path[i], ListTitle(outline, outline.ParentOf(at[i])), first: i == 0);
-        }
-        if (lists is { } parent)
-        {
-            PartAt(path.Length).ShowMore(ListTitle(outline, parent), after: path.Length > 0);
-        }
-        for (int i = path.Length + (lists is null ? 0 : 1); i < parts.Count; i++)
-        {
-            parts[i].Hide();
-        }
+        Lay(outline, at, lists, file, PartAt, parts);
 
         bool Same(int[] rows)
         {
@@ -239,9 +301,27 @@ public sealed class NavigationBar
         }
     }
 
+    /// <summary>Lays a path out in a bar's parts: the rows holding the caret, outermost first, and the mark listing what
+    /// the innermost holds where it shows one; the parts past them hidden.</summary>
+    private static void Lay(Outline<SymbolRow> from, int[] at, int? lists, string? file, Func<int, Part> partAt, List<Part> laid)
+    {
+        for (int i = 0; i < at.Length; i++)
+        {
+            partAt(i).ShowRow(from.Rows[at[i]], ListTitle(file, from, from.ParentOf(at[i])), first: i == 0);
+        }
+        if (lists is { } parent)
+        {
+            partAt(at.Length).ShowMore(ListTitle(file, from, parent), after: at.Length > 0);
+        }
+        for (int i = at.Length + (lists is null ? 0 : 1); i < laid.Count; i++)
+        {
+            laid[i].Hide();
+        }
+    }
+
     /// <summary>What the list of a row's own rows is called: a type's members, else what is in it; the file's top level by
     /// the file's name.</summary>
-    private string ListTitle(Outline<SymbolRow> from, int parent)
+    private static string ListTitle(string? file, Outline<SymbolRow> from, int parent)
     {
         if (parent < 0)
         {
@@ -290,7 +370,7 @@ public sealed class NavigationBar
         {
             first = children[i] == chosen ? i : first;
         }
-        ListAsked?.Invoke(this, new NavigationList(ListTitle(from, parent), rows, first, under));
+        ListAsked?.Invoke(this, new NavigationList(ListTitle(file, from, parent), rows, first, under));
     }
 
     /// <summary>Gives the keys to the bar's last button, as by Tab; false where it shows none.</summary>
