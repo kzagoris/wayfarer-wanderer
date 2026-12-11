@@ -1,5 +1,5 @@
 // From Passenger 494009d7 src/Passenger.App/Updates/Releases.cs, MIT (notices/Passenger/LICENSE): Wayfarer's feed and
-// asset names.
+// asset names; a release's notes asked of the feed for What's New where the build carries none (NotesAsync).
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -144,6 +144,36 @@ public static partial class Releases
         catch (JsonException error)
         {
             return Failed(feed, $"its answer is not a list of releases ({error.Message})");
+        }
+    }
+
+    /// <summary>The notes GitHub's release of <paramref name="version"/> carries (its body, as the release workflow writes it
+    /// from docs/releases), asked of the feed's list off the caller's thread; null with why where the feed did not answer or
+    /// lists no such release. Never throws but for <paramref name="cancel"/>.</summary>
+    public static async Task<(string? Notes, string? Why)> NotesAsync(ReleaseFeed feed, string version, CancellationToken cancel)
+    {
+        using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        limit.CancelAfter(feed.Timeout);
+        try
+        {
+            (byte[]? bytes, Words? said) = await OutboundHttp.ReadAsync(Http, feed.Listing, ListingLimit, Words.Verbatim("The list of releases"),
+                Words.Verbatim($"{feed.Listing} has no releases (404 Not Found)"), GitHubJson, limit.Token).ConfigureAwait(false);
+            if (bytes is null)
+            {
+                return (null, said?.Shown ?? "it gave no answer");
+            }
+            GitHubRelease[]? releases = JsonSerializer.Deserialize<GitHubRelease[]>(bytes, Json);
+            GitHubRelease? release = releases?.FirstOrDefault(r => r is not null && !r.Draft
+                && Tag().Match(r.TagName ?? string.Empty) is { Success: true } tag && tag.Groups["version"].Value == version && !tag.Groups["label"].Success);
+            return release?.Body is { Length: > 0 } body ? (body, null) : (null, $"the releases listed have no notes of version {version}");
+        }
+        catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
+        {
+            return (null, FormattableString.Invariant($"no answer in {Durations.Said(feed.Timeout)}"));
+        }
+        catch (Exception error) when (error is NotSupportedException or JsonException)
+        {
+            return (null, error.Message);
         }
     }
 

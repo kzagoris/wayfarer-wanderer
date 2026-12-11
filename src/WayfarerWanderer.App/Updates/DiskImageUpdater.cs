@@ -1,5 +1,6 @@
 // From Passenger 494009d7 src/Passenger.App/Updates/DiskImageUpdater.cs, MIT (notices/Passenger/LICENSE): Wayfarer's
-// bundle, its app in Contents/Resources/app.
+// bundle, its app in Contents/Resources/app. Taken from 914d39e52 (#2785): a bundle that cannot replace itself, translocated
+// or in a folder this user cannot write, says why in its notice (Updater.MacBundleBlocked).
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -78,28 +79,18 @@ public sealed partial class DiskImageUpdater : InPlaceUpdater
     public static DiskImageTool ThisMacs => OperatingSystem.IsMacOSVersionAtLeast(26) ? DiskImageTool.Diskutil : DiskImageTool.Hdiutil;
 
     /// <summary>The running copy's updater: the app bundle its executable is in, when this user can replace it.</summary>
-    internal static DiskImageUpdater? OfThisBundle(string staging, out string why)
+    internal static DiskImageUpdater? OfThisBundle(string staging, out string why, out UpdatedElsewhere? elsewhere)
     {
         string? executable = Environment.ProcessPath;
+        elsewhere = null;
         if (MacBundles.Of(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../MacOS/WayfarerWanderer"))) is not { } bundle
             || executable is null || !PathNames.SameFile(executable, Path.Combine(bundle, "Contents/Resources/app/WayfarerWanderer.App")))
         {
             why = $"{executable} is not in an app bundle, as a build from source is not";
             return null;
         }
-        if (bundle.Contains("/AppTranslocation/", StringComparison.Ordinal))
-        {
-            why = $"macOS runs it from a copy of its own ({bundle}): moved to Applications, it updates itself";
-            return null;
-        }
-        string parent = Path.GetDirectoryName(bundle)!;
-        if (Libc.Access(parent, Libc.MayWrite) != 0 || Libc.Access(bundle, Libc.MayWrite) != 0)
-        {
-            why = $"this user cannot replace {bundle}: its folder is read-only (a disk image) or another user's";
-            return null;
-        }
-        why = string.Empty;
-        return new DiskImageUpdater(bundle, staging);
+        elsewhere = Updater.MacBundleBlocked(bundle, path => Libc.Access(path, Libc.MayWrite) == 0, out why);
+        return elsewhere is null ? new DiskImageUpdater(bundle, staging) : null;
     }
 
     protected override async Task<UpdateOutcome> PrepareAsync(LatestRelease release, Action<int> progress, CancellationToken cancel)

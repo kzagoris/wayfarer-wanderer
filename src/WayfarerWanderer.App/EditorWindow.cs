@@ -87,6 +87,7 @@ public sealed partial class EditorWindow : Window
         AddClipboardHistory();
         AddRunAnything();
         AddReportProblem();
+        AddWhatsNew();
         AddSwitcher();
         AddDeclarations();
         AddUsages();

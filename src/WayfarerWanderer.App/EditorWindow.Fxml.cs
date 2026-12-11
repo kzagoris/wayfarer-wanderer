@@ -115,6 +115,7 @@ public sealed partial class EditorWindow
         };
         AddFormDesigner();
         AddComposePreview();
+        AddFilePreviews();
         Grid.SetColumnSpan(inlineDiffHost, 3);
         designerLayout.EditorArea.Children.Add(inlineDiffHost);
         return designerLayout.Area;
@@ -155,6 +156,10 @@ public sealed partial class EditorWindow
         {
             FormDesigner.Tree.FocusRows();
         }
+        else if (PreviewAlone is { } alone)
+        {
+            alone.Focus();
+        }
     }
 
     /// <summary>The file shown changed, or the editor was hidden or shown: a designer file's tools, preview and designer
@@ -190,9 +195,11 @@ public sealed partial class EditorWindow
         (bool formSplit, bool formDesign) = FormModesFollowFile(form);
         bool split = fxmlSplit || formSplit || composeShown;
         bool design = fxmlDesign || formDesign;
-        // Design keeps the editor (its text, caret and undo are the designer's) but gives it no width.
-        designerLayout.Arrange(code: !design, divider: split, preview: split || design, designing: design);
-        Editor.MinWidth = design ? 0 : 160;
+        // A Markdown file's, an SVG's or an HTML file's preview beside the editor or alone (EditorWindow.Previews.cs).
+        (bool code, bool divider, bool preview) = PreviewsFollowFile(path) ?? (!design, split, split || design);
+        // Design keeps the editor (its text, caret and undo are the designer's) but gives it no width, as does a preview alone.
+        designerLayout.Arrange(code: code, divider: divider, preview: preview, designing: design);
+        Editor.MinWidth = code ? 160 : 0;
         FxmlPreview.IsVisible = fxmlSplit || fxmlDesign;
         FxmlPreview.Designing = fxmlDesign;
         FxmlDesigner.Left.IsVisible = FxmlDesigner.Right.IsVisible = fxmlDesign;

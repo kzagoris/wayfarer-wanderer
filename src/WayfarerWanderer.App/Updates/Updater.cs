@@ -1,5 +1,6 @@
 // From Passenger 494009d7 src/Passenger.App/Updates/Updater.cs, MIT (notices/Passenger/LICENSE): cut to the updaters
-// Wayfarer ships.
+// Wayfarer ships. Taken from 914d39e52 (#2785): OfThisCopy gives what the notice of a newer release says of a copy that
+// cannot update itself, a Mac copy translocated or in a folder this user cannot write too (MacBundleBlocked).
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Passenger.Core;
@@ -321,19 +322,51 @@ public abstract class Updater
         new($"This copy of Wayfarer is a package {manager.Manager ?? "a package manager"} installed: "
             + $"{(manager.Command is { } command ? $"{command} updates it" : $"{manager.Manager ?? "the package manager"} updates it")}.", Download: false);
 
+    /// <summary>What a Mac copy macOS runs from a hidden copy of its own says of a newer release, linking its download.</summary>
+    public static UpdatedElsewhere Translocated { get; } = new("macOS runs this copy of Wayfarer from a hidden copy of its own, as it was opened "
+        + "where it was downloaded, so it cannot update itself: move Wayfarer to your Applications folder in the Finder, and it updates itself from there.", Download: true);
+
+    /// <summary>What a Mac copy in a folder this user cannot write says of a newer release, linking its download.</summary>
+    public static UpdatedElsewhere FolderUnwritable(string folder) => new($"This copy of Wayfarer cannot update itself, as this user cannot write in "
+        + $"{folder}, a disk image's or another user's folder: copy Wayfarer to an Applications folder this user can write in, and it updates itself from there.", Download: true);
+
+    /// <summary>Why a Mac app bundle cannot replace itself, for the log (<paramref name="why"/>) and the notice of a newer
+    /// release: macOS runs it translocated (as it was opened where it was downloaded), or this user cannot write its folder or
+    /// it (a disk image's, another user's), as <paramref name="writable"/> says; null where it can.</summary>
+    public static UpdatedElsewhere? MacBundleBlocked(string bundle, Func<string, bool> writable, out string why)
+    {
+        ArgumentNullException.ThrowIfNull(writable);
+        if (bundle.Contains("/AppTranslocation/", StringComparison.Ordinal))
+        {
+            why = $"macOS runs it from a copy of its own ({bundle}): moved to Applications, it updates itself";
+            return Translocated;
+        }
+        string parent = Path.GetDirectoryName(bundle) ?? bundle;
+        if (!writable(parent) || !writable(bundle))
+        {
+            why = $"this user cannot replace {bundle}: its folder is read-only (a disk image) or another user's";
+            return FolderUnwritable(parent);
+        }
+        why = string.Empty;
+        return null;
+    }
+
     /// <summary>The updater of the running copy, or null with why it cannot update itself: portable or a package manager's
     /// (<see cref="LeftElsewhere"/>), not where Wayfarer's installer, disk image or archive put it, or where it cannot
-    /// replace itself.</summary>
-    public static Updater? OfThisCopy(string stateFolder, out string why)
+    /// replace itself; and, where the person can do something about it, what its notice of a newer release says
+    /// (<paramref name="elsewhere"/>: a portable copy's, a package manager's, a Mac copy that would update itself once
+    /// moved), null for a build from source.</summary>
+    public static Updater? OfThisCopy(string stateFolder, out string why, out UpdatedElsewhere? elsewhere)
     {
-        if (LeftElsewhere() is { } elsewhere)
+        elsewhere = LeftElsewhere();
+        if (elsewhere is not null)
         {
             why = elsewhere.Why;
             return null;
         }
         if (OperatingSystem.IsMacOS())
         {
-            return DiskImageUpdater.OfThisBundle(Path.Combine(stateFolder, "updates"), out why);
+            return DiskImageUpdater.OfThisBundle(Path.Combine(stateFolder, "updates"), out why, out elsewhere);
         }
         if (OperatingSystem.IsWindows())
         {

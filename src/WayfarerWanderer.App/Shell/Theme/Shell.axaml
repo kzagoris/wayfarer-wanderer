@@ -1,6 +1,6 @@
 <!-- From Passenger 494009d7 src/Passenger.App/Theme/Shell.axaml, MIT (notices/Passenger/LICENSE). -->
-<!-- Cut: the Markdown preview's page and ValueField's in-row box (no Markdown blocks or values typed in a row here);
-     kept: popupTitle and the tabs' tabClose/tabPin (ShellClasses). -->
+<!-- Cut: ValueField's in-row box (no values typed in a row here); the Markdown preview's page is a StackPanel.mdPage
+     (Shell/Previews draws every block); kept: popupTitle and the tabs' tabClose/tabPin (ShellClasses). -->
 <!-- Taken from v0.5.1: the focused tool window's header marked, and the tool tabs' band and marks at their foot.
      Left at the stamp: the styles of parts Wayfarer has not taken. -->
 <Styles xmlns="https://github.com/avaloniaui"
@@ -1853,6 +1853,13 @@
     <Style Selector="ScrollViewer.markdownPreview">
         <Setter Property="Background" Value="{DynamicResource Passenger.Editor.Background}" />
         <Setter Property="Foreground" Value="{DynamicResource Passenger.Text}" />
+    </Style>
+    <!-- A preview's page (Shell/Previews: a Markdown file's, an HTML file's), every block drawn (914d39e52's MarkdownBlocks
+         draws only those in sight). -->
+    <Style Selector="StackPanel.mdPage">
+        <Setter Property="MaxWidth" Value="880" />
+        <Setter Property="Margin" Value="24,20" />
+        <Setter Property="Spacing" Value="12" />
     </Style>
     <!-- The tab strip's own tools at its end (its preview's toggle and Hidden Tabs), at the tabs' height. -->
     <Style Selector=":is(Button).tabStripTool">

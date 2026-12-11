@@ -247,7 +247,7 @@ public class WelcomeTests
         try
         {
             // Help: Find Action and Report a Problem…, the updates, then About on its own.
-            Assert.Equal([AppActions.FindAction, AppActions.ReportProblem, "-", AppActions.CheckForUpdates, AppActions.RestartToUpdate, "-", AppActions.About],
+            Assert.Equal([AppActions.FindAction, AppActions.ReportProblem, "-", AppActions.CheckForUpdates, AppActions.RestartToUpdate, AppActions.WhatsNew, "-", AppActions.About],
                 Ids(MenuNamed(window, "Help")));
             window.Actions.Registry.Run(AppActions.About);
             AboutDialog shown = Assert.Single(window.OwnedWindows.OfType<AboutDialog>());

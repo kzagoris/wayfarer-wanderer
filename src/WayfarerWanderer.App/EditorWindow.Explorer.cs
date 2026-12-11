@@ -1,7 +1,8 @@
 // The Explorer's row menu, its keys and its drags, after Passenger 494009d7 src/Passenger.App/MainWindow.ExplorerActions.cs,
 // MainWindow.Files.cs and MainWindow.FileMoves.cs, MIT (notices/Passenger/LICENSE): the solution, project, NuGet, Docker,
 // Aspire, Godot, nesting and Local History parts cut, Git's kept to Add to .gitignore and Go to Ignoring Line, Undo kept
-// only for a Delete, and C#'s Class/Interface made Java's and Kotlin's.
+// for a Delete and (from 914d39e52) an Add Existing Item (EditorWindow.ExistingItems.cs), and C#'s Class/Interface made
+// Java's and Kotlin's.
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -43,11 +44,45 @@ public sealed partial class EditorWindow
     private static readonly HashSet<string> ExplorerKeys =
         [E.Cut, E.Copy, E.Paste, E.Delete, E.Backspace, E.Undo, E.Redo, A.Rename, A.CopyPath, A.RevealInFileManager, A.NewFile, A.NewFolder, A.NewType, A.OpenModuleSettings];
 
-    /// <summary>The Explorer's deletes Undo takes back out of the Trash, the last on top, each what one Delete moved there.</summary>
-    private readonly Stack<IReadOnlyList<Trashed>> deletesDone = [];
+    /// <summary>The Explorer's steps Undo takes back, the last on top: each Delete's, which Undo brings back out of the Trash,
+    /// and each Add Existing Item's, whose files Undo moves to the Trash and whose files it replaced it brings back.</summary>
+    private readonly Stack<ExplorerStep> stepsDone = [];
 
-    /// <summary>The deletes Undo took back, which Redo moves to the Trash again; cleared by the next Delete.</summary>
-    private readonly Stack<IReadOnlyList<Trashed>> deletesUndone = [];
+    /// <summary>The steps Undo took back, which Redo does again; cleared by the next step.</summary>
+    private readonly Stack<ExplorerStep> stepsUndone = [];
+
+    /// <summary>One step of the Explorer's Undo, by what undoing it does: what it brings back out of the Trash and what it
+    /// moves there, then (moved first, so a file put back may stand where one taken stood). Undone, its opposite is Redo's.</summary>
+    private sealed record ExplorerStep(IReadOnlyList<Trashed> PutBack, IReadOnlyList<ExplorerItem> ToTrash);
+
+    /// <summary>A file a step made or put back, by its path and what stood there then (its size, its time written, the
+    /// target of a link): Undo moves to the Trash only what still is that file, never another made at its path since. A
+    /// folder is known by its path alone.</summary>
+    private sealed record ExplorerItem(string Path, long Length, DateTime Written, string? LinkTarget, bool Folder)
+    {
+        public static ExplorerItem Of(string path)
+        {
+            if (Directory.Exists(path) && new FileInfo(path).LinkTarget is null)
+            {
+                return new ExplorerItem(path, 0, default, null, Folder: true);
+            }
+            FileInfo file = new(path);
+            return new ExplorerItem(path, file.Exists ? file.Length : -1, file.Exists ? file.LastWriteTimeUtc : default, file.LinkTarget, Folder: false);
+        }
+
+        /// <summary>Whether what stands at the path is still this item.</summary>
+        public bool StillThere() => Folder ? Directory.Exists(Path) : Of(Path) == this;
+    }
+
+    /// <summary>A step done, which Undo takes back; what was undone before is no longer Redo's.</summary>
+    private void Did(ExplorerStep step)
+    {
+        if (step.PutBack.Count > 0 || step.ToTrash.Count > 0)
+        {
+            stepsDone.Push(step);
+            stepsUndone.Clear();
+        }
+    }
 
     /// <summary>What Cut or Copy last put on the clipboard, whose text is their paths: a Paste finds them only while the
     /// clipboard still holds that text, so text copied since is never taken for them.</summary>
@@ -135,6 +170,7 @@ public sealed partial class EditorWindow
         Row(A.OpenModuleSettings, "Open Module Settings",
             row => UnawaitedWork.Observe(ShowProjectStructureAsync(ProjectStructureDialog.ModulesPage, ModuleOf(row)!.Id)),
             row => ModuleOf(row) is null ? $"{row.Name} is no module" : null);
+        AddExistingItemActions();
         Actions.Registry.Add(new IdeAction(A.SelectOpenedFile, SelectOpenedFileTitle, ExplorerGroup, SelectOpenedFile)
         {
             WhyNot = _ => SourcePath is null ? Refusals.NoFile : Explorer.Tree.Root is null ? Refusals.NoFolder : null,
@@ -245,8 +281,11 @@ public sealed partial class EditorWindow
             return;
         }
         Shortcut pressed = new(Keystroke.From(e));
-        string? action = AppActions.Keymap().ActionFor(pressed) is { } id && ExplorerKeys.Contains(id) ? id
+        string? keyed = AppActions.Keymap().ActionFor(pressed);
+        string? action = keyed is { } id && ExplorerKeys.Contains(id) ? id
             : Actions.Registry.Keymap.ActionFor(pressed) is { } own && ExplorerKeys.Contains(own) ? own
+            // Compare Files takes the editor's Duplicate keys on a row (AppActions.KeysIn).
+            : keyed is not null && keyed == AppActions.KeysIn(A.CompareFiles) && keyed != A.CompareFiles ? A.CompareFiles
             : null;
         if (action is null)
         {
@@ -273,8 +312,8 @@ public sealed partial class EditorWindow
             Control[] fxml = FxmlViewFolders(node.Into) is null ? [] : [Item(A.NewFxmlView)];
             // A Swing GUI form, in a Java source folder, as IntelliJ's Swing UI Designer offers it there.
             Control[] form = GuiFormPackage(node.Into) is null ? [] : [Item(A.NewGuiForm)];
-            items.AddRange([Sub("Add", [Item(A.NewFile), Item(A.NewFolder), Item(A.NewType), .. fxml, .. form, new Separator(), Item(A.NewEditorConfig), Item(A.NewGitIgnore),
-                Item(A.NewGitAttributes)]), new Separator()]);
+            items.AddRange([Sub("Add", [Item(A.NewFile), Item(A.NewFolder), Item(A.NewType), .. fxml, .. form, new Separator(), Item(A.AddExistingItem), new Separator(),
+                Item(A.NewEditorConfig), Item(A.NewGitIgnore), Item(A.NewGitAttributes)]), new Separator()]);
         }
         List<Control> edit = [];
         if (node.IsMovable)
@@ -287,6 +326,10 @@ public sealed partial class EditorWindow
             edit.AddRange([new Separator(), Item(E.Delete), Item(A.Rename)]);
         }
         items.Add(Sub("Edit", [.. edit]));
+        if (node.Kind == NodeKind.File)
+        {
+            items.Add(Item(A.CompareFiles));
+        }
         if (node.Kind == NodeKind.Folder)
         {
             items.Add(Item(A.FindInFiles));
@@ -836,72 +879,88 @@ public sealed partial class EditorWindow
         }
         if (undoable && trashed.Count > 0)
         {
-            deletesDone.Push(trashed);
-            deletesUndone.Clear();
+            Did(new ExplorerStep(trashed, []));
         }
         Explorer.Say(string.Join("; ", [.. gone.Count > 0 ? [$"Deleted {Plural.Listed([.. gone.Select(Path.GetFileName).OfType<string>()])}"] : Array.Empty<string>(), .. refused]));
         return Task.FromResult(refused.Count == 0);
     }
 
-    /// <summary>Undo or Redo where the Explorer's rows have the keys or its menu asks: its last Delete brought back out of
-    /// the Trash, or the last one undone moved there again; false where it is not the Explorer's to do, the editor's or a
-    /// text box's then.</summary>
+    /// <summary>Undo or Redo where the Explorer's rows have the keys or its menu asks: its last step taken back (a Delete's
+    /// files brought back out of the Trash, an Add Existing Item's moved there), or the last one undone done again; false
+    /// where it is not the Explorer's to do, the editor's or a text box's then.</summary>
     private bool UndoInExplorer(ActionContext context, bool redo)
     {
-        if (!InExplorer(context) || (redo ? deletesUndone : deletesDone).Count == 0)
+        if (!InExplorer(context) || (redo ? stepsUndone : stepsDone).Count == 0)
         {
             return false;
         }
-        IReadOnlyList<Trashed> step = (redo ? deletesUndone : deletesDone).Pop();
-        List<string> done = [];
+        ExplorerStep step = (redo ? stepsUndone : stepsDone).Pop();
+        List<string> trashedNow = [];
+        List<string> putBack = [];
         List<string> refused = [];
         List<Trashed> again = [];
-        foreach (Trashed item in redo ? step : step.Reverse())
+        foreach (ExplorerItem item in step.ToTrash.Reverse())
         {
-            string name = Path.GetFileName(item.From);
+            string path = item.Path;
+            if (!item.StillThere())
+            {
+                refused.Add($"{Path.GetFileName(path)} has changed or gone since, so it was left as it is");
+                continue;
+            }
+            if (documents.TryGetValue(path, out Shell.Workspace.OpenDocument? open) && open.Text.IsModified)
+            {
+                refused.Add($"{Path.GetFileName(path)} has unsaved changes, so it was left as it is");
+                continue;
+            }
             try
             {
-                if (redo)
+                CaptureForHistory(path);
+                if (Trash.Move(path) is { } went)
                 {
-                    if (Trash.Move(item.From) is { } went)
-                    {
-                        again.Add(went);
-                    }
-                    Forget(item.From);
+                    again.Add(went);
                 }
-                else
-                {
-                    Trash.PutBack(item);
-                    again.Add(item);
-                }
-                done.Add(item.From);
+                Forget(path);
+                trashedNow.Add(path);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
             {
-                refused.Add($"{name} could not be {(redo ? "deleted" : "brought back")}: {error.Message}");
+                refused.Add($"{Path.GetFileName(path)} could not be deleted: {error.Message}");
             }
         }
-        if (again.Count > 0)
+        foreach (Trashed item in step.PutBack.Reverse())
         {
-            (redo ? deletesDone : deletesUndone).Push(again);
-        }
-        if (done.Count > 0)
-        {
-            CameOrWent(done);
-            if (!redo)
+            try
             {
-                Explorer.Reveal(done[^1]);
+                Trash.PutBack(item);
+                putBack.Add(item.From);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+            {
+                refused.Add($"{Path.GetFileName(item.From)} could not be brought back: {error.Message}");
             }
         }
-        string names = Plural.Listed([.. done.Select(Path.GetFileName).OfType<string>()]);
-        Explorer.Say(string.Join("; ", [.. done.Count > 0 ? [redo ? $"Deleted {names}" : $"Brought {names} back from the {TrashName}"] : Array.Empty<string>(), .. refused]));
+        if (again.Count > 0 || putBack.Count > 0)
+        {
+            (redo ? stepsDone : stepsUndone).Push(new ExplorerStep(again, [.. putBack.Select(ExplorerItem.Of)]));
+        }
+        if (trashedNow.Count > 0 || putBack.Count > 0)
+        {
+            CameOrWent([.. trashedNow, .. putBack]);
+            if (putBack.Count > 0)
+            {
+                Explorer.Reveal(putBack[^1]);
+            }
+        }
+        static string Names(IEnumerable<string> paths) => Plural.Listed([.. paths.Select(Path.GetFileName).OfType<string>()]);
+        Explorer.Say(string.Join("; ", [.. trashedNow.Count > 0 ? [$"Deleted {Names(trashedNow)}"] : Array.Empty<string>(),
+            .. putBack.Count > 0 ? [$"Brought {Names(putBack)} back from the {TrashName}"] : Array.Empty<string>(), .. refused]));
         return true;
     }
 
-    /// <summary>Why Undo or Redo does nothing in the Explorer, or null where it has a delete to take back or do again; null
+    /// <summary>Why Undo or Redo does nothing in the Explorer, or null where it has a step to take back or do again; null
     /// too where it is not the Explorer's, for the editor or text box to say.</summary>
     private string? WhyNotUndoInExplorer(ActionContext context, bool redo) =>
-        !InExplorer(context) ? null : (redo ? deletesUndone : deletesDone).Count == 0 ? $"No delete to {(redo ? "redo" : "undo")} in the Explorer" : null;
+        !InExplorer(context) ? null : (redo ? stepsUndone : stepsDone).Count == 0 ? $"Nothing to {(redo ? "redo" : "undo")} in the Explorer" : null;
 
     private static string DeleteQuestion(IReadOnlyList<string> paths) => paths.Count == 1
         ? $"Delete {(Directory.Exists(paths[0]) ? "the folder " : string.Empty)}{Path.GetFileName(paths[0])}{(Directory.Exists(paths[0]) ? " with all it holds" : string.Empty)}? It goes to the {TrashName}."

@@ -30,6 +30,7 @@ public sealed partial class EditorWindow
     {
         Classes = { StyleClasses.Status }, Width = 12, Height = 12, VerticalAlignment = VerticalAlignment.Center,
     };
+    private readonly WorkingRing updateWorking = new() { Width = 12, Height = 12, IsVisible = false, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock updateText = new() { Classes = { StyleClasses.Status } };
     private readonly TextBlock updateVersion = new() { Classes = { StyleClasses.Status }, Opacity = 0.75 };
     private readonly Button updateButton = new()
@@ -143,9 +144,10 @@ public sealed partial class EditorWindow
     {
         updateButton.Content = new StackPanel
         {
-            Orientation = Orientation.Horizontal, Spacing = 5, Children = { updateIcon, updateText, updateVersion },
+            Orientation = Orientation.Horizontal, Spacing = 5, Children = { updateIcon, updateWorking, updateText, updateVersion },
         };
         Opened += (_, _) => RefreshUpdateButton();
+        Closed += (_, _) => HandUpdatesOn();
         AddNoticesButton();
         agentIcon.Bind(PathIcon.DataProperty, agentIcon.GetResourceObservable(IconKeys.Notifications));
         AgentButton.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Gaps.Tight, Children = { agentIcon, agentText } };

@@ -37,7 +37,12 @@ public sealed partial class EditorWindow
     private bool Confirms(params ConfirmClosing[] asking) => EditorApplication.State is not null && asking.Contains(SettingsKept.Value.ConfirmBeforeClosing);
 
     private static IEnumerable<EditorWindow> Windows =>
-        Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop ? desktop.Windows.OfType<EditorWindow>() : [];
+        WindowsInstead?.Invoke()
+        ?? (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop ? desktop.Windows.OfType<EditorWindow>() : []);
+
+    /// <summary>The person's windows in a test, whose headless application has no desktop lifetime to list them; null for
+    /// the desktop's.</summary>
+    internal static Func<IReadOnlyList<EditorWindow>>? WindowsInstead { get; set; }
 
     /// <summary>Whether this window is the last of the person's open, whose close quits Wayfarer.</summary>
     private bool IsLastWindow => !Windows.Any(w => w != this && w.IsVisible);
@@ -107,7 +112,9 @@ public sealed partial class EditorWindow
         {
             window.closeAnswered = true;
         }
-        foreach (Window window in Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop ? desktop.Windows.ToList() : [])
+        IEnumerable<Window> closing = WindowsInstead is { } given ? [.. given()]
+            : Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop ? desktop.Windows.ToList() : [];
+        foreach (Window window in closing)
         {
             window.Close();
         }

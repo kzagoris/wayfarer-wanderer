@@ -1,0 +1,643 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.Threading;
+using Passenger.Core;
+using Passenger.Text;
+using WayfarerWanderer.App;
+using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.App.Shell.Explorer;
+using WayfarerWanderer.App.Shell.Previews;
+using WayfarerWanderer.App.Shell.State;
+using WayfarerWanderer.App.Updates;
+
+namespace WayfarerWanderer.Tests;
+
+/// <summary>Passenger v0.5.2's previews, Explorer additions and updater polish, in Wayfarer: a Markdown file's, an SVG's and
+/// an HTML file's preview following its text, each kind's layout (Editor, Split, Preview) kept and restored in another
+/// window; Add › Existing Item… copying or linking files in as one Undo step; Compare Files; Restart to Update answering at
+/// once, the watch handed to a window left open, a Mac copy that cannot update itself saying why; What's New's notes.</summary>
+public sealed class PreviewsAndExplorerTests : IDisposable
+{
+    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-previews-").FullName);
+    private readonly string state = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-previews-state-").FullName);
+    private readonly string outside = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-previews-outside-").FullName);
+    private readonly string trash = Directory.CreateTempSubdirectory("wayfarer-previews-trash-").FullName;
+    private readonly string readme;
+    private readonly string picture;
+    private readonly string page;
+    private readonly string main;
+
+    public PreviewsAndExplorerTests()
+    {
+        Write(root, "pom.xml", "<project />");
+        readme = Write(root, "README.md", "# Demo\n\nSome **words** and a [guide](docs/guide.md).\n\n- one\n- two\n\n## Install\n\n```java\nclass A {}\n```\n");
+        Write(root, "docs/guide.md", "# Guide\n");
+        picture = Write(root, "logo.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"20\" viewBox=\"0 0 80 40\"><rect width=\"80\" height=\"40\" fill=\"#336699\"/><circle cx=\"20\" cy=\"20\" r=\"10\" fill=\"red\"/></svg>\n");
+        page = Write(root, "site/index.html", "<!DOCTYPE html>\n<html><head><title>Home page</title><style>p { color: red; }</style><script>document.write('<p>ran</p>');</script></head>\n<body><h1>Welcome</h1><p>Hello <b>there</b>.</p><ul><li>First</li><li>Second</li></ul></body></html>\n");
+        main = Write(root, "src/main/java/demo/Main.java", "class Main {}\n");
+        Trash.Folder = trash;
+    }
+
+    public void Dispose()
+    {
+        Trash.Folder = null;
+        EditorWindow.WindowsInstead = null;
+        EditorWindow.ForgetUpdates();
+        foreach (string folder in new[] { root, state, outside, trash })
+        {
+            try
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+            catch (IOException)
+            {
+                // A watcher still letting go: the temporary folder is the system's to clear.
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task MarkdownSvgAndHtmlPreviewsFollowTheirFileAndItsEdits()
+    {
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            // A Markdown file opens with its preview beside it, its layouts on the tab strip.
+            window.OpenSource(readme);
+            await Settled(() => window.MarkdownPreview.Drawn > 0);
+            Assert.True(window.MarkdownPreview.IsVisible);
+            Assert.True(window.PreviewLayouts.IsVisible);
+            Assert.Equal(PaneView.Split, window.PreviewLayouts.Choice);
+            Assert.Contains("Demo", window.MarkdownPreview.Text, StringComparison.Ordinal);
+            Assert.Contains("Some words and a guide.", window.MarkdownPreview.Text, StringComparison.Ordinal);
+            MarkdownText linked = window.MarkdownPreview.Blocks.Single(b => b.Links.Any());
+            Assert.Equal("guide", linked.Links.Single().Words);
+            // A link to a file beside it opens that file.
+            linked.Open(linked.Links.Single().Target);
+            Assert.Equal(Path.Combine(root, "docs", "guide.md"), window.SourcePath);
+            window.OpenSource(readme);
+
+            // An edit is drawn once typing pauses.
+            int drawn = window.MarkdownPreview.Drawn;
+            TextDocument text = window.Editor.Document;
+            text.Edit([new TextEdit(text.Snapshot.Length, 0, "\n## Notes\n\nAdded later.\n")], SelectionSet.Single(0), SelectionSet.Single(0));
+            await Settled(() => window.MarkdownPreview.Drawn > drawn && window.MarkdownPreview.Text.Contains("Added later.", StringComparison.Ordinal));
+
+            // An SVG shows its picture at its own size, drawn again as it changes; text that draws nothing keeps the last.
+            window.OpenSource(picture);
+            await Settled(() => window.SvgPreview.Picture is not null);
+            Assert.False(window.MarkdownPreview.IsVisible);
+            Assert.True(window.SvgPreview.IsVisible);
+            Assert.Equal((40d, 20d), (window.SvgPreview.Picture!.Width, window.SvgPreview.Picture.Height));
+            Assert.NotNull(window.SvgPreview.Shown);
+            text = window.Editor.Document;
+            text.Edit([new TextEdit(0, text.Snapshot.Length, "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><text>hi</text><path d=\"M0 0 L10 10\" stroke=\"black\"/></svg>")],
+                SelectionSet.Single(0), SelectionSet.Single(0));
+            await Settled(() => window.SvgPreview.LeftOut is not null);
+            Assert.Equal("Not drawn here: <text>.", window.SvgPreview.LeftOut);
+            Assert.Equal((10d, 10d), (window.SvgPreview.Picture!.Width, window.SvgPreview.Picture.Height));
+            text.Edit([new TextEdit(0, text.Snapshot.Length, "<svg")], SelectionSet.Single(0), SelectionSet.Single(0));
+            await Settled(() => window.SvgPreview.Said is not null);
+            Assert.StartsWith("The picture cannot be drawn", window.SvgPreview.Said, StringComparison.Ordinal);
+            Assert.NotNull(window.SvgPreview.Shown);
+
+            // An HTML file opens with its editor alone; its preview turned on draws its text and structure, never its script.
+            window.OpenSource(page);
+            Assert.False(window.HtmlPreview.IsVisible);
+            Assert.Equal(PaneView.Editor, window.PreviewLayouts.Choice);
+            Assert.Null(window.Actions.Registry.Run(AppActions.HtmlPreview));
+            await Settled(() => window.HtmlPreview.Drawn > 0);
+            Assert.True(window.HtmlPreview.IsVisible);
+            Assert.Equal("Home page", window.HtmlPreview.Title);
+            Assert.Equal(["Welcome", "Hello there.", "First", "Second"], window.HtmlPreview.Blocks.Select(b => b.Shown));
+            Assert.DoesNotContain("ran", window.HtmlPreview.Text, StringComparison.Ordinal);
+            // VS Code's Markdown keys (the toggle's) turn the shown file's own kind's preview off.
+            Assert.Null(window.Actions.Registry.Run(AppActions.MarkdownPreview));
+            Assert.False(window.HtmlPreview.IsVisible);
+
+            // A file of no kind: the actions say whom they are for, and the strip goes.
+            window.OpenSource(main);
+            Assert.False(window.PreviewLayouts.IsVisible);
+            Assert.Equal("The preview is for SVG files", window.Actions.Registry.WhyNot(AppActions.SvgPreview, window.Actions.Registry.Context()));
+            Assert.StartsWith("The preview is for Markdown files, SVG files", window.Actions.Registry.WhyNot(AppActions.PreviewOnly, window.Actions.Registry.Context()), StringComparison.Ordinal);
+            Assert.Equal([new MenuPlace("View", 2, 1)], window.Actions.Registry[AppActions.MarkdownPreview]!.Menus);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task EachKindsLayoutIsKeptAndRestoredInAnotherWindow()
+    {
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            window.OpenSource(readme);
+            window.Editor.Focus();
+            // Preview alone takes the keys; the editor has no width.
+            window.ChooseLayout(PaneKind.Markdown, PaneView.Preview);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Same(window.MarkdownPreview, window.PreviewAlone);
+            Assert.True(window.MarkdownPreview.IsVisible);
+            Assert.True(window.MarkdownPreview.IsKeyboardFocusWithin);
+            Assert.Equal(PaneView.Preview, window.PreviewLayouts.Choice);
+            Assert.Equal(0, window.Editor.Bounds.Width);
+
+            // An SVG's layout is its own: Editor Only from Find Action.
+            window.OpenSource(picture);
+            Assert.True(window.SvgPreview.IsVisible);
+            Assert.Null(window.Actions.Registry.Run(AppActions.EditorOnly));
+            Assert.False(window.SvgPreview.IsVisible);
+            Assert.True(window.Actions.Registry[AppActions.EditorOnly]!.IsChecked!(window.Actions.Registry.Context()));
+            window.OpenSource(readme);
+            Assert.Same(window.MarkdownPreview, window.PreviewAlone);
+        }
+        finally
+        {
+            window.Close();
+        }
+        await Settled(() => File.Exists(Path.Combine(state, StateStore.PreviewsFile)));
+        string kept = await File.ReadAllTextAsync(Path.Combine(state, StateStore.PreviewsFile), TestContext.Current.CancellationToken);
+        Assert.Contains("\"markdownLayout\": \"Preview\"", kept, StringComparison.Ordinal);
+        Assert.Contains("\"svgLayout\": \"Editor\"", kept, StringComparison.Ordinal);
+
+        EditorWindow again = await OpenAsync();
+        try
+        {
+            Assert.Equal((PaneView.Preview, PaneView.Editor, PaneView.Editor), (again.Previews.Of(PaneKind.Markdown), again.Previews.Of(PaneKind.Svg), again.Previews.Of(PaneKind.Html)));
+            again.OpenSource(readme);
+            await Settled(() => again.MarkdownPreview.Drawn > 0);
+            Assert.Same(again.MarkdownPreview, again.PreviewAlone);
+            again.OpenSource(picture);
+            Assert.False(again.SvgPreview.IsVisible);
+            // Split from the strip shows both again.
+            again.PreviewLayouts.Choice = PaneView.Split;
+            again.ChooseLayout(PaneKind.Svg, PaneView.Split);
+            Assert.True(again.SvgPreview.IsVisible);
+            Assert.True(again.Editor.Bounds.Width >= 0);
+        }
+        finally
+        {
+            again.Close();
+        }
+    }
+
+    [Fact]
+    public void AnHtmlPageIsReadForItsTextAndStructureAndAnSvgForItsShapes()
+    {
+        IReadOnlyList<Markdown.Block> blocks = Markdown.HtmlPage("<html><head><script>alert('<b>x</b>')</script></head><body><nav><a href=\"a.html\">Home</a></nav>"
+            + "<section><h2 align=\"center\">Title</h2><ol start=\"3\"><li>Three</li><li><p>Four</p></li></ol><pre><code class=\"language-java\">int a = 1 &lt; 2;</code></pre>"
+            + "<table><tr><th>Name</th><th>Size</th></tr><tr><td>a*b</td><td>2</td></tr></table><blockquote>Quoted</blockquote><hr><span>Last</span></section></body></html>");
+        Assert.Collection(blocks,
+            b => Assert.Equal("Home", Markdown.Plain(Assert.IsType<Markdown.Phrase>(b).Parts)),
+            b => Assert.Equal(2, Assert.IsType<Markdown.Phrase>(b).Level),
+            b => Assert.Equal((true, 3, 2), (Assert.IsType<Markdown.Listing>(b).Ordered, ((Markdown.Listing)b).Start, ((Markdown.Listing)b).Items.Count)),
+            b => Assert.Equal(("int a = 1 < 2;", "java"), (Assert.IsType<Markdown.Code>(b).Text, ((Markdown.Code)b).Info)),
+            b => Assert.Equal(["Name", "Size"], Assert.IsType<Markdown.Table>(b).Header),
+            b => Assert.IsType<Markdown.Quote>(b),
+            b => Assert.IsType<Markdown.Rule>(b),
+            b => Assert.Equal("Last", Markdown.Plain(Assert.IsType<Markdown.Phrase>(b).Parts)));
+        Assert.Equal("a*b", Markdown.Plain(Markdown.Inlines(((Markdown.Table)blocks[4]).Rows[0][0])));
+        Assert.Null(Markdown.HtmlTitle("<p>no title</p>"));
+
+        (SvgPicture? svg, string? why) = SvgPicture.Read("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 12\"><g transform=\"translate(2 2)\"><rect width=\"4\" height=\"4\"/></g><image href=\"http://example.com/a.png\"/></svg>");
+        Assert.Null(why);
+        Assert.Equal((24d, 12d), (svg!.Width, svg.Height));
+        Assert.Equal("The file is not an SVG document: its root element is not svg", SvgPicture.Read("<html/>").Why);
+        // A DTD's entities are never read.
+        Assert.NotNull(SvgPicture.Read("<!DOCTYPE svg [<!ENTITY x SYSTEM \"file:///etc/passwd\">]><svg>&x;</svg>").Why);
+    }
+
+    [AvaloniaFact]
+    public async Task AddExistingItemCopiesOrLinksFilesInAsOneUndoStep()
+    {
+        string notes = Write(outside, "notes.txt", "notes");
+        string data = Write(outside, "data.csv", "a,b");
+        string guide = Path.Combine(root, "docs", "guide.md");
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            string docs = Path.Combine(root, "docs");
+            window.PickFilesInstead = _ => Task.FromResult<IReadOnlyList<string>>([notes, data, guide]);
+            IReadOnlyList<string>? asked = null;
+            window.CopyOrLinkInstead = files =>
+            {
+                asked = files;
+                return EditorWindow.CopyHereAnswer;
+            };
+            Choose(window, "docs");
+            Assert.Null(window.Actions.Registry.Run(AppActions.AddExistingItem, window.Actions.Registry.Context().In(window.ToolDock[ToolWindowIds.Explorer])));
+            await Settled(() => File.Exists(Path.Combine(docs, "data.csv")));
+            // Asked once, of the files outside the folder; the one inside it is said so.
+            Assert.Equal([notes, data], asked);
+            Assert.Equal("notes", await File.ReadAllTextAsync(Path.Combine(docs, "notes.txt"), TestContext.Current.CancellationToken));
+            Assert.Equal("Copied notes.txt and data.csv into docs; guide.md is in docs already", window.Explorer.Said);
+            Assert.True(File.Exists(notes));
+
+            // One Undo takes the whole add back, Redo does it again.
+            Choose(window, "docs");
+            window.Explorer.FocusRows();
+            Assert.Null(window.Actions.Registry.Run(Passenger.Editor.EditorActions.Undo, window.Actions.Registry.Context().In(window.ToolDock[ToolWindowIds.Explorer])));
+            await Settle();
+            Assert.False(File.Exists(Path.Combine(docs, "notes.txt")), window.Explorer.Said);
+            Assert.False(File.Exists(Path.Combine(docs, "data.csv")));
+            Assert.True(File.Exists(guide));
+            Assert.Equal("Deleted data.csv and notes.txt", window.Explorer.Said);
+            window.Explorer.FocusRows();
+            window.KeyPress(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
+            await Settle();
+            Assert.True(File.Exists(Path.Combine(docs, "notes.txt")) && File.Exists(Path.Combine(docs, "data.csv")));
+
+            // Add as Link: a link of the file's name to where it is, where the system makes links.
+            string other = Write(outside, "linked.txt", "linked");
+            IReadOnlyList<string> linked = await window.AddExistingItemsAsync(root, [other], link: true);
+            if (linked.Count == 1)
+            {
+                Assert.Equal(other, PathNames.Canonical(new FileInfo(Path.Combine(root, "linked.txt")).LinkTarget!));
+                Assert.Equal("linked", await File.ReadAllTextAsync(Path.Combine(root, "linked.txt"), TestContext.Current.CancellationToken));
+                Assert.StartsWith("Linked linked.txt into", window.Explorer.Said, StringComparison.Ordinal);
+            }
+            else
+            {
+                // Windows without Developer Mode refuses a user's links: said, nothing made.
+                Assert.Contains("linked.txt could not be linked", window.Explorer.Said, StringComparison.Ordinal);
+            }
+            // A name taken refuses a link.
+            Assert.Empty(await window.AddExistingItemsAsync(docs, [notes], link: true));
+            Assert.Equal("notes.txt is already in docs", window.Explorer.Said);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task CompareFilesShowsTwoFilesChosenTogetherOrOnePicked()
+    {
+        string left = Write(root, "a.txt", "one\ntwo\nthree\n");
+        string right = Write(root, "b.txt", "one\n2\nthree\n");
+        EditorWindow window = await OpenAsync();
+        window.SettingsKept.Update(s => s with { OpenDiffsIn = WayfarerWanderer.App.Shell.Settings.DiffPlace.Window });
+        try
+        {
+            Dispatcher.UIThread.RunJobs();
+            ExplorerNode a = Choose(window, "a.txt");
+            ExplorerNode b = window.Explorer.Tree.Rows.Single(r => r.Name == "b.txt");
+            window.Explorer.RowList.SelectedItems!.Add(b);
+            ActionContext inExplorer = window.Actions.Registry.Context().In(window.ToolDock[ToolWindowIds.Explorer]);
+            Assert.Equal("Compare Files", window.Actions.Registry[AppActions.CompareFiles]!.TitleWhere(inExplorer));
+            Assert.Null(window.Actions.Registry.Run(AppActions.CompareFiles, inExplorer));
+            await Settled(() => window.DiffWindows.Any());
+            Assert.Equal("a.txt and b.txt", window.DiffWindows.Single().Title);
+            window.DiffWindows.Single().Close();
+
+            // One file chosen: Compare With… the file picked.
+            window.Explorer.RowList.SelectedItems!.Clear();
+            window.Explorer.RowList.SelectedItem = a;
+            window.PickFilesInstead = _ => Task.FromResult<IReadOnlyList<string>>([right]);
+            Assert.Equal("Compare With…", window.Actions.Registry[AppActions.CompareFiles]!.TitleWhere(inExplorer));
+            Assert.Null(window.Actions.Registry.Run(AppActions.CompareFiles, inExplorer));
+            await Settled(() => window.DiffWindows.Any());
+            window.DiffWindows.Single().Close();
+
+            // A folder is no file to compare.
+            Choose(window, "docs");
+            Assert.Equal("Choose a file in the Project tool window", window.Actions.Registry.WhyNot(AppActions.CompareFiles, inExplorer));
+            Assert.Null(await window.CompareFilesAsync(left, Path.Combine(root, "gone.txt")));
+            Assert.Equal("gone.txt is not there", window.StatusText);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task RestartToUpdateAnswersAtOnceAndTheWatchMovesToAWindowLeftOpen()
+    {
+        EditorWindow watching = await OpenAsync();
+        EditorWindow other = EditorApplication.CreateWindow(null);
+        other.Title = "Wayfarer Wanderer - other";
+        other.Show();
+        List<EditorWindow> windows = [watching, other];
+        EditorWindow.WindowsInstead = () => [.. windows.Where(w => w.IsVisible)];
+        HeldUpdater updater = new("9.9.9");
+        void KeptOpen(object? sender, WindowClosingEventArgs e) => e.Cancel = true;
+        try
+        {
+            watching.WatchUpdates(state, updater);
+            EditorWindow.Available = new LatestRelease("9.9.9", "v9.9.9", new Uri("https://example.com/v9.9.9"), null);
+            Assert.Same(watching, EditorWindow.UpdatesWatcher);
+            Assert.Equal((true, "Restart to update", "9.9.9", true, false), watching.UpdateNotice);
+            Assert.Equal((true, "Restart to update", "9.9.9", true, false), other.UpdateNotice);
+
+            // The click answers at once, in every window, before the look for other programs is done.
+            updater.Look.Reset();
+            other.Closing += KeptOpen;
+            Assert.Null(watching.Actions.Registry.Run(AppActions.RestartToUpdate));
+            await Settled(() => watching.UpdateNotice.Turning);
+            Assert.Equal((true, "Restarting to update", "9.9.9", false, true), watching.UpdateNotice);
+            Assert.Equal((true, "Restarting to update", "9.9.9", false, true), other.UpdateNotice);
+            Assert.Equal("Saving and closing to install version 9.9.9…", watching.StatusText);
+            Assert.Equal("Restarting to update to version 9.9.9: Wayfarer is closing to install it",
+                other.Actions.Registry.WhyNot(AppActions.RestartToUpdate, other.Actions.Registry.Context()));
+
+            // A window kept open gives the restart up, its notice back as it was, saying why.
+            updater.Look.Set();
+            await Settled(() => other.StatusText?.StartsWith("Did not restart", StringComparison.Ordinal) == true);
+            Assert.Equal("Did not restart to update to version 9.9.9: the window Wayfarer Wanderer - other stayed open.", other.StatusText);
+            Assert.Equal((true, "Restart to update", "9.9.9", true, false), other.UpdateNotice);
+
+            // The watching window closed meanwhile: the watch, with the update ready, moved to the window left open.
+            await Settled(() => !watching.IsVisible);
+            Assert.Same(other, EditorWindow.UpdatesWatcher);
+            Assert.Null(other.Actions.Registry.WhyNot(AppActions.RestartToUpdate, other.Actions.Registry.Context()));
+            Assert.Equal(0, updater.Installs);
+        }
+        finally
+        {
+            other.Closing -= KeptOpen;
+            other.Close();
+            watching.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task AMacCopyThatCannotUpdateItselfSaysWhyInItsNotice()
+    {
+        Assert.Same(Updater.Translocated, Updater.MacBundleBlocked("/private/var/folders/ab/T/AppTranslocation/1234/d/WayfarerWanderer.app", _ => true, out string why));
+        Assert.StartsWith("macOS runs it from a copy of its own", why, StringComparison.Ordinal);
+        // The bundle writable, its folder (a disk image's) not.
+        UpdatedElsewhere? unwritable = Updater.MacBundleBlocked("/Volumes/Wayfarer/WayfarerWanderer.app", path => path.EndsWith(".app", StringComparison.Ordinal), out _);
+        Assert.Matches(@"cannot write in [/\\]Volumes[/\\]Wayfarer, a disk image's", unwritable!.Why);
+        Assert.True(unwritable.Download);
+        Assert.Null(Updater.MacBundleBlocked("/Applications/WayfarerWanderer.app", _ => true, out _));
+
+        EditorWindow window = await OpenAsync();
+        EditorWindow.WindowsInstead = () => [window];
+        try
+        {
+            EditorWindow.UpdatesElsewhere = Updater.Translocated;
+            EditorWindow.Available = new LatestRelease("9.9.9", "v9.9.9", new Uri("https://example.com/WayfarerWanderer-macos-arm64.dmg"), "WayfarerWanderer-macos-arm64.dmg");
+            Assert.Equal((true, "Download release", "9.9.9", true, false), window.UpdateNotice);
+            Assert.Contains("move Wayfarer to your Applications folder in the Finder", window.UpdateNoticeTip, StringComparison.Ordinal);
+            Assert.EndsWith("Click to open its download.", window.UpdateNoticeTip, StringComparison.Ordinal);
+            Assert.DoesNotContain("Passenger", window.UpdateNoticeTip, StringComparison.Ordinal);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task WhatsNewShowsTheCarriedNotesWithTheMinorVersionsEarlierOnesOrReadsThemFromTheRelease()
+    {
+        string notes = Directory.CreateDirectory(Path.Combine(state, "notes")).FullName;
+        Write(notes, "0.4.1.md", "Fixes for [the editor](https://example.com/editor).\n\n## Fixed\n\n- Undo\n");
+        Write(notes, "0.4.0.md", "The first of 0.4.\n");
+        Write(notes, "0.3.0.md", "Older.\n");
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            window.Notes = new ReleaseNotes(notes, "0.4.1");
+            Assert.Null(await window.ShowWhatsNewAsync());
+            ReleaseNotesView shown = Assert.IsType<WhatsNewWindow>(window.WhatsNewShown).Notes;
+            Assert.Equal("What's New in Wayfarer Wanderer 0.4.1", shown.Title);
+            Assert.Equal(["0.4.1", "0.4.0"], shown.Versions);
+            Assert.Contains("Fixes for the editor.", shown.Text, StringComparison.Ordinal);
+            Assert.Contains("What's New in Wayfarer Wanderer 0.4.0", shown.Text, StringComparison.Ordinal);
+            Assert.DoesNotContain("Older.", shown.Text, StringComparison.Ordinal);
+            Assert.Equal(new Uri("https://example.com/editor"), shown.Blocks.SelectMany(b => b.Links).Single().Target);
+            window.WhatsNewShown!.Close();
+            Assert.Equal([new MenuPlace("Help", 1, 2)], window.Actions.Registry[AppActions.WhatsNew]!.Menus);
+
+            // A version the build carries no notes of: its release's, read once however often it is asked meanwhile.
+            window.Notes = new ReleaseNotes(notes, "0.6.0");
+            TaskCompletionSource<(string?, string?)> reading = new();
+            int reads = 0;
+            window.FetchNotes = version =>
+            {
+                reads++;
+                Assert.Equal("0.6.0", version);
+                return reading.Task;
+            };
+            Task<string?> first = window.ShowWhatsNewAsync();
+            Task<string?> second = window.ShowWhatsNewAsync();
+            reading.SetResult(("Released **notes** of 0.6.0.", null));
+            Assert.Null(await first);
+            Assert.Null(await second);
+            Assert.Equal(1, reads);
+            Assert.Single(window.OwnedWindows.OfType<WhatsNewWindow>());
+            Assert.Contains("Released notes of 0.6.0.", window.WhatsNewShown!.Notes.Text, StringComparison.Ordinal);
+            window.WhatsNewShown.Close();
+
+            // Neither carried nor released: said.
+            window.Notes = new ReleaseNotes(notes, "0.7.0");
+            window.FetchNotes = _ => Task.FromResult<(string?, string?)>((null, "the releases listed have no notes of version 0.7.0"));
+            Assert.Equal("No release notes of version 0.7.0: this build carries none, and the releases listed have no notes of version 0.7.0.", await window.ShowWhatsNewAsync());
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [Fact]
+    public async Task AReleasesNotesAreReadFromTheFeed()
+    {
+        using HttpListener server = new();
+        Uri address = new($"http://127.0.0.1:{WebAddress.FreeLoopbackPort()}/");
+        server.Prefixes.Add(address.ToString());
+        try
+        {
+            server.Start();
+        }
+        catch (Exception error) when (error is HttpListenerException or InvalidOperationException or ObjectDisposedException)
+        {
+            Assert.Skip($"No loopback listener here: {error.Message}");
+        }
+        var listing = new[]
+        {
+            new { tag_name = "v0.7.0-beta", body = "Beta.", draft = false, prerelease = true },
+            new { tag_name = "v0.6.0", body = "Released **notes** of 0.6.0.", draft = false, prerelease = false },
+        };
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        Task serve = Task.Run(async () =>
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                HttpListenerContext request = await server.GetContextAsync().WaitAsync(TimeSpan.FromSeconds(10), cancel);
+                byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(listing);
+                request.Response.ContentLength64 = bytes.Length;
+                await request.Response.OutputStream.WriteAsync(bytes, cancel);
+                request.Response.Close();
+            }
+        }, cancel);
+        ReleaseFeed feed = new(address, TimeSpan.FromSeconds(5));
+        Assert.Equal(("Released **notes** of 0.6.0.", (string?)null), await Releases.NotesAsync(feed, "0.6.0", cancel));
+        Assert.Equal(((string?)null, "the releases listed have no notes of version 0.7.0"), await Releases.NotesAsync(feed, "0.7.0", cancel));
+        await serve;
+    }
+
+    [AvaloniaFact]
+    public async Task ReviewFindingsOfThePreviewsAndTheExplorersUndo()
+    {
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            // Another Markdown file shown starts on no page, never the last file's with its links read from the new folder.
+            window.OpenSource(readme);
+            await Settled(() => window.MarkdownPreview.Drawn > 0 && window.MarkdownPreview.Blocks.Any());
+            string guide = Path.Combine(root, "docs", "guide.md");
+            window.OpenSource(guide);
+            Assert.Empty(window.MarkdownPreview.Blocks);
+            await Settled(() => window.MarkdownPreview.Text == "Guide");
+
+            // A picture's address is read decoded; a link to a binary file is said, not a crash.
+            Write(root, "docs/my diagram.png", "\0\0not really a picture\0");
+            Write(root, "docs/data.bin", "\0\0\0binary");
+            TextDocument text = window.Editor.Document;
+            text.Edit([new TextEdit(text.Snapshot.Length, 0, "\n![diagram](my%20diagram.png) and [data](data.bin)\n")], SelectionSet.Single(0), SelectionSet.Single(0));
+            await Settled(() => window.MarkdownPreview.Pictures.Any());
+            MarkdownText linked = window.MarkdownPreview.Blocks.Single(b => b.Links.Any());
+            linked.Open(linked.Links.Single().Target);
+            Assert.Equal("data.bin is not text, so it does not open in the editor", window.StatusText);
+            Assert.Equal(guide, window.SourcePath);
+
+            // A replace never throws away an open file's unsaved edits.
+            string notes = Write(outside, "guide.md", "# Outside\n");
+            window.Editor.Document.Edit([new TextEdit(0, 0, "unsaved ")], SelectionSet.Single(0), SelectionSet.Single(0));
+            Assert.Empty(await window.AddExistingItemsAsync(Path.Combine(root, "docs"), [notes], link: false));
+            Assert.Equal("guide.md in docs has unsaved changes: save or close it first", window.Explorer.Said);
+            Assert.Equal("# Guide\n", await File.ReadAllTextAsync(guide, TestContext.Current.CancellationToken));
+
+            // Undo leaves a file changed since the add as it is.
+            string added = Write(outside, "added.txt", "first");
+            Assert.Single(await window.AddExistingItemsAsync(root, [added], link: false));
+            string copy = Path.Combine(root, "added.txt");
+            await File.WriteAllTextAsync(copy, "changed since, by hand", TestContext.Current.CancellationToken);
+            Choose(window, "docs");
+            Assert.Null(window.Actions.Registry.Run(Passenger.Editor.EditorActions.Undo, window.Actions.Registry.Context().In(window.ToolDock[ToolWindowIds.Explorer])));
+            await Settle();
+            Assert.True(File.Exists(copy));
+            Assert.Equal("added.txt has changed or gone since, so it was left as it is", window.Explorer.Said);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void AnSvgsRootPaintIsItsChildrensAndNestedUsesAreBounded()
+    {
+        (SvgPicture? stroked, _) = SvgPicture.Read("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\" stroke=\"red\"><line x1=\"0\" y1=\"0\" x2=\"10\" y2=\"10\"/></svg>");
+        Avalonia.Media.DrawingGroup drawn = stroked!.Draw();
+        Assert.Contains(Flattened(drawn), d => d is Avalonia.Media.GeometryDrawing { Pen: not null });
+
+        // Each level uses the one below it ten times: ten levels would be ten billion copies.
+        StringBuilder svg = new("<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"><defs><rect id=\"l0\" width=\"1\" height=\"1\"/>");
+        for (int level = 1; level <= 10; level++)
+        {
+            svg.Append($"<g id=\"l{level}\">");
+            for (int copy = 0; copy < 10; copy++)
+            {
+                svg.Append($"<use xlink:href=\"#l{level - 1}\"/>");
+            }
+            svg.Append("</g>");
+        }
+        svg.Append("</defs><use xlink:href=\"#l10\"/></svg>");
+        (SvgPicture? bomb, _) = SvgPicture.Read(svg.ToString());
+        bomb!.Draw();
+        Assert.Contains("elements past 20,000", bomb.LeftOut);
+
+        static IEnumerable<Avalonia.Media.Drawing> Flattened(Avalonia.Media.DrawingGroup group) =>
+            group.Children.SelectMany(c => c is Avalonia.Media.DrawingGroup inner ? Flattened(inner) : [c]);
+    }
+
+    /// <summary>An updater standing in for this system's, whose look for other programs running from the install waits on
+    /// <see cref="Look"/> and finds none.</summary>
+    private sealed class HeldUpdater : Updater
+    {
+        public HeldUpdater(string version) => Ready = version;
+
+        public ManualResetEventSlim Look { get; } = new(true);
+
+        public int Installs { get; private set; }
+
+        public override string Installed => "a test's install";
+
+        protected override Task<UpdateOutcome> PrepareAsync(LatestRelease release, Action<int> progress, CancellationToken cancel) =>
+            Task.FromResult<UpdateOutcome>(new UpdateOutcome.Ready("ready"));
+
+        public override void Install(bool restart) => Installs++;
+
+        public override Task DiscardAsync() => Task.CompletedTask;
+
+        public override IReadOnlyList<int> OtherProcesses()
+        {
+            Look.Wait(TimeSpan.FromSeconds(20));
+            return [];
+        }
+    }
+
+    private static async Task Settled(Func<bool> holds)
+    {
+        for (int i = 0; i < 500 && !holds(); i++)
+        {
+            await Task.Delay(10);
+            Dispatcher.UIThread.RunJobs();
+        }
+        Assert.True(holds());
+    }
+
+    private static async Task Settle()
+    {
+        for (int i = 0; i < 5; i++)
+        {
+            Dispatcher.UIThread.RunJobs();
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+        }
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    private static ExplorerNode Choose(EditorWindow window, string name)
+    {
+        ExplorerNode row = window.Explorer.Tree.Rows.Single(r => r.Name == name);
+        window.Explorer.RowList.SelectedItem = row;
+        return row;
+    }
+
+    private async Task<EditorWindow> OpenAsync()
+    {
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.KeptStateRoot = state;
+        window.Width = 1200;
+        window.Height = 800;
+        window.Show();
+        await window.OpenWorkspaceAsync(root, TestContext.Current.CancellationToken);
+        window.ToolDock.Show(ToolWindowIds.Explorer);
+        window.UpdateLayout();
+        return window;
+    }
+
+    private static string Write(string folder, string relative, string text)
+    {
+        string path = Path.Combine(folder, relative.Replace('/', Path.DirectorySeparatorChar));
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, text);
+        return path;
+    }
+}

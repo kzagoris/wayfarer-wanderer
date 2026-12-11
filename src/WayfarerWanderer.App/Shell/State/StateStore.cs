@@ -24,6 +24,9 @@ public sealed class StateStore
     /// <summary>The file of the agents the offer to connect them has named (<see cref="AgentOffers"/>).</summary>
     public const string AgentOffersFile = "agentOffers.json";
 
+    /// <summary>The file of what each kind of file with a preview shows (<see cref="Previews"/>).</summary>
+    public const string PreviewsFile = "previews.json";
+
     private static readonly Dictionary<string, StateStore> Shared = new(StringComparer.Ordinal);
 
     private readonly Dictionary<string, (ProjectState Documents, int Holds)> projects = new(StringComparer.Ordinal);
@@ -43,6 +46,7 @@ public sealed class StateStore
         FxmlViews = new(Path.Combine(root, FxmlViewsFile));
         FormViews = new(Path.Combine(root, FormViewsFile));
         AgentOffers = new(Path.Combine(root, AgentOffersFile));
+        Previews = new(Path.Combine(root, PreviewsFile));
         // Before this process writes any: a change is written a moment after it is made, and only through this store.
         UsedBefore = File.Exists(Path.Combine(root, SettingsFile)) || File.Exists(Recent.Path) || Directory.Exists(Path.Combine(root, "workspaces"));
     }
@@ -134,6 +138,9 @@ public sealed class StateStore
     /// <summary>The agents the offer to connect them has named, and whether the person answered Don't Ask Again.</summary>
     public StateDocument<Agents.AgentOffersState> AgentOffers { get; }
 
+    /// <summary>What a Markdown file, an SVG and an HTML file show: the editor, the preview, or both, every folder alike.</summary>
+    public StateDocument<PreviewsState> Previews { get; }
+
     public static StateStore Open(string root)
     {
         UiThread.Check();
@@ -199,6 +206,7 @@ public sealed class StateStore
         FxmlViews.Flush();
         FormViews.Flush();
         AgentOffers.Flush();
+        Previews.Flush();
         foreach ((ProjectState documents, _) in projects.Values)
         {
             documents.Flush();

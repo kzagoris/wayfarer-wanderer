@@ -1,0 +1,247 @@
+// From Passenger 914d39e52 src/Passenger.App/MainWindow.MarkdownPreview.cs and MainWindow.Preview.cs, MIT
+// (notices/Passenger/LICENSE): English literals; the previews laid out by the designers' layout (DesignerLayout, the preview
+// beside the editor or alone in its place), one preview of each kind for the window (Wayfarer's resting splits show their
+// code), the layouts on segments of the tab strip; no split turned under the editor, and no XAML or form previews.
+using Avalonia.Controls;
+using Passenger.Core;
+using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.App.Shell.Previews;
+using WayfarerWanderer.App.Shell.State;
+using A = WayfarerWanderer.App.Shell.AppActions;
+
+namespace WayfarerWanderer.App;
+
+/// <summary>The previews beside the editor: a Markdown file's (<see cref="MarkdownPreview"/>), an SVG's picture
+/// (<see cref="SvgPreview"/>) and an HTML file's page (<see cref="HtmlPreview"/>); and every preview's layouts: Editor,
+/// Split and Preview on the tab strip (Editor Only, Editor and Preview and Preview Only in Find Action) choose what every
+/// file of the kind shown shows, and View's Markdown, SVG and HTML Preview turn its kind's preview on or off, the choice
+/// kept in the store's previews.json, so a file opens as the last one was left; a link to a file in a preview opens that
+/// file here. None runs anything of the file's, so a folder not trusted is previewed as one trusted is.</summary>
+public sealed partial class EditorWindow
+{
+    /// <summary>What a preview's action says on a file of no kind it takes.</summary>
+    private static string PreviewIsFor(params IReadOnlyList<PaneKind> kinds) =>
+        $"The preview is for {Plural.Listed([.. kinds.Select(KindName)])}";
+
+    private static string KindName(PaneKind kind) => kind switch
+    {
+        PaneKind.Markdown => "Markdown files",
+        PaneKind.Svg => "SVG files",
+        _ => "HTML files",
+    };
+
+    /// <summary>A test's previews.json where the window keeps no state of the application's.</summary>
+    private StateDocument<PreviewsState>? ownPreviews;
+
+    /// <summary>The layout of each kind where no state is kept at all.</summary>
+    private PreviewsState unkeptPreviews = new();
+
+    /// <summary>The window's Markdown preview, beside the editor while a Markdown file shows with one.</summary>
+    public MarkdownPreview MarkdownPreview { get; } = new() { IsVisible = false, MinWidth = 160 };
+
+    /// <summary>The window's SVG picture.</summary>
+    public SvgPreview SvgPreview { get; } = new() { IsVisible = false, MinWidth = 160 };
+
+    /// <summary>The window's HTML page.</summary>
+    public HtmlPreview HtmlPreview { get; } = new() { IsVisible = false, MinWidth = 160 };
+
+    /// <summary>A previewed file's Editor | Split | Preview, at the tab strip's end while one shows.</summary>
+    public Segments<PaneView> PreviewLayouts { get; } = new();
+
+    /// <summary>Where the layouts are kept: the application's state, a test's state folder, or nowhere.</summary>
+    private StateDocument<PreviewsState>? PreviewsKept =>
+        EditorApplication.State?.Previews
+        ?? (KeptStateRoot is { } root ? ownPreviews ??= new StateDocument<PreviewsState>(Path.Combine(root, StateStore.PreviewsFile)) : null);
+
+    /// <summary>The layouts in force.</summary>
+    public PreviewsState Previews => PreviewsKept?.Value ?? unkeptPreviews;
+
+    /// <summary>The kind of preview a file has, by its extension, or null for none.</summary>
+    public static PaneKind? KindOf(string? path) => Path.GetExtension(path)?.ToLowerInvariant() switch
+    {
+        ".md" or ".markdown" => PaneKind.Markdown,
+        ".svg" => PaneKind.Svg,
+        ".html" or ".htm" => PaneKind.Html,
+        _ => null,
+    };
+
+    /// <summary>The preview of a kind.</summary>
+    public FilePreview PreviewOf(PaneKind kind) => kind switch
+    {
+        PaneKind.Markdown => MarkdownPreview,
+        PaneKind.Svg => SvgPreview,
+        _ => HtmlPreview,
+    };
+
+    /// <summary>The preview showing alone in the editor's place, holding the keys; null where none is: as this window last laid
+    /// its file out, whatever another window has chosen since.</summary>
+    public FilePreview? PreviewAlone { get; private set; }
+
+    /// <summary>The file a preview may show: the file shown, while the editor shows it and no diff covers it.</summary>
+    private string? PreviewedPath => Editor.IsVisible && !inlineDiffHost.IsVisible ? SourcePath : null;
+
+    /// <summary>The previews in the editor area's preview column, their layouts' segments on the tab strip, and their actions.</summary>
+    private void AddFilePreviews()
+    {
+        foreach (FilePreview preview in (FilePreview[])[MarkdownPreview, SvgPreview, HtmlPreview])
+        {
+            designerLayout.AddPreview(preview);
+            preview.WebLinkClicked += (_, link) => IdeErrors.Observe(Launcher.LaunchUriAsync(link));
+            preview.FileLinkClicked += (_, path) => OpenLinkedFile(path);
+        }
+        ToolTip.SetTip(PreviewLayouts.Add(PaneView.Editor, "Editor", "PreviewEditorOnly"), "Editor Only");
+        ToolTip.SetTip(PreviewLayouts.Add(PaneView.Split, "Split", "PreviewEditorAndPreview"), "Editor and Preview");
+        ToolTip.SetTip(PreviewLayouts.Add(PaneView.Preview, "Preview", "PreviewOnly"), "Preview Only");
+        PreviewLayouts.IsVisible = false;
+        PreviewLayouts.Chosen += (_, view) =>
+        {
+            if (KindOf(PreviewedPath) is { } kind)
+            {
+                ChooseLayout(kind, view);
+            }
+        };
+        EditorTabs.Tools.Children.Insert(0, PreviewLayouts);
+
+        AddPreviewToggle(A.MarkdownPreview, "Markdown Preview", PaneKind.Markdown, 0, ["Preview Markdown"]);
+        AddPreviewToggle(A.SvgPreview, "SVG Preview", PaneKind.Svg, 1, ["Preview SVG", "SVG Picture"]);
+        AddPreviewToggle(A.HtmlPreview, "HTML Preview", PaneKind.Html, 2, ["Preview HTML", "Web Page Preview"]);
+        AddPreviewLayout(A.EditorOnly, "Editor Only", PaneView.Editor, ["Hide Preview", "Hide Markdown Preview"]);
+        AddPreviewLayout(A.EditorAndPreview, "Editor and Preview", PaneView.Split, ["Preview Beside the Editor", "Markdown Preview Beside the Editor"]);
+        AddPreviewLayout(A.PreviewOnly, "Preview Only", PaneView.Preview, ["Preview Alone", "Markdown Preview Alone"]);
+        Closed += (_, _) =>
+        {
+            foreach (PaneKind kind in Enum.GetValues<PaneKind>())
+            {
+                PreviewOf(kind).Follow(null, null, null);
+            }
+            ownPreviews?.Flush();
+        };
+    }
+
+    /// <summary>Why a preview's action that takes some kinds of file is greyed: no file is shown, or one of another kind.</summary>
+    private string? WhyNotPreview(params IReadOnlyList<PaneKind> kinds) => PreviewedPath is not { } path ? Refusals.NoFile
+        : KindOf(path) is { } kind && kinds.Contains(kind) ? null : PreviewIsFor(kinds);
+
+    /// <summary>A kind's preview turned on or off under View, checked while its files show it: on, beside its editor. The
+    /// Markdown preview's keys (VS Code's Ctrl+K, V) turn the shown file's own kind's, an SVG's or an HTML file's too, as
+    /// each kind's toggle shows them (<see cref="AppActions.KeysIn"/>).</summary>
+    private void AddPreviewToggle(string id, string title, PaneKind kind, int order, IReadOnlyList<string> words)
+    {
+        bool keys = kind == PaneKind.Markdown;
+        PaneKind Kind() => keys && KindOf(PreviewedPath) is { } shown ? shown : kind;
+        Actions.Registry.Add(new IdeAction(id, title, "Editor", _ =>
+        {
+            PaneKind toggled = Kind();
+            SetLayout(toggled, Previews.Of(toggled) == PaneView.Editor ? PaneView.Split : PaneView.Editor);
+        })
+        {
+            WhyNot = _ => !keys ? WhyNotPreview(kind) : PreviewedPath is null ? Refusals.NoFile : KindOf(PreviewedPath) is null ? PreviewIsFor(kind) : null,
+            IsChecked = _ => Previews.Of(Kind()) != PaneView.Editor,
+            Words = words,
+            KeysOf = () => AppActions.KeysIn(id) is var shared && shared != id ? shared : null,
+        });
+    }
+
+    /// <summary>A layout of the file shown's kind as an action, checked while it is in force.</summary>
+    private void AddPreviewLayout(string id, string title, PaneView view, IReadOnlyList<string> words) =>
+        Actions.Registry.Add(new IdeAction(id, title, "Editor", _ => ChooseLayout(KindOf(PreviewedPath)!.Value, view))
+        {
+            WhyNot = _ => WhyNotPreview(Enum.GetValues<PaneKind>()),
+            IsChecked = _ => KindOf(PreviewedPath) is { } kind && Previews.Of(kind) == view,
+            Words = words,
+        });
+
+    /// <summary>A kind's layout chosen, as its action or its segment on the tab strip chooses it, the keys following what
+    /// shows: the preview alone takes them, the editor shown again gets them back.</summary>
+    public void ChooseLayout(PaneKind kind, PaneView view)
+    {
+        bool focused = Editor.IsKeyboardFocusWithin || PreviewLayouts.IsKeyboardFocusWithin || PreviewOf(kind).IsKeyboardFocusWithin;
+        SetLayout(kind, view);
+        if (!focused)
+        {
+            return;
+        }
+        if (view == PaneView.Preview)
+        {
+            PreviewOf(kind).Focus();
+        }
+        else
+        {
+            Editor.Focus();
+        }
+    }
+
+    /// <summary>Sets a kind's layout, kept for every folder, and lays the file shown out again.</summary>
+    public void SetLayout(PaneKind kind, PaneView view)
+    {
+        if (PreviewsKept is { } kept)
+        {
+            kept.Set(kept.Value.With(kind, view));
+        }
+        else
+        {
+            unkeptPreviews = unkeptPreviews.With(kind, view);
+        }
+        DesignersFollowFile();
+        // Every window keeping the same layouts lays its file out again by them.
+        if (PreviewsKept is { } shared)
+        {
+            foreach (EditorWindow other in Windows.Where(w => w != this && ReferenceEquals(w.PreviewsKept, shared)))
+            {
+                other.DesignersFollowFile();
+            }
+        }
+    }
+
+    /// <summary>The file shown's preview laid out as its kind's layout says, and the others put away: the columns the
+    /// designers' layout gives the editor and the preview, or null where the file has no preview (a designer's file lays
+    /// them out itself).</summary>
+    private (bool Code, bool Divider, bool Preview)? PreviewsFollowFile(string? path)
+    {
+        PaneKind? shown = KindOf(path);
+        PreviewLayouts.IsVisible = shown is not null;
+        foreach (PaneKind kind in Enum.GetValues<PaneKind>())
+        {
+            FilePreview preview = PreviewOf(kind);
+            bool showing = kind == shown && Previews.Of(kind) != PaneView.Editor;
+            preview.IsVisible = showing;
+            preview.Follow(showing ? Editor.Document : null, showing ? path : null, Session?.Root);
+        }
+        PreviewAlone = shown is { } alone && Previews.Of(alone) == PaneView.Preview ? PreviewOf(alone) : null;
+        if (shown is not { } previewed)
+        {
+            return null;
+        }
+        PaneView view = Previews.Of(previewed);
+        PreviewLayouts.Choice = view;
+        if (view == PaneView.Preview && Editor.IsKeyboardFocusWithin)
+        {
+            PreviewOf(previewed).Focus();
+        }
+        return (view != PaneView.Preview, view == PaneView.Split, view != PaneView.Editor);
+    }
+
+    /// <summary>A file a preview's link names, opened in the editor; one not there said in the status bar.</summary>
+    private void OpenLinkedFile(string path)
+    {
+        if (File.Exists(path))
+        {
+            try
+            {
+                OpenSource(path);
+            }
+            catch (InvalidDataException)
+            {
+                StatusText = $"{Path.GetFileName(path)} is not text, so it does not open in the editor";
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                StatusText = $"{Path.GetFileName(path)} could not be opened: {error.Message}";
+            }
+        }
+        else
+        {
+            StatusText = $"{(Session?.Root is { } root ? Path.GetRelativePath(root, path) : path)} is not there";
+        }
+    }
+}

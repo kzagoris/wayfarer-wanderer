@@ -2,6 +2,34 @@
 
 Work left for later, each with what it needs.
 
+## Previews, Explorer and updates: what Item 7 left out
+
+**Status:** left out of Item 7 of the v0.5.2 port (2026-12-11).
+
+- **An HTML page in a web view.** Upstream gives an HTML file's page to the system's web view (WebView2, WKWebView,
+  WebKitGTK), withheld in a folder not trusted since its scripts are its code. Wayfarer carries no web view package, so
+  its HTML preview reads the page's text and structure with the Markdown drawing (`Markdown.Page.cs`): no styles, no
+  scripts, no forms. A web view would bring `Avalonia.Controls.WebView`, upstream's `WebView2Pages`/`ServedPage` (the
+  folder served, .gitignore's files refused), the banner for navigations kept from the page, and the trust gate.
+- **SVG drawn by Svg.Skia.** `SvgPicture` is Wayfarer's own reader: shapes, paths, groups, `use`, transforms, colours,
+  opacity and gradients. It names what it leaves out (text, images, filters, masks, patterns, markers, CSS rules). Svg.Skia
+  (upstream's) would draw them; it is not a Wayfarer dependency yet. The picture is fitted to the room, not zoomed with
+  upstream's `ZoomedPicture` keys.
+- **A preview following the editor's scroll.** Upstream's Markdown preview keeps the block at the editor's top line at
+  its own top, and the editor follows the preview's scroll back; it draws only the blocks in sight
+  (`MarkdownBlocks`) and keeps unchanged blocks' controls across an edit. Wayfarer's draws the whole page again as typing
+  pauses.
+- **The split turned under the editor.** Upstream's Editor and Preview, chosen again, stands the preview under the
+  editor (`PaneLayout.Stacked`); `DesignerLayout` has columns alone.
+- **Previews in resting splits.** A split not worked in shows a previewed file's code (as it does a designer's).
+- **What's New after an update.** Upstream opens the notes once as the first window starts after an update
+  (`UpdatesState.NotesShown`); Wayfarer's status line says "Help › What's New shows what changed" instead. Notes open in a
+  window of their own, not an editor tab.
+- **Compare with the clipboard.** Compare Files takes two files chosen together or one and a file picked, as upstream;
+  IntelliJ's Compare with Clipboard has no action yet.
+- **Add as Link on Windows.** A symbolic link needs Developer Mode or an administrator there; refused otherwise, saying
+  why. A copy is the way round it.
+
 ## Navigation windows: what Item 6 left out
 
 **Status:** left out of Item 6 of the v0.5.2 port (2026-12-10).

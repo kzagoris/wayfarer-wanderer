@@ -62,6 +62,10 @@ public static class MainMenuPlaces
         [AppActions.IncreaseFontSize] = [new("View/Active Editor", 1, 0)],
         [AppActions.DecreaseFontSize] = [new("View/Active Editor", 1, 1)],
         [AppActions.ResetFontSize] = [new("View/Active Editor", 1, 2)],
+        // Each kind's preview turned on or off beside Active Editor, checked while its files show it.
+        [AppActions.MarkdownPreview] = [new("View", 2, 1)],
+        [AppActions.SvgPreview] = [new("View", 2, 2)],
+        [AppActions.HtmlPreview] = [new("View", 2, 3)],
         // View's tool windows (3) and Appearance (4, 0): the whole window's scale, Full Screen.
         [AppActions.HideSideWindows] = [new("View", 3, 0)],
         [AppActions.HideAllToolWindows] = [new("View", 3, 1)],
@@ -214,6 +218,8 @@ public static class MainMenuPlaces
 
         [AppActions.CheckForUpdates] = [new("Help", 1, 0)],
         [AppActions.RestartToUpdate] = [new("Help", 1, 1)],
+        // The running version's notes, after the update that brought it.
+        [AppActions.WhatsNew] = [new("Help", 1, 2)],
         [AppActions.FindAction] = [new("Help", 0, 0)],
         [AppActions.ReportProblem] = [new("Help", 0, 1)],
         [AppActions.About] = [new("Help", 2, 0)],

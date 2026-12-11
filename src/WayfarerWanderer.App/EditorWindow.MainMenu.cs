@@ -48,7 +48,7 @@ public sealed partial class EditorWindow
         Actions.Registry.Add(new IdeAction(AppActions.About, "About", "Help", _ => IdeErrors.Observe(new AboutDialog().ShowDialog(this))));
         Actions.Registry.Add(new IdeAction(AppActions.RestartToUpdate, "Restart to Update", "Help", _ => IdeErrors.Observe(RestartToUpdateAsync()))
         {
-            WhyNot = _ => installer?.Ready is null ? "No update is ready to install" : null,
+            WhyNot = _ => WhyNotRestart(),
         });
         AddEdit(EditorKeys.Undo, "Undo", box => box.Undo(), redo: false);
         AddEdit(EditorKeys.Redo, "Redo", box => box.Redo(), redo: true);
@@ -57,7 +57,8 @@ public sealed partial class EditorWindow
         AddEditing();
         AddFind();
 
-        // Undo and Redo take the Explorer's last Delete back, or do it again, where its rows have the keys.
+        // Undo and Redo take the Explorer's last step back (a Delete, an Add Existing Item), or do it again, where its rows
+        // have the keys, a file open or not.
         void AddEdit(string id, string title, Action<TextBox> inBox, bool? redo = null) =>
             Actions.Registry.Add(new IdeAction(id, title, "Edit", context =>
             {
@@ -67,7 +68,7 @@ public sealed partial class EditorWindow
                 }
             })
             {
-                WhyNot = context => (redo is { } again ? WhyNotUndoInExplorer(context, again) : null) ?? WhyNotEditText(context)
+                WhyNot = context => redo is { } again && InExplorer(context) ? WhyNotUndoInExplorer(context, again) : WhyNotEditText(context)
                     ?? (redo is null && FxmlDesignShown && context.Focused is not TextBox ? "Design has no text to select here" : null),
                 InEditor = true,
             });

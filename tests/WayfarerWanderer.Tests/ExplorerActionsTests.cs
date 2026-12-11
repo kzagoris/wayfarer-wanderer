@@ -58,7 +58,7 @@ public sealed class ExplorerActionsTests : IDisposable
             ExplorerNode app = Choose(window, "app");
             IReadOnlyList<Control> menu = window.Explorer.MenuFor!(app)!;
             Assert.Equal(["Add", "Edit", "Find in Files…", "Copy Path", "Open In"], Headers(menu));
-            Assert.Equal(["New File…", "New Folder…", "Java/Kotlin Class…", ".editorconfig File", ".gitignore File", ".gitattributes File"],
+            Assert.Equal(["New File…", "New Folder…", "Java/Kotlin Class…", "Existing Item…", ".editorconfig File", ".gitignore File", ".gitattributes File"],
                 Headers(Sub(menu, "Add")));
             Assert.Equal(["Cut", "Copy", "Paste", "Delete…", "Rename…"], Headers(Sub(menu, "Edit")));
             // Nothing was cut or copied yet, so Paste says so by being off.
@@ -139,7 +139,7 @@ public sealed class ExplorerActionsTests : IDisposable
         {
             window.Explorer.Reveal(Path.Combine(root, "app", "src", "main", "java", "demo"));
             IReadOnlyList<Control> add = Sub(window.Explorer.MenuFor!(window.Explorer.Selected!)!, "Add");
-            Assert.Equal(["New File…", "New Folder…", "Java/Kotlin Class…", "JavaFX View…", "GUI Form…", ".editorconfig File", ".gitignore File", ".gitattributes File"],
+            Assert.Equal(["New File…", "New Folder…", "Java/Kotlin Class…", "JavaFX View…", "GUI Form…", "Existing Item…", ".editorconfig File", ".gitignore File", ".gitattributes File"],
                 Headers(add));
             Click(Item(add, A.NewFxmlView));
             NamePopup popup = Assert.IsType<NamePopup>(window.Asking);

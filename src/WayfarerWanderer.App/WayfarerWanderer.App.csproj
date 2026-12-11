@@ -25,6 +25,9 @@
     <AvaloniaResource Include="Shell/Theme/BuiltIn/**/*.json" />
     <None Update="Shell/Theme/BuiltIn/NOTICES.md" Link="notices/Themes/NOTICES.md"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- Wayfarer's release notes, which What's New shows (Updates/ReleaseNotes.cs), as release-notes/X.Y.Z.md. -->
+    <Content Include="../../docs/releases/*.md" Link="release-notes/%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../templates/jvm/**/*" Link="templates/jvm/%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="../../vendor/passenger/THIRD_PARTY_NOTICES.md;../../vendor/passenger/LICENSE;../../vendor/passenger/src/Passenger.Editor/Fonts/OFL.txt"

@@ -1,3 +1,7 @@
+// The update watch, after Passenger 494009d7 src/Passenger.App/MainWindow.Updates.cs, MIT (notices/Passenger/LICENSE).
+// Taken from 914d39e52 (#2797, #2804, #2785): Restart to Update answers its click at once (the notice greyed and turning
+// in every window, its stage said, asked again refused); the watch moves to a window left open as the watching one closes;
+// a copy that cannot update itself (a Mac copy translocated or read-only) says why in its notice.
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Threading;
@@ -25,9 +29,78 @@ public sealed partial class EditorWindow
     private static bool maintenanceDue = true;
     private static Action? stopWatching;
 
+    /// <summary>The version Restart to Update is installing, from its click until Wayfarer has closed or a window kept open
+    /// gave it up; null while none is under way.</summary>
+    private static string? restartingTo;
+
+    /// <summary>The window watching for updates, whose status line says what a check comes to; the watch moves to a window
+    /// left open as it closes (<see cref="HandUpdatesOn"/>).</summary>
+    private static EditorWindow? watching;
+
+    /// <summary>What a copy that never installs a release itself says of a newer one, linking its download or its page: a
+    /// portable copy's, a package manager's, or a Mac copy's that would update itself once moved; null for any other.</summary>
+    internal static UpdatedElsewhere? UpdatesElsewhere { get; set; }
+
+    /// <summary>The updater of this copy, null where it cannot update itself: a test's stand-in where it gives one.</summary>
+    internal static Updater? Installer
+    {
+        get => installer;
+        set => installer = value;
+    }
+
+    /// <summary>The newer release found, null for none.</summary>
+    internal static LatestRelease? Available
+    {
+        get => available;
+        set
+        {
+            available = value;
+            RefreshUpdateButtons();
+        }
+    }
+
+    /// <summary>The window watching for updates now, null before any watches.</summary>
+    public static EditorWindow? UpdatesWatcher => watching;
+
+    /// <summary>The update notice in the status bar: shown, its words, whether a click answers, and whether it turns.</summary>
+    public (bool Shown, string? Text, string? Version, bool Enabled, bool Turning) UpdateNotice =>
+        (updateButton.IsVisible, updateText.Text, updateVersion.Text, updateButton.IsEnabled, updateWorking.IsVisible);
+
+    /// <summary>The update notice's tip: what a click on it does, and why a copy that cannot update itself does not.</summary>
+    public string? UpdateNoticeTip => ToolTip.GetTip(updateButton) as string;
+
+    /// <summary>Forgets the watch and what it found, for the next test: the updater, the release, the watching window.</summary>
+    internal static void ForgetUpdates()
+    {
+        stopWatching?.Invoke();
+        stopWatching = null;
+        installer = null;
+        available = null;
+        watching = null;
+        restartingTo = null;
+        restart = false;
+        UpdatesElsewhere = null;
+    }
+
+    /// <summary>The window a check's words land in: the one asked in for Help › Check for Updates while it is open, else the
+    /// watching one.</summary>
+    private EditorWindow Reporter(bool automatic) => !automatic && IsVisible && !closing ? this : Watcher;
+
+    /// <summary>The window whose status line says what the watch comes to: the watching one while it is open, else this.</summary>
+    private EditorWindow Watcher => watching is { IsVisible: true, closing: false } open ? open : this;
+
     internal void WatchUpdates(string root)
     {
-        installer = Updater.OfThisCopy(root, out _);
+        WatchUpdates(root, Updater.OfThisCopy(root, out _, out UpdatedElsewhere? elsewhere));
+        UpdatesElsewhere = elsewhere;
+    }
+
+    /// <summary>Watches for updates with <paramref name="updater"/> installing them (null where this copy cannot), this
+    /// window the watching one.</summary>
+    internal void WatchUpdates(string root, Updater? updater)
+    {
+        installer = updater;
+        watching = this;
         if (installer is InPlaceUpdater inPlace)
             inPlace.BeforeRestart = ReleaseUpdateLock;
         DispatcherTimer timer = new() { Interval = TimeSpan.FromHours(1) };
@@ -55,6 +128,23 @@ public sealed partial class EditorWindow
         Opened += (_, _) => IdeErrors.Observe(CheckUpdatesAsync(automatic: true, force: true));
     }
 
+    /// <summary>The watching window closing, the watch moves to a window left open, in a quit too, with all it holds (the
+    /// release found, a download under way, which lands there, the update made ready): its notice shown there, and a Restart
+    /// to Update a window kept open gave up offered again there.</summary>
+    private void HandUpdatesOn()
+    {
+        if (watching != this)
+        {
+            return;
+        }
+        watching = Windows.FirstOrDefault(window => window != this && window.IsVisible && !window.closing);
+        if (watching is { } next)
+        {
+            IdeErrors.Write($"Updates: the watch moved to the window on {next.Title}");
+            next.RefreshUpdateButton();
+        }
+    }
+
     private async Task CheckUpdatesAsync(bool automatic, bool force = false)
     {
         if (EditorApplication.State is not { } state || Ending.IsCancellationRequested)
@@ -62,13 +152,13 @@ public sealed partial class EditorWindow
         var schedule = new UpdateSchedule(state.Root);
         if (checking)
         {
-            if (!automatic) StatusText = "An update check is already running.";
+            if (!automatic) Reporter(automatic).StatusText = "An update check is already running.";
             return;
         }
         bool enabled = SettingsKept.Value.CheckForUpdates;
         bool due = !automatic || enabled && (force || schedule.IsDue(DateTime.UtcNow));
         if (!due && !maintenanceDue) return;
-        if (!automatic) StatusText = "Checking for updates…";
+        if (!automatic) Reporter(automatic).StatusText = "Checking for updates…";
         var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         checkFinished = finished;
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(Ending.Token);
@@ -85,7 +175,7 @@ public sealed partial class EditorWindow
             }
             catch (IOException error) when (Shell.State.StateFile.HeldElsewhere(error))
             {
-                if (!automatic) StatusText = "Another Wayfarer instance is managing updates.";
+                if (!automatic) Reporter(automatic).StatusText = "Another Wayfarer instance is managing updates.";
                 return;
             }
             if (maintenanceDue)
@@ -104,9 +194,10 @@ public sealed partial class EditorWindow
                     // Why it did not, in the installer's own words where it kept them (Velopack's log on Windows).
                     string? why = expected == OwnVersion.Shown || installer is not { } updater ? null
                         : await Task.Run(() => updater.WhyNotInstalled(expected), cancel);
-                    StatusText = expected == OwnVersion.Shown ? $"Updated to version {expected}."
+                    string said = expected == OwnVersion.Shown ? $"Updated to version {expected}. Help › What's New shows what changed."
                         : $"Update to {expected} did not finish{(why is null ? string.Empty : $": {why}")}. Running version {OwnVersion.Shown}.";
-                    IdeErrors.Write(StatusText!);
+                    Watcher.StatusText = said;
+                    IdeErrors.Write(said);
                     File.Delete(receipt);
                 }
             }
@@ -119,7 +210,7 @@ public sealed partial class EditorWindow
             else if (answer is ReleaseAnswer.Current && installer?.Ready is null) available = null;
             string message = answer.Said;
             // A portable copy, or a package manager's, says what puts the release in its place.
-            if (answer is ReleaseAnswer.Newer && installer is null && Updater.LeftElsewhere() is { } leftElsewhere)
+            if (answer is ReleaseAnswer.Newer && installer is null && UpdatesElsewhere is { } leftElsewhere)
                 message += $" {leftElsewhere.Why}";
             else if (answer is ReleaseAnswer.Newer newer && installer is not null && (!automatic || SettingsKept.Value.CheckForUpdates))
             {
@@ -160,13 +251,13 @@ public sealed partial class EditorWindow
             IdeErrors.Write(message);
             // A release ready to install is the update widget's to show: the status line says so only when asked.
             if (!automatic || answer is ReleaseAnswer.Newer && installer?.Ready is null)
-                StatusText = message;
+                Reporter(automatic).StatusText = message;
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             IdeErrors.Write(error.Message);
-            if (!automatic) StatusText = error.Message;
+            if (!automatic) Reporter(automatic).StatusText = error.Message;
         }
         finally
         {
@@ -179,7 +270,7 @@ public sealed partial class EditorWindow
                 ReleaseUpdateLock();
             }
             if (maintenanceDue && cancel.IsCancellationRequested && !Ending.IsCancellationRequested)
-                IdeErrors.Observe((Windows.FirstOrDefault(window => window.IsVisible) ?? this).CheckUpdatesAsync(automatic: true, force: true));
+                IdeErrors.Observe(Watcher.CheckUpdatesAsync(automatic: true, force: true));
         }
     }
 
@@ -194,13 +285,27 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>The update widget, first of the status bar's right-hand group: the download's progress in muted words, then
-    /// the restart as the accent's pill (the whole sentence on hover), or the release's page where this copy cannot install it.</summary>
+    /// the restart as the accent's pill (the whole sentence on hover), greyed and turning from its click until Wayfarer has
+    /// closed, or the release's page (this system's download where moving the copy would let it update itself) where this
+    /// copy cannot install it, saying why.</summary>
     private void RefreshUpdateButton()
     {
-        updateButton.IsVisible = available is not null || downloading is not null;
+        updateButton.IsVisible = available is not null || downloading is not null || restartingTo is not null;
         bool security = available?.SecurityUpdate == true;
         bool ready = installer?.Ready is not null;
         updateButton.Classes.Set(ShellClasses.UpdateReady, ready);
+        updateIcon.IsVisible = restartingTo is null;
+        updateWorking.IsVisible = restartingTo is not null;
+        if (restartingTo is { } restarting)
+        {
+            updateIcon.Bind(PathIcon.DataProperty, updateIcon.GetResourceObservable(IconKeys.Rerun));
+            updateText.Text = "Restarting to update";
+            updateVersion.Text = restarting;
+            ToolButtons.Grey(updateButton, $"Wayfarer is closing to install version {restarting}, then starts again");
+            ToolTip.SetShowOnDisabled(updateButton, true);
+            return;
+        }
+        updateButton.IsEnabled = true;
         if (ready)
         {
             string version = installer!.Ready!;
@@ -219,42 +324,84 @@ public sealed partial class EditorWindow
         else
         {
             updateIcon.Bind(PathIcon.DataProperty, updateIcon.GetResourceObservable(IconKeys.Update));
-            updateText.Text = $"View {(security ? "security release" : "release")}";
+            bool download = UpdatesElsewhere is { Download: true } && available?.Asset is not null;
+            updateText.Text = download ? $"Download {(security ? "security release" : "release")}" : $"View {(security ? "security release" : "release")}";
             updateVersion.Text = available?.Version;
-            ToolTip.SetTip(updateButton, $"{(security ? "Security update" : "Version")} {available?.Version} is out. Click to open its release page.");
+            string isOut = $"{(security ? "Security update" : "Version")} {available?.Version} is out.";
+            ToolTip.SetTip(updateButton, UpdatesElsewhere is { } elsewhere
+                ? $"{isOut} {elsewhere.Why} Click to open its {(download ? "download" : "release page")}."
+                : $"{isOut} Click to open its release page.");
         }
     }
 
     private async Task OpenUpdateNoticeAsync()
     {
         if (installer?.Ready is not null) await RestartToUpdateAsync();
-        else if (available is { } offered) await Launcher.LaunchUriAsync(offered.Page);
+        else if (available is { } offered) await Launcher.LaunchUriAsync(UpdatesElsewhere is { Download: true } ? offered.Link : offered.Page);
     }
 
+    /// <summary>Why Restart to Update does nothing now: the stage of one under way, or no update ready.</summary>
+    private static string? WhyNotRestart() =>
+        restartingTo is { } version ? $"Restarting to update to version {version}: Wayfarer is closing to install it"
+        : installer?.Ready is null ? "No update is ready to install"
+        : null;
+
+    /// <summary>Quits Wayfarer, every window closing, to install the update and start it, as the person chose, answered at
+    /// once: the notice greyed and turning in every window and the stage said here, drawn before any of the close's work
+    /// (the look for other programs running from the install, off the window's thread, comes after the frame). Another
+    /// Wayfarer running from the install holds it back, said. A window whose close waits (its session ending) is said; one
+    /// kept open puts the notice back, saying why, and the update installs as Wayfarer next ends, starting nothing.</summary>
     private async Task RestartToUpdateAsync()
     {
-        if (installer?.Ready is not { } version || confirmingRestart || askingQuit is not null) return;
+        if (installer?.Ready is not { } version || confirmingRestart || restartingTo is not null || askingQuit is not null) return;
         confirmingRestart = true;
+        bool underWay = false;
         try
         {
-            IReadOnlyList<int> others = await Task.Run(installer.BlockingProcesses);
+            if (ConfirmsQuit && !await ConfirmedAsync(quits: true)) return;
+            if (installer?.Ready != version) return;
+            restartingTo = version;
+            RefreshUpdateButtons();
+            StatusText = $"Saving and closing to install version {version}…";
+            // The notice and the stage drawn before anything holds the window's thread.
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Updater updater = installer!;
+            IReadOnlyList<int> others = await Task.Run(updater.BlockingProcesses);
             if (others.Count != 0)
             {
-                StatusText = $"Close the other Wayfarer processes before restarting ({string.Join(", ", others)}).";
+                StatusText = $"Version {version} waits for the other Wayfarer processes running from its install to close ({string.Join(", ", others)}).";
                 return;
             }
-            if (ConfirmsQuit && !await ConfirmedAsync(quits: true)) return;
-            if (installer.Ready != version) return;
+            if (installer?.Ready != version) return;
             restart = true;
-            installer.HoldRelays();
+            updater.HoldRelays();
+            underWay = true;
             Quit();
-            if (Windows.Any(window => window.IsVisible && !window.closing))
+            if (Windows.FirstOrDefault(window => window.IsVisible && !window.closing) is { } kept)
             {
+                // A window kept open keeps the update for the next end, which starts nothing.
                 restart = false;
-                installer.LetRelaysGo();
+                underWay = false;
+                updater.LetRelaysGo();
+                restartingTo = null;
+                RefreshUpdateButtons();
+                kept.StatusText = $"Did not restart to update to version {version}: the window {kept.Title} stayed open.";
+                return;
+            }
+            if (Windows.FirstOrDefault(window => window.IsVisible) is { } waiting)
+            {
+                waiting.StatusText = $"Waiting for the window {waiting.Title} to close, to install version {version}.";
             }
         }
-        finally { confirmingRestart = false; }
+        finally
+        {
+            confirmingRestart = false;
+            if (!underWay && restartingTo is not null)
+            {
+                restartingTo = null;
+                RefreshUpdateButtons();
+            }
+        }
     }
 
     private static Task FinishUpdateCheck()

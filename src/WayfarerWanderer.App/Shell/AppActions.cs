@@ -2,7 +2,9 @@
 // command's actions, Parameter Info's overload steps and the completion list's kind filters (Wayfarer has none of them).
 // Taken from v0.5.1: RunAnything on Ctrl tapped twice in every keymap (cf7a51450), and ReportProblem. Taken from v0.5.2
 // (914d39e52): Next and Previous Split, on their keys; the numbered bookmarks, on their keys; Paste from History, on Rider's
-// keys for it. Left at the stamp: Choose Run and Debug Configuration, and the rest of v0.5.1's and v0.5.2's actions.
+// keys for it; the previews' Editor Only, Editor and Preview and Preview Only, on VS Code's keys, an SVG's and an HTML
+// file's toggle taking the Markdown preview's keys (KeysIn). Left at the stamp: Choose Run and Debug Configuration, and the
+// rest of v0.5.1's and v0.5.2's actions.
 using Passenger.Editor;
 
 namespace WayfarerWanderer.App.Shell;
@@ -619,11 +621,20 @@ public static class AppActions
     // VSCode keymaps give it Ctrl+K, V (Cmd+K, V on macOS).
     public const string MarkdownPreview = "app.editor.markdownPreview";
 
-    // An SVG file's picture beside its editor, under View and on the editor's tab strip: no keymap gives it keys.
+    // An SVG file's picture beside its editor, under View and on the editor's tab strip: an SVG shown takes the Markdown
+    // preview's keys for it (KeysIn).
     public const string SvgPreview = "app.editor.svgPreview";
 
-    // An HTML file's page beside its editor, under View and on the editor's tab strip: no keymap gives it keys.
+    // An HTML file's page beside its editor, under View and on the editor's tab strip: an HTML file shown takes the Markdown
+    // preview's keys for it (KeysIn), as an SVG does.
     public const string HtmlPreview = "app.editor.htmlPreview";
+
+    // A previewed file's layouts, Markdown's, an SVG's and an HTML file's alike, on the tab strip's segments: IntelliJ's
+    // TextEditorWithPreview.Layout actions. Only the VS Code keymaps give any keys, Preview Only's Ctrl+Shift+V (Cmd+Shift+V
+    // on macOS); Editor and Preview's are the Markdown toggle's above, which each other kind's toggle takes for its own files.
+    public const string EditorOnly = "app.editor.editorOnly";
+    public const string EditorAndPreview = "app.editor.editorAndPreview";
+    public const string PreviewOnly = "app.editor.previewOnly";
 
     // Rider's Close Solution (CloseProject) and Restore Default Layout (RiderRestoreDefaultLayout, in Window > Layout
     // Settings): no keys there either; both Visual Studio keymaps take IntelliJ's Shift+F12 off its layout action.
@@ -793,6 +804,7 @@ public static class AppActions
     public static string KeysIn(string id) => UserShortcuts.ContainsKey(id) ? id : id switch
     {
         ShowDiff or CompareFiles when Preset is not (KeymapPreset.VSCode or KeymapPreset.Emacs) => Passenger.Editor.EditorActions.Duplicate,
+        SvgPreview or HtmlPreview => MarkdownPreview,
         AddToWatches => Preset == KeymapPreset.VSCode ? Passenger.Editor.EditorActions.StartNewLineBefore : CompleteStatement,
         FocusEditor => Passenger.Editor.EditorActions.Escape,
         NewItem when Preset != KeymapPreset.VisualStudio => Generate,
@@ -1306,6 +1318,7 @@ public static class AppActions
                 .Bind(MoveToOppositeGroup, "meta control RIGHT")
                 .Bind(OpenInNewWindow, "meta K , O")
                 .Bind(MarkdownPreview, "meta K , V")
+                .Bind(PreviewOnly, "meta shift V")
                 .Bind(ReopenClosedTab, "meta shift T")
                 .Bind(PinTab, "meta K , shift ENTER")
                 .Bind(CloseOtherTabs, "meta alt T", "meta K , U")
@@ -1437,6 +1450,7 @@ public static class AppActions
             .Bind(MoveToOppositeGroup, "control alt RIGHT")
             .Bind(OpenInNewWindow, "control K , O")
             .Bind(MarkdownPreview, "control K , V")
+            .Bind(PreviewOnly, "control shift V")
             .Bind(ReopenClosedTab, "control shift T")
             .Bind(PinTab, "control K , shift ENTER")
             .Bind(CloseOtherTabs, "control K , U")
