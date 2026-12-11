@@ -40,7 +40,8 @@ public sealed partial class EditorWindow
         {
             if (TerminalTakes(FocusManager?.GetFocusedElement(), e) is { } action)
             {
-                e.Handled = Actions.TryExecute(action);
+                // A Find shortcut a terminal's Find greys never reaches the shell or program either: it is the IDE's key.
+                e.Handled = Actions.TryExecute(action) || FindShortcutActions.Contains(action);
             }
         }, RoutingStrategies.Tunnel);
         Closing += (_, _) =>
@@ -158,12 +159,14 @@ public sealed partial class EditorWindow
         TerminalPanel.FocusView();
     }
 
-    /// <summary>Find, Find Next or Find Previous a key runs ahead of a terminal view, or null: in a program's console (the
-    /// Run and Debug windows', whose program reads its keys) all three; in the Terminal, whose shell keeps Ctrl+F, Find Next
-    /// and Find Previous only while its find bar is open.</summary>
+    /// <summary>Find and its fellows a key runs ahead of a terminal view, or null: in a program's console (the Run and
+    /// Debug windows', whose program reads its keys) every one of them; in the Terminal, whose shell keeps Ctrl+F, Find
+    /// Next, Find Previous, Find Word at Caret and Find in Selection only while its find bar is open, but Incremental
+    /// Search (Ctrl+I) always, opening its bar empty rather than reaching the shell.</summary>
     private string? FindAheadOf(Passenger.Terminal.TerminalView view, KeyEventArgs e)
     {
-        if (keys.ActionFor(new Shortcut(Keystroke.From(e))) is not ({ } action and (AppActions.Find or AppActions.FindNext or AppActions.FindPrevious)))
+        if (keys.ActionFor(new Shortcut(Keystroke.From(e))) is not ({ } action and (AppActions.Find or AppActions.FindNext or AppActions.FindPrevious
+            or AppActions.FindWordAtCaret or AppActions.FindPreviousWordAtCaret or AppActions.FindInSelection or AppActions.IncrementalSearch)))
         {
             return null;
         }
@@ -172,7 +175,11 @@ public sealed partial class EditorWindow
         {
             return action;
         }
-        return view == terminal?.View && action != AppActions.Find && terminal.FindMade is { IsVisible: true } ? action : null;
+        if (view != terminal?.View)
+        {
+            return null;
+        }
+        return action == AppActions.IncrementalSearch || action != AppActions.Find && terminal!.FindMade is { IsVisible: true } ? action : null;
     }
 
     /// <summary>The action a key runs ahead of the focused terminal, or null where the terminal takes it: one that runs from

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Passenger.Editor;
 using Passenger.Text;
+using WayfarerWanderer.App.Shell;
 
 namespace WayfarerWanderer.App;
 
@@ -153,17 +154,19 @@ public static class JvmInlayHints
     private static int? Index(JsonElement owner, string name) =>
         owner.TryGetProperty(name, out JsonElement index) && index.TryGetInt32(out int at) && at >= 0 ? at : null;
 
-    /// <summary>A tooltip or documentation as Markdown: a string, or markup of the kind <c>plaintext</c>, is plain text, its
+    /// <summary>A tooltip or documentation as Markdown, by its kind as <see cref="Shell.HoverMarkdown.IsPlain"/> reads it
+    /// (a bare string here is plain, as a completion item's, a signature's and an inlay hint's tooltip are): plain text's
     /// punctuation escaped so it reads as written; null where it says nothing.</summary>
     private static string? Markdown(JsonElement said)
     {
-        (string? words, bool plain) = said.ValueKind switch
+        string? words = said.ValueKind switch
         {
-            JsonValueKind.String => (said.GetString(), true),
+            JsonValueKind.String => said.GetString(),
             JsonValueKind.Object when said.TryGetProperty("value", out JsonElement value) && value.ValueKind == JsonValueKind.String =>
-                (value.GetString(), said.TryGetProperty("kind", out JsonElement kind) && kind.ValueEquals("plaintext")),
-            _ => (null, false),
+                value.GetString(),
+            _ => null,
         };
+        bool plain = HoverMarkdown.IsPlain(said, bareIsPlain: true);
         return words?.Trim() is not { Length: > 0 } trimmed ? null : plain ? Escaped(trimmed) : trimmed;
     }
 

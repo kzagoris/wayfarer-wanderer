@@ -337,6 +337,8 @@ public sealed partial class EditorWindow
         {
             diagnosticsPause?.Restart();
         }
+        // Its folds are asked again once typing pauses, whether or not its server publishes diagnostics for the edit.
+        ScheduleServerFolds();
         if (ShouldHoldEditedLines())
         {
             if (Editor.IsEditingAtCarets && ReferenceEquals(Editor.Document, typedText))
@@ -471,6 +473,11 @@ public sealed partial class EditorWindow
             goodWarnings[path] = new GoodWarnings(next.Version, Carried(good.Items, last, next.Snapshot));
         }
         last?.Dispose();
+        // The server now holds this text: the shown file's folds are asked again after a pause, of the text as sent.
+        if (ReferenceEquals(document, Editor.Document) && SourcePath is { } shownPath && PathNames.Same(shownPath, path))
+        {
+            ScheduleServerFolds();
+        }
     }
 
     /// <summary>Warnings placed in the text <paramref name="since"/> began at, placed in <paramref name="now"/>, the text it

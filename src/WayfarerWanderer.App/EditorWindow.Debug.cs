@@ -59,6 +59,11 @@ public sealed partial class EditorWindow
         Editor.IsVisible = true;
         EditorTabs.Show(source);
         SourcePath = path;
+        // What folds in it as its server answers, bound to this path and document now both stand.
+        if (shown.GetValueOrDefault(source.Document)?.Finder is Shell.Languages.ServerFolds folds)
+        {
+            Shell.IdeErrors.Observe(AskServerFoldsAsync(path, source.Document, source.Document.Version, folds));
+        }
         FollowInExplorer();
         ShowBlameOf(source);
         Breakpoints.Select(path);

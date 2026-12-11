@@ -94,6 +94,7 @@ public sealed partial class EditorWindow
             IdeErrors.Observe(Vcs.FolderChangedAsync(gitMoved: false, paths));
         }));
         Vcs.SaveFirst = SaveAllFirstAsync;
+        Vcs.WhyNotRemoveElsewhere = WhyNotRemoveWorktree;
         Vcs.MoveToTrash = TrashForGitAsync;
         Vcs.ChooseRemote = ChooseRemoteAsync;
         Vcs.AskGit = AskGitAsync;

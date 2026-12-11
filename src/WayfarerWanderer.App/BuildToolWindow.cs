@@ -18,6 +18,7 @@ public sealed class BuildToolWindow : UserControl
 {
     private readonly ListBox lines;
     private readonly FilteredRows<string> rows = new(line => line);
+    private readonly EmptyState empty = new("No build output yet");
 
     /// <summary>The filter over the output, which Find gives the keys.</summary>
     public TextBox Filter { get; } = SearchBox.Finding("Filter output");
@@ -90,8 +91,17 @@ public sealed class BuildToolWindow : UserControl
         ConsoleText.FollowSize(lines, FontSizeProperty);
         rows.Follow(Output);
         rows.Over(Filter, lines, () => ActivateSelected());
-        Content = new DockPanel { Children = { FilterBar.Of(null, Filter), lines } };
+        empty.Offer(AppActions.Build, "Build");
+        empty.ActionRequested += (_, action) => ActionRequested?.Invoke(this, action);
+        Output.CollectionChanged += (_, _) => empty.IsVisible = Output.Count == 0;
+        Content = new DockPanel { Children = { FilterBar.Of(null, Filter), new Panel { Children = { lines, empty } } } };
     }
+
+    /// <summary>What the window says while it holds no output, or null while it does.</summary>
+    public string? Placeholder => empty.IsVisible ? empty.Text : null;
+
+    /// <summary>The action its empty state's link asks the window for (Build, while no output).</summary>
+    public event EventHandler<string>? ActionRequested;
 
     public bool ActivateSelected()
     {

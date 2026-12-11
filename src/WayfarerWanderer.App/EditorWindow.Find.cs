@@ -7,6 +7,7 @@ using Passenger.Editor;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Docking;
 using WayfarerWanderer.App.Shell.Editors;
+using WayfarerWanderer.App.Shell.Vcs;
 using A = WayfarerWanderer.App.Shell.AppActions;
 
 namespace WayfarerWanderer.App;
@@ -21,9 +22,15 @@ public sealed partial class EditorWindow
     /// <summary>The bar over the editor.</summary>
     public FindBar FindBar { get; } = new();
 
+    /// <summary>Every action whose keys are Find's, wherever they are pressed: routed to the view with the keys
+    /// (a tool window's filter, a console, a diff's side, else the editor).</summary>
+    internal static readonly HashSet<string> FindShortcutActions =
+        [A.Find, A.FindNext, A.FindPrevious, A.FindWordAtCaret, A.FindPreviousWordAtCaret, A.FindInSelection, A.IncrementalSearch];
+
     private void AddFind()
     {
-        // The Explorer's filter, a tool window's filter, a console's or the Terminal's text, else the file shown.
+        // The Explorer's filter, a tool window's filter, a console's or the Terminal's text, a diff's side with the
+        // keys, else the file shown.
         Actions.Registry.Add(new IdeAction(A.Find, "Find", EditorGroup, context =>
         {
             if (ToolWindowWithKeys(context)?.Id == ToolWindowIds.Explorer)
@@ -38,35 +45,49 @@ public sealed partial class EditorWindow
             {
                 console.Open(replace: false);
             }
+            else if (DiffFind(context) is { } diff)
+            {
+                diff.Open(replace: false);
+            }
             else
             {
                 Following().Open(replace: false);
             }
         })
         {
-            WhyNot = context => ToolWindowWithKeys(context)?.Id == ToolWindowIds.Explorer || FilterOf(context) is not null || ConsoleFind(context) is not null
+            WhyNot = context => ToolWindowWithKeys(context)?.Id == ToolWindowIds.Explorer || FilterOf(context) is not null || ConsoleFind(context) is not null || DiffViewAt(context) is not null
                 ? null : WhyNoFindBar(),
         });
-        Actions.Registry.Add(new IdeAction(A.Replace, "Replace", EditorGroup, _ => Following().Open(replace: true))
+        Actions.Registry.Add(new IdeAction(A.Replace, "Replace", EditorGroup, context =>
+        {
+            if (DiffFind(context) is { } diff)
+            {
+                diff.Open(replace: true);
+            }
+            else
+            {
+                Following().Open(replace: true);
+            }
+        })
         {
             WhyNot = WhyNotReplace,
         });
-        Actions.Registry.Add(new IdeAction(A.FindNext, "Find Next", EditorGroup, context => FindGoesOn(context).Next())
+        Actions.Registry.Add(new IdeAction(A.FindNext, "Find Next", EditorGroup, context => RoutedFind(context, bar => bar.Next()))
         {
             WhyNot = WhyFindGoesNowhere,
         });
-        Actions.Registry.Add(new IdeAction(A.FindPrevious, "Find Previous", EditorGroup, context => FindGoesOn(context).Previous())
+        Actions.Registry.Add(new IdeAction(A.FindPrevious, "Find Previous", EditorGroup, context => RoutedFind(context, bar => bar.Previous()))
         {
             WhyNot = WhyFindGoesNowhere,
         });
         Actions.Registry.Add(new IdeAction(A.FindWordAtCaret, "Find Word at Caret", EditorGroup,
-            context => FindGoesOn(context).FindAtCaret(forward: true)) { WhyNot = WhyNotFindFromCaret });
+            context => RoutedFind(context, bar => bar.FindAtCaret(forward: true))) { WhyNot = WhyNotFindFromCaret });
         Actions.Registry.Add(new IdeAction(A.FindPreviousWordAtCaret, "Find Previous Word at Caret", EditorGroup,
-            context => FindGoesOn(context).FindAtCaret(forward: false)) { WhyNot = WhyNotFindFromCaret });
+            context => RoutedFind(context, bar => bar.FindAtCaret(forward: false))) { WhyNot = WhyNotFindFromCaret });
         Actions.Registry.Add(new IdeAction(A.FindInSelection, "Find in Selection", EditorGroup,
-            context => FindGoesOn(context).ToggleInSelection()) { WhyNot = WhyNotFindFromCaret });
+            context => RoutedFind(context, bar => bar.ToggleInSelection())) { WhyNot = WhyNotFindFromCaret });
         Actions.Registry.Add(new IdeAction(A.IncrementalSearch, "Incremental Search", EditorGroup,
-            context => FindGoesOn(context).OpenEmpty()) { WhyNot = WhyFindGoesNowhere });
+            context => RoutedFind(context, bar => bar.OpenEmpty())) { WhyNot = WhyFindGoesNowhere });
         // What had the keys before a menu took them, so Edit › Find from the menu finds where the person was.
         AddHandler(GotFocusEvent, (_, e) =>
         {
@@ -129,8 +150,36 @@ public sealed partial class EditorWindow
     /// on in: a console's with the keys, else the editor's.</summary>
     private FindBar FindGoesOn(ActionContext context) => ConsoleFind(context) ?? Following();
 
-    /// <summary>Why the find bar's actions go nowhere: no console has the keys and no file is shown.</summary>
-    private string? WhyFindGoesNowhere(ActionContext context) => ConsoleFind(context) is not null ? null : WhyNoFindBar();
+    /// <summary>The inline diff with the keys, where one is shown in the editor pane and the keys are in it; null where
+    /// none is (a diff in its own window takes its Find keys there).</summary>
+    private DiffView? DiffViewAt(ActionContext context) =>
+        inlineDiffView is { } view && KeysAt(context) is { } keysAt && (keysAt == view || view.IsVisualAncestorOf(keysAt)) ? view : null;
+
+    /// <summary>The find bar bound to the side of the inline diff with the keys, where one has them.</summary>
+    private FindBar? DiffFind(ActionContext context) => DiffViewAt(context)?.FindForSide();
+
+    /// <summary>Runs a Find action (<paramref name="run"/>) on the bar where the keys are: a tool window's filter takes
+    /// them itself (so Build's Find Word at Caret filters its output, never the editor behind it), else a diff's side
+    /// with the keys, else a console's, else the editor's.</summary>
+    private void RoutedFind(ActionContext context, Action<FindBar> run)
+    {
+        if (FilterOf(context) is { } filter)
+        {
+            SearchBox.TakeKeys(filter);
+        }
+        else if (DiffFind(context) is { } diff)
+        {
+            run(diff);
+        }
+        else
+        {
+            run(FindGoesOn(context));
+        }
+    }
+
+    /// <summary>Why the find bar's actions go nowhere: no filter, console or diff has the keys and no file is shown.</summary>
+    private string? WhyFindGoesNowhere(ActionContext context) =>
+        FilterOf(context) is not null || ConsoleFind(context) is not null || DiffViewAt(context) is not null ? null : WhyNoFindBar();
 
     /// <summary>Why Find Word at Caret and Find in Selection go nowhere: as the find bar's other actions, or the keys are
     /// in a terminal, whose Find looks for what is typed in it.</summary>
@@ -138,10 +187,11 @@ public sealed partial class EditorWindow
         ConsoleFind(context) is { SearchesTerminal: true } ? "The Terminal's Find looks for what is typed in it" : WhyFindGoesNowhere(context);
 
     /// <summary>Why Replace greys: the keys are in a console or the Terminal, whose text only its program writes, or in a
-    /// tool window whose Find filters its list, or no file is shown, or the file is read-only.</summary>
+    /// tool window whose Find filters its list, or in a diff's read-only side, or no file is shown, or the file is read-only.</summary>
     private string? WhyNotReplace(ActionContext context) =>
         ConsoleFind(context) is not null ? "The output is read-only"
         : FilterOf(context) is not null ? $"{ToolWindowWithKeys(context)!.Title} has nothing to replace: Find filters its list"
+        : DiffViewAt(context) is { } diff ? (diff.KeyedSide.IsReadOnly ? diff.KeyedSide.ReadOnlyWhy?.Shown ?? "The diff's side is read-only" : null)
         : WhyNoFindBar() ?? (Editor.IsReadOnly ? Editor.ReadOnlyWhy?.Shown ?? "The file is read-only" : null);
 
     /// <summary>The bar, following the text shown: a window made on a text alone shows it without a file's showing.</summary>

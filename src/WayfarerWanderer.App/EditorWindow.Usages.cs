@@ -171,18 +171,17 @@ public sealed partial class EditorWindow
     private async Task<List<(string Path, TextPosition At, int EndLine, int EndColumn)>> ResolveLocationsForUiAsync(IReadOnlyList<JvmLocation> locations, CancellationToken cancel)
     {
         List<(string Path, TextPosition At, int EndLine, int EndColumn)> targets = [];
+        HashSet<(string, int, int, int, int)> seen = [];
         foreach (JvmLocation loc in locations)
         {
-            if (loc.LocalPath is { } local && File.Exists(local))
+            string? local = loc.LocalPath is { } onDisk && File.Exists(onDisk) ? onDisk
+                : loc.Uri.StartsWith("jdt://", StringComparison.OrdinalIgnoreCase) && LanguageSession.Running("java") is { } javaClient
+                    ? await LanguageSession.MaterializeJdtClassAsync(javaClient, loc.Uri, cancel)
+                    : null;
+            // A place given twice is resolved and counted once, as the Find window lists it once.
+            if (local is not null && seen.Add((PathNames.Canonical(local), loc.Line, loc.Column, loc.EndLine, loc.EndColumn)))
             {
                 targets.Add((local, new TextPosition(loc.Line, loc.Column), loc.EndLine, loc.EndColumn));
-            }
-            else if (loc.Uri.StartsWith("jdt://", StringComparison.OrdinalIgnoreCase) && LanguageSession.Running("java") is { } javaClient)
-            {
-                if (await LanguageSession.MaterializeJdtClassAsync(javaClient, loc.Uri, cancel) is { } materialized)
-                {
-                    targets.Add((materialized, new TextPosition(loc.Line, loc.Column), loc.EndLine, loc.EndColumn));
-                }
             }
         }
         return targets;
@@ -208,7 +207,8 @@ public sealed partial class EditorWindow
             int length = endLine == at.Line && endCol > at.Column ? endCol - at.Column : 1;
             rows.Add(new SearchMatch(local, at.Line, at.Column, length, lineText));
         }
-        return rows;
+        // Once each, as the Find window lists them: the count said here counts what its rows show.
+        return [.. SearchLine.Deduped(rows)];
     }
 
     private static string? SymbolWordAt(TextSnapshot text, int offset)

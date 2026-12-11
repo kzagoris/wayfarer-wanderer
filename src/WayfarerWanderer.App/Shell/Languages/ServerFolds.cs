@@ -46,22 +46,29 @@ public sealed class ServerFolds : IFoldFinder, IDisposable
 
     public event EventHandler? FoldsChanged;
 
-    /// <summary>Asks the server (<paramref name="ask"/>) what folds in the text as it stands and takes its answer, laid out
-    /// off the window's thread, unless the text moved on meanwhile; from the window's thread, where the regions are told. An
-    /// answer the server can't give leaves the regions carried through the edits standing until the next.</summary>
-    public async Task AskAsync(Func<CancellationToken, Task<IReadOnlyList<ServerFoldingRange>>> ask, TextDocument text, CancellationToken cancel)
+    /// <summary>Asks the server (<paramref name="ask"/>) what folds in <paramref name="text"/> as it stands and takes its
+    /// answer, laid out off the window's thread, unless the text moved on meanwhile; from the window's thread, where the
+    /// regions are told. An ask for a text this finder does not belong to, or one <paramref name="stillValid"/> no longer
+    /// answers for, is dropped unasked or untaken, so one file's answer never lands in another's folds. An answer the
+    /// server can't give leaves the regions carried through the edits standing until the next.</summary>
+    public async Task AskAsync(Func<CancellationToken, Task<IReadOnlyList<ServerFoldingRange>>> ask, TextDocument text, CancellationToken cancel,
+        Func<bool>? stillValid = null)
     {
+        if (!ReferenceEquals(text, document) || stillValid?.Invoke() == false)
+        {
+            return;
+        }
         try
         {
             int version = text.Version;
             IReadOnlyList<ServerFoldingRange> ranges = await ask(cancel);
-            if (cancel.IsCancellationRequested || version != text.Version)
+            if (cancel.IsCancellationRequested || version != text.Version || stillValid?.Invoke() == false)
             {
                 return;
             }
             TextSnapshot snapshot = text.Snapshot;
             FoldList regions = await BackgroundWork.Run(() => ServerFoldRanges.Laid(snapshot, ranges, lineComment), cancel);
-            if (!cancel.IsCancellationRequested && version == text.Version)
+            if (!cancel.IsCancellationRequested && version == text.Version && stillValid?.Invoke() != false)
             {
                 answered = regions;
                 Tell();

@@ -25,8 +25,8 @@ public sealed partial class EditorWindow
         Editor.Markup = MarkupOf(held.Language);
         Editor.LineCommentPrefix = held.Language?.LineComment;
         Editor.BlockComment = held.Language?.BlockComment;
-        // What folds in it as its server answers, where its language folds by server.
-        IdeErrors.Observe(AskServerFoldsAsync());
+        // Its server folds are asked once SourcePath stands for this file (OpenSource, after the showing): asking
+        // here would bind this document to the file shown before it.
     }
 
     /// <summary>The markup whose tags Enter indents by and typing closes (Settings' Close tags): XML's for XML.</summary>

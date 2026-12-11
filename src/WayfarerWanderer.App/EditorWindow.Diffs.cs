@@ -222,10 +222,17 @@ public sealed partial class EditorWindow
         };
         window.AddHandler(KeyDownEvent, (_, e) =>
         {
-            if (keys.ActionFor(new Shortcut(Keystroke.From(e))) is { } pressed && DiffActions.Contains(pressed))
+            if (keys.ActionFor(new Shortcut(Keystroke.From(e))) is { } pressed)
             {
-                ActionContext context = new(Editor, window.FocusManager?.GetFocusedElement());
-                e.Handled = pressed == AppActions.GoToDeclaration ? GoToDeclarationFromDiff(view, window.Close) : Actions.Registry.Run(pressed, context) is null;
+                if (FindShortcutActions.Contains(pressed))
+                {
+                    e.Handled = RouteDiffFind(pressed, view);
+                }
+                else if (DiffActions.Contains(pressed))
+                {
+                    ActionContext context = new(Editor, window.FocusManager?.GetFocusedElement());
+                    e.Handled = pressed == AppActions.GoToDeclaration ? GoToDeclarationFromDiff(view, window.Close) : Actions.Registry.Run(pressed, context) is null;
+                }
             }
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         window.Show(this);
@@ -274,10 +281,17 @@ public sealed partial class EditorWindow
                 e.Handled = true;
                 return;
             }
-            if (keys.ActionFor(new Shortcut(Keystroke.From(e))) is { } pressed && DiffActions.Contains(pressed))
+            if (keys.ActionFor(new Shortcut(Keystroke.From(e))) is { } pressed)
             {
-                ActionContext context = new(Editor, FocusManager?.GetFocusedElement());
-                e.Handled = pressed == AppActions.GoToDeclaration ? GoToDeclarationFromDiff(view, CloseInlineDiff) : Actions.Registry.Run(pressed, context) is null;
+                if (FindShortcutActions.Contains(pressed))
+                {
+                    e.Handled = RouteDiffFind(pressed, view);
+                }
+                else if (DiffActions.Contains(pressed))
+                {
+                    ActionContext context = new(Editor, FocusManager?.GetFocusedElement());
+                    e.Handled = pressed == AppActions.GoToDeclaration ? GoToDeclarationFromDiff(view, CloseInlineDiff) : Actions.Registry.Run(pressed, context) is null;
+                }
             }
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         Editor.IsVisible = false;
@@ -288,6 +302,27 @@ public sealed partial class EditorWindow
     /// <summary>The actions whose keys a diff's window takes for its diff.</summary>
     private static readonly HashSet<string> DiffActions =
         [AppActions.Stage, AppActions.Unstage, AppActions.RollbackLines, AppActions.DiffSettings, AppActions.DiffJumpToSource, AppActions.GoToDeclaration];
+
+    /// <summary>Routes a Find key pressed in a diff (its own window's, or inline) to the bar bound to the side with
+    /// the keys, and Replace where that side takes one: whether the key was taken.</summary>
+    private bool RouteDiffFind(string pressed, DiffView view) => pressed switch
+    {
+        AppActions.Find => Route(() => view.ShowFind()),
+        AppActions.Replace => Route(() => view.ShowFind(replace: true)),
+        AppActions.FindNext => Route(() => view.StepFind(forward: true)),
+        AppActions.FindPrevious => Route(() => view.StepFind(forward: false)),
+        AppActions.FindWordAtCaret => Route(() => view.FindWordAtCaretIn(forward: true)),
+        AppActions.FindPreviousWordAtCaret => Route(() => view.FindWordAtCaretIn(forward: false)),
+        AppActions.FindInSelection => Route(() => view.ToggleFindInSelection()),
+        AppActions.IncrementalSearch => Route(() => view.IncrementalFind()),
+        _ => false,
+    };
+
+    private static bool Route(Action run)
+    {
+        run();
+        return true;
+    }
 
     /// <summary>Go to Declaration asked on a diff's side that is the open file's own text: the file is shown at the diff's
     /// caret, where Go to Declaration goes from, as from the file's editor. False where no such side has the keys.</summary>

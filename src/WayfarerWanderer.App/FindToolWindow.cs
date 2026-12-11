@@ -87,12 +87,13 @@ public sealed class FindToolWindow : UserControl
     public void ShowUsages(string title, IReadOnlyList<SearchMatch> usages, string? root)
     {
         workspaceRoot = root;
-        matches = usages;
-        summary.Text = usages.Count == 0
+        // A place given twice is listed and counted once: the summary counts what the rows show.
+        matches = SearchLine.Deduped(usages);
+        summary.Text = matches.Count == 0
             ? $"No usages found for {title}"
-            : $"{FilesFound.Said(usages)} for {title}";
-        rows.Use(SearchLine.Of(usages).Select(line => new Row(line, FileIndex.Shown(line.Path, workspaceRoot))));
-        if (usages.Count > 0)
+            : $"{FilesFound.Said(matches)} for {title}";
+        rows.Use(SearchLine.Of(matches).Select(line => new Row(line, FileIndex.Shown(line.Path, workspaceRoot))));
+        if (matches.Count > 0)
         {
             list.SelectedIndex = 0;
         }

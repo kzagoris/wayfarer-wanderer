@@ -366,31 +366,61 @@ public sealed class JdkDownloader
     private const long MostJdkArchive = 8L << 30;
 
     /// <summary>Unpacks a zip or tar.gz archive into <paramref name="staging"/>, keeping Unix modes and links; refuses
-    /// an entry or link that would land outside it, and any file unpacking past what a JDK holds.</summary>
-    public static void Unpack(string archive, string type, string staging, CancellationToken cancel = default)
+    /// an entry or link that would land outside it, any file unpacking past <paramref name="mostEntry"/>, and a whole
+    /// archive unpacking past <paramref name="mostArchive"/> in all its entries together, however many files it holds.</summary>
+    public static void Unpack(string archive, string type, string staging, CancellationToken cancel = default,
+        long mostEntry = MostJdkEntry, long mostArchive = MostJdkArchive)
     {
         string root = Path.GetFullPath(staging);
         if (type == "zip")
         {
-            using ZipEntries zip = ZipEntries.Open(archive);
-            foreach (ZipEntry entry in zip.Entries)
+            // Read through ZipArchive itself, not ZipEntries: a JDK entry's Unix permissions live in its external
+            // attributes, which ZipEntry does not carry, and a JDK's bin/java will not run without them. The total
+            // budget is shared across every entry, counted as bytes actually unpack, not as each zip says they are.
+            using ZipArchive zip = ZipFile.OpenRead(archive);
+            long totalUnpacked = 0;
+            foreach (ZipArchiveEntry entry in zip.Entries)
             {
                 cancel.ThrowIfCancellationRequested();
-                string path = Inside(root, entry.Path);
-                if (entry.Path.EndsWith('/') || entry.Path.EndsWith('\\'))
+                string path = Inside(root, entry.FullName);
+                if (entry.FullName.EndsWith('/') || entry.FullName.EndsWith('\\'))
                 {
                     Directory.CreateDirectory(path);
                     continue;
                 }
-                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                using (Stream held = entry.Open(MostJdkEntry))
-                using (FileStream written = new(path, FileMode.Create, FileAccess.Write, FileShare.None))
+                if (entry.Length > mostEntry || entry.Length > mostArchive - totalUnpacked)
                 {
-                    held.CopyTo(written);
+                    throw new JdkDownloadFailed(
+                        $"The archive's entry {entry.FullName} unpacks to more than Wayfarer unpacks from one archive. Nothing was installed.");
+                }
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                long entryBytes = 0;
+                try
+                {
+                    using Stream held = entry.Open();
+                    using FileStream written = new(path, FileMode.Create, FileAccess.Write, FileShare.None);
+                    byte[] buffer = new byte[81920];
+                    int read;
+                    while ((read = held.Read(buffer)) > 0)
+                    {
+                        entryBytes += read;
+                        totalUnpacked += read;
+                        if (entryBytes > mostEntry || totalUnpacked > mostArchive)
+                        {
+                            throw new JdkDownloadFailed(
+                                $"The archive's entry {entry.FullName} unpacks to more than Wayfarer unpacks from one archive. Nothing was installed.");
+                        }
+                        written.Write(buffer, 0, read);
+                    }
+                }
+                catch (JdkDownloadFailed)
+                {
+                    TryDelete(path);
+                    throw;
                 }
                 if (!OperatingSystem.IsWindows())
                 {
-                    File.SetUnixFileMode(path, ModeOf(entry.Path, 0));
+                    File.SetUnixFileMode(path, ModeOf(entry.FullName, entry.ExternalAttributes));
                 }
             }
             return;
@@ -400,7 +430,7 @@ public sealed class JdkDownloader
             throw new JdkDownloadFailed($"Wayfarer does not unpack {type} archives.");
         }
         using FileStream file = File.OpenRead(archive);
-        using Stream unpacked = Streams.Unpacking(file, Packing.GZip, MostJdkArchive, Words.Verbatim(Path.GetFileName(archive)));
+        using Stream unpacked = Streams.Unpacking(file, Packing.GZip, mostArchive, Words.Verbatim(Path.GetFileName(archive)));
         using TarReader tar = new(unpacked);
         List<(string Path, string Target)> links = [];
         while (tar.GetNextEntry() is { } entry)
@@ -425,6 +455,11 @@ public sealed class JdkDownloader
                     links.Add((path, Inside(root, entry.LinkName)));
                     break;
                 case TarEntryType.RegularFile or TarEntryType.V7RegularFile or TarEntryType.ContiguousFile:
+                    if (entry.Length > mostEntry)
+                    {
+                        throw new JdkDownloadFailed(
+                            $"The archive's entry {entry.Name} unpacks to more than Wayfarer unpacks from one archive. Nothing was installed.");
+                    }
                     Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                     entry.ExtractToFile(path, overwrite: true);
                     if (!OperatingSystem.IsWindows())

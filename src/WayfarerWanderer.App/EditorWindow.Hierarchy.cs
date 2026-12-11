@@ -62,7 +62,7 @@ public sealed partial class EditorWindow
     /// null when shown, else why not, said in the status bar too.</summary>
     public async Task<string?> ShowCallHierarchyAsync(bool callees = false)
     {
-        (HierarchyNode? top, string? origin, string? why) = await PrepareHierarchyAsync("call hierarchy", c => c.HasCallHierarchy,
+        (HierarchyNode? top, string? origin, string? why, _) = await PrepareHierarchyAsync("call hierarchy", c => c.HasCallHierarchy,
             (client, path, at, cancel) => client.PrepareCallHierarchyAsync(path, at.Line, at.Column, cancel), "No method at the caret to show the calls of");
         if (top is null || origin is null)
         {
@@ -79,7 +79,7 @@ public sealed partial class EditorWindow
     /// <paramref name="subtypes"/> or where it has no base but Object (an interface, a class deriving from nothing).</summary>
     public async Task<string?> ShowTypeHierarchyAsync(bool subtypes = false)
     {
-        (HierarchyNode? top, string? origin, string? why) = await PrepareHierarchyAsync("type hierarchy", c => c.HasTypeHierarchy,
+        (HierarchyNode? top, string? origin, string? why, Func<bool> stillAsked) = await PrepareHierarchyAsync("type hierarchy", c => c.HasTypeHierarchy,
             (client, path, at, cancel) => client.PrepareTypeHierarchyAsync(path, at.Line, at.Column, cancel), "No type at the caret to show the hierarchy of");
         if (top is null || origin is null)
         {
@@ -92,7 +92,12 @@ public sealed partial class EditorWindow
         }
         catch (Exception error) when (error is IOException or InvalidOperationException or JsonException or KeyNotFoundException or TimeoutException)
         {
-            return Said($"The type hierarchy could not be read: {error.Message}");
+            return stillAsked() ? Said($"The type hierarchy could not be read: {error.Message}") : null;
+        }
+        // Asked again after the supertypes: a slow answer must not open the hierarchy of a symbol the caret has left.
+        if (!stillAsked())
+        {
+            return null;
         }
         bool aboveObject = above is { Count: > 0 };
         ToolDock.Show(ToolWindowIds.Hierarchy);
@@ -139,19 +144,19 @@ public sealed partial class EditorWindow
     /// one that made its items, each next level is asked of, whatever file an item is in or a JDK class it reads out); or why
     /// there is none, said in the status bar: not a Java or Kotlin file, the folder untrusted (no server is started), a server
     /// that does not offer it, nothing there, or its failure. The editor moved on meanwhile, nothing is shown.</summary>
-    private async Task<(HierarchyNode? Top, string? Origin, string? Why)> PrepareHierarchyAsync(string what, Func<JvmLanguageClient, bool> offers,
+    private async Task<(HierarchyNode? Top, string? Origin, string? Why, Func<bool> StillAsked)> PrepareHierarchyAsync(string what, Func<JvmLanguageClient, bool> offers,
         Func<JvmLanguageClient, string, TextPosition, CancellationToken, Task<IReadOnlyList<JvmHierarchyItem>>> prepare, string none)
     {
         if (WhyNoHierarchy(Actions.Registry.Context()) is { } refused)
         {
-            return (null, null, Said(refused));
+            return (null, null, Said(refused), () => false);
         }
         string path = SourcePath!;
         if (!SemanticAvailable())
         {
             return (null, null, Said(!languageSessionInjected && Session is not { IsTrusted: true }
                 ? $"No {what} for an untrusted folder: no language server is started until it is trusted"
-                : $"The {what} is read once the project is read"));
+                : $"The {what} is read once the project is read"), () => false);
         }
         long generation = WorkspaceGeneration;
         TextDocument text = Editor.Document;
@@ -164,27 +169,27 @@ public sealed partial class EditorWindow
             JvmLanguageClient client = await LanguageClientAsync(path, cancel);
             if (!offers(client))
             {
-                return (null, null, Said($"The {server} language server does not offer a {what}"));
+                return (null, null, Said($"The {server} language server does not offer a {what}"), StillAsked);
             }
             IReadOnlyList<JvmHierarchyItem> roots = await prepare(client, path, at, cancel);
             if (!StillAsked())
             {
-                return (null, null, null);
+                return (null, null, null, StillAsked);
             }
             if (roots.Count == 0 || (await NodesAsync([roots[0]], cancel)) is not [{ } top])
             {
-                return (null, null, StillAsked() ? Said(none) : null);
+                return (null, null, StillAsked() ? Said(none) : null, StillAsked);
             }
             // Reading a JDK class out for the root may have taken a while: the editor may have moved on since.
-            return StillAsked() ? (top, path, null) : (null, null, null);
+            return StillAsked() ? (top, path, null, StillAsked) : (null, null, null, StillAsked);
         }
         catch (OperationCanceledException)
         {
-            return (null, null, null);
+            return (null, null, null, StillAsked);
         }
         catch (Exception error) when (error is IOException or InvalidOperationException or JsonException or KeyNotFoundException or TimeoutException)
         {
-            return (null, null, Said($"The {what} could not be read: {error.Message}"));
+            return (null, null, Said($"The {what} could not be read: {error.Message}"), StillAsked);
         }
 
         bool StillAsked() => WorkspaceGeneration == generation && SourcePath == path && ReferenceEquals(Editor.Document, text)

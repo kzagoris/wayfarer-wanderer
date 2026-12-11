@@ -1,6 +1,6 @@
-// From Passenger 494009d7 src/Passenger.App/Vcs/DiffView.cs, MIT (notices/Passenger/LICENSE): without Find, which Wayfarer's editor has not yet.
-// Taken from v0.5.1: sides a drag on the strip between them resizes. Left at the stamp: following HEAD, and the move to
-// Words.
+// From Passenger 494009d7 src/Passenger.App/Vcs/DiffView.cs, MIT (notices/Passenger/LICENSE): Find over the side with
+// the keys, bound to that side when asked (ShowFind). Taken from v0.5.1: sides a drag on the strip between them
+// resizes. Left at the stamp: following HEAD, and the move to Words.
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -9,6 +9,7 @@ using Passenger.Core;
 using Passenger.Editor;
 using Passenger.Text;
 using Passenger.Vcs;
+using WayfarerWanderer.App.Shell.Editors;
 
 namespace WayfarerWanderer.App.Shell.Vcs;
 
@@ -122,6 +123,8 @@ public sealed class DiffView : DockPanel, IOwnKeys
         // Out of its window, the diff lets go of the file's text, which may outlive it by far, and drops a late comparison.
         DetachedFromVisualTree += (_, _) =>
         {
+            find?.Detach();
+            findSide = null;
             rediff.Stop();
             mine.Changed -= OnMineChanged;
             comparing++;
@@ -368,6 +371,61 @@ public sealed class DiffView : DockPanel, IOwnKeys
     /// <summary>The side whose version has no such file, null where both have it: the left's for a file new since its
     /// version, the right's for one gone (while its text is empty, so a file come back on disk shows).</summary>
     public MergeSide? NoFile { get; }
+
+    private FindBar? find;
+    private CodeEditor? findSide;
+
+    /// <summary>Find over the side with the keys, made over the diff the first time it is asked for.</summary>
+    public FindBar Find => find ??= NewFind();
+
+    /// <summary>The find bar, where it has been made.</summary>
+    public FindBar? FindMade => find;
+
+    private FindBar NewFind()
+    {
+        FindBar made = new() { [DockProperty] = Dock.Top };
+        Children.Insert(1, made);
+        return made;
+    }
+
+    /// <summary>The side with the keys: the last commit's where it has them, else the file's.</summary>
+    public CodeEditor KeyedSide => Left.IsKeyboardFocusWithin ? Left : Right;
+
+    /// <summary>The find bar bound to the side with the keys, bound anew where the keys have moved to its other side:
+    /// Find searches that side's text, its replace row greyed where that side is read-only.</summary>
+    public FindBar FindForSide()
+    {
+        CodeEditor side = KeyedSide;
+        if (findSide != side)
+        {
+            findSide = side;
+            Find.Attach(side, side.IsReadOnly ? side.ReadOnlyWhy?.Shown ?? "Read-only" : null);
+        }
+        return Find;
+    }
+
+    /// <summary>Find in the side with the keys: its bar opened over the diff, its query the word at that side's caret.</summary>
+    public void ShowFind(bool replace = false)
+    {
+        FindBar bar = FindForSide();
+        bar.Open(replace);
+    }
+
+    /// <summary>Incremental Search in the side with the keys: its bar opened empty.</summary>
+    public void IncrementalFind() => FindForSide().OpenEmpty();
+
+    /// <summary>Find Next or Previous in the side with the keys.</summary>
+    public void StepFind(bool forward)
+    {
+        FindBar bar = FindForSide();
+        if (forward) bar.Next(); else bar.Previous();
+    }
+
+    /// <summary>Find Word at Caret (or its Previous) in the side with the keys.</summary>
+    public void FindWordAtCaretIn(bool forward) => FindForSide().FindAtCaret(forward);
+
+    /// <summary>Find in Selection in the side with the keys.</summary>
+    public void ToggleFindInSelection() => FindForSide().ToggleInSelection();
 
     /// <summary>What shows in each side's place while its version has no such file.</summary>
     private readonly Border leftNone;

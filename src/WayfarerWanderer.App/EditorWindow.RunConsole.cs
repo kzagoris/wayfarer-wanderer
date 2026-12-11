@@ -29,6 +29,7 @@ public sealed partial class EditorWindow
     private RunToolWindow MakeRunTool()
     {
         RunToolWindow tool = runTool = new RunToolWindow();
+        tool.ActionRequested += (_, action) => Actions.TryExecute(action);
         tool.SetTools(
         [
             ActionButton(EditorActions.Rerun, IconKeys.Rerun, "Rerun"),

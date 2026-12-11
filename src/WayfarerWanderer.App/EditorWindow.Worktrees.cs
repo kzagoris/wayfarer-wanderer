@@ -184,12 +184,28 @@ public sealed partial class EditorWindow
         }
     }
 
-    /// <summary>Why a worktree cannot be removed while a window of this Wayfarer shows it; null where none does. A window of
-    /// another Wayfarer goes unseen: git refuses nothing for it, and its folder goes to the Trash.</summary>
-    private string? WhyNotRemoveWorktree(WorktreeInfo worktree) =>
-        Windows.Any(w => w != this && w.Session is { } shown && PathNames.Same(PathNames.Canonical(shown.Root), PathNames.Canonical(worktree.Folder)))
+    /// <summary>This window's hold on the working tree its folder belongs to, while a folder is open
+    /// (<see cref="OpenWorktrees"/>).</summary>
+    private IDisposable? worktreeHold;
+
+    /// <summary>This window now shows <paramref name="session"/>'s folder (or none): held as its working tree in this
+    /// process and, where a state folder is kept, against every other Wayfarer process, until it shows another.</summary>
+    private void FollowWorktreeHold(ProjectSession? session)
+    {
+        worktreeHold?.Dispose();
+        worktreeHold = session is null ? null : OpenWorktrees.Hold(this, session.Root, KeptStateRoot);
+    }
+
+    /// <summary>Why a worktree cannot be removed while a window shows it: another window of this process, or a window
+    /// of another Wayfarer process holding its lock in the shared state folder; null where none does. Thread-safe
+    /// (<see cref="OpenWorktrees"/>): a removal asks it again on its worker, immediately before the folder moves.</summary>
+    private string? WhyNotRemoveWorktree(WorktreeInfo worktree)
+    {
+        string root = PathNames.Canonical(worktree.Folder);
+        return OpenWorktrees.AnotherWindowShows(root, this) || OpenWorktrees.HeldElsewhere(root, KeptStateRoot)
             ? $"A window shows {worktree.Name}: close it there first"
             : null;
+    }
 
     /// <summary>A worktree of a trusted repository trusted as it is, where trusting it trusts it alone (beside the
     /// repository, in no other): its files are the repository's own, checked out elsewhere.</summary>

@@ -55,6 +55,11 @@ public sealed record SearchLine(IReadOnlyList<SearchMatch> Matches)
         }
         return lines;
     }
+
+    /// <summary><paramref name="matches"/> with each place given once, as <see cref="Of"/> lists them: what counts
+    /// usages counts these, so a server giving one place twice is counted once wherever the count is said.</summary>
+    public static IReadOnlyList<SearchMatch> Deduped(IReadOnlyList<SearchMatch> matches) =>
+        [.. Of(matches).SelectMany(line => line.Matches)];
 }
 
 /// <summary>What Find in Files found: the matches, and the files a regex ran too long in, whose search stopped there.</summary>

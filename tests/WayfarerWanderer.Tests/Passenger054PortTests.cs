@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO.Compression;
 using System.Text.Json;
 using Avalonia;
@@ -7,6 +8,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Passenger.Core;
 using Passenger.Editor;
 using Passenger.Text;
 using Passenger.Vcs;
@@ -353,6 +355,604 @@ public sealed class Passenger054PortTests
         finally
         {
             window.Close();
+        }
+    }
+
+    /// <summary>Opening a second file while the first's server folds are still being asked for must not lay the
+    /// first file's ranges in the second's folds, and an edit asks again once typing pauses.</summary>
+    [AvaloniaFact]
+    public async Task ServerFoldsStayWithTheirFileAcrossSwitchesAndRefreshAfterEdits()
+    {
+        string root = Directory.CreateTempSubdirectory("wayfarer-folds-").FullName;
+        string aFile = Path.Combine(root, "A.java");
+        string bFile = Path.Combine(root, "B.java");
+        File.WriteAllText(aFile, "class A {\n    void go() {\n        hello();\n    }\n}\n");
+        File.WriteAllText(bFile, "class B {\n    void stop() {\n        halt();\n    }\n}\n");
+        var window = EditorApplication.CreateWindow(null);
+        window.Show();
+        try
+        {
+            TaskCompletionSource enteredA = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource gateA = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            int askedA = 0, askedB = 0;
+            TestLanguageSession.Install(window, root, responder: async (method, asked, _) =>
+            {
+                if (method != "textDocument/foldingRange")
+                {
+                    return null;
+                }
+                string uri = asked.GetProperty("params").GetProperty("textDocument").GetProperty("uri").GetString() ?? string.Empty;
+                if (uri.EndsWith("A.java", StringComparison.Ordinal))
+                {
+                    Interlocked.Increment(ref askedA);
+                    enteredA.TrySetResult();
+                    await gateA.Task;
+                    return TestLanguageSession.Json("[{\"startLine\":1,\"startCharacter\":4,\"endLine\":3,\"endCharacter\":5}]");
+                }
+                Interlocked.Increment(ref askedB);
+                return TestLanguageSession.Json("[{\"startLine\":0,\"startCharacter\":0,\"endLine\":4,\"endCharacter\":1}]");
+            });
+
+            window.OpenSource(aFile);
+            await UntilAsync(() => enteredA.Task.IsCompleted, "A's folds asked");
+            window.OpenSource(bFile);
+            string bStart = new TextDocument(File.ReadAllText(bFile)).Snapshot.GetLine(0).End.ToString();
+            await UntilAsync(() => window.Editor.FoldRegions.Count == 1
+                && window.Editor.FoldRegions[0].Start == new TextDocument(File.ReadAllText(bFile)).Snapshot.GetLine(0).End,
+                "B's own folds laid");
+            Assert.Equal(bStart, window.Editor.FoldRegions[0].Start.ToString());
+
+            // A's slow answer lands now: it belongs to A, and B's folds stand as its own server laid them.
+            gateA.SetResult();
+            await Task.Delay(300, TestContext.Current.CancellationToken);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Single(window.Editor.FoldRegions);
+            Assert.Equal(new TextDocument(File.ReadAllText(bFile)).Snapshot.GetLine(0).End, window.Editor.FoldRegions[0].Start);
+
+            window.OpenSource(aFile);
+            await UntilAsync(() => window.Editor.FoldRegions.Count == 1
+                && window.Editor.FoldRegions[0].Start == new TextDocument(File.ReadAllText(aFile)).Snapshot.GetLine(1).End,
+                "A's folds after switching back");
+            int aStart = window.Editor.FoldRegions[0].Start;
+
+            // An edit asks again after typing pauses, of the text as edited, with no diagnostics needed.
+            int beforeEdit = Volatile.Read(ref askedA);
+            TextDocument aText = window.Editor.Document;
+            aText.Edit([new TextEdit(0, 0, "// note\n")], SelectionSet.Single(0), SelectionSet.Single(0));
+            await UntilAsync(() => Volatile.Read(ref askedA) > beforeEdit, "A's folds asked again after the edit");
+            await UntilAsync(() => window.Editor.FoldRegions.Count == 1 && window.Editor.FoldRegions[0].Start != aStart,
+                "A's folds laid in the edited text");
+        }
+        finally
+        {
+            window.Close();
+            DeleteQuietly(root);
+        }
+    }
+
+    /// <summary>A JDK zip is held to one total byte budget across all its entries, not a fresh allowance each, and
+    /// an entry's Unix permissions survive the unpack.</summary>
+    [Fact]
+    public void AJdkZipIsHeldToItsTotalBudgetAndKeepsItsUnixModes()
+    {
+        string root = Directory.CreateTempSubdirectory("wayfarer-jdkzip-").FullName;
+        try
+        {
+            string big = Path.Combine(root, "big.zip");
+            using (ZipArchive zip = ZipFile.Open(big, ZipArchiveMode.Create))
+            {
+                foreach (string name in new[] { "jdk/lib/a.txt", "jdk/lib/b.txt" })
+                {
+                    using Stream entry = zip.CreateEntry(name).Open();
+                    entry.Write(new byte[600]);
+                }
+            }
+            string staging = Path.Combine(root, "stage-big");
+            Directory.CreateDirectory(staging);
+            JdkDownloadFailed tooMuch = Assert.Throws<JdkDownloadFailed>(() =>
+                JdkDownloader.Unpack(big, "zip", staging, TestContext.Current.CancellationToken, mostEntry: 10_000, mostArchive: 1_000));
+            Assert.Contains("lib/b.txt", tooMuch.Message, StringComparison.Ordinal);
+            Assert.True(File.Exists(Path.Combine(staging, "jdk/lib/a.txt")));
+            Assert.False(File.Exists(Path.Combine(staging, "jdk/lib/b.txt")));
+
+            string modes = Path.Combine(root, "modes.zip");
+            using (ZipArchive zip = ZipFile.Open(modes, ZipArchiveMode.Create))
+            {
+                ZipArchiveEntry java = zip.CreateEntry("jdk/bin/java");
+                java.ExternalAttributes = Convert.ToInt32("751", 8) << 16;
+                using (Stream entry = java.Open())
+                {
+                    entry.Write("x"u8);
+                }
+                ZipArchiveEntry plain = zip.CreateEntry("jdk/lib/plain.txt");
+                plain.ExternalAttributes = 0;
+                using (Stream entry = plain.Open())
+                {
+                    entry.Write("y"u8);
+                }
+            }
+            string modeStaging = Path.Combine(root, "stage-modes");
+            Directory.CreateDirectory(modeStaging);
+            JdkDownloader.Unpack(modes, "zip", modeStaging, TestContext.Current.CancellationToken);
+            if (!OperatingSystem.IsWindows())
+            {
+                Assert.Equal((UnixFileMode)Convert.ToInt32("751", 8), File.GetUnixFileMode(Path.Combine(modeStaging, "jdk/bin/java")));
+                Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead,
+                    File.GetUnixFileMode(Path.Combine(modeStaging, "jdk/lib/plain.txt")));
+            }
+        }
+        finally
+        {
+            DeleteQuietly(root);
+        }
+    }
+
+    /// <summary>Find Usages counts what it lists: a place the server gives twice is listed and counted once in the
+    /// Find window's summary, its rows and the status bar alike.</summary>
+    [AvaloniaFact]
+    public async Task FindUsagesCountsEveryPlaceOnce()
+    {
+        string root = Directory.CreateTempSubdirectory("wayfarer-usages-").FullName;
+        string main = Path.Combine(root, "Main.java");
+        File.WriteAllText(main, "class Main { void go() { hello(); hello(); } }\n");
+        var window = EditorApplication.CreateWindow(null);
+        window.Show();
+        try
+        {
+            int hello = File.ReadAllText(main).IndexOf("hello", StringComparison.Ordinal);
+            int again = File.ReadAllText(main).IndexOf("hello", hello + 1, StringComparison.Ordinal);
+            TestLanguageSession.Install(window, root, responder: TestLanguageSession.For("textDocument/references", _ =>
+                TestLanguageSession.Locations((main, 0, hello, 0, hello + 5), (main, 0, hello, 0, hello + 5), (main, 0, again, 0, again + 5))));
+            window.OpenSource(main);
+            window.Editor.GoTo(new TextPosition(0, hello + 1));
+            await window.FindUsagesAsync();
+            Assert.Equal("Found 2 usages of 'hello'", window.StatusText);
+            Assert.Equal(2, window.FindTool.Matches.Count);
+            Assert.Contains("2 matches in 1 file", window.FindTool.Summary, StringComparison.Ordinal);
+            Assert.Single(window.FindTool.Shown);
+        }
+        finally
+        {
+            window.Close();
+            DeleteQuietly(root);
+        }
+    }
+
+    /// <summary>Type Hierarchy asked at one caret does not open for the symbol the caret has since left, however
+    /// slow its supertypes are to answer.</summary>
+    [AvaloniaFact]
+    public async Task TypeHierarchyDoesNotOpenForASelectionLeftMeanwhile()
+    {
+        string root = Directory.CreateTempSubdirectory("wayfarer-hierarchy-").FullName;
+        string aFile = Path.Combine(root, "A.java");
+        string bFile = Path.Combine(root, "B.java");
+        File.WriteAllText(aFile, "class A {\n    void go() {\n    }\n}\n");
+        File.WriteAllText(bFile, "class Base {\n}\n");
+        var window = EditorApplication.CreateWindow(null);
+        window.Show();
+        try
+        {
+            TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            async Task<JsonElement?> Supertypes()
+            {
+                entered.TrySetResult();
+                await gate.Task;
+                return TestLanguageSession.HierarchyItem("Base", 5, bFile, 0, 6);
+            }
+            TestLanguageSession.Install(window, root, responder: async (method, _, _) =>
+            {
+                return method switch
+                {
+                    "textDocument/prepareTypeHierarchy" => TestLanguageSession.HierarchyItem("A", 5, aFile, 0, 6),
+                    "typeHierarchy/supertypes" => await Supertypes(),
+                    _ => null,
+                };
+            });
+
+            window.OpenSource(aFile);
+            window.Editor.GoTo(new TextPosition(0, 6));
+            Task<string?> showing = window.ShowTypeHierarchyAsync();
+            await UntilAsync(() => entered.Task.IsCompleted, "supertypes asked");
+            window.Editor.GoTo(new TextPosition(2, 6));
+            gate.SetResult();
+            Assert.Null(await showing.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken));
+            Assert.False(window.ToolDock.IsShown(ToolWindowIds.Hierarchy));
+        }
+        finally
+        {
+            window.Close();
+            DeleteQuietly(root);
+        }
+    }
+
+    /// <summary>Ctrl+I ahead of the Terminal opens its Find bar empty instead of reaching the shell, and a greyed
+    /// Find Word at Caret ahead of it is the IDE's key, not the shell's either.</summary>
+    [AvaloniaFact]
+    public async Task TerminalTakesIncrementalSearchAheadOfTheShell()
+    {
+        var window = EditorApplication.CreateWindow(new TextDocument("one two one\n"));
+        window.Show();
+        try
+        {
+            window.ToolDock.Show(ToolWindowIds.Terminal);
+            Dispatcher.UIThread.RunJobs();
+            window.TerminalPanel.FocusView();
+            Dispatcher.UIThread.RunJobs();
+            Passenger.Terminal.TerminalView view = window.TerminalPanel.View;
+            KeyEventArgs incremental = new()
+            {
+                RoutedEvent = InputElement.KeyDownEvent, Key = Key.I, KeyModifiers = KeyModifiers.Control, Source = view,
+            };
+            view.RaiseEvent(incremental);
+            Assert.True(incremental.Handled);
+            Assert.True(window.TerminalPanel.FindMade?.IsVisible == true);
+            Assert.False(window.FindBar.IsVisible);
+
+            KeyEventArgs word = new()
+            {
+                RoutedEvent = InputElement.KeyDownEvent, Key = Key.F3, KeyModifiers = KeyModifiers.Control, Source = view,
+            };
+            view.RaiseEvent(word);
+            Assert.True(word.Handled);
+            Assert.False(window.FindBar.IsVisible);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    /// <summary>Find's fellows pressed while Build's filter has the keys go to that filter, never to the editor
+    /// behind it.</summary>
+    [AvaloniaFact]
+    public void BuildFilterTakesFindsFellowsAheadOfTheEditor()
+    {
+        var window = EditorApplication.CreateWindow(new TextDocument("one two one\n"));
+        window.Show();
+        try
+        {
+            window.ToolDock.Show(ToolWindowIds.Build);
+            Dispatcher.UIThread.RunJobs();
+            TextBox filter = window.BuildTool.Filter;
+            Assert.True(filter.Focus());
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(window.Actions.TryExecute(A.FindWordAtCaret));
+            Assert.False(window.FindBar.IsVisible);
+            Assert.True(filter.IsFocused);
+            Assert.True(window.Actions.TryExecute(A.IncrementalSearch));
+            Assert.False(window.FindBar.IsVisible);
+            Assert.True(window.Actions.TryExecute(A.FindNext));
+            Assert.False(window.FindBar.IsVisible);
+            Assert.True(filter.IsFocused);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    /// <summary>Find in a diff searches the side with the keys, in its own window and inline alike, and never the
+    /// file behind the inline diff.</summary>
+    [AvaloniaFact]
+    public async Task DiffFindSearchesTheSideWithTheKeys()
+    {
+        string root = Directory.CreateTempSubdirectory("wayfarer-diff-find-").FullName;
+        string trash = Directory.CreateTempSubdirectory("wayfarer-diff-trash-").FullName;
+        string? previousTrash = Trash.Folder;
+        Trash.Folder = trash;
+        try
+        {
+            string main = Path.Combine(root, "Main.java");
+            File.WriteAllText(main, "one\nhello world\nthree\n");
+            GitIn(root, "init", "-q", "-b", "main");
+            GitIn(root, "config", "user.name", "Test");
+            GitIn(root, "config", "user.email", "test@example.invalid");
+            GitIn(root, "add", ".");
+            GitIn(root, "commit", "-q", "-m", "first");
+            File.WriteAllText(main, "one\nhello again\nthree\n");
+            WorkspaceTrust.Trust(root);
+
+            var window = EditorApplication.CreateWindow(null);
+            window.Width = 1200;
+            window.Height = 800;
+            window.Show();
+            try
+            {
+                await window.OpenWorkspaceAsync(root, TestContext.Current.CancellationToken);
+                await UntilAsync(() => window.Vcs.Repository is not null, "repository read");
+
+                window.SettingsKept.Update(s => s with { OpenDiffsIn = DiffPlace.Window });
+                _ = await window.ShowDiffAsync(main);
+                DiffWindow diffWindow = Assert.Single(window.DiffWindows);
+                DiffView standalone = diffWindow.View;
+                standalone.Right.GoTo(new TextPosition(1, 2));
+                standalone.Right.Focus();
+                Dispatcher.UIThread.RunJobs();
+                KeyEventArgs find = new()
+                {
+                    RoutedEvent = InputElement.KeyDownEvent, Key = Key.F, KeyModifiers = KeyModifiers.Control, Source = standalone.Right,
+                };
+                standalone.Right.RaiseEvent(find);
+                Assert.True(find.Handled);
+                Assert.True(standalone.FindMade?.IsVisible == true);
+                Assert.Equal("hello", standalone.FindMade!.QueryBox.Text);
+                Assert.False(window.FindBar.IsVisible);
+                diffWindow.Close();
+
+                window.SettingsKept.Update(s => s with { OpenDiffsIn = DiffPlace.Tab });
+                Assert.Null(await window.ShowDiffAsync(main));
+                DiffView inline = Assert.IsType<DiffView>(window.InlineDiffView);
+                inline.Right.GoTo(new TextPosition(1, 2));
+                inline.Right.Focus();
+                Dispatcher.UIThread.RunJobs();
+                Assert.True(window.Actions.TryExecute(A.Find));
+                Assert.True(inline.FindMade?.IsVisible == true);
+                Assert.Equal("hello", inline.FindMade!.QueryBox.Text);
+                Assert.False(window.FindBar.IsVisible);
+                Assert.True(window.Actions.TryExecute(A.FindNext));
+                Assert.False(window.FindBar.IsVisible);
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+        finally
+        {
+            Trash.Folder = previousTrash;
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
+            DeleteQuietly(root);
+            DeleteQuietly(trash);
+        }
+    }
+
+    /// <summary>A worktree held by another Wayfarer process (its lock in the shared state folder) cannot be removed,
+    /// however the question is answered; freed, it can.</summary>
+    [AvaloniaFact]
+    public async Task AWorktreeAnotherProcessShowsCannotBeRemoved()
+    {
+        (string root, string side, string state, string trash) = await RepoWithSideAsync();
+        EditorWindow? window = null;
+        FileStream? heldElsewhere = null;
+        try
+        {
+            window = await OpenRepoWindowAsync(root, state);
+            WorktreeInfo sideInfo = (await window.Vcs.WorktreesAsync()).Single(w => !w.IsMain);
+            string lockPath = OpenWorktrees.LockPathFor(side, state);
+            Directory.CreateDirectory(Path.GetDirectoryName(lockPath)!);
+            heldElsewhere = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
+
+            Assert.False(await window.RemoveWorktreeAsync(sideInfo));
+            Assert.Null(window.WorktreeQuestion);
+            Assert.Contains("A window shows", window.StatusText, StringComparison.Ordinal);
+            Assert.True(Directory.Exists(side));
+
+            heldElsewhere.Dispose();
+            heldElsewhere = null;
+            Assert.False(OpenWorktrees.HeldElsewhere(side, state));
+        }
+        finally
+        {
+            heldElsewhere?.Dispose();
+            window?.Close();
+            CleanRepo(root, side, trash, state);
+        }
+    }
+
+    /// <summary>A worktree opened in another window while its removal is held on its worker, before the folder
+    /// moves, stays: the removal rechecks immediately before moving it to the Trash.</summary>
+    [AvaloniaFact]
+    public async Task AWorktreeOpenedWhileItsRemovalWaitsIsNotMoved()
+    {
+        (string root, string side, string state, string trash) = await RepoWithSideAsync();
+        EditorWindow? window = null;
+        EditorWindow? other = null;
+        try
+        {
+            window = await OpenRepoWindowAsync(root, state);
+            WorktreeInfo sideInfo = (await window.Vcs.WorktreesAsync()).Single(w => !w.IsMain);
+            TaskCompletionSource until = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task held = window.Vcs.HoldNextTrash(until.Task);
+            Task<bool> removing = window.RemoveWorktreeAsync(sideInfo);
+            await UntilAsync(() => window.WorktreeQuestion is not null, "removal question");
+            window.WorktreeQuestion!.Close(true);
+            await held.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+
+            other = await OpenRepoWindowAsync(side, state);
+            until.SetResult();
+            await removing.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+            Assert.True(Directory.Exists(side));
+            Assert.Contains("A window shows", window.StatusText, StringComparison.Ordinal);
+        }
+        finally
+        {
+            other?.Close();
+            window?.Close();
+            CleanRepo(root, side, trash, state);
+        }
+    }
+
+    /// <summary>A worktree made outside Wayfarer while its window stands appears in the branches panel without
+    /// being asked again.</summary>
+    [AvaloniaFact]
+    public async Task AWorktreeMadeOutsideWayfarerIsReadAgain()
+    {
+        string root = Directory.CreateTempSubdirectory("wayfarer-ext-wt-").FullName;
+        string state = Directory.CreateTempSubdirectory("wayfarer-ext-state-").FullName;
+        string trash = Directory.CreateTempSubdirectory("wayfarer-ext-trash-").FullName;
+        string external = PathNames.Canonical(Path.Combine(Path.GetDirectoryName(root)!, Path.GetFileName(root) + "-external"));
+        string? previousTrash = Trash.Folder;
+        Trash.Folder = trash;
+        EditorWindow? window = null;
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "Main.java"), "class Main {}\n");
+            GitIn(root, "init", "-q", "-b", "main");
+            GitIn(root, "config", "user.name", "Test");
+            GitIn(root, "config", "user.email", "test@example.invalid");
+            GitIn(root, "add", ".");
+            GitIn(root, "commit", "-q", "-m", "first");
+            WorkspaceTrust.Trust(root);
+
+            window = await OpenRepoWindowAsync(root, state);
+            BranchesPanel branches = window.GitWindow.Log.Branches!;
+            window.ToolDock.Show(ToolWindowIds.Git);
+            await branches.LoadAsync();
+            await UntilAsync(() => branches.Worktrees.Count == 1, "main worktree listed");
+
+            GitIn(root, "worktree", "add", "-q", "-b", "external", external);
+            await UntilAsync(() => branches.Worktrees.Count == 2, "external worktree read again");
+        }
+        finally
+        {
+            window?.Close();
+            Trash.Folder = previousTrash;
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
+            try { GitIn(root, "worktree", "remove", "--force", external); } catch (Exception) { /* never made */ }
+            DeleteQuietly(root);
+            DeleteQuietly(state);
+            DeleteQuietly(trash);
+            DeleteQuietly(external);
+        }
+    }
+
+    /// <summary>The Run and Build windows say what their empty place offers (Run, Build), and stop saying it once
+    /// output comes; Run shows no caret line while empty.</summary>
+    [AvaloniaFact]
+    public void RunAndBuildSayWhatTheirEmptyPlaceOffers()
+    {
+        RunToolWindow run = new();
+        Assert.Equal("No output yet", run.Placeholder);
+        string? askedRun = null;
+        run.ActionRequested += (_, action) => askedRun = action;
+        Window runHost = new() { Content = run, Width = 400, Height = 300 };
+        runHost.Show();
+        try
+        {
+            Dispatcher.UIThread.RunJobs();
+            Button runLink = run.GetVisualDescendants().OfType<Button>().Single();
+            runLink.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Equal(A.RunProgram, askedRun);
+        }
+        finally
+        {
+            runHost.Close();
+        }
+
+        BuildToolWindow build = new();
+        Assert.Equal("No build output yet", build.Placeholder);
+        string? askedBuild = null;
+        build.ActionRequested += (_, action) => askedBuild = action;
+        Window buildHost = new() { Content = build, Width = 400, Height = 300 };
+        buildHost.Show();
+        try
+        {
+            Dispatcher.UIThread.RunJobs();
+            Button buildLink = build.GetVisualDescendants().OfType<Button>().Single();
+            buildLink.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Equal(A.Build, askedBuild);
+            build.Append("done");
+            Assert.Null(build.Placeholder);
+        }
+        finally
+        {
+            buildHost.Close();
+        }
+    }
+
+    /// <summary>Documentation read by its kind in production: plain text's marks escaped where a hover or tooltip
+    /// reads as Markdown, Markdown left as written.</summary>
+    [Fact]
+    public void PlainDocumentationReadsAsWrittenInTheCards()
+    {
+        Assert.Equal(@"a \*b\* \_c\_", JvmInlayHints.Hover(TestLanguageSession.Json(
+            "{\"contents\":{\"kind\":\"plaintext\",\"value\":\"a *b* _c_\"}}")));
+        Assert.Equal("a *b*", JvmInlayHints.Hover(TestLanguageSession.Json(
+            "{\"contents\":{\"kind\":\"markdown\",\"value\":\"a *b*\"}}")));
+        Assert.Equal(@"a \*b\*", JvmInlayHints.Tooltip(TestLanguageSession.Json("{\"tooltip\":\"a *b*\"}")));
+    }
+
+    private static async Task UntilAsync(Func<bool> holds, string what)
+    {
+        for (int i = 0; i < 500 && !holds(); i++)
+        {
+            await Task.Delay(10);
+            Dispatcher.UIThread.RunJobs();
+        }
+        Assert.True(holds(), what);
+    }
+
+    private static void DeleteQuietly(string folder)
+    {
+        try
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+        catch (Exception gone) when (gone is IOException or UnauthorizedAccessException)
+        {
+            // A watcher still letting go: the temporary folder is the system's to clear.
+        }
+    }
+
+    private static string GitIn(string folder, params string[] args)
+    {
+        ProcessStartInfo start = new("git") { WorkingDirectory = folder, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (string arg in args)
+        {
+            start.ArgumentList.Add(arg);
+        }
+        using Process process = Process.Start(start)!;
+        string output = process.StandardOutput.ReadToEnd();
+        string error = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        Assert.True(process.ExitCode == 0, $"git {string.Join(" ", args)}: {error}");
+        return output;
+    }
+
+    /// <summary>A repository with a side worktree on its own branch, a state folder and a Trash folder.</summary>
+    private static async Task<(string Root, string Side, string State, string Trash)> RepoWithSideAsync()
+    {
+        string root = Directory.CreateTempSubdirectory("wayfarer-wt-").FullName;
+        string side = PathNames.Canonical(Path.Combine(Path.GetDirectoryName(root)!, Path.GetFileName(root) + "-side-check"));
+        string state = Directory.CreateTempSubdirectory("wayfarer-wt-state-").FullName;
+        string trash = Directory.CreateTempSubdirectory("wayfarer-wt-trash-").FullName;
+        File.WriteAllText(Path.Combine(root, "Main.java"), "class Main {}\n");
+        GitIn(root, "init", "-q", "-b", "main");
+        GitIn(root, "config", "user.name", "Test");
+        GitIn(root, "config", "user.email", "test@example.invalid");
+        GitIn(root, "add", ".");
+        GitIn(root, "commit", "-q", "-m", "first");
+        GitIn(root, "worktree", "add", "-q", "-b", "side-check", side);
+        WorkspaceTrust.Trust(root);
+        Trash.Folder = trash;
+        await Task.CompletedTask;
+        return (PathNames.Canonical(root), side, state, trash);
+    }
+
+    private static async Task<EditorWindow> OpenRepoWindowAsync(string root, string state)
+    {
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.KeptStateRoot = state;
+        window.Width = 1200;
+        window.Height = 800;
+        window.Show();
+        await window.OpenWorkspaceAsync(root, TestContext.Current.CancellationToken);
+        window.UpdateLayout();
+        await UntilAsync(() => window.Vcs.Repository is not null, "repository read");
+        return window;
+    }
+
+    private static void CleanRepo(string root, string side, string trash, string? state = null)
+    {
+        Trash.Folder = null;
+        WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
+        DeleteQuietly(side);
+        DeleteQuietly(root);
+        DeleteQuietly(trash);
+        if (state is not null)
+        {
+            DeleteQuietly(state);
         }
     }
 

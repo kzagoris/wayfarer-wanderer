@@ -322,6 +322,11 @@ public sealed class VcsController : IDisposable
     /// none, they stay, said so.</summary>
     public Func<string, IReadOnlyList<string>, Task<IReadOnlyList<string>>>? MoveToTrash { get; set; }
 
+    /// <summary>Why a worktree cannot be removed while a window shows it, in this process or another (the window's,
+    /// <see cref="OpenWorktrees"/>): asked again on the removal's worker immediately before its folder moves to the
+    /// Trash, so a window opening it meanwhile keeps it. Thread-safe; null where nothing refuses.</summary>
+    public Func<WorktreeInfo, string?>? WhyNotRemoveElsewhere { get; set; }
+
     /// <summary>Done once the folder last opened is known to be in a working tree or not, so a question asked straight
     /// after a folder opens waits for that rather than hearing there is none.</summary>
     public Task Opened => opening?.Task ?? Task.CompletedTask;
@@ -1965,8 +1970,13 @@ public sealed class VcsController : IDisposable
         {
             return Report(false, $"This window shows {current.Name}: open another to remove it");
         }
+        if (WhyNotRemoveElsewhere?.Invoke(current) is { } refusedElsewhere)
+        {
+            return Report(false, refusedElsewhere);
+        }
         worktree = current;
         Trashed? went = null;
+        string? refusedAtMove = null;
         if (worktree.Gone is null)
         {
             (Task Until, TaskCompletionSource Holding)? hold = trashHeld;
@@ -1980,12 +1990,23 @@ public sealed class VcsController : IDisposable
                         holding.Holding.SetResult();
                         await holding.Until;
                     }
+                    // Asked again here, immediately before the move: a window may have opened the worktree while the
+                    // worker was held, in this process or another.
+                    if (WhyNotRemoveElsewhere?.Invoke(worktree) is { } refused)
+                    {
+                        refusedAtMove = refused;
+                        return null;
+                    }
                     return Trash.Move(worktree.Folder);
                 });
             }
             catch (Exception refused) when (refused is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
             {
                 return Report(false, $"The worktree {worktree.Name} was not removed: its folder could not be moved to the Trash: {refused.Message}");
+            }
+            if (refusedAtMove is { } why)
+            {
+                return Report(false, why);
             }
         }
         GitResult forgot = await repository.ForgetWorktreeAsync(worktree.Folder);

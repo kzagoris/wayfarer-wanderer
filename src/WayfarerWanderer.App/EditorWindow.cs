@@ -48,6 +48,7 @@ public sealed partial class EditorWindow : Window
                 TellHistory();
             }
             session = value;
+            FollowWorktreeHold(value);
         }
     }
 
@@ -466,6 +467,7 @@ public sealed partial class EditorWindow : Window
     private BuildToolWindow MakeBuildTool()
     {
         BuildToolWindow tool = buildTool = new BuildToolWindow();
+        tool.ActionRequested += (_, action) => Actions.TryExecute(action);
         tool.LocationChosen += (_, location) =>
         {
             string path = location.Path;
