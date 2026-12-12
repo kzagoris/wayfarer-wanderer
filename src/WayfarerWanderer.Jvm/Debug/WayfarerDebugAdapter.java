@@ -33,6 +33,23 @@ class WayfarerDebugAdapter {
     private final List<Path> roots = new ArrayList<>();
     private final Map<Path, List<Point>> breakpoints = new LinkedHashMap<>();
     private final Map<Path, ClassPrepareRequest> onPrepare = new HashMap<>();
+    private final List<String> stepFilters =
+            new ArrayList<>(
+                    List.of("java.*", "javax.*", "jdk.*", "sun.*", "com.sun.*", "kotlin.jvm.internal.*"));
+    private final Map<Integer, StepTargetInfo> stepTargets = new LinkedHashMap<>();
+    private MethodEntryRequest smartEntry;
+    private final List<EventRequest> forceDisabled = new ArrayList<>();
+    // While a forced step over runs, stopping requests created mid-step (a class loading, a
+    // breakpoint the person sets) stay disabled in restored until the next stop.
+    private boolean suppressBreakpoints;
+    private final List<EventRequest> suppressed = new ArrayList<>();
+    // After a frame is popped the VM reports one step event at the call site itself, before the
+    // call runs again; the next step is replayed past it so one press still steps once.
+    private Method restartMethod;
+    private long restartCodeIndex = -1;
+    private int restartDepth = -1;
+    private boolean restartForce;
+    private ThreadReference restartThread;
     // Frames and objects shown while the target is suspended; forgotten when it resumes.
     private final Map<Integer, Object> handles = new HashMap<>();
     private int nextHandle = 1;
@@ -43,6 +60,27 @@ class WayfarerDebugAdapter {
     private record FrameRef(ThreadReference thread, int index) {
         StackFrame frame() throws IncompatibleThreadStateException {
             return thread.frame(index);
+        }
+    }
+
+    private record StepTargetInfo(
+            int id,
+            String label,
+            String className,
+            String methodName,
+            String signature,
+            boolean lambda,
+            boolean constructor,
+            int kind,
+            long codeIndex,
+            boolean direct,
+            String callerClass,
+            String callerMethod,
+            String callerSignature) {
+        StepTargetInfo withId(int newId) {
+            return new StepTargetInfo(
+                    newId, label, className, methodName, signature, lambda, constructor, kind, codeIndex, direct,
+                    callerClass, callerMethod, callerSignature);
         }
     }
 
@@ -98,6 +136,8 @@ class WayfarerDebugAdapter {
                         "supportsConfigurationDoneRequest", true,
                         "supportsEvaluateForHovers", true,
                         "supportsSetVariable", true,
+                        "supportsStepInTargetsRequest", true,
+                        "supportsRestartFrame", true,
                         "supportsCompletionsRequest", true,
                         "supportsConditionalBreakpoints", true, "supportsHitConditionalBreakpoints", true,
                         "supportsLogPoints", true, "supportsFunctionBreakpoints", true,
@@ -145,7 +185,20 @@ class WayfarerDebugAdapter {
                         listener = null;
                     }
                 }
+                return map(
+                        "canGetBytecodes", vm.canGetBytecodes(),
+                        "canGetConstantPool", vm.canGetConstantPool(),
+                        "canPopFrames", vm.canPopFrames());
+            case "setStepFilters":
+                stepFilters.clear();
+                if (args.get("filters") instanceof List<?> filters)
+                    for (Object filter : filters)
+                        if (filter instanceof String pattern && !pattern.isBlank()) stepFilters.add(pattern);
                 break;
+            case "stepInTargets":
+                return stepInTargets(args);
+            case "restartFrame":
+                return restartFrame(args);
             case "setFunctionBreakpoints": return setSpecial(args, false);
             case "setExceptionBreakpoints": return setSpecial(args, true);
             case "exceptionInfo": return exceptionInfo;
@@ -192,9 +245,14 @@ class WayfarerDebugAdapter {
             case "disconnect":
                 if (vm != null) {
                     try {
-                        vm.eventRequestManager().deleteAllBreakpoints();
-                        vm.eventRequestManager().deleteEventRequests(
-                                List.copyOf(vm.eventRequestManager().stepRequests()));
+                        forceDisabled.clear();
+                        suppressed.clear();
+                        suppressBreakpoints = false;
+                        smartEntry = null;
+                        stepTargets.clear();
+                        var manager = vm.eventRequestManager();
+                        // Every request: line, method, exception, class-prepare, step and smart-step.
+                        manager.deleteEventRequests(allRequests(manager));
                         if (suspended != null) {
                             suspended.resume();
                             suspended = null;
@@ -203,6 +261,7 @@ class WayfarerDebugAdapter {
                             paused = false;
                             vm.resume();
                         }
+                        // Detach, never exit: an attached target JVM keeps running.
                         vm.dispose();
                     } catch (VMDisconnectedException ignored) {
                     }
@@ -406,6 +465,9 @@ class WayfarerDebugAdapter {
             }
         }
         if (chosen == null && !vm.allThreads().isEmpty()) chosen = vm.allThreads().get(0);
+        restoreForceDisabled();
+        deleteSmartEntries(vm.eventRequestManager());
+        smartEntry = null;
         stopped = chosen;
         event(
                 "stopped",
@@ -420,27 +482,741 @@ class WayfarerDebugAdapter {
         ThreadReference thread = thread(args);
         var manager = vm.eventRequestManager();
         manager.deleteEventRequests(List.copyOf(manager.stepRequests()));
-        if (!command.equals("continue")) {
-            int depth =
-                    command.equals("next")
-                            ? StepRequest.STEP_OVER
-                            : command.equals("stepOut") ? StepRequest.STEP_OUT : StepRequest.STEP_INTO;
-            StepRequest step = manager.createStepRequest(thread, StepRequest.STEP_LINE, depth);
-            for (String pattern : List.of("java.*", "javax.*", "jdk.*", "sun.*", "com.sun.*", "kotlin.jvm.internal.*"))
-                step.addClassExclusionFilter(pattern);
-            step.addCountFilter(1);
-            step.enable();
-        }
-        handles.clear();
-        unpin();
-        if (paused) {
-            paused = false;
-            vm.resume();
-        } else {
-            suspended.resume();
+        deleteSmartEntries(manager);
+        smartEntry = null;
+        boolean force = Boolean.TRUE.equals(args.get("force"));
+        try {
+            if (command.equals("continue") || (command.equals("stepIn") && args.get("targetId") instanceof Number)) {
+                restartMethod = null;
+                restartCodeIndex = -1;
+                restartDepth = -1;
+                restartThread = null;
+            }
+            if (command.equals("stepIn") && args.get("targetId") instanceof Number targetNumber) {
+                StepTargetInfo target = stepTargets.get(targetNumber.intValue());
+                if (target == null)
+                    throw new IllegalStateException(
+                            "That Step Into target is no longer available; ask for stepInTargets again");
+                stepTargets.clear();
+                MethodEntryRequest entry = manager.createMethodEntryRequest();
+                entry.setSuspendPolicy(EventRequest.SUSPEND_ALL);
+                entry.addThreadFilter(thread);
+                ReferenceType owner =
+                        vm.classesByName(target.className()).stream().findFirst().orElse(null);
+                if (owner != null) entry.addClassFilter(owner);
+                else entry.addClassFilter(target.className());
+                entry.putProperty("smartTarget", target);
+                entry.enable();
+                smartEntry = entry;
+                // Safety: if the chosen call is not reached before this line finishes,
+                // stop at the next line instead of running past it.
+                StepRequest safety =
+                        manager.createStepRequest(thread, StepRequest.STEP_LINE, StepRequest.STEP_OVER);
+                safety.addCountFilter(1);
+                safety.enable();
+            } else {
+                stepTargets.clear();
+                if (!command.equals("continue")) {
+                    int depth =
+                            command.equals("next")
+                                    ? StepRequest.STEP_OVER
+                                    : command.equals("stepOut") ? StepRequest.STEP_OUT : StepRequest.STEP_INTO;
+                    StepRequest step = manager.createStepRequest(thread, StepRequest.STEP_LINE, depth);
+                    if (!(command.equals("stepIn") && force))
+                        for (String pattern : stepFilters) step.addClassExclusionFilter(pattern);
+                    step.addCountFilter(1);
+                    step.enable();
+                    if (restartMethod != null) {
+                        restartDepth = depth;
+                        restartForce = command.equals("stepIn") && force;
+                        restartThread = thread;
+                    }
+                }
+                if (command.equals("next") && force) disableForForceOver();
+            }
+            handles.clear();
+            unpin();
+            if (paused) {
+                paused = false;
+                vm.resume();
+            } else {
+                suspended.resume();
+            }
+        } catch (RuntimeException ex) {
+            restoreForceDisabled();
+            deleteSmartEntries(manager);
+            smartEntry = null;
+            restartMethod = null;
+            restartDepth = -1;
+            restartThread = null;
+            manager.deleteEventRequests(List.copyOf(manager.stepRequests()));
+            stepTargets.clear();
+            throw ex;
         }
         suspended = null;
         stopped = null;
+    }
+
+    private void disableForForceOver() {
+        forceDisabled.clear();
+        suppressBreakpoints = true;
+        List<Point> points = new ArrayList<>();
+        for (List<Point> file : breakpoints.values()) points.addAll(file);
+        points.addAll(functions);
+        points.addAll(exceptions);
+        for (Point point : points)
+            for (EventRequest request : point.requests)
+                // ClassPrepareRequests stay active: a class loading mid-step binds its points
+                // (suppressed in install), where disabling the prepare would miss it for good.
+                if (!(request instanceof ClassPrepareRequest) && request.isEnabled()) {
+                    forceDisabled.add(request);
+                    request.disable();
+                }
+    }
+
+    private void restoreSuppressedRequests() {
+        suppressBreakpoints = false;
+        if (suppressed.isEmpty()) return;
+        try {
+            if (vm != null) {
+                List<EventRequest> live = allRequests(vm.eventRequestManager());
+                for (EventRequest request : suppressed)
+                    if (live.contains(request)) {
+                        try {
+                            request.enable();
+                        } catch (RuntimeException ignored) {
+                        }
+                    }
+            }
+        } catch (RuntimeException ignored) {
+        } finally {
+            suppressed.clear();
+        }
+    }
+
+    private void restoreForceDisabled() {
+        restoreSuppressedRequests();
+        if (forceDisabled.isEmpty()) return;
+        try {
+            if (vm != null) {
+                List<EventRequest> live = allRequests(vm.eventRequestManager());
+                for (EventRequest request : forceDisabled)
+                    // A breakpoint changed while running was deleted and replaced: leave the
+                    // replacement alone and never resurrect the deleted request.
+                    if (live.contains(request)) {
+                        try {
+                            request.enable();
+                        } catch (RuntimeException ignored) {
+                        }
+                    }
+            }
+        } catch (RuntimeException ignored) {
+        } finally {
+            forceDisabled.clear();
+        }
+    }
+
+    private static List<EventRequest> allRequests(EventRequestManager manager) {
+        List<EventRequest> all = new ArrayList<>();
+        all.addAll(manager.breakpointRequests());
+        all.addAll(manager.methodEntryRequests());
+        all.addAll(manager.methodExitRequests());
+        all.addAll(manager.exceptionRequests());
+        all.addAll(manager.classPrepareRequests());
+        all.addAll(manager.classUnloadRequests());
+        all.addAll(manager.stepRequests());
+        all.addAll(manager.threadStartRequests());
+        all.addAll(manager.threadDeathRequests());
+        all.addAll(manager.accessWatchpointRequests());
+        all.addAll(manager.modificationWatchpointRequests());
+        all.addAll(manager.monitorContendedEnterRequests());
+        all.addAll(manager.monitorContendedEnteredRequests());
+        all.addAll(manager.monitorWaitRequests());
+        all.addAll(manager.monitorWaitedRequests());
+        all.addAll(manager.vmDeathRequests());
+        return all;
+    }
+
+    private boolean atRestart(LocatableEvent event) {
+        if (restartDepth < 0 || restartMethod == null) return false;
+        try {
+            Location location = event.location();
+            return location.method().equals(restartMethod) && location.codeIndex() == restartCodeIndex;
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private void replayRestartStep() {
+        var manager = vm.eventRequestManager();
+        manager.deleteEventRequests(List.copyOf(manager.stepRequests()));
+        StepRequest replay = manager.createStepRequest(restartThread, StepRequest.STEP_LINE, restartDepth);
+        if (!restartForce)
+            for (String pattern : stepFilters) replay.addClassExclusionFilter(pattern);
+        replay.addCountFilter(1);
+        replay.enable();
+        restartMethod = null;
+        restartDepth = -1;
+        restartThread = null;
+    }
+
+    private void deleteSmartEntries(EventRequestManager manager) {
+        for (MethodEntryRequest request : List.copyOf(manager.methodEntryRequests()))
+            if (request.getProperty("smartTarget") != null) manager.deleteEventRequest(request);
+    }
+
+    private Object restartFrame(Map<String, Object> args) throws Exception {
+        if (vm == null) throw new IllegalStateException("No attached JVM");
+        if (!vm.canPopFrames())
+            throw new IllegalStateException(
+                    "Drop Frame is not available: this JVM cannot pop frames (canPopFrames is false)");
+        Object handle = handles.get(((Number) args.get("frameId")).intValue());
+        if (!(handle instanceof FrameRef ref)) throw new IllegalStateException("The frame is gone");
+        ThreadReference thread = ref.thread();
+        if (!thread.isSuspended()) throw new IllegalStateException("The thread is not suspended");
+        StackFrame frame = ref.frame();
+        if (frame.location().method().isNative())
+            throw new IllegalStateException("A native frame cannot be dropped");
+        thread.popFrames(frame);
+        try {
+            Location atCall = thread.frame(0).location();
+            restartMethod = atCall.method();
+            restartCodeIndex = atCall.codeIndex();
+        } catch (RuntimeException ignored) {
+            restartMethod = null;
+            restartCodeIndex = -1;
+        }
+        restartDepth = -1;
+        restartThread = null;
+        handles.clear();
+        stepTargets.clear();
+        unpin();
+        stopped = thread;
+        event(
+                "stopped",
+                map(
+                        "reason", "restart",
+                        "threadId", thread.uniqueID(),
+                        "allThreadsStopped", true));
+        return Map.of();
+    }
+
+    private Map<String, Object> stepInTargets(Map<String, Object> args) throws Exception {
+        if (vm == null) throw new IllegalStateException("No attached JVM");
+        if (!vm.canGetBytecodes() || !vm.canGetConstantPool())
+            throw new IllegalStateException(
+                    "Smart Step Into is not available: this JVM cannot inspect bytecode and the constant pool"
+                            + " (canGetBytecodes="
+                            + vm.canGetBytecodes()
+                            + ", canGetConstantPool="
+                            + vm.canGetConstantPool()
+                            + ")");
+        Object handle = handles.get(((Number) args.get("frameId")).intValue());
+        if (!(handle instanceof FrameRef ref)) throw new IllegalStateException("The frame is gone");
+        StackFrame frame = ref.frame();
+        Location location = frame.location();
+        Method method = location.method();
+        ReferenceType declaring = location.declaringType();
+        int line = location.lineNumber();
+        byte[] code = method.bytecodes();
+        stepTargets.clear();
+        if (code == null || code.length == 0 || line <= 0) return Map.of("targets", List.of());
+        List<int[]> intervals = lineIntervals(method, line, code.length);
+        if (intervals.isEmpty()) return Map.of("targets", List.of());
+        ConstantPool pool = ConstantPool.parse(declaring.constantPool(), declaring.constantPoolCount());
+        List<Invoke> invokes = scanInvokes(code, intervals);
+        List<Method> lambdas = lambdaCandidates(declaring, line);
+        int lambdaIndex = 0;
+        List<Object> targets = new ArrayList<>();
+        int nextId = 1;
+        for (Invoke invoke : invokes) {
+            StepTargetInfo target = resolveTarget(invoke, pool, declaring, method, lambdas, lambdaIndex);
+            if (target != null && target.lambda()) lambdaIndex++;
+            if (target == null) continue;
+            target = target.withId(nextId++);
+            stepTargets.put(target.id(), target);
+            targets.add(
+                    map(
+                            "id", target.id(),
+                            "label", target.label(),
+                            "className", target.className(),
+                            "methodName", target.methodName(),
+                            "signature", target.signature()));
+        }
+        return Map.of("targets", targets);
+    }
+
+    private record Invoke(int kind, int index, long codeIndex) {}
+
+    private static boolean isStringConcat(String[] nat) {
+        // StringConcatFactory's makeConcat/makeConcatWithConstants: a String result, never a
+        // functional interface's SAM method, so never a lambda candidate.
+        return (nat[0].equals("makeConcat") || nat[0].equals("makeConcatWithConstants"))
+                && nat[1] != null
+                && nat[1].endsWith("Ljava/lang/String;");
+    }
+
+    private StepTargetInfo resolveTarget(
+            Invoke invoke, ConstantPool pool, ReferenceType declaring, Method enclosing,
+            List<Method> lambdas, int lambdaIndex)
+            throws Exception {
+        if (invoke.kind == 0xba) {
+            ConstantPool.Entry entry = pool.entry(invoke.index);
+            if (entry == null) return null;
+            String[] nat = pool.nameAndType(entry.b);
+            if (nat == null || isStringConcat(nat)) return null;
+            // A lambda only where a synthetic lambda method stands on this line: an unresolved
+            // invokedynamic (string concat, a method reference whose target the constant pool
+            // cannot tie to this site) is omitted, never a fictitious lambda target.
+            if (lambdaIndex >= lambdas.size()) return null;
+            Method lambda = lambdas.get(lambdaIndex);
+            String label = lambdaLabel(lambda, pool);
+            // Indirect: the lambda body is entered through the functional interface elsewhere,
+            // so the caller's codeIndex is not this invokedynamic site.
+            return new StepTargetInfo(
+                    0, label, declaring.name(), lambda.name(), lambda.signature(), true, lambda.isConstructor(),
+                    invoke.kind, invoke.codeIndex(), false,
+                    declaring.name(), enclosing.name(), enclosing.signature());
+        }
+        ConstantPool.Entry entry = pool.entry(invoke.index);
+        if (entry == null || (entry.tag != 10 && entry.tag != 11)) return null;
+        String owner = pool.className(entry.a);
+        String[] nat = pool.nameAndType(entry.b);
+        if (owner == null || nat == null) return null;
+        return new StepTargetInfo(
+                0,
+                targetLabel(owner, nat[0], nat[1]),
+                owner,
+                nat[0],
+                nat[1],
+                false,
+                nat[0].equals("<init>"),
+                invoke.kind,
+                invoke.codeIndex(),
+                true,
+                declaring.name(),
+                enclosing.name(),
+                enclosing.signature());
+    }
+
+    private String lambdaLabel(Method lambda, ConstantPool poolForDeclaring) {
+        try {
+            byte[] code = lambda.bytecodes();
+            if (code != null && code.length > 0) {
+                // The whole synthetic body: its first invoke is what the lambda does.
+                List<Invoke> invokes = scanInvokes(code, List.of(new int[] {0, code.length}));
+                for (Invoke invoke : invokes) {
+                    if (invoke.kind == 0xba) continue;
+                    ConstantPool.Entry entry = poolForDeclaring.entry(invoke.index);
+                    if (entry == null || (entry.tag != 10 && entry.tag != 11)) continue;
+                    String[] nat = poolForDeclaring.nameAndType(entry.b);
+                    if (nat == null) continue;
+                    if (nat[0].equals("<init>")) {
+                        String owner = poolForDeclaring.className(entry.a);
+                        return "() -> " + targetLabel(owner == null ? "?" : owner, nat[0], nat[1]);
+                    }
+                    return "() -> " + nat[0] + "(" + String.join(", ", descriptorParams(nat[1])) + ")";
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return "lambda -> " + lambda.name();
+    }
+
+    private static String targetLabel(String owner, String name, String signature) {
+        String params = String.join(", ", descriptorParams(signature));
+        if (name.equals("<init>")) return "new " + simple(owner) + "(" + params + ")";
+        return simple(owner) + "." + name + "(" + params + ")";
+    }
+
+    private static List<String> descriptorParams(String signature) {
+        List<String> params = new ArrayList<>();
+        if (signature == null || !signature.startsWith("(")) return params;
+        int end = signature.indexOf(')');
+        if (end < 0) return params;
+        String types = signature.substring(1, end);
+        int i = 0;
+        while (i < types.length()) {
+            int dimensions = 0;
+            while (i < types.length() && types.charAt(i) == '[') {
+                dimensions++;
+                i++;
+            }
+            if (i >= types.length()) break;
+            char kind = types.charAt(i);
+            String base;
+            switch (kind) {
+                case 'B' -> {
+                    base = "byte";
+                    i++;
+                }
+                case 'C' -> {
+                    base = "char";
+                    i++;
+                }
+                case 'D' -> {
+                    base = "double";
+                    i++;
+                }
+                case 'F' -> {
+                    base = "float";
+                    i++;
+                }
+                case 'I' -> {
+                    base = "int";
+                    i++;
+                }
+                case 'J' -> {
+                    base = "long";
+                    i++;
+                }
+                case 'S' -> {
+                    base = "short";
+                    i++;
+                }
+                case 'Z' -> {
+                    base = "boolean";
+                    i++;
+                }
+                case 'L' -> {
+                    int semi = types.indexOf(';', i);
+                    if (semi < 0) {
+                        base = types.substring(i + 1);
+                        i = types.length();
+                    } else {
+                        base = types.substring(i + 1, semi);
+                        i = semi + 1;
+                    }
+                    base = simple(base.replace('/', '.'));
+                }
+                default -> {
+                    i++;
+                    base = String.valueOf(kind);
+                }
+            }
+            params.add(base + "[]".repeat(dimensions));
+        }
+        return params;
+    }
+
+    private List<Method> lambdaCandidates(ReferenceType declaring, int line) {
+        List<Method> all = new ArrayList<>();
+        for (Method candidate : declaring.methods())
+            if (candidate.name().startsWith("lambda$") && candidate.isSynthetic()) all.add(candidate);
+        if (all.isEmpty()) return all;
+        List<Method> byLine = new ArrayList<>();
+        for (Method candidate : all) {
+            try {
+                for (Location loc : candidate.allLineLocations())
+                    if (loc.lineNumber() == line) {
+                        byLine.add(candidate);
+                        break;
+                    }
+            } catch (AbsentInformationException ignored) {
+            }
+        }
+        // Only a lambda whose own lines fall on the call line: a synthetic method elsewhere in
+        // the class (another lambda of this method, a later one) is not this invokedynamic's.
+        List<Method> pool = byLine;
+        pool.sort(
+                Comparator.comparingInt(
+                        (Method candidate) -> {
+                            int dollar = candidate.name().lastIndexOf('$');
+                            try {
+                                return Integer.parseInt(candidate.name().substring(dollar + 1));
+                            } catch (RuntimeException ignored) {
+                                return Integer.MAX_VALUE;
+                            }
+                        }));
+        return pool;
+    }
+
+    private static List<int[]> lineIntervals(Method method, int line, int codeLength) {
+        List<int[]> intervals = new ArrayList<>();
+        try {
+            List<Location> lineLocations = method.locationsOfLine(line);
+            if (lineLocations.isEmpty()) return intervals;
+            TreeSet<Integer> starts = new TreeSet<>();
+            try {
+                for (Location loc : method.allLineLocations()) starts.add((int) loc.codeIndex());
+            } catch (AbsentInformationException ignored) {
+            }
+            for (Location loc : lineLocations) {
+                int start = (int) loc.codeIndex();
+                Integer next = starts.higher(start);
+                int end = next == null ? codeLength : Math.min(codeLength, next);
+                if (end > start) intervals.add(new int[] {start, end});
+            }
+            if (intervals.isEmpty())
+                for (Location loc : lineLocations)
+                    intervals.add(new int[] {(int) loc.codeIndex(), (int) loc.codeIndex() + 1});
+        } catch (AbsentInformationException ignored) {
+            return List.of();
+        }
+        intervals.sort(Comparator.comparingInt(interval -> interval[0]));
+        List<int[]> merged = new ArrayList<>();
+        for (int[] interval : intervals) {
+            if (!merged.isEmpty() && interval[0] <= merged.get(merged.size() - 1)[1])
+                merged.get(merged.size() - 1)[1] = Math.max(merged.get(merged.size() - 1)[1], interval[1]);
+            else merged.add(new int[] {interval[0], interval[1]});
+        }
+        return merged;
+    }
+
+    private static boolean inIntervals(List<int[]> intervals, int offset) {
+        for (int[] interval : intervals) if (offset >= interval[0] && offset < interval[1]) return true;
+        return false;
+    }
+
+    private static List<Invoke> scanInvokes(byte[] code, List<int[]> intervals) {
+        List<Invoke> invokes = new ArrayList<>();
+        int pc = 0;
+        while (pc < code.length) {
+            int opcode = code[pc] & 0xff;
+            int length = instructionLength(code, pc);
+            if (length <= 0) break;
+            if (opcode >= 0xb6 && opcode <= 0xba && pc + 2 < code.length && inIntervals(intervals, pc)) {
+                int index = ((code[pc + 1] & 0xff) << 8) | (code[pc + 2] & 0xff);
+                invokes.add(new Invoke(opcode, index, pc));
+            }
+            pc += length;
+        }
+        return invokes;
+    }
+
+    private static final int[] OPCODE_LENGTHS = opcodeLengths();
+
+    private static int[] opcodeLengths() {
+        int[] lengths = new int[256];
+        Arrays.fill(lengths, 1);
+        lengths[0x10] = 2;
+        lengths[0x11] = 3;
+        lengths[0x12] = 2;
+        lengths[0x13] = 3;
+        lengths[0x14] = 3;
+        for (int op = 0x15; op <= 0x19; op++) lengths[op] = 2;
+        for (int op = 0x36; op <= 0x3a; op++) lengths[op] = 2;
+        lengths[0x84] = 3;
+        for (int op = 0x99; op <= 0xa8; op++) lengths[op] = 3;
+        lengths[0xa9] = 2;
+        lengths[0xb2] = 3;
+        lengths[0xb3] = 3;
+        lengths[0xb4] = 3;
+        lengths[0xb5] = 3;
+        lengths[0xb6] = 3;
+        lengths[0xb7] = 3;
+        lengths[0xb8] = 3;
+        lengths[0xb9] = 5;
+        lengths[0xba] = 5;
+        lengths[0xbb] = 3;
+        lengths[0xbc] = 2;
+        lengths[0xbd] = 3;
+        lengths[0xc0] = 3;
+        lengths[0xc1] = 3;
+        lengths[0xc5] = 4;
+        lengths[0xc6] = 3;
+        lengths[0xc7] = 3;
+        lengths[0xc8] = 5;
+        lengths[0xc9] = 5;
+        return lengths;
+    }
+
+    private static int instructionLength(byte[] code, int pc) {
+        int remaining = code.length - pc;
+        if (remaining <= 0) return 0;
+        int opcode = code[pc] & 0xff;
+        if (opcode == 0xc4) {
+            if (remaining < 2) return remaining;
+            return Math.min(remaining, (code[pc + 1] & 0xff) == 0x84 ? 6 : 4);
+        }
+        if (opcode == 0xaa) {
+            int pad = (4 - ((pc + 1) & 3)) & 3;
+            int at = pc + 1 + pad;
+            if (at + 12 > code.length) return remaining;
+            int low = int32(code, at + 4);
+            int high = int32(code, at + 8);
+            long count = Math.max(0L, (long) high - low + 1);
+            long total = 1L + pad + 12 + count * 4;
+            return (int) Math.min(remaining, total);
+        }
+        if (opcode == 0xab) {
+            int pad = (4 - ((pc + 1) & 3)) & 3;
+            int at = pc + 1 + pad;
+            if (at + 8 > code.length) return remaining;
+            int pairs = int32(code, at + 4);
+            long total = 1L + pad + 8 + Math.max(0L, (long) pairs) * 8;
+            return (int) Math.min(remaining, total);
+        }
+        return Math.min(remaining, OPCODE_LENGTHS[opcode]);
+    }
+
+    private static int int32(byte[] bytes, int at) {
+        return ((bytes[at] & 0xff) << 24)
+                | ((bytes[at + 1] & 0xff) << 16)
+                | ((bytes[at + 2] & 0xff) << 8)
+                | (bytes[at + 3] & 0xff);
+    }
+
+    private static final class ConstantPool {
+        private static final class Entry {
+            final int tag;
+            final int a;
+            final int b;
+            final String text;
+
+            Entry(int tag, int a, int b, String text) {
+                this.tag = tag;
+                this.a = a;
+                this.b = b;
+                this.text = text;
+            }
+        }
+
+        private final Entry[] entries;
+
+        private ConstantPool(Entry[] entries) {
+            this.entries = entries;
+        }
+
+        static ConstantPool parse(byte[] bytes, int count) {
+            Entry[] entries = new Entry[Math.max(1, count)];
+            if (bytes == null) return new ConstantPool(entries);
+            int at = 0;
+            for (int index = 1; index < count && at < bytes.length; index++) {
+                int tag = bytes[at++] & 0xff;
+                switch (tag) {
+                    case 1 -> {
+                        if (at + 2 > bytes.length) return new ConstantPool(entries);
+                        int length = ((bytes[at] & 0xff) << 8) | (bytes[at + 1] & 0xff);
+                        at += 2;
+                        if (at + length > bytes.length) return new ConstantPool(entries);
+                        entries[index] = new Entry(tag, 0, 0, decodeUtf8(bytes, at, length));
+                        at += length;
+                    }
+                    case 3, 4 -> {
+                        if (at + 4 > bytes.length) return new ConstantPool(entries);
+                        entries[index] = new Entry(tag, int32(bytes, at), 0, null);
+                        at += 4;
+                    }
+                    case 5, 6 -> {
+                        if (at + 8 > bytes.length) return new ConstantPool(entries);
+                        entries[index] = new Entry(tag, 0, 0, null);
+                        at += 8;
+                        index++;
+                    }
+                    case 7, 8, 16, 19, 20 -> {
+                        if (at + 2 > bytes.length) return new ConstantPool(entries);
+                        entries[index] = new Entry(tag, u2(bytes, at), 0, null);
+                        at += 2;
+                    }
+                    case 9, 10, 11, 12, 17, 18 -> {
+                        if (at + 4 > bytes.length) return new ConstantPool(entries);
+                        entries[index] = new Entry(tag, u2(bytes, at), u2(bytes, at + 2), null);
+                        at += 4;
+                    }
+                    case 15 -> {
+                        if (at + 3 > bytes.length) return new ConstantPool(entries);
+                        entries[index] = new Entry(tag, bytes[at] & 0xff, u2(bytes, at + 1), null);
+                        at += 3;
+                    }
+                    default -> {
+                        return new ConstantPool(entries);
+                    }
+                }
+            }
+            return new ConstantPool(entries);
+        }
+
+        private static int u2(byte[] bytes, int at) {
+            return ((bytes[at] & 0xff) << 8) | (bytes[at + 1] & 0xff);
+        }
+
+        // CONSTANT_Utf8_info is modified UTF-8 (readUTF: 0xC0 0x80 for NUL, 3-byte surrogate
+        // pairs for supplementary characters), not standard UTF-8.
+        private static String decodeUtf8(byte[] bytes, int offset, int length) {
+            try {
+                byte[] prefixed = new byte[length + 2];
+                prefixed[0] = (byte) (length >>> 8);
+                prefixed[1] = (byte) length;
+                System.arraycopy(bytes, offset, prefixed, 2, length);
+                return new DataInputStream(new ByteArrayInputStream(prefixed)).readUTF();
+            } catch (IOException malformed) {
+                return "";
+            }
+        }
+
+        Entry entry(int index) {
+            return index >= 0 && index < entries.length ? entries[index] : null;
+        }
+
+        String utf8(int index) {
+            Entry entry = entry(index);
+            return entry != null && entry.tag == 1 ? entry.text : null;
+        }
+
+        String className(int index) {
+            Entry entry = entry(index);
+            if (entry == null || entry.tag != 7) return null;
+            String name = utf8(entry.a);
+            return name == null ? null : name.replace('/', '.');
+        }
+
+        String[] nameAndType(int index) {
+            Entry entry = entry(index);
+            if (entry == null || entry.tag != 12) return null;
+            String name = utf8(entry.a);
+            String descriptor = utf8(entry.b);
+            return name == null || descriptor == null ? null : new String[] {name, descriptor};
+        }
+    }
+
+    private boolean matchesSmartTarget(MethodEntryEvent event, StepTargetInfo target) {
+        Method method = event.method();
+        if (!method.name().equals(target.methodName())) return false;
+        if (!method.signature().equals(target.signature())) return false;
+        if (!isRelatedType(method.declaringType(), target.className())) return false;
+        if (!target.direct() || target.codeIndex() < 0) return true;
+        // A direct call: the caller frame's location points at the invoke* that made this call,
+        // so a repeated call (foo(), foo()) is told apart by that offset and its caller method.
+        try {
+            ThreadReference thread = event.thread();
+            if (thread.frameCount() < 2) return false;
+            Location caller = thread.frame(1).location();
+            Method callerMethod = caller.method();
+            return caller.codeIndex() == target.codeIndex()
+                    && callerMethod.name().equals(target.callerMethod())
+                    && callerMethod.signature().equals(target.callerSignature())
+                    && caller.declaringType().name().equals(target.callerClass());
+        } catch (IncompatibleThreadStateException | RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private boolean isRelatedType(ReferenceType declaring, String targetClass) {
+        if (isSubtypeOrEqual(declaring, targetClass, new HashSet<>())) return true;
+        // An inherited method invoked through a subclass reference (e.g. Sub.baseMethod()) is declared
+        // on a supertype of targetClass rather than a subtype.
+        if (vm != null && declaring != null) {
+            for (ReferenceType candidate : vm.classesByName(targetClass)) {
+                if (isSubtypeOrEqual(candidate, declaring.name(), new HashSet<>())) return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isSubtypeOrEqual(ReferenceType type, String target, Set<String> seen) {
+        if (type == null || !seen.add(type.name())) return false;
+        if (type.name().equals(target)) return true;
+        if (type instanceof ClassType clazz) {
+            ClassType superclass = clazz.superclass();
+            if (superclass != null && isSubtypeOrEqual(superclass, target, seen)) return true;
+            for (InterfaceType face : clazz.allInterfaces())
+                if (isSubtypeOrEqual(face, target, seen)) return true;
+        } else if (type instanceof InterfaceType face) {
+            for (InterfaceType parent : face.superinterfaces())
+                if (isSubtypeOrEqual(parent, target, seen)) return true;
+        }
+        return false;
     }
 
     // Evaluate, as IntelliJ IDEA's Evaluate Expression: a Java interpreter over JDI. It takes the
@@ -2711,7 +3487,15 @@ class WayfarerDebugAdapter {
             request.putProperty("point", this);
             request.setSuspendPolicy(EventRequest.SUSPEND_ALL);
             requests.add(request);
-            request.enable();
+            // A forced step over is running: a stopping request created now (a class loading
+            // mid-step, a breakpoint set mid-step) stays disabled until the next stop restores
+            // it; a ClassPrepareRequest stays enabled so its class binds at all.
+            boolean stopping = request instanceof BreakpointRequest
+                    || request instanceof MethodEntryRequest
+                    || request instanceof MethodExitRequest
+                    || request instanceof ExceptionRequest;
+            if (stopping && suppressBreakpoints) suppressed.add(request);
+            else request.enable();
         }
         Map<String, Object> status() {
             boolean verified = error == null && !waiting && !requests.isEmpty();
@@ -2833,7 +3617,14 @@ class WayfarerDebugAdapter {
                     }
                     point.error = null;
                     point.bound = next;
-                    for (Location loc : type.locationsOfLine(null, name, next)) {
+                    List<Location> atLine = type.locationsOfLine(null, name, next);
+                    // A synthetic lambda body maps its first instruction to the line that creates
+                    // it: where the line also stands in a real method, the point belongs there, not
+                    // in every lambda created on it (which would stop for the wrong lambda body).
+                    // A line only a lambda body has (inside a multi-line lambda) still binds there.
+                    if (atLine.stream().anyMatch(loc -> !loc.method().isSynthetic()))
+                        atLine = atLine.stream().filter(loc -> !loc.method().isSynthetic()).toList();
+                    for (Location loc : atLine) {
                         if (point.requests.stream().noneMatch(r -> ((BreakpointRequest)r).location().equals(loc)))
                             point.install(manager.createBreakpointRequest(loc));
                     }
@@ -3009,8 +3800,15 @@ class WayfarerDebugAdapter {
                             } else for (var entry : breakpoints.entrySet())
                                 if (onPrepare.get(entry.getKey()) == prepare.request())
                                     bind(prepare.referenceType(), entry.getKey(), entry.getValue(), true);
+                        } else if (e instanceof LocatableEvent locatable && atRestart(locatable)) {
+                            // The rewound call site reports again (a step, or the breakpoint on
+                            // that line) before the call runs: replay the step past it.
+                            replayRestartStep();
                         } else if (e instanceof StepEvent step) {
                             if (stop == null) stop = step;
+                        } else if (e instanceof MethodEntryEvent entry
+                                && entry.request().getProperty("smartTarget") instanceof StepTargetInfo target) {
+                            if (stop == null && matchesSmartTarget(entry, target)) stop = entry;
                         } else if (e instanceof LocatableEvent loc && e.request().getProperty("point") instanceof Point point) {
                             suspended = batch;
                             if (point.accepts(loc)) {
@@ -3030,6 +3828,12 @@ class WayfarerDebugAdapter {
                         vm.eventRequestManager()
                                 .deleteEventRequests(
                                         List.copyOf(vm.eventRequestManager().stepRequests()));
+                        deleteSmartEntries(vm.eventRequestManager());
+                        smartEntry = null;
+                        restartMethod = null;
+                        restartDepth = -1;
+                        restartThread = null;
+                        restoreForceDisabled();
                         if (paused) {
                             // Paused by the person while the event arrived: keep one suspension.
                             paused = false;
@@ -3038,7 +3842,11 @@ class WayfarerDebugAdapter {
                         handles.clear();
                         suspended = batch;
                         stopped = stop.thread();
-                        var body = map("reason", stop instanceof StepEvent ? "step" : stop instanceof ExceptionEvent ? "exception" : "breakpoint",
+                        String reason = stop instanceof StepEvent ? "step"
+                                : stop instanceof MethodEntryEvent entry
+                                        && entry.request().getProperty("smartTarget") != null ? "step"
+                                : stop instanceof ExceptionEvent ? "exception" : "breakpoint";
+                        var body = map("reason", reason,
                                 "threadId", stopped.uniqueID(), "hitBreakpointIds", hits, "allThreadsStopped", true);
                         if (stop instanceof ExceptionEvent thrown) describeException(thrown, body);
                         event("stopped", body);

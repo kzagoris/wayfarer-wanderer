@@ -60,12 +60,17 @@ public sealed partial class EditorWindow
             ActionButton(EditorActions.StepOver, IconKeys.StepOver, "Step Over"),
             ActionButton(EditorActions.StepInto, IconKeys.StepInto, "Step Into"),
             ActionButton(EditorActions.StepOut, IconKeys.StepOut, "Step Out"),
+            Rule(),
+            ActionButton(EditorActions.ShowExecutionPoint, IconKeys.Locate, "Show Execution Point"),
+            ActionButton(EditorActions.SmartStepInto, IconKeys.SmartStepInto, "Smart Step Into"),
+            ActionButton(EditorActions.Detach, IconKeys.Detach, "Detach"),
         ]);
         tool.FrameChosen += frame =>
         {
             OpenFrame(frame);
             MarkExecution(frame);
         };
+        tool.DropFrameRequested += frame => UnawaitedWork.Observe(DropFrameAsync(frame));
         AttachDebugValues(tool);
         FollowTerminalView(tool.Console.View, SettingsKept.Effective, null, console: true);
         return tool;

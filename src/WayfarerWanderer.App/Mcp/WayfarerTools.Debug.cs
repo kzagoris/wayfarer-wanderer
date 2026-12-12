@@ -208,7 +208,8 @@ public sealed partial class WayfarerTools
     [McpServerTool(Name = McpTools.DebugState, Title = "Where the debugger is", ReadOnly = true), Description(
         "The debugger's state and, while paused, the stop: reason, thread, frames and top frame's variables. With reference " +
         "(a variable's or debug_evaluate's reference > 0), expands that object's fields or array elements. With of breakpoints, " +
-        "lists all breakpoint kinds, settings and binding status.")]
+        "lists all breakpoint kinds, settings and binding status. With of stepInTargets, lists the calls on the stopped line " +
+        "Smart Step Into can step into, each by the targetId debug_step smart takes.")]
     public Task<object> GetDebugState(
         string? session = null,
         string? of = null,
@@ -237,46 +238,133 @@ public sealed partial class WayfarerTools
                 throw new InvalidOperationException(error.Reason);
             }
         }
+        if (of?.ToLowerInvariant() == "stepintargets")
+        {
+            ProjectSession paused = RequirePausedSession();
+            JvmDebugSession debugger = paused.Debugger!;
+            if (!debugger.CanSmartStepInto)
+            {
+                throw new InvalidOperationException("This JVM does not support bytecode or constant pool inspection for Smart Step Into");
+            }
+            JvmDebugFrame top = paused.LastPause?.Frames.FirstOrDefault()
+                ?? throw new InvalidOperationException("No paused stack frame is available");
+            IReadOnlyList<JvmStepInTarget> targets = await debugger.StepInTargetsAsync(top.Id);
+            return (object)(IReadOnlyList<StepInTargetInfo>)[.. targets.Select(t => new StepInTargetInfo(t.Id, t.Label, t.ClassName, t.MethodName, t.Signature))];
+        }
         return (of?.ToLowerInvariant()) switch
         {
             null or "stop" => window.Session is { } session
                 ? BuildDebugSnapshot(session)
                 : new DebugSnapshot("idle", "No workspace is open", null, null, null, [], [], null),
             "breakpoints" => AllBreakpoints(),
-            _ => throw new ArgumentException($"No '{of}' to give; of takes stop (the default) or breakpoints"),
+            _ => throw new ArgumentException($"No '{of}' to give; of takes stop (the default), breakpoints or stepInTargets"),
         };
     });
 
     [McpServerTool(Name = McpTools.DebugStep, Title = "Step", Destructive = true), Description(
         "Steps over, into or out of the current line and waits up to waitSeconds for the debugger to stop again or the program " +
-        "to exit. Returns the new stop with its location, frames and locals.")]
+        "to exit. Returns the new stop with its location, frames and locals. Kinds forceInto and forceOver step with no class " +
+        "exclusions and no breakpoints in the calls; smart steps into one call on the line, by its targetId from debug_state " +
+        "of stepInTargets; drop drops frame (0, the top frame, by default) and rewinds to its call site.")]
     public Task<DebugSnapshot> DebugStep(
         string kind = "over",
         int waitSeconds = 30,
         string? session = null,
+        int? targetId = null,
+        int? frame = null,
         CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
         OneDebugSession(session);
-        Func<JvmDebugSession, Task> command = kind.Trim().ToLowerInvariant() switch
+        string asked = kind.Trim().ToLowerInvariant();
+        if (asked == "drop")
+        {
+            ProjectSession paused = RequirePausedSession();
+            JvmDebugPause pause = paused.LastPause ?? throw new InvalidOperationException("No paused stack frame is available");
+            int frameIndex = frame ?? 0;
+            if (frameIndex < 0 || frameIndex >= pause.Frames.Count)
+            {
+                throw new ArgumentException($"Frame {frameIndex} is outside the call stack (0 to {Math.Max(0, pause.Frames.Count - 1)})");
+            }
+            if (paused.Debugger?.CanPopFrames != true)
+            {
+                throw new InvalidOperationException("This JVM does not support dropping frames");
+            }
+            if (frameIndex >= pause.Frames.Count - 1)
+            {
+                throw new ArgumentException("The bottom frame cannot be dropped");
+            }
+            int beforeStops = paused.DebugStopCount;
+            TimeSpan limit = TimeSpan.FromSeconds(Math.Clamp(waitSeconds, 1, 600));
+            AgentCall.Say($"Dropping frame {frameIndex}: waiting up to {Durations.Said(limit)} for the restart stop");
+            try
+            {
+                try { await paused.DropFrameAsync(pause.Frames[frameIndex].Id, throwOnError: true); }
+                catch (DapException error) { throw new InvalidOperationException(error.Reason); }
+                await paused.WaitForDebugStopOrEndAsync(beforeStops, limit, cancel);
+                return BuildDebugSnapshot(paused);
+            }
+            finally
+            {
+                AgentCall.Say(null);
+            }
+        }
+        Func<JvmDebugSession, Task> command = asked switch
         {
             "over" => d => d.StepOverAsync(),
             "into" => d => d.StepIntoAsync(),
             "out" => d => d.StepOutAsync(),
-            _ => throw new ArgumentException($"A step is over, into or out, not '{kind}'"),
+            "forceinto" => d => d.ForceStepIntoAsync(),
+            "forceover" => d => d.ForceStepOverAsync(),
+            "smart" => targetId is { } target ? d => d.StepIntoTargetAsync(target)
+                : throw new ArgumentException("Smart Step Into takes targetId: debug_state of stepInTargets lists the calls on the line"),
+            _ => throw new ArgumentException($"A step is over, into, out, forceInto, forceOver, smart or drop, not '{kind}'"),
         };
-        return await ResumeAndWaitAsync(command, $"Stepping {kind.Trim().ToLowerInvariant()}", waitSeconds, cancel);
+        return await ResumeAndWaitAsync(command, $"Stepping {asked}", waitSeconds, cancel);
     });
 
     [McpServerTool(Name = McpTools.DebugContinue, Title = "Resume", Destructive = true), Description(
         "Resumes the paused program and waits up to waitSeconds for it to hit another breakpoint, pause or exit. Returns the " +
-        "new debugger state.")]
+        "new debugger state. With runToPath and one-based runToLine, runs to that line instead (force passes the breakpoints " +
+        "on the way; a line with no code refuses and the program stays paused).")]
     public Task<DebugSnapshot> DebugContinue(
         int waitSeconds = 30,
         string? session = null,
-        CancellationToken cancel = default) => OnUi(cancel, () =>
+        string? runToPath = null,
+        int? runToLine = null,
+        bool force = false,
+        CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
         OneDebugSession(session);
-        return ResumeAndWaitAsync(d => d.ContinueAsync(), "Resuming debugged program", waitSeconds, cancel);
+        if (runToPath is null && runToLine is null && !force)
+        {
+            return await ResumeAndWaitAsync(d => d.ContinueAsync(), "Resuming debugged program", waitSeconds, cancel);
+        }
+        if (runToPath is null || runToLine is null)
+        {
+            throw new ArgumentException("Run to a line takes runToPath and runToLine together");
+        }
+        if (runToLine < 1)
+        {
+            throw new ArgumentException($"Line {runToLine} is invalid: lines count from 1");
+        }
+        ProjectSession paused = RequirePausedSession();
+        string full = Resolve(Named(runToPath));
+        int beforeStops = paused.DebugStopCount;
+        TimeSpan limit = TimeSpan.FromSeconds(Math.Clamp(waitSeconds, 1, 600));
+        AgentCall.Say($"Running to {Relative(full)}:{runToLine}: waiting up to {Durations.Said(limit)} for a stop or exit");
+        try
+        {
+            if (await window.RunToCursorAsync(full, runToLine.Value - 1, force) is { } refusal)
+            {
+                throw new InvalidOperationException(refusal);
+            }
+            await paused.WaitForDebugStopOrEndAsync(beforeStops, limit, cancel);
+            return BuildDebugSnapshot(paused);
+        }
+        finally
+        {
+            AgentCall.Say(null);
+        }
     });
 
     [McpServerTool(Name = McpTools.DebugPause, Title = "Pause", Destructive = true), Description(
@@ -366,7 +454,8 @@ public sealed partial class WayfarerTools
         AgentCall.Say($"{doing}: waiting up to {Durations.Said(limit)} for a stop or exit");
         try
         {
-            await session.ResumeAsync(command);
+            try { await session.ResumeAsync(command, throwOnError: true); }
+            catch (DapException error) { throw new InvalidOperationException(error.Reason); }
             await session.WaitForDebugStopOrEndAsync(beforeStops, limit, cancel);
             return BuildDebugSnapshot(session);
         }
@@ -484,6 +573,9 @@ public sealed record DebugSnapshot(
 {
     public string? More { get; init; }
 }
+
+/// <summary>One call on the stopped line, as debug_state of stepInTargets lists it: its id is debug_step smart's targetId.</summary>
+public sealed record StepInTargetInfo(int Id, string Label, string ClassName, string MethodName, string Signature);
 
 /// <summary>A local variable, field, array element or evaluated expression.</summary>
 public sealed record VariableInfo(string Name, string Value, string? Type, int Reference)

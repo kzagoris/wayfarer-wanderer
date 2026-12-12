@@ -1,7 +1,10 @@
 using Avalonia.Controls;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using Passenger.Core;
+using Passenger.Dap;
 using Passenger.Text;
+using WayfarerWanderer.App.Debugging;
 using WayfarerWanderer.App.Shell.Workspace;
 using WayfarerWanderer.Jvm;
 
@@ -142,6 +145,7 @@ public sealed partial class EditorWindow
         AddStep(EditorActions.StepOver, "Step Over", debug => debug.StepOverAsync());
         AddStep(EditorActions.StepOut, "Step Out", debug => debug.StepOutAsync());
         AddDebugValueActions();
+        AddSteppingActions();
         Actions.Add(new EditorAction(EditorActions.DebugAttach, "Attach to JVM…",
             () => Session is { IsRunning: false },
             () => UnawaitedWork.Observe(AttachDebuggerInteractiveAsync()))
@@ -161,6 +165,329 @@ public sealed partial class EditorWindow
         {
             WhyNot = _ => documents.Values.Any(d => d.IsModified) ? null : "No modified files to save",
         });
+    }
+
+    /// <summary>The temporary point a Run to Cursor is running to, while it runs.</summary>
+    private LineBreakpoint? runToCursorPoint;
+    private Action<JvmDebugPause>? runToCursorPaused;
+    private Action? runToCursorEnded;
+
+    /// <summary>The Smart Step Into popup open now, if any: for tests.</summary>
+    public SmartStepPopup? SmartStepIntoShown => SearchShown as SmartStepPopup;
+
+    private void AddSteppingActions()
+    {
+        string? PausedWhyNot() => Session?.IsPaused == true ? null : "No paused debug session";
+        string? RunToCursorWhy() => Session?.IsPaused != true ? "No paused debug session"
+            : SourcePath == null ? "No open file" : null;
+        Actions.Add(new EditorAction(EditorActions.ForceStepInto, "Force Step Into", () => Session?.IsPaused == true,
+            () => UnawaitedWork.Observe(Session!.ResumeAsync(debug => debug.ForceStepIntoAsync())))
+        { WhyNot = PausedWhyNot, Words = ["Step Into Force"] });
+        Actions.Add(new EditorAction(EditorActions.ForceStepOver, "Force Step Over", () => Session?.IsPaused == true,
+            () => UnawaitedWork.Observe(Session!.ResumeAsync(debug => debug.ForceStepOverAsync())))
+        { WhyNot = PausedWhyNot, Words = ["Step Over Force"] });
+        Actions.Add(new EditorAction(EditorActions.RunToCursor, "Run to Cursor",
+            () => Session?.IsPaused == true && SourcePath != null,
+            () => UnawaitedWork.Observe(RunToCursorInteractiveAsync(force: false)))
+        { WhyNot = RunToCursorWhy, Words = ["Run to Line"] });
+        Actions.Add(new EditorAction(EditorActions.ForceRunToCursor, "Force Run to Cursor",
+            () => Session?.IsPaused == true && SourcePath != null,
+            () => UnawaitedWork.Observe(RunToCursorInteractiveAsync(force: true)))
+        { WhyNot = RunToCursorWhy, Words = ["Run to Line Force"] });
+        Actions.Add(new EditorAction(EditorActions.SmartStepInto, "Smart Step Into",
+            () => Session?.IsPaused == true && Session.Debugger?.CanSmartStepInto == true,
+            () => UnawaitedWork.Observe(ShowSmartStepIntoAsync()))
+        {
+            WhyNot = () => Session?.IsPaused != true ? "No paused debug session"
+                : Session.Debugger?.CanSmartStepInto != true
+                    ? "This JVM does not support bytecode or constant pool inspection for Smart Step Into"
+                    : null,
+            Words = ["Smart Step"],
+        });
+        Actions.Add(new EditorAction(EditorActions.ShowExecutionPoint, "Show Execution Point",
+            () => ExecutionFrame() is not null, ShowExecutionPointNow)
+        {
+            WhyNot = () => Session?.IsPaused != true ? "No paused debug session"
+                : ExecutionFrame() is null ? "Current execution point has no source file" : null,
+        });
+        Actions.Add(new EditorAction(EditorActions.Detach, "Detach",
+            () => Session?.IsAttachedDebug == true && Session.IsDebugReady,
+            () => UnawaitedWork.Observe(Session!.DetachDebugAsync()))
+        {
+            WhyNot = () => Session is not { } session || !session.IsDebugging ? "No debug session is running"
+                : !session.IsAttachedDebug ? "Detach is only available for an attached debug session"
+                : !session.IsDebugReady ? "The debug session is not ready yet" : null,
+        });
+        Actions.Add(new EditorAction(EditorActions.ReattachToProcess, "Reattach to Process",
+            () => Session is { IsRunning: false } session && session.LastAttachTarget != null,
+            () => UnawaitedWork.Observe(ReattachAsync()))
+        {
+            WhyNot = () => Session is not { } session ? Shell.Refusals.NoFolder
+                : session.IsRunning ? "Another workspace command is running"
+                : session.LastAttachTarget == null ? "No previous attach target to reattach to" : null,
+        });
+        Actions.Add(new EditorAction(EditorActions.DropFrame, "Drop Frame",
+            () => DroppableFrame() is not null,
+            () => UnawaitedWork.Observe(DropFrameAsync(DroppableFrame()!)))
+        {
+            WhyNot = () => Session?.IsPaused != true ? "No paused debug session"
+                : Session.Debugger?.CanPopFrames != true ? "This JVM does not support dropping frames"
+                : DroppableFrame() is null ? "The bottom frame cannot be dropped" : null,
+            Words = ["Reset Frame"],
+        });
+    }
+
+    /// <summary>The first frame with a source file at the last stop, while paused.</summary>
+    private JvmDebugFrame? ExecutionFrame() => Session?.IsPaused == true
+        ? Session.LastPause?.Frames.FirstOrDefault(frame => frame.Path is not null) : null;
+
+    private void ShowExecutionPointNow()
+    {
+        if (ExecutionFrame() is not { } frame) return;
+        OpenFrame(frame);
+        MarkExecution(frame);
+        Editor.Focus();
+    }
+
+    /// <summary>The frame Smart Step Into asks about: the displayed thread's top frame, matching
+    /// <see cref="JvmDebugSession.CurrentThread"/> after a thread switch.</summary>
+    private JvmDebugFrame? StepIntoFrame(JvmDebugPause pause) => DisplayedStack(pause).FirstOrDefault();
+
+    /// <summary>The chosen frame as displayed (the Frames list's, else its top): after a thread switch that is
+    /// the chosen thread's stack, not the stop's. A selection no longer displayed is stale and dropped
+    /// (null), never silently replaced by another thread's frame.</summary>
+    private JvmDebugFrame? ChosenFrame(JvmDebugPause pause)
+    {
+        if (debugTool is { } tool)
+        {
+            if (tool.SelectedFrame is { } selected)
+            {
+                return tool.DisplayedFrames.FirstOrDefault(frame => frame.Id == selected.Id);
+            }
+            if (tool.DisplayedThread is not null || tool.DisplayedFrames.Count > 0)
+            {
+                return tool.DisplayedFrames.FirstOrDefault();
+            }
+        }
+        return pause.Frames.FirstOrDefault();
+    }
+
+    /// <summary>The stack Drop Frame and its like act on: the displayed thread's where one is shown
+    /// (even an empty one, which holds no droppable frame), else the stop's own stack.</summary>
+    private IReadOnlyList<JvmDebugFrame> DisplayedStack(JvmDebugPause pause) =>
+        debugTool is { DisplayedThread: not null } ? debugTool.DisplayedFrames
+        : debugTool is { DisplayedFrames.Count: > 0 } tool ? tool.DisplayedFrames
+        : pause.Frames;
+
+    private static int IndexOfFrame(IReadOnlyList<JvmDebugFrame> frames, JvmDebugFrame frame)
+    {
+        for (int index = 0; index < frames.Count; index++)
+        {
+            if (frames[index].Id == frame.Id) return index;
+        }
+        return -1;
+    }
+
+    /// <summary>The chosen frame while paused, where the VM can pop it: a caller frame stands below it
+    /// in the displayed thread's stack.</summary>
+    private JvmDebugFrame? DroppableFrame()
+    {
+        if (Session is not { IsPaused: true } session || session.Debugger?.CanPopFrames != true ||
+            session.LastPause is not { } pause || ChosenFrame(pause) is not { } frame)
+        {
+            return null;
+        }
+        IReadOnlyList<JvmDebugFrame> stack = DisplayedStack(pause);
+        int index = IndexOfFrame(stack, frame);
+        return index >= 0 && index < stack.Count - 1 ? frame : null;
+    }
+
+    /// <summary>Drop Frame on one frame (the action's and the Frames list menu's): execution rewinds to its call
+    /// site, and the <c>restart</c> stop follows as any pause does. The frame must stand in the displayed
+    /// thread's stack: a stale frame from another thread's stack is refused, not dropped in its place.</summary>
+    internal async Task DropFrameAsync(JvmDebugFrame frame)
+    {
+        if (Session is not { } session || session.Debugger?.CanPopFrames != true ||
+            session.LastPause is not { } pause)
+        {
+            return;
+        }
+        IReadOnlyList<JvmDebugFrame> stack = DisplayedStack(pause);
+        JvmDebugFrame? droppable = stack.FirstOrDefault(candidate => candidate.Id == frame.Id);
+        int index = droppable is null ? -1 : IndexOfFrame(stack, droppable);
+        if (droppable is null || index < 0 || index >= stack.Count - 1)
+        {
+            StatusText = droppable is null ? "That frame is no longer displayed" : "The bottom frame cannot be dropped";
+            return;
+        }
+        await session.DropFrameAsync(droppable.Id);
+    }
+
+    private async Task RunToCursorInteractiveAsync(bool force)
+    {
+        if (SourcePath is not { } path) return;
+        if (await RunToCursorAsync(path, Editor.CaretPosition.Line, force) is { } refusal)
+        {
+            StatusText = refusal;
+            DebugTool.Console.Say(refusal);
+        }
+    }
+
+    /// <summary>Sets a temporary point at (<paramref name="path"/>, <paramref name="line"/>), sends it to the
+    /// adapter and resumes there: the person's points stop the run on the way, unless <paramref name="force"/>,
+    /// where only the temporary point goes with the run and the person's points are sent again at the next stop
+    /// (their Mute toggle and enabled flags untouched). Refused where the adapter verifies no code on the line:
+    /// nothing resumes, the temporary point goes, and the reason is returned for the status line and the console.
+    /// The temporary point is taken away when it is hit, at the next stop (another point's included), or at the
+    /// session's end.</summary>
+    internal async Task<string?> RunToCursorAsync(string path, int line, bool force)
+    {
+        if (Session is not { IsPaused: true } session || session.Debugger is not { IsReady: true } debugger)
+        {
+            return "No paused debug session";
+        }
+        if (runToCursorPoint != null)
+        {
+            return "Run to Cursor is already in progress";
+        }
+        var model = Breakpoints.Model;
+        var temp = new LineBreakpoint(path, line) { Temporary = true };
+        bool isolated = force || model.Muted;
+        runToCursorPoint = temp;
+        if (isolated) session.BreakpointsSyncHeld = true;
+        model.Add(temp);
+        IReadOnlyList<JvmBinding> bindings;
+        try
+        {
+            if (isolated) model.ForDebugger();
+            bindings = await debugger.ConfigureAndCollectBindingsAsync(
+                isolated ? [temp.Capture() with { Line = (temp.CompiledLine ?? temp.Line) + 1 }] : model.ForDebugger());
+        }
+        catch (Exception error)
+        {
+            await FinishRunToCursorAsync(session, temp, isolated);
+            return $"Cannot run to line {line + 1}: {error.Message}";
+        }
+        JvmBinding? binding = bindings.FirstOrDefault(candidate => candidate.Id == temp.Key);
+        // The adapter relocates a point forward over blank lines and comments, so verified is
+        // not enough: the bound line must be the line asked for, or no code stands on it.
+        int requestedLine = (temp.CompiledLine ?? temp.Line) + 1;
+        if (binding is not { Verified: true } || binding.Line != requestedLine)
+        {
+            await FinishRunToCursorAsync(session, temp, isolated);
+            string message = binding is { Verified: true }
+                ? $"No executable code at line {line + 1}"
+                : binding?.Message is { Length: > 0 } reason ? reason : $"No executable code at line {line + 1}";
+            return $"Cannot run to line {line + 1}: {message}";
+        }
+        void Finished()
+        {
+            UnhookRunToCursor(session);
+            _ = FinishRunToCursorAsync(session, temp, isolated);
+        }
+        runToCursorPaused = _ => Finished();
+        runToCursorEnded = Finished;
+        session.Paused += runToCursorPaused;
+        session.DebugEnded += runToCursorEnded;
+        try
+        {
+            await session.ResumeAsync(debug => debug.ContinueAsync(), throwOnError: true);
+        }
+        catch (Exception error) when (error is DapException or InvalidOperationException or IOException)
+        {
+            await FinishRunToCursorAsync(session, temp, isolated);
+            return $"Cannot run to line {line + 1}: {error.Message}";
+        }
+        if (session.IsPaused)
+        {
+            await FinishRunToCursorAsync(session, temp, isolated);
+        }
+        return null;
+    }
+
+    private void UnhookRunToCursor(ProjectSession session)
+    {
+        if (runToCursorPaused is { } paused) session.Paused -= paused;
+        if (runToCursorEnded is { } ended) session.DebugEnded -= ended;
+        runToCursorPaused = null;
+        runToCursorEnded = null;
+    }
+
+    /// <summary>Run to Cursor's temporary point away, and a forced run's real points back with the adapter
+    /// through the session's breakpoint pipeline: the restore is what <c>SendingBreakpoints</c> awaits, so a
+    /// resume begun straight after this stop cannot slip past it, and a failed restore is said where the
+    /// session is still live (see <see cref="ProjectSession.RestoreBreakpointsAsync"/>).</summary>
+    private async Task FinishRunToCursorAsync(ProjectSession session, LineBreakpoint temp, bool force)
+    {
+        UnhookRunToCursor(session);
+        if (ReferenceEquals(runToCursorPoint, temp)) runToCursorPoint = null;
+        if (Breakpoints.Model.All.Contains(temp)) Breakpoints.Model.Remove(temp);
+        if (!force) return;
+        await session.RestoreBreakpointsAsync();
+    }
+
+    /// <summary>Smart Step Into: the calls on the stopped line in a popup at the line; the chosen one is stepped
+    /// into. No calls says so and nothing steps.</summary>
+    private async Task ShowSmartStepIntoAsync()
+    {
+        if (Session is not { IsPaused: true } session ||
+            session.Debugger is not { CanSmartStepInto: true } debugger ||
+            session.LastPause is not { } pause || StepIntoFrame(pause) is not { } frame)
+        {
+            return;
+        }
+        IReadOnlyList<JvmStepInTarget> targets;
+        try
+        {
+            targets = await debugger.StepInTargetsAsync(frame.Id);
+        }
+        catch (Exception error) when (error is DapException or InvalidOperationException or IOException or OperationCanceledException)
+        {
+            StatusText = error.Message;
+            DebugTool.Console.Say(error.Message);
+            return;
+        }
+        if (targets.Count == 0)
+        {
+            StatusText = "No method calls on this line";
+            return;
+        }
+        long targetThread = debugger.CurrentThread;
+        var popup = new SmartStepPopup(targets);
+        int anchor = frame.Path is { } stopped && SourcePath is { } shown && PathNames.Same(stopped, shown)
+            ? Math.Max(0, frame.Line - 1) : Editor.CaretPosition.Line;
+        ShowSearch(popup, popup,
+            chosen =>
+            {
+                if (chosen == null) return;
+                UnawaitedWork.Observe(session.ResumeAsync(debug =>
+                {
+                    debug.CurrentThread = targetThread;
+                    return debug.StepIntoTargetAsync(chosen.Id);
+                }));
+            },
+            UnderLine(anchor, 150 + targets.Count * 28));
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (SearchShown == popup) popup.Focus();
+        }, DispatcherPriority.Loaded);
+    }
+
+    private async Task ReattachAsync()
+    {
+        if (Session is { IsTrusted: false })
+        {
+            await EnsureTrustedAndRunAsync("debug", "Attach to JVM",
+                () => UnawaitedWork.Observe(ReattachAsync()));
+            return;
+        }
+        if (Session is not { IsRunning: false, LastAttachTarget: { } target } session)
+        {
+            return;
+        }
+        ToolDock.ShowBehind(Shell.ToolWindowIds.Debug);
+        DebugTool.Console.Reset();
+        await session.AttachDebugAsync(target.Host, target.Port);
     }
 
     private async Task SaveExplicitlyAsync(bool all)

@@ -157,7 +157,11 @@ to move between links and actions, then <kbd>Enter</kbd> to activate one. Long d
 Set a breakpoint with <kbd>Ctrl</kbd>+<kbd>F8</kbd>, start a debug session with
 <kbd>Shift</kbd>+<kbd>F9</kbd> (or attach to an already-running JVM over JDWP via **Run › Attach to JVM…**), and step through code using <kbd>F8</kbd> and <kbd>F7</kbd>. When
 execution pauses, the Debug tab lists the call stack and local variables while the editor displays
-variable values inline next to each line.
+variable values inline next to each line. While paused you can use **Run to Cursor** and **Force Run to
+Cursor** to run to a line, **Force Step Into** and **Force Step Over** to step through library code and
+past breakpoints, and **Smart Step Into** to choose one of the calls on a line. **Show Execution Point**
+returns to the stopped line, **Drop Frame** rewinds the chosen frame to its call site, and an attached
+session can **Detach** and later **Reattach to Process**.
 
 Right-click a breakpoint or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F8</kbd> on its line to edit it.
 Set a Java condition (also in Kotlin), a hit count such as `%5`, or a log message like `count = {count}`.

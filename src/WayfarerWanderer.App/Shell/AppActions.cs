@@ -575,8 +575,19 @@ public static class AppActions
     public const string StepOver = "app.debug.stepOver";
     public const string StepInto = "app.debug.stepInto";
     public const string SmartStepInto = "app.debug.smartStepInto";
+
+    // IntelliJ IDEA's force steps (Force Step Into, Force Step Over), bound in every keymap where their keys are
+    // free (SteppingKeys in Keymap(preset, shortcuts)): Alt+Shift+F7 and Alt+Shift+F8.
+    public const string ForceStepInto = "app.debug.forceStepInto";
+    public const string ForceStepOver = "app.debug.forceStepOver";
     public const string StepOut = "app.debug.stepOut";
     public const string RunToCursor = "app.debug.runToCursor";
+
+    // IntelliJ IDEA's Force Run to Cursor: Ctrl+Alt+F9 (Cmd+Alt+F9 on the Mac), where free.
+    public const string ForceRunToCursor = "app.debug.forceRunToCursor";
+
+    // Reset Frame, as IntelliJ names the drop of a frame: no key in IntelliJ IDEA's keymaps or Rider's.
+    public const string DropFrame = "app.debug.dropFrame";
     public const string SetNextStatement = "app.debug.setNextStatement";
     public const string ExtendSelection = "app.editor.extendSelection";
 
@@ -894,6 +905,7 @@ public static class AppActions
         if (keymap.ShortcutsFor(ToggleBreakpointEnabled).Count == 0) keymap.Bind(ToggleBreakpointEnabled, command + " alt shift B");
         keymap = Structural(keymap, preset, OperatingSystem.IsMacOS());
         keymap = Choosers(keymap, preset, OperatingSystem.IsMacOS());
+        SteppingKeys(keymap, OperatingSystem.IsMacOS());
         if (preset != KeymapPreset.Emacs)
         {
             // The Switcher's keys are the same in every keymap of Rider's but Emacs's, whose own list gives it Ctrl+X, B.
@@ -1124,6 +1136,26 @@ public static class AppActions
             Bind(VcsOperations, "control V");
         }
         return keymap;
+    }
+
+    /// <summary>Force Step Into, Force Step Over and Force Run to Cursor's keys: IntelliJ IDEA's (Alt+Shift+F7,
+    /// Alt+Shift+F8, Ctrl+Alt+F9, Cmd+Alt+F9 on the Mac) in every keymap where the preset has not given the key
+    /// another action (VS Code's Previous Error keeps Alt+Shift+F8 there, leaving Force Step Over unbound in it).
+    /// IntelliJ IDEA's own list binds them already (<see cref="IntelliJ"/>), where this finds them taken by
+    /// themselves.</summary>
+    private static void SteppingKeys(Keymap keymap, bool mac)
+    {
+        void BindFree(string action, string key)
+        {
+            if (keymap.ActionFor(Shortcut.Parse(key)) is null)
+            {
+                keymap.Bind(action, key);
+            }
+        }
+
+        BindFree(ForceStepInto, "alt shift F7");
+        BindFree(ForceStepOver, "alt shift F8");
+        BindFree(ForceRunToCursor, mac ? "meta alt F9" : "control alt F9");
     }
 
     private static Keymap Base(KeymapPreset preset)
@@ -1826,8 +1858,11 @@ public static class AppActions
                 .Bind(StepOver, "F8")
                 .Bind(StepInto, "F7")
                 .Bind(SmartStepInto, "shift F7")
+                .Bind(ForceStepInto, "alt shift F7")
+                .Bind(ForceStepOver, "alt shift F8")
                 .Bind(StepOut, "shift F8")
                 .Bind(RunToCursor, "alt F9")
+                .Bind(ForceRunToCursor, "meta alt F9")
                 .Bind(SetNextStatement, "meta alt shift F9")
                 .Bind(ExtendSelection, "alt UP")
                 .Bind(ShrinkSelection, "alt DOWN")
@@ -1956,8 +1991,11 @@ public static class AppActions
             .Bind(StepOver, "F8")
             .Bind(StepInto, "F7")
             .Bind(SmartStepInto, "shift F7")
+            .Bind(ForceStepInto, "alt shift F7")
+            .Bind(ForceStepOver, "alt shift F8")
             .Bind(StepOut, "shift F8")
             .Bind(RunToCursor, "alt F9")
+            .Bind(ForceRunToCursor, "control alt F9")
             .Bind(SetNextStatement, "control alt shift F9")
             .Bind(ExtendSelection, "control W")
             .Bind(ShrinkSelection, "control shift W")

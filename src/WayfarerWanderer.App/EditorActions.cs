@@ -56,6 +56,15 @@ public sealed class EditorActions
     public const string StepInto = AppActions.StepInto;
     public const string StepOver = AppActions.StepOver;
     public const string StepOut = AppActions.StepOut;
+    public const string SmartStepInto = AppActions.SmartStepInto;
+    public const string ForceStepInto = AppActions.ForceStepInto;
+    public const string ForceStepOver = AppActions.ForceStepOver;
+    public const string RunToCursor = AppActions.RunToCursor;
+    public const string ForceRunToCursor = AppActions.ForceRunToCursor;
+    public const string ShowExecutionPoint = AppActions.ShowExecutionPoint;
+    public const string DropFrame = AppActions.DropFrame;
+    public const string Detach = AppActions.Detach;
+    public const string ReattachToProcess = AppActions.ReattachToProcess;
     public const string Pause = AppActions.Pause;
     public const string Rerun = AppActions.Rerun;
     public const string OpenWorkspace = AppActions.OpenFolder;

@@ -15,8 +15,10 @@ public sealed record JvmBinding(int Id, bool Verified, int Line = 0, string? Mes
 public sealed partial class JvmDebugSession
 {
     private readonly SemaphoreSlim sending = new(1);
+    private readonly HashSet<string> touchedPaths = new(PathNames.Comparer);
     private JvmBreakpoint[]? desired;
     private JvmBreakpoint[] sent = [];
+    private bool dirty;
     public event Action<JvmBinding>? Binding;
     public event Action<int>? Hit;
     public event Action<string>? ConsoleOutput;
@@ -34,12 +36,14 @@ public sealed partial class JvmDebugSession
         });
     }
 
-    private void Report(JsonElement item)
+    private JvmBinding? Report(JsonElement item)
     {
-        if (item.TryGetProperty("id", out var id))
-            Binding?.Invoke(new(id.GetInt32(), item.GetProperty("verified").GetBoolean(),
-                item.TryGetProperty("line", out var line) ? line.GetInt32() : 0,
-                item.TryGetProperty("message", out var message) ? message.GetString() : null));
+        if (!item.TryGetProperty("id", out var id)) return null;
+        var binding = new JvmBinding(id.GetInt32(), item.GetProperty("verified").GetBoolean(),
+            item.TryGetProperty("line", out var line) ? line.GetInt32() : 0,
+            item.TryGetProperty("message", out var message) ? message.GetString() : null);
+        Binding?.Invoke(binding);
+        return binding;
     }
 
     public Task ConfigureAsync(JvmBreakpoint[] points)
@@ -48,34 +52,66 @@ public sealed partial class JvmDebugSession
         return IsReady ? SyncAsync(Active(), stopping.Token) : Task.CompletedTask;
     }
 
-    private async Task SyncAsync(DapConnection dap, CancellationToken cancel)
+    /// <summary>Configures <paramref name="points"/> and returns the bindings the adapter answered with,
+    /// so a caller (Run to Cursor) can inspect a point's <c>verified</c> at once instead of racing the
+    /// <see cref="Binding"/> event. Every point is resent, so each enabled point gets an answer; points
+    /// still pending a class load answer <c>verified: false</c> for now and bind later through <see cref="Binding"/>.
+    /// Before the session is ready the points are held and the result is empty.</summary>
+    public async Task<IReadOnlyList<JvmBinding>> ConfigureAndCollectBindingsAsync(JvmBreakpoint[] points)
+    {
+        Volatile.Write(ref desired, points);
+        if (!IsReady) return [];
+        return await SyncAsync(Active(), stopping.Token, collectAll: true).ConfigureAwait(false);
+    }
+
+    private async Task<IReadOnlyList<JvmBinding>> SyncAsync(DapConnection dap, CancellationToken cancel, bool collectAll = false)
     {
         await sending.WaitAsync(cancel).ConfigureAwait(false);
+        List<JvmBinding> collected = [];
         try
         {
-            if (Volatile.Read(ref desired) is not { } current) return;
+            if (Volatile.Read(ref desired) is not { } current) return collected;
             JvmBreakpoint[] next = [.. current.Where(p => p.Enabled)];
-            foreach (string path in sent.Concat(next).Select(p => p.Path).OfType<string>().Distinct(PathNames.Comparer))
+            bool resend = collectAll || dirty;
+            try
             {
-                bool Here(JvmBreakpoint p) => p.Path != null && PathNames.Same(p.Path, path);
-                var lines = next.Where(Here).ToArray();
-                if (!sent.Where(Here).SequenceEqual(lines))
-                    await Send("setBreakpoints", new { source = new { path }, breakpoints = lines }).ConfigureAwait(false);
+                foreach (string path in touchedPaths.Concat(sent.Concat(next).Select(p => p.Path).OfType<string>()).Distinct(PathNames.Comparer))
+                {
+                    bool Here(JvmBreakpoint p) => p.Path != null && PathNames.Same(p.Path, path);
+                    var lines = next.Where(Here).ToArray();
+                    if (resend || !sent.Where(Here).SequenceEqual(lines))
+                    {
+                        touchedPaths.Add(path);
+                        await Send("setBreakpoints", new { source = new { path }, breakpoints = lines }).ConfigureAwait(false);
+                    }
+                }
+                static bool Method(JvmBreakpoint p) => p.Path == null && !p.Exception;
+                if (dirty || !sent.Where(Method).SequenceEqual(next.Where(Method)) || (collectAll && next.Any(Method)))
+                    await Send("setFunctionBreakpoints", new { breakpoints = next.Where(Method) }).ConfigureAwait(false);
+                var exceptions = next.Where(p => p.Exception).ToArray();
+                if (dirty || !sent.Where(p => p.Exception).SequenceEqual(exceptions) || (collectAll && exceptions.Length > 0))
+                    await Send("setExceptionBreakpoints", new { filters = Array.Empty<string>(), exceptionOptions = exceptions }).ConfigureAwait(false);
+                sent = next;
+                dirty = false;
+                touchedPaths.Clear();
+                foreach (string path in sent.Select(p => p.Path).OfType<string>()) touchedPaths.Add(path);
+                return collected;
             }
-            static bool Method(JvmBreakpoint p) => p.Path == null && !p.Exception;
-            if (!sent.Where(Method).SequenceEqual(next.Where(Method)))
-                await Send("setFunctionBreakpoints", new { breakpoints = next.Where(Method) }).ConfigureAwait(false);
-            var exceptions = next.Where(p => p.Exception).ToArray();
-            if (!sent.Where(p => p.Exception).SequenceEqual(exceptions))
-                await Send("setExceptionBreakpoints", new { filters = Array.Empty<string>(), exceptionOptions = exceptions }).ConfigureAwait(false);
-            sent = next;
+            catch
+            {
+                // A partial failure leaves the adapter's state unknown; resend every touched file and category next time.
+                sent = [];
+                dirty = true;
+                throw;
+            }
         }
         finally { sending.Release(); }
 
         async Task Send(string command, object arguments)
         {
             var body = await dap.RequestAsync<JsonElement>(command, arguments, cancel).ConfigureAwait(false);
-            foreach (var point in body.GetProperty("breakpoints").EnumerateArray()) Report(point);
+            foreach (var point in body.GetProperty("breakpoints").EnumerateArray())
+                if (Report(point) is { } binding) collected.Add(binding);
         }
     }
 }

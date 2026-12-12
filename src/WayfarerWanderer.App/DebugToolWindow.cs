@@ -35,6 +35,7 @@ public sealed class DebugToolWindow : UserControl
     private readonly List<string> watches = [];
     private readonly ComboBox threadList = new() { HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new(4, 4, 4, 2), [Avalonia.Automation.AutomationProperties.NameProperty] = "Threads" };
     private readonly ListBox frameList = new() { [Avalonia.Automation.AutomationProperties.NameProperty] = "Frames" };
+    private readonly MenuItem dropFrameItem = new() { Header = "Drop Frame" };
     private readonly VariablesView variableView;
     private readonly TextBox evaluate = new()
     {
@@ -77,6 +78,23 @@ public sealed class DebugToolWindow : UserControl
         {
             if (!showing && frameList.SelectedItem is JvmDebugFrame frame) _ = ShowFrameAsync(frame, open: true);
         };
+        dropFrameItem.Click += (_, _) =>
+        {
+            if (SelectedFrame is { } frame) DropFrameRequested?.Invoke(frame);
+        };
+        var frameMenu = new ContextMenu { Items = { dropFrameItem } };
+        frameMenu.Opened += (_, _) => dropFrameItem.IsEnabled = CanDropFrame(SelectedFrame);
+        frameList.ContextMenu = frameMenu;
+        // A right press chooses the frame it stands on before its menu opens, as a left press does.
+        frameList.AddHandler(InputElement.PointerPressedEvent, (_, e) =>
+        {
+            if (!e.GetCurrentPoint(frameList).Properties.IsRightButtonPressed) return;
+            if (frameList.InputHitTest(e.GetPosition(frameList)) is Visual hit &&
+                hit.FindAncestorOfType<ListBoxItem>(includeSelf: true)?.DataContext is JvmDebugFrame frame)
+            {
+                frameList.SelectedItem = frame;
+            }
+        }, RoutingStrategies.Tunnel);
         variableView = new VariablesView(variables);
         variableView.SetValueRequested += (node, text) => _ = SetValueAsync(node, text);
         variableView.WatchRequested += AddWatch;
@@ -131,6 +149,13 @@ public sealed class DebugToolWindow : UserControl
     /// <summary>The chosen thread's frames as listed, top first.</summary>
     public IReadOnlyList<string> Frames => [.. frames.Select(frame => frame.Display)];
 
+    /// <summary>The frames displayed for the chosen thread now, top first: the stack actions such as
+    /// Drop Frame must act on, which after a thread switch is another thread's stack than the stop's.</summary>
+    public IReadOnlyList<JvmDebugFrame> DisplayedFrames => frames;
+
+    /// <summary>The thread whose frames are displayed now, where the list has a choice.</summary>
+    public JvmDebugThread? DisplayedThread => threadList.SelectedItem as JvmDebugThread;
+
     /// <summary>The variables tree's top rows, watches first, as <c>name = value</c>.</summary>
     public IReadOnlyList<string> Variables => [.. variables.Select(node => node.ToString())];
 
@@ -157,6 +182,28 @@ public sealed class DebugToolWindow : UserControl
 
     /// <summary>A frame chosen in the list: the window opens its source at its line.</summary>
     public event Action<JvmDebugFrame>? FrameChosen;
+
+    /// <summary>Drop Frame asked on the chosen frame, from its list menu: the window drops it.</summary>
+    public event Action<JvmDebugFrame>? DropFrameRequested;
+
+    /// <summary>The Frames list, where Drop Frame's menu stands: for tests.</summary>
+    internal ListBox FrameList => frameList;
+
+    /// <summary>The Threads list: for tests that switch the displayed thread.</summary>
+    internal ComboBox ThreadList => threadList;
+
+    /// <summary>Whether <paramref name="frame"/> can be dropped now: the VM pops frames, and a caller frame
+    /// stands below it in the list.</summary>
+    internal bool CanDropFrame(JvmDebugFrame? frame)
+    {
+        if (debugger?.CanPopFrames != true || frame is null) return false;
+        int index = -1;
+        for (int i = 0; i < frames.Count; i++)
+        {
+            if (frames[i].Id == frame.Id) index = i;
+        }
+        return index >= 0 && index < frames.Count - 1;
+    }
 
     /// <summary>A frame's variables were shown: the editor writes them after the lines that name them.</summary>
     public event Action<JvmDebugFrame, IReadOnlyList<JvmDebugVariable>>? ValuesShown;
@@ -254,6 +301,14 @@ public sealed class DebugToolWindow : UserControl
         if (debugger is not { } session) return;
         int shown = ++version;
         session.CurrentThread = thread.Id;
+        showing = true;
+        try
+        {
+            frames.Clear();
+            frameList.SelectedIndex = -1;
+            variables.Clear();
+        }
+        finally { showing = false; }
         try
         {
             IReadOnlyList<JvmDebugFrame> stack = await session.FramesAsync(thread.Id);

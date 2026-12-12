@@ -42,6 +42,9 @@ public sealed record JvmDebugVariable(string Name, string Value, string Type, in
 /// <summary>A completion for the evaluate box: <see cref="Text"/> replaces <see cref="Length"/> characters from <see cref="Start"/>.</summary>
 public sealed record JvmDebugCompletion(string Label, string Text, string Kind, string Detail, int Start, int Length);
 
+/// <summary>One call on the stopped line that Smart Step Into can step into, in call order.</summary>
+public sealed record JvmStepInTarget(int Id, string Label, string ClassName, string MethodName, string Signature);
+
 public sealed record JvmDebugPause(IReadOnlyList<JvmDebugFrame> Frames, IReadOnlyList<string> Locals)
 {
     public long ThreadId { get; init; }
@@ -96,6 +99,38 @@ public sealed partial class JvmDebugSession : IAsyncDisposable
 
     /// <summary>Whether this session attached to an already-running JVM over JDWP rather than launching one.</summary>
     public bool IsAttached { get; private set; }
+
+    /// <summary>The host this session attached to, kept after detach so it can reattach there.</summary>
+    public string? AttachedHost { get; private set; }
+
+    /// <summary>The port this session attached to, kept after detach so it can reattach there.</summary>
+    public int? AttachedPort { get; private set; }
+
+    /// <summary>Whether the target VM lets the adapter read method bytecode (Smart Step Into needs it).</summary>
+    public bool CanGetBytecodes { get; private set; }
+
+    /// <summary>Whether the target VM lets the adapter read a class's constant pool (Smart Step Into needs it).</summary>
+    public bool CanGetConstantPool { get; private set; }
+
+    /// <summary>Whether Smart Step Into can be offered on this target.</summary>
+    public bool CanSmartStepInto => CanGetBytecodes && CanGetConstantPool;
+
+    /// <summary>Whether the target VM can pop frames (Drop Frame / Reset Frame).</summary>
+    public bool CanPopFrames { get; private set; }
+
+    private void CaptureCapabilities(JsonElement body)
+    {
+        if (body.ValueKind != JsonValueKind.Object) return;
+        if (body.TryGetProperty("canGetBytecodes", out JsonElement bytecodes) &&
+            bytecodes.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            CanGetBytecodes = bytecodes.GetBoolean();
+        if (body.TryGetProperty("canGetConstantPool", out JsonElement pool) &&
+            pool.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            CanGetConstantPool = pool.GetBoolean();
+        if (body.TryGetProperty("canPopFrames", out JsonElement pop) &&
+            pop.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            CanPopFrames = pop.GetBoolean();
+    }
 
     /// <summary>Whether the target has attached and its breakpoints and configuration are set: breakpoints can be sent now.</summary>
     public bool IsReady => Volatile.Read(ref ready) != 0;
@@ -154,13 +189,13 @@ public sealed partial class JvmDebugSession : IAsyncDisposable
 
             string[] roots = [.. module.SourceRoots.Concat(snapshot.Modules.SelectMany(m => m.SourceRoots))
                 .Select(r => r.Path).Distinct(PathNames.Comparer)];
-            Task attach = dap.RequestAsync("attach", new { sourcePaths = roots }, cancel);
+            Task<JsonElement> attach = dap.RequestAsync<JsonElement>("attach", new { sourcePaths = roots }, cancel);
             if (await Task.WhenAny(attach, exited).WaitAsync(TimeSpan.FromSeconds(45), cancel).ConfigureAwait(false) == exited)
             {
                 _ = attach.ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);
                 throw new InvalidOperationException($"Java exited with code {target.Exited.Result} before the debugger attached.");
             }
-            await attach.ConfigureAwait(false);
+            CaptureCapabilities(await attach.ConfigureAwait(false));
             foreach (var (path, lines) in breakpoints)
                 await SetBreakpointsAsync(dap, path, lines, cancel).ConfigureAwait(false);
             await SyncAsync(dap, cancel).ConfigureAwait(false);
@@ -205,7 +240,10 @@ public sealed partial class JvmDebugSession : IAsyncDisposable
 
             string[] roots = [.. snapshot.Modules.SelectMany(m => m.SourceRoots).Select(r => r.Path).Distinct(PathNames.Comparer)];
             int clampedTimeout = Math.Clamp(timeoutMs, 1000, 60000);
-            await dap.RequestAsync("attach", new { host = host.Trim(), port, timeout = clampedTimeout, sourcePaths = roots }, cancel).ConfigureAwait(false);
+            CaptureCapabilities(await dap.RequestAsync<JsonElement>("attach",
+                new { host = host.Trim(), port, timeout = clampedTimeout, sourcePaths = roots }, cancel).ConfigureAwait(false));
+            AttachedHost = host.Trim();
+            AttachedPort = port;
             foreach (var (path, lines) in breakpoints)
                 await SetBreakpointsAsync(dap, path, lines, cancel).ConfigureAwait(false);
             await SyncAsync(dap, cancel).ConfigureAwait(false);
@@ -326,13 +364,69 @@ public sealed partial class JvmDebugSession : IAsyncDisposable
     public Task StepOverAsync() => ResumeAsync("next");
     public Task StepOutAsync() => ResumeAsync("stepOut");
 
+    /// <summary>Steps into the next call with no class exclusions, so a <c>java.*</c> callee is entered too.</summary>
+    public Task ForceStepIntoAsync() => ResumeAsync("stepIn", new { threadId = CurrentThread, force = true });
+
+    /// <summary>Steps over with every breakpoint disabled for the step; the adapter restores them at the stop.</summary>
+    public Task ForceStepOverAsync() => ResumeAsync("next", new { threadId = CurrentThread, force = true });
+
+    /// <summary>The calls on a stopped frame's line, in call order, for Smart Step Into.</summary>
+    public async Task<IReadOnlyList<JvmStepInTarget>> StepInTargetsAsync(int frameId)
+    {
+        var body = await Active().RequestAsync<JsonElement>("stepInTargets", new { frameId }, stopping.Token).ConfigureAwait(false);
+        if (body.ValueKind != JsonValueKind.Object ||
+            !body.TryGetProperty("targets", out JsonElement targets) || targets.ValueKind != JsonValueKind.Array)
+            return [];
+        return [.. targets.EnumerateArray().Select(item => new JvmStepInTarget(
+            item.GetProperty("id").GetInt32(),
+            item.TryGetProperty("label", out var label) ? label.GetString() ?? "" : "",
+            item.TryGetProperty("className", out var owner) ? owner.GetString() ?? "" : "",
+            item.TryGetProperty("methodName", out var name) ? name.GetString() ?? "" : "",
+            item.TryGetProperty("signature", out var signature) ? signature.GetString() ?? "" : ""))];
+    }
+
+    /// <summary>Steps into one target from <see cref="StepInTargetsAsync"/>; if that call is not reached
+    /// before the line finishes, the adapter stops at the next line instead.</summary>
+    public Task StepIntoTargetAsync(int targetId) => ResumeAsync("stepIn", new { threadId = CurrentThread, targetId });
+
+    /// <summary>Drops a frame (Reset Frame): execution rewinds to that frame's call site and a
+    /// <c>restart</c> stop follows through <see cref="Paused"/>.</summary>
+    public Task DropFrameAsync(int frameId) =>
+        Active().RequestAsync("restartFrame", new { frameId }, stopping.Token);
+
+    /// <summary>Replaces the class patterns a normal step will not enter.</summary>
+    public Task SetStepFiltersAsync(IReadOnlyList<string> filters) =>
+        Active().RequestAsync("setStepFilters", new { filters }, stopping.Token);
+
+    /// <summary>Detaches from an attached JVM, leaving it running: the adapter disposes its JDWP
+    /// connection without exiting the target, and this session ends.</summary>
+    public async Task DetachAsync()
+    {
+        if (!IsAttached)
+            throw new InvalidOperationException("Detach is only available for a session attached to a running JVM.");
+        if (connection is { } current && !remoteTerminated)
+        {
+            try
+            {
+                using CancellationTokenSource detach = new(TimeSpan.FromSeconds(5));
+                await current.RequestAsync("disconnect", new { }, detach.Token).ConfigureAwait(false);
+                remoteTerminated = true;
+            }
+            catch
+            {
+                // Best effort: StopAsync below tears the adapter down either way.
+            }
+        }
+        await StopAsync().ConfigureAwait(false);
+    }
+
     /// <summary>Suspends every thread; <see cref="Paused"/> follows with the main thread's stack.</summary>
     public Task PauseAsync() => Active().RequestAsync("pause", new { }, stopping.Token);
 
-    private Task ResumeAsync(string command)
+    private Task ResumeAsync(string command, object? arguments = null)
     {
         Volatile.Write(ref lastPause, null);
-        return Active().RequestAsync(command, new { threadId = CurrentThread }, stopping.Token);
+        return Active().RequestAsync(command, arguments ?? new { threadId = CurrentThread }, stopping.Token);
     }
 
     public async Task<IReadOnlyList<JvmDebugThread>> ThreadsAsync()
