@@ -251,6 +251,7 @@ public sealed partial class EditorWindow
         DesignersFollowFile();
         HintsFollowFile();
         DiagnosticsFollowFile();
+        RunMarksFollowFile();
     }
 
     /// <summary>The caret's line and column, the carets there are, or what is selected; nothing with no file shown.</summary>

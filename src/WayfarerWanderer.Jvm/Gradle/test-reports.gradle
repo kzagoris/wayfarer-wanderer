@@ -1,9 +1,25 @@
 // The wrapper caller supplies a fresh directory for each invocation.
 def reportsRoot = new File(System.getProperty('wayfarer.testReports'))
+// When the caller runs tests under the debugger it supplies the loopback JDWP port it chose:
+// the test worker starts suspended there, in one fork, waiting for it to attach.
+def testDebugPort = System.getProperty('wayfarer.testDebugPort')
 gradle.beforeProject { project ->
     project.tasks.withType(org.gradle.api.tasks.testing.Test).configureEach { task ->
         def taskDirectory = task.path.substring(1).replace(':', '/')
         task.reports.junitXml.required.set(true)
         task.reports.junitXml.outputLocation.set(new File(reportsRoot, taskDirectory))
+        // Each invocation reads a fresh report folder, so a test task must never be skipped
+        // as UP-TO-DATE (above all a single test, run or debugged, whose results are the point).
+        task.outputs.upToDateWhen { false }
+        if (testDebugPort) {
+            task.debugOptions {
+                enabled = true
+                host = '127.0.0.1'
+                port = Integer.parseInt(testDebugPort)
+                server = true
+                suspend = true
+            }
+            task.maxParallelForks = 1
+        }
     }
 }

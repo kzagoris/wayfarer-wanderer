@@ -287,7 +287,9 @@ public sealed partial class WayfarerTools
     [McpServerTool(Name = McpTools.TestsRun, Title = "Run unit tests", Destructive = true), Description(
         "Builds and runs JUnit tests through the project's Maven or Gradle wrapper, showing results in the Tests tool window " +
         "and build output in Build. filter selects a class (AppTest, example.AppTest), a method (AppTest#greets or " +
-        "AppTest.greets) or a substring matching a discovered test; module narrows to one module. Returns the summary counts " +
+        "AppTest.greets) or a substring matching a discovered test; module narrows to one module. With debug true the test " +
+        "runs under the debugger on the window's breakpoints: the call returns at the first breakpoint stop (say where it " +
+        "paused) or when the run ends, and debug_state, debug_step and debug_continue drive it from there. Returns the summary counts " +
         "and every failure with its location and details.")]
     public Task<TestRunInfo> TestsRun(
         string? filter = null,
@@ -295,10 +297,6 @@ public sealed partial class WayfarerTools
         bool debug = false,
         CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
-        if (debug)
-        {
-            throw new ArgumentException("Running JUnit tests under the debugger is not supported here");
-        }
         ProjectSession session = await WithServerAsync((say, within) => window.AgentSessionAsync(say, within), cancel);
         if (session.IsRunning)
         {
@@ -314,42 +312,49 @@ public sealed partial class WayfarerTools
         JvmModule? targetModule = string.IsNullOrWhiteSpace(module) ? null : ResolveModule(snapshot, module);
         TestSelector selector = BuildTestSelector(snapshot, targetModule, filter);
 
-        window.ToolDock.ShowBehind(ToolWindowIds.Tests);
+        window.ToolDock.ShowBehind(debug ? ToolWindowIds.Debug : ToolWindowIds.Tests);
         window.BuildTool.Reset();
         AgentCall.Say(string.IsNullOrWhiteSpace(filter)
-            ? $"Running unit tests{(targetModule is null ? string.Empty : $" in {targetModule.Name}")}"
-            : $"Running unit tests matching '{filter.Trim()}'");
+            ? $"{(debug ? "Debugging" : "Running")} unit tests{(targetModule is null ? string.Empty : $" in {targetModule.Name}")}"
+            : $"{(debug ? "Debugging" : "Running")} unit tests matching '{filter.Trim()}'");
         try
         {
-            TestRunResult result = await session.TestAsync(selector, cancel);
-            int passed = result.Cases.Count(c => c.Outcome == TestOutcome.Passed);
-            int failed = result.Cases.Count(c => c.Outcome == TestOutcome.Failed);
-            int skipped = result.Cases.Count(c => c.Outcome == TestOutcome.Skipped);
-            List<TestFailure> failures = [.. result.Cases
-                .Where(c => c.Outcome == TestOutcome.Failed)
-                .Select(c => new TestFailure(
-                    string.IsNullOrWhiteSpace(c.ClassName) ? c.DisplayName : $"{c.ClassName}.{c.DisplayName}",
-                    c.SourcePath is { Length: > 0 } p ? c.Line is int l ? string.Create(CultureInfo.InvariantCulture, $"{Relative(p)}:{l}") : Relative(p) : null,
-                    AgentAnswers.Cut(c.Detail ?? string.Empty, 4_000)))];
-
-            string summary = result.Cases.Count == 0
-                ? result.ExitCode == 0 ? "No tests ran" : $"Test build failed (exit code {result.ExitCode})"
-                : $"{passed} passed, {failed} failed, {skipped} skipped";
-            if (result.Cases.Count > 0 && result.ExitCode != 0)
+            if (debug)
             {
-                summary += $"; test invocation failed (exit code {result.ExitCode})";
+                int beforeStops = session.DebugStopCount;
+                Task<TestRunResult> debugRun = session.DebugTestAsync(selector, cancel);
+                Shell.IdeErrors.Observe(debugRun);
+                // Until the first breakpoint stop or the run's end, as debug_start waits: a test debug compiles
+                // first, so poll for a pause rather than asking once (no debugger stands yet while it compiles).
+                DateTimeOffset deadline = DateTimeOffset.UtcNow.AddSeconds(180);
+                while (!debugRun.IsCompleted && !session.IsPaused && DateTimeOffset.UtcNow < deadline)
+                {
+                    if (session.DebugStopCount > beforeStops && session.IsPaused)
+                    {
+                        break;
+                    }
+                    await Task.Delay(200, cancel);
+                }
+                if (session.IsPaused && session.LastPause?.Frames.FirstOrDefault(f => f.Path is not null) is { } top)
+                {
+                    string pausedAt = top.Path is { } pausedPath
+                        ? string.Create(CultureInfo.InvariantCulture, $"{Relative(pausedPath)}:{top.Line}")
+                        : top.Display;
+                    return new TestRunInfo(
+                        $"Debugging tests: paused at {pausedAt}",
+                        0, 0, 0, [],
+                        TailLines([.. window.BuildTool.Output], 120));
+                }
+                if (!debugRun.IsCompleted)
+                {
+                    return new TestRunInfo("Debugging tests: still running", 0, 0, 0, [],
+                        TailLines([.. window.BuildTool.Output], 120));
+                }
+                TestRunResult debugged = await debugRun;
+                return TestRunSummary(debugged);
             }
-            string? output = result.ExitCode != 0
-                ? TailLines([.. window.BuildTool.Output], 120)
-                : null;
-
-            TestRunInfo info = new(summary, passed, failed, skipped, [], output);
-            int kept = AgentAnswers.Fitting(failures, Size, Math.Max(0, Room(info)));
-            return info with
-            {
-                Failures = kept == failures.Count ? failures : [.. failures.Take(kept)],
-                More = kept < failures.Count ? AgentAnswers.More(failures.Count - kept, "failure", "filter narrows the test run") : null,
-            };
+            TestRunResult result = await session.TestAsync(selector, cancel);
+            return TestRunSummary(result);
         }
         finally
         {
@@ -403,6 +408,40 @@ public sealed partial class WayfarerTools
             AgentCall.Say(null);
         }
     });
+
+    /// <summary>A finished test run as tests_run reports it: summary counts, every failure that fits, and the build
+    /// output's tail when the invocation failed.</summary>
+    private TestRunInfo TestRunSummary(TestRunResult result)
+    {
+        int passed = result.Cases.Count(c => c.Outcome == TestOutcome.Passed);
+        int failed = result.Cases.Count(c => c.Outcome == TestOutcome.Failed);
+        int skipped = result.Cases.Count(c => c.Outcome == TestOutcome.Skipped);
+        List<TestFailure> failures = [.. result.Cases
+            .Where(c => c.Outcome == TestOutcome.Failed)
+            .Select(c => new TestFailure(
+                string.IsNullOrWhiteSpace(c.ClassName) ? c.DisplayName : $"{c.ClassName}.{c.DisplayName}",
+                c.SourcePath is { Length: > 0 } p ? c.Line is int l ? string.Create(CultureInfo.InvariantCulture, $"{Relative(p)}:{l}") : Relative(p) : null,
+                AgentAnswers.Cut(c.Detail ?? string.Empty, 4_000)))];
+
+        string summary = result.Cases.Count == 0
+            ? result.ExitCode == 0 ? "No tests ran" : $"Test build failed (exit code {result.ExitCode})"
+            : $"{passed} passed, {failed} failed, {skipped} skipped";
+        if (result.Cases.Count > 0 && result.ExitCode != 0)
+        {
+            summary += $"; test invocation failed (exit code {result.ExitCode})";
+        }
+        string? output = result.ExitCode != 0
+            ? TailLines([.. window.BuildTool.Output], 120)
+            : null;
+
+        TestRunInfo info = new(summary, passed, failed, skipped, [], output);
+        int kept = AgentAnswers.Fitting(failures, Size, Math.Max(0, Room(info)));
+        return info with
+        {
+            Failures = kept == failures.Count ? failures : [.. failures.Take(kept)],
+            More = kept < failures.Count ? AgentAnswers.More(failures.Count - kept, "failure", "filter narrows the test run") : null,
+        };
+    }
 
     private void EnsureAllSaved()
     {

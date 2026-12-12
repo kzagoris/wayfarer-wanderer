@@ -78,6 +78,24 @@ public sealed partial class ProjectSession
             TimeoutMs: timeoutMs, StartupCancel: startupCancel));
     }
 
+    /// <summary>Attaches for a test debug whose caller has already reserved the workspace operation for the whole
+    /// build-and-debug lifecycle (see <c>DebugTestAsync</c>): the loop runs inside that reservation instead of
+    /// taking its own, so <see cref="IsRunning"/> stands from the build's first moment until both the build and
+    /// this session have cleaned up, and Stop (which cancels the operation) ends both at once.</summary>
+    internal Task AttachDebugForTestAsync(string host, int port, int timeoutMs, CancellationToken startupCancel,
+        CancellationTokenSource reservedOperation)
+    {
+        WorkspaceTrust.Check(Root);
+        if (!ReferenceEquals(operation, reservedOperation))
+        {
+            throw new InvalidOperationException("Another workspace command is running.");
+        }
+        LastAttachTarget = (host.Trim(), port);
+        debugStart = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        return debugWork = DebugLoopAsync(new DebugStart(true, Host: host, Port: port,
+            TimeoutMs: timeoutMs, StartupCancel: startupCancel), reservedOperation);
+    }
+
     /// <summary>Waits until the debug session being started is ready (true) or has failed or ended (false).</summary>
     internal Task<bool> WaitForDebugStartAsync(CancellationToken cancel) =>
         (debugStart?.Task ?? Task.FromResult(false)).WaitAsync(cancel);
@@ -101,10 +119,12 @@ public sealed partial class ProjectSession
     }
 
     /// <summary>One debug session, launched or attached: wires its events to the window, starts it, and cleans up after it
-    /// however it ends. Launch and attach differ only in the start call and the words shown.</summary>
-    private async Task DebugLoopAsync(DebugStart start)
+    /// however it ends. Launch and attach differ only in the start call and the words shown. With
+    /// <paramref name="reservedOperation"/> the loop runs inside a caller's reservation (a test debug's) and leaves
+    /// ending it to that caller; without one it takes and ends its own operation.</summary>
+    private async Task DebugLoopAsync(DebugStart start, CancellationTokenSource? reservedOperation = null)
     {
-        CancellationTokenSource running = BeginOperation(default);
+        CancellationTokenSource running = reservedOperation ?? BeginOperation(default);
         TaskCompletionSource ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
         var active = new JvmDebugSession(DebugWindow.Console);
         debugger = active;
@@ -219,7 +239,10 @@ public sealed partial class ProjectSession
                 LastDebugExitCode = active.ExitCode;
                 if (active.ExitCode is int code && status == start.Finished) status = $"Process finished with exit code {code}";
                 DebugWindow.Status = status;
-                EndOperation(running);
+                if (reservedOperation is null)
+                {
+                    EndOperation(running);
+                }
                 OnUi(() =>
                 {
                     Resumed?.Invoke();

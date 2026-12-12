@@ -17,7 +17,7 @@ public class DevelopmentLoopTests
             """);
         var results = JunitResults.Read(xml);
         Assert.Equal(4, results.Count);
-        Assert.Equal(new JunitCase("demo.Example", "greets visitor()", TestOutcome.Passed, null), results[0]);
+        Assert.Equal(new JunitCase("demo.Example", "greets visitor()", TestOutcome.Passed, null, MethodName: "greets visitor"), results[0]);
         Assert.Equal(TestOutcome.Failed, results[1].Outcome);
         Assert.Equal("expected 42\nat demo.Example.broken(Example.java:42)", results[1].Detail);
         Assert.Equal("Example.java", results[1].SourcePath);

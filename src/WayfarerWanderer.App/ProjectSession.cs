@@ -282,46 +282,11 @@ public sealed partial class ProjectSession : IAsyncDisposable
         return string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0} m {1} s", (int)elapsed.TotalMinutes, elapsed.Seconds);
     }
 
-    public async Task<TestRunResult> TestAsync(
+    /// <summary>Runs the tests <paramref name="selector"/> selects (see <see cref="RunTestsAsync"/>).</summary>
+    public Task<TestRunResult> TestAsync(
         TestSelector selector,
-        CancellationToken cancellationToken = default)
-    {
-        WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(cancellationToken);
-        TestInvocation invocation = new(Path.Combine(Root, ".wayfarer", "test-results"), Root, selector);
-        invocation.Prepare();
-        JvmBuildRequest request = invocation.BuildRequest();
-        // A module's tests alone: a Gradle root project's `test --tests X` would otherwise run in every subproject, and
-        // fail in each where the filter matches nothing.
-        request = request with { Module = request.Module.Length == 0 ? request.Module : JvmBuild.ModuleOnly(snapshot, request.Module) };
-        CancellationTokenSource running = BeginOperation(cancellationToken);
-        TestWindow.Reset();
-        ProcessResult process;
-        bool cancelled = false;
-        try
-        {
-            process = await build.RunAsync(
-                snapshot,
-                request,
-                output => OnUi(() => BuildWindow.Append(output.Line)),
-                running.Token);
-        }
-        catch (OperationCanceledException)
-        {
-            cancelled = true;
-            throw;
-        }
-        finally
-        {
-            EndOperation(running);
-        }
-        TestRunResult result = invocation.Complete(process.ExitCode, cancelled);
-        OnUi(() =>
-        {
-            TestWindow.Show(result);
-            TestsEnded?.Invoke(result);
-        });
-        return result;
-    }
+        CancellationToken cancellationToken = default) =>
+        RunTestsAsync(selector, null, cancellationToken);
 
     /// <summary>The UI inspector agent attached to the currently running program, if any.</summary>
     internal JvmUiInspector? ActiveRunInspector { get; private set; }
@@ -449,7 +414,13 @@ public sealed partial class ProjectSession : IAsyncDisposable
         CancellationTokenSource? current = operation;
         if (current is not null)
         {
+            // One cancellation ends the whole operation: a build, a test run, or a test debug's build and
+            // debugger together (both are linked to the reserved operation for its entire lifecycle).
             await current.CancelAsync();
+        }
+        if (pendingTestDebug is { } pending && !ReferenceEquals(pending, current))
+        {
+            pending.Cancel();
         }
         if (debugWork is { } cleanup) await cleanup;
     }

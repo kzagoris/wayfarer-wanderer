@@ -7,29 +7,99 @@ public enum TestSelectorScope
     Module,
     Class,
     Method,
+    Package,
+    Multi,
+}
+
+/// <summary>One test class, or one method of it, in a multi-target selector (Rerun Failed runs several at once).</summary>
+public sealed record TestTarget(string ClassName, string? MethodName = null)
+{
+    public string FullName => MethodName is null ? ClassName : $"{ClassName}.{MethodName}";
+
+    /// <summary>This target as the build tool's filter writes it: Maven <c>Class#method</c>, Gradle <c>Class.method</c>.</summary>
+    public string Argument(JvmBuildSystem buildSystem) => MethodName is null
+        ? ClassName
+        : buildSystem == JvmBuildSystem.Maven ? $"{ClassName}#{MethodName}" : $"{ClassName}.{MethodName}";
 }
 
 public sealed record TestSelector(
     JvmBuildSystem BuildSystem,
     string Module,
     string ClassName,
-    string? MethodName = null)
+    string? MethodName = null,
+    string? Package = null,
+    IReadOnlyList<TestTarget>? Targets = null)
 {
-    public TestSelectorScope Scope => MethodName is null
-        ? ClassName.Length == 0 ? TestSelectorScope.Module : TestSelectorScope.Class
-        : TestSelectorScope.Method;
+    public TestSelectorScope Scope => Targets is { Count: > 0 }
+        ? TestSelectorScope.Multi
+        : !string.IsNullOrWhiteSpace(Package)
+            ? TestSelectorScope.Package
+            : MethodName is null
+                ? ClassName.Length == 0 ? TestSelectorScope.Module : TestSelectorScope.Class
+                : TestSelectorScope.Method;
 
-    public string BuildArgument => MethodName is null
-        ? ClassName
-        : BuildSystem == JvmBuildSystem.Maven
-            ? $"{ClassName}#{MethodName}"
-            : $"{ClassName}.{MethodName}";
+    /// <summary>The package this selector runs every test in, when it is a package selector.</summary>
+    public string? PackageName => Scope == TestSelectorScope.Package ? Package : null;
 
-    public IReadOnlyList<string> Arguments() => Scope == TestSelectorScope.Module
-        ? []
-        : BuildSystem == JvmBuildSystem.Gradle
+    /// <summary>The single-class argument: a class or method as the build tool writes it, a package as its wildcard,
+    /// and several targets as Maven writes them joined by commas.</summary>
+    public string BuildArgument => Scope switch
+    {
+        TestSelectorScope.Package => BuildSystem == JvmBuildSystem.Maven ? $"{Package}.**.*" : $"{Package}.*",
+        TestSelectorScope.Multi => MavenMultiArgument,
+        _ => MethodName is null
+            ? ClassName
+            : BuildSystem == JvmBuildSystem.Maven
+                ? $"{ClassName}#{MethodName}"
+                : $"{ClassName}.{MethodName}",
+    };
+
+    public static TestSelector ForModule(JvmBuildSystem buildSystem, string module) =>
+        new(buildSystem, module, string.Empty);
+
+    public static TestSelector ForClass(JvmBuildSystem buildSystem, string module, string className) =>
+        new(buildSystem, module, className);
+
+    public static TestSelector ForMethod(JvmBuildSystem buildSystem, string module, string className, string methodName) =>
+        new(buildSystem, module, className, methodName);
+
+    /// <summary>Every test in <paramref name="packageName"/>: Maven <c>-Dtest=pkg.**.*</c>, Gradle <c>--tests pkg.*</c>.</summary>
+    public static TestSelector ForPackage(JvmBuildSystem buildSystem, string module, string packageName) =>
+        new(buildSystem, module, string.Empty, Package: packageName);
+
+    /// <summary>Several classes or methods at once (Rerun Failed): Maven joins each class's methods with <c>+</c> and
+    /// the classes with <c>,</c>; Gradle takes one <c>--tests</c> per target.</summary>
+    public static TestSelector ForTargets(JvmBuildSystem buildSystem, string module, IReadOnlyList<TestTarget> targets) =>
+        new(buildSystem, module, string.Empty, Targets: targets);
+
+    public IReadOnlyList<string> Arguments() => Scope switch
+    {
+        TestSelectorScope.Module => [],
+        TestSelectorScope.Multi => BuildSystem == JvmBuildSystem.Gradle
+            ? [.. Targets!.SelectMany(target => new[] { "--tests", target.Argument(BuildSystem) })]
+            : ["-Dtest=" + BuildArgument],
+        _ => BuildSystem == JvmBuildSystem.Gradle
             ? ["--tests", BuildArgument]
-            : ["-Dtest=" + BuildArgument];
+            : ["-Dtest=" + BuildArgument],
+    };
+
+    /// <summary>Several targets as Maven reads them: one class's methods in one <c>#a+b</c> group, the groups
+    /// joined by commas (<c>Cls1#m1+m2,Cls2#m3</c>); a class targeted whole stands alone.</summary>
+    private string MavenMultiArgument
+    {
+        get
+        {
+            List<string> parts = [];
+            foreach (IGrouping<string, TestTarget> group in Targets!.GroupBy(target => target.ClassName, StringComparer.Ordinal))
+            {
+                List<TestTarget> targets = [.. group];
+                parts.Add(targets.Any(target => target.MethodName is null)
+                    ? group.Key
+                    : $"{group.Key}#{string.Join("+", targets.Select(target => target.MethodName))}");
+            }
+            return string.Join(",", parts);
+        }
+    }
 }
 
 public sealed record TestRunResult(
@@ -43,6 +113,9 @@ public sealed record TestRunResult(
 public sealed class TestInvocation
 {
     private readonly string resultsRoot;
+    private readonly IReadOnlyList<(string ModuleId, string ModuleRoot)> modules;
+    private readonly object cacheGate = new();
+    private readonly Dictionary<string, (long ModifiedTicks, long Length, IReadOnlyList<JunitCase> Cases)> parsedReports = [];
 
     public Guid Id { get; } = Guid.NewGuid();
 
@@ -52,15 +125,25 @@ public sealed class TestInvocation
 
     public string WorkspaceRoot { get; }
 
+    /// <summary>The workspace modules a report path is matched back to its originating module against, when known.</summary>
+    public IReadOnlyList<(string ModuleId, string ModuleRoot)> Modules => modules;
+
     private string ReportNameSuffix => "wayfarer-" + Id.ToString("N");
 
     public TestInvocation(string resultsRoot, string workspaceRoot, TestSelector selector)
+        : this(resultsRoot, workspaceRoot, selector, null)
+    {
+    }
+
+    public TestInvocation(string resultsRoot, string workspaceRoot, TestSelector selector,
+        IReadOnlyList<(string ModuleId, string ModuleRoot)>? modules)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(resultsRoot);
         ArgumentException.ThrowIfNullOrWhiteSpace(workspaceRoot);
         this.resultsRoot = Path.GetFullPath(resultsRoot);
         WorkspaceRoot = Path.GetFullPath(workspaceRoot);
         Selector = selector ?? throw new ArgumentNullException(nameof(selector));
+        this.modules = modules ?? [];
         ReportDirectory = Directory.CreateDirectory(Path.Combine(this.resultsRoot, Id.ToString("N"))).FullName;
     }
 
@@ -74,39 +157,241 @@ public sealed class TestInvocation
     {
     }
 
+    /// <summary>The report files this invocation's run writes (or, for Maven, has written under its suffix in the
+    /// workspace), in a stable order.</summary>
+    private List<string> ReportFiles()
+    {
+        List<string> files = [];
+        try
+        {
+            if (Directory.Exists(ReportDirectory))
+            {
+                files.AddRange(Directory.EnumerateFiles(ReportDirectory, "TEST-*.xml", SearchOption.AllDirectories)
+                    .Order(StringComparer.Ordinal));
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // The build is churning its folders; the next poll enumerates again.
+        }
+        if (Selector.BuildSystem == JvmBuildSystem.Maven)
+        {
+            try
+            {
+                if (Directory.Exists(WorkspaceRoot))
+                {
+                    files.AddRange(Directory.EnumerateFiles(
+                        WorkspaceRoot, $"TEST-*-{ReportNameSuffix}.xml", SearchOption.AllDirectories)
+                        .Where(path => !PathNames.IsUnder(path, ReportDirectory))
+                        .Order(StringComparer.Ordinal));
+                }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                // The build is churning its folders; the next poll enumerates again.
+            }
+        }
+        return files;
+    }
+
+    /// <summary>The cases of the suites that have finished so far, read while the run is still going: a suite's report
+    /// appears whole when it ends, and one still being written is skipped until a later poll reads it clean. A report
+    /// whose stamps have not changed since it was last parsed is served from the cache, never reparsed.</summary>
+    public IReadOnlyList<JunitCase> ReadAvailableCases()
+    {
+        List<JunitCase> cases = [];
+        foreach (string path in ReportFiles())
+        {
+            cases.AddRange(ReadReportCached(path, ModuleForReportPath(path)));
+        }
+        return cases;
+    }
+
+    private IReadOnlyList<JunitCase> ReadReportCached(string path, string? module)
+    {
+        (long ticks, long length) stamps;
+        try
+        {
+            FileInfo info = new(path);
+            stamps = (info.LastWriteTimeUtc.Ticks, info.Length);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+        string key = path + "\n" + module;
+        lock (cacheGate)
+        {
+            if (parsedReports.TryGetValue(key, out var cached) && cached.ModifiedTicks == stamps.ticks && cached.Length == stamps.length)
+            {
+                return cached.Cases;
+            }
+        }
+        try
+        {
+            using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using TextReader report = new StreamReader(stream);
+            IReadOnlyList<JunitCase> read = JunitResults.Read(report, module);
+            lock (cacheGate)
+            {
+                // The file may have been rewritten while it was read; only a report whose stamps still stand is cached.
+                try
+                {
+                    FileInfo now = new(path);
+                    if (now.LastWriteTimeUtc.Ticks == stamps.ticks && now.Length == stamps.length)
+                    {
+                        parsedReports[key] = (stamps.ticks, stamps.length, read);
+                    }
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
+            return read;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Xml.XmlException or InvalidDataException)
+        {
+            // The suite is still writing this report; the next poll reads it whole.
+            return [];
+        }
+    }
+
+    private string? Module => Selector.Module is { Length: > 0 } module && module is not ("." or ":") ? module : null;
+
+    /// <summary>The originating module of one report file: for Gradle the module whose task directory the report sits
+    /// under (<c>&lt;module&gt;/test/TEST-…</c> below the invocation's folder, the root project's reports straight under
+    /// it), for Maven the module whose root holds the report (the longest matching root, so a nested module wins over
+    /// the root holding it); the selector's own module when no module matches unambiguously.</summary>
+    public string? ModuleForReportPath(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        string full = Path.GetFullPath(path);
+        if (modules.Count == 0)
+        {
+            return Module;
+        }
+        if (Selector.BuildSystem == JvmBuildSystem.Gradle && PathNames.IsUnder(full, ReportDirectory))
+        {
+            string relative = Path.GetRelativePath(ReportDirectory, full);
+            string? best = null;
+            int bestLength = -1;
+            foreach ((string moduleId, string moduleRoot) in modules)
+            {
+                // test-reports.gradle writes reports under task.path.substring(1).replace(':', '/'),
+                // i.e. the logical Gradle project path (:app -> app/..., :services:billing -> services/billing/...),
+                // even when settings.gradle maps that project to a different folder on disk.
+                string logical = moduleId.Trim().TrimStart(':');
+                if (logical.Length == 0 || logical == ".")
+                {
+                    if (best is null)
+                    {
+                        best = moduleId;
+                        bestLength = 0;
+                    }
+                    continue;
+                }
+                string logicalPrefix = logical.Replace(':', Path.DirectorySeparatorChar)
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                    + Path.DirectorySeparatorChar;
+                if (relative.StartsWith(logicalPrefix, StringComparison.OrdinalIgnoreCase) && logicalPrefix.Length > bestLength)
+                {
+                    best = moduleId;
+                    bestLength = logicalPrefix.Length;
+                    continue;
+                }
+                string moduleRelative = Path.GetRelativePath(WorkspaceRoot, Path.GetFullPath(moduleRoot));
+                if (moduleRelative != "." && moduleRelative.Length > 0)
+                {
+                    string prefix = moduleRelative.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                        + Path.DirectorySeparatorChar;
+                    if (relative.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && prefix.Length > bestLength)
+                    {
+                        best = moduleId;
+                        bestLength = prefix.Length;
+                    }
+                }
+            }
+            if (best is not null)
+            {
+                return best;
+            }
+            return Module;
+        }
+        string? longest = null;
+        int longestLength = -1;
+        foreach ((string moduleId, string moduleRoot) in modules)
+        {
+            string root = Path.GetFullPath(moduleRoot);
+            if (PathNames.IsUnder(full, root) && root.Length > longestLength)
+            {
+                longest = moduleId;
+                longestLength = root.Length;
+            }
+        }
+        return longest ?? Module;
+    }
+
     public TestRunResult Complete(int exitCode, bool wasCancelled = false)
     {
-        List<string> files = [.. Directory.EnumerateFiles(ReportDirectory, "TEST-*.xml", SearchOption.AllDirectories)
-            .Order(StringComparer.Ordinal)];
+        // Each report to read with the path that names its originating module: a Maven report copied into this
+        // invocation's folder loses its module folder, so its source path is what its cases are matched by.
+        List<(string ReadPath, string ModulePath)> reports = [];
+        try
+        {
+            if (Directory.Exists(ReportDirectory))
+            {
+                foreach (string path in Directory.EnumerateFiles(ReportDirectory, "TEST-*.xml", SearchOption.AllDirectories)
+                    .Order(StringComparer.Ordinal))
+                {
+                    reports.Add((path, path));
+                }
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+        }
         if (Selector.BuildSystem == JvmBuildSystem.Maven)
         {
             int index = 0;
-            foreach (string source in Directory.EnumerateFiles(
-                WorkspaceRoot, $"TEST-*-{ReportNameSuffix}.xml", SearchOption.AllDirectories)
-                .Where(path => !PathNames.IsUnder(path, ReportDirectory))
-                .Order(StringComparer.Ordinal))
+            try
             {
-                string copy = Path.Combine(ReportDirectory, $"{index++:D4}-{Path.GetFileName(source)}");
-                File.Copy(source, copy, overwrite: true);
-                files.Add(copy);
+                foreach (string source in Directory.EnumerateFiles(
+                    WorkspaceRoot, $"TEST-*-{ReportNameSuffix}.xml", SearchOption.AllDirectories)
+                    .Where(path => !PathNames.IsUnder(path, ReportDirectory))
+                    .Order(StringComparer.Ordinal))
+                {
+                    string copy = Path.Combine(ReportDirectory, $"{index++:D4}-{Path.GetFileName(source)}");
+                    File.Copy(source, copy, overwrite: true);
+                    reports.Add((copy, source));
+                }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
             }
         }
         List<JunitCase> cases = [];
-        foreach (string path in files)
+        foreach ((string readPath, string modulePath) in reports)
         {
-            using TextReader report = File.OpenText(path);
-            cases.AddRange(JunitResults.Read(report));
+            using TextReader report = File.OpenText(readPath);
+            cases.AddRange(JunitResults.Read(report, ModuleForReportPath(modulePath)));
         }
         return new TestRunResult(Id, WorkspaceRoot, Selector, exitCode, cases, wasCancelled);
     }
 
-    public JvmBuildRequest BuildRequest(string task = "test")
+    /// <summary>The build request that runs this invocation's tests. With <paramref name="debugPort"/>, the test JVM
+    /// starts suspended waiting for a debugger on that loopback port: Maven's surefire debug agent (one fork, so the
+    /// port is sure), or Gradle's test task debug options through <c>test-reports.gradle</c>.</summary>
+    public JvmBuildRequest BuildRequest(string task = "test", int? debugPort = null)
     {
         List<string> arguments = [.. Selector.Arguments()];
         if (Selector.BuildSystem == JvmBuildSystem.Gradle)
         {
             string reportsScript = Path.Combine(AppContext.BaseDirectory, "Gradle", "test-reports.gradle");
             arguments.AddRange(["-I", reportsScript, "-Dwayfarer.testReports=" + ReportDirectory]);
+            if (debugPort is int gradlePort)
+            {
+                arguments.Add("-Dwayfarer.testDebugPort=" + gradlePort);
+            }
         }
         else
         {
@@ -114,6 +399,14 @@ public sealed class TestInvocation
             if (Selector.Scope != TestSelectorScope.Module)
             {
                 arguments.Add("-Dsurefire.failIfNoSpecifiedTests=false");
+            }
+            if (debugPort is int mavenPort)
+            {
+                arguments.Add("-Dmaven.surefire.debug=-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=127.0.0.1:" + mavenPort);
+                arguments.Add("-DforkCount=1");
+                // One fork serves every class in the invocation, so the single suspended JDWP JVM is the one
+                // Wayfarer attaches to; a fresh fork per class would suspend again with nobody to attach.
+                arguments.Add("-DreuseForks=true");
             }
         }
         return new JvmBuildRequest(

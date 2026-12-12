@@ -209,6 +209,12 @@ public static class MainMenuPlaces
         [EditorActions.EditVmOptions] = [new("Run", 4, 1)],
 
         [EditorActions.RunTests] = [new("Tests", 0, 0)],
+        [EditorActions.DebugTests] = [new("Tests", 0, 1)],
+        [EditorActions.RerunTests] = [new("Tests", 0, 2)],
+        [EditorActions.RerunFailedTests] = [new("Tests", 0, 3)],
+        [EditorActions.RunAllTests] = [new("Tests", 0, 4)],
+        [EditorActions.RunTestsUntilFailure] = [new("Tests", 0, 5)],
+        [EditorActions.StopTests] = [new("Tests", 1, 0)],
 
         [AppActions.NewTerminalSession] = [new("Tools", 0, 0)],
 

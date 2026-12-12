@@ -49,6 +49,12 @@ public sealed class EditorActions
     public const string ReloadProject = "wayfarer.build.reloadProject";
     public const string ExecuteBuildTask = "wayfarer.build.executeTask";
     public const string RunTests = AppActions.RunTests;
+    public const string DebugTests = AppActions.DebugTests;
+    public const string RerunTests = AppActions.RerunTests;
+    public const string RerunFailedTests = AppActions.RerunFailedTests;
+    public const string RunAllTests = AppActions.RunAllTests;
+    public const string StopTests = AppActions.StopTests;
+    public const string RunTestsUntilFailure = AppActions.RunTestsUntilFailure;
     public const string Run = AppActions.RunProgram;
     public const string Debug = AppActions.Debug;
     public const string DebugAttach = AppActions.AttachToProcess;

@@ -217,10 +217,34 @@ Wayfarer colours GraphQL operations and schemas in `.graphql`, `.gql` and `.grap
 for lines that match nothing or only tracked files. `.gitattributes` files get completion, cards, and syntax
 colouring. The project tree's Git menu has **Add to .gitignore** and **Go to Ignoring Line**.
 
-### JUnit test runner
+### JUnit tests, gutter run icons, and the Tests window
 
 JUnit tests run through your project's Maven or Gradle build. Each run writes to a fresh report directory
 so stale results from an earlier pass can't mask a failed build.
+
+A run icon sits in the gutter beside each test class, each test method, and each `main` (Java
+`public static void main`, a Kotlin top-level `main`, and a `@JvmStatic main`). A test's icon is coloured by
+its last outcome. Clicking it offers **Run** and **Debug** for that method, class, or program. **Run Tests**
+and **Debug Tests** in the **Tests** menu run what the caret (or the Explorer selection) stands in, and the
+menu names it, for example "Run 'AppTest.greets()'". Debugging a test starts the test JVM suspended on a
+loopback port Wayfarer chooses, then attaches to it with the window's breakpoints, for Maven and Gradle alike.
+
+The **Tests** tool window shows the last run as a tree: module, class, then method, with parameterized and
+repeated invocations nested under their base method. Each row carries its outcome and time, and the header
+carries the counts and total duration (for example `1 failed, 3 passed · 142 ms`, or `Running…` with the
+counts so far while a run is under way). Its toolbar has Rerun, Rerun Failed, Run All, Debug, and Stop,
+toggles for showing passed and ignored (skipped) tests, Expand All and Collapse All, and Run Until Failure,
+which runs the last (or caret's) tests again and again until one fails, a run fails to build or runs no
+tests, you stop it, or 100 passes complete, naming the pass under way and the pass it failed on in the header.
+The filter narrows the tree, keeping the module and class rows above matching tests. Enter or a double-click
+on a test, class, or invocation goes to its source line: where a report carries no source path (as passing
+tests' reports usually do not), the test is found in the module's test sources by its class and method, and
+the editor opens at the method (or at its class where the method is not found).
+
+A failed test's detail shows its message, its expected and actual values where the failure carries them, and
+its stack trace with clickable links: every frame and file path opens in the editor at its line, as in the
+Run and Debug consoles. An `assertEquals` failure adds **Click to see difference**, which opens the same
+diff view as Compare Files on the expected and actual strings, titled "Expected" and "Actual".
 
 ### MCP server for coding agents
 

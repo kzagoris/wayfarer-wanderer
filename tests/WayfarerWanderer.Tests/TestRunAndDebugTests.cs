@@ -1,0 +1,840 @@
+using System.Text.Json;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using ModelContextProtocol.Client;
+using Passenger.Core;
+using Passenger.Editor;
+using Passenger.Text;
+using WayfarerWanderer.App;
+using WayfarerWanderer.App.Mcp;
+using WayfarerWanderer.App.Testing;
+using WayfarerWanderer.Jvm;
+
+namespace WayfarerWanderer.Tests;
+
+/// <summary>Step 3a: test and <c>main</c> discovery, package and multi-target selectors, JUnit result details,
+/// running and debugging one test on the Maven and Gradle fixtures, and the gutter run marks.</summary>
+[Collection(JvmTrustCollection.Name)]
+public sealed class TestRunAndDebugTests
+{
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    // ---- discovery ----
+
+    [Fact]
+    public void DiscoversJavaTestClassesMethodsAndNestedTests()
+    {
+        const string text = """
+            package demo;
+
+            import org.junit.jupiter.api.*;
+            class GreetingTest {
+                @Test void greets() {}
+                @ParameterizedTest void adds(int x) {}
+                @RepeatedTest(3) void repeats() {}
+                @Nested class Inner {
+                    @Test void nestedOne() {}
+                }
+                @Test void afterNested() {}
+            }
+            """;
+        IReadOnlyList<JunitTestClassSource> classes = JunitTestDiscovery.ScanClasses("app", "GreetingTest.java", text, kotlin: false);
+        Assert.Equal(
+            [("demo.GreetingTest", 4), ("demo.GreetingTest$Inner", 8)],
+            classes.Select(c => (c.ClassName, c.Line)).ToArray());
+
+        IReadOnlyList<JunitTestSource> methods = JunitTestDiscovery.Scan("app", "GreetingTest.java", text, kotlin: false);
+        Assert.Equal(
+            [
+                ("demo.GreetingTest", "greets", 5),
+                ("demo.GreetingTest", "adds", 6),
+                ("demo.GreetingTest", "repeats", 7),
+                ("demo.GreetingTest$Inner", "nestedOne", 9),
+                ("demo.GreetingTest", "afterNested", 11),
+            ],
+            methods.Select(m => (m.ClassName, m.MethodName, m.Line)).ToArray());
+    }
+
+    [Fact]
+    public void DiscoversKotlinTestClassesAndMethods()
+    {
+        const string text = """
+            package demo
+
+            import org.junit.jupiter.api.Test
+
+            class GreetingTest {
+                @Test
+                fun greets() {
+                }
+
+                @Test
+                fun adds() {
+                }
+            }
+            """;
+        IReadOnlyList<JunitTestClassSource> classes = JunitTestDiscovery.ScanClasses("app", "GreetingTest.kt", text, kotlin: true);
+        Assert.Equal([("demo.GreetingTest", 5)], classes.Select(c => (c.ClassName, c.Line)).ToArray());
+
+        IReadOnlyList<JunitTestSource> methods = JunitTestDiscovery.Scan("app", "GreetingTest.kt", text, kotlin: true);
+        Assert.Equal(
+            [("demo.GreetingTest", "greets", 7), ("demo.GreetingTest", "adds", 11)],
+            methods.Select(m => (m.ClassName, m.MethodName, m.Line)).ToArray());
+    }
+
+    [Fact]
+    public void DiscoversJavaMains()
+    {
+        const string text = """
+            package demo;
+
+            public class App {
+                public static void main(String[] args) {
+                }
+
+                void helper() {
+                }
+            }
+
+            class Other {
+                void main() {
+                }
+            }
+            """;
+        IReadOnlyList<JunitMainSource> mains = JunitTestDiscovery.ScanMains("app", "App.java", text, kotlin: false);
+        Assert.Equal(
+            [("demo.App", 4), ("demo.Other", 12)],
+            mains.Select(m => (m.ClassName, m.Line)).ToArray());
+    }
+
+    [Fact]
+    public void DiscoversKotlinMainsTopLevelAndJvmStatic()
+    {
+        const string text = """
+            package demo
+
+            class App {
+                companion object {
+                    @JvmStatic
+                    fun main(args: Array<String>) {
+                    }
+                }
+            }
+
+            object Solo {
+                @JvmStatic fun main() {
+                }
+            }
+            """;
+        IReadOnlyList<JunitMainSource> mains = JunitMainDiscovery.Scan("app", "App.kt", text, kotlin: true);
+        Assert.Equal(
+            [("demo.App", 6), ("demo.Solo", 12)],
+            mains.Select(m => (m.ClassName, m.Line)).ToArray());
+
+        const string topLevel = """
+            package demo
+
+            fun main(args: Array<String>) {
+            }
+            """;
+        IReadOnlyList<JunitMainSource> facade = JunitMainDiscovery.Scan("app", "Main.kt", topLevel, kotlin: true);
+        Assert.Equal([("demo.MainKt", 3)], facade.Select(m => (m.ClassName, m.Line)).ToArray());
+    }
+
+    // ---- selectors and debug build requests ----
+
+    [Fact]
+    public void PackageAndMultiTargetSelectorsWriteMavenAndGradleArguments()
+    {
+        TestSelector mavenPackage = TestSelector.ForPackage(JvmBuildSystem.Maven, "app", "demo");
+        Assert.Equal(TestSelectorScope.Package, mavenPackage.Scope);
+        Assert.Equal(["-Dtest=demo.**.*"], mavenPackage.Arguments());
+
+        TestSelector gradlePackage = TestSelector.ForPackage(JvmBuildSystem.Gradle, "app", "demo");
+        Assert.Equal(["--tests", "demo.*"], gradlePackage.Arguments());
+
+        TestTarget[] targets =
+        [
+            new("demo.Alpha", "one"),
+            new("demo.Alpha", "two"),
+            new("demo.Beta", "three"),
+            new("demo.Gamma"),
+        ];
+        TestSelector mavenMulti = TestSelector.ForTargets(JvmBuildSystem.Maven, "app", targets);
+        Assert.Equal(TestSelectorScope.Multi, mavenMulti.Scope);
+        Assert.Equal(["-Dtest=demo.Alpha#one+two,demo.Beta#three,demo.Gamma"], mavenMulti.Arguments());
+
+        TestSelector gradleMulti = TestSelector.ForTargets(JvmBuildSystem.Gradle, "app", targets);
+        Assert.Equal(
+            ["--tests", "demo.Alpha.one", "--tests", "demo.Alpha.two", "--tests", "demo.Beta.three", "--tests", "demo.Gamma"],
+            gradleMulti.Arguments());
+    }
+
+    [Fact]
+    public void DebugBuildRequestsCarryTheJdwpPortForBothTools()
+    {
+        string root = Directory.CreateTempSubdirectory("wayfarer test selector ").FullName;
+        try
+        {
+            TestSelector maven = TestSelector.ForMethod(JvmBuildSystem.Maven, "app", "demo.AppTest", "greets");
+            TestInvocation mavenInvocation = new(root, root, maven);
+            IReadOnlyList<string> mavenArgs = mavenInvocation.BuildRequest(debugPort: 5005).AdditionalArguments;
+            Assert.Contains(mavenArgs, arg => arg.Contains(
+                "-Dmaven.surefire.debug=-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=127.0.0.1:5005", StringComparison.Ordinal));
+            Assert.Contains("-DforkCount=1", mavenArgs);
+            Assert.Contains("-DreuseForks=true", mavenArgs);
+            Assert.DoesNotContain("-DreuseForks=false", mavenArgs);
+            Assert.DoesNotContain(mavenArgs, arg => arg.Contains("testDebugPort", StringComparison.Ordinal));
+
+            TestSelector gradle = TestSelector.ForMethod(JvmBuildSystem.Gradle, "app", "demo.AppTest", "greets");
+            TestInvocation gradleInvocation = new(root, root, gradle);
+            IReadOnlyList<string> gradleArgs = gradleInvocation.BuildRequest(debugPort: 5006).AdditionalArguments;
+            Assert.Contains("-Dwayfarer.testDebugPort=5006", gradleArgs);
+            Assert.Contains(gradleArgs, arg => arg.EndsWith("test-reports.gradle", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ReadsDurationBaseMethodExpectedActualAndModule()
+    {
+        using var xml = new StringReader("""
+            <testsuite name="demo.AppTest">
+              <testcase classname="demo.AppTest" name="adds(int)[1]" time="0.25">
+                <failure message="expected: &lt;42&gt; but was: &lt;41&gt;">details</failure>
+              </testcase>
+              <testcase classname="demo.AppTest" name="adds(int)[2]" time="0.5">
+                <failure message="org.opentest4j.AssertionFailedError: expected:&lt;seven&gt; but was:&lt;six&gt;">details</failure>
+              </testcase>
+              <testcase classname="demo.AppTest" name="repeats[3]" time="0.125"/>
+            </testsuite>
+            """);
+        IReadOnlyList<JunitCase> cases = JunitResults.Read(xml, "app");
+        Assert.Equal(3, cases.Count);
+
+        Assert.Equal("adds", cases[0].MethodName);
+        Assert.Equal(TimeSpan.FromSeconds(0.25), cases[0].Duration);
+        Assert.Equal("42", cases[0].Expected);
+        Assert.Equal("41", cases[0].Actual);
+        Assert.Equal("app", cases[0].Module);
+
+        Assert.Equal("adds", cases[1].BaseMethodName);
+        Assert.Equal("seven", cases[1].Expected);
+        Assert.Equal("six", cases[1].Actual);
+
+        Assert.Equal("repeats", cases[2].BaseMethodName);
+        Assert.Equal(TestOutcome.Passed, cases[2].Outcome);
+        Assert.Null(cases[2].Expected);
+    }
+
+    private static string ReportXml(string className, string method) =>
+        $"<testsuite name=\"{className}\"><testcase classname=\"{className}\" name=\"{method}\" time=\"0.01\"/></testsuite>";
+
+    [Fact]
+    public void MavenReportsRecoverTheirOriginatingModule()
+    {
+        string root = Directory.CreateTempSubdirectory("wayfarer maven modules ").FullName;
+        try
+        {
+            string appRoot = Path.Combine(root, "app");
+            string coreRoot = Path.Combine(root, "core");
+            TestInvocation invocation = new(Path.Combine(root, ".wayfarer", "test-results"), root,
+                TestSelector.ForModule(JvmBuildSystem.Maven, string.Empty),
+                [("app", appRoot), ("core", coreRoot)]);
+            string appReports = Path.Combine(appRoot, "target", "surefire-reports");
+            string coreReports = Path.Combine(coreRoot, "target", "surefire-reports");
+            Directory.CreateDirectory(appReports);
+            Directory.CreateDirectory(coreReports);
+            string suffix = invocation.Id.ToString("N");
+            File.WriteAllText(Path.Combine(appReports, $"TEST-example.AppTest-wayfarer-{suffix}.xml"), ReportXml("example.AppTest", "greets"));
+            File.WriteAllText(Path.Combine(coreReports, $"TEST-example.CoreTest-wayfarer-{suffix}.xml"), ReportXml("example.CoreTest", "works"));
+
+            Assert.Equal(
+                [("example.AppTest", "app"), ("example.CoreTest", "core")],
+                invocation.ReadAvailableCases().Select(c => (c.ClassName, c.Module)).OrderBy(pair => pair.Item1, StringComparer.Ordinal).ToArray());
+            // Complete copies the reports into the invocation folder, where their module folder is lost: the
+            // originating module is recovered from the source path each copy came from.
+            Assert.Equal(
+                [("example.AppTest", "app"), ("example.CoreTest", "core")],
+                invocation.Complete(0).Cases.Select(c => (c.ClassName, c.Module)).OrderBy(pair => pair.Item1, StringComparer.Ordinal).ToArray());
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void GradleReportsRecoverTheirOriginatingModule()
+    {
+        string root = Directory.CreateTempSubdirectory("wayfarer gradle modules ").FullName;
+        try
+        {
+            string appRoot = Path.Combine(root, "app");
+            Directory.CreateDirectory(appRoot);
+            TestInvocation invocation = new(Path.Combine(root, ".wayfarer", "test-results"), root,
+                TestSelector.ForModule(JvmBuildSystem.Gradle, string.Empty),
+                [(".", root), ("app", appRoot)]);
+            string appReports = Path.Combine(invocation.ReportDirectory, "app", "test");
+            string rootReports = Path.Combine(invocation.ReportDirectory, "test");
+            Directory.CreateDirectory(appReports);
+            Directory.CreateDirectory(rootReports);
+            File.WriteAllText(Path.Combine(appReports, "TEST-example.AppTest.xml"), ReportXml("example.AppTest", "greets"));
+            File.WriteAllText(Path.Combine(rootReports, "TEST-example.RootTest.xml"), ReportXml("example.RootTest", "works"));
+
+            Assert.Equal(
+                [("example.AppTest", "app"), ("example.RootTest", ".")],
+                invocation.ReadAvailableCases().Select(c => (c.ClassName, c.Module)).OrderBy(pair => pair.Item1, StringComparer.Ordinal).ToArray());
+            Assert.Equal(
+                [("example.AppTest", "app"), ("example.RootTest", ".")],
+                invocation.Complete(0).Cases.Select(c => (c.ClassName, c.Module)).OrderBy(pair => pair.Item1, StringComparer.Ordinal).ToArray());
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void CaretResolvesToTheInnermostContainingDeclaration()
+    {
+        const string text = """
+            package demo;
+
+            class SampleTest {
+                @Test
+                void first() {
+                    int x = 1;
+                }
+                void helper() {
+                    int y = 2;
+                }
+                @Test
+                void second() {
+                }
+                // still inside the class, after the last test
+            }
+            """;
+        int LineOf(string needle)
+        {
+            string[] lines = text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+            return Array.FindIndex(lines, line => line.Contains(needle, StringComparison.Ordinal));
+        }
+        RunMarkColumn column = new(() => ("SampleTest.java", text, "app"), _ => null);
+        column.Rescan();
+
+        // Inside a test method (and on its leading annotation): that method.
+        Assert.Equal("first", column.AtCaret(LineOf("int x"))?.MethodName);
+        Assert.Equal(RunMarkKind.TestMethod, column.AtCaret(LineOf("@Test"))?.Kind);
+        Assert.Equal("first", column.AtCaret(LineOf("@Test"))?.MethodName);
+        // Inside a non-test helper between two tests: the enclosing class, not the preceding test.
+        RunMark? inHelper = column.AtCaret(LineOf("int y"));
+        Assert.Equal(RunMarkKind.TestClass, inHelper?.Kind);
+        Assert.Equal("demo.SampleTest", inHelper?.ClassName);
+        // In the class body after a test: the class again.
+        Assert.Equal(RunMarkKind.TestClass, column.AtCaret(LineOf("still inside the class"))?.Kind);
+        Assert.Equal(RunMarkKind.TestClass, column.AtCaret(LineOf("class SampleTest"))?.Kind);
+    }
+
+    // ---- real Maven and Gradle fixtures: run one method, one class, debug one test ----
+
+    [AvaloniaFact]
+    public async Task MavenRunsOneMethodOneClassAndDebugsOneTest()
+    {
+        await RunAndDebugFixtureAsync("maven-layouts", assertLine: 11);
+    }
+
+    [AvaloniaFact]
+    public async Task GradleRunsOneMethodOneClassAndDebugsOneTest()
+    {
+        await RunAndDebugFixtureAsync("gradle-layouts", assertLine: 12);
+    }
+
+    private async Task RunAndDebugFixtureAsync(string fixture, int assertLine)
+    {
+        string folder = WorkspaceImportTests.Copy(fixture);
+        if (!OperatingSystem.IsWindows())
+        {
+            foreach (string wrapper in new[] { "mvnw", "gradlew" })
+            {
+                string path = Path.Combine(folder, wrapper);
+                if (File.Exists(path))
+                {
+                    File.SetUnixFileMode(path,
+                        UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                        UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
+                        UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+                }
+            }
+        }
+        if (fixture == "gradle-layouts")
+        {
+            RelaxGradleLayoutJdks(folder);
+        }
+        WorkspaceTrust.Trust(folder);
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.Width = 1200;
+        window.Height = 800;
+        window.Show();
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+        limit.CancelAfter(TimeSpan.FromMinutes(8));
+        CancellationToken cancel = limit.Token;
+        try
+        {
+            await window.OpenWorkspaceAsync(folder, cancel);
+            ProjectSession session = window.Session ?? throw new InvalidOperationException("No project session");
+            WorkspaceSnapshot? snapshot = session.Snapshot;
+            if (snapshot is null)
+            {
+                try
+                {
+                    snapshot = await session.ImportAsync(cancel);
+                }
+                catch (Exception importFailure)
+                {
+                    throw new InvalidOperationException(
+                        $"No imported snapshot: {importFailure} Build: {string.Join(", ", window.BuildTool.Output)}");
+                }
+            }
+            WorkspaceSnapshot imported = snapshot!;
+            string testPath = Path.Combine(folder, "app", "src", "test", "java", "example", "app", "AppTest.java");
+            Assert.True(File.Exists(testPath), testPath);
+
+            // Run one method, with live progress as its suite lands.
+            List<IReadOnlyList<JunitCase>> progress = [];
+            object gate = new();
+            TestRunResult byMethod = await session.RunTestsAsync(
+                TestSelector.ForMethod(imported.BuildSystem, "app", "example.app.AppTest", "greets"),
+                cases =>
+                {
+                    lock (gate)
+                    {
+                        progress.Add(cases);
+                    }
+                },
+                cancel);
+            Assert.Equal(0, byMethod.ExitCode);
+            Assert.Contains(byMethod.Cases, c => c.ClassName == "example.app.AppTest" && c.BaseMethodName == "greets" && c.Outcome == TestOutcome.Passed);
+            lock (gate)
+            {
+                Assert.Contains(progress, batch => batch.Any(c => c.BaseMethodName == "greets"));
+            }
+            Assert.Equal(TestOutcome.Passed, session.TestOutcomeFor("example.app.AppTest", "greets"));
+            Assert.Equal(TestOutcome.Passed, session.TestOutcomeForClass("example.app.AppTest"));
+
+            // Run the whole class.
+            TestRunResult byClass = await session.RunTestsAsync(
+                TestSelector.ForClass(imported.BuildSystem, "app", "example.app.AppTest"), cancellationToken: cancel);
+            Assert.Equal(0, byClass.ExitCode);
+            Assert.Contains(byClass.Cases, c => c.Outcome == TestOutcome.Passed);
+
+            // Debug the one test, stopping inside it, then run to completion.
+            session.Breakpoints.Add(new WayfarerWanderer.App.Debugging.LineBreakpoint(testPath, assertLine - 1));
+            Task<TestRunResult> debugRun = session.DebugTestAsync(
+                TestSelector.ForMethod(imported.BuildSystem, "app", "example.app.AppTest", "greets"), cancel);
+            _ = debugRun.ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+            DateTime deadline = DateTime.UtcNow.AddMinutes(3);
+            while (!session.IsPaused && !debugRun.IsCompleted && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(200, cancel);
+            }
+            Assert.True(session.IsPaused,
+                $"{session.LastDebugError} {string.Join(", ", window.BuildTool.Output)}");
+            Assert.Contains(session.LastPause!.Frames, frame =>
+                frame.Path is not null && PathNames.Same(frame.Path, testPath) && frame.Line == assertLine);
+            await session.ResumeAsync(debug => debug.ContinueAsync());
+            TestRunResult debugged = await debugRun.WaitAsync(cancel);
+            Assert.True(debugged.Cases.Any(c => c.BaseMethodName == "greets" && c.Outcome == TestOutcome.Passed),
+                string.Join(", ", window.BuildTool.Output));
+            Assert.False(session.IsRunning);
+        }
+        finally
+        {
+            if (window.Session is { } running)
+            {
+                await running.CancelAsync();
+            }
+            window.Close();
+            WorkspaceTrust.TakeBack(folder);
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    /// <summary>The gradle-layouts fixture pins exact JDKs (daemon 24, app 22, core 8) this machine need not have:
+    /// the copy's pins are relaxed to the JDK on PATH, which compiles the same sources, so the run and debug
+    /// exercise Gradle itself rather than the machine's JDK shelf.</summary>
+    internal static void RelaxGradleLayoutJdks(string folder)
+    {
+        int feature = RelaxedJdkFeature();
+        string daemonCriteria = Path.Combine(folder, "gradle", "gradle-daemon-jvm.properties");
+        Directory.CreateDirectory(Path.GetDirectoryName(daemonCriteria)!);
+        File.WriteAllText(daemonCriteria, $"toolchainVersion={feature}\n");
+        foreach (string buildFile in new[]
+        {
+            Path.Combine(folder, "app", "build.gradle.kts"),
+            Path.Combine(folder, "core", "build.gradle"),
+        })
+        {
+            if (!File.Exists(buildFile))
+            {
+                continue;
+            }
+            string text = File.ReadAllText(buildFile);
+            text = System.Text.RegularExpressions.Regex.Replace(text, @"JavaLanguageVersion\.of\(\d+\)", $"JavaLanguageVersion.of({feature})");
+            File.WriteAllText(buildFile, text);
+        }
+    }
+
+    /// <summary>The JDK feature the relaxed copy pins: 26 when a JDK 26 is installed (Gradle's Groovy cannot run
+    /// build scripts on a newer JVM than its daemon supports, and this machine's PATH Java is newer), else the
+    /// PATH JDK's own feature.</summary>
+    private static int RelaxedJdkFeature()
+    {
+        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        foreach (string root in new[]
+        {
+            Path.Combine(home, ".local", "share", "mise", "installs", "java"),
+            Path.Combine(home, ".sdkman", "candidates", "java"),
+        })
+        {
+            if (Directory.Exists(root) && Directory.EnumerateDirectories(root).Any(dir =>
+                    Path.GetFileName(dir).Contains("-26", StringComparison.Ordinal)
+                    || Path.GetFileName(dir).Contains("26.", StringComparison.Ordinal)
+                    || Path.GetFileName(dir).EndsWith("26", StringComparison.Ordinal)))
+            {
+                return 26;
+            }
+        }
+        int onPath = InstalledJdkFeature();
+        return onPath > 26 ? 26 : onPath;
+    }
+
+    private static int InstalledJdkFeature()
+    {
+        if (JdkScanner.OnPath() is { } home)
+        {
+            string release = Path.Combine(home, "release");
+            if (File.Exists(release))
+            {
+                foreach (string line in File.ReadLines(release))
+                {
+                    if (line.StartsWith("JAVA_VERSION=", StringComparison.Ordinal))
+                    {
+                        string version = line["JAVA_VERSION=".Length..].Trim('"');
+                        string head = version.Split('.')[0];
+                        if (int.TryParse(head, out int major))
+                        {
+                            return major == 1 ? 8 : major;
+                        }
+                    }
+                }
+            }
+        }
+        int[] known = [.. JdkEnvironment.Current.Registry.All().Select(jdk => jdk.Feature)];
+        return known.Length > 0 ? known.Max() : 21;
+    }
+
+    [AvaloniaFact]
+    public async Task McpTestsRunWithDebugPausesAtTheBreakpointThenContinues()
+    {
+        string folder = WorkspaceImportTests.Copy("maven-layouts");
+        if (!OperatingSystem.IsWindows() && File.Exists(Path.Combine(folder, "mvnw")))
+        {
+            File.SetUnixFileMode(Path.Combine(folder, "mvnw"),
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
+                UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+        }
+        WorkspaceTrust.Trust(folder);
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.AgentsUnattended = true;
+        window.Width = 1200;
+        window.Height = 800;
+        window.Show();
+        try
+        {
+            await window.OpenWorkspaceAsync(folder, Cancel);
+            await using McpClient agent = await McpWindowTests.ConnectAsync(window);
+            const string testRel = "app/src/test/java/example/app/AppTest.java";
+            await McpWindowTests.CallAsync(agent, McpTools.BreakpointSet, new()
+            {
+                ["path"] = testRel,
+                ["line"] = 11,
+            });
+
+            ModelContextProtocol.Protocol.CallToolResult debugged = await McpWindowTests.CallAsync(agent, McpTools.TestsRun, new()
+            {
+                ["filter"] = "example.app.AppTest#greets",
+                ["debug"] = true,
+            }, TimeSpan.FromMinutes(3));
+            JsonElement debugJson = McpWindowTests.Json(debugged);
+            string summary = debugJson.GetProperty("summary").GetString() ?? string.Empty;
+            Assert.Contains("paused at", summary, StringComparison.Ordinal);
+            Assert.Contains("AppTest.java:11", summary, StringComparison.Ordinal);
+
+            ModelContextProtocol.Protocol.CallToolResult continued = await McpWindowTests.CallAsync(agent, McpTools.DebugContinue, new()
+            {
+                ["waitSeconds"] = 60,
+            }, TimeSpan.FromMinutes(2));
+            Assert.Equal("idle", McpWindowTests.Json(continued).GetProperty("state").GetString());
+
+            await McpWindowTests.CallAsync(agent, McpTools.BreakpointSet, new()
+            {
+                ["path"] = testRel,
+                ["line"] = 11,
+                ["remove"] = true,
+            });
+            ModelContextProtocol.Protocol.CallToolResult plain = await McpWindowTests.CallAsync(agent, McpTools.TestsRun, new()
+            {
+                ["filter"] = "example.app.AppTest#greets",
+            }, TimeSpan.FromMinutes(3));
+            Assert.True(McpWindowTests.Json(plain).GetProperty("passed").GetInt32() >= 1, McpWindowTests.Text(plain));
+        }
+        finally
+        {
+            window.Close();
+            WorkspaceTrust.TakeBack(folder);
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    // ---- stopping a test debug: during compilation, during attachment, while paused ----
+
+    private async Task<(EditorWindow Window, string Folder, ProjectSession Session, WorkspaceSnapshot Snapshot)> OpenDebugFixtureAsync(
+        string fixture, CancellationToken cancel)
+    {
+        string folder = WorkspaceImportTests.Copy(fixture);
+        if (!OperatingSystem.IsWindows())
+        {
+            foreach (string wrapper in new[] { "mvnw", "gradlew" })
+            {
+                string path = Path.Combine(folder, wrapper);
+                if (File.Exists(path))
+                {
+                    File.SetUnixFileMode(path,
+                        UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                        UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
+                        UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+                }
+            }
+        }
+        WorkspaceTrust.Trust(folder);
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.Width = 1200;
+        window.Height = 800;
+        window.Show();
+        await window.OpenWorkspaceAsync(folder, cancel);
+        ProjectSession session = window.Session ?? throw new InvalidOperationException("No project session");
+        WorkspaceSnapshot snapshot = session.Snapshot ?? await session.ImportAsync(cancel);
+        return (window, folder, session, snapshot);
+    }
+
+    private static async Task CloseDebugFixtureAsync(EditorWindow window, string folder)
+    {
+        if (window.Session is { } running)
+        {
+            await running.CancelAsync();
+        }
+        window.Close();
+        WorkspaceTrust.TakeBack(folder);
+        Directory.Delete(folder, recursive: true);
+    }
+
+    private static async Task<(TestRunResult? Result, bool Cancelled)> AwaitDebugRunAsync(Task<TestRunResult> run, CancellationToken cancel)
+    {
+        try
+        {
+            TestRunResult result = await run.WaitAsync(TimeSpan.FromMinutes(3), cancel);
+            return (result, result.WasCancelled);
+        }
+        catch (OperationCanceledException)
+        {
+            return (null, true);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task DebugTestStoppedDuringCompilationReleasesTheWorkspace()
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+        limit.CancelAfter(TimeSpan.FromMinutes(6));
+        CancellationToken cancel = limit.Token;
+        (EditorWindow window, string folder, ProjectSession session, WorkspaceSnapshot snapshot) =
+            await OpenDebugFixtureAsync("maven-layouts", cancel);
+        try
+        {
+            using var stop = new CancellationTokenSource();
+            Task<TestRunResult> debugRun = session.DebugTestAsync(
+                TestSelector.ForMethod(snapshot.BuildSystem, "app", "example.app.AppTest", "greets"), stop.Token);
+            _ = debugRun.ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+            // The operation is reserved from the start of the debug lifecycle, before any attach: IsRunning
+            // already stands while the build compiles, and a second command is refused.
+            await Until(() => session.IsRunning, cancel);
+            await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                await session.BuildModuleAsync("app", "classes", cancel));
+            stop.Cancel();
+            (TestRunResult? result, bool cancelled) = await AwaitDebugRunAsync(debugRun, cancel);
+            Assert.True(cancelled || result is null);
+            if (result is not null)
+            {
+                Assert.True(result.WasCancelled);
+            }
+            Assert.False(session.IsRunning);
+            Assert.False(session.IsTestRunActive);
+            Assert.False(session.IsDebugging);
+        }
+        finally
+        {
+            await CloseDebugFixtureAsync(window, folder);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task DebugTestStoppedDuringAttachmentReleasesTheWorkspace()
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+        limit.CancelAfter(TimeSpan.FromMinutes(6));
+        CancellationToken cancel = limit.Token;
+        (EditorWindow window, string folder, ProjectSession session, WorkspaceSnapshot snapshot) =
+            await OpenDebugFixtureAsync("maven-layouts", cancel);
+        try
+        {
+            string testPath = Path.Combine(folder, "app", "src", "test", "java", "example", "app", "AppTest.java");
+            session.Breakpoints.Add(new WayfarerWanderer.App.Debugging.LineBreakpoint(testPath, 10));
+            Task<TestRunResult> debugRun = session.DebugTestAsync(
+                TestSelector.ForMethod(snapshot.BuildSystem, "app", "example.app.AppTest", "greets"));
+            _ = debugRun.ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+            // The debug loop stands (IsDebugging) from the attach attempt's first moment, well before the
+            // session is ready: stop there and expect both sides to be cleaned up promptly.
+            await Until(() => session.IsDebugging, cancel);
+            await session.CancelAsync();
+            (TestRunResult? result, bool cancelled) = await AwaitDebugRunAsync(debugRun, cancel);
+            Assert.True(cancelled || result is null);
+            Assert.False(session.IsRunning);
+            Assert.False(session.IsTestRunActive);
+            Assert.False(session.IsDebugging);
+            Assert.False(session.IsPaused);
+        }
+        finally
+        {
+            await CloseDebugFixtureAsync(window, folder);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task DebugTestStoppedWhilePausedReleasesTheWorkspace()
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+        limit.CancelAfter(TimeSpan.FromMinutes(6));
+        CancellationToken cancel = limit.Token;
+        (EditorWindow window, string folder, ProjectSession session, WorkspaceSnapshot snapshot) =
+            await OpenDebugFixtureAsync("maven-layouts", cancel);
+        try
+        {
+            string testPath = Path.Combine(folder, "app", "src", "test", "java", "example", "app", "AppTest.java");
+            session.Breakpoints.Add(new WayfarerWanderer.App.Debugging.LineBreakpoint(testPath, 10));
+            Task<TestRunResult> debugRun = session.DebugTestAsync(
+                TestSelector.ForMethod(snapshot.BuildSystem, "app", "example.app.AppTest", "greets"));
+            _ = debugRun.ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+            await Until(() => session.IsPaused, cancel);
+            await session.CancelAsync();
+            (TestRunResult? result, bool cancelled) = await AwaitDebugRunAsync(debugRun, cancel);
+            Assert.True(cancelled || result is null, "stopping a paused test debug reports the run cancelled");
+            Assert.False(session.IsRunning);
+            Assert.False(session.IsTestRunActive);
+            Assert.False(session.IsDebugging);
+            Assert.False(session.IsPaused);
+        }
+        finally
+        {
+            await CloseDebugFixtureAsync(window, folder);
+        }
+    }
+
+    private static async Task Until(Func<bool> holds, CancellationToken cancel)
+    {
+        DateTime deadline = DateTime.UtcNow.AddMinutes(3);
+        while (!holds())
+        {
+            Assert.True(DateTime.UtcNow < deadline && !cancel.IsCancellationRequested, "condition never became true");
+            await Task.Delay(25, cancel);
+        }
+    }
+
+    // ---- gutter run marks ----
+
+    [AvaloniaFact]
+    public async Task GutterMarksAppearOnTestAndMainFilesUpdateWithOutcomesAndOfferRunAndDebug()
+    {
+        string folder = WorkspaceImportTests.Copy("maven-layouts");
+        if (!OperatingSystem.IsWindows() && File.Exists(Path.Combine(folder, "mvnw")))
+        {
+            File.SetUnixFileMode(Path.Combine(folder, "mvnw"),
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
+                UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+        }
+        WorkspaceTrust.Trust(folder);
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.Width = 1200;
+        window.Height = 800;
+        window.Show();
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+        limit.CancelAfter(TimeSpan.FromMinutes(4));
+        CancellationToken cancel = limit.Token;
+        try
+        {
+            await window.OpenWorkspaceAsync(folder, cancel);
+            ProjectSession session = window.Session ?? throw new InvalidOperationException("No project session");
+
+            string testPath = Path.Combine(folder, "app", "src", "test", "java", "example", "app", "AppTest.java");
+            window.OpenSource(testPath);
+            RunMark? classMark = window.RunMarks.Marks.FirstOrDefault(m => m.Kind == RunMarkKind.TestClass);
+            RunMark? methodMark = window.RunMarks.Marks.FirstOrDefault(m => m.Kind == RunMarkKind.TestMethod);
+            Assert.NotNull(classMark);
+            Assert.NotNull(methodMark);
+            Assert.Equal("AppTest", classMark.Label);
+            Assert.Equal("AppTest.greets()", methodMark.Label);
+
+            string mainPath = Path.Combine(folder, "app", "src", "main", "java", "example", "app", "App.java");
+            window.OpenSource(mainPath);
+            Assert.Contains(window.RunMarks.Marks, m => m.Kind == RunMarkKind.Main && m.Label == "App.main()");
+
+            // Outcomes recorded by a run recolour the marks (read back through the session the column asks).
+            session.RecordTestCases([new JunitCase("example.app.AppTest", "greets", TestOutcome.Failed, "boom")]);
+            Assert.Equal(TestOutcome.Failed, session.TestOutcomeFor("example.app.AppTest", "greets"));
+            Assert.Equal(TestOutcome.Failed, session.TestOutcomeForClass("example.app.AppTest"));
+
+            // A press on the method mark offers its Run and Debug.
+            window.OpenSource(testPath);
+            RunMark mark = Assert.Single(window.RunMarks.Marks, m => m.Kind == RunMarkKind.TestMethod);
+            GutterAnswer answer = window.RunMarks.Press(new GutterPress(
+                new GutterClick(mark.Line, KeyModifiers.None, new Point(4, 4), Context: false), X: 0, Width: 20));
+            Assert.Equal(GutterAnswer.Taken, answer);
+            Assert.NotNull(window.RunMarkMenu);
+            string[] headers = [.. window.RunMarkMenu!.Items.OfType<MenuItem>().Select(item => item.Header?.ToString() ?? string.Empty)];
+            Assert.Equal(["Run 'AppTest.greets()'", "Debug 'AppTest.greets()'"], headers);
+
+            // Run/Debug at the caret names the test method it stands in.
+            window.Editor.GoTo(new TextPosition(10, 0));
+            Assert.Equal("Run 'AppTest.greets()'", window.Actions[WayfarerWanderer.App.EditorActions.RunTests].TitleNow?.Invoke());
+            Assert.Equal("Debug 'AppTest.greets()'", window.Actions[WayfarerWanderer.App.EditorActions.DebugTests].TitleNow?.Invoke());
+            Assert.Equal("AppTest.greets()", window.ResolveCaretTarget()?.Label);
+        }
+        finally
+        {
+            if (window.Session is { } running)
+            {
+                await running.CancelAsync();
+            }
+            window.Close();
+            WorkspaceTrust.TakeBack(folder);
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+}

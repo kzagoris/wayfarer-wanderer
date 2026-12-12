@@ -1,0 +1,419 @@
+using System.Net;
+using System.Net.Sockets;
+using WayfarerWanderer.Jvm;
+
+namespace WayfarerWanderer.App;
+
+/// <summary>Running and debugging JUnit tests for a session: live progress from the reports as suites finish, and the
+/// latest outcome of every test run (the gutter run marks colour themselves from it).</summary>
+public sealed partial class ProjectSession
+{
+    private readonly object testOutcomesGate = new();
+    private readonly Dictionary<(string ClassName, string MethodName), TestOutcome> latestTestOutcomes = [];
+    private CancellationTokenSource? pendingTestDebug;
+    private volatile bool testRunActive;
+
+    /// <summary>The selector of the last test run in this session (run or debugged), for Rerun Tests and Run Until Failure.</summary>
+    public TestSelector? LastTestSelector { get; internal set; }
+
+    /// <summary>The cases of the last completed test run, for Rerun Failed Tests.</summary>
+    public IReadOnlyList<JunitCase> LastTestCases { get; private set; } = [];
+
+    /// <summary>Whether a test run (not a build or program run) is under way now, run or debugged, for Stop Tests.</summary>
+    public bool IsTestRunActive => testRunActive;
+
+    /// <summary>The latest outcome of every test that has run in this session, by class and base method name
+    /// (a nested class's <c>$</c> read as <c>.</c>).</summary>
+    public IReadOnlyDictionary<(string ClassName, string MethodName), TestOutcome> LatestTestOutcomes
+    {
+        get
+        {
+            lock (testOutcomesGate)
+            {
+                return new Dictionary<(string, string), TestOutcome>(latestTestOutcomes);
+            }
+        }
+    }
+
+    /// <summary>Raised on the UI thread when the latest test outcomes change, so gutter marks recolour at once.</summary>
+    public event Action? TestOutcomesChanged;
+
+    /// <summary>The last outcome of one test method, or null when it has not run in this session.</summary>
+    public TestOutcome? TestOutcomeFor(string className, string methodName)
+    {
+        lock (testOutcomesGate)
+        {
+            // TryGetValue, never GetValueOrDefault: a missing method must read as "not run" (null), not as
+            // (TestOutcome)0, which is Passed.
+            return latestTestOutcomes.TryGetValue((NormalizeClass(className), JunitResults.BaseMethodNameOf(methodName)), out TestOutcome outcome)
+                ? outcome
+                : null;
+        }
+    }
+
+    /// <summary>The aggregated outcome of a class's tests: failed when any failed, else passed when any passed, else
+    /// skipped when any ran; null when none has run in this session.</summary>
+    public TestOutcome? TestOutcomeForClass(string className)
+    {
+        string wanted = NormalizeClass(className);
+        lock (testOutcomesGate)
+        {
+            TestOutcome? best = null;
+            foreach (((string cls, string _), TestOutcome outcome) in latestTestOutcomes)
+            {
+                if (!string.Equals(cls, wanted, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                best = outcome switch
+                {
+                    TestOutcome.Failed => TestOutcome.Failed,
+                    TestOutcome.Passed => best == TestOutcome.Failed ? best : TestOutcome.Passed,
+                    _ => best ?? TestOutcome.Skipped,
+                };
+                if (best == TestOutcome.Failed)
+                {
+                    break;
+                }
+            }
+            return best;
+        }
+    }
+
+    private static string NormalizeClass(string className) => className.Replace('$', '.');
+
+    /// <summary>Records one batch of cases as the latest outcomes (within the batch, a failure outweighs a pass, so a
+    /// parameterized method that passed once and failed once reads failed) and tells the window.</summary>
+    internal void RecordTestCases(IReadOnlyList<JunitCase> cases)
+    {
+        if (cases.Count == 0)
+        {
+            return;
+        }
+        Dictionary<(string, string), TestOutcome?> batch = [];
+        foreach (JunitCase test in cases)
+        {
+            var key = (NormalizeClass(test.ClassName), test.BaseMethodName);
+            batch[key] = CombineOutcomes(batch.GetValueOrDefault(key), test.Outcome);
+        }
+        lock (testOutcomesGate)
+        {
+            foreach ((var key, TestOutcome? outcome) in batch)
+            {
+                latestTestOutcomes[key] = outcome!.Value;
+            }
+        }
+        OnUi(() => TestOutcomesChanged?.Invoke());
+    }
+
+    /// <summary>Two outcomes of one method combined: a failure outweighs everything, a pass outweighs a skip, and
+    /// with no prior outcome the new one stands as it is (a skipped-only method reads Skipped, never Passed).</summary>
+    private static TestOutcome CombineOutcomes(TestOutcome? prior, TestOutcome next) =>
+        prior == TestOutcome.Failed || next == TestOutcome.Failed ? TestOutcome.Failed
+        : prior == TestOutcome.Passed || next == TestOutcome.Passed ? TestOutcome.Passed
+        : next;
+
+    /// <summary>Runs the tests <paramref name="selector"/> selects, reporting each suite's cases through
+    /// <paramref name="onProgress"/> as its report lands (and in the Tests window), and the whole run at the end.</summary>
+    public async Task<TestRunResult> RunTestsAsync(
+        TestSelector selector,
+        Action<IReadOnlyList<JunitCase>>? onProgress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(selector);
+        WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(cancellationToken);
+        TestInvocation invocation = new(Path.Combine(Root, ".wayfarer", "test-results"), Root, selector,
+            [.. snapshot.Modules.Select(module => (module.Id, module.Root))]);
+        invocation.Prepare();
+        JvmBuildRequest request = invocation.BuildRequest();
+        // A module's tests alone: a Gradle root project's `test --tests X` would otherwise run in every subproject, and
+        // fail in each where the filter matches nothing.
+        request = request with { Module = request.Module.Length == 0 ? request.Module : JvmBuild.ModuleOnly(snapshot, request.Module) };
+        CancellationTokenSource running = BeginOperation(cancellationToken);
+        testRunActive = true;
+        LastTestSelector = selector;
+        OnUi(() => TestWindow.Reset());
+        ProcessResult process;
+        bool cancelled = false;
+        Task<ProcessResult>? buildTask = null;
+        try
+        {
+            buildTask = build.RunAsync(
+                snapshot,
+                request,
+                output => OnUi(() => BuildWindow.Append(output.Line)),
+                running.Token);
+            IReadOnlyList<JunitCase> progress = [];
+            while (!buildTask.IsCompleted)
+            {
+                if (running.IsCancellationRequested)
+                {
+                    break;
+                }
+                try
+                {
+                    await Task.Delay(250, running.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                if (running.IsCancellationRequested)
+                {
+                    break;
+                }
+                // Reading reports is file IO over a churning build folder: it runs off this thread, and only the
+                // updated snapshot is marshalled to the window.
+                IReadOnlyList<JunitCase> available = await Task.Run(invocation.ReadAvailableCases, CancellationToken.None);
+                if (available.Count == progress.Count)
+                {
+                    continue;
+                }
+                progress = available;
+                RecordTestCases(available);
+                onProgress?.Invoke(available);
+                IReadOnlyList<JunitCase> shown = available;
+                OnUi(() => TestWindow.ShowProgress(shown));
+            }
+            process = await buildTask;
+        }
+        catch (OperationCanceledException)
+        {
+            cancelled = true;
+            throw;
+        }
+        finally
+        {
+            // The build is awaited to its end before the operation is released, cancelled or not, so nothing is
+            // left running (or writing reports) under the next command.
+            if (buildTask is not null)
+            {
+                try { await buildTask; } catch (Exception) { }
+            }
+            if (cancelled)
+            {
+                TestRunResult cancelledResult = invocation.Complete(-1, wasCancelled: true);
+                LastTestCases = cancelledResult.Cases;
+                RecordTestCases(cancelledResult.Cases);
+                OnUi(() =>
+                {
+                    TestWindow.Show(cancelledResult);
+                    TestsEnded?.Invoke(cancelledResult);
+                });
+            }
+            testRunActive = false;
+            EndOperation(running);
+        }
+        TestRunResult result = invocation.Complete(process.ExitCode, cancelled);
+        LastTestCases = result.Cases;
+        RecordTestCases(result.Cases);
+        OnUi(() =>
+        {
+            TestWindow.Show(result);
+            TestsEnded?.Invoke(result);
+        });
+        return result;
+    }
+
+    /// <summary>Runs the tests <paramref name="selector"/> selects under the debugger: the test JVM starts suspended
+    /// on a loopback JDWP port Wayfarer chose, and Wayfarer attaches to it as Attach to JVM does, with the window's
+    /// breakpoints. The attach waits for the JVM's own <c>Listening for transport dt_socket</c> line (which it prints
+    /// the moment the socket binds, without consuming the JDWP handshake), falling back to attaching directly while
+    /// the build runs — the adapter retries until its timeout, and its early attempts are plain connection refusals.
+    /// A build that ends before any test JVM listens (a compile failure) ends the run with its output and no attach.</summary>
+    public async Task<TestRunResult> DebugTestAsync(TestSelector selector, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(selector);
+        // The workspace operation is reserved for the whole lifecycle — build, attach, debug session and both
+        // cleanups — so no other command can start (and collide with a suspended test JVM) in between, and Stop,
+        // which cancels the operation, cancels the build and the debugger together.
+        CancellationTokenSource running = BeginOperation(cancellationToken);
+        pendingTestDebug = running;
+        testRunActive = true;
+        LastTestSelector = selector;
+        TestInvocation? invocation = null;
+        ProcessResult process = new(-1, [], TimeSpan.Zero);
+        bool cancelled = false;
+        Task<ProcessResult>? buildTask = null;
+        Task? attachTask = null;
+        CancellationTokenSource? attachCancel = null;
+        try
+        {
+            WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(running.Token);
+            invocation = new(Path.Combine(Root, ".wayfarer", "test-results"), Root, selector,
+                [.. snapshot.Modules.Select(module => (module.Id, module.Root))]);
+            invocation.Prepare();
+            int port = FreeLoopbackPort();
+            JvmBuildRequest request = invocation.BuildRequest(debugPort: port);
+            request = request with { Module = request.Module.Length == 0 ? request.Module : JvmBuild.ModuleOnly(snapshot, request.Module) };
+            var listening = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            OnUi(() => TestWindow.Reset());
+            buildTask = build.RunAsync(
+                snapshot,
+                request,
+                output =>
+                {
+                    OnUi(() => BuildWindow.Append(output.Line));
+                    if (output.Line.Contains("Listening for transport dt_socket", StringComparison.Ordinal))
+                    {
+                        listening.TrySetResult();
+                    }
+                },
+                running.Token);
+            bool attached = false;
+            int attachAttempts = 0;
+            const int maxAttachAttempts = 6;
+            while (!attached && !buildTask.IsCompleted && !running.IsCancellationRequested)
+            {
+                Task announced = await Task.WhenAny(listening.Task, buildTask, Task.Delay(3000, running.Token));
+                if (running.IsCancellationRequested || buildTask.IsCompleted || announced == buildTask)
+                {
+                    break;
+                }
+                attachAttempts++;
+                attachCancel?.Dispose();
+                attachCancel = CancellationTokenSource.CreateLinkedTokenSource(running.Token);
+                attachTask = AttachDebugForTestAsync("127.0.0.1", port, timeoutMs: 60000, startupCancel: attachCancel.Token,
+                    reservedOperation: running);
+                Task<bool> readyTask = WaitForDebugStartAsync(running.Token);
+                Task first = await Task.WhenAny(readyTask, buildTask);
+                if (first == buildTask)
+                {
+                    // The build ended first (a compile failure): end this attach attempt rather than leave it
+                    // retrying a port nothing will listen on; the operation itself stays ours to release below.
+                    attachCancel.Cancel();
+                    try { await attachTask; } catch (Exception) { }
+                    break;
+                }
+                bool ready;
+                try
+                {
+                    ready = await readyTask;
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                if (ready)
+                {
+                    attached = true;
+                    break;
+                }
+                try { await attachTask; } catch (Exception) { }
+                if (running.IsCancellationRequested || buildTask.IsCompleted)
+                {
+                    break;
+                }
+                if (listening.Task.IsCompleted || attachAttempts >= maxAttachAttempts)
+                {
+                    // The JVM announced its socket (or the retry budget ran out) and attach still failed:
+                    // cancel the build too rather than hold the workspace forever on a suspended JVM.
+                    running.Cancel();
+                    break;
+                }
+                // Nothing has listened yet (a slow compile): attach again while the build runs.
+            }
+            if (attached && attachTask is not null)
+            {
+                IReadOnlyList<JunitCase> progress = [];
+                while (!attachTask.IsCompleted && !running.IsCancellationRequested)
+                {
+                    Task delay = Task.Delay(250, running.Token);
+                    await Task.WhenAny(attachTask, delay);
+                    if (attachTask.IsCompleted || running.IsCancellationRequested)
+                    {
+                        break;
+                    }
+                    IReadOnlyList<JunitCase> available = await Task.Run(invocation.ReadAvailableCases, CancellationToken.None);
+                    if (available.Count != progress.Count)
+                    {
+                        progress = available;
+                        RecordTestCases(available);
+                        IReadOnlyList<JunitCase> shown = available;
+                        OnUi(() => TestWindow.ShowProgress(shown));
+                    }
+                }
+                try { await attachTask; } catch (Exception) { }
+                if (!buildTask.IsCompleted && !running.IsCancellationRequested)
+                {
+                    // The debug session is over (the test JVM exited, or the person stopped it): give the build a
+                    // moment to finish writing its reports, then stop it rather than hang on a suspended fork.
+                    Task finished = await Task.WhenAny(buildTask, Task.Delay(5000, running.Token));
+                    if (finished != buildTask && !buildTask.IsCompleted)
+                    {
+                        running.Cancel();
+                    }
+                }
+            }
+            try
+            {
+                process = await buildTask;
+            }
+            catch (OperationCanceledException)
+            {
+                cancelled = true;
+                process = new ProcessResult(-1, [], TimeSpan.Zero);
+            }
+            catch (Exception error)
+            {
+                OnUi(() => BuildWindow.AppendError(error.Message));
+                process = new ProcessResult(1, [new ProcessOutput(ProcessOutputStream.StandardError, error.Message)], TimeSpan.Zero);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            cancelled = true;
+            if (invocation is null)
+            {
+                throw;
+            }
+            running.Cancel();
+            process = new ProcessResult(-1, [], TimeSpan.Zero);
+        }
+        finally
+        {
+            // Both the build and any debug session are awaited to their end before the operation is released,
+            // however this run ended — cancelled, failed to attach, or finished.
+            if (attachTask is not null)
+            {
+                try { await attachTask; } catch (Exception) { }
+            }
+            if (buildTask is not null)
+            {
+                try { await buildTask; } catch (Exception) { }
+            }
+            attachCancel?.Dispose();
+            pendingTestDebug = null;
+            testRunActive = false;
+            EndOperation(running);
+        }
+        TestRunResult result = invocation!.Complete(process.ExitCode, cancelled);
+        LastTestCases = result.Cases;
+        RecordTestCases(result.Cases);
+        OnUi(() =>
+        {
+            TestWindow.Show(result);
+            TestsEnded?.Invoke(result);
+        });
+        return result;
+    }
+
+    /// <summary>A loopback port free right now, for a test JVM's JDWP agent to listen on.</summary>
+    /// <summary>Publishes a combined multi-module test result (e.g. from Rerun Failed across several modules)
+    /// so every module's cases stay visible and eligible for further reruns.</summary>
+    internal void PublishCombinedTestResult(TestRunResult combined)
+    {
+        LastTestCases = combined.Cases;
+        RecordTestCases(combined.Cases);
+        OnUi(() => TestWindow.Show(combined));
+    }
+
+    private static int FreeLoopbackPort()
+    {
+        TcpListener listener = new(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        return port;
+    }
+}

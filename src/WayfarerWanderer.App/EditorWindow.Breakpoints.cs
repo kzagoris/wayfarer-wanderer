@@ -115,7 +115,7 @@ public sealed partial class EditorWindow
             var method = chain.LastOrDefault(s => s.Kind is SymbolKind.Method or SymbolKind.Function or SymbolKind.Constructor);
             string type = string.Join('$', chain.Where(s => s.Kind is SymbolKind.Class or SymbolKind.Interface or SymbolKind.Enum)
                 .Select(s => s.Name.Split('<')[0]));
-            if (type.Length == 0 && path.EndsWith(".kt", StringComparison.OrdinalIgnoreCase)) type = Path.GetFileNameWithoutExtension(path) + "Kt";
+            if (type.Length == 0 && path.EndsWith(".kt", StringComparison.OrdinalIgnoreCase)) type = JunitTestDiscovery.KotlinFacadeClassName(Path.GetFileNameWithoutExtension(path));
             if (method == null || type.Length == 0) { StatusText = "No method at the caret"; return; }
             string package = Regex.Match(Editor.Document.Snapshot.ToString(), @"(?m)^\s*package\s+([\w.]+)").Groups[1].Value;
             string name = (package.Length > 0 ? package + "." : "") + type + "." +

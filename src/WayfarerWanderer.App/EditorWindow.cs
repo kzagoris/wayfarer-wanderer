@@ -76,6 +76,8 @@ public sealed partial class EditorWindow : Window
         Editor.IsVisible = document != null;
 
         Breakpoints = new BreakpointColumn(ToggleClickedLine);
+        RunMarks = new Testing.RunMarkColumn(ShownForRunMarks, OutcomeOfRunMark);
+        AddRunMarks();
         Actions = new EditorActions(() => Editor.IsVisible, ToggleCurrentBreakpoint,
             () => new ActionContext(Editor, FocusManager?.GetFocusedElement()), () => keys);
         AddGutter();
@@ -294,6 +296,13 @@ public sealed partial class EditorWindow : Window
         opened.KeepMarks(KeptStateRoot, HistoryKeeping);
         Breakpoints.Bind(opened.Breakpoints);
         BindBookmarks(opened);
+        opened.TestOutcomesChanged += () =>
+        {
+            if (Session == opened)
+            {
+                RunMarks.RefreshOutcomes();
+            }
+        };
         localHistoryView?.CloseAll();
         AgentsGoTo(root, opener);
         FollowImports(opened);
@@ -495,13 +504,23 @@ public sealed partial class EditorWindow : Window
     private TestToolWindow MakeTestsTool()
     {
         TestToolWindow tool = testsTool = new TestToolWindow();
+        tool.ActionRequested += (_, action) => Actions.TryExecute(action);
         tool.CaseChosen += (_, chosen) =>
         {
             if (chosen.SourcePath is { Length: > 0 } path && File.Exists(path))
             {
                 NavigateTo(path, new TextPosition(Math.Max(0, (chosen.Line ?? 1) - 1), 0));
             }
+            else if (ResolveTestCaseSource(chosen) is { } resolved)
+            {
+                // Real reports omit the source path for passing tests (and carry only a file name in a failure's
+                // stack): the test's own source is found by scanning the module's test roots for its method.
+                NavigateTo(resolved.Path, new TextPosition(Math.Max(0, resolved.Line - 1), 0));
+            }
         };
+        tool.LinkChosen += (_, target) => OpenConsoleLink(target);
+        tool.DiffRequested += (_, chosen) => IdeErrors.Observe(ShowTestDiffAsync(chosen));
+        tool.AttachLinks(MakeConsoleLinks(filePaths: false));
         return tool;
     }
 
@@ -557,7 +576,17 @@ public sealed partial class EditorWindow : Window
     private void AddProjectActions()
     {
         AddBuildActions();
-        Actions.Add(new EditorAction(EditorActions.RunTests, "Run Module Tests", () => Session is { IsRunning: false }, TestCurrent));
+        Actions.Add(new EditorAction(EditorActions.RunTests, "Run Module Tests", () => Session is { IsRunning: false }, TestCurrent)
+        {
+            WhyNot = WhyNotTests,
+            TitleNow = () => RunTestsTitleNow(debug: false),
+        });
+        Actions.Add(new EditorAction(EditorActions.DebugTests, "Debug Tests", () => Session is { IsRunning: false }, () => RunOrDebugTarget(true, ResolveCaretTarget()))
+        {
+            WhyNot = WhyNotTests,
+            TitleNow = () => RunTestsTitleNow(debug: true),
+        });
+        AddTestActions();
         Actions.Add(new EditorAction(EditorActions.Run, "Run",
             () => Session is { IsRunning: false } session && (!session.IsImporting || SelectedGradleRun() is null), RunCurrent));
         Actions.Add(new EditorAction(EditorActions.Debug, "Debug", () => Session is { IsRunning: false } && SelectedGradleRun() is null, DebugCurrent)
@@ -588,32 +617,9 @@ public sealed partial class EditorWindow : Window
                 .FirstOrDefault()
             : null;
 
-    private void TestCurrent()
-    {
-        if (Session is { IsTrusted: false })
-        {
-            UnawaitedWork.Observe(EnsureTrustedAndRunAsync("run tests", "Run Tests", TestCurrent));
-            return;
-        }
-        ToolDock.ShowBehind(ToolWindowIds.Tests);
-        JvmModule? current = CurrentModule();
-        JvmModule? module = current is not null && current.SourceRoots.Any(root => root.Kind is JvmSourceKind.TestJava or JvmSourceKind.TestKotlin)
-            ? current
-            : Session?.Snapshot?.Modules.FirstOrDefault(candidate =>
-                candidate.SourceRoots.Any(root => root.Kind is JvmSourceKind.TestJava or JvmSourceKind.TestKotlin));
-        if (module is not null)
-        {
-            if (SaveAllModified() is { } unsaved)
-            {
-                ToolDock.ShowBehind(ToolWindowIds.Build);
-                BuildTool.Reset();
-                BuildTool.AppendError(unsaved);
-                return;
-            }
-            UnawaitedWork.Observe(Session!.TestAsync(new TestSelector(
-                Session.Snapshot!.BuildSystem, module.Id, string.Empty)));
-        }
-    }
+    /// <summary>Run Tests: the test method or class at the caret, the Explorer's chosen file, package or module, a
+    /// file's <c>main</c>, else the active module's tests (see <see cref="ResolveCaretTarget"/>).</summary>
+    private void TestCurrent() => RunOrDebugTarget(debug: false, ResolveCaretTarget());
 
     private void RunCurrent()
     {
