@@ -49,12 +49,13 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     /// <summary>A client over a transport that needs no handshake, its server's whole capability set taken as offered:
     /// the language-session tests' server, answering through <see cref="InMemoryLanguageTransport"/>.</summary>
     internal static JvmLanguageClient Attach(ILanguageTransport transport, string language, string root, WorkspaceSnapshot? snapshot = null,
-        IEnumerable<string>? commands = null)
+        IEnumerable<string>? commands = null, bool hasSignatureHelp = true, bool hasCodeActions = true)
     {
         JvmLanguageClient client = new(transport, null, false, null, root, language, snapshot, null)
         {
             HasHover = true, HasReferences = true, HasImplementation = true, HasTypeHierarchy = true, HasCallHierarchy = true, HasFoldingRanges = true,
-            Formats = true, FormatsRanges = true, HasInlayHints = true, ResolvesInlayHints = true,
+            Formats = true, FormatsRanges = true, HasInlayHints = true, ResolvesInlayHints = true, HasSignatureHelp = hasSignatureHelp,
+            HasCodeActions = hasCodeActions,
             Commands = commands?.ToHashSet(StringComparer.Ordinal) ?? new HashSet<string>(StringComparer.Ordinal),
         };
         client.ready.TrySetResult();
@@ -103,7 +104,8 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
                 processId = Environment.ProcessId, rootUri = new Uri(root).AbsoluteUri, rootPath = root,
                 workspaceFolders = client.folders,
                 initializationOptions,
-                capabilities = new { workspace = new { configuration = true, workspaceFolders = true, workspaceEdit = new { documentChanges = true },
+                capabilities = new { workspace = new { configuration = true, workspaceFolders = true, applyEdit = true,
+                        workspaceEdit = new { documentChanges = true, resourceOperations = new[] { "create", "rename", "delete" } },
                         inlayHint = new { refreshSupport = true } },
                     textDocument = new { completion = new { completionItem = new { snippetSupport = true } },
                         publishDiagnostics = new { relatedInformation = true, versionSupport = true },
@@ -134,12 +136,24 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             client.HasFoldingRanges = Offered(capabilities, "foldingRangeProvider");
             client.HasTypeHierarchy = Offered(capabilities, "typeHierarchyProvider");
             client.HasCallHierarchy = Offered(capabilities, "callHierarchyProvider");
+            client.HasCodeActions = Offered(capabilities, "codeActionProvider");
             client.Formats = Offered(capabilities, "documentFormattingProvider");
             client.FormatsRanges = Offered(capabilities, "documentRangeFormattingProvider");
             if (capabilities.ValueKind == JsonValueKind.Object && capabilities.TryGetProperty("executeCommandProvider", out JsonElement runs)
                 && runs.ValueKind == JsonValueKind.Object && runs.TryGetProperty("commands", out JsonElement named) && named.ValueKind == JsonValueKind.Array)
                 client.Commands = named.EnumerateArray().Where(c => c.ValueKind == JsonValueKind.String).Select(c => c.GetString()!)
                     .ToHashSet(StringComparer.Ordinal);
+            JsonElement signatureHelp = capabilities.ValueKind == JsonValueKind.Object && capabilities.TryGetProperty("signatureHelpProvider", out JsonElement helpProvider) ? helpProvider : default;
+            client.HasSignatureHelp = signatureHelp.ValueKind is JsonValueKind.True or JsonValueKind.Object;
+            if (signatureHelp.ValueKind == JsonValueKind.Object)
+            {
+                client.SignatureHelpTriggerCharacters = signatureHelp.TryGetProperty("triggerCharacters", out JsonElement triggers) && triggers.ValueKind == JsonValueKind.Array
+                    ? [.. triggers.EnumerateArray().Where(t => t.ValueKind == JsonValueKind.String).Select(t => t.GetString()!)]
+                    : [];
+                client.SignatureHelpRetriggerCharacters = signatureHelp.TryGetProperty("retriggerCharacters", out JsonElement retriggers) && retriggers.ValueKind == JsonValueKind.Array
+                    ? [.. retriggers.EnumerateArray().Where(t => t.ValueKind == JsonValueKind.String).Select(t => t.GetString()!)]
+                    : [];
+            }
             client.HasInlayHints = hints.ValueKind is JsonValueKind.True or JsonValueKind.Object;
             client.ResolvesInlayHints = hints.ValueKind == JsonValueKind.Object
                 && hints.TryGetProperty("resolveProvider", out JsonElement resolves) && resolves.ValueKind == JsonValueKind.True;
@@ -247,6 +261,15 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     /// suggestion's that are not the client's own (VS Code's <c>editor.action.triggerParameterHints</c>).</summary>
     public IReadOnlySet<string> Commands { get; private set; } = new HashSet<string>(StringComparer.Ordinal);
 
+    /// <summary>Handles a <c>workspace/applyEdit</c> request the server sends outside a command this client runs through
+    /// <see cref="ExecuteCommandAsync(string, JsonElement?, Func{JsonElement, Task{bool}}, CancellationToken)"/>: the
+    /// parameters of the request (its <c>edit</c> and <c>label</c>), answered with whether the edit was applied and, where
+    /// it was not, why. Null refuses the edit cleanly. The window attaches its preview-and-apply handler here.</summary>
+    public Func<JsonElement, CancellationToken, Task<(bool Applied, string? FailureReason)>>? ApplyEditHandler { get; set; }
+
+    /// <summary>Cancelled when this client is disposed, so a handler waiting on the person does not wait on a dead client.</summary>
+    private readonly CancellationTokenSource lifetime = new();
+
     /// <summary>Whether a server's capabilities offer a provider: <c>true</c>, or its options.</summary>
     private static bool Offered(JsonElement capabilities, string provider) =>
         capabilities.ValueKind == JsonValueKind.Object && capabilities.TryGetProperty(provider, out JsonElement offered)
@@ -272,6 +295,8 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             else if (method.ValueEquals("textDocument/foldingRange")) HasFoldingRanges = on;
             else if (method.ValueEquals("textDocument/prepareTypeHierarchy")) HasTypeHierarchy = on;
             else if (method.ValueEquals("textDocument/prepareCallHierarchy")) HasCallHierarchy = on;
+            else if (method.ValueEquals("textDocument/signatureHelp")) HasSignatureHelp = on;
+            else if (method.ValueEquals("textDocument/codeAction")) HasCodeActions = on;
         }
     }
 
@@ -280,6 +305,20 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
 
     /// <summary>Whether the server fills in a hint's tooltip when asked (<c>inlayHint/resolve</c>), which its hover card says.</summary>
     public bool ResolvesInlayHints { get; private set; }
+
+    /// <summary>Whether the server gives a call's signature at the caret (<c>textDocument/signatureHelp</c>):
+    /// Parameter Info.</summary>
+    public bool HasSignatureHelp { get; private set; }
+
+    /// <summary>Whether the server offers code actions (<c>textDocument/codeAction</c>): quick fixes and refactorings.</summary>
+    public bool HasCodeActions { get; private set; }
+
+    /// <summary>The characters the server asks to be told it was typed for a signature (<c>signatureHelpProvider.triggerCharacters</c>).</summary>
+    public IReadOnlyList<string> SignatureHelpTriggerCharacters { get; private set; } = [];
+
+    /// <summary>The characters the server asks to be re-asked about for a signature already shown
+    /// (<c>signatureHelpProvider.retriggerCharacters</c>).</summary>
+    public IReadOnlyList<string> SignatureHelpRetriggerCharacters { get; private set; } = [];
 
     /// <summary>Why the JDT LS Kotlin class extension is unavailable, or null.</summary>
     public string? BundleProblem { get; private init; }
@@ -363,11 +402,21 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     /// <summary>Runs a server's command (<c>workspace/executeCommand</c>) whose edits come back as <c>workspace/applyEdit</c>
     /// while it runs, as kotlin-lsp's completion does: each edit asked for then is handed to <paramref name="applyEdit"/>,
     /// which says whether it was applied. An edit asked for at any other time or after cancellation is refused.</summary>
-    public async Task<JsonElement> ExecuteCommandAsync(string command, JsonElement? arguments, Func<JsonElement, Task<bool>> applyEdit, CancellationToken cancel)
+    public Task<JsonElement> ExecuteCommandAsync(string command, JsonElement? arguments, Func<JsonElement, Task<bool>> applyEdit, CancellationToken cancel) =>
+        ExecuteCoreAsync(command, arguments, applyEdit, cancel);
+
+    /// <summary>Runs a server's command (<c>workspace/executeCommand</c>) whose edits come back as <c>workspace/applyEdit</c>
+    /// while it runs, handed to <see cref="ApplyEditHandler"/> (the window's reviewed preview and apply) rather than to a
+    /// caller-supplied function: for a code action that is only a server command, such as JDT LS's <c>java.action.*</c>.</summary>
+    public Task<JsonElement> ExecuteCommandAsync(string command, JsonElement? arguments, CancellationToken cancel) =>
+        ExecuteCoreAsync(command, arguments, null, cancel);
+
+    private async Task<JsonElement> ExecuteCoreAsync(string command, JsonElement? arguments, Func<JsonElement, Task<bool>>? applyEdit, CancellationToken cancel)
     {
         await commands.WaitAsync(cancel).ConfigureAwait(false);
-        using CancellationTokenSource active = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        Func<JsonElement, Task<bool>> scoped = edit => active.IsCancellationRequested ? Task.FromResult(false) : applyEdit(edit);
+        using CancellationTokenSource? active = applyEdit is null ? null : CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        Func<JsonElement, Task<bool>>? scoped = applyEdit is null || active is null ? null
+            : edit => active.IsCancellationRequested ? Task.FromResult(false) : applyEdit(edit);
         commandEdits = scoped;
         try
         {
@@ -376,7 +425,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         }
         finally
         {
-            active.Cancel();
+            active?.Cancel();
             if (ReferenceEquals(commandEdits, scoped))
             {
                 commandEdits = null;
@@ -587,7 +636,15 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
                     return configuration.Section(section);
                 }).ToArray(); break;
             case "workspace/workspaceFolders": result = folders; break;
-            case "workspace/applyEdit": result = new { applied = false, failureReason = "Edits require a reviewed preview." }; break;
+            case "workspace/applyEdit" when ApplyEditHandler is { } handle && message.TryGetProperty("params", out JsonElement wanted):
+                (bool Applied, string? FailureReason) outcome;
+                try { outcome = await handle(wanted.Clone(), lifetime.Token).ConfigureAwait(false); }
+                // An edit that cannot be applied is the server's to hear about; it never ends the connection.
+                catch (Exception error) { outcome = (false, error.Message); }
+                result = outcome.Applied ? new { applied = true }
+                    : new { applied = false, failureReason = outcome.FailureReason ?? "The edit was not applied." };
+                break;
+            case "workspace/applyEdit": result = new { applied = false, failureReason = "No workspace edit handler is attached" }; break;
             case "client/registerCapability": Registered(message, on: true); result = null; break;
             case "client/unregisterCapability": Registered(message, on: false); result = null; break;
             case "window/workDoneProgress/create":
@@ -608,6 +665,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        lifetime.Cancel();
         if (!transport.HasExited)
         {
             try
@@ -626,6 +684,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         await transport.WaitForExitAsync().ConfigureAwait(false);
         await transport.DisposeAsync().ConfigureAwait(false);
         stateLock?.Dispose();
+        lifetime.Dispose();
         if (ownsState && state is not null)
         {
             try { Directory.Delete(state, true); } catch (IOException) { }

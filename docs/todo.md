@@ -30,6 +30,23 @@ usages by line, server folding ranges, cards following their size, and the uiux0
 - **Refactoring check lists as one Tab stop**: Wayfarer has no Extract Interface / Push Members Down / Extract
   Style dialogs; CheckRows.BoxOf and the box's reader name are ported for when it gains any.
 
+## Refactorings JDT LS does not offer Wayfarer in usable form (Item 5, checked 2026-12-12)
+
+**Status:** checked against the JDT LS installed here (VS Code redhat.java 1.44.0, JDT LS 1.49.0.202507310253 in
+`~/.vscode/extensions/redhat.java-1.44.0-linux-x64/server`).
+
+- **Change Signature** (`ChangeSignature`, Ctrl+F6 in the keymaps): JDT LS ships it as a VS Code webview dialog
+  (`dist/changeSignature.js` in the extension, driven by an interactive client dialog), not as a
+  `refactor.changeSignature` code action carrying a workspace edit Wayfarer can apply and preview the way Rename's
+  does. No user-facing Change Signature action is registered until Wayfarer has that dialog (parameter reordering,
+  type and name changes, updating callers) and the server's round-trip for it.
+- **Move, Extract Interface, Pull Members Up, Push Members Down, Safe Delete:** likewise dialog-driven commands in
+  JDT LS rather than code actions with a ready edit at the caret, so they stay unregistered (their ids and keymap
+  bindings remain) until Wayfarer gains their dialogs. Safe Delete in particular needs its own dialog (what to do
+  with the usages of the member being deleted) before it can be offered honestly. Refactor This still lists
+  whatever `refactor.*` actions the running server offers at the caret, so anything a future JDT LS offers there
+  is reachable without new actions.
+
 ## Cross-file Undo: upstream CommandHistory's remaining fidelity
 
 **Status:** left out of the v0.5.3 port (2026-12-11); Wayfarer's `Shell/Editors/CommandHistory` records Replace in
@@ -166,10 +183,14 @@ while typing in" chooses the block or the line alone, and "What waits where you 
 only its message at the end of the line (`Marker.MessageHeld`). A chain of syntax errors on a statement (JDT's `insert ")"`
 and `insert ";"` at one place, and the errors on its line they cause; Kotlin's `Expecting …` running on over space to the
 next line) shows as its first syntax error, the rest read in its card and stripe tooltip (`Marker.Also`); Problems lists
-every one. Still to do: fixes whose edit changes another file or creates, renames or deletes one (JDT LS's
-Create class, or Create method in another class), and those that run a server command (`java.action.*` prompts). Wayfarer leaves
-these out of the list for now (`QuickFixes.Parse`), because applying them needs a reviewed multi-file preview like
-Rename's, plus `workspace/applyEdit`, which `JvmLanguageClient` refuses today.
+every one. Fixes whose edit changes another file or creates, renames or deletes one (JDT LS's Create class, Create
+method in another class), applied through `workspace/applyEdit` with a preview of the files touched (modified,
+created, renamed, deleted) as Rename's review, landed with Item 5 (2026-12-12, `QuickFixes.Parse`,
+`WorkspaceEditPlanner`): the client advertises `workspace.applyEdit` and the create, rename and delete resource
+operations, every touched path is checked inside the workspace root, and the whole edit is one cross-file command
+Undo takes back. Fixes that are only a server command (`java.action.*` prompts) run through
+`workspace/executeCommand`, their edits coming back as `workspace/applyEdit` to the same preview. A fix within the
+open file alone still applies at once, with no preview.
 
 ## Maven library sources in Wayfarer's editor
 
@@ -227,9 +248,10 @@ Reformat on save applies whole-file formatting to changed files on Save and Save
 
 Left to do, roughly in order of use:
 
-- **Optimize Imports** (Ctrl+Alt+O): JDT LS's `source.organizeImports` code action. IntelliJ's star thresholds (5
-  classes, 3 static names) would go in the settings document as `java.sources.organizeImports.starThreshold` and
-  `staticStarThreshold` (JDT LS's own default is 99).
+- **Optimize Imports** (Ctrl+Alt+O): done (Item 5, Step 5a) as a user-facing action through JDT LS's
+  `source.organizeImports` code action, in the editor as one undo step and over an Explorer folder or module after
+  asking. IntelliJ's star thresholds (5 classes, 3 static names) would still go in the settings document as
+  `java.sources.organizeImports.starThreshold` and `staticStarThreshold` (JDT LS's own default is 99).
 - **The project's own Java style.** Read `.idea/codeStyles/Project.xml` (indent, continuation indent, right margin,
   tabs) into a copy of the profile, as OpenIDEA patches its profile. Offer a choice in Settings between IntelliJ's style,
   Eclipse's built-in one, and a project's Eclipse formatter XML.

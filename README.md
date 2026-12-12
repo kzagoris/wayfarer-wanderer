@@ -104,8 +104,31 @@ in the toolbar shows how the last reload went, and clicking it opens the Build o
 Errors and warnings from JDT LS and `kotlin-lsp` are underlined in the editor, marked on the error stripe, and
 repeated at the end of their line. The Problems tool window lists them for the whole project, and the status bar
 shows the open file's error and warning counts. Hover over a problem to see the server's preferred fix, or press
-<kbd>Alt</kbd>+<kbd>Enter</kbd> for every fix at the caret. A fix is applied as one undo step. New problems wait
-until you pause typing, so the line you're editing doesn't light up mid-word.
+<kbd>Alt</kbd>+<kbd>Enter</kbd> for every fix at the caret. A fix within the file is applied as one undo step. A fix
+that changes another file, creates a class, or runs a server command first shows a preview listing each file it will
+touch (modified, created, renamed or deleted); **Apply** writes them all as one undoable change, and Undo takes the
+whole set back. The previewed files are checked again before anything is written — a file changed while the preview
+was open, a path that now leaves the folder through a symbolic link, and a binary file that cannot be kept for Undo
+are all refused — and a failure part-way through rolls the files already written back, leaving nothing half-applied.
+An overwrite (creating over an existing file, or renaming onto one) is one reversible change: Undo restores what was
+there and Redo puts the replacement back. New problems wait until you pause typing, so the line you're editing
+doesn't light up mid-word.
+
+### Refactorings and Parameter Info
+
+**Code › Optimize Imports** (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>O</kbd>) tidies a file's imports, or every Java and Kotlin
+file under a folder or module chosen in the Explorer (asked first; one file chosen optimizes only that file, and a
+folder run skips files with unsaved changes open and files whose server offers no organize-imports action rather
+than stopping at them). **Refactor › Extract Method**, **Introduce Variable**, **Introduce Constant**, **Introduce
+Field**, **Introduce Parameter** and **Inline** ask the server for the refactoring at the caret or selection and
+apply it as one undo step, leaving the new name selected for renaming; one that reaches other files goes through
+the same preview, revalidation and rollback as a multi-file fix. **Refactor This**
+(<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd>) lists Rename and every refactoring the server offers
+there. **Parameter Info** (<kbd>Ctrl</kbd>+<kbd>P</kbd>) shows the call's signature above it with the current
+parameter in bold — following the caret, including in a call you have not finished typing yet, and highlighting the
+right parameter when several share a type — and appears as you type `(` or `,` unless turned off in Settings; it is
+greyed, with why, where the running server offers no signature help, as the refactorings are where it offers no
+code actions.
 
 <p align="center">
   <img src="docs/readme/problems.webp" width="100%" alt="Main.java with an unresolved name, lines, underlined in red. Its card says lines cannot be resolved to a variable and offers Change to 'line' and More actions…. Two unused-code warnings are faded at the end of their lines, and the Problems tool window lists 1 error and 2 warnings.">

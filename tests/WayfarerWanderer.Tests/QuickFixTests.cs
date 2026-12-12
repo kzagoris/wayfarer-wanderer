@@ -58,7 +58,7 @@ public sealed class QuickFixTests
             await Settled(() => window.QuickDocCard.Fixes.Count > 0);
             // Asked over the problem; the fixes Wayfarer can apply, the preferred one offered by name.
             Assert.Equal([window.QuickDocCard.Problems[0].Range], asked);
-            Assert.Equal(["Create local variable 'missing'", "Create field 'missing'", "Extract to constant"],
+            Assert.Equal(["Create local variable 'missing'", "Create field 'missing'", "Create class 'missing'", "Extract to constant", "Generate constructors..."],
                 window.QuickDocCard.Fixes.Select(f => f.Title));
             Assert.Equal("Create local variable 'missing'", window.QuickDocCard.OfferedFix?.Title);
             Button offered = Link(window, "Create local variable 'missing'");
@@ -121,7 +121,7 @@ public sealed class QuickFixTests
 
             Assert.True(await window.ShowQuickDocAtAsync(at, window.Editor.PointOf(at), sticky: false, startServer: false));
             await Settled(() => window.QuickDocCard.Fixes.Count > 0);
-            Assert.Equal(["Create local variable 'missing'"], window.QuickDocCard.Fixes.Select(f => f.Title));
+            Assert.Equal(["Create local variable 'missing'", "Generate constructors..."], window.QuickDocCard.Fixes.Select(f => f.Title));
             // Nothing is resolved until a fix is chosen.
             Assert.Empty(resolved);
 
@@ -130,16 +130,27 @@ public sealed class QuickFixTests
             Assert.Equal(["Create local variable 'missing'"], resolved);
             Assert.Equal("class Main {\n    int missing;\n    int x = missing;\n    int unused;\n}\n", window.Editor.Document.Snapshot.ToString());
 
-            // A resolved fix that would change another file is not applied.
+            // A resolved fix that changes another file is previewed first: declined, nothing is applied anywhere.
             window.Editor.Document.Undo();
+            string other = Path.Combine(root, "Other.java");
+            File.WriteAllText(other, "class Other {}\n");
             resolve = _ => JsonDocument.Parse($$"""
                 { "title": "Create local variable 'missing'",
-                  "edit": { "changes": { "{{new Uri(Path.Combine(root, "Other.java")).AbsoluteUri}}": [ { "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 0 } }, "newText": "x" } ] } } }
+                  "edit": { "changes": { "{{new Uri(other).AbsoluteUri}}": [ { "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 0 } }, "newText": "x" } ] } } }
                 """).RootElement.Clone();
             QuickFix again = (await window.QuickFixesAsync(java, window.Editor.Document, new TextRange(at, 0), window.ProblemsAt(at), startServer: false,
                 TestContext.Current.CancellationToken))[0];
+            WorkspaceEditPreview? seen = null;
+            window.PreviewWorkspaceEdit = preview => { seen = preview; return Task.FromResult(false); };
             Assert.False(await window.ApplyQuickFixAsync(again));
-            Assert.Equal("Create local variable 'missing' changes more than Main.java; only fixes within the open file are applied", window.StatusText);
+            Assert.Equal("Create local variable 'missing' cancelled", window.StatusText);
+            Assert.Equal(Source, window.Editor.Document.Snapshot.ToString());
+            Assert.Equal("class Other {}\n", File.ReadAllText(other));
+            Assert.Contains(seen!.Files, f => f.Action == "Modified" && f.Display.Contains("Other.java", StringComparison.Ordinal));
+            // Accepted, the other file changes through the preview.
+            window.PreviewWorkspaceEdit = _ => Task.FromResult(true);
+            Assert.True(await window.ApplyQuickFixAsync(again));
+            Assert.Equal("xclass Other {}\n", File.ReadAllText(other));
             Assert.Equal(Source, window.Editor.Document.Snapshot.ToString());
         }
         finally
@@ -169,7 +180,7 @@ public sealed class QuickFixTests
             await Settled(() => window.QuickFixesShown is not null);
             QuickFixPopup popup = window.QuickFixesShown!;
             Assert.Equal("Context Actions", popup.Title);
-            Assert.Equal(["Create local variable 'missing'", "Create field 'missing'", "Extract to constant"], popup.Rows.Select(f => f.Title));
+            Assert.Equal(["Create local variable 'missing'", "Create field 'missing'", "Create class 'missing'", "Extract to constant", "Generate constructors..."], popup.Rows.Select(f => f.Title));
             Save(window, "quick-fix-list.png");
 
             popup.Query = "field";
@@ -320,8 +331,9 @@ public sealed class QuickFixTests
         }
     }
 
-    /// <summary>A codeAction answer: two fixes Wayfarer applies (one in each edit form, one through JDT LS's command), a
-    /// refactoring, and three it leaves out (another file's edit, a server command, a file created).</summary>
+    /// <summary>A codeAction answer: two fixes within the file (one in each edit form, one through JDT LS's command), a
+    /// refactoring, a fix creating another file and one that is only a server command (both applied through the
+    /// multi-file preview and command paths), and one left out (an edit to a file that is not there).</summary>
     private static JsonElement Answer(string java, string other)
     {
         string uri = new Uri(java).AbsoluteUri;

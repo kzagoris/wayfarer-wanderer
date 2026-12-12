@@ -137,6 +137,10 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     /// <summary>Parameter name hints: an argument's parameter shown before it where the call does not say it.</summary>
     public bool ParameterHints { get; init; } = true;
 
+    /// <summary>Parameter Info while typing: typing '(' or ',' in a Java or Kotlin file asks the language server for the
+    /// call's signature at once, and the card follows the caret inside the call's parentheses.</summary>
+    public bool ParameterInfoOnTyping { get; init; } = true;
+
     /// <summary>Type name hints: the type of a Java <c>var</c> or a Kotlin <c>val</c>, a lambda's parameter or an
     /// expression-bodied function shown after it where the code does not say it.</summary>
     public bool TypeHints { get; init; } = true;

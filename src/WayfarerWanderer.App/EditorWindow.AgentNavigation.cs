@@ -459,8 +459,10 @@ public sealed partial class EditorWindow
             "extract_method" or "extract_function" => "extract_method",
             "extract_variable" => "extract_variable",
             "extract_constant" => "extract_constant",
+            "extract_field" => "extract_field",
+            "introduce_parameter" => "introduce_parameter",
             "inline" => "inline",
-            _ => throw new ArgumentException($"No refactoring '{kind}'; supported kinds are optimize_imports, extract_method, extract_variable, extract_constant, inline", nameof(kind)),
+            _ => throw new ArgumentException($"No refactoring '{kind}'; supported kinds are optimize_imports, extract_method, extract_variable, extract_constant, extract_field, introduce_parameter, inline", nameof(kind)),
         };
 
     private static string[] RefactorOnlyKinds(string normalized) => normalized switch
@@ -469,6 +471,8 @@ public sealed partial class EditorWindow
         "extract_method" => ["refactor.extract.function", "refactor.extract"],
         "extract_variable" => ["refactor.extract.variable", "refactor.extract"],
         "extract_constant" => ["refactor.extract.constant", "refactor.extract"],
+        "extract_field" => ["refactor.extract.field", "refactor.extract"],
+        "introduce_parameter" => ["refactor.introduce.parameter", "refactor.extract.parameter", "refactor.extract"],
         "inline" => ["refactor.inline"],
         _ => ["refactor"],
     };
@@ -541,10 +545,23 @@ public sealed partial class EditorWindow
         "extract_constant" =>
             (kind is not null && kind.StartsWith("refactor.extract.constant", StringComparison.OrdinalIgnoreCase))
             || title.Contains("extract to constant", StringComparison.OrdinalIgnoreCase)
-            || title.Contains("extract constant", StringComparison.OrdinalIgnoreCase),
+            || title.Contains("extract constant", StringComparison.OrdinalIgnoreCase)
+            || title.Contains("introduce constant", StringComparison.OrdinalIgnoreCase),
+        "extract_field" =>
+            (kind is not null && kind.StartsWith("refactor.extract.field", StringComparison.OrdinalIgnoreCase))
+            || title.Contains("extract to field", StringComparison.OrdinalIgnoreCase)
+            || title.Contains("extract field", StringComparison.OrdinalIgnoreCase)
+            || title.Contains("introduce field", StringComparison.OrdinalIgnoreCase),
+        "introduce_parameter" =>
+            (kind is not null && (kind.StartsWith("refactor.introduce.parameter", StringComparison.OrdinalIgnoreCase)
+                || kind.StartsWith("refactor.extract.parameter", StringComparison.OrdinalIgnoreCase)))
+            || title.Contains("introduce parameter", StringComparison.OrdinalIgnoreCase)
+            || title.Contains("extract parameter", StringComparison.OrdinalIgnoreCase),
         "inline" =>
             (kind is not null && kind.StartsWith("refactor.inline", StringComparison.OrdinalIgnoreCase))
             || title.StartsWith("inline ", StringComparison.OrdinalIgnoreCase),
+        "refactor_this" =>
+            kind is not null && kind.StartsWith("refactor", StringComparison.OrdinalIgnoreCase),
         _ => false,
     };
 

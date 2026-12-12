@@ -108,6 +108,7 @@ public sealed partial class EditorWindow
     {
         EndInlineRename(putCaretBack: false);
         CloseCompletion();
+        CloseParameterInfo();
         CloseQuickDoc();
         ClearDiagnostics();
         ClearMissingLanguageServers();
@@ -190,7 +191,12 @@ public sealed partial class EditorWindow
             (path, cancel) => LanguageClientAsync(path, cancel),
             language => languageClients.TryGetValue(language, out JvmLanguageClient? client) && !client.HasExited ? client : null,
             path => sentSources.TryGetValue(path, out (int Version, TextSnapshot Text) sent) ? (sent.Version, sent.Text.ToString()) : null);
-        set { languageSession = value; languageSessionInjected = value is not null; }
+        set
+        {
+            languageSession = value;
+            languageSessionInjected = value is not null;
+            if (value is not null) value.ApplyEditHandler = HandleWorkspaceApplyEditAsync;
+        }
     }
 
     /// <summary>Starts the server of each language needed right away: Java on any project with Java sources, and Kotlin
@@ -291,6 +297,7 @@ public sealed partial class EditorWindow
     {
         string language = Language(path)!;
         JvmLanguageClient client = LanguageSession.Running(language) ?? await StartedClientAsync(language).WaitAsync(token);
+        client.ApplyEditHandler = HandleWorkspaceApplyEditAsync;
         await sourceSync.WaitAsync(token);
         try
         {
@@ -385,6 +392,7 @@ public sealed partial class EditorWindow
                     lifetime.ThrowIfCancellationRequested();
                 }
                 languageClients[language] = client;
+                client.ApplyEditHandler = HandleWorkspaceApplyEditAsync;
                 if (language == "java") javaImportCarryOver.Clear();
                 ClearMissingLanguageServer(language);
                 client.StatusChanged += () => Shell.UiThread.Post(() =>

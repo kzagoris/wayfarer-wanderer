@@ -34,6 +34,25 @@ public sealed class JvmLanguageSession : IAsyncDisposable
         this.sentTextFor = sentTextFor;
     }
 
+    /// <summary>The workspace folder this session's servers were started for.</summary>
+    public string Root => root;
+
+    private Func<JsonElement, CancellationToken, Task<(bool Applied, string? FailureReason)>>? applyEditHandler;
+
+    /// <summary>Handles a <c>workspace/applyEdit</c> request a server sends outside a scoped command: forwarded to every
+    /// running client now and attached to a client this session starts one for. The window's reviewed preview and apply is
+    /// attached here (and again on the client itself); null refuses the edit cleanly.</summary>
+    public Func<JsonElement, CancellationToken, Task<(bool Applied, string? FailureReason)>>? ApplyEditHandler
+    {
+        get => applyEditHandler;
+        set
+        {
+            applyEditHandler = value;
+            if (runningFor("java") is { } java) java.ApplyEditHandler = value;
+            if (runningFor("kotlin") is { } kotlin) kotlin.ApplyEditHandler = value;
+        }
+    }
+
     /// <summary>The language a file is read by, or null for one no Java or Kotlin server reads.</summary>
     public static string? LanguageOf(string path) => Path.GetExtension(path) switch { ".kt" => "kotlin", ".java" => "java", _ => null };
 
@@ -219,6 +238,36 @@ public sealed class JvmLanguageSession : IAsyncDisposable
             new { textDocument = DocumentId(path), position = Position(line, column) }, cancel).ConfigureAwait(false);
     }
 
+    /// <summary>The server's signature help at 0-based <paramref name="line"/>:<paramref name="column"/> in
+    /// <paramref name="path"/> (Parameter Info): null where its server offers no
+    /// <c>signatureHelpProvider</c>, or where <paramref name="triggerCharacter"/> is one it did not name as a
+    /// trigger. <paramref name="isRetrigger"/> says the card already shows this call and the caret moved inside it.</summary>
+    public async Task<JsonElement?> SignatureHelpAsync(string path, int line, int column, string? triggerCharacter, bool isRetrigger, CancellationToken cancel)
+    {
+        JvmLanguageClient client = await clientFor(path, cancel).ConfigureAwait(false);
+        return await SignatureHelpAsync(client, path, line, column, triggerCharacter, isRetrigger, cancel).ConfigureAwait(false);
+    }
+
+    /// <summary>The signature help of <paramref name="client"/> as it holds the file now; see the path overload.</summary>
+    public static async Task<JsonElement?> SignatureHelpAsync(JvmLanguageClient client, string path, int line, int column, string? triggerCharacter, bool isRetrigger, CancellationToken cancel)
+    {
+        if (!client.HasSignatureHelp)
+        {
+            return null;
+        }
+        if (triggerCharacter is not null && !isRetrigger && client.SignatureHelpTriggerCharacters.Count > 0
+            && !client.SignatureHelpTriggerCharacters.Contains(triggerCharacter, StringComparer.Ordinal))
+        {
+            return null;
+        }
+        object context = triggerCharacter is not null
+            ? new { triggerKind = 2, triggerCharacter, isRetrigger }
+            : new { triggerKind = 1, isRetrigger };
+        JsonElement answer = await client.RequestAsync("textDocument/signatureHelp",
+            new { textDocument = DocumentId(path), position = Position(line, column), context }, cancel).ConfigureAwait(false);
+        return answer.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined ? null : answer;
+    }
+
     /// <summary>The server's code actions over a range, with the problems as it published them.</summary>
     public async Task<JsonElement> CodeActionsAsync(string path, int startLine, int startColumn, int endLine, int endColumn,
         IReadOnlyList<object> diagnostics, IEnumerable<string>? only, CancellationToken cancel)
@@ -294,6 +343,15 @@ public sealed class JvmLanguageSession : IAsyncDisposable
     {
         JvmLanguageClient client = await clientFor(path, cancel).ConfigureAwait(false);
         return await client.ExecuteCommandAsync(command, arguments, applyEdit, cancel).ConfigureAwait(false);
+    }
+
+    /// <summary>Runs a server command for <paramref name="path"/>'s language (<c>workspace/executeCommand</c>), the edits it
+    /// asks for meanwhile handed to <see cref="ApplyEditHandler"/>: for a code action that is only a server command.</summary>
+    public async Task<JsonElement> ExecuteCommandAsync(string path, string command, JsonElement? arguments, CancellationToken cancel)
+    {
+        JvmLanguageClient client = await clientFor(path, cancel).ConfigureAwait(false);
+        if (applyEditHandler is { } handler) client.ApplyEditHandler = handler;
+        return await client.ExecuteCommandAsync(command, arguments, cancel).ConfigureAwait(false);
     }
 
     // ---- Maven Kotlin bridge ------------------------------------------------------------------------

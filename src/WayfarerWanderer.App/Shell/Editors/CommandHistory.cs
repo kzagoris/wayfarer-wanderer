@@ -118,9 +118,22 @@ public sealed class CommandHistory
     {
         foreach (TextPart part in command.Texts)
         {
+            // A part for a file the command created (or deleted) is put from its absence one way (a creation
+            // redone, a deletion undone): occupied then is "there again". The other way it is put from its text,
+            // checked as any part's is below.
+            bool leavingAbsent = (part.Created && redo) || (part.Deleted && !redo);
             string wanted = redo ? part.Before : part.After;
             OpenDocument? open = openNow is not null ? openNow.Invoke(part) : part.Document;
-            string? standing = open is { } doc ? doc.Text.Snapshot.ToString() : FileText.Load(part.Path)?.Text;
+            string? standing = open is { } doc ? doc.Text.Snapshot.ToString()
+                : File.Exists(part.Path) ? FileText.Load(part.Path)?.Text : null;
+            if (leavingAbsent)
+            {
+                if (standing is not null)
+                {
+                    return $"{Path.GetFileName(part.Path)} is there again";
+                }
+                continue;
+            }
             if (standing != wanted)
             {
                 return standing is null && open is null
@@ -294,7 +307,8 @@ public sealed class CommandHistory
     /// (<see cref="Step"/>).</summary>
     public sealed class TextPart
     {
-        internal TextPart(string path, string before, string after, OpenDocument? document, FileText? closed, bool saved, object? step = null)
+        internal TextPart(string path, string before, string after, OpenDocument? document, FileText? closed, bool saved, object? step = null,
+            bool created = false, bool deleted = false)
         {
             Path = path;
             Before = before;
@@ -303,6 +317,8 @@ public sealed class CommandHistory
             Closed = closed;
             Saved = saved;
             Step = step;
+            Created = created;
+            Deleted = deleted;
         }
 
         public string Path { get; }
@@ -311,7 +327,17 @@ public sealed class CommandHistory
 
         public string After { get; }
 
-        public OpenDocument? Document { get; }
+        /// <summary>The document the file was changed in, where it was open; updated where a put reopens the file
+        /// (a creation redone, a deletion undone) in a new tab.</summary>
+        public OpenDocument? Document { get; internal set; }
+
+        /// <summary>Whether the command created this file: its <see cref="Before"/> is empty because there was no file,
+        /// and Undo takes the file away (Redo makes it again).</summary>
+        public bool Created { get; internal set; }
+
+        /// <summary>Whether the command deleted this file: its <see cref="After"/> is empty because there is no file,
+        /// and Undo brings it back as <see cref="Before"/> (Redo deletes it again).</summary>
+        public bool Deleted { get; internal set; }
 
         /// <summary>The file as it was stored before, where it was written closed; null where it was open.</summary>
         public FileText? Closed { get; }
@@ -340,6 +366,7 @@ public sealed class CommandHistory
         private readonly List<TextPart> closed = [];
         private readonly List<MovePart> moves = [];
         private bool disposed;
+        private bool aborted;
 
         internal Recording(CommandHistory history, string name)
         {
@@ -349,12 +376,12 @@ public sealed class CommandHistory
 
         /// <summary>Watches an open file the command changes: its text as it stands now against as it stands when the
         /// recording ends (or where <see cref="AfterApplying"/> took it); <paramref name="saved"/> where the command
-        /// writes it saved.</summary>
-        public void Watch(OpenDocument document, bool saved = false)
+        /// writes it saved, <paramref name="created"/> where the command created the file (Undo takes it away).</summary>
+        public void Watch(OpenDocument document, bool saved = false, bool created = false)
         {
             if (!watching.ContainsKey(document.Path))
             {
-                watching[document.Path] = new Watched(document, document.Text.Snapshot.ToString(), saved);
+                watching[document.Path] = new Watched(document, document.Text.Snapshot.ToString(), saved, created);
             }
         }
 
@@ -372,13 +399,15 @@ public sealed class CommandHistory
         }
 
         /// <summary>One watched open file: as it was, as the command left it where taken, and the step it made there.</summary>
-        private sealed class Watched(OpenDocument document, string before, bool saved)
+        private sealed class Watched(OpenDocument document, string before, bool saved, bool created = false)
         {
             public OpenDocument Document { get; } = document;
 
             public string Before { get; } = before;
 
             public bool Saved { get; } = saved;
+
+            public bool Created { get; } = created;
 
             public string? After { get; set; }
 
@@ -393,8 +422,22 @@ public sealed class CommandHistory
         public void WroteClosed(string path, FileText before, string after) =>
             closed.Add(new TextPart(path, before.Text, after, null, before, saved: false));
 
+        /// <summary>A closed file the command created with <paramref name="after"/> as its whole text: Undo deletes
+        /// it, Redo writes it again.</summary>
+        public void CreatedClosed(string path, string after) =>
+            closed.Add(new TextPart(path, "", after, null, null, saved: false, created: true));
+
+        /// <summary>A file the command deleted, as it was (<paramref name="before"/>): Undo writes it back in its
+        /// storage, Redo deletes it again.</summary>
+        public void DeletedClosed(string path, FileText before) =>
+            closed.Add(new TextPart(path, before.Text, "", null, before, saved: false, deleted: true));
+
         /// <summary>A file or folder the command moved, from <paramref name="from"/> to <paramref name="to"/>.</summary>
         public void Move(string from, string to) => moves.Add(new MovePart(from, to));
+
+        /// <summary>Forgets this recording instead of keeping it as a command: the caller rolls its changes
+        /// back itself, so nothing half-applied is left for Undo to take back.</summary>
+        public void Abort() => aborted = true;
 
         public void Dispose()
         {
@@ -411,14 +454,15 @@ public sealed class CommandHistory
             foreach ((string path, Watched watched) in watching)
             {
                 string after = watched.Captured ? watched.After! : watched.Document.Text.Snapshot.ToString();
-                if (after != watched.Before)
+                if (after != watched.Before || watched.Created)
                 {
                     object? step = watched.Captured ? watched.Step : watched.Document.Text.NextUndo;
-                    texts.Add(new TextPart(path, watched.Before, after, watched.Document, null, watched.Saved, step));
+                    texts.Add(new TextPart(path, watched.Before, after, watched.Document, null, watched.Saved, step, created: watched.Created));
                 }
             }
             moves.RemoveAll(m => PathNames.Same(m.From, m.To));
-            if (texts.Count + moves.Count == 0 || (texts.Count == 1 && moves.Count == 0 && texts[0].Closed is null))
+            if (aborted || texts.Count + moves.Count == 0
+                || (texts.Count == 1 && moves.Count == 0 && texts[0].Closed is null && !texts[0].Created && !texts[0].Deleted))
             {
                 // One open file's text alone is that file's own undo step.
                 return;

@@ -523,6 +523,8 @@ public static class AppActions
     public const string Generate = "app.code.generate";
     public const string ExtractMethod = "app.code.extractMethod";
     public const string IntroduceVariable = "app.code.introduceVariable";
+    // IntelliJ IDEA's Introduce Constant (Ctrl+Alt+C, Cmd+Alt+C on macOS): extracted as a constant through the server.
+    public const string IntroduceConstant = "app.code.introduceConstant";
     public const string Inline = "app.code.inline";
     public const string ParameterInfo = "app.code.parameterInfo";
 
@@ -1305,6 +1307,7 @@ public static class AppActions
                 .Bind(Generate, "control meta N")
                 .Bind(ExtractMethod, "meta R , M", "meta R , meta M")
                 .Bind(IntroduceVariable, "meta R , V", "meta R , meta V")
+                .Bind(IntroduceConstant, "meta R , C", "meta R , meta C")
                 .Bind(Inline, "meta R , I", "meta R , meta I")
                 .Bind(SurroundWith, "meta E , U", "meta E , meta U")
                 // From Mac OS X 10.5+, which takes $default's Ctrl as Cmd.
@@ -1455,6 +1458,7 @@ public static class AppActions
             .Bind(Generate, "alt INSERT")
             .Bind(ExtractMethod, "control R , M", "control R , control M")
             .Bind(IntroduceVariable, "control R , V", "control R , control V")
+            .Bind(IntroduceConstant, "control R , C", "control R , control C")
             .Bind(Inline, "control R , I", "control R , control I")
             .Bind(SurroundWith, "control E , U", "control E , control U", "control K , S", "control K , control S")
             .Bind(CompleteStatement, "control shift ENTER")
@@ -1551,6 +1555,7 @@ public static class AppActions
                 .Bind(Generate, "control ENTER")
                 .Bind(ExtractMethod, "meta alt M")
                 .Bind(IntroduceVariable, "meta alt V")
+                // Cmd+Alt+C is Copy Path's in this keymap, so Introduce Constant gets no keys here.
                 .Bind(Inline, "meta alt N")
                 .Bind(ParameterInfo, "meta shift SPACE")
                 .Bind(SurroundWith, "meta alt J")
@@ -1682,6 +1687,7 @@ public static class AppActions
             .Bind(Generate, "alt INSERT")
             .Bind(ExtractMethod, "control alt M")
             .Bind(IntroduceVariable, "control alt V")
+            .Bind(IntroduceConstant, "control alt C")
             .Bind(Inline, "control alt N")
             .Bind(ParameterInfo, "control shift SPACE")
             .Bind(SurroundWith, "control alt J", "control alt T")
@@ -1839,6 +1845,7 @@ public static class AppActions
                 .Bind(Generate, "meta N", "control ENTER")
                 .Bind(ExtractMethod, "meta alt M")
                 .Bind(IntroduceVariable, "meta alt V")
+                .Bind(IntroduceConstant, "meta alt C")
                 .Bind(Inline, "meta alt N")
                 .Bind(ParameterInfo, "meta P")
                 .Bind(SurroundWith, "meta alt T", "meta alt J")
@@ -1972,6 +1979,7 @@ public static class AppActions
             .Bind(Generate, "alt INSERT")
             .Bind(ExtractMethod, "control alt M")
             .Bind(IntroduceVariable, "control alt V")
+            .Bind(IntroduceConstant, "control alt C")
             .Bind(Inline, "control alt N")
             .Bind(ParameterInfo, "control P")
             .Bind(SurroundWith, "control alt T", "control alt J")
@@ -2063,6 +2071,7 @@ public static class AppActions
         .Own(PreviousError, "shift F2", "shift control X , BACK_QUOTE")
         .Own(Complete, "alt SLASH")
         .Own(ParameterInfo, "shift alt P")
+        .Own(IntroduceConstant, "control alt C")
         .Own(ExtendSelection, "control alt W")
         .Own(SaveAll, "control X , control S")
         .Own(NextTab, "alt RIGHT", "control X , N")

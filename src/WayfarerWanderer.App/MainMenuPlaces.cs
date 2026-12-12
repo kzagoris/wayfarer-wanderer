@@ -130,6 +130,9 @@ public static class MainMenuPlaces
         [AppActions.AutoIndentLines] = [new("Code", 1, 14)],
         [AppActions.CopyReference] = [new("Code", 1, 15)],
         [AppActions.SurroundWith] = [new("Code", 1, 16)],
+        // Code's source actions and Parameter Info, before Folding.
+        [AppActions.OptimizeUsings] = [new("Code", 2, 0)],
+        [AppActions.ParameterInfo] = [new("Code", 2, 1)],
         // Code's Reformat Code, after Folding, as IntelliJ IDEA lists it.
         [AppActions.Reformat] = [new("Code", 4, 0)],
         // Code's Folding (3, 0), its levels' submenus at (0, 3) and (0, 4).
@@ -157,6 +160,14 @@ public static class MainMenuPlaces
         [EditorKeys.UnfoldAllToLevel5] = [new("Code/Folding/Expand All to Level", 0, 4)],
         [EditorWindow.RenameAction] = [new("Refactor", 0, 0)],
         [EditorWindow.UndoRenameAction] = [new("Refactor", 0, 1)],
+        // Refactor's server-driven refactorings, as IntelliJ IDEA lists them after Rename.
+        [AppActions.RefactorThis] = [new("Refactor", 0, 2)],
+        [AppActions.ExtractMethod] = [new("Refactor", 0, 3)],
+        [AppActions.IntroduceVariable] = [new("Refactor", 0, 4)],
+        [AppActions.IntroduceConstant] = [new("Refactor", 0, 5)],
+        [AppActions.IntroduceField] = [new("Refactor", 0, 6)],
+        [AppActions.IntroduceParameter] = [new("Refactor", 0, 7)],
+        [AppActions.Inline] = [new("Refactor", 0, 8)],
 
         // Build: the project and the open file's module, then packaging, then the build tool's own.
         [EditorActions.Build] = [new("Build", 0, 0)],

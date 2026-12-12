@@ -151,6 +151,30 @@ public sealed partial class EditorWindow
     /// can put it back: the part, its document where it was open, and whether its own step was moved to put it.</summary>
     private sealed record AppliedText(CommandHistory.TextPart Part, OpenDocument? Open, bool Stepped);
 
+    /// <summary>Saves one open file in its own storage, telling its language server, where an agent's save is refused
+    /// for there being no folder open alone: why not, or null once saved.</summary>
+    private string? SaveOpenDirect(OpenDocument doc)
+    {
+        UiThread.Check();
+        string text = doc.Text.Snapshot.ToString();
+        try
+        {
+            (FileText written, _) = FileText.SaveOver(doc.Path, doc.File, text);
+            doc.Text.MarkSaved();
+            doc.OnSaved(written);
+            NotifyDocumentSaved(doc.Path, text);
+            if (Language(doc.Path) == "kotlin")
+            {
+                RefreshKotlinClasses(forceCompile: true);
+            }
+            return null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return error.Message;
+        }
+    }
+
     /// <summary>A command's texts put to what they were (or made again), each revalidated against what stands now
     /// immediately before it is written: an open file's by moving the step the command made in it where that step is
     /// still its next (else as one edit of its own, recorded as the part's step), saved where the command saved it;
@@ -172,8 +196,100 @@ public sealed partial class EditorWindow
 
         foreach (CommandHistory.TextPart part in parts)
         {
+            if (ContainmentRefusal(part.Path) is { } escaped)
+            {
+                return await FailAsync(escaped);
+            }
             string target = redo ? part.After : part.Before;
             string wanted = redo ? part.Before : part.After;
+            // A created file undone (or a deleted file redone) goes away; the reverse brings it back. Both are
+            // whole-file puts against the state the part stands in now, verified before anything is touched.
+            bool targetAbsent = (part.Created && !redo) || (part.Deleted && redo);
+            bool leavingAbsent = (part.Created && redo) || (part.Deleted && !redo);
+            if (targetAbsent)
+            {
+                OpenDocument? gone = OpenNow(part);
+                string? standing = gone?.Text.Snapshot.ToString()
+                    ?? (File.Exists(part.Path) ? FileText.Load(part.Path)?.Text : null);
+                if (standing is null)
+                {
+                    return await FailAsync($"{Path.GetFileName(part.Path)} is already as {(redo ? "redone" : "undone")}");
+                }
+                if (standing != wanted)
+                {
+                    return await FailAsync($"{Path.GetFileName(part.Path)} changed since");
+                }
+                if (gone is not null && File.Exists(part.Path))
+                {
+                    FileText? diskNow = FileText.Load(part.Path);
+                    if (diskNow is null || (diskNow.Text != wanted && diskNow.Text != gone.File.Text))
+                    {
+                        return await FailAsync($"{Path.GetFileName(part.Path)} changed on disk since");
+                    }
+                }
+                if (gone is not null)
+                {
+                    Forget(part.Path);
+                }
+                try { File.Delete(part.Path); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    return await FailAsync($"{Path.GetFileName(part.Path)} ({error.Message})");
+                }
+                applied.Add(new AppliedText(part, gone, false));
+                continue;
+            }
+            if (leavingAbsent)
+            {
+                if (OpenNow(part) is { } reopened)
+                {
+                    if (reopened.Text.Snapshot.ToString() != target)
+                    {
+                        return await FailAsync($"{Path.GetFileName(part.Path)} changed since");
+                    }
+                    try
+                    {
+                        (FileText written, _) = FileText.SaveOver(part.Path, reopened.File, target);
+                        reopened.Text.MarkSaved();
+                        reopened.OnSaved(written);
+                    }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                    {
+                        return await FailAsync($"{Path.GetFileName(part.Path)} ({error.Message})");
+                    }
+                    applied.Add(new AppliedText(part, reopened, false));
+                    continue;
+                }
+                if (File.Exists(part.Path))
+                {
+                    return await FailAsync($"{Path.GetFileName(part.Path)} is already as {(redo ? "redone" : "undone")}");
+                }
+                string? failure = await BackgroundWork.Run(() =>
+                {
+                    try
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(part.Path)!);
+                        if (part.Closed is { } closed) FileText.SaveOver(part.Path, closed, target);
+                        else if (FileText.SaveNewOnly(part.Path, target) is null) return "is there again";
+                        return null;
+                    }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                    {
+                        return error.Message;
+                    }
+                }, CancellationToken.None);
+                if (failure is not null)
+                {
+                    return await FailAsync($"{Path.GetFileName(part.Path)} ({failure})");
+                }
+                applied.Add(new AppliedText(part, null, false));
+                if (part.Document is not null)
+                {
+                    try { part.Document = OpenDocumentBehind(part.Path); part.Step = null; }
+                    catch (Exception) { /* the file stands restored closed */ }
+                }
+                continue;
+            }
             if (OpenNow(part) is { } doc)
             {
                 if (doc.Text.Snapshot.ToString() != wanted)
@@ -201,7 +317,13 @@ public sealed partial class EditorWindow
                         (string? refused, _) = SaveDocumentForAgent(doc);
                         if (refused is not null)
                         {
-                            return await FailAsync($"{doc.Name} ({refused})");
+                            // With no folder open an agent save is refused for that alone; the command was made
+                            // inside its workspace root all the same, so write the file the window's own way.
+                            string? why = Folder is null ? SaveOpenDirect(doc) : refused;
+                            if (why is not null)
+                            {
+                                return await FailAsync($"{doc.Name} ({why})");
+                            }
                         }
                     }
                 }
@@ -278,10 +400,38 @@ public sealed partial class EditorWindow
         for (int i = applied.Count - 1; i >= 0; i--)
         {
             AppliedText put = applied[i];
+            if (ContainmentRefusal(put.Part.Path) is { } escaped)
+            {
+                IdeErrors.Write($"Undo: {escaped}");
+                continue;
+            }
             string back = redo ? put.Part.Before : put.Part.After;
+            bool backAbsent = (put.Part.Created && redo) || (put.Part.Deleted && !redo);
+            bool putTargetAbsent = (put.Part.Created && !redo) || (put.Part.Deleted && redo);
             try
             {
-                if (put.Open is { } doc)
+                if (backAbsent)
+                {
+                    // The put made the file present; take it away again.
+                    if ((put.Open ?? OpenNow(put.Part)) is not null)
+                    {
+                        Forget(put.Part.Path);
+                    }
+                    if (File.Exists(put.Part.Path)) File.Delete(put.Part.Path);
+                }
+                else if (putTargetAbsent)
+                {
+                    // The put took the file away; bring it back as it was, reopening its tab where it had one.
+                    Directory.CreateDirectory(Path.GetDirectoryName(put.Part.Path)!);
+                    if (put.Part.Closed is { } closed) FileText.SaveOver(put.Part.Path, closed, back);
+                    else FileText.SaveNewOnly(put.Part.Path, back);
+                    if (put.Open is not null)
+                    {
+                        try { put.Part.Document = OpenDocumentBehind(put.Part.Path); put.Part.Step = null; }
+                        catch (Exception) { /* the file stands restored closed */ }
+                    }
+                }
+                else if (put.Open is { } doc)
                 {
                     if (put.Stepped)
                     {
@@ -339,6 +489,20 @@ public sealed partial class EditorWindow
         foreach (CommandHistory.MovePart move in parts)
         {
             (string from, string to) = redo ? (move.From, move.To) : (move.To, move.From);
+            string? escaped = ContainmentRefusal(from) ?? ContainmentRefusal(to);
+            if (escaped is not null)
+            {
+                for (int i = applied.Count - 1; i >= 0; i--)
+                {
+                    CommandHistory.MovePart done = applied[i];
+                    MoveOnDisk(redo ? done.To : done.From, redo ? done.From : done.To);
+                }
+                if (applied.Count > 0)
+                {
+                    CameOrWent([.. applied.SelectMany(m => new[] { m.From, m.To })]);
+                }
+                return Task.FromResult<string?>(escaped);
+            }
             if (MoveOnDisk(from, to) is { } why)
             {
                 for (int i = applied.Count - 1; i >= 0; i--)

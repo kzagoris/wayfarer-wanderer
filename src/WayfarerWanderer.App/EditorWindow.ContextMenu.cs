@@ -113,12 +113,13 @@ public sealed partial class EditorWindow
             Item(A.FindUsages),
             Sub("Go To", Item(A.GoToDeclaration), Item(A.DerivedSymbols), Item(A.GoToImplementation), Item(A.GoToTypeDeclaration), Item(A.BaseSymbols),
                 Separator(), Item(A.CallHierarchy), Item(A.TypeHierarchy)),
-            Sub("Refactor", Item(RenameAction), Item(A.ExtractMethod), Item(A.IntroduceVariable), Item(A.Inline), Separator(), Item(A.Unwrap), Item(A.SurroundWith)),
+            Sub("Refactor", Item(RenameAction), Item(A.RefactorThis), Separator(), Item(A.ExtractMethod), Item(A.IntroduceVariable), Item(A.IntroduceConstant),
+                Item(A.IntroduceField), Item(A.IntroduceParameter), Item(A.Inline), Separator(), Item(A.Unwrap), Item(A.SurroundWith)),
             Item(A.Generate),
             Sub("Folding", Item(E.Unfold), Item(E.UnfoldAll), Separator(), Item(E.Fold), Item(E.FoldToDefinitions), Item(E.FoldAll), Separator(),
                 Item(E.ToggleFold), Separator(), Item(A.CollapseBlock), Item(A.CollapseSelection)),
             Separator(),
-            Item(A.Reformat), Item(A.CodeCleanup), Item(A.CopyReference));
+            Item(A.Reformat), Item(A.CodeCleanup), Item(A.OptimizeUsings), Item(A.ParameterInfo), Item(A.CopyReference));
         if (Vcs.Repository is not null)
         {
             Add(Separator(),

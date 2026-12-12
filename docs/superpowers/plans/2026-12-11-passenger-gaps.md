@@ -1,6 +1,6 @@
 # What Passenger has that Wayfarer still lacks
 
-**Status** (2026-12-12) — Item 1 (1a and 1b), Item 2, Item 3 and Item 4 are implemented. Their starting points are described below.
+**Status** (2026-12-12) — Item 1 (1a and 1b), Item 2, Item 3, Item 4 and Item 5 are implemented. Their starting points are described below.
 
 Wayfarer's vendored copy is at Passenger `72f86ac48` (v0.5.3 + 76). Upstream `main` is at `d97d75a0f` (v0.5.3 + 131).
 The three ports of 2026-12-11 (v0.5.3, post-v0.5.3 polish, the remaining IDE features) closed most of the earlier list.

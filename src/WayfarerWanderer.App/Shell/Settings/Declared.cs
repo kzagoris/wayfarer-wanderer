@@ -220,6 +220,10 @@ public static class Declared
         new(D.EditorPage, "Show parameter name hints", "inlay hints parameter names arguments literals java kotlin",
             "A parameter's name before an argument that does not say it: in Java before a literal, in Kotlin as the call's named argument would read."));
 
+    public static readonly ToggleSetting ParameterInfoOnTyping = new(s => s.ParameterInfoOnTyping, (s, v) => s with { ParameterInfoOnTyping = v },
+        new(D.EditorPage, "Show Parameter Info while typing", "parameter info signature help call arguments parentheses java kotlin typing automatic popup card",
+            "Typing '(' or ',' in a Java or Kotlin file shows Parameter Info for the call at once; the card follows the caret inside the call's parentheses and goes when it leaves them."));
+
     public static readonly ToggleSetting TypeHints = new(s => s.TypeHints, (s, v) => s with { TypeHints = v },
         new(D.EditorPage, "Show type name hints", "inlay hints type names var val inferred lambda parameters it return java kotlin",
             "The type of a name that does not write it: a Java var or lambda parameter, a Kotlin val, var, lambda parameter or expression-bodied function."));
