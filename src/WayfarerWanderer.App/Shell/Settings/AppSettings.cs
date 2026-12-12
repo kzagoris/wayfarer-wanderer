@@ -145,6 +145,12 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     /// expression-bodied function shown after it where the code does not say it.</summary>
     public bool TypeHints { get; init; } = true;
 
+    /// <summary>Usage counts over declarations: above each type and method of a Java or Kotlin file, how many
+    /// places use it (its declaration not counted) and, where it can be implemented or overridden, how many
+    /// implementations it has. Only declarations near what is on screen are counted, only while the file's
+    /// language server is already running, and a count is kept until the file changes.</summary>
+    public bool ShowUsageCounts { get; init; } = true;
+
     /// <summary>How long typing pauses, in milliseconds, before new errors and warnings from the language server show in the
     /// file typed in; those it no longer finds clear at once. 0 shows them as they come.</summary>
     public int DiagnosticsDelay { get; init; } = DefaultDiagnosticsDelay;

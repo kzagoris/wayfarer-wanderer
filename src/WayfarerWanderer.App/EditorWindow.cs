@@ -97,6 +97,8 @@ public sealed partial class EditorWindow : Window
         AddSwitcher();
         AddDeclarations();
         AddUsages();
+        AddSelectionActions();
+        AddSignposts();
         AddQuickDocumentation();
         AddProblemNavigation();
         AddEditedLineHold();

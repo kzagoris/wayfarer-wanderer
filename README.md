@@ -114,6 +114,28 @@ An overwrite (creating over an existing file, or renaming onto one) is one rever
 there and Redo puts the replacement back. New problems wait until you pause typing, so the line you're editing
 doesn't light up mid-word.
 
+### Selecting and finding usages
+
+**Extend Selection** (<kbd>Ctrl</kbd>+<kbd>W</kbd>) and **Shrink Selection** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd>)
+widen and narrow the selection by the code's structure: the word, its statement, its block, the file. Where a
+server offers no selection ranges, the editor widens by the word, strings and brackets, the line and the block,
+step by step instead.
+
+Rest the caret on a name and its uses in the file light up, reads and writes drawn apart. **Highlight Usages in
+File** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F7</kbd>) keeps them lit until <kbd>Escape</kbd>, and **Next Usage**
+and **Previous Usage** (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Down</kbd> and <kbd>Up</kbd>) step through them.
+
+**Show Usages** (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F7</kbd>) lists every usage of the name at the caret in a
+popup by the caret, by file and line with the line's code. The declaration itself is not counted: references are
+asked for without it, and any place still given for it is left out. <kbd>Up</kbd> and <kbd>Down</kbd> choose,
+<kbd>Enter</kbd> goes there, <kbd>Escape</kbd> closes the popup, and **Open in Find Window** puts the same list in
+the Find tool window. Find Usages counts the same way, without the declaration.
+
+Above each type and method near what is on screen, a count stands: how many places use it and, for an interface
+or a method that can be implemented or overridden, how many implementations it has. Clicking a count lists its
+usages or its implementations. The counts are asked only while the file's language server is already running,
+kept until the file changes, and can be turned off in **Settings › Editor › Show usage counts over declarations**.
+
 ### Refactorings and Parameter Info
 
 **Code › Optimize Imports** (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>O</kbd>) tidies a file's imports, or every Java and Kotlin

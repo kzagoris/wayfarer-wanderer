@@ -363,6 +363,7 @@ public sealed partial class EditorWindow
     /// <summary>A file the window let go of: Git follows it no more.</summary>
     private void DocumentClosed(OpenDocument document)
     {
+        ForgetSignposts(document);
         Vcs.Detach(document);
         ForgetFileMarks(document);
         ForgetBookmarks(document);

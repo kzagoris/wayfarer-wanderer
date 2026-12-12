@@ -115,6 +115,7 @@ public sealed partial class EditorWindow
         ClearHierarchy();
         Task[] starting = [.. startingClients.Values.Where(task => !task.IsCompleted)];
         startingClients.Clear();
+        CancelExplicitHighlightAsk();
         semanticLifetime.Cancel();
         semanticLifetime.Dispose();
         semanticLifetime = new();

@@ -176,10 +176,38 @@ public sealed class JvmLanguageSession : IAsyncDisposable
         return await client.ReferencesAsync(path, line, column, includeDeclaration, cancel).ConfigureAwait(false);
     }
 
+    /// <summary>Every place the symbol at 0-based <paramref name="line"/>:<paramref name="column"/> is declared,
+    /// as locations stand (no <c>jdt://</c> class is materialized): for telling a declaration from its uses.</summary>
+    public async Task<IReadOnlyList<JvmLocation>> DefinitionsAsync(string path, int line, int column, CancellationToken cancel)
+    {
+        JvmLanguageClient client = await clientFor(path, cancel).ConfigureAwait(false);
+        return await client.DefinitionLocationsAsync(path, line, column, cancel).ConfigureAwait(false);
+    }
+
     public async Task<IReadOnlyList<JvmLocation>> ImplementationsAsync(string path, int line, int column, CancellationToken cancel)
     {
         JvmLanguageClient client = await clientFor(path, cancel).ConfigureAwait(false);
         return await client.ImplementationAsync(path, line, column, cancel).ConfigureAwait(false);
+    }
+
+    /// <summary>The uses of the symbol at 0-based <paramref name="line"/>:<paramref name="column"/> its server
+    /// highlights in the file, each with its kind; empty where its server offers no document highlights.</summary>
+    public async Task<IReadOnlyList<JvmDocumentHighlight>> DocumentHighlightsAsync(string path, int line, int column, CancellationToken cancel)
+    {
+        JvmLanguageClient client = await clientFor(path, cancel).ConfigureAwait(false);
+        return client.HasDocumentHighlights
+            ? await client.DocumentHighlightsAsync(path, line, column, cancel).ConfigureAwait(false)
+            : [];
+    }
+
+    /// <summary>The selection-range chain at each position its server answers; empty where its server offers no
+    /// selection ranges (<see cref="JvmLanguageClient.HasSelectionRange"/>).</summary>
+    public async Task<IReadOnlyList<JvmSelectionRange?>> SelectionRangesAsync(string path, IReadOnlyList<(int Line, int Column)> positions, CancellationToken cancel)
+    {
+        JvmLanguageClient client = await clientFor(path, cancel).ConfigureAwait(false);
+        return client.HasSelectionRange
+            ? await client.SelectionRangesAsync(path, positions, cancel).ConfigureAwait(false)
+            : [];
     }
 
     /// <summary>What folds in a file, as its server answers; empty where its server offers no folding ranges

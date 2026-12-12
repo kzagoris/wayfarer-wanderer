@@ -276,6 +276,9 @@ public sealed partial class EditorWindow
             [new ChangeColumn(resting)]);
         resting.ZoomRequested += (_, points) => Zoom(SettingsKept.Value.CodeSize() + points);
         resting.ContextMenuRequested += (_, at) => ShowEditorMenu(resting, at);
+        resting.RowAbovePressed += (_, press) => ActivateSignpost(press.Word, press.Line);
+        resting.ScrollChanged += RestingViewChanged;
+        resting.FoldsToggled += RestingFoldsChanged;
         group.Resting = resting;
         group.Body.Children.Add(resting);
         ShowResting(group, document);
@@ -357,6 +360,8 @@ public sealed partial class EditorWindow
         }
         group.Resting = null;
         ShowRestingBar(group);
+        resting.ScrollChanged -= RestingViewChanged;
+        resting.FoldsToggled -= RestingFoldsChanged;
         resting.SetGutterColumns([], []);
         if (restingBlames.Remove(resting, out BlameColumn? blame))
         {

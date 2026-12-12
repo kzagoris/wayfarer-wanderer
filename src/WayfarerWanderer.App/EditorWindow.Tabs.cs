@@ -366,6 +366,7 @@ public sealed partial class EditorWindow
             ForgetLanguage(open.Document);
             DocumentClosed(open);
         }
+        InvalidateSignposts();
         documents.Clear();
         ClearOutlines();
         EditorTabs.Clear();

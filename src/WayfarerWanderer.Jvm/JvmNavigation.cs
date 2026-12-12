@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Passenger.Core;
 
 namespace WayfarerWanderer.Jvm;
 
@@ -30,6 +31,18 @@ public sealed record JvmCallItem(JvmHierarchyItem Item, IReadOnlyList<(int Line,
 /// lines and columns, the end column null where the server gives only whole lines), and what it holds when the server says
 /// (<c>comment</c>, <c>imports</c> or <c>region</c>).</summary>
 public sealed record JvmFoldingRange(int StartLine, int? StartCharacter, int EndLine, int? EndCharacter, string? Kind);
+
+/// <summary>One place a language server highlights a symbol's use in its file (<c>textDocument/documentHighlight</c>):
+/// 0-based lines and columns, and its <c>DocumentHighlightKind</c> (1 Text, 2 Read, 3 Write).</summary>
+public sealed record JvmDocumentHighlight(int StartLine, int StartColumn, int EndLine, int EndColumn, int Kind)
+{
+    /// <summary>Whether the server marks this use as a write (<c>kind == 3</c>).</summary>
+    public bool IsWrite => Kind == 3;
+}
+
+/// <summary>One range in a language server's selection-range chain (<c>textDocument/selectionRange</c>): 0-based
+/// lines and columns, each range's parent the next wider one, null at the widest.</summary>
+public sealed record JvmSelectionRange(int StartLine, int StartColumn, int EndLine, int EndColumn, JvmSelectionRange? Parent);
 
 /// <summary>Parses LSP navigation, type hierarchy and call hierarchy responses from JDT LS and kotlin-lsp.</summary>
 public static class JvmNavigation
@@ -63,6 +76,120 @@ public static class JvmNavigation
             found.Add(new JvmLocation(uri, LocalPathOf(uri), line, col, endLine, endCol));
         }
         return found;
+    }
+
+    /// <summary>The references that are not the declaration itself, for a server that still includes the
+    /// declaration among its references though <c>includeDeclaration: false</c> was sent. A reference is
+    /// the declaration on an exact same-line identifier match; on a zero-width definition point, the
+    /// identifier token holding the point; and where a definition is a whole declaration (its header, or
+    /// a whole single-line method), only the first contained reference on its first line that stands
+    /// before any body/initializer delimiter (<c>{</c>, <c>=&gt;</c>, <c>=</c>, <c>;</c>) when line text is
+    /// known — never a recursive call inside its body. Order and repeats of the rest stand as given.</summary>
+    public static IReadOnlyList<JvmLocation> ExcludeDeclaration(
+        IReadOnlyList<JvmLocation> references,
+        IReadOnlyList<JvmLocation> definitions,
+        Func<string, int, string?>? lineTextOf = null)
+    {
+        if (definitions.Count == 0)
+        {
+            return references;
+        }
+        bool[] headerTaken = new bool[definitions.Count];
+        List<JvmLocation> kept = [];
+        foreach (JvmLocation reference in references)
+        {
+            bool isDeclaration = false;
+            for (int i = 0; i < definitions.Count && !isDeclaration; i++)
+            {
+                JvmLocation definition = definitions[i];
+                if (PlaceOf(reference) != PlaceOf(definition))
+                {
+                    continue;
+                }
+                if (reference.Line == definition.Line && reference.EndLine == definition.EndLine
+                    && reference.Column == definition.Column && reference.EndColumn == definition.EndColumn)
+                {
+                    isDeclaration = true;
+                }
+                else if (definition.Line == definition.EndLine && definition.Column == definition.EndColumn
+                    && reference.Line == definition.Line && reference.EndLine == definition.Line
+                    && definition.Column >= reference.Column && definition.Column <= reference.EndColumn)
+                {
+                    isDeclaration = true;
+                }
+                else if (!headerTaken[i] && IsDeclarationHeader(reference, definition, lineTextOf))
+                {
+                    headerTaken[i] = true;
+                    isDeclaration = true;
+                }
+            }
+            if (!isDeclaration)
+            {
+                kept.Add(reference);
+            }
+        }
+        return kept;
+    }
+
+    /// <summary>Whether a reference sits where a whole-declaration definition's header name stands: on the
+    /// definition's first line, at or after where the definition starts, inside its range where it is one
+    /// line, and — where line text is available — before any body or initializer delimiter (<c>{</c>,
+    /// <c>=&gt;</c>, <c>=</c>, <c>;</c>) so a recursive call in <c>void f() { f(); }</c> is never dropped
+    /// even when the server already honored <c>includeDeclaration: false</c>.</summary>
+    private static bool IsDeclarationHeader(JvmLocation reference, JvmLocation definition, Func<string, int, string?>? lineTextOf)
+    {
+        if (reference.Line != definition.Line || reference.EndLine != definition.Line
+            || reference.Column < definition.Column)
+        {
+            return false;
+        }
+        if (definition.EndLine == definition.Line && reference.EndColumn > definition.EndColumn)
+        {
+            return false;
+        }
+        string? line = lineTextOf?.Invoke(definition.LocalPath ?? definition.Uri, definition.Line)
+            ?? TryReadLine(definition.LocalPath, definition.Line);
+        if (line is not null)
+        {
+            int from = Math.Clamp(definition.Column, 0, line.Length);
+            int to = Math.Clamp(reference.Column, from, line.Length);
+            ReadOnlySpan<char> before = line.AsSpan(from, to - from);
+            if (before.IndexOfAny('{', '=', ';') >= 0)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static string? TryReadLine(string? path, int line)
+    {
+        if (string.IsNullOrEmpty(path) || line < 0 || !File.Exists(path))
+        {
+            return null;
+        }
+        try
+        {
+            using StreamReader reader = File.OpenText(path);
+            for (int current = 0; reader.ReadLine() is { } text; current++)
+            {
+                if (current == line)
+                {
+                    return text;
+                }
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+        }
+        return null;
+    }
+
+    /// <summary>A location's place for telling it from another: its file on disk where it has one, else its URI.</summary>
+    private static string PlaceOf(JvmLocation location)
+    {
+        string? local = location.LocalPath ?? LocalPathOf(location.Uri);
+        return local is not null ? PathNames.Canonical(local) : location.Uri;
     }
 
     /// <summary>Parses a <c>TypeHierarchyItem[]</c> or <c>CallHierarchyItem[]</c> response.</summary>
@@ -199,6 +326,57 @@ public static class JvmNavigation
             return owner.TryGetProperty(property, out JsonElement number) && number.ValueKind == JsonValueKind.Number
                 && number.TryGetInt32(out value) && value >= 0;
         }
+    }
+
+    /// <summary>Parses a <c>DocumentHighlight[]</c> response, each highlight's kind kept (1 Text, 2 Read, 3 Write).</summary>
+    public static IReadOnlyList<JvmDocumentHighlight> ParseDocumentHighlights(JsonElement answer)
+    {
+        if (answer.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+        List<JvmDocumentHighlight> found = [];
+        foreach (JsonElement item in answer.EnumerateArray())
+        {
+            JsonElement range = Object(item, "range") ?? default;
+            if (range.ValueKind != JsonValueKind.Object
+                || !TryReadRange(range, out int line, out int col, out int endLine, out int endCol))
+            {
+                continue;
+            }
+            int kind = item.TryGetProperty("kind", out JsonElement k) && k.TryGetInt32(out int value) ? value : 1;
+            found.Add(new JvmDocumentHighlight(line, col, endLine, endCol, kind));
+        }
+        return found;
+    }
+
+    /// <summary>Parses a <c>SelectionRange[]</c> response: one nested chain per position asked for, in order, null
+    /// where an entry is no range.</summary>
+    public static IReadOnlyList<JvmSelectionRange?> ParseSelectionRanges(JsonElement answer)
+    {
+        if (answer.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+        List<JvmSelectionRange?> found = [];
+        foreach (JsonElement item in answer.EnumerateArray())
+        {
+            found.Add(ParseSelectionRange(item));
+        }
+        return found;
+    }
+
+    /// <summary>One <c>SelectionRange</c> and its parent chain, or null where it is not a range.</summary>
+    public static JvmSelectionRange? ParseSelectionRange(JsonElement item)
+    {
+        JsonElement range = Object(item, "range") ?? default;
+        if (range.ValueKind != JsonValueKind.Object
+            || !TryReadRange(range, out int line, out int col, out int endLine, out int endCol))
+        {
+            return null;
+        }
+        JvmSelectionRange? parent = Object(item, "parent") is { } nested ? ParseSelectionRange(nested) : null;
+        return new JvmSelectionRange(line, col, endLine, endCol, parent);
     }
 
     private static bool TryReadRange(JsonElement range, out int line, out int col, out int endLine, out int endCol)

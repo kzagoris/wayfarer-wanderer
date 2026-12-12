@@ -13,10 +13,12 @@ documentation depend on Passenger's .NET tooling or Roslyn. They stay outside th
 improvements are ported (FindMarks routing, Open Worktree… Delete and worktree watching, ActionButtons.Follow,
 usages by line, server folding ranges, cards following their size, and the uiux054 sweeps' applicable items).
 
-- **Declaration-excluded usage counts.** Upstream counts a symbol's usages without its declaration
-  (`Usage.Uses`), alike in the signpost, Show Usages, the Find window and Highlight Usages in File. Wayfarer has no
-  signposts and no Show Usages popup, and its servers' references carry no declaration kind to tell one place from
-  the rest, so its counts include the declaration JDT LS and kotlin-lsp return.
+- **Declaration-excluded usage counts.** Done with Item 6 (2026-12-12): upstream counts a symbol's usages without
+  its declaration (`Usage.Uses`), alike in the signpost, Show Usages and the Find window, and Wayfarer now does the
+  same there. References are asked for with `includeDeclaration: false`, and any place still given for the
+  declaration itself (where a server returns it anyway) is removed against what the server says its definition is
+  (`JvmNavigation.ExcludeDeclaration`), so Show Usages, Find Usages and the signposts' counts agree. Highlight
+  Usages in File still lights the declaration itself, as a write, where it stands in the file.
 - **Table files.** Upstream's GridPlace, TableSort.AsAsked and Collation.ShownNumbered table sorting serve its
   CSV/workbook/.resx table viewer and DB Deck, neither of which Wayfarer has; the vendored Collation.ShownNumbered
   is there for a table view to take.

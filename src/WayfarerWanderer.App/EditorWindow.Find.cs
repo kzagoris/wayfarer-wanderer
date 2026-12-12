@@ -73,11 +73,24 @@ public sealed partial class EditorWindow
         {
             WhyNot = WhyNotReplace,
         });
-        Actions.Registry.Add(new IdeAction(A.FindNext, "Find Next", EditorGroup, context => RoutedFind(context, bar => bar.Next()))
+        // Kept usage highlights take F3 and Shift+F3 while the find bar is shut; with it open they find as ever.
+        Actions.Registry.Add(new IdeAction(A.FindNext, "Find Next", EditorGroup, context =>
+        {
+            if (!StepThroughPinnedUsages(context, forward: true))
+            {
+                RoutedFind(context, bar => bar.Next());
+            }
+        })
         {
             WhyNot = WhyFindGoesNowhere,
         });
-        Actions.Registry.Add(new IdeAction(A.FindPrevious, "Find Previous", EditorGroup, context => RoutedFind(context, bar => bar.Previous()))
+        Actions.Registry.Add(new IdeAction(A.FindPrevious, "Find Previous", EditorGroup, context =>
+        {
+            if (!StepThroughPinnedUsages(context, forward: false))
+            {
+                RoutedFind(context, bar => bar.Previous());
+            }
+        })
         {
             WhyNot = WhyFindGoesNowhere,
         });

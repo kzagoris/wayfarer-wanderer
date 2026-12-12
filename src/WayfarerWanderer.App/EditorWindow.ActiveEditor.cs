@@ -114,6 +114,7 @@ public sealed partial class EditorWindow
             // Nothing was asked while neither kind showed.
             AskHintsNow();
         }
+        FollowUsageCounts(next);
         if (before is not null)
         {
             FollowViewSettings(before, next);

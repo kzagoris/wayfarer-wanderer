@@ -501,6 +501,11 @@ public static class AppActions
     // Ctrl+Alt+F7 (Cmd+Alt+F7 on the Mac); none of them gives it a gesture.
     public const string ShowUsages = "app.code.showUsages";
     public const string HighlightUsages = "app.code.highlightUsages";
+
+    // IntelliJ IDEA's NextUsage and PreviousUsage (Ctrl+Alt+Down and Ctrl+Alt+Up, Cmd+Alt+Down and Cmd+Alt+Up on
+    // the Mac), through the usages highlighted in the file; other keymaps take the keys where they are free.
+    public const string NextUsage = "app.code.nextUsage";
+    public const string PreviousUsage = "app.code.previousUsage";
     public const string Reformat = "app.code.reformat";
     public const string CodeCleanup = "app.code.cleanup";
 
@@ -988,12 +993,17 @@ public static class AppActions
             Bind(CodeBlockStart, "control OPEN_BRACKET", "control alt OPEN_BRACKET");
             Bind(CodeBlockEnd, "control CLOSE_BRACKET", "control alt CLOSE_BRACKET");
             Bind(AutoIndentLines, "control alt I", "control alt Q");
+            Bind(NextUsage, "control alt DOWN");
+            Bind(PreviousUsage, "control alt UP");
             return keymap;
         }
         Bind(AutoIndentLines, "control alt I");
         Bind(CopyReference, mac ? "meta alt shift C" : "control alt shift C");
         Bind(NextOccurrence, mac ? "meta alt DOWN" : "control alt DOWN");
         Bind(PreviousOccurrence, mac ? "meta alt UP" : "control alt UP");
+        // Next and Previous Usage take the same keys where Next Occurrence did not, as in IntelliJ IDEA's list.
+        Bind(NextUsage, mac ? "meta alt DOWN" : "control alt DOWN");
+        Bind(PreviousUsage, mac ? "meta alt UP" : "control alt UP");
         Bind(MoveElementLeft, mac ? "meta alt shift LEFT" : "control alt shift LEFT");
         Bind(MoveElementRight, mac ? "meta alt shift RIGHT" : "control alt shift RIGHT");
         Bind(Unwrap, mac ? "meta shift DELETE" : "control shift DELETE");
@@ -1839,6 +1849,8 @@ public static class AppActions
                 .Bind(FindUsages, "alt F7")
                 .Bind(ShowUsages, "meta alt F7")
                 .Bind(HighlightUsages, "meta shift F7")
+                .Bind(NextUsage, "meta alt DOWN")
+                .Bind(PreviousUsage, "meta alt UP")
                 .Bind(Reformat, "meta alt L")
                 .Bind(ReformatWithPrettier, "meta alt shift P")
                 .Bind(RefactorThis, "control T")
@@ -1973,6 +1985,8 @@ public static class AppActions
             .Bind(FindUsages, "alt F7")
             .Bind(ShowUsages, "control alt F7")
             .Bind(HighlightUsages, "control shift F7")
+            .Bind(NextUsage, "control alt DOWN")
+            .Bind(PreviousUsage, "control alt UP")
             .Bind(Reformat, "control alt L")
             .Bind(ReformatWithPrettier, "control alt shift P")
             .Bind(RefactorThis, "control alt shift T")

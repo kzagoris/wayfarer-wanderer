@@ -250,6 +250,9 @@ public sealed partial class EditorWindow
         StructureFollowFile();
         DesignersFollowFile();
         HintsFollowFile();
+        UsagesFollowFile();
+        SelectionFollowFile();
+        SignpostsFollowFile();
         DiagnosticsFollowFile();
         RunMarksFollowFile();
     }
@@ -345,6 +348,8 @@ public sealed partial class EditorWindow
         ShowLanguage();
         OutlineWhenUnseen();
         HintsWhenServerChanged();
+        UsagesWhenServerChanged();
+        SignpostsWhenServerChanged();
     }
 
     /// <summary>The read-only lock clicked: asked, the file made writable and editable.</summary>

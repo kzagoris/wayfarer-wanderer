@@ -54,6 +54,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         JvmLanguageClient client = new(transport, null, false, null, root, language, snapshot, null)
         {
             HasHover = true, HasReferences = true, HasImplementation = true, HasTypeHierarchy = true, HasCallHierarchy = true, HasFoldingRanges = true,
+            HasDocumentHighlights = true, HasSelectionRange = true,
             Formats = true, FormatsRanges = true, HasInlayHints = true, ResolvesInlayHints = true, HasSignatureHelp = hasSignatureHelp,
             HasCodeActions = hasCodeActions,
             Commands = commands?.ToHashSet(StringComparer.Ordinal) ?? new HashSet<string>(StringComparer.Ordinal),
@@ -112,6 +113,8 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
                         hover = new { dynamicRegistration = false, contentFormat = new[] { "markdown", "plaintext" } },
                         documentSymbol = new { hierarchicalDocumentSymbolSupport = true },
                         references = new { dynamicRegistration = false },
+                        documentHighlight = new { dynamicRegistration = false },
+                        selectionRange = new { dynamicRegistration = false },
                         implementation = new { dynamicRegistration = false, linkSupport = true },
                         foldingRange = new { dynamicRegistration = false },
                         typeHierarchy = new { dynamicRegistration = false },
@@ -132,6 +135,8 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             JsonElement hover = capabilities.ValueKind == JsonValueKind.Object && capabilities.TryGetProperty("hoverProvider", out JsonElement hoverProvider) ? hoverProvider : default;
             client.HasHover = hover.ValueKind is JsonValueKind.True or JsonValueKind.Object;
             client.HasReferences = Offered(capabilities, "referencesProvider");
+            client.HasDocumentHighlights = Offered(capabilities, "documentHighlightProvider");
+            client.HasSelectionRange = Offered(capabilities, "selectionRangeProvider");
             client.HasImplementation = Offered(capabilities, "implementationProvider");
             client.HasFoldingRanges = Offered(capabilities, "foldingRangeProvider");
             client.HasTypeHierarchy = Offered(capabilities, "typeHierarchyProvider");
@@ -240,6 +245,13 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     /// <summary>Whether the server finds implementations (<c>textDocument/implementation</c>).</summary>
     public bool HasImplementation { get; private set; }
 
+    /// <summary>Whether the server highlights a symbol's uses in its file (<c>textDocument/documentHighlight</c>).</summary>
+    public bool HasDocumentHighlights { get; private set; }
+
+    /// <summary>Whether the server answers selection ranges (<c>textDocument/selectionRange</c>), as it said when it
+    /// started or registered since.</summary>
+    public bool HasSelectionRange { get; private set; }
+
     /// <summary>Whether the server says what folds in a file (<c>textDocument/foldingRange</c>), as it said when it started
     /// or registered since.</summary>
     public bool HasFoldingRanges { get; private set; }
@@ -297,6 +309,8 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             else if (method.ValueEquals("textDocument/prepareCallHierarchy")) HasCallHierarchy = on;
             else if (method.ValueEquals("textDocument/signatureHelp")) HasSignatureHelp = on;
             else if (method.ValueEquals("textDocument/codeAction")) HasCodeActions = on;
+            else if (method.ValueEquals("textDocument/documentHighlight")) HasDocumentHighlights = on;
+            else if (method.ValueEquals("textDocument/selectionRange")) HasSelectionRange = on;
         }
     }
 
@@ -460,6 +474,18 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         return JvmNavigation.ParseLocations(answer);
     }
 
+    /// <summary>Every place the server says the symbol at 0-based <paramref name="line"/>:<paramref name="column"/>
+    /// is declared (<c>textDocument/definition</c>), as locations stand: for telling a declaration from its uses.</summary>
+    public async Task<IReadOnlyList<JvmLocation>> DefinitionLocationsAsync(string path, int line, int column, CancellationToken cancel)
+    {
+        JsonElement answer = await RequestAsync("textDocument/definition", new
+        {
+            textDocument = new { uri = new Uri(path).AbsoluteUri },
+            position = new { line, character = column },
+        }, cancel).ConfigureAwait(false);
+        return JvmNavigation.ParseLocations(answer);
+    }
+
     /// <summary>Finds implementations of the type or method at 0-based <paramref name="line"/>:<paramref name="column"/>.</summary>
     public async Task<IReadOnlyList<JvmLocation>> ImplementationAsync(string path, int line, int column, CancellationToken cancel)
     {
@@ -469,6 +495,34 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             position = new { line, character = column },
         }, cancel).ConfigureAwait(false);
         return JvmNavigation.ParseLocations(answer);
+    }
+
+    /// <summary>The uses of the symbol at 0-based <paramref name="line"/>:<paramref name="column"/> highlighted in
+    /// its file (<c>textDocument/documentHighlight</c>), each with its kind (1 Text, 2 Read, 3 Write).</summary>
+    public async Task<IReadOnlyList<JvmDocumentHighlight>> DocumentHighlightsAsync(string path, int line, int column, CancellationToken cancel)
+    {
+        JsonElement answer = await RequestAsync("textDocument/documentHighlight", new
+        {
+            textDocument = new { uri = new Uri(path).AbsoluteUri },
+            position = new { line, character = column },
+        }, cancel).ConfigureAwait(false);
+        return JvmNavigation.ParseDocumentHighlights(answer);
+    }
+
+    /// <summary>The selection-range chain at each of <paramref name="positions"/> (<c>textDocument/selectionRange</c>):
+    /// one nested range per position, in order, each wider range its parent.</summary>
+    public async Task<IReadOnlyList<JvmSelectionRange?>> SelectionRangesAsync(string path, IReadOnlyList<(int Line, int Column)> positions, CancellationToken cancel)
+    {
+        if (positions.Count == 0)
+        {
+            return [];
+        }
+        JsonElement answer = await RequestAsync("textDocument/selectionRange", new
+        {
+            textDocument = new { uri = new Uri(path).AbsoluteUri },
+            positions = positions.Select(p => new { line = p.Line, character = p.Column }).ToArray(),
+        }, cancel).ConfigureAwait(false);
+        return JvmNavigation.ParseSelectionRanges(answer);
     }
 
     /// <summary>What folds in a file, as its server answers (<c>textDocument/foldingRange</c>).</summary>

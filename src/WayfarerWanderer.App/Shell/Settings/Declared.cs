@@ -228,6 +228,12 @@ public static class Declared
         new(D.EditorPage, "Show type name hints", "inlay hints type names var val inferred lambda parameters it return java kotlin",
             "The type of a name that does not write it: a Java var or lambda parameter, a Kotlin val, var, lambda parameter or expression-bodied function."));
 
+    public static readonly ToggleSetting ShowUsageCounts = new(s => s.ShowUsageCounts, (s, v) => s with { ShowUsageCounts = v },
+        new(D.EditorPage, "Show usage counts over declarations", "signposts code vision usages implementations counts inline above declarations types methods java kotlin references",
+            "Above each type and method in a Java or Kotlin file, how many places use it (its declaration not counted) and, for an interface "
+            + "or a method that can be implemented or overridden, how many implementations it has. Only declarations near what is on screen are "
+            + "counted, only while the file's language server is already running, and a count is kept until the file changes. Clicking a count lists its usages or implementations."));
+
     public static readonly NumberSetting DiagnosticsDelay = new(s => s.DiagnosticsDelay, (s, v) => s with { DiagnosticsDelay = (int)Math.Round(v) }, 0, 5000, 100,
         new(D.EditorPage, "Error highlighting delay", "errors warnings diagnostics problems squiggles underline red wavy highlighting typing pause delay wait debounce autoreparse java kotlin",
             "How long typing must pause before new errors and warnings are underlined in the file you are typing in. "

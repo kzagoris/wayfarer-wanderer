@@ -295,6 +295,7 @@ public sealed partial class EditorWindow
             FollowEditorTabs(SettingsKept.Value);
             FollowToolDock(SettingsKept.Value);
             FollowNavigationBar(SettingsKept.Value);
+            FollowUsageCounts(SettingsKept.Value);
             if (change.After.OfferAgents && !change.Before.OfferAgents)
             {
                 OfferAgents();
