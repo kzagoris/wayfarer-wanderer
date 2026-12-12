@@ -2109,7 +2109,10 @@ class WayfarerDebugAdapter {
             enabled.addAll(manager.methodExitRequests());
             enabled.addAll(manager.exceptionRequests());
             enabled.addAll(manager.classPrepareRequests());
-            enabled.addAll(manager.stepRequests());
+            // Re-enabling a step over/out inside a callee would reset its starting frame.
+            // Only step into can follow the evaluator into an invoked method.
+            for (StepRequest step : manager.stepRequests())
+                if (step.depth() == StepRequest.STEP_INTO && step.thread().equals(ref.thread())) enabled.add(step);
             enabled.removeIf(r -> !r.isEnabled());
             // Invocation runs on the target thread while the event loop cannot service
             // suspending requests. Recover prepares missed in this interval before resuming.
@@ -2136,9 +2139,9 @@ class WayfarerDebugAdapter {
                         for (var entry : breakpoints.entrySet())
                             bind(type, entry.getKey(), entry.getValue(), true);
                         for (Point point : functions)
-                            if (type.name().equals(point.watch)) prepareNamed(point, type);
+                            if (point.watched.contains(type.name())) prepareNamed(point, type);
                         for (Point point : exceptions)
-                            if (type.name().equals(point.watch)) prepareNamed(point, type);
+                            if (point.watched.contains(type.name())) prepareNamed(point, type);
                     }
                 }
             }
@@ -2666,6 +2669,7 @@ class WayfarerDebugAdapter {
     private int nextPoint;
     private record Counter(int id, boolean exit) {}
     private final Map<Counter, Long> counts = new HashMap<>();
+    private final Map<Integer, String> hitConditions = new HashMap<>();
     private Map<String, Object> exceptionInfo = Map.of();
     private static final Pattern HIT = Pattern.compile("(==|>=|%)?\\s*([1-9]\\d*)");
     private static final Pattern SLOT = Pattern.compile("\\{([^{}]+)}");
@@ -2675,7 +2679,8 @@ class WayfarerDebugAdapter {
         final int id, line;
         int bound;
         boolean waiting;
-        String watch;
+        boolean retired;
+        final Set<String> watched = new HashSet<>();
         final Set<ReferenceType> prepared = new HashSet<>();
         String error;
         final List<EventRequest> requests = new ArrayList<>();
@@ -2683,7 +2688,12 @@ class WayfarerDebugAdapter {
             this.args = args;
             id = args.get("id") instanceof Number n ? n.intValue() : ++nextPoint;
             line = args.get("line") instanceof Number n ? n.intValue() : 0;
-            if (!text("hitCondition").isEmpty()) {
+            String hit = text("hitCondition");
+            if (!Objects.equals(hitConditions.put(id, hit), hit)) {
+                counts.remove(new Counter(id, false));
+                counts.remove(new Counter(id, true));
+            }
+            if (!hit.isEmpty()) {
                 Matcher match = HIT.matcher(text("hitCondition"));
                 try {
                     if (!match.matches() || Long.parseLong(match.group(2)) <= 0) error = "Expected N, ==N, >=N or %N";
@@ -2691,6 +2701,12 @@ class WayfarerDebugAdapter {
             }
         }
         String text(String key) { return args.get(key) instanceof String s ? s.trim() : ""; }
+        void retire() {
+            // JDI can already have queued an event when a point is replaced or muted.
+            retired = true;
+            vm.eventRequestManager().deleteEventRequests(requests);
+            requests.clear();
+        }
         void install(EventRequest request) {
             request.putProperty("point", this);
             request.setSuspendPolicy(EventRequest.SUSPEND_ALL);
@@ -2713,6 +2729,7 @@ class WayfarerDebugAdapter {
         }
 
         boolean accepts(LocatableEvent e) {
+            if (retired) return false;
             if (e instanceof MethodEntryEvent || e instanceof MethodExitEvent) {
                 Method method = e instanceof MethodEntryEvent entry ? entry.method() : ((MethodExitEvent)e).method();
                 if (!matches(method)) return false;
@@ -2742,7 +2759,7 @@ class WayfarerDebugAdapter {
                     output(e.location() + " " + slots.appendTail(log));
                 }
                 if (!suspend && Boolean.TRUE.equals(args.get("temporary"))) {
-                    requests.forEach(EventRequest::disable);
+                    retire();
                     event("wayfarerHit", map("id", id));
                 }
                 return suspend;
@@ -2760,7 +2777,7 @@ class WayfarerDebugAdapter {
     private Object setBreakpoints(Map<String, Object> args) throws Exception {
         Path path = Path.of((String) object(args.get("source")).get("path")).normalize();
         var manager = vm.eventRequestManager();
-        for (Point old : breakpoints.getOrDefault(path, List.of())) manager.deleteEventRequests(old.requests);
+        for (Point old : breakpoints.getOrDefault(path, List.of())) old.retire();
         if (onPrepare.containsKey(path)) manager.deleteEventRequest(onPrepare.remove(path));
         List<Point> lines = new ArrayList<>();
         for (Object point : (List<?>) args.get("breakpoints")) lines.add(new Point(object(point)));
@@ -2783,7 +2800,9 @@ class WayfarerDebugAdapter {
         try (var source = Files.lines(path)) {
             return source.skip(line - 1).limit(next - line).map(String::strip)
                     .allMatch(s -> s.isEmpty() || s.startsWith("//") || s.startsWith("/*")
-                            || s.startsWith("*") || s.equals("{") || s.startsWith("@"));
+                            || s.startsWith("*") || s.equals("{") || s.equals("}") || s.startsWith("@")
+                            || s.matches(".*\\)\\s*(?:throws [^{]+)?\\{")
+                            || s.matches("(?:final\\s+)?[\\w.$<>\\[\\]]+\\s+\\w+;"));
         } catch (IOException | UncheckedIOException ex) {
             return false;
         }
@@ -2797,13 +2816,16 @@ class WayfarerDebugAdapter {
             if (locations.isEmpty() || !path.equals(source(locations.get(0)))) return;
             var manager = vm.eventRequestManager();
             for (Point point : lines) {
-                if (point.line <= 0 || (point.error != null && !point.error.startsWith("No executable"))) continue;
+                if (point.retired || point.line <= 0 || (point.error != null && !point.error.startsWith("No executable"))) continue;
                 int next = locations.stream().mapToInt(Location::lineNumber).filter(n -> n >= point.line).min().orElse(0);
                 // Executable text in a gap can belong to a nested type still to load.
                 if (next > point.line && !canMove(path, point.line, next)) continue;
                 var previous = point.status();
                 if (next == 0) {
-                    if (point.bound == 0) point.error = "No executable code at or after line " + point.line;
+                    // A later type in this file may not have loaded yet. Only reject a
+                    // trailing gap when there is no more source code that could bind.
+                    if (point.bound == 0 && canMove(path, point.line, Integer.MAX_VALUE))
+                        point.error = "No executable code at or after line " + point.line;
                 } else if (point.bound == 0 || next <= point.bound) {
                     if (point.bound > next) {
                         manager.deleteEventRequests(point.requests);
@@ -2826,9 +2848,8 @@ class WayfarerDebugAdapter {
     private final List<Point> exceptions = new ArrayList<>(), functions = new ArrayList<>();
 
     private Object setSpecial(Map<String, Object> args, boolean exception) {
-        var manager = vm.eventRequestManager();
         List<Point> points = exception ? exceptions : functions;
-        for (Point old : points) manager.deleteEventRequests(old.requests);
+        for (Point old : points) old.retire();
         points.clear();
         List<?> items = (List<?>)args.getOrDefault(exception ? "exceptionOptions" : "breakpoints", List.of());
         if (exception && items.isEmpty() && args.get("filters") instanceof List<?> filters && !filters.isEmpty())
@@ -2850,7 +2871,13 @@ class WayfarerDebugAdapter {
             if (exception) {
                 if (name.isEmpty() || name.equals("Any exception")) bindException(point, null);
                 else {
+                    point.waiting = true;
                     watchType(point, name);
+                    // Workspace symbols use source notation for nested exception types.
+                    for (int dot = name.lastIndexOf('.'); dot > 0; dot = name.lastIndexOf('.', dot - 1)) {
+                        name = name.substring(0, dot) + "$" + name.substring(dot + 1);
+                        watchType(point, name);
+                    }
                 }
             } else {
                 int dot = name.split("\\(", 2)[0].lastIndexOf('.');
@@ -2859,6 +2886,7 @@ class WayfarerDebugAdapter {
                     continue;
                 }
                 String type = name.substring(0, dot);
+                point.waiting = true;
                 watchType(point, type);
             }
         }
@@ -2866,8 +2894,7 @@ class WayfarerDebugAdapter {
     }
 
     private void watchType(Point point, String name) {
-        point.watch = name;
-        point.waiting = true;
+        point.watched.add(name);
         var prepare = vm.eventRequestManager().createClassPrepareRequest();
         prepare.addClassFilter(name);
         point.install(prepare);
@@ -2882,7 +2909,7 @@ class WayfarerDebugAdapter {
     }
 
     private void bindNamed(Point point, ReferenceType type) {
-        if (!point.prepared.add(type)) return;
+        if (point.retired || !point.prepared.add(type)) return;
         if (exceptions.contains(point)) {
             point.waiting = false;
             bindException(point, type);
@@ -2989,6 +3016,7 @@ class WayfarerDebugAdapter {
                             if (point.accepts(loc)) {
                                 stop = loc;
                                 hits.add(point.id);
+                                if (Boolean.TRUE.equals(point.args.get("temporary"))) point.retire();
                             }
                             suspended = null;
                         } else if (e instanceof VMDeathEvent) event("exited", Map.of());

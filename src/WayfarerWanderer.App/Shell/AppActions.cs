@@ -887,7 +887,9 @@ public static class AppActions
         string command = OperatingSystem.IsMacOS() ? "meta" : "control";
         keymap.Bind(ToggleTemporaryBreakpoint, command + " alt shift F8")
             .Bind(ToggleMethodBreakpoint, command + " alt shift M")
-            .Bind(RemoveAllBreakpoints, command + " shift F9");
+            .Bind(RemoveAllBreakpoints, command + " shift F9")
+            .Bind(BreakpointsImport, command + " alt shift F6")
+            .Bind(BreakpointsExport, command + " alt shift F7");
         if (keymap.ShortcutsFor(MuteBreakpoints).Count == 0) keymap.Bind(MuteBreakpoints, command + " alt shift F10");
         if (keymap.ShortcutsFor(ToggleBreakpointEnabled).Count == 0) keymap.Bind(ToggleBreakpointEnabled, command + " alt shift B");
         keymap = Structural(keymap, preset, OperatingSystem.IsMacOS());

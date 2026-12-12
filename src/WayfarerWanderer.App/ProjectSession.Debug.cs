@@ -140,7 +140,7 @@ public sealed partial class ProjectSession
             if (initial == null)
             {
                 initial = new Dictionary<string, int[]>();
-                await active.ConfigureAsync(Breakpoints.Muted ? [] : Breakpoints.Capture());
+                await active.ConfigureAsync(Breakpoints.ForDebugger());
             }
             if (start.Attached)
             {
@@ -225,7 +225,7 @@ public sealed partial class ProjectSession
     private async Task SendAsync()
     {
         if (debugger is not { } active) return;
-        try { await active.ConfigureAsync(Breakpoints.Muted ? [] : Breakpoints.Capture()); }
+        try { await active.ConfigureAsync(Breakpoints.ForDebugger()); }
         catch (Exception error) { if (active == debugger) DebugWindow.Status = error.Message; }
     }
 

@@ -162,7 +162,8 @@ variable values inline next to each line.
 Right-click a breakpoint or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F8</kbd> on its line to edit it.
 Set a Java condition (also in Kotlin), a hit count such as `%5`, or a log message like `count = {count}`.
 Clear **Suspend** to log and continue. **Remove once hit** makes a breakpoint temporary.
-Breakpoints follow edits and are saved per folder. **Run › View Breakpoints** also manages method entry
+Breakpoints follow edits and are saved per folder. During a debug session, existing breakpoints keep their
+locations in the running build. Restart debugging to use the edited source. **Run › View Breakpoints** also manages method entry
 and exit, caught and uncaught exceptions, and muting. Use the Run menu to import or export JSON.
 
 <p align="center">

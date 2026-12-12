@@ -53,7 +53,9 @@ public sealed class LineBreakpoint(string path, int line) : Breakpoint
     internal AnchoredLine At { get; } = new(line);
     public string Path { get; } = path;
     public int Line => At.Line;
-    public int Shown => Binding is { Verified: true, Line: > 0 } b ? b.Line - 1 : Line;
+    internal int? CompiledLine { get; set; }
+    public int Shown => Binding is { Verified: true, Line: > 0 } b
+        ? Math.Max(0, Line + b.Line - 1 - (CompiledLine ?? Line)) : Line;
     public bool Temporary { get; set; }
     internal override JvmBreakpoint Location() => new(Key, Path, Line + 1, Temporary: Temporary);
 }
@@ -115,14 +117,22 @@ public sealed class Breakpoints
 
     internal JvmBreakpoint[] Capture() => [.. points.Select(p => p.Capture())];
 
+    // Edits move the editor anchor, but the running JVM still has the launch build's line table.
+    internal JvmBreakpoint[] ForDebugger()
+    {
+        foreach (var line in points.OfType<LineBreakpoint>()) line.CompiledLine ??= line.Line;
+        return Muted ? [] : [.. points.Select(p => p is LineBreakpoint { CompiledLine: int line }
+            ? p.Capture() with { Line = line + 1 } : p.Capture())];
+    }
+
     internal void Restore(JvmBreakpoint[] items)
     {
         foreach (var line in points.OfType<LineBreakpoint>()) line.At.Detach();
         points.Clear();
-        Import(items);
+        Import(items, restoring: true);
     }
 
-    internal int Import(JvmBreakpoint[] items)
+    internal int Import(JvmBreakpoint[] items, bool restoring = false)
     {
         int before = points.Count;
         foreach (var item in items)
@@ -135,11 +145,15 @@ public sealed class Breakpoints
                 point = item.Exception ? new ExceptionBreakpoint(item.Name) { Caught = item.Caught, Uncaught = item.Uncaught, ClassFilter = item.ClassFilter }
                     : new MethodBreakpoint(item.Name) { Exit = item.Exit };
             else continue;
-            if (point is LineBreakpoint line && In(line.Path).Any(p => p.Line == line.Line)) continue;
-            if (point is MethodBreakpoint method && points.OfType<MethodBreakpoint>().Any(p => p.Name == method.Name)) continue;
-            if (point is ExceptionBreakpoint thrown && points.OfType<ExceptionBreakpoint>().Any(p => p.Name == thrown.Name &&
-                p.ClassFilter == thrown.ClassFilter && p.Caught == thrown.Caught && p.Uncaught == thrown.Uncaught)) continue;
             point.Apply(item);
+            // Two points at the same method or exception can have different conditions or logs.
+            // Keep every saved point on reopen, but make repeated imports idempotent.
+            if (!restoring)
+            {
+                if (point is LineBreakpoint line && In(line.Path).Any(p => p.Line == line.Line)) continue;
+                var candidate = point.Capture();
+                if (points.Any(p => p.Capture() == candidate with { Id = p.Key })) continue;
+            }
             Insert(point);
         }
         Change();
@@ -177,7 +191,11 @@ public sealed class Breakpoints
     {
         if (binding == null)
         {
-            foreach (var point in points) point.Binding = null;
+            foreach (var point in points)
+            {
+                point.Binding = null;
+                if (point is LineBreakpoint line) line.CompiledLine = null;
+            }
         }
         else
         {
@@ -203,21 +221,22 @@ public sealed class Breakpoints
     internal void Follow(string path, DocumentChangedEventArgs change)
     {
         bool moved = false;
-        foreach (var p in In(path).ToArray())
+        HashSet<int> occupied = [];
+        foreach (var p in In(path).OrderBy(p => p.Line).ToArray())
         {
             if (p.Line >= change.Before.LineCount) continue;
-            int start = change.Before.GetLineStart(p.Line);
-            bool last = p.Line + 1 == change.Before.LineCount;
-            int end = last ? change.Before.Length : change.Before.GetLineStart(p.Line + 1);
-            // Deleting just the contents of the last line leaves the line itself in place.
-            if (change.Edits.Any(e => e.Start <= start && e.Start + e.Length >= end &&
-                (!last || e.Start < start) && e.Text.Length == 0))
+            var span = change.Before.GetLine(p.Line);
+            int previousEnd = p.Line == 0 ? -1 : change.Before.GetLine(p.Line - 1).End;
+            int nextStart = p.Line + 1 < change.Before.LineCount ? change.Before.GetLineStart(p.Line + 1) : int.MaxValue;
+            bool deleted = change.Edits.Any(e => e.Length > 0 && e.Start <= span.Start && e.Start + e.Length >= span.End &&
+                (e.Start <= previousEnd || e.Start + e.Length >= nextStart));
+            if (!deleted) moved |= p.At.Follow();
+            if (deleted || !occupied.Add(p.Line))
             {
                 points.Remove(p);
                 p.At.Detach();
                 moved = true;
             }
-            else if (p.At.Follow()) { p.Binding = null; moved = true; }
         }
         if (moved) Change();
     }

@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Input.Raw;
+using Avalonia.LogicalTree;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using WayfarerWanderer.App;
@@ -26,9 +27,23 @@ public sealed class BreakpointTests
             var keys = AppActions.Keymap(preset, new Dictionary<string, string[]>());
             foreach (var id in new[] { AppActions.ToggleBreakpoint, AppActions.MuteBreakpoints, AppActions.ViewBreakpoints,
                 AppActions.ToggleTemporaryBreakpoint, AppActions.ToggleBreakpointEnabled, AppActions.RemoveAllBreakpoints,
-                AppActions.ToggleMethodBreakpoint })
+                AppActions.ToggleMethodBreakpoint, AppActions.BreakpointsImport, AppActions.BreakpointsExport })
                 Assert.NotEmpty(keys.ShortcutsFor(id));
         }
+    }
+
+    [AvaloniaFact]
+    public void NamedPointsWithDistinctConditionsSurviveRestoreAndRepeatedImport()
+    {
+        var model = new Breakpoints();
+        model.Add(new MethodBreakpoint("demo.App.visit") { Condition = "i == 1" });
+        model.Add(new MethodBreakpoint("demo.App.visit") { Condition = "i == 2" });
+        model.Add(new ExceptionBreakpoint("Any exception") { LogMessage = "first" });
+        model.Add(new ExceptionBreakpoint("Any exception") { LogMessage = "second" });
+        var saved = model.Capture();
+        model.Restore(saved);
+        Assert.Equal(0, model.Import(saved));
+        Assert.Equal(["i == 1", "i == 2", "first", "second"], model.All.Select(p => p.Condition ?? p.LogMessage));
     }
 
     [AvaloniaFact]
@@ -76,7 +91,15 @@ public sealed class BreakpointTests
             model.Add(thrown);
             var dialog = new BreakpointsWindow(window, thrown);
             dialog.Show(window);
-            try { Picture(dialog, "breakpoints-dialog"); }
+            try
+            {
+                Picture(dialog, "breakpoints-dialog");
+                var fields = dialog.GetLogicalDescendants().OfType<BreakpointProperties>().Single();
+                fields.Condition.Text = "pending edit";
+                model.Muted = true;
+                Assert.Same(fields, dialog.GetLogicalDescendants().OfType<BreakpointProperties>().Single());
+                Assert.Equal("pending edit", fields.Condition.Text);
+            }
             finally { dialog.Close(); }
         }
         finally
@@ -112,8 +135,14 @@ public sealed class BreakpointTests
             doc.Changed += (_, e) => model.Follow(path, e);
             LineBreakpoint point = new(path, 1) { Condition = "n > 1", Temporary = true };
             model.Add(point);
+            Assert.Equal(2, Assert.Single(model.ForDebugger()).Line);
             doc.Edit([new(0, 0, "zero\n")], SelectionSet.Single(0), SelectionSet.Single(5));
             Assert.Equal(2, point.Line);
+            Assert.Equal(2, Assert.Single(model.ForDebugger()).Line);
+            model.Report(new JvmBinding(point.Key, true, 2));
+            Assert.Equal(2, point.Shown);
+            model.Report(null);
+            Assert.Equal(3, Assert.Single(model.ForDebugger()).Line);
             model.Flush();
             var reopened = new Breakpoints();
             reopened.Keep(folder);
@@ -228,6 +257,80 @@ public sealed class BreakpointTests
         await debug.ContinueAsync();
     }
 
+    [AvaloniaFact]
+    public void DeletingWithLeadingNewlineAndReplacingWholeLinesRemoveTheirPoints()
+    {
+        const string path = "App.java";
+        TextDocument doc = new("one\ntwo\nthree\nfour");
+        var model = new Breakpoints();
+        model.Attach(path, doc);
+        doc.Changed += (_, e) => model.Follow(path, e);
+        for (int i = 0; i < 4; i++) model.Add(new LineBreakpoint(path, i));
+        var last = model.All.Last();
+        doc.Edit([new(3, 4, "")], SelectionSet.Single(3), SelectionSet.Single(3));
+        Assert.Equal([0, 1, 2], model.In(path).Select(p => p.Line));
+        doc.Edit([new(0, 10, "new\n")], SelectionSet.Single(0), SelectionSet.Single(4));
+        Assert.Same(last, Assert.Single(model.All));
+        Assert.Equal(1, Assert.Single(model.In(path)).Line);
+    }
+
+    [Fact]
+    public async Task StepOverKeepsItsFrameAndPendingTypesBindAfterLoading()
+    {
+        const string program = """
+            package com.example.console;
+            public class App {
+                static void visit(String name) {
+                    int i = name.length();
+                    System.out.println(i);
+                }
+                public static void main(String[] args) {
+                    visit("first");
+                    for (int i = 0; i < 4; i++) visit("again");
+                    Late.run();
+                }
+                static class Late {
+                    static void run() {
+                        System.out.println("late");
+                        throw new NestedException();
+                    }
+                }
+                static class NestedException extends RuntimeException {}
+            }
+            """;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        limit.CancelAfter(TimeSpan.FromSeconds(90));
+        var cancel = limit.Token;
+        await using var module = await JvmConsoleDebugTests.Module.CreateAsync(cancel, program);
+        await using var debug = new JvmDebugSession();
+        var pauses = Channel.CreateUnbounded<JvmDebugPause>();
+        ConcurrentQueue<JvmBinding> bindings = new();
+        debug.Paused += p => pauses.Writer.TryWrite(p);
+        debug.Binding += bindings.Enqueue;
+        JvmBreakpoint[] points = [
+            new(1, module.Source, 8, Temporary: true),
+            new(2, module.Source, 4, Condition: "name.equals(\"never\")"),
+            new(3, module.Source, 13),
+            new(4, module.Source, 5, HitCondition: ">=100"),
+            new(5, Name: "com.example.console.App.NestedException", Exception: true)
+        ];
+        await debug.ConfigureAsync(points);
+        await debug.StartAsync(module.Snapshot, module.Launch(), new Dictionary<string, int[]>(), cancel);
+        Assert.Equal(8, (await pauses.Reader.ReadAsync(cancel)).Frames[0].Line);
+        Assert.DoesNotContain(bindings, b => b.Id == 3 && b.Message?.StartsWith("No executable", StringComparison.Ordinal) == true);
+        await debug.StepOverAsync();
+        Assert.Equal(9, (await pauses.Reader.ReadAsync(cancel)).Frames[0].Line);
+        points[3] = points[3] with { HitCondition = "==1" };
+        await debug.ConfigureAsync(points[1..]);
+        await debug.ContinueAsync();
+        Assert.Equal(5, (await pauses.Reader.ReadAsync(cancel)).Frames[0].Line);
+        await debug.ContinueAsync();
+        Assert.Equal(14, (await pauses.Reader.ReadAsync(cancel)).Frames[0].Line);
+        await debug.ContinueAsync();
+        Assert.Equal("exception", (await pauses.Reader.ReadAsync(cancel)).Reason);
+        await debug.ContinueAsync();
+    }
+
     [Fact]
     public async Task JdiFiltersCountsLogsAndStops()
     {
@@ -266,7 +369,7 @@ public sealed class BreakpointTests
         debug.Hit += hits.Enqueue;
         debug.Paused += p => pauses.Writer.TryWrite(p);
         await debug.ConfigureAsync([
-            new(1, file, 4, Condition: "i == 2", Temporary: true),
+            new(1, file, 4, Condition: "i >= 2", Temporary: true),
             new(2, file, 6, HitCondition: "2", LogMessage: "plain {i} {j}", Suspend: false),
             new(3, file, 7, HitCondition: "==3", LogMessage: "equal {i}", Suspend: false),
             new(4, file, 8, HitCondition: ">=3", LogMessage: "atleast {i}", Suspend: false),

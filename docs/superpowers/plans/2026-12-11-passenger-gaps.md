@@ -1,6 +1,6 @@
 # What Passenger has that Wayfarer still lacks
 
-**Status:** planned (2026-12-11). Nothing below is started.
+**Status** (2026-12-12) — Item 1 (1a and 1b) is implemented. Its starting point is described below.
 
 Wayfarer's vendored copy is at Passenger `72f86ac48` (v0.5.3 + 76). Upstream `main` is at `d97d75a0f` (v0.5.3 + 131).
 The three ports of 2026-12-11 (v0.5.3, post-v0.5.3 polish, the remaining IDE features) closed most of the earlier list.
@@ -56,10 +56,10 @@ Not taken: everything under Profiler, Aspire, MAUI, iOS/Android, class diagrams,
 
 ## Item 1: breakpoints that do more than stop on a line
 
-**Today:** `BreakpointColumn` holds a set of line numbers per file. The adapter (`Jvm/Debug/WayfarerDebugAdapter.java`)
-takes `setBreakpoints` with lines only and advertises no breakpoint capabilities. Breakpoints are not kept when the
-folder closes, and they do not move when lines above them are added or removed. `EditBreakpoint`, `ViewBreakpoints`,
-`ToggleBreakpointEnabled` and `MuteBreakpoints` are bound in the keymaps but not registered.
+**Before item 1** — `BreakpointColumn` held a set of line numbers per file. The adapter (`Jvm/Debug/WayfarerDebugAdapter.java`)
+took `setBreakpoints` with lines only and advertised no breakpoint capabilities. Breakpoints were lost when the
+folder closed and stayed in place when lines above them changed. `EditBreakpoint`, `ViewBreakpoints`,
+`ToggleBreakpointEnabled` and `MuteBreakpoints` had key bindings but no registered actions.
 
 This item is large: split it as **1a** (model and adapter) and **1b** (the person's UI). 1a lands first.
 

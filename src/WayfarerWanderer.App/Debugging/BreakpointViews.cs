@@ -137,6 +137,8 @@ internal sealed class BreakpointProperties : StackPanel
         return row;
     }
 
+    internal void UpdateEnabled() => enabled.IsChecked = point.Enabled;
+
     internal bool Apply(Breakpoints model)
     {
         string type = name.Text?.Trim() ?? "";
@@ -146,6 +148,7 @@ internal sealed class BreakpointProperties : StackPanel
             return Invalid("Enter the type and select Caught or Uncaught.");
         if (!string.IsNullOrWhiteSpace(hit.Text) && !System.Text.RegularExpressions.Regex.IsMatch(hit.Text.Trim(), @"^(==|>=|%)?\s*[1-9]\d*$"))
             return Invalid("Use a positive hit count such as 3, ==3, >=3 or %3.");
+        var before = point.Capture();
         if (point is LineBreakpoint line) line.Temporary = once.IsChecked == true;
         if (point is MethodBreakpoint method) { method.Name = type; method.Exit = exit.IsChecked == true; }
         if (point is ExceptionBreakpoint thrown)
@@ -157,6 +160,7 @@ internal sealed class BreakpointProperties : StackPanel
         }
         point.Apply(point.Capture() with { Condition = Condition.Text, HitCondition = hit.Text, LogMessage = log.Text,
             Enabled = enabled.IsChecked == true, Suspend = suspend.IsChecked == true });
+        if (point.Capture() != before) point.Binding = null;
         if (model.All.Contains(point)) model.Change();
         else model.Add(point);
         return true;
@@ -205,6 +209,7 @@ internal sealed class BreakpointPopup : UserControl, IAnswers<bool>
         }, RoutingStrategies.Tunnel);
         void Submit(bool more)
         {
+            if (!model.All.Contains(point)) { Done?.Invoke(this, false); return; }
             if (Properties.Apply(model)) Done?.Invoke(this, more);
         }
     }
@@ -218,6 +223,7 @@ internal sealed class BreakpointsWindow : IdeWindow
     private readonly Breakpoints model;
     private readonly Button remove = new() { Content = "Remove" }, go = new() { Content = "Go to Source" };
     private Breakpoint? selected;
+    private JvmBreakpoint? displayed;
     private readonly Dictionary<Breakpoint, Button> buttons = [];
 
     internal BreakpointsWindow(EditorWindow editor, Breakpoint? point)
@@ -268,11 +274,11 @@ internal sealed class BreakpointsWindow : IdeWindow
 
     private void ModelChanged()
     {
-        // A new method or exception being entered is not in the model until Apply.
+        // A mute or another point changing must not discard unfinished edits.
         bool draft = selected != null && !buttons.ContainsKey(selected) && !model.All.Contains(selected);
-        var fields = detail.Content;
-        Refresh(draft || selected != null && model.All.Contains(selected) ? selected : model.All.FirstOrDefault());
-        if (draft) detail.Content = fields;
+        var chosen = draft || selected != null && model.All.Contains(selected) ? selected : model.All.FirstOrDefault();
+        bool keepFields = chosen != null && (draft || chosen.Capture() == displayed);
+        Refresh(chosen, keepFields);
     }
 
     private void StatusChanged()
@@ -280,7 +286,7 @@ internal sealed class BreakpointsWindow : IdeWindow
         foreach (var (point, button) in buttons) ToolTip.SetTip(button, point.Status);
     }
 
-    private void Refresh(Breakpoint? chosen)
+    private void Refresh(Breakpoint? chosen, bool keepFields = false)
     {
         rows.Children.Clear();
         buttons.Clear();
@@ -294,7 +300,11 @@ internal sealed class BreakpointsWindow : IdeWindow
                 {
                     point.Enabled = check.IsChecked == true;
                     point.Binding = null;
-                    selected = point;
+                    if (point == selected && detail.Content is BreakpointProperties fields)
+                    {
+                        fields.UpdateEnabled();
+                        displayed = point.Capture();
+                    }
                     model.Change();
                 };
                 Button button = PopupFrame.Action(point.Display, _ => Select(point));
@@ -303,15 +313,17 @@ internal sealed class BreakpointsWindow : IdeWindow
                 rows.Children.Add(BreakpointProperties.Row(check, button));
             }
         }
-        Select(chosen);
+        Select(chosen, keepFields);
     }
 
-    private void Select(Breakpoint? point)
+    private void Select(Breakpoint? point, bool keepFields = false)
     {
         foreach (var (item, button) in buttons) button.FontWeight = item == point ? FontWeight.Bold : FontWeight.Normal;
         selected = point;
         remove.IsEnabled = point != null && model.All.Contains(point);
         go.IsEnabled = point is LineBreakpoint;
+        if (keepFields) return;
+        displayed = point?.Capture();
         detail.Content = point == null ? DialogFooter.Paragraph("Set a line breakpoint in the gutter or add a method or exception above.")
             : new BreakpointProperties(editor, point);
     }
