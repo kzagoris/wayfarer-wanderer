@@ -26,6 +26,12 @@ public sealed partial class EditorWindow
     /// started. A test's own in place of the program.</summary>
     public static Func<string, Task<string?>> StartWindow { get; set; } = StartWayfarerOnAsync;
 
+    /// <summary>Starts a Wayfarer of its own on a folder with a file open in it (Open in New Window, and a folder
+    /// opened in a new window): the folder, the file where given and the caret's place where given; why it did not,
+    /// or null where it started, the program being started apart from this process, never through a shell string. A
+    /// test's own in place of the program, recording the arguments it was given.</summary>
+    public static Func<string, string?, Passenger.Text.TextPosition?, Task<string?>> StartWindowWithFile { get; set; } = StartWayfarerOnFileAsync;
+
     private void AddWorktrees()
     {
         Actions.Registry.Add(new IdeAction(AppActions.NewWorktree, "New Worktree…", "Git", _ => IdeErrors.Observe(ShowNewWorktreeAsync(null)))
@@ -228,11 +234,16 @@ public sealed partial class EditorWindow
 
     /// <summary>The Wayfarer the person would start (<see cref="Mcp.InstalledApp"/>), started on a folder apart from this
     /// process; why not, or null.</summary>
-    private static async Task<string?> StartWayfarerOnAsync(string folder)
+    private static async Task<string?> StartWayfarerOnAsync(string folder) =>
+        await StartWayfarerOnFileAsync(folder, null, null);
+
+    /// <summary>The Wayfarer the person would start, started on a folder with a file open apart from this process;
+    /// why not, or null.</summary>
+    private static async Task<string?> StartWayfarerOnFileAsync(string folder, string? file, Passenger.Text.TextPosition? caret)
     {
         try
         {
-            await Mcp.InstalledApp.StartAsync(folder, new Dictionary<string, string>(), CancellationToken.None);
+            await Mcp.InstalledApp.StartAsync(folder, file, caret, new Dictionary<string, string>(), CancellationToken.None);
             return null;
         }
         catch (Exception refused) when (ChildFailures.Of(refused) || refused is InvalidOperationException)

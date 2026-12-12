@@ -246,7 +246,7 @@ Code, with each keymap's keys (Ctrl+Alt+L in IntelliJ IDEA's). It lays out the s
 the language server, as one undo step. JDT LS lays Java out in IntelliJ IDEA's default style by Wayfarer's Eclipse
 profile (`src/WayfarerWanderer.Jvm/Formatter/intellij-java.xml`, adapted from OpenIDEA, `JvmLanguageConfiguration.cs`); kotlin-lsp
 uses IntelliJ's own formatter. The file's indentation goes with each request, and JDT LS follows it. Settings › Editor ›
-Reformat on save applies whole-file formatting to changed files on Save and Save All, with a three-second wait per file.
+Saving › Reformat on save applies whole-file formatting to changed files on Save and Save All, with a three-second wait per file.
 
 Left to do, roughly in order of use:
 
@@ -254,9 +254,14 @@ Left to do, roughly in order of use:
   `source.organizeImports` code action, in the editor as one undo step and over an Explorer folder or module after
   asking. IntelliJ's star thresholds (5 classes, 3 static names) would still go in the settings document as
   `java.sources.organizeImports.starThreshold` and `staticStarThreshold` (JDT LS's own default is 99).
-- **The project's own Java style.** Read `.idea/codeStyles/Project.xml` (indent, continuation indent, right margin,
-  tabs) into a copy of the profile, as OpenIDEA patches its profile. Offer a choice in Settings between IntelliJ's style,
-  Eclipse's built-in one, and a project's Eclipse formatter XML.
+- **The project's own Java style.** Done in part (Step 7b, 2026-12-12): Settings › Editor › Code Style offers IntelliJ
+  IDEA's style (Wayfarer's profile, the default), Eclipse's built-in one, or an Eclipse formatter XML file picked by the
+  person (by its full path — Settings refuses a relative one; one hand-edited into settings is read against the project —
+  with its profile named where the file has several), sent to a running JDT LS without a restart, and again when a server
+  registers where the choice changed while it was starting; a file gone or unreadable later falls back to IntelliJ's style
+  and says so once in the status bar, checked again before each reformat and pushed again where the file returns. Still out: reading `.idea/codeStyles`
+  (Project.xml's indent, continuation indent, right margin and tabs) into a copy of the profile, as OpenIDEA patches its
+  profile. Kotlin keeps IntelliJ's own formatter in kotlin-lsp, with no choice; the Code Style page says so.
 - **Kotlin indentation.** kotlin-lsp 271.2085.0 lays Kotlin out with 4 spaces whatever the request's `tabSize` or an
   `.editorconfig`'s `indent_size` says (`ReformatTests.EachServerLaysOutAFileInIntelliJsStyle`). A file with 2-space
   indents is reindented to 4. One indented with tabs should keep them, since `Indentation.Fit` writes the server's spaces
@@ -266,3 +271,62 @@ Left to do, roughly in order of use:
   reformatting the files chosen in the Explorer.
 - **`@formatter:off` / `@formatter:on`** work in Java (the profile turns on `use_on_off_tags`); kotlin-lsp's support for
   them is untested.
+
+## Settings pages: what Step 7b left out (2026-12-12)
+
+- **No Build page.** Build, Run and Debug's Build page in upstream holds only whether the Build window opens on a build
+  and which builds bring it forward; Wayfarer implements neither (below), so the page is left out rather than shown
+  empty.
+- **Settings nothing reads.** These `AppSettings` members are declared and kept in `settings.json` with their
+  defaults, but no code reads them yet, and Step 7b did not implement them: `VimMode`, `CompletionParentheses`,
+  `ConsoleBufferKb`, `OpenBuildWindowOnBuild`, `OpenBuildWindowOnImplicitBuild`, `ShowBuildResults`, `NestFiles`,
+  `OpenFilesWithSingleClick` and `DownloadJsonSchemas`. Implement each with its feature, or take it out, in a later item.
+
+## Step 7c: what it left out (2026-12-12)
+
+- **"Open project in" is now asked (Step 7d, 2026-12-12).** A folder opened over the one open, on the person's
+  path (File › Open, a recent project, the Welcome screen, Clone, a folder dropped on the window, New Project,
+  a worktree in this window), asks This Window, New Window or Cancel first, as Settings › System Settings ›
+  Open project in says; Don't ask again keeps the answer there. New Window starts another Wayfarer process on
+  the folder, through the same start Open Worktree uses, its trust question its own window's. In this window,
+  the folder left with unsaved files is then asked about after the trust question: Save All (a failed save
+  cancels the opening, saying why), Don't Save, or Cancel, which leaves everything untouched. An agent's open
+  is never asked either question: it is refused over unsaved files as it always was.
+- **A file closed before its server first answers, with nothing of the person's own folded in it and nothing
+  kept from before, keeps no entry.** Its own folds — laid at once on opening, fingerprinted, and any made meanwhile —
+  are kept (as an unsettled entry whose regular folds are a previous entry's, or none, where Settings decide). What is not kept is a "nothing
+  folded" answer the file never gave: the server's silence is never taken as the person's choice.
+
+## Step 7d: what it left out (2026-12-12)
+
+- **Run Another Copy, Debug Another Copy and Stop All** (`RunAnotherCopy`, `DebugAnotherCopy`, `StopAll`) are
+  not registered. The Run window holds one console and `ProjectSession` one program at a time, so a second
+  copy running beside the first, and stopping every copy at once, have nothing to mean yet. They stay out
+  until the Run window takes several runs at once.
+- **Next and Previous Region tell no screen reader which region was entered.** Upstream announces it; Wayfarer
+  has no announcer yet, so the keys move silently, as they did before the actions existed.
+
+## Saving and opening: unsaved changes still discarded or overwritten without asking (2026-12-12)
+
+- **Close Project discards unsaved changes without asking** (`EditorWindow.MainMenu.cs:184`, `ResetOpenDocuments`):
+  the folder's files close unsaved, with no Save All / Don't Save / Cancel question.
+- **Closing the window discards unsaved changes without asking** (`EditorWindow.Debug.cs:721`, `CloseSession`):
+  the window closes over modified files without saving or asking (Confirm before closing asks about the close
+  itself where that setting is on, never about saving).
+- **Closing a modified tab saves it without asking** (`EditorWindow.Tabs.cs:186`, `CloseTab`): it does not discard
+  the changes — it saves through the normal save path and keeps the tab open if that fails — but offers no
+  Save / Don't Save / Cancel choice.
+- **Explicit Save overwrites a file changed on disk meanwhile** (`EditorWindow.Debug.cs:98`, `WriteDocument`):
+  no changed-on-disk check stands between Save and the replace.
+- **Save All overwrites files changed on disk meanwhile** (`EditorWindow.Vcs.cs:406`, `SaveAllModified`): the
+  same, for every modified file it saves.
+- **On Windows, a save another program briefly holds up is followed to its end only for Save, Save All and
+  autosave** (`EditorWindow.Debug.cs`, `WriteDocument`), and waited for only before another folder opens in the
+  window. An agent's save and edits, a command's undo and redo, and changing a file's encoding or line breaks
+  still take such a save as written, as does closing a tab or the window straight after one. Renaming, moving or
+  deleting a file in that moment can bring the old file back when the save lands. Not seen happening; it needs
+  the file held by another program at that instant.
+- **`McpBuildTests.BuildRunOutputAndProgressWorkThroughProjectSession` fails since before Item 7.** Its debug run
+  ends in "Unresolved compilation problem: GreetingKt cannot be resolved", which is the Eclipse compiler's
+  wording, so JDT LS's build probably overwrote Maven's class in `target/classes` in a mixed Java and Kotlin
+  project; cause not confirmed.

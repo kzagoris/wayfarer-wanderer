@@ -305,6 +305,8 @@ public sealed class SettingsStore : IDisposable
         }
         IdeLog.Programs = after.LogEveryProgram;
         Jvm.JdtlsInstalls.Preference = new(after.JavaLanguageServer, after.JavaLanguageServerFolder);
+        // The Java formatter choice is each window's own, passed to its client explicitly (EditorWindow.Semantics):
+        // no process-wide preference for a Settings change in one window to overwrite another's with.
     }
 
     private static bool SameShortcuts(Dictionary<string, string[]> one, Dictionary<string, string[]> other) =>

@@ -129,8 +129,8 @@ public class WelcomeTests
         {
             // In the tree's order, the pages with rows of their own (a group's own, Languages and Frameworks, lists those under it).
             Assert.Equal([SettingsDialog.Appearance, SettingsDialog.AccessibilityPage, SettingsDialog.SystemPage, SettingsDialog.DiagnosticsPage,
-                SettingsDialog.KeymapPage, SettingsDialog.EditorPage, SettingsDialog.CodeFoldingPage, SettingsDialog.LiveTemplatesPage, SettingsDialog.PostfixCompletionPage, SettingsDialog.TerminalPage, SettingsDialog.VersionControlPage,
-                SettingsDialog.BuildRunDebugPage, SettingsDialog.JavaLanguageServerPage, SettingsDialog.McpServerPage], dialog.Pages);
+                SettingsDialog.KeymapPage, SettingsDialog.EditorPage, SettingsDialog.TypingPage, SettingsDialog.AnalysisPage, SettingsDialog.CodeFoldingPage, SettingsDialog.SavingPage, SettingsDialog.CodeStylePage, SettingsDialog.LiveTemplatesPage, SettingsDialog.PostfixCompletionPage, SettingsDialog.ExplorerPage, SettingsDialog.TerminalPage, SettingsDialog.VersionControlPage,
+                SettingsDialog.RunPage, SettingsDialog.DebuggerPage, SettingsDialog.UnitTestsPage, SettingsDialog.JavaLanguageServerPage, SettingsDialog.McpServerPage], dialog.Pages);
             Assert.Contains(Themes.OwnName, dialog.ThemePicker.Listed);
             Assert.DoesNotContain("Passenger", dialog.ThemePicker.Listed);
             Assert.Contains("Check for updates automatically", ShownOn(dialog, SettingsDialog.SystemPage));
@@ -190,8 +190,9 @@ public class WelcomeTests
             // The menus the actions name a place in, in IntelliJ IDEA's order; none empty.
             Assert.Equal(["File", "Edit", "View", "Navigate", "Code", "Refactor", "Build", "Run", "Tests", "Tools", "Git", "Window", "Help"],
                 window.MainMenuEntries.Select(m => m.Title));
-            // Window: Editor Tabs (the tabs and the splits), then Move to Opposite Group.
-            Assert.Equal(["Editor Tabs", "-", AppActions.MoveToOppositeGroup], Ids(MenuNamed(window, "Window")));
+            // Window: Editor Tabs (the tabs and the splits), then Move to Opposite Group and Open in New Window,
+            // then Next and Previous Region.
+            Assert.Equal(["Editor Tabs", "-", AppActions.MoveToOppositeGroup, AppActions.OpenInNewWindow, "-", AppActions.NextRegion, AppActions.PreviousRegion], Ids(MenuNamed(window, "Window")));
             MenuItem editorTabs = MenuNamed(window, "Window").Items.OfType<MenuItem>().Single(i => (string?)i.Header == "Editor Tabs");
             Assert.Equal([AppActions.NextTab, AppActions.PreviousTab, AppActions.PinTab, "-", AppActions.CloseTab, AppActions.CloseOtherTabs,
                 AppActions.CloseAllTabs, AppActions.CloseUnpinned, AppActions.CloseTabsLeft, AppActions.CloseTabsRight, "-", AppActions.ReopenClosedTab,

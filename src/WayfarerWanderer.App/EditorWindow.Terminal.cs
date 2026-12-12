@@ -85,6 +85,8 @@ public sealed partial class EditorWindow
         };
         FollowTerminal(panel, SettingsKept.Effective, null);
         AttachTerminalLinks(panel);
+        // Going to the terminal saves, as leaving the window does (MainWindow.Autosave's SaveOnLeaving).
+        panel.View.GotFocus += (_, _) => SaveOnLeaving();
         return panel;
     }
 

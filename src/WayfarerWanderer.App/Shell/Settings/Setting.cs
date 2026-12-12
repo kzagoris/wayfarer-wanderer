@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using Passenger.Core;
 using Passenger.Editor;
 
@@ -303,6 +304,238 @@ public sealed class ProgramSetting(Func<AppSettings, string?> get, Func<AppSetti
     public override string? Refused(AppSettings was, AppSettings now) => get(now) is { } line && line != get(was) && Terminal.CommandLine.NamesNoProgram(line)
         ? $"{Row!.Label} {line.Trim()} ({SettingsDialog.PlaceOfPage(Row.Page)}) {NamesNone}"
         : null;
+}
+
+/// <summary>A line of text, or null where it is blank, edited in a box with why it will not do under it where
+/// <paramref name="refused"/> says: a formatter file's profile name.</summary>
+public sealed class TextSetting(Func<AppSettings, string?> get, Func<AppSettings, string?, AppSettings> set, SettingRow row,
+    Func<AppSettings, string?>? refused = null, Func<AppSettings, bool>? shown = null) : Setting(row)
+{
+    public override Control Editor(AppSettings now, Action<Func<AppSettings, AppSettings>> change)
+    {
+        TextBox line = new() { Text = get(now) ?? string.Empty };
+        TextBlock problem = new() { TextWrapping = TextWrapping.Wrap, HorizontalAlignment = HorizontalAlignment.Left };
+        problem.Classes.Add(StyleClasses.Error);
+        AppSettings latest = now;
+        void Said()
+        {
+            string? why = shown is not null && !shown(latest) ? null : refused?.Invoke(latest);
+            problem.IsVisible = why is not null;
+            problem.Text = why;
+        }
+        Said();
+        line.TextChanged += (_, _) =>
+        {
+            change(s => latest = set(s, string.IsNullOrWhiteSpace(line.Text) ? null : line.Text.Trim()));
+            Said();
+        };
+        return new StackPanel { Spacing = Gaps.Tight, MaxWidth = OptionRow.EditorWidth, Children = { line, problem } };
+    }
+
+    public override AppSettings Clamp(AppSettings settings) =>
+        set(settings, string.IsNullOrWhiteSpace(get(settings)) ? null : get(settings)!.Trim());
+
+    public override AppSettings Other(AppSettings settings) => set(settings, get(settings) is null ? "other" : null);
+
+    public override string? Refused(AppSettings was, AppSettings now) =>
+        refused is not null && !Equals(get(now), get(was)) && refused(now) is { } why
+            ? $"{Row!.Label} ({SettingsDialog.PlaceOfPage(Row.Page)}) {why}"
+            : null;
+}
+
+/// <summary>The Eclipse formatter XML file a Java formatter choice reads: its path in a box, a Browse button for
+/// picking it, and why it will not do under it (gone, unreadable, its named profile not in it, or no profile
+/// named where the file has several), which also refuses OK and Apply.</summary>
+public sealed class FormatterFileSetting(Func<AppSettings, string?> get, Func<AppSettings, string?, AppSettings> set, SettingRow row) : Setting(row)
+{
+    public override Control Editor(AppSettings now, Action<Func<AppSettings, AppSettings>> change)
+    {
+        TextBox line = new() { Text = get(now) ?? string.Empty, PlaceholderText = "No file chosen" };
+        TextBlock problem = new() { TextWrapping = TextWrapping.Wrap, HorizontalAlignment = HorizontalAlignment.Left };
+        problem.Classes.Add(StyleClasses.Error);
+        Button browse = new() { Content = "Browse…", VerticalAlignment = VerticalAlignment.Center };
+        browse.Click += async (_, _) =>
+        {
+            TopLevel? top = TopLevel.GetTopLevel(line);
+            if (top is null)
+            {
+                return;
+            }
+            var picked = await top.StorageProvider.OpenFilePickerAsync(new Avalonia.Platform.Storage.FilePickerOpenOptions
+            {
+                Title = "Eclipse formatter XML file",
+                AllowMultiple = false,
+                FileTypeFilter =
+                [
+                    new Avalonia.Platform.Storage.FilePickerFileType("Eclipse formatter XML") { Patterns = ["*.xml"] },
+                    Avalonia.Platform.Storage.FilePickerFileTypes.All,
+                ],
+            });
+            if (picked.FirstOrDefault()?.TryGetLocalPath() is { } path)
+            {
+                line.Text = path;
+            }
+        };
+        DockPanel box = new() { HorizontalSpacing = Gaps.Small, MaxWidth = OptionRow.EditorWidth };
+        DockPanel.SetDock(browse, Dock.Right);
+        box.Children.Add(browse);
+        box.Children.Add(line);
+        AppSettings latest = now;
+        void Said()
+        {
+            // Said of the box as it stands: the choice it belongs to may have been changed since the dialog
+            // opened, which the box's own words still answer for. Only an absolute path is accepted here - a
+            // relative one typed or pasted in would be checked against the working folder while the server
+            // reads it against the project - and Browse gives an absolute one. A relative path written into
+            // settings by hand is still resolved against the project where the server reads it.
+            string? why = string.IsNullOrWhiteSpace(line.Text)
+                ? latest.JavaFormatter == Jvm.JavaFormatterChoice.File ? "no file is named: choose an Eclipse formatter XML file" : null
+                : !Path.IsPathRooted(line.Text.Trim())
+                    ? $"the path \"{line.Text.Trim()}\" must be absolute: Browse gives a full path"
+                    : Jvm.JavaFormatterFiles.WhyNot(new(latest.JavaFormatter, line.Text, latest.JavaFormatterProfile));
+            problem.IsVisible = why is not null;
+            problem.Text = why;
+        }
+        Said();
+        line.TextChanged += (_, _) =>
+        {
+            change(s => latest = set(s, string.IsNullOrWhiteSpace(line.Text) ? null : line.Text.Trim()));
+            Said();
+        };
+        return new StackPanel { Spacing = Gaps.Tight, Children = { box, problem } };
+    }
+
+    public override AppSettings Clamp(AppSettings settings) =>
+        set(settings, string.IsNullOrWhiteSpace(get(settings)) ? null : get(settings)!.Trim());
+
+    public override AppSettings Other(AppSettings settings) => set(settings, get(settings) is null ? "formatter.xml" : null);
+
+    public override string? Refused(AppSettings was, AppSettings now)
+    {
+        Jvm.JavaFormatterSelection choice = new(now.JavaFormatter, get(now), now.JavaFormatterProfile);
+        bool changed = now.JavaFormatter != was.JavaFormatter || get(now) != get(was) || now.JavaFormatterProfile != was.JavaFormatterProfile;
+        if (changed && get(now) is { Length: > 0 } file && !Path.IsPathRooted(file.Trim()))
+        {
+            return $"{Row!.Label} ({SettingsDialog.PlaceOfPage(Row.Page)}) the path \"{file.Trim()}\" must be absolute: Browse gives a full path";
+        }
+        return changed && Jvm.JavaFormatterFiles.WhyNot(choice) is { } why
+            ? $"{Row!.Label} ({SettingsDialog.PlaceOfPage(Row.Page)}) {why}"
+            : null;
+    }
+}
+
+/// <summary>The class patterns stepping never enters, edited as a list: each pattern its own box, with Add, where
+/// a box is cleared its pattern's button removes it, and Restore defaults; a pattern that is no class name
+/// pattern is said under the list and refuses OK and Apply.</summary>
+public sealed class StepFiltersSetting(Func<AppSettings, IReadOnlyList<string>?> get, Func<AppSettings, IReadOnlyList<string>, AppSettings> set, SettingRow row) : Setting(row)
+{
+    public override Control Editor(AppSettings now, Action<Func<AppSettings, AppSettings>> change)
+    {
+        List<string> entries = [.. get(now) ?? Jvm.JvmStepFilters.Defaults];
+        List<TextBox> rowBoxes = [];
+        StackPanel rows = new() { Spacing = Gaps.Tight };
+        TextBlock problem = new() { TextWrapping = TextWrapping.Wrap, HorizontalAlignment = HorizontalAlignment.Left };
+        problem.Classes.Add(StyleClasses.Error);
+        Button add = new() { Content = "Add pattern" };
+        Button restore = new() { Content = "Restore defaults" };
+        void Publish()
+        {
+            change(s => set(s, [.. entries.Select(e => e.Trim())]));
+            Said();
+        }
+        void Said()
+        {
+            string? why = entries.Select(e => Jvm.JvmStepFilters.WhyNot(e)).FirstOrDefault(w => w is not null);
+            string? bad = entries.FirstOrDefault(e => Jvm.JvmStepFilters.WhyNot(e) is not null);
+            problem.IsVisible = bad is not null;
+            problem.Text = bad is null ? null : $"\"{bad.Trim()}\" {why}";
+        }
+        void Rebuild()
+        {
+            rows.Children.Clear();
+            rowBoxes.Clear();
+            for (int i = 0; i < entries.Count; i++)
+            {
+                TextBox line = new() { Text = entries[i], PlaceholderText = "java.*" };
+                rowBoxes.Add(line);
+                line.TextChanged += (_, _) =>
+                {
+                    // TextChanged is posted: a row removed since may already be gone, and its box with it.
+                    int at = rowBoxes.IndexOf(line);
+                    if (at < 0)
+                    {
+                        return;
+                    }
+                    entries[at] = line.Text ?? string.Empty;
+                    Publish();
+                };
+                Button remove = new() { Content = "Remove", VerticalAlignment = VerticalAlignment.Center };
+                remove.Click += (_, _) =>
+                {
+                    int at = rowBoxes.IndexOf(line);
+                    if (at >= 0)
+                    {
+                        entries.RemoveAt(at);
+                    }
+                    Rebuild();
+                    Publish();
+                };
+                DockPanel row = new() { HorizontalSpacing = Gaps.Small, MaxWidth = OptionRow.EditorWidth };
+                DockPanel.SetDock(remove, Dock.Right);
+                row.Children.Add(remove);
+                row.Children.Add(line);
+                rows.Children.Add(row);
+            }
+            if (entries.Count == 0)
+            {
+                rows.Children.Add(new TextBlock
+                {
+                    Text = "No patterns: stepping enters every class.",
+                    Classes = { StyleClasses.Muted },
+                    TextWrapping = TextWrapping.Wrap,
+                });
+            }
+        }
+        add.Click += (_, _) =>
+        {
+            entries.Add(string.Empty);
+            Rebuild();
+            Publish();
+            if (rows.Children.OfType<DockPanel>().LastOrDefault()?.Children.OfType<TextBox>().FirstOrDefault() is { } last)
+            {
+                last.Focus();
+                last.CaretIndex = 0;
+            }
+        };
+        restore.Click += (_, _) =>
+        {
+            entries.Clear();
+            entries.AddRange(Jvm.JvmStepFilters.Defaults);
+            Rebuild();
+            Publish();
+        };
+        Rebuild();
+        Said();
+        StackPanel buttons = new() { Orientation = Orientation.Horizontal, Spacing = Gaps.Small, Children = { add, restore } };
+        return new StackPanel { Spacing = Gaps.Small, Children = { rows, problem, buttons } };
+    }
+
+    public override AppSettings Clamp(AppSettings settings) =>
+        set(settings, get(settings) is { } patterns ? Jvm.JvmStepFilters.ValidOnly(patterns) : Jvm.JvmStepFilters.Defaults);
+
+    public override AppSettings Other(AppSettings settings) =>
+        set(settings, get(settings) is { } patterns && patterns.SequenceEqual(Jvm.JvmStepFilters.Defaults) ? [] : Jvm.JvmStepFilters.Defaults);
+
+    public override string? Refused(AppSettings was, AppSettings now)
+    {
+        IReadOnlyList<string> after = get(now) ?? [];
+        if (after.SequenceEqual(get(was) ?? []))
+        {
+            return null;
+        }
+        string? bad = after.FirstOrDefault(p => Jvm.JvmStepFilters.WhyNot(p) is not null);
+        return bad is null ? null : $"{Row!.Label} \"{bad.Trim()}\" ({SettingsDialog.PlaceOfPage(Row.Page)}) {Jvm.JvmStepFilters.WhyNot(bad)}";
+    }
 }
 
 /// <summary>One of an enum's values that a theme may give and the person's own choice wins over, edited by a drop-down: its

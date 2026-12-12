@@ -124,6 +124,14 @@ public static class Declared
     public static readonly ToggleSetting ReopenProjectsOnStartup = new(s => s.ReopenProjectsOnStartup, (s, v) => s with { ReopenProjectsOnStartup = v },
         new(D.SystemPage, "Reopen projects on startup", "reopen last project folder startup start launch welcome screen recent"));
 
+    /// <summary>Where a folder opened from a window that has one goes: a window of its own, that window, or asked
+    /// each time, in upstream's order and words.</summary>
+    public static readonly ChoiceSetting<OpenProjectIn> OpenProjectIn = new(s => s.OpenProjectIn, (s, v) => s with { OpenProjectIn = v },
+        [(global::WayfarerWanderer.App.Shell.Settings.OpenProjectIn.NewWindow, "New window"), (global::WayfarerWanderer.App.Shell.Settings.OpenProjectIn.CurrentWindow, "Current window"), (global::WayfarerWanderer.App.Shell.Settings.OpenProjectIn.Ask, "Ask")],
+        new(D.SystemPage, "Open project in", "open solution project folder new window current window this window ask confirm where frame",
+            "Where a folder opened while another is open goes: a new window, this window in its place, or asked each time. "
+            + "The question's Don't ask again sets this to the answer chosen."));
+
     public static readonly ChoiceSetting<ConfirmClosing> ConfirmBeforeClosing = new(s => s.ConfirmBeforeClosing, (s, v) => s with { ConfirmBeforeClosing = v },
         [(ConfirmClosing.Never, "Never"), (ConfirmClosing.WhenQuitting, "When quitting"), (ConfirmClosing.EveryWindow, "Every window")],
         new(D.SystemPage, "Confirm before closing", "confirm ask prompt question before closing close quit exit window are you sure accidental",
@@ -171,17 +179,17 @@ public static class Declared
             + "a tab of their own to go back to."));
 
     public static readonly ToggleSetting AlwaysSelectOpenedFile = new(s => s.AlwaysSelectOpenedFile, (s, v) => s with { AlwaysSelectOpenedFile = v },
-        new(D.Appearance, "Always select opened file", "project explorer tree follow track sync locate active file tab autoscroll from source",
+        new(D.ExplorerPage, "Always select opened file", "project explorer tree follow track sync locate active file tab autoscroll from source",
             "The Project tool window selects the active file as a tab is switched to or a file opened. Off, it keeps the chosen row until "
             + "Select Opened File asks for the active file. The Project window's options menu turns this on and off too."));
 
     public static readonly ToggleSetting PlainFolderIcons = new(s => s.PlainFolderIcons, (s, v) => s with { PlainFolderIcons = v },
-        new(D.Appearance, "Show icons on plain folders", "folder folders plain icon icons chevron alone beside project explorer tree shown hidden",
+        new(D.ExplorerPage, "Show icons on plain folders", "folder folders plain icon icons chevron alone beside project explorer tree shown hidden",
             "Whether a plain folder, one Wayfarer draws nothing apart for, shows a folder's icon beside its chevron in the Project window, "
             + "or its chevron alone. Folders Wayfarer draws apart (.git, node_modules, a module's) keep theirs either way."));
 
     public static readonly ToggleSetting FilledFolderIcons = new(s => s.FilledFolderIcons, (s, v) => s with { FilledFolderIcons = v },
-        new(D.Appearance, "Fill icons on plain folders", "folder folders icon icons filled fill solid outline outlined plain module project explorer tree commit",
+        new(D.ExplorerPage, "Fill icons on plain folders", "folder folders icon icons filled fill solid outline outlined plain module project explorer tree commit",
             "A plain folder's icon is drawn filled rather than outlined in the Project window and the Commit window, and a module's "
             + "folder's, filled otherwise, outlined, so neither passes for the other."));
 
@@ -191,7 +199,7 @@ public static class Declared
         given: s => s.EditorFontSize is not null);
 
     public static readonly NumberSetting ConsoleFontSize = new(s => s.ConsoleSize(), (s, v) => s with { ConsoleFontSize = v },
-        AppSettings.MinFontSize, AppSettings.MaxFontSize, 1, new(D.BuildRunDebugPage, "Console font size",
+        AppSettings.MinFontSize, AppSettings.MaxFontSize, 1, new(D.RunPage, "Console font size",
             "console output font size text zoom larger smaller run build debug tests logs",
             "The size in points of the text in the Run, Build and Debug consoles and a test's output. Same as the editor, it "
             + "follows the editor's font size; the terminal has its own."),
@@ -209,44 +217,44 @@ public static class Declared
         new(D.EditorPage, "Rainbow braces", "brackets parentheses colour color nesting"));
 
     public static readonly ToggleSetting CloseTags = new(s => s.CloseTags, (s, v) => s with { CloseTags = v },
-        new(D.EditorPage, "Close tags on '>' and '</'", "auto close closing end tags markup xml pom maven elements",
+        new(D.TypingPage, "Close tags on '>' and '</'", "auto close closing end tags markup xml pom maven elements",
             "In XML (a POM, an .iml, a JavaFX layout), a start tag's '>' writes its end tag after the caret, and '</' the open element's name."));
 
     public static readonly ToggleSetting TabStepsOverClosers = new(s => s.TabStepsOverClosers, (s, v) => s with { TabStepsOverClosers = v },
-        new(D.EditorPage, "Tab steps over a typed closing bracket or quote", "tab jump out closing bracket brace parenthesis quote auto close pair typed step over",
+        new(D.TypingPage, "Tab steps over a typed closing bracket or quote", "tab jump out closing bracket brace parenthesis quote auto close pair typed step over",
             "Tab right before a ')' ']' '}' or quote the editor typed for you moves past it instead of indenting."));
 
     public static readonly ToggleSetting ParameterHints = new(s => s.ParameterHints, (s, v) => s with { ParameterHints = v },
-        new(D.EditorPage, "Show parameter name hints", "inlay hints parameter names arguments literals java kotlin",
+        new(D.AnalysisPage, "Show parameter name hints", "inlay hints parameter names arguments literals java kotlin",
             "A parameter's name before an argument that does not say it: in Java before a literal, in Kotlin as the call's named argument would read."));
 
     public static readonly ToggleSetting ParameterInfoOnTyping = new(s => s.ParameterInfoOnTyping, (s, v) => s with { ParameterInfoOnTyping = v },
-        new(D.EditorPage, "Show Parameter Info while typing", "parameter info signature help call arguments parentheses java kotlin typing automatic popup card",
+        new(D.TypingPage, "Show Parameter Info while typing", "parameter info signature help call arguments parentheses java kotlin typing automatic popup card",
             "Typing '(' or ',' in a Java or Kotlin file shows Parameter Info for the call at once; the card follows the caret inside the call's parentheses and goes when it leaves them."));
 
     public static readonly ToggleSetting TypeHints = new(s => s.TypeHints, (s, v) => s with { TypeHints = v },
-        new(D.EditorPage, "Show type name hints", "inlay hints type names var val inferred lambda parameters it return java kotlin",
+        new(D.AnalysisPage, "Show type name hints", "inlay hints type names var val inferred lambda parameters it return java kotlin",
             "The type of a name that does not write it: a Java var or lambda parameter, a Kotlin val, var, lambda parameter or expression-bodied function."));
 
     public static readonly ToggleSetting ShowUsageCounts = new(s => s.ShowUsageCounts, (s, v) => s with { ShowUsageCounts = v },
-        new(D.EditorPage, "Show usage counts over declarations", "signposts code vision usages implementations counts inline above declarations types methods java kotlin references",
+        new(D.AnalysisPage, "Show usage counts over declarations", "signposts code vision usages implementations counts inline above declarations types methods java kotlin references",
             "Above each type and method in a Java or Kotlin file, how many places use it (its declaration not counted) and, for an interface "
             + "or a method that can be implemented or overridden, how many implementations it has. Only declarations near what is on screen are "
             + "counted, only while the file's language server is already running, and a count is kept until the file changes. Clicking a count lists its usages or implementations."));
 
     public static readonly NumberSetting DiagnosticsDelay = new(s => s.DiagnosticsDelay, (s, v) => s with { DiagnosticsDelay = (int)Math.Round(v) }, 0, 5000, 100,
-        new(D.EditorPage, "Error highlighting delay", "errors warnings diagnostics problems squiggles underline red wavy highlighting typing pause delay wait debounce autoreparse java kotlin",
+        new(D.AnalysisPage, "Error highlighting delay", "errors warnings diagnostics problems squiggles underline red wavy highlighting typing pause delay wait debounce autoreparse java kotlin",
             "How long typing must pause before new errors and warnings are underlined in the file you are typing in. "
             + "Those you fix clear at once. 0 underlines them as soon as the language server finds them."), "ms");
 
     public static readonly ChoiceSetting<ProblemHoldWait> ProblemsHeldUntil = new(s => s.ProblemsHeldUntil, (s, v) => s with { ProblemsHeldUntil = v },
         [(ProblemHoldWait.UntilLeave, "Until you leave"), (ProblemHoldWait.AfterDelay, "After a delay"), (ProblemHoldWait.Off, "Same as the rest of the file")],
-        new(D.EditorPage, "Hold new problems where you are typing", "errors warnings diagnostics problems squiggles underline red wavy highlighting typing hold wait leave caret cursor edited line save noise java kotlin",
+        new(D.AnalysisPage, "Hold new problems where you are typing", "errors warnings diagnostics problems squiggles underline red wavy highlighting typing hold wait leave caret cursor edited line save noise java kotlin",
             "When new errors and warnings where you are typing show: after the caret leaves the line (or block) or you explicitly save, after the delay below, or after the error highlighting delay like the rest of the file."));
 
     public static readonly NumberSetting EditedLineDiagnosticsDelay = new(s => s.EditedLineDiagnosticsDelay,
         (s, v) => s with { EditedLineDiagnosticsDelay = (int)Math.Round(v) }, 0, 10000, 500,
-        new(D.EditorPage, "Error highlighting delay where you are typing", "errors warnings diagnostics problems squiggles underline red wavy highlighting typing pause delay wait debounce current line block caret cursor edited noise java kotlin",
+        new(D.AnalysisPage, "Error highlighting delay where you are typing", "errors warnings diagnostics problems squiggles underline red wavy highlighting typing pause delay wait debounce current line block caret cursor edited noise java kotlin",
             "How long new errors and warnings where you are typing (the line, or the block) wait after you stop typing, unless you move out first. "
             + "The rest of the file waits only the error highlighting delay. 0 treats where you type like the rest of the file.")
         {
@@ -255,7 +263,7 @@ public static class Declared
 
     public static readonly ChoiceSetting<ProblemHoldScope> ProblemsHeldIn = new(s => s.ProblemsHeldIn, (s, v) => s with { ProblemsHeldIn = v },
         [(ProblemHoldScope.Line, "The line you are typing on"), (ProblemHoldScope.Block, "The block you are typing in")],
-        new(D.EditorPage, "Hold new problems while typing in", "errors warnings diagnostics problems squiggles typing hold wait block scope braces if for while try catch lambda line caret noise java kotlin",
+        new(D.AnalysisPage, "Hold new problems while typing in", "errors warnings diagnostics problems squiggles typing hold wait block scope braces if for while try catch lambda line caret noise java kotlin",
             "On the line alone, or across a block inside a method (an if, a for, a try, a lambda) until the caret leaves it. "
             + "While the file's braces don't balance, new syntax errors anywhere wait too.")
         {
@@ -264,7 +272,7 @@ public static class Declared
 
     public static readonly ChoiceSetting<ProblemHoldPart> ProblemsHeldPart = new(s => s.ProblemsHeldPart, (s, v) => s with { ProblemsHeldPart = v },
         [(ProblemHoldPart.Problems, "The whole problem"), (ProblemHoldPart.Messages, "Only its message at the end of the line")],
-        new(D.EditorPage, "What waits where you are typing", "errors warnings diagnostics problems squiggles underline message end of line error lens hold wait typing noise java kotlin",
+        new(D.AnalysisPage, "What waits where you are typing", "errors warnings diagnostics problems squiggles underline message end of line error lens hold wait typing noise java kotlin",
             "The whole problem: no underline, stripe mark or Problems entry until it shows. "
             + "Only its message: the underline shows after the error highlighting delay, and the words after the code wait.")
         {
@@ -274,17 +282,80 @@ public static class Declared
     public static readonly ChoiceSetting<Passenger.Editor.LineEndMessages> ProblemsAtLineEnd = new(s => s.ProblemsAtLineEnd, (s, v) => s with { ProblemsAtLineEnd = v },
         [(Passenger.Editor.LineEndMessages.ErrorsAndWarnings, "Errors and warnings"), (Passenger.Editor.LineEndMessages.Errors, "Errors"),
             (Passenger.Editor.LineEndMessages.Off, "Off")],
-        new(D.EditorPage, "Show problems at the end of the line", "errors warnings diagnostics problems messages inline end of line error lens virtual text squiggles java kotlin",
+        new(D.AnalysisPage, "Show problems at the end of the line", "errors warnings diagnostics problems messages inline end of line error lens virtual text squiggles java kotlin",
             "The message of a line's most severe problem, written after its code. Hover a squiggle or the message for all of them."));
 
     public static readonly NumberSetting ProblemsAtLineEndOpacity = new(s => s.ProblemsAtLineEndOpacity,
         (s, v) => s with { ProblemsAtLineEndOpacity = (int)Math.Round(v) }, 10, 100, 10,
-        new(D.EditorPage, "Opacity of problems at the end of the line", "errors warnings diagnostics problems messages inline end of line error lens virtual text opacity transparency fade dim faded java kotlin",
+        new(D.AnalysisPage, "Opacity of problems at the end of the line", "errors warnings diagnostics problems messages inline end of line error lens virtual text opacity transparency fade dim faded java kotlin",
             "How strongly the messages written after the code show. Lower fades them so they draw the eye less than the code."), "%");
 
     public static readonly ToggleSetting ReformatOnSave = new(s => s.ReformatOnSave, (s, v) => s with { ReformatOnSave = v },
-        new(D.EditorPage, "Reformat on save", "format code java kotlin save all",
-            "Reformat changed Java and Kotlin files when you choose Save or Save All."));
+        new(D.SavingPage, "Reformat on save", "format code java kotlin save all",
+            "Reformat changed Java and Kotlin files when you choose Save or Save All. Autosave never reformats."));
+
+    public static readonly ToggleSetting SaveOnDeactivation = new(s => s.SaveOnDeactivation, (s, v) => s with { SaveOnDeactivation = v },
+        new(D.SavingPage, "Save when leaving the IDE", "autosave automatic save save files deactivation leaving focus other application terminal window",
+            "Every changed file is saved when the focus goes to another program or to the terminal. A file changed on disk meanwhile, "
+            + "a read-only file and a file in a folder that is not trusted are left unsaved."));
+
+    /// <summary>Whether changed files save once the person has been idle; its row is the dialog's, built round
+    /// <see cref="IdleSeconds"/>'s box.</summary>
+    public static readonly ToggleSetting SaveWhenIdle = new(s => s.SaveWhenIdle, (s, v) => s with { SaveWhenIdle = v });
+
+    /// <summary>How long, in seconds, no key or click waits before idle saving; its row is the dialog's, with
+    /// <see cref="SaveWhenIdle"/>'s check.</summary>
+    public static readonly NumberSetting IdleSeconds = new(s => s.IdleSeconds, (s, v) => s with { IdleSeconds = (int)v }, 1, 3600, 1);
+
+    public static readonly ToggleSetting EnsureFinalLineBreak = new(s => s.EnsureFinalLineBreak, (s, v) => s with { EnsureFinalLineBreak = v },
+        new(D.SavingPage, "Ensure a final line break on save", "final line break newline end of file eol insert_final_newline save autosave editorconfig",
+            "Every save, autosave too, ends a file with a line break. A .editorconfig whose insert_final_newline is false saves it with none."));
+
+    public static readonly StepFiltersSetting StepFilters = new(s => s.StepFilters, (s, v) => s with { StepFilters = v },
+        new(D.DebuggerPage, "Classes stepping never enters", "step filters stepping debugger exclude excluded class patterns enter into java jdk libraries force step into",
+            "Each pattern is a class name, with one * at its start or end, such as java.*. Force Step Into ignores this list. "
+            + "No patterns entered: stepping enters every class."));
+
+    public static readonly ToggleSetting StopOnConditionError = new(s => s.StopOnConditionError, (s, v) => s with { StopOnConditionError = v },
+        new(D.DebuggerPage, "Stop when a breakpoint condition fails", "debugger breakpoint condition error failed stops suspend evaluation exception continue resume java kotlin",
+            "On, a condition that cannot be evaluated stops the program and its error is shown in the Debug console. "
+            + "Off, the error is still shown there and the program goes on. A log expression that fails still stops the program."));
+
+    public static readonly ToggleSetting WarnMethodBreakpointsCanBeSlow = new(s => s.WarnMethodBreakpointsCanBeSlow, (s, v) => s with { WarnMethodBreakpointsCanBeSlow = v },
+        new(D.DebuggerPage, "Warn that method breakpoints can slow HotSpot", "debugger method breakpoint warning slow hotspot performance entry events",
+            "Shown when you edit a method breakpoint."));
+
+    public static readonly ToggleSetting ShowPassedTests = new(s => s.ShowPassedTests, (s, v) => s with { ShowPassedTests = v },
+        new(D.UnitTestsPage, "Show passed tests", "tests junit passed successes tree toolbar filter shown hidden",
+            "The Tests window's Show Passed toggle changes this too."));
+
+    public static readonly ToggleSetting ShowIgnoredTests = new(s => s.ShowIgnoredTests, (s, v) => s with { ShowIgnoredTests = v },
+        new(D.UnitTestsPage, "Show ignored tests", "tests junit ignored skipped disabled tree toolbar filter shown hidden",
+            "Skipped tests. The Tests window's Show Ignored toggle changes this too."));
+
+    public static readonly ChoiceSetting<Jvm.JavaFormatterChoice> JavaFormatter = new(s => s.JavaFormatter, (s, v) => s with { JavaFormatter = v },
+        [(Jvm.JavaFormatterChoice.IntelliJ, "IntelliJ IDEA's style (Wayfarer's profile)"), (Jvm.JavaFormatterChoice.Eclipse, "Eclipse's built-in style"),
+            (Jvm.JavaFormatterChoice.File, "An Eclipse formatter XML file")],
+        new(D.CodeStylePage, "Java formatter", "java format formatter code style eclipse intellij profile xml reformat layout",
+            "How Java files are laid out. A running Java language server is told of a change at once (a starting one, when it registers). A file that is gone or "
+            + "unreadable later leaves IntelliJ IDEA's style in its place — checked again before each reformat, and said once in the status bar."));
+
+    public static readonly FormatterFileSetting JavaFormatterFile = new(s => s.JavaFormatterFile, (s, v) => s with { JavaFormatterFile = v },
+        new(D.CodeStylePage, "Eclipse formatter file", "java format formatter eclipse xml file profile browse path")
+        {
+            When = new(s => s.JavaFormatter == Jvm.JavaFormatterChoice.File, "Java formatter is not An Eclipse formatter XML file"),
+        });
+
+    public static readonly TextSetting JavaFormatterProfile = new(s => s.JavaFormatterProfile, (s, v) => s with { JavaFormatterProfile = v },
+        new(D.CodeStylePage, "Profile in that file", "java format formatter eclipse xml profile name several",
+            "Needed only where the file has several profiles. Blank uses its only profile.")
+        {
+            When = new(s => s.JavaFormatter == Jvm.JavaFormatterChoice.File, "Java formatter is not An Eclipse formatter XML file"),
+        },
+        refused: s => s.JavaFormatter == Jvm.JavaFormatterChoice.File
+            && s.JavaFormatterFile is { } file && Path.IsPathRooted(file) && Jvm.JavaFormatterFiles.TryProfiles(file, null, out _, out _)
+            ? Jvm.JavaFormatterFiles.WhyNot(new(s.JavaFormatter, s.JavaFormatterFile, s.JavaFormatterProfile))
+            : null);
 
     public static readonly ToggleSetting SoftWrapIndent = new(s => s.SoftWrapIndent, (s, v) => s with { SoftWrapIndent = v },
         new(D.EditorPage, "Use the original line's indent for wrapped fragments", "soft wrap wrapped indent indentation fragments"));

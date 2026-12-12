@@ -78,6 +78,7 @@ public sealed partial class JvmDebugSession : IAsyncDisposable
     private int ended;
     private int started;
     private int ready;
+    private int settingsLive;
     private int stopCount;
     private JvmDebugPause? lastPause;
     private volatile bool remoteTerminated;
@@ -117,6 +118,17 @@ public sealed partial class JvmDebugSession : IAsyncDisposable
 
     /// <summary>Whether the target VM can pop frames (Drop Frame / Reset Frame).</summary>
     public bool CanPopFrames { get; private set; }
+
+    /// <summary>The class patterns a normal step will not enter, sent to the adapter as the session starts or
+    /// attaches (before any stop can happen) and again by <see cref="SetStepFiltersAsync"/>: the defaults in
+    /// <see cref="JvmStepFilters"/> until the window sets the person's. An empty list enters every class.</summary>
+    public IReadOnlyList<string> StepFilters { get; set; } = JvmStepFilters.Defaults;
+
+    /// <summary>Whether a breakpoint condition that cannot be evaluated stops the program (with its error in
+    /// the Debug console), as it always has; off, the error is still said there and the program goes on (a log
+    /// expression's error still stops it). Sent with the step filters at start and attach, and again by
+    /// <see cref="SetStopOnConditionErrorAsync"/>.</summary>
+    public bool StopOnConditionError { get; set; } = true;
 
     private void CaptureCapabilities(JsonElement body)
     {
@@ -196,9 +208,13 @@ public sealed partial class JvmDebugSession : IAsyncDisposable
                 throw new InvalidOperationException($"Java exited with code {target.Exited.Result} before the debugger attached.");
             }
             CaptureCapabilities(await attach.ConfigureAwait(false));
+            await SendDebuggerSettingsAsync(dap, cancel).ConfigureAwait(false);
             foreach (var (path, lines) in breakpoints)
                 await SetBreakpointsAsync(dap, path, lines, cancel).ConfigureAwait(false);
             await SyncAsync(dap, cancel).ConfigureAwait(false);
+            // Reconciled once more before configurationDone lets the program stop, so a change made while this
+            // session was starting (held in the wanted values below) is what the adapter starts with.
+            await SendDebuggerSettingsAsync(dap, cancel).ConfigureAwait(false);
             await dap.RequestAsync("configurationDone", new { }, cancel).ConfigureAwait(false);
             await MarkReadyAsync(dap, cancel).ConfigureAwait(false);
             _ = ObserveEndAsync(exited, TransportCompletion());
@@ -244,9 +260,11 @@ public sealed partial class JvmDebugSession : IAsyncDisposable
                 new { host = host.Trim(), port, timeout = clampedTimeout, sourcePaths = roots }, cancel).ConfigureAwait(false));
             AttachedHost = host.Trim();
             AttachedPort = port;
+            await SendDebuggerSettingsAsync(dap, cancel).ConfigureAwait(false);
             foreach (var (path, lines) in breakpoints)
                 await SetBreakpointsAsync(dap, path, lines, cancel).ConfigureAwait(false);
             await SyncAsync(dap, cancel).ConfigureAwait(false);
+            await SendDebuggerSettingsAsync(dap, cancel).ConfigureAwait(false);
             await dap.RequestAsync("configurationDone", new { }, cancel).ConfigureAwait(false);
             await MarkReadyAsync(dap, cancel).ConfigureAwait(false);
             _ = ObserveEndAsync(terminated.Task, TransportCompletion());
@@ -394,9 +412,35 @@ public sealed partial class JvmDebugSession : IAsyncDisposable
     public Task DropFrameAsync(int frameId) =>
         Active().RequestAsync("restartFrame", new { frameId }, stopping.Token);
 
-    /// <summary>Replaces the class patterns a normal step will not enter.</summary>
-    public Task SetStepFiltersAsync(IReadOnlyList<string> filters) =>
-        Active().RequestAsync("setStepFilters", new { filters }, stopping.Token);
+    /// <summary>Sends the step filters and whether a condition's error stops, before breakpoints are set and
+    /// before <c>configurationDone</c> lets the program stop: patterns the adapter cannot take are left out
+    /// here, so none it is sent can break a step.</summary>
+    private async Task SendDebuggerSettingsAsync(DapConnection dap, CancellationToken cancel)
+    {
+        await dap.RequestAsync("setStepFilters", new { filters = JvmStepFilters.ValidOnly(StepFilters) }, cancel).ConfigureAwait(false);
+        await dap.RequestAsync("setStopOnConditionError", new { stop = StopOnConditionError }, cancel).ConfigureAwait(false);
+        Volatile.Write(ref settingsLive, 1);
+    }
+
+    /// <summary>Sets both debugger settings the person just changed at once, as the values this session wants:
+    /// sending them waits until the adapter is connected (in a live session at once; while one is starting, not
+    /// at all, and the start reconciles them once before <c>configurationDone</c>). Neither setting is left
+    /// behind the other by a send that fails here, as one sent before the other used to leave the second.</summary>
+    public Task SetDebuggerSettingsAsync(IReadOnlyList<string> filters, bool stopOnConditionError)
+    {
+        StepFilters = JvmStepFilters.ValidOnly(filters);
+        StopOnConditionError = stopOnConditionError;
+        return Volatile.Read(ref settingsLive) == 0 ? Task.CompletedTask : SendDebuggerSettingsAsync(Active(), stopping.Token);
+    }
+
+    /// <summary>Replaces the class patterns a normal step will not enter, on this live session at once (held as
+    /// the wanted value only, while this session is starting); patterns it cannot take are left out rather than sent.</summary>
+    public Task SetStepFiltersAsync(IReadOnlyList<string> filters) => SetDebuggerSettingsAsync(filters, StopOnConditionError);
+
+    /// <summary>Sets, on this live session at once (held as the wanted value only, while this session is starting),
+    /// whether a breakpoint condition that cannot be evaluated stops the program or is only said in the Debug
+    /// console while it goes on.</summary>
+    public Task SetStopOnConditionErrorAsync(bool stop) => SetDebuggerSettingsAsync(StepFilters, stop);
 
     /// <summary>Detaches from an attached JVM, leaving it running: the adapter disposes its JDWP
     /// connection without exiting the target, and this session ends.</summary>
@@ -574,6 +618,7 @@ public sealed partial class JvmDebugSession : IAsyncDisposable
         transport = null;
         target = null;
         Volatile.Write(ref ready, 0);
+        Volatile.Write(ref settingsLive, 0);
         Volatile.Write(ref lastPause, null);
         lock (pendingGate)
         {

@@ -565,7 +565,8 @@ public static class AppActions
     public const string FocusEditor = "app.focusEditor";
 
     // The keys to the window's next and previous region (the toolbar, each tool window shown, the editor, the status bar),
-    // which no keymap of Rider's has an action for: Ctrl+Alt+` (Ctrl+Cmd+` on the Mac), Shift for back, in every keymap.
+    // which no keymap of Rider's has an action for: Ctrl+Alt+` (Ctrl+Cmd+` on the Mac), Shift for back, in every keymap,
+    // with F6 and Shift+F6 in Rider's Visual Studio keymaps (Shift+F6 in its VS Code ones) where those keys are free there.
     public const string NextRegion = "app.nextRegion";
     public const string PreviousRegion = "app.previousRegion";
 
@@ -902,6 +903,26 @@ public static class AppActions
             .Bind(NextRegion, OperatingSystem.IsMacOS() ? "control meta BACK_QUOTE" : "control alt BACK_QUOTE")
             .Bind(PreviousRegion, OperatingSystem.IsMacOS() ? "control meta shift BACK_QUOTE" : "control alt shift BACK_QUOTE")
             .Bind(ReadAsText, OperatingSystem.IsMacOS() ? "control meta R" : "control alt R");
+        // Rider's Visual Studio keymaps give Next and Previous Region F6 and Shift+F6, their VS Code keymaps
+        // Shift+F6 (F6 is Pause there); every other keymap keeps the keys above, IntelliJ IDEA's Move and Rename
+        // holding F6 and Shift+F6 there. Given only where the preset has not given the key another action, so a
+        // person's own shortcut over them (applied below) still stands.
+        void BindRegion(string action, string key)
+        {
+            if (keymap.ActionFor(Shortcut.Parse(key)) is null)
+            {
+                keymap.Bind(action, key);
+            }
+        }
+        if (preset == KeymapPreset.VisualStudio)
+        {
+            BindRegion(NextRegion, "F6");
+            BindRegion(PreviousRegion, "shift F6");
+        }
+        else if (preset == KeymapPreset.VSCode)
+        {
+            BindRegion(PreviousRegion, "shift F6");
+        }
         string command = OperatingSystem.IsMacOS() ? "meta" : "control";
         keymap.Bind(ToggleTemporaryBreakpoint, command + " alt shift F8")
             .Bind(ToggleMethodBreakpoint, command + " alt shift M")

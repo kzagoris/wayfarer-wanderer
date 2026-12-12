@@ -296,6 +296,11 @@ public sealed partial class EditorWindow
             FollowToolDock(SettingsKept.Value);
             FollowNavigationBar(SettingsKept.Value);
             FollowUsageCounts(SettingsKept.Value);
+            FollowTestsSettings(SettingsKept.Value);
+            // A changed idle interval (or idle save turned on or off) reschedules the wait at once.
+            RestartIdleSave();
+            FollowDebuggerSettings(change);
+            FollowFormatterSettings(change);
             if (change.After.OfferAgents && !change.Before.OfferAgents)
             {
                 OfferAgents();

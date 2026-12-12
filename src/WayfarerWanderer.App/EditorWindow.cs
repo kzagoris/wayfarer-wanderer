@@ -86,6 +86,8 @@ public sealed partial class EditorWindow : Window
         AddSemanticActions();
         AddVcs();
         AddWelcome();
+        AcceptDrops();
+        AddAutosave();
         AddTrust();
         AddMainMenuActions();
         TrustBanner = TrustWorkspaceBanner();
@@ -114,6 +116,8 @@ public sealed partial class EditorWindow : Window
         AddFindInFiles();
         AddAccessibility();
         AddToolWindows(new Grid { Children = { EditorWithBar(), Welcome } });
+        AddRegions();
+        AddRelated();
         AddExplorerActions();
         AddGitIgnoreActions();
         AddAgents();
@@ -139,7 +143,9 @@ public sealed partial class EditorWindow : Window
         Opened += (_, _) => Editor.Focus();
         Closing += (_, _) => KeepPlacement();
         Closing += CloseSession;
+        foldCapture.Tick += (_, _) => CapturePendingFolds();
         Closed += (_, _) => Breakpoints.Model.Flush();
+        Closed += (_, _) => foldCapture.Stop();
         Closed += (_, _) => ForgetAllLanguages();
     }
 
@@ -278,6 +284,21 @@ public sealed partial class EditorWindow : Window
     {
         int request = ++workspaceRequest;
         ProjectSession? previous = Session;
+        // No await stands between these checks and ResetOpenDocuments below, which commit this switch
+        // synchronously: cancelled, an agent's unsaved file, or a person's files changed since they
+        // answered about them (approved in that session) refuse the reset rather than discard unanswered edits.
+        cancellationToken.ThrowIfCancellationRequested();
+        if (opener is not null && UnsavedForAgent(root) is { } unsaved)
+        {
+            throw new InvalidOperationException(unsaved);
+        }
+        if (opener is null && approvedModified is { } approved && approvedSession == previous
+            && !StillAsCaptured(approved, previous))
+        {
+            throw new InvalidOperationException("Files changed while the folder was opening: nothing was closed");
+        }
+        approvedModified = null;
+        approvedSession = null;
         ResetSemanticSession();
         Breakpoints.Reset();
         jdkExceptions = null;
@@ -289,6 +310,7 @@ public sealed partial class EditorWindow : Window
         CloseInlineDiff();
         lastLaunchDebugs = null;
         ProjectSession opened = new(root, () => BuildTool, () => TestsTool, () => DebugTool, () => RunTool);
+        opened.DebuggerSettingsProvider = () => SettingsKept.Value;
         Session = opened;
         Commands.Clear();
         // Every folder opens on the person's one layout, as another window changed it last.
@@ -524,7 +546,42 @@ public sealed partial class EditorWindow : Window
         tool.LinkChosen += (_, target) => OpenConsoleLink(target);
         tool.DiffRequested += (_, chosen) => IdeErrors.Observe(ShowTestDiffAsync(chosen));
         tool.AttachLinks(MakeConsoleLinks(filePaths: false));
+        // Show Passed and Show Ignored, kept in Settings and changed by the toolbar toggles too.
+        tool.ShowPassed = SettingsKept.Value.ShowPassedTests;
+        tool.ShowIgnored = SettingsKept.Value.ShowIgnoredTests;
+        tool.ShowPassedToggle.IsCheckedChanged += (_, _) =>
+        {
+            if (SettingsKept.Value.ShowPassedTests != tool.ShowPassed)
+            {
+                SettingsKept.Update(s => s with { ShowPassedTests = tool.ShowPassed });
+            }
+        };
+        tool.ShowIgnoredToggle.IsCheckedChanged += (_, _) =>
+        {
+            if (SettingsKept.Value.ShowIgnoredTests != tool.ShowIgnored)
+            {
+                SettingsKept.Update(s => s with { ShowIgnoredTests = tool.ShowIgnored });
+            }
+        };
         return tool;
+    }
+
+    /// <summary>The Tests window's Show Passed and Show Ignored toggles follow Settings where they changed;
+    /// the toggles themselves write Settings back (in <see cref="MakeTestsTool"/>), each once.</summary>
+    private void FollowTestsSettings(Shell.Settings.AppSettings settings)
+    {
+        if (testsTool is null)
+        {
+            return;
+        }
+        if (testsTool.ShowPassed != settings.ShowPassedTests)
+        {
+            testsTool.ShowPassed = settings.ShowPassedTests;
+        }
+        if (testsTool.ShowIgnored != settings.ShowIgnoredTests)
+        {
+            testsTool.ShowIgnored = settings.ShowIgnoredTests;
+        }
     }
 
     private FindToolWindow MakeFindTool()

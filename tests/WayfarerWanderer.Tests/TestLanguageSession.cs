@@ -10,11 +10,11 @@ internal static class TestLanguageSession
 {
     public static InMemoryLanguageTransport Install(EditorWindow window, string root, string language = "java",
         Func<string, JsonElement, CancellationToken, Task<JsonElement?>>? responder = null, IEnumerable<string>? commands = null,
-        bool hasSignatureHelp = true, bool hasCodeActions = true)
+        bool hasSignatureHelp = true, bool hasCodeActions = true, JavaFormatterSelection? formatterChoice = null)
     {
         InMemoryLanguageTransport transport = new() { Responder = responder };
         JvmLanguageClient client = JvmLanguageClient.Attach(transport, language, root, commands: commands,
-            hasSignatureHelp: hasSignatureHelp, hasCodeActions: hasCodeActions);
+            hasSignatureHelp: hasSignatureHelp, hasCodeActions: hasCodeActions, formatterChoice: formatterChoice);
         window.LanguageSession = new JvmLanguageSession(root, EditorWindow.JdtSources, null,
             (_, _) => Task.FromResult(client),
             _ => client,

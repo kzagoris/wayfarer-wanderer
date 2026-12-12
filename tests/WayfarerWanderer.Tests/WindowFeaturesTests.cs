@@ -207,8 +207,8 @@ public sealed class WindowFeaturesTests : IDisposable
         }
     }
 
-    /// <summary>The consoles' text follows the editor's font size until Settings › Build, Run and Debug › Console font size
-    /// gives it one of its own: the Run and Debug consoles, the Build window's output and a test's output take it, the
+    /// <summary>The consoles' text follows the editor's font size until Settings › Build, Run and Debug › Run › Console
+    /// font size gives it one of its own: the Run and Debug consoles, the Build window's output and a test's output take it, the
     /// terminal keeps its own; Same as the editor gives it back.</summary>
     [AvaloniaFact]
     public void ConsolesTakeTheirOwnFontSizeAndFollowTheEditorsUntilGivenOne()
@@ -222,7 +222,7 @@ public sealed class WindowFeaturesTests : IDisposable
             Assert.All(Consoles(window), size => Assert.Equal(17, size));
             Assert.Equal(13, window.TerminalPanel.View.FontSize);
 
-            SettingsDialog dialog = window.ShowSettings(SettingsDialog.BuildRunDebugPage);
+            SettingsDialog dialog = window.ShowSettings(SettingsDialog.RunPage);
             Assert.Equal(["Console font size"], dialog.Shown);
             dialog.Change(s => s with { ConsoleFontSize = 18 });
             dialog.Ok();
@@ -254,7 +254,7 @@ public sealed class WindowFeaturesTests : IDisposable
                 return window.DebugTool.Console.View.FontSize;
             }),
             Shown(window, ToolWindowIds.Build, () => window.BuildTool.GetLogicalDescendants().OfType<ListBox>().Single().FontSize),
-            Shown(window, ToolWindowIds.Tests, () => window.TestsTool.GetLogicalDescendants().OfType<TextBox>()
+            Shown(window, ToolWindowIds.Tests, () => window.TestsTool.GetLogicalDescendants().OfType<Passenger.Editor.CodeEditor>()
                 .Single(b => Avalonia.Automation.AutomationProperties.GetName(b) == "Test output").FontSize),
         ];
 
@@ -279,7 +279,7 @@ public sealed class WindowFeaturesTests : IDisposable
         try
         {
             Assert.Equal([SettingsDialog.Appearance, SettingsDialog.AccessibilityPage, SettingsDialog.SystemPage, SettingsDialog.KeymapPage,
-                SettingsDialog.EditorPage, SettingsDialog.TerminalPage, SettingsDialog.VersionControlPage, SettingsDialog.BuildRunDebugPage,
+                SettingsDialog.EditorPage, SettingsDialog.ExplorerPage, SettingsDialog.TerminalPage, SettingsDialog.VersionControlPage, SettingsDialog.BuildRunDebugPage,
                 SettingsDialog.LanguagesPage, SettingsDialog.McpServerPage], dialog.Listed);
             Assert.Equal("Settings | System Settings | Trusted Folders", SettingsDialog.PlaceOfPage(SettingsDialog.TrustPage));
 

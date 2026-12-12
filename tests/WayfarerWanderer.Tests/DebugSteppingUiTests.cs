@@ -96,13 +96,16 @@ public sealed class DebugSteppingUiTests
         }
         """;
 
+    // Waits for the test to let it finish (args[1], made only once reattached and detached again), so its
+    // staying alive never depends on how long the attach and detach around it take under load; the tick
+    // limit is only an upper bound no run should reach.
     private const string DetachProgram = """
         package com.example.console;
         public class App {
             public static void main(String[] args) throws Exception {
                 int ticks = 0;
                 System.out.println("ready");
-                while (ticks < 200) {
+                while (ticks < 12000 && !java.nio.file.Files.exists(java.nio.file.Path.of(args[1]))) {
                     Thread.sleep(50);
                     ticks++;
                 }
@@ -575,6 +578,7 @@ public sealed class DebugSteppingUiTests
             await RunToolAsync("javac", ["-g", "-d", classes, module.Source], cancel);
             int port = FreePort();
             string marker = Path.Combine(folder, "done.txt");
+            string go = Path.Combine(folder, "go.txt");
             var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             target = new Process
             {
@@ -583,7 +587,7 @@ public sealed class DebugSteppingUiTests
                     ArgumentList =
                     {
                         $"-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:{port}",
-                        "-cp", classes, "com.example.console.App", marker,
+                        "-cp", classes, "com.example.console.App", marker, go,
                     },
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
@@ -621,7 +625,8 @@ public sealed class DebugSteppingUiTests
             await Until(() => !session.IsRunning, "detached again");
             Assert.False(target.HasExited);
 
-            await target.WaitForExitAsync(cancel).WaitAsync(TimeSpan.FromSeconds(45), cancel);
+            File.WriteAllText(go, "go");
+            await target.WaitForExitAsync(cancel).WaitAsync(TimeSpan.FromMinutes(2), cancel);
             Assert.Equal(0, target.ExitCode);
             Assert.True(File.Exists(marker));
         }

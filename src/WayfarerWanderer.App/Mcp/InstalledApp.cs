@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Globalization;
 using Passenger.Core;
+using Passenger.Text;
 using Velopack.Locators;
 
 namespace WayfarerWanderer.App.Mcp;
@@ -89,14 +91,21 @@ internal static class InstalledApp
     /// <summary>The command that starts the installed Wayfarer on <paramref name="folder"/>, in that folder, with
     /// <paramref name="variables"/> set: through LaunchServices on macOS (<see cref="BundleCommand"/>), else the program
     /// itself.</summary>
-    public static ProcessStartInfo Command(string folder, IReadOnlyDictionary<string, string> variables)
+    public static ProcessStartInfo Command(string folder, IReadOnlyDictionary<string, string> variables) =>
+        Command(folder, null, null, variables);
+
+    /// <summary>The command that starts the installed Wayfarer on <paramref name="folder"/>, opening
+    /// <paramref name="file"/> at <paramref name="caret"/> where that is given (Open in New Window): the folder, the
+    /// file and the caret each their own argument, never a shell string.</summary>
+    public static ProcessStartInfo Command(string folder, string? file, TextPosition? caret, IReadOnlyDictionary<string, string> variables)
     {
+        string[] arguments = ArgumentsOf(folder, file, caret);
         if (Bundle is { } app)
         {
-            return BundleCommand(app, folder, variables);
+            return BundleCommand(app, folder, variables, arguments);
         }
         string program = Program ?? throw new InvalidOperationException($"{Product.Name} cannot tell where it is installed, to start it");
-        ProcessStartInfo start = ChildProcesses.Command(program, [folder], folder);
+        ProcessStartInfo start = ChildProcesses.Command(program, arguments, folder);
         foreach ((string name, string value) in variables)
         {
             start.Environment[name] = value;
@@ -104,27 +113,55 @@ internal static class InstalledApp
         return start;
     }
 
+    /// <summary>The arguments a window started on a folder takes: the folder, then the file and caret where given,
+    /// <c>--caret</c>'s line and column counted from 1.</summary>
+    internal static string[] ArgumentsOf(string folder, string? file, TextPosition? caret)
+    {
+        if (file is null)
+        {
+            return [folder];
+        }
+        return caret is { } at
+            ? [folder, LaunchArguments.FileFlag, file, LaunchArguments.CaretFlag, string.Create(CultureInfo.InvariantCulture, $"{at.Line + 1}:{at.Column + 1}")]
+            : [folder, LaunchArguments.FileFlag, file];
+    }
+
     /// <summary>LaunchServices' command for a new instance of <paramref name="app"/> on <paramref name="folder"/>:
     /// <c>open -n --env … -a APP --args FOLDER</c>. A Wayfarer is one window a process and reads its folder from its
     /// arguments alone, so a running one, which a plain <c>open -a APP FOLDER</c> hands the folder to as an event it has no
     /// handler for, is never asked: the new one takes the folder and the variables.</summary>
     internal static ProcessStartInfo BundleCommand(string app, string folder, IReadOnlyDictionary<string, string> variables) =>
-        ChildProcesses.Command("/usr/bin/open", ["-n", .. variables.SelectMany(v => new[] { "--env", $"{v.Key}={v.Value}" }), "-a", app, "--args", folder], folder);
+        BundleCommand(app, folder, variables, [folder]);
+
+    internal static ProcessStartInfo BundleCommand(string app, string folder, IReadOnlyDictionary<string, string> variables, IReadOnlyList<string> arguments) =>
+        ChildProcesses.Command("/usr/bin/open", ["-n", .. variables.SelectMany(v => new[] { "--env", $"{v.Key}={v.Value}" }), "-a", app, "--args", .. arguments], folder);
 
     /// <summary>Starts the installed Wayfarer on <paramref name="folder"/> apart from this process, which it outlives: a
     /// session of its own, its standard input, output and error none of this process's (an agent's JSON-RPC). On macOS,
     /// LaunchServices' answer is waited for (<see cref="LaunchLimit"/>), so a start it refuses says why at once.</summary>
-    public static async Task StartAsync(string folder, IReadOnlyDictionary<string, string> variables, CancellationToken cancel)
+    public static Task StartAsync(string folder, IReadOnlyDictionary<string, string> variables, CancellationToken cancel) =>
+        StartAsync(folder, variables, cancel, [folder]);
+
+    public static Task StartAsync(string folder, string? file, TextPosition? caret, IReadOnlyDictionary<string, string> variables, CancellationToken cancel) =>
+        StartAsync(folder, variables, cancel, ArgumentsOf(folder, file, caret));
+
+    private static async Task StartAsync(string folder, IReadOnlyDictionary<string, string> variables, CancellationToken cancel, IReadOnlyList<string> arguments)
     {
         if (Bundle is { } app)
         {
-            ChildResult opened = await ChildProcesses.RunAsync(BundleCommand(app, folder, variables), limit: LaunchLimit, cancel: cancel);
+            ChildResult opened = await ChildProcesses.RunAsync(BundleCommand(app, folder, variables, arguments), limit: LaunchLimit, cancel: cancel);
             if (!opened.Succeeded)
             {
                 throw new InvalidOperationException($"LaunchServices did not start {Product.Name}: {(opened.Error.Trim() is { Length: > 0 } said ? said : ExitCodes.Said(opened.ExitCode))}");
             }
             return;
         }
-        ChildProcesses.StartApart(Command(folder, variables));
+        string program = Program ?? throw new InvalidOperationException($"{Product.Name} cannot tell where it is installed, to start it");
+        ProcessStartInfo start = ChildProcesses.Command(program, arguments, folder);
+        foreach ((string name, string value) in variables)
+        {
+            start.Environment[name] = value;
+        }
+        ChildProcesses.StartApart(start);
     }
 }

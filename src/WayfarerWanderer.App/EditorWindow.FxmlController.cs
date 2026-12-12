@@ -527,8 +527,14 @@ public sealed partial class EditorWindow
 
     /// <summary>The first .fxml file under a folder (build output and tool folders passed over) whose root names a class
     /// as its <c>fx:controller</c>, or null.</summary>
-    private static string? ViewNaming(string root, string qualified)
+    private static string? ViewNaming(string root, string qualified) =>
+        ViewNamings(root, qualified).FirstOrDefault();
+
+    /// <summary>Every .fxml file under a folder (build output and tool folders passed over) whose root names a class
+    /// as its <c>fx:controller</c>, in the order found.</summary>
+    private static IReadOnlyList<string> ViewNamings(string root, string qualified)
     {
+        List<string> views = [];
         Stack<string> folders = new([root]);
         while (folders.Count > 0)
         {
@@ -540,7 +546,7 @@ public sealed partial class EditorWindow
                     string text = File.ReadAllText(file);
                     if (FxmlElements.Scan(text).FirstOrDefault(e => e.Depth == 0)?.Attribute("fx:controller")?.Trim() == qualified)
                     {
-                        return file;
+                        views.Add(file);
                     }
                 }
                 foreach (string inner in Directory.EnumerateDirectories(folder).OrderByDescending(d => d, StringComparer.Ordinal))
@@ -557,6 +563,6 @@ public sealed partial class EditorWindow
                 // A folder that cannot be read is passed over.
             }
         }
-        return null;
+        return views;
     }
 }

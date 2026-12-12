@@ -159,6 +159,70 @@ public sealed partial class EditorWindow
         StartLanguageServers();
     }
 
+    /// <summary>The Java formatter choice as this window's Settings stand now, passed explicitly to its Java
+    /// client (at its start and on each push), never through a process-wide preference another window's
+    /// Settings would overwrite.</summary>
+    private WayfarerWanderer.Jvm.JavaFormatterSelection FormatterChoiceNow() =>
+        new(SettingsKept.Value.JavaFormatter, SettingsKept.Value.JavaFormatterFile, SettingsKept.Value.JavaFormatterProfile);
+
+    /// <summary>The fallback reason last said in the status bar, so the same fallback is said once, not on every
+    /// reformat while it stands; cleared where the choice stands whole again.</summary>
+    private string? formatterFallbackSaid;
+
+    /// <summary>Whether a fallback is newly fallen back (once per fallback, cleared where the choice stands
+    /// whole again), without recording it as said: a caller records it with <see cref="MarkFormatterFallbackSaid"/>
+    /// only where it actually says it, so a reformat that shows no fallback does not consume the saying.</summary>
+    private bool FormatterFallbackPending(string? why)
+    {
+        if (why is null)
+        {
+            formatterFallbackSaid = null;
+            return false;
+        }
+        return formatterFallbackSaid != why;
+    }
+
+    /// <summary>Records a fallback as said, once it has been shown.</summary>
+    private void MarkFormatterFallbackSaid(string? why)
+    {
+        if (why is not null)
+        {
+            formatterFallbackSaid = why;
+        }
+    }
+
+    /// <summary>Says in the status bar, once per fallback, that a formatter file that cannot be read leaves
+    /// IntelliJ IDEA's style in its place; clears the saying where there is no fallback.</summary>
+    private void SayFormatterFallback(string? why)
+    {
+        if (FormatterFallbackPending(why))
+        {
+            StatusText = $"The Java formatter file could not be read: {why}. IntelliJ IDEA's style is used.";
+            MarkFormatterFallbackSaid(why);
+        }
+    }
+
+    /// <summary>The Java formatter choice follows a Settings change at once: a running Java server is sent the
+    /// settings document as it stands now (no restart), and a formatter file that cannot be read leaves
+    /// IntelliJ IDEA's style in its place, said in the status bar. One still starting is sent the choice again
+    /// when it registers (in <see cref="StartedClientAsync"/>), where it changed meanwhile.</summary>
+    private void FollowFormatterSettings(Shell.Settings.SettingsChange change)
+    {
+        var after = change.After;
+        if (after.JavaFormatter == change.Before.JavaFormatter
+            && after.JavaFormatterFile == change.Before.JavaFormatterFile
+            && after.JavaFormatterProfile == change.Before.JavaFormatterProfile)
+        {
+            return;
+        }
+        var selection = new WayfarerWanderer.Jvm.JavaFormatterSelection(after.JavaFormatter, after.JavaFormatterFile, after.JavaFormatterProfile);
+        SayFormatterFallback(WayfarerWanderer.Jvm.JavaFormatterFiles.WhyNot(selection, Session?.Root));
+        if (languageClients.TryGetValue("java", out WayfarerWanderer.Jvm.JvmLanguageClient? java) && !java.HasExited)
+        {
+            UnawaitedWork.Observe(java.PushConfigurationAsync(selection, semanticLifetime.Token));
+        }
+    }
+
     private async Task RestartJavaAfterImportAsync(CancellationToken token)
     {
         try
@@ -375,6 +439,9 @@ public sealed partial class EditorWindow
                 foreach (string key in sentSources.Keys.Where(p => Language(p) == language).ToArray()) sentSources.Remove(key);
                 ForgetSentTexts(p => Language(p) == language);
             }
+            // The formatter choice this start is given, passed explicitly: one changed in Settings while the
+            // server starts is pushed again below, once it registers, rather than lost to the captured choice.
+            WayfarerWanderer.Jvm.JavaFormatterSelection formatterAtStart = FormatterChoiceNow();
             string message = startingWords ?? (language == "kotlin" ? "Starting the Kotlin language server…" : "Starting the Java language server…");
             string? was = StatusText;
             // What was said is another start's words: put back only while that start still runs.
@@ -386,7 +453,7 @@ public sealed partial class EditorWindow
                 // Recovery uses a fresh JDT workspace so cached classpaths from an earlier import cannot clear a failure.
                 JvmLanguageClient client = await JvmLanguageClient.StartAsync(Session!.Root, language, lifetime, Session.Snapshot,
                     language == "java" ? javaImportCarryOver.CacheRoot(WorkspaceCacheRoot(), restart) : WorkspaceCacheRoot(),
-                    javaImportCarryOver.Problems);
+                    javaImportCarryOver.Problems, language == "java" ? formatterAtStart : null);
                 if (lifetime.IsCancellationRequested)
                 {
                     await client.DisposeAsync();
@@ -394,6 +461,17 @@ public sealed partial class EditorWindow
                 }
                 languageClients[language] = client;
                 client.ApplyEditHandler = HandleWorkspaceApplyEditAsync;
+                if (language == "java")
+                {
+                    // A fallback at the start is said here too, not only where a Settings change brings one.
+                    SayFormatterFallback(client.FormatterFellBack);
+                    // The choice pushed again where Settings changed it while this server was starting and no
+                    // running client yet stood to be told.
+                    if (FormatterChoiceNow() is { } now && now != formatterAtStart)
+                    {
+                        UnawaitedWork.Observe(client.PushConfigurationAsync(now, lifetime));
+                    }
+                }
                 if (language == "java") javaImportCarryOver.Clear();
                 ClearMissingLanguageServer(language);
                 client.StatusChanged += () => Shell.UiThread.Post(() =>

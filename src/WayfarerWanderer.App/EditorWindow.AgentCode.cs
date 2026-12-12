@@ -534,12 +534,14 @@ public sealed partial class EditorWindow
         }
         await AgentServerAsync(language, say, cancel);
         IReadOnlyDictionary<string, object> options = Reformatting.Options(file.Indentation.Options, file.Conventions);
-        (ChangeTracker asked, JsonElement answer, TextRange? within, string? note) = await AskFormatAsync(full, language, file.Text, null, options, cancel);
+        (ChangeTracker asked, JsonElement answer, TextRange? within, string? note, string? fallback) = await AskFormatAsync(full, language, file.Text, null, options, cancel);
         string result;
         using (asked)
         {
             result = Applied(asked, answer, within, file) + note;
         }
+        // The result carries the fallback note to the agent that asked: shown there, it is recorded as said.
+        MarkFormatterFallbackSaid(fallback);
         if (result.StartsWith("Reformat Code was not applied", StringComparison.Ordinal))
         {
             throw new InvalidOperationException(result);

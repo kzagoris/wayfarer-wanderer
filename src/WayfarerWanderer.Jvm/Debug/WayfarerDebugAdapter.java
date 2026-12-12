@@ -36,6 +36,9 @@ class WayfarerDebugAdapter {
     private final List<String> stepFilters =
             new ArrayList<>(
                     List.of("java.*", "javax.*", "jdk.*", "sun.*", "com.sun.*", "kotlin.jvm.internal.*"));
+    // Whether a breakpoint condition that cannot be evaluated stops the program (its error said in the Debug
+    // console either way); a log expression's error always stops it, as it always has.
+    private boolean stopOnConditionError = true;
     private final Map<Integer, StepTargetInfo> stepTargets = new LinkedHashMap<>();
     private MethodEntryRequest smartEntry;
     private final List<EventRequest> forceDisabled = new ArrayList<>();
@@ -193,7 +196,12 @@ class WayfarerDebugAdapter {
                 stepFilters.clear();
                 if (args.get("filters") instanceof List<?> filters)
                     for (Object filter : filters)
-                        if (filter instanceof String pattern && !pattern.isBlank()) stepFilters.add(pattern);
+                        // A pattern addClassExclusionFilter cannot take is left out here, so no step can break on it.
+                        if (filter instanceof String pattern && isStepFilter(pattern.trim())
+                                && !stepFilters.contains(pattern.trim())) stepFilters.add(pattern.trim());
+                break;
+            case "setStopOnConditionError":
+                stopOnConditionError = !(args.get("stop") instanceof Boolean stop) || stop;
                 break;
             case "stepInTargets":
                 return stepInTargets(args);
@@ -477,6 +485,39 @@ class WayfarerDebugAdapter {
                         "allThreadsStopped", true));
     }
 
+    // A class name pattern addClassExclusionFilter takes: a dotted class name, with one '*' only at its start
+    // or its end ("*" alone matches every class). Mirrors the check on the IDE side, which refuses others.
+    static boolean isStepFilter(String pattern) {
+        if (pattern.isEmpty()) return false;
+        long stars = pattern.chars().filter(c -> c == '*').count();
+        if (stars > 1) return false;
+        if (stars == 1 && !pattern.equals("*") && pattern.charAt(0) != '*' && pattern.charAt(pattern.length() - 1) != '*')
+            return false;
+        String name = stars == 1 ? pattern.replace("*", "") : pattern;
+        // The dot the star stood behind or ahead of ("java.*", "*.Impl") is the pattern's, not the name's.
+        if (stars == 1 && pattern.charAt(0) == '*' && name.startsWith(".")) name = name.substring(1);
+        if (stars == 1 && pattern.charAt(pattern.length() - 1) == '*' && name.endsWith(".")) name = name.substring(0, name.length() - 1);
+        if (name.isEmpty()) return true;
+        for (String part : name.split("\\.", -1)) {
+            if (part.isEmpty()) return false;
+            char first = part.charAt(0);
+            if (!Character.isJavaIdentifierStart(first)) return false;
+            for (int i = 1; i < part.length(); i++)
+                if (!Character.isJavaIdentifierPart(part.charAt(i))) return false;
+        }
+        return true;
+    }
+
+    // Each exclusion is added on its own: one JDI refuses is skipped rather than failing the whole step.
+    private void addExclusions(StepRequest step) {
+        for (String pattern : stepFilters) {
+            try {
+                step.addClassExclusionFilter(pattern);
+            } catch (RuntimeException ignored) {
+            }
+        }
+    }
+
     private void resume(String command, Map<String, Object> args) {
         if (suspended == null && !paused) throw new IllegalStateException("No suspended thread");
         ThreadReference thread = thread(args);
@@ -522,8 +563,7 @@ class WayfarerDebugAdapter {
                                     ? StepRequest.STEP_OVER
                                     : command.equals("stepOut") ? StepRequest.STEP_OUT : StepRequest.STEP_INTO;
                     StepRequest step = manager.createStepRequest(thread, StepRequest.STEP_LINE, depth);
-                    if (!(command.equals("stepIn") && force))
-                        for (String pattern : stepFilters) step.addClassExclusionFilter(pattern);
+                    if (!(command.equals("stepIn") && force)) addExclusions(step);
                     step.addCountFilter(1);
                     step.enable();
                     if (restartMethod != null) {
@@ -651,8 +691,7 @@ class WayfarerDebugAdapter {
         var manager = vm.eventRequestManager();
         manager.deleteEventRequests(List.copyOf(manager.stepRequests()));
         StepRequest replay = manager.createStepRequest(restartThread, StepRequest.STEP_LINE, restartDepth);
-        if (!restartForce)
-            for (String pattern : stepFilters) replay.addClassExclusionFilter(pattern);
+        if (!restartForce) addExclusions(replay);
         replay.addCountFilter(1);
         replay.enable();
         restartMethod = null;
@@ -3526,12 +3565,19 @@ class WayfarerDebugAdapter {
                 if (hit.startsWith("%") ? count % n != 0 : hit.startsWith(">=") ? count < n : count != n) return false;
             }
             FrameRef frame = new FrameRef(e.thread(), 0);
-            try {
-                if (!text("condition").isEmpty()) {
+            if (!text("condition").isEmpty()) {
+                try {
                     Value value = new Evaluator(frame, false).run(text("condition"));
                     if (!(value instanceof BooleanValue b)) throw new EvaluationException("Expected a boolean");
                     if (!b.value()) return false;
+                } catch (Exception failure) {
+                    // The error is said in the Debug console either way; whether it stops is the setting's.
+                    // A log expression's failure below keeps stopping, as it always has.
+                    output("Breakpoint condition or log expression at " + e.location() + ": " + message(failure));
+                    return stopOnConditionError;
                 }
+            }
+            try {
                 boolean suspend = args.get("suspend") instanceof Boolean b ? b : text("logMessage").isEmpty();
                 if (!text("logMessage").isEmpty() || !suspend) {
                     Matcher slots = SLOT.matcher(text("logMessage").isEmpty() ? "Breakpoint reached" : text("logMessage"));

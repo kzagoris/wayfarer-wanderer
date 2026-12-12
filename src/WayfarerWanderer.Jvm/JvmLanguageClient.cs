@@ -19,6 +19,8 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private WorkspaceSnapshot? snapshot;
     private JvmLanguageConfiguration configuration;
+    private JavaFormatterSelection formatterChoice;
+    private (string? Url, string? Profile) sentFormatter;
     private string lastError = "";
     private bool expiredBuild;
     private int nextId;
@@ -28,7 +30,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     private string[] bundles = [];
 
     private JvmLanguageClient(ILanguageTransport transport, string? state, bool ownsState, FileStream? stateLock, string root, string language,
-        WorkspaceSnapshot? snapshot, IReadOnlyList<JavaImportProblem>? previousJavaProblems)
+        WorkspaceSnapshot? snapshot, IReadOnlyList<JavaImportProblem>? previousJavaProblems, JavaFormatterSelection? formatterChoice = null)
     {
         this.transport = transport;
         this.language = language;
@@ -36,7 +38,12 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         this.ownsState = ownsState;
         this.stateLock = stateLock;
         this.snapshot = snapshot;
-        configuration = new(snapshot, language);
+        // The choice this client was started with, passed explicitly by its window (never a shared static a
+        // Settings change elsewhere overwrites): pushed again by the window where it changed since.
+        this.formatterChoice = formatterChoice ?? new(JavaFormatterChoice.IntelliJ, null, null);
+        configuration = new(snapshot, language, formatterChoice: this.formatterChoice);
+        (string? sentUrl, string? sentProfile, _) = configuration.FormatterNow();
+        sentFormatter = (sentUrl, sentProfile);
         javaImport = language == "java" && snapshot is not null ? new(snapshot, previousJavaProblems, ownsState) : null;
         folders = [new { uri = new Uri(root).AbsoluteUri, name = Path.GetFileName(root) }];
         // Servers that never wait for readiness must not leave its failure unobserved.
@@ -49,9 +56,10 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     /// <summary>A client over a transport that needs no handshake, its server's whole capability set taken as offered:
     /// the language-session tests' server, answering through <see cref="InMemoryLanguageTransport"/>.</summary>
     internal static JvmLanguageClient Attach(ILanguageTransport transport, string language, string root, WorkspaceSnapshot? snapshot = null,
-        IEnumerable<string>? commands = null, bool hasSignatureHelp = true, bool hasCodeActions = true)
+        IEnumerable<string>? commands = null, bool hasSignatureHelp = true, bool hasCodeActions = true,
+        JavaFormatterSelection? formatterChoice = null)
     {
-        JvmLanguageClient client = new(transport, null, false, null, root, language, snapshot, null)
+        JvmLanguageClient client = new(transport, null, false, null, root, language, snapshot, null, formatterChoice)
         {
             HasHover = true, HasReferences = true, HasImplementation = true, HasTypeHierarchy = true, HasCallHierarchy = true, HasFoldingRanges = true,
             HasDocumentHighlights = true, HasSelectionRange = true,
@@ -64,7 +72,8 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     }
 
     public static async Task<JvmLanguageClient> StartAsync(string root, string language, CancellationToken cancel,
-        WorkspaceSnapshot? snapshot = null, string? cacheRoot = null, IReadOnlyList<JavaImportProblem>? previousJavaProblems = null)
+        WorkspaceSnapshot? snapshot = null, string? cacheRoot = null, IReadOnlyList<JavaImportProblem>? previousJavaProblems = null,
+        JavaFormatterSelection? formatterChoice = null)
     {
         WorkspaceTrust.Check(root);
         cancel.ThrowIfCancellationRequested();
@@ -94,7 +103,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             Process process = await ChildProcesses.StartAsync(start).ConfigureAwait(false);
             ChildProcesses.HoldFamily(process);
             ProcessLanguageTransport transport = new(process, language == "kotlin" ? "Kotlin language server" : "Java language server");
-            client = new(transport, state, ownsState, stateLock, root, language, snapshot, previousJavaProblems)
+            client = new(transport, state, ownsState, stateLock, root, language, snapshot, previousJavaProblems, formatterChoice)
             {
                 BundleProblem = bundleProblem, bundles = bundles,
                 JdtlsInstall = language == "java" ? JdtlsInstalls.Find() : null,
@@ -377,14 +386,17 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     public async Task ReloadModelAsync(WorkspaceSnapshot next, CancellationToken cancel)
     {
         snapshot = next;
-        configuration = new(next, language);
+        configuration = new(next, language, formatterChoice: formatterChoice);
+        (string? sentUrl, string? sentProfile, _) = configuration.FormatterNow();
         javaImport?.BeginAttempt(next);
         if (language == "kotlin")
         {
             await RequestAsync("intellij/reloadWorkspace", new { initializationOptions = configuration.Init(bundles) }, cancel).ConfigureAwait(false);
+            sentFormatter = (sentUrl, sentProfile);
             return;
         }
         await NotifyAsync("workspace/didChangeConfiguration", new { settings = configuration.Document() }, cancel).ConfigureAwait(false);
+        sentFormatter = (sentUrl, sentProfile);
         object[] changes = [.. BuildFiles(next).Select(path => new { uri = new Uri(path).AbsoluteUri, type = 2 })];
         if (changes.Length == 0)
         {
@@ -406,6 +418,47 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
                 || path.EndsWith(".gradle.kts", StringComparison.OrdinalIgnoreCase))
             .Where(File.Exists)
             .Distinct(PathNames.Comparer);
+
+    /// <summary>The Java formatter choice this client was started or last pushed with.</summary>
+    internal JavaFormatterSelection FormatterChoice => formatterChoice;
+
+    /// <summary>Why this client's formatter choice fell back to IntelliJ IDEA's style (its file gone or
+    /// unreadable, its profile unsettled); null where it did not.</summary>
+    public string? FormatterFellBack => language == "java" ? configuration.FormatterFellBack : null;
+
+    /// <summary>Sends the settings document for <paramref name="selection"/> without a restart: the configuration
+    /// is remade against the model in force with that choice, so what the window's Settings now say is what the
+    /// server is told.</summary>
+    public async Task PushConfigurationAsync(JavaFormatterSelection selection, CancellationToken cancel)
+    {
+        formatterChoice = selection;
+        configuration = new(snapshot, language, formatterChoice: selection);
+        (string? sentUrl, string? sentProfile, _) = configuration.FormatterNow();
+        if (language == "java")
+        {
+            await NotifyAsync("workspace/didChangeConfiguration", new { settings = configuration.Document() }, cancel).ConfigureAwait(false);
+        }
+        sentFormatter = (sentUrl, sentProfile);
+    }
+
+    /// <summary>Checks the Java formatter file again (its existence and write time, not its contents) before a
+    /// reformat, and pushes the settings again where what it resolves to changed since they were last sent: the
+    /// fallback where the file has gone, the file again where it has returned. Returns why the choice falls back
+    /// now, or null where it stands as chosen.</summary>
+    public async Task<string?> RefreshFormatterAsync(CancellationToken cancel)
+    {
+        if (language != "java")
+        {
+            return null;
+        }
+        (string? Url, string? Profile, string? FellBack) now = configuration.FormatterNow();
+        if ((now.Url, now.Profile) != sentFormatter)
+        {
+            await NotifyAsync("workspace/didChangeConfiguration", new { settings = configuration.Document() }, cancel).ConfigureAwait(false);
+            sentFormatter = (now.Url, now.Profile);
+        }
+        return now.FellBack;
+    }
 
     public Task NotifyAsync(string method, object parameters, CancellationToken cancel) =>
         SendAsync(new { jsonrpc = "2.0", method, @params = parameters }, cancel);

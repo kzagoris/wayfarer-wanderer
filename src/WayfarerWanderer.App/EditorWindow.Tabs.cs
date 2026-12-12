@@ -1,7 +1,7 @@
 // From Passenger 914d39e52 src/Passenger.App/MainWindow.Tabs.cs, MIT (notices/Passenger/LICENSE): each split's tab
 // strip, its actions (Next/Previous Tab, Pin Tab, Close Tab / Others / All / Unpinned / Left / Right, Reopen Closed Tab,
 // Split Right and Down, Unsplit and Unsplit All, Next and Previous Split, Move to Opposite Group), its context menu and
-// its hidden tabs overflow popup; without Open Tab in New Window (Wayfarer runs one window a process).
+// its hidden tabs overflow popup; Open in New Window starts another Wayfarer process (one window a process).
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -98,6 +98,11 @@ public sealed partial class EditorWindow
             }
         }, _ => closedTabs.Count > 0 ? null : "No tab has been closed");
         AddSplitActions();
+        Actions.Registry.Add(new IdeAction(A.OpenInNewWindow, "Open in New Window", TabsGroup, _ => IdeErrors.Observe(OpenInNewWindowAsync()))
+        {
+            WhyNot = _ => WhyNotOpenInNewWindow(ShownFile),
+            Words = ["Open Tab in New Window", "New Window"],
+        });
 
         void AddTab(string id, string title, Action<ActionContext> run, Func<ActionContext, string?> whyNot) =>
             Actions.Registry.Add(new IdeAction(id, title, TabsGroup, run) { WhyNot = whyNot });
@@ -203,6 +208,10 @@ public sealed partial class EditorWindow
         if (!elsewhere && documents.Remove(document.Path))
         {
             filesUsed.Went(document);
+            if (shown.TryGetValue(document.Document, out Shown? held))
+            {
+                RememberFolds(held);
+            }
             ForgetOutline(document.Document);
             ForgetLanguage(document.Document);
             NotifyDocumentClosed(document.Path);
@@ -363,6 +372,10 @@ public sealed partial class EditorWindow
         JoinSplitsEmptied();
         foreach (OpenDocument open in documents.Values.ToList())
         {
+            if (shown.TryGetValue(open.Document, out Shown? held))
+            {
+                RememberFolds(held);
+            }
             ForgetLanguage(open.Document);
             DocumentClosed(open);
         }
@@ -399,6 +412,42 @@ public sealed partial class EditorWindow
         }, under);
     }
 
+    /// <summary>Why a file cannot be opened in a new window, or null: no file, no folder open for the new window to
+    /// open it in, or no file on disk for it to open.</summary>
+    private string? WhyNotOpenInNewWindow(OpenDocument? document) =>
+        document is null ? "No file is open"
+        : Session is null ? "No folder is open"
+        : File.Exists(document.Path) ? null : $"{document.Name} is not on disk yet";
+
+    /// <summary>Open in New Window: the file shown (or <paramref name="document"/>, a tab's own from its menu) in a
+    /// window of its own. Wayfarer runs one window a process, so another Wayfarer is started on the open folder with
+    /// the file open at its caret there, through the same start Open Worktree uses (<see cref="StartWindowWithFile"/>),
+    /// each path its own process argument. Unsaved text is saved first through the normal save path, and a refused
+    /// save leaves this window as it was, saying why. The new window passes the same trust rules as any open.</summary>
+    public async Task OpenInNewWindowAsync(OpenDocument? document = null)
+    {
+        document ??= ShownFile;
+        if (document is null || Session is not { } session)
+        {
+            StatusText = WhyNotOpenInNewWindow(document);
+            return;
+        }
+        if (document.IsModified && TrySaveDocument(document) is { } refused)
+        {
+            StatusText = $"{document.Name} was not opened in a new window: {refused}";
+            return;
+        }
+        TextPosition caret = document == ShownFile
+            ? Editor.CaretPosition
+            : document.Text.Snapshot.GetPosition(Math.Min(
+                splits.Groups.Select(g => g.Tabs.Has(document) ? g.Tabs.ViewOf(document).Selections.Primary.Caret : (int?)null).FirstOrDefault(c => c is not null) ?? document.Text.Snapshot.Length,
+                document.Text.Snapshot.Length));
+        if (await StartWindowWithFile(PathNames.Canonical(session.Root), document.Path, caret) is { } why)
+        {
+            StatusText = $"Wayfarer could not start a window on {PathNames.Shown(session.Root, null)}: {why}";
+        }
+    }
+
     /// <summary>A tab's context menu, acting on the clicked tab of its split: close, close others/all/unpinned/left/right,
     /// the splits, pin, copy path, open in file manager, reopen closed tab.</summary>
     private void FillTabMenu(EditorGroup group, TabMenu opening)
@@ -427,6 +476,7 @@ public sealed partial class EditorWindow
         AddItem("Unsplit All", A.UnsplitAll, () => Unsplit(group, all: true), notSplit);
         opening.Menu.Items.Add(new Separator());
         AddItem(pinned ? "Unpin Tab" : "Pin Tab", A.PinTab, () => tabs.Pin(file, !pinned), null);
+        AddItem("Open in New Window", A.OpenInNewWindow, () => IdeErrors.Observe(OpenInNewWindowAsync(file)), WhyNotOpenInNewWindow(file));
         opening.Menu.Items.Add(new Separator());
         AddItem("Copy Path", A.CopyPath, () => IdeErrors.Observe(CopyPathAsync(file.Path)), null);
         MenuItem openIn = new() { Header = "Open In" };

@@ -39,14 +39,88 @@ public sealed class JvmLanguageConfiguration
     private readonly WorkspaceSnapshot? snapshot;
     private readonly string language;
     private readonly JdkEnvironment? environment;
-    private readonly Lazy<string?> formatterUrl;
+    private readonly JavaFormatterSelection choice;
+    private readonly string formatterCache;
+    private readonly Lock formatterGate = new();
+    private (object? Stamp, string? Url, string? Profile, string? FellBack)? resolvedFormatter;
 
-    public JvmLanguageConfiguration(WorkspaceSnapshot? snapshot, string language, string? formatterCache = null, JdkEnvironment? environment = null)
+    /// <param name="formatterChoice">The Java formatter choice this configuration is for, passed explicitly by
+    /// whoever owns it (the window's Settings, for its client): IntelliJ IDEA's style where none is given, as a
+    /// configuration nobody owns one for (a JDK table's settings) is given.</param>
+    public JvmLanguageConfiguration(WorkspaceSnapshot? snapshot, string language, string? formatterCache = null, JdkEnvironment? environment = null,
+        JavaFormatterSelection? formatterChoice = null)
     {
         this.snapshot = snapshot;
         this.language = language;
         this.environment = environment;
-        formatterUrl = new(() => WriteFormatter(formatterCache ?? DefaultFormatterCache));
+        choice = formatterChoice ?? new(JavaFormatterChoice.IntelliJ, null, null);
+        this.formatterCache = formatterCache ?? DefaultFormatterCache;
+    }
+
+    /// <summary>What the formatter file choice reads, cheaply enough to ask before every reformat: its path, whether
+    /// it exists, and its write time and length where it does (a relative path against the project, as the server
+    /// resolves it); null for a choice with no file, whose answer cannot change.</summary>
+    private object? FormatterStamp()
+    {
+        if (choice.Choice != JavaFormatterChoice.File || string.IsNullOrWhiteSpace(choice.File))
+        {
+            return null;
+        }
+        string full = JavaFormatterFiles.FullPath(choice.File!.Trim(), snapshot?.Root);
+        try
+        {
+            FileInfo info = new(full);
+            return info.Exists ? (full, info.LastWriteTimeUtc.Ticks, info.Length) : (full, -1L, -1L);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return (full, -2L, -2L);
+        }
+    }
+
+    /// <summary>The formatter answers for the choice, re-read only where its file changed since they were resolved
+    /// (gone, returned or rewritten): its URL answers the server's formatter requests, <c>FellBack</c> why a file
+    /// choice stands in IntelliJ IDEA's style instead.</summary>
+    internal (string? Url, string? Profile, string? FellBack) FormatterNow()
+    {
+        object? stamp = FormatterStamp();
+        lock (formatterGate)
+        {
+            if (resolvedFormatter is { } known && Equals(known.Stamp, stamp))
+            {
+                return (known.Url, known.Profile, known.FellBack);
+            }
+            (string? Url, string? Profile, string? FellBack) answer = ResolveFormatter(choice, formatterCache);
+            resolvedFormatter = (stamp, answer.Url, answer.Profile, answer.FellBack);
+            return answer;
+        }
+    }
+
+    /// <summary>Why the formatter choice this configuration was given fell back to IntelliJ IDEA's style (its
+    /// file gone or unreadable, its profile unsettled); null where it did not fall back.</summary>
+    internal string? FormatterFellBack => FormatterNow().FellBack;
+
+    /// <summary>The formatter answers for a choice: IntelliJ's profile as Wayfarer writes it under the cache;
+    /// Eclipse's built-in one as no file and no profile at all, which is how the server reads its own default;
+    /// a picked file as its own address and its profile, falling back to IntelliJ's where the file cannot be
+    /// read, saying why in the third.</summary>
+    private (string? Url, string? Profile, string? FellBack) ResolveFormatter(JavaFormatterSelection choice, string cache)
+    {
+        switch (choice.Choice)
+        {
+            case JavaFormatterChoice.Eclipse:
+                return (null, null, null);
+            case JavaFormatterChoice.File:
+                if (JavaFormatterFiles.TryResolveProfile(choice.File, choice.Profile, snapshot?.Root, out string? profile, out string why))
+                {
+                    return (new Uri(JavaFormatterFiles.FullPath(choice.File!.Trim(), snapshot?.Root)).AbsoluteUri, profile, null);
+                }
+                string? fallback = WriteFormatter(cache);
+                return (fallback, fallback is null ? null : FormatterProfile, why);
+            default:
+                string? written = WriteFormatter(cache);
+                return (written, written is null ? null : FormatterProfile, null);
+        }
     }
 
     /// <summary>The folder the formatter profile is written under when none is given.</summary>
@@ -91,8 +165,8 @@ public sealed class JvmLanguageConfiguration
         "java.inlayHints.parameterNames.enabled" => "literals",
         "java.inlayHints.variableTypes.enabled" or "java.inlayHints.parameterTypes.enabled" or "java.signatureHelp.enabled" => true,
         "java.format.enabled" => true,
-        "java.format.settings.url" => formatterUrl.Value,
-        "java.format.settings.profile" => formatterUrl.Value is null ? null : FormatterProfile,
+        "java.format.settings.url" => FormatterNow().Url,
+        "java.format.settings.profile" => FormatterNow().Profile,
         _ => null,
     };
 
@@ -120,8 +194,9 @@ public sealed class JvmLanguageConfiguration
         }
         java["inlayHints"] = InlayHints;
         java["signatureHelp"] = SignatureHelp;
-        java["format"] = formatterUrl.Value is { } url
-            ? new { enabled = true, settings = new { url, profile = FormatterProfile } }
+        (string? url, string? profile, _) = FormatterNow();
+        java["format"] = url is not null
+            ? new { enabled = true, settings = new { url, profile } }
             : new { enabled = true };
         return java;
     }

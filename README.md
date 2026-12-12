@@ -48,7 +48,23 @@ Java and Kotlin files are handled by their own language servers: Eclipse JDT LS 
 so Java code can resolve Kotlin declarations, letting you jump between languages with
 <kbd>Ctrl</kbd>+<kbd>B</kbd>, find usages, or jump to implementations. Format Java and Kotlin selections or whole files through **Code › Reformat Code**
 (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>L</kbd> in the IntelliJ keymap) or automatically on save, respecting `.editorconfig` and a bundled IntelliJ
-default profile for Java.
+default profile for Java. **Settings › Editor › Code Style** chooses that profile: IntelliJ IDEA's style (the default),
+Eclipse's built-in style, or an Eclipse formatter XML file you pick (Settings takes its full path; one written into
+settings by hand as a relative path is read against the project), told to a running Java language server at once — and
+again when it registers, where the choice changed while it was starting — with IntelliJ's style standing in, said once
+in the status bar, if the file later goes missing or cannot be read: the file is checked again before each reformat,
+its fallback pushed where it has gone and the file itself again where it has returned. Kotlin keeps
+IntelliJ's own formatter, with no choice.
+
+**Settings › Editor › Saving** also saves changed files when the focus leaves the window or goes to the terminal, and,
+where you turn it on, once no key or click has come for a while. A file changed on disk meanwhile, one that cannot be
+read back as text, a read-only file and a file in a folder that is not trusted are left unsaved, autosave never
+reformats, and a save that fails says so in the status bar with the file left modified. Autosave saves at once,
+on the window's thread, through the same path as Save: no typing can land between its check and its write, so
+what it writes is the newest text. On Windows a save another program holds its file against can still be landing
+when the save returns; if that landing then fails, the file is left modified and the status bar says it could not
+be saved. **Ensure a final line break on save** ends every save, autosave too, with a line
+break, unless the file's `.editorconfig` says `insert_final_newline` is false.
 
 <p align="center">
   <img src="docs/readme/java-calls-kotlin.webp" width="760" alt="Main.java calls GreetingKt.message. Quick Documentation shows the Kotlin function as Java sees it: example.GreetingKt, String message(@NotNull String name).">
@@ -134,7 +150,7 @@ the Find tool window. Find Usages counts the same way, without the declaration.
 Above each type and method near what is on screen, a count stands: how many places use it and, for an interface
 or a method that can be implemented or overridden, how many implementations it has. Clicking a count lists its
 usages or its implementations. The counts are asked only while the file's language server is already running,
-kept until the file changes, and can be turned off in **Settings › Editor › Show usage counts over declarations**.
+kept until the file changes, and can be turned off in **Settings › Editor › Analysis and Hints › Show usage counts over declarations**.
 
 ### Refactorings and Parameter Info
 
@@ -163,6 +179,27 @@ folder), **Preview in Safe Mode**, or **Cancel**. In Safe Mode you can browse an
 scripts, Maven or Gradle wrappers, language-server imports, and launches stay paused. Clicking **Trust Project** (or
 confirming when you trigger Build, Run, Debug, or Tests) starts the import and keeps any unsaved edits intact, even if
 the import fails. You can also pre-trust project directories in **Settings › Trusted Folders**.
+
+Opening a folder while another one is open asks where the new one goes: **This Window**, **New Window**, or **Cancel**,
+with **Don't ask again** keeping the answer in **Settings › System Settings › Open project in**. A new window is
+another Wayfarer on that folder, asking its own trust question. If the folder being left has unsaved files, Wayfarer
+then asks **Save All**, **Don't Save**, or **Cancel** before it goes; a save that fails cancels the opening and says why.
+Opening the folder already open, and opening a folder while standalone files are open with no project, ask the same
+question before anything closes. Changing a file while the question stands asks again about the files as they then
+stand, autosave waits while the question is up, and only one folder opening runs in a window at a time.
+
+### Moving round the window, and between related files
+
+**Next Region** and **Previous Region** take the keys round the window in one order (the toolbar, the open tool
+windows, each editor split, the status bar), wrapping at the ends and passing over anything closed, and give them
+back where they last were in the region entered. They work from the terminal and from tool windows, and an open popup
+keeps its keys. In Rider's Visual Studio keymap they are <kbd>F6</kbd> and <kbd>Shift</kbd>+<kbd>F6</kbd>; every keymap
+keeps <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>`</kbd> and <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>`</kbd>.
+
+**Open in New Window**, in a tab's menu, the **Window** menu, or Find Action, opens the tab's file in a window of its
+own, saving it first where it has unsaved changes. **Go to Related** (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Home</kbd> in
+the VS Code keymap) goes between an FXML view and its controller, a `.form` and its bound class, and a test and the
+file it tests, listing the choice where several stand related. Both are greyed, with why, where they cannot run.
 
 | Step | What happens |
 |---|---|
@@ -211,6 +248,10 @@ session can **Detach** and later **Reattach to Process**.
 Right-click a breakpoint or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F8</kbd> on its line to edit it.
 Set a Java condition (also in Kotlin), a hit count such as `%5`, or a log message like `count = {count}`.
 Clear **Suspend** to log and continue. **Remove once hit** makes a breakpoint temporary.
+**Settings › Build, Run and Debug › Debugger** lists the class patterns stepping never enters (add, edit or remove
+them there; **Force Step Into** ignores the list), says whether a condition that cannot be evaluated stops the
+program or is only written to the Debug console while it goes on, and turns off the warning that method
+breakpoints can slow HotSpot.
 Breakpoints follow edits and are saved per folder. During a debug session, existing breakpoints keep their
 locations in the running build. Restart debugging to use the edited source. **Run › View Breakpoints** also manages method entry
 and exit, caught and uncaught exceptions, and muting. Use the Run menu to import or export JSON.
@@ -227,6 +268,25 @@ opens its library source where the language server has it. In the Terminal, file
 (hold <kbd>Ctrl</kbd>, or <kbd>Cmd</kbd> on the Mac, while you click), read against the terminal's working
 directory where the shell reports it (OSC 7) or the tab's starting folder, so a relative path still resolves
 after you `cd` somewhere else. Web addresses in all three open in your browser.
+
+### Files dropped on the window, and folds kept per file
+
+Drag files or a folder from your file manager onto Wayfarer: a folder, or a `pom.xml` or Gradle build file,
+opens as the project through the same trust question as **File › Open**; files dropped with it open only once
+that settles, where the folder opened (in this window as before, if the folder was cancelled or went to a new
+window), in order, the last one active. Dropped on the Terminal, their paths are typed for the shell, quoted, and
+run only when you press Enter — unless a path holds a control character, when nothing is typed and the status bar
+says why.
+
+A file's folds are kept with its folder, captured when typing pauses, on closing its tab, on switching folder and
+as the window closes. Close its tab, or quit and start Wayfarer again, and the regions you had folded are folded again,
+including stretches you folded yourself with **Collapse Selection** or **Collapse Block** — laid at once as the file
+opens, in plain text and while its language server is still starting, and kept where the window closes before that
+server first answers. Where no folds are kept, **Settings › Editor › Code Folding** decides. Each kept fold carries a
+fingerprint of its text (its length and a hash), so a file changed on disk since — text another program put earlier in
+it, say — keeps only the folds whose text still stands where it stood; the rest are dropped rather than fold the wrong
+lines, as are your own folds kept before fingerprints were kept. Two Wayfarer windows on one folder merge the folds
+each changed instead of overwriting each other.
 
 ### New project wizard
 
@@ -278,7 +338,8 @@ The **Tests** tool window shows the last run as a tree: module, class, then meth
 repeated invocations nested under their base method. Each row carries its outcome and time, and the header
 carries the counts and total duration (for example `1 failed, 3 passed · 142 ms`, or `Running…` with the
 counts so far while a run is under way). Its toolbar has Rerun, Rerun Failed, Run All, Debug, and Stop,
-toggles for showing passed and ignored (skipped) tests, Expand All and Collapse All, and Run Until Failure,
+toggles for showing passed and ignored (skipped) tests (kept in **Settings › Build, Run and Debug › Unit Tests**,
+changed by the toggles themselves), Expand All and Collapse All, and Run Until Failure,
 which runs the last (or caret's) tests again and again until one fails, a run fails to build or runs no
 tests, you stop it, or 100 passes complete, naming the pass under way and the pass it failed on in the header.
 The filter narrows the tree, keeping the module and class rows above matching tests. Enter or a double-click

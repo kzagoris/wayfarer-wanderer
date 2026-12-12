@@ -104,6 +104,7 @@ public static class MainMenuPlaces
         [AppActions.NextOccurrence] = [new("Navigate", 2, 8)],
         [AppActions.PreviousOccurrence] = [new("Navigate", 2, 9)],
         [AppActions.ShowFilePath] = [new("Navigate", 2, 10)],
+        [AppActions.GoToRelated] = [new("Navigate", 2, 11)],
         [AppActions.RecentFiles] = [new("Navigate", 3, 0)],
         [AppActions.RecentLocations] = [new("Navigate", 3, 1)],
         [AppActions.RecentChangedFiles] = [new("Navigate", 3, 2)],
@@ -291,6 +292,10 @@ public static class MainMenuPlaces
         [AppActions.NextSplit] = [new("Window/Editor Tabs", 2, 5)],
         [AppActions.PreviousSplit] = [new("Window/Editor Tabs", 2, 6)],
         [AppActions.MoveToOppositeGroup] = [new("Window", 2, 0)],
+        [AppActions.OpenInNewWindow] = [new("Window", 2, 1)],
+        // Next and Previous Region, after the Editor Tabs, as upstream's Window menu lists them.
+        [AppActions.NextRegion] = [new("Window", 3, 0)],
+        [AppActions.PreviousRegion] = [new("Window", 3, 1)],
 
         [AppActions.CheckForUpdates] = [new("Help", 1, 0)],
         [AppActions.RestartToUpdate] = [new("Help", 1, 1)],

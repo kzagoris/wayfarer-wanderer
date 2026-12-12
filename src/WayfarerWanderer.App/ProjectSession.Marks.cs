@@ -1,6 +1,7 @@
 using WayfarerWanderer.App.Shell.History;
 using WayfarerWanderer.App.Shell.Navigation;
 using WayfarerWanderer.App.Shell.State;
+using WayfarerWanderer.App.Shell.Workspace;
 
 namespace WayfarerWanderer.App;
 
@@ -10,6 +11,10 @@ namespace WayfarerWanderer.App;
 public sealed partial class ProjectSession
 {
     public Debugging.Breakpoints Breakpoints { get; } = new();
+
+    /// <summary>The folder's files' folds as they last closed, kept in <c>folds.json</c> with its other state.</summary>
+    public FoldMemory Folds { get; } = new();
+
     private KeptFile<BookmarksState>? keptBookmarks;
 
     /// <summary>The folder's bookmarks, kept as they change.</summary>
@@ -24,6 +29,7 @@ public sealed partial class ProjectSession
     {
         string? folder = stateRoot is null ? null : ProjectState.FolderOf(stateRoot, Root);
         KeptFile<BookmarksState> kept = keptBookmarks = new(folder is null ? null : Path.Combine(folder, "bookmarks.json"), () => new BookmarksState());
+        Folds.Keep(folder);
         Breakpoints.Keep(folder);
         Breakpoints.Changed += SyncBreakpoints;
         Bookmarks.Restore(kept.Value);
@@ -36,6 +42,7 @@ public sealed partial class ProjectSession
     /// it).</summary>
     private async Task LetGoOfMarksAsync()
     {
+        Folds.Flush();
         Breakpoints.Flush();
         Bookmarks.DetachAll();
         if (LocalHistory is { } history)

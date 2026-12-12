@@ -66,7 +66,10 @@ internal sealed class BreakpointProperties : StackPanel
             Field("Method (package.Type.method or package.Type.method(int))", name);
             exit.IsChecked = method.Exit;
             Children.Add(exit);
-            Children.Add(DialogFooter.Paragraph("Method entry events can slow down HotSpot."));
+            if (owner.SettingsKept.Value.WarnMethodBreakpointsCanBeSlow)
+            {
+                Children.Add(DialogFooter.Paragraph("Method entry events can slow down HotSpot."));
+            }
         }
         Field("Condition", Condition);
         Field("Log message (use {expression})", log);

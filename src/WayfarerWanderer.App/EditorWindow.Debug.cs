@@ -82,13 +82,31 @@ public sealed partial class EditorWindow
         SaveDocument(documents[path]);
     }
 
+    /// <summary>For a test: the deferred landing a save observes, in place of <see cref="FileText.Landed(string)"/>,
+    /// which only lands a save later on Windows (a file another program holds), never on Linux where a test runs.</summary>
+    internal Func<string, Task<Exception?>?>? LandingOverride { get; set; }
+
     private void SaveDocument(OpenDocument source)
     {
-        var (document, file) = source;
+        WriteDocument(source);
+        if (Language(source.Path) == "kotlin") RefreshKotlinClasses(forceCompile: true);
+    }
+
+    /// <summary>Writes a document's text over its file through the one path explicit Save and autosave share,
+    /// final line break first, marking it saved and telling its language server: a refused write keeps its cue
+    /// here and throws. The caller refreshes Kotlin classes where its own saves do.</summary>
+    private void WriteDocument(OpenDocument source)
+    {
+        ApplyFinalLineBreak(source);
+        var (document, _) = source;
+        if (source.Landing.IsCompleted)
+        {
+            source.Landed = (document.LastSave, source.File);
+        }
         (FileText Written, Words? Converted) saved;
         try
         {
-            saved = FileText.SaveOver(source.Path, file, document.Snapshot.ToString());
+            saved = FileText.SaveOver(source.Path, source.File, document.Snapshot.ToString());
         }
         catch (Exception refused) when (refused is IOException or UnauthorizedAccessException)
         {
@@ -99,7 +117,65 @@ public sealed partial class EditorWindow
         document.MarkSaved();
         source.OnSaved(saved.Written);
         NotifyDocumentSaved(source.Path, document.Snapshot.ToString());
-        if (Language(source.Path) == "kotlin") RefreshKotlinClasses(forceCompile: true);
+        Task<Exception?>? landing = LandingOverride?.Invoke(source.Path) ?? FileText.Landed(source.Path);
+        source.NewestLanding = landing;
+        if (landing is not null)
+        {
+            source.Landing = ObserveLandingAsync(source, source.Landing, landing, (document.LastSave, source.File));
+        }
+    }
+
+    /// <summary>A save of <paramref name="source"/> still landing on Windows, followed after the
+    /// <paramref name="earlier"/> ones: once it lands, it is what the file holds; where it never will, the text is
+    /// unsaved again against what the file does hold and the status bar says so, unless the file has closed or
+    /// been saved again since.</summary>
+    private async Task ObserveLandingAsync(OpenDocument source, Task earlier, Task<Exception?> landing,
+        (SaveMark Mark, FileText File) wrote)
+    {
+        await earlier;
+        Exception? refused;
+        try
+        {
+            refused = await landing;
+        }
+        catch (Exception error)
+        {
+            refused = error;
+        }
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            if (refused is null)
+            {
+                source.Landed = wrote;
+                return;
+            }
+            if (!documents.Values.Contains(source) || !ReferenceEquals(source.NewestLanding, landing)
+                || !ReferenceEquals(source.Text.Saved, wrote.Mark.Text))
+            {
+                return;
+            }
+            source.File = source.Landed.File;
+            source.Text.MarkSaved(source.Landed.Mark);
+            StatusText = $"{source.Name} could not be saved: {refused.Message}";
+        });
+    }
+
+    /// <summary>Waits until no open file has a save still landing, autosave held meanwhile: before the files are
+    /// let go of, so one that never reaches the disk is unsaved again while it is still open to be asked about.</summary>
+    private async Task SettleLandingsAsync(CancellationToken cancel)
+    {
+        autosaveHeld++;
+        try
+        {
+            while (documents.Values.Select(d => d.Landing).Where(l => !l.IsCompleted).ToList() is { Count: > 0 } landing)
+            {
+                await Task.WhenAll(landing).WaitAsync(cancel);
+            }
+        }
+        finally
+        {
+            autosaveHeld--;
+        }
     }
 
     private string? TrySaveDocument(OpenDocument source)
@@ -524,6 +600,18 @@ public sealed partial class EditorWindow
         if (results.Count > 0) StatusText = string.Join(" · ", results);
     }
 
+    /// <summary>The step filters and whether a condition's error stops follow a Settings change to a live
+    /// debug session at once; a session started later is given them as it starts.</summary>
+    private void FollowDebuggerSettings(Shell.Settings.SettingsChange change)
+    {
+        if (change.Before.StopOnConditionError == change.After.StopOnConditionError
+            && change.Before.StepFilters.SequenceEqual(change.After.StepFilters))
+        {
+            return;
+        }
+        Session?.ApplyDebuggerSettings(change.After);
+    }
+
     private void ToggleCurrentBreakpoint()
     {
         Breakpoints.Toggle(Editor.CaretPosition.Line);
@@ -659,6 +747,13 @@ public sealed partial class EditorWindow
     private async void CloseSession(object? sender, WindowClosingEventArgs args)
     {
         if (closing) { args.Cancel = true; return; }
+        // Autosave off from the start of closing: work posted as the window deactivated settles after this,
+        // against the folder this close lets go of, and must write nothing.
+        Autosaves = false;
+        idleSave.Stop();
+        // Its folds are kept in its session's folds, while the session is still this window's: once it is let go
+        // of below, they would go to the window's in-memory folds and be lost.
+        RememberAllFolds();
         ResetSemanticSession();
         // Local History hears what the folder watcher heard last before the folder's history is written and let go of.
         TellHistory();

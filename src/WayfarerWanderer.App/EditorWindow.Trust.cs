@@ -5,6 +5,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Passenger.Core;
 using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.App.Shell.Workspace;
 
 namespace WayfarerWanderer.App;
 
@@ -27,11 +28,34 @@ public sealed partial class EditorWindow
     private bool sessionWasTrusted;
     private Task? trustTransition;
 
+    /// <summary>Whether an interactive open is already under way in this window: a second one is refused, so
+    /// two opens can never resume against one another's session.</summary>
+    private bool interactiveOpenRunning;
+
+    /// <summary>The modified files and versions a person's unsaved-changes answer approved, in the session it
+    /// asked about: checked again with no await between the check and the reset that acts on it.</summary>
+    private List<(OpenDocument Document, int Version)>? approvedModified;
+    private ProjectSession? approvedSession;
+
     /// <summary>The active trust prompt while shown, else null (useful for inspection and tests).</summary>
     public ProjectTrustDialog? AskingTrust { get; private set; }
 
     /// <summary>Optional hook replacing the modal dialog when asking for project trust (for headless tests).</summary>
     public Func<ProjectTrustDialog, Task<ProjectTrustDecision>>? TrustPromptRunner { get; set; }
+
+    /// <summary>The Open Folder question while it asks, else null (useful for inspection and tests).</summary>
+    public OpenProjectDialog? AskingOpenProject { get; private set; }
+
+    /// <summary>Optional hook replacing the modal dialog when asking where a folder opens (for headless tests);
+    /// its answer, and the dialog's Don't ask again as it stands when it returns, are kept.</summary>
+    public Func<OpenProjectDialog, Task<OpenProjectWhere?>>? OpenProjectPromptRunner { get; set; }
+
+    /// <summary>The unsaved changes question while it asks, else null (useful for inspection and tests).</summary>
+    public UnsavedChangesDialog? AskingUnsaved { get; private set; }
+
+    /// <summary>Optional hook replacing the modal dialog when asking about unsaved files before a folder is left
+    /// (for headless tests).</summary>
+    public Func<UnsavedChangesDialog, Task<UnsavedChoice>>? UnsavedChangesPromptRunner { get; set; }
 
     public Button TrustWorkspaceButton { get; } = new()
     {
@@ -131,11 +155,42 @@ public sealed partial class EditorWindow
     /// <summary>Opens a folder chosen by the person (or the folder of a build file named in its place): asks before opening if the folder is untrusted and has not been
     /// answered for yet. If First Start is showing, waits for it to finish before prompting. <paramref name="opener"/> is the
     /// agent whose open it is (<see cref="OpenWorkspaceAsync"/>); <paramref name="cancellationToken"/> takes the trust
-    /// question away and opens nothing.</summary>
+    /// question away and opens nothing.
+    /// <para>The person's path (<paramref name="opener"/> none) over a folder already open asks first where the new one
+    /// goes (<see cref="OpenProjectDialog"/>), as Settings' Open project in says or as Ask asks; New Window starts
+    /// another Wayfarer on it and leaves this window, its unsaved files included, untouched. That question is
+    /// the only one the folder already open (or no folder, files open alone) skips: the reset that closes the
+    /// open files is guarded wherever this open would do it, after the trust question (Save All, Don't Save or
+    /// Cancel), so files changed while either dialog stood are asked about as they stand then, and a set that
+    /// changed while the unsaved question stood is asked about again. Only one interactive open runs at a time.
+    /// An agent's open
+    /// (<paramref name="opener"/> given) is never blocked on either question: it is refused over unsaved files
+    /// (<see cref="UnsavedForAgent"/>) as it always was, and a window keeping no state (a headless one's) asks
+    /// neither question either, opening in this window as it always did.</para></summary>
     public async Task<bool> OpenWorkspaceInteractiveAsync(string root, CancellationToken cancellationToken = default, Mcp.AgentConnection? opener = null)
+    {
+        if (interactiveOpenRunning)
+        {
+            StatusText = "A folder is already opening in this window; this open was not started";
+            return false;
+        }
+        interactiveOpenRunning = true;
+        try
+        {
+            return await OpenWorkspaceInteractiveCoreAsync(root, cancellationToken, opener);
+        }
+        finally
+        {
+            interactiveOpenRunning = false;
+        }
+    }
+
+    /// <summary><see cref="OpenWorkspaceInteractiveAsync"/>'s open itself, under its one-at-a-time guard.</summary>
+    private async Task<bool> OpenWorkspaceInteractiveCoreAsync(string root, CancellationToken cancellationToken = default, Mcp.AgentConnection? opener = null)
     {
         root = ProjectFolderOf(root);
         string canonical = PathNames.Canonical(root);
+        ProjectSession? sessionAtStart = Session;
         if (FirstStart is { } firstStart)
         {
             TaskCompletionSource done = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -149,6 +204,34 @@ public sealed partial class EditorWindow
             using CancellationTokenRegistration cancel = cancellationToken.Register(() => done.TrySetCanceled(cancellationToken));
             await done.Task;
             if (closing) return false;
+        }
+
+        // The person's path over a different folder than the one open: where does the new one go? Skipped where
+        // nothing is open or it is the folder already open, and on an agent's open, which is never asked.
+        bool leaving = opener is null && Session is { } open && !PathNames.Same(PathNames.Canonical(open.Root), canonical);
+        if (leaving)
+        {
+            OpenProjectWhere? where = SettingsKept.Value.OpenProjectIn switch
+            {
+                Shell.Settings.OpenProjectIn.NewWindow => OpenProjectWhere.NewWindow,
+                Shell.Settings.OpenProjectIn.CurrentWindow => OpenProjectWhere.ThisWindow,
+                _ => await AskWhereToOpenAsync(canonical, cancellationToken),
+            };
+            cancellationToken.ThrowIfCancellationRequested();
+            if (where is null)
+            {
+                return false;
+            }
+            if (where == OpenProjectWhere.NewWindow)
+            {
+                // Another Wayfarer on the folder, through the same start Open Worktree uses; its trust question is
+                // its own window's, and this window (its unsaved files too) is left untouched.
+                if (await StartWindowWithFile(root, null, null) is { } why)
+                {
+                    StatusText = $"Wayfarer could not start a window on {PathNames.Shown(root, null)}: {why}";
+                }
+                return true;
+            }
         }
 
         if (!WorkspaceTrust.Trusts(canonical) && EditorApplication.State?.Trust.Value.Answered(canonical) != true)
@@ -173,8 +256,222 @@ public sealed partial class EditorWindow
             }
         }
 
+        // The reset's guard, apart from where-to-open: never skipped where a modified file would be dropped,
+        // on the person's path - over a different folder, over the folder already open being opened again, and
+        // over standalone files with no folder open. Asked here, after the trust question, and read as it
+        // stands then. Cancel (or a failed Save All) leaves everything open untouched and opens nothing.
+        if (opener is null)
+        {
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (Session != sessionAtStart)
+                {
+                    StatusText = $"{Path.GetFileName(Path.TrimEndingDirectorySeparator(canonical))} was not opened: the folder open changed while it was opening";
+                    return false;
+                }
+                if (!await AskAboutUnsavedAsync(canonical, cancellationToken, sessionAtStart))
+                {
+                    return false;
+                }
+                await SettleLandingsAsync(cancellationToken);
+                // Checked again with no await between here and the reset the open commits synchronously
+                // (OpenWorkspaceCoreAsync): cancelled, a changed session, or files changed since the answer
+                // ask again as they then stand (the loop), never discarding unanswered edits.
+                cancellationToken.ThrowIfCancellationRequested();
+                if (Session != sessionAtStart)
+                {
+                    StatusText = $"{Path.GetFileName(Path.TrimEndingDirectorySeparator(canonical))} was not opened: the folder open changed while it was opening";
+                    return false;
+                }
+                if (UnsavedStillAsApproved())
+                {
+                    break;
+                }
+            }
+        }
+        else
+        {
+            // A save that never lands leaves its file unsaved, which refuses the agent's opening below.
+            await SettleLandingsAsync(cancellationToken);
+        }
+
         await OpenWorkspaceAsync(root, cancellationToken, opener);
         return true;
+    }
+
+    /// <summary>Asks where a folder opened over the one open goes, as Settings' Open project in (Ask) says:
+    /// This Window, New Window or Cancel, with Don't ask again kept as that setting where ticked. Null where
+    /// cancelled (or given up with <paramref name="cancel"/>). A window keeping no state (a headless one's) is
+    /// asked nothing and opens in this window, as it always did.</summary>
+    private async Task<OpenProjectWhere?> AskWhereToOpenAsync(string canonical, CancellationToken cancel)
+    {
+        OpenProjectDialog dialog = new(canonical);
+        AskingOpenProject = dialog;
+        using CancellationTokenRegistration takenAway = cancel.Register(() => UiThread.Post(() =>
+        {
+            if (dialog.IsVisible)
+            {
+                dialog.Close();
+            }
+        }));
+        try
+        {
+            OpenProjectWhere? chosen;
+            if (OpenProjectPromptRunner is { } runner)
+            {
+                try
+                {
+                    chosen = await runner(dialog).WaitAsync(cancel);
+                }
+                catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+                {
+                    return null;
+                }
+            }
+            else if (EditorApplication.State is null || !IsVisible)
+            {
+                return OpenProjectWhere.ThisWindow;
+            }
+            else
+            {
+                await dialog.ShowDialog(this);
+                chosen = dialog.Chosen;
+            }
+            if (chosen is { } where && dialog.Remember)
+            {
+                SettingsKept.Update(s => s with
+                {
+                    OpenProjectIn = where == OpenProjectWhere.NewWindow
+                        ? Shell.Settings.OpenProjectIn.NewWindow
+                        : Shell.Settings.OpenProjectIn.CurrentWindow,
+                });
+            }
+            return chosen;
+        }
+        finally
+        {
+            if (AskingOpenProject == dialog)
+            {
+                AskingOpenProject = null;
+            }
+        }
+    }
+
+    /// <summary>The modified files as they stand now, each with its text's version: what an answer about them
+    /// is an answer about, checked again before the reset acts on it.</summary>
+    private List<(OpenDocument Document, int Version)> ModifiedSnapshot() =>
+        [.. documents.Values.Where(d => d.IsModified).Select(d => (d, d.Text.Version))];
+
+    /// <summary>Whether the files being left stand as <paramref name="captured"/> left them: same files, same
+    /// versions, in the session they were captured in.</summary>
+    private bool StillAsCaptured(List<(OpenDocument Document, int Version)> captured, ProjectSession? session) =>
+        Session == session && ModifiedSnapshot().SequenceEqual(captured);
+
+    /// <summary>Whether the modified files still stand as the person's last unsaved-changes answer approved them.</summary>
+    private bool UnsavedStillAsApproved() =>
+        approvedModified is { } approved && StillAsCaptured(approved, approvedSession);
+
+    /// <summary>Whether what is open may go, its modified files asked about as they stand now, in
+    /// <paramref name="session"/> as captured when the open began: Save All saves them all through the normal
+    /// save path and a refused save cancels the opening, saying why; Don't Save goes on and discards them as
+    /// leaving always did; Cancel leaves everything untouched. Autosave is held while the question stands, so
+    /// no idle write saves a file the person is choosing not to save; a file changed while the question stood
+    /// (its version moved, or another file newly modified) is asked about again, never discarded on an answer
+    /// given about another set. No modified file asks nothing. A window keeping no state (a headless one's)
+    /// asks nothing and goes on, as it always did.</summary>
+    private async Task<bool> AskAboutUnsavedAsync(string opening, CancellationToken cancel, ProjectSession? session)
+    {
+        string openingName = Path.GetFileName(Path.TrimEndingDirectorySeparator(opening));
+        while (true)
+        {
+            approvedModified = null;
+            approvedSession = null;
+            if (Session != session)
+            {
+                return false;
+            }
+            List<(OpenDocument Document, int Version)> captured = ModifiedSnapshot();
+            if (captured.Count == 0)
+            {
+                approvedModified = captured;
+                approvedSession = session;
+                return true;
+            }
+            List<string> unsaved = [.. captured.Select(c => c.Document.Name)];
+            UnsavedChangesDialog dialog = new(unsaved, openingName);
+            AskingUnsaved = dialog;
+            autosaveHeld++;
+            UnsavedChoice choice;
+            try
+            {
+                using CancellationTokenRegistration takenAway = cancel.Register(() => UiThread.Post(() =>
+                {
+                    if (dialog.IsVisible)
+                    {
+                        dialog.Close();
+                    }
+                }));
+                if (UnsavedChangesPromptRunner is { } runner)
+                {
+                    try
+                    {
+                        choice = await runner(dialog).WaitAsync(cancel);
+                    }
+                    catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+                    {
+                        return false;
+                    }
+                }
+                else if (EditorApplication.State is null || !IsVisible)
+                {
+                    approvedModified = captured;
+                    approvedSession = session;
+                    return true;
+                }
+                else
+                {
+                    await dialog.ShowDialog(this);
+                    choice = dialog.Chosen ?? UnsavedChoice.Cancel;
+                }
+            }
+            finally
+            {
+                autosaveHeld--;
+                if (AskingUnsaved == dialog)
+                {
+                    AskingUnsaved = null;
+                }
+            }
+            switch (choice)
+            {
+                case UnsavedChoice.Cancel:
+                    return false;
+                case UnsavedChoice.DontSave:
+                    if (!StillAsCaptured(captured, session))
+                    {
+                        continue;
+                    }
+                    // Don't Save writes nothing: the approval is of the captured set as it stands, discarded
+                    // by the reset that follows with no autosave (held above) able to save it meanwhile.
+                    approvedModified = captured;
+                    approvedSession = session;
+                    return true;
+                default:
+                    if (!StillAsCaptured(captured, session))
+                    {
+                        continue;
+                    }
+                    if (SaveAllModified() is { } refused)
+                    {
+                        StatusText = $"{refused}; {openingName} was not opened";
+                        return false;
+                    }
+                    approvedModified = ModifiedSnapshot();
+                    approvedSession = session;
+                    return true;
+            }
+        }
     }
 
     /// <summary>Ensures the open project is trusted before running a Build, Run, Debug, or Test action. In Safe Mode, asks

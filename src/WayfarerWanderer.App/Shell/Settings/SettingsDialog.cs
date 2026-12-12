@@ -3,8 +3,9 @@
 // pages; the .NET, template, code style and tool pages cut.
 // Taken from v0.5.1: Fill icons on plain folders on Appearance; the pages in a tree of groups (ef3d1512b, 586233fda),
 // a group's page listing those under it, and a search landing on the first page a setting's row matched before the
-// Keymap's shortcuts (f046f5ba8); the consoles' font size on Build, Run and Debug. Left at the stamp: the pages and
-// settings Wayfarer has not, upstream's split of Editor into Typing, Analysis and Saving, and the move to Words.
+// Keymap's shortcuts (f046f5ba8); the consoles' font size on Build, Run and Debug › Run; upstream's split of Editor
+// into Typing, Analysis and Hints, and Saving, with its Explorer page; and (Step 7b) its Code Style, Debugger and
+// Unit Tests pages. Left at the stamp: the pages and settings Wayfarer has not (Build among them), and the move to Words.
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -26,12 +27,20 @@ public sealed partial class SettingsDialog : IdeWindow
     public const string SystemPage = "System Settings";
     public const string AccessibilityPage = "Accessibility";
     public const string EditorPage = "Editor";
+    public const string TypingPage = "Typing";
+    public const string AnalysisPage = "Analysis and Hints";
     public const string CodeFoldingPage = "Code Folding";
+    public const string SavingPage = "Saving";
+    public const string CodeStylePage = "Code Style";
+    public const string ExplorerPage = "Explorer";
     public const string TerminalPage = "Terminal";
     public const string VersionControlPage = "Version Control";
     public const string DiagnosticsPage = "Diagnostics";
     public const string KeymapPage = "Keymap";
     public const string BuildRunDebugPage = "Build, Run and Debug";
+    public const string RunPage = "Run";
+    public const string DebuggerPage = "Debugger";
+    public const string UnitTestsPage = "Unit Tests";
     public const string LanguagesPage = "Languages and Frameworks";
 
     /// <summary>The words every Code Folding row is found by.</summary>
@@ -49,12 +58,20 @@ public sealed partial class SettingsDialog : IdeWindow
         (DiagnosticsPage, SystemPage, null),
         (KeymapPage, null, null),
         (EditorPage, null, null),
+        (TypingPage, EditorPage, null),
+        (AnalysisPage, EditorPage, null),
         (CodeFoldingPage, EditorPage, null),
+        (SavingPage, EditorPage, null),
+        (CodeStylePage, EditorPage, "Kotlin is laid out by kotlin-lsp with IntelliJ's own formatter; Wayfarer has no Kotlin formatter choice."),
         (LiveTemplatesPage, EditorPage, "Live templates: the shortcuts that expand to code, and what Surround With offers around the code chosen."),
         (PostfixCompletionPage, EditorPage, "Postfix templates: an expression, a dot and a name that wraps the expression."),
+        (ExplorerPage, null, null),
         (TerminalPage, null, null),
         (VersionControlPage, null, null),
         (BuildRunDebugPage, null, null),
+        (RunPage, BuildRunDebugPage, null),
+        (DebuggerPage, BuildRunDebugPage, null),
+        (UnitTestsPage, BuildRunDebugPage, null),
         (LanguagesPage, null, null),
         (JavaLanguageServerPage, LanguagesPage, "The Java and Kotlin servers: the JDK the Java server runs on, its memory, and what it imports."),
         (AgentsPage, null, null),
@@ -451,8 +468,10 @@ public sealed partial class SettingsDialog : IdeWindow
         Add(Declared.RainbowBraces);
         Add(Declared.CloseTags);
         Add(Declared.TabStepsOverClosers);
+        Add(Declared.ParameterInfoOnTyping);
         Add(Declared.ParameterHints);
         Add(Declared.TypeHints);
+        Add(Declared.ShowUsageCounts);
         Add(Declared.DiagnosticsDelay);
         Add(Declared.ProblemsHeldUntil);
         Add(Declared.EditedLineDiagnosticsDelay);
@@ -481,6 +500,17 @@ public sealed partial class SettingsDialog : IdeWindow
             "A file whose name matches opens with its lines wrapped at the editor's width; View | Active Editor | Soft-Wrap turns it on or off for one.");
         Add(Declared.SoftWrapIndent);
         Add(Declared.ReformatOnSave);
+        Add(Declared.SaveOnDeactivation);
+        AddSaveWhenIdle();
+        Add(Declared.EnsureFinalLineBreak);
+        Add(Declared.JavaFormatter);
+        Add(Declared.JavaFormatterFile);
+        Add(Declared.JavaFormatterProfile);
+        Add(Declared.StepFilters);
+        Add(Declared.StopOnConditionError);
+        Add(Declared.WarnMethodBreakpointsCanBeSlow);
+        Add(Declared.ShowPassedTests);
+        Add(Declared.ShowIgnoredTests);
         Add(Declared.ShowWhitespaces);
         Add(Declared.WheelZoom);
         Add(Declared.MiddleClick);
@@ -519,6 +549,7 @@ public sealed partial class SettingsDialog : IdeWindow
         Add(Declared.SoundOnSaveRefused);
 
         Add(Declared.ReopenProjectsOnStartup);
+        Add(Declared.OpenProjectIn);
         Add(Declared.ConfirmBeforeClosing);
         Add(Declared.CheckForUpdates);
 
@@ -596,6 +627,30 @@ public sealed partial class SettingsDialog : IdeWindow
         OptionRow row = new(name, editor, said, firstLine, null);
         options.Add(new Option(page, label, row, $"{page} {label} {keywords}", action));
         return row;
+    }
+
+    /// <summary>Whether files save once the person is idle, and after how many seconds idle, the seconds greyed
+    /// (saying why) while it is off, as upstream's row joins them.</summary>
+    private void AddSaveWhenIdle()
+    {
+        NumericUpDown seconds = Declared.IdleSeconds.Box(Working, Change);
+        ToolTip.SetShowOnDisabled(seconds, true);
+        void Idle(bool on)
+        {
+            seconds.IsEnabled = on;
+            ToolTip.SetTip(seconds, on ? null : "Save when idle is off");
+        }
+        Idle(Working.SaveWhenIdle);
+        CheckBox idle = Check(Working.SaveWhenIdle, v =>
+        {
+            Change(s => s with { SaveWhenIdle = v });
+            Idle(v);
+        });
+        Add(SavingPage, "Save when idle for",
+            new StackPanel { Orientation = Orientation.Horizontal, Spacing = Gaps.Normal, Children = { idle, NumberSetting.WithUnit(seconds, "seconds") } },
+            "autosave automatic save files idle inactive seconds deactivation",
+            "Every changed file is saved once no key or click has come for that long. A file changed on disk meanwhile, a "
+            + "read-only file and a file in a folder that is not trusted are left unsaved.");
     }
 
     private static CheckBox Check(bool value, Action<bool> changed)

@@ -1,4 +1,5 @@
 using Passenger.Core;
+using WayfarerWanderer.App.Shell.Settings;
 using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App;
@@ -31,6 +32,41 @@ public sealed partial class ProjectSession
 
     /// <summary>The active debug session while one runs.</summary>
     internal JvmDebugSession? Debugger => debugger;
+
+    /// <summary>Where the step filters and whether a condition's error stops are read as a session starts:
+    /// the window's settings, set as the folder opens; null (a session no window started) leaves the
+    /// adapter session's own defaults.</summary>
+    internal Func<AppSettings>? DebuggerSettingsProvider { get; set; }
+
+    /// <summary>The step filters and whether a condition's error stops, put to the live session at once where
+    /// one runs (both wanted values set together, sent only once the session is connected, so a change while a
+    /// session is starting is what its start sends); a failure is said in the Debug window, as a breakpoint
+    /// resend's is.</summary>
+    internal void ApplyDebuggerSettings(AppSettings settings)
+    {
+        if (debugger is not { } active || active.HasEnded)
+        {
+            return;
+        }
+        _ = ApplyAsync(active, settings);
+
+        async Task ApplyAsync(JvmDebugSession session, AppSettings asked)
+        {
+            try
+            {
+                await session.SetDebuggerSettingsAsync(asked.StepFilters, asked.StopOnConditionError);
+            }
+            catch (Exception error) when (session == debugger)
+            {
+                DebugWindow.Status = error.Message;
+                DebugWindow.Console.Say(error.Message);
+            }
+            catch (Exception)
+            {
+                // The session ended under the change; nothing is left to tell.
+            }
+        }
+    }
 
     /// <summary>The UI inspector agent attached to the currently debugged program, if any.</summary>
     internal JvmUiInspector? ActiveDebugInspector { get; private set; }
@@ -127,6 +163,12 @@ public sealed partial class ProjectSession
         CancellationTokenSource running = reservedOperation ?? BeginOperation(default);
         TaskCompletionSource ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
         var active = new JvmDebugSession(DebugWindow.Console);
+        if (DebuggerSettingsProvider is { } settingsNow)
+        {
+            AppSettings settings = settingsNow();
+            active.StepFilters = settings.StepFilters;
+            active.StopOnConditionError = settings.StopOnConditionError;
+        }
         debugger = active;
         LastPause = null;
         LastDebugExitCode = null;

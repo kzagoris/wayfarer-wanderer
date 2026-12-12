@@ -349,9 +349,16 @@ public sealed partial class EditorWindow
 
     // The open files: each followed by Git for its change bars, and told of a move.
 
+    /// <summary>Each open file's idle-save restart, kept so the file's closing takes it away with the rest.</summary>
+    private readonly Dictionary<OpenDocument, EventHandler<DocumentChangedEventArgs>> idleRestarters =
+        new(ReferenceEqualityComparer.Instance);
+
     /// <summary>A file opened in the window: Git follows its text for its change bars.</summary>
     private void DocumentOpened(OpenDocument document)
     {
+        EventHandler<DocumentChangedEventArgs> restart = (_, _) => RestartIdleSave();
+        idleRestarters[document] = restart;
+        document.Text.Changed += restart;
         Vcs.Attach(document);
         FollowFileMarks(document);
         FollowBookmarks(document);
@@ -360,9 +367,13 @@ public sealed partial class EditorWindow
         history.Attach(document.Path, document.Document);
     }
 
-    /// <summary>A file the window let go of: Git follows it no more.</summary>
+    /// <summary>A file the window let go of: Git follows it no more and its idle-save restart is taken away.</summary>
     private void DocumentClosed(OpenDocument document)
     {
+        if (idleRestarters.Remove(document, out EventHandler<DocumentChangedEventArgs>? restart))
+        {
+            document.Text.Changed -= restart;
+        }
         ForgetSignposts(document);
         Vcs.Detach(document);
         ForgetFileMarks(document);
@@ -399,11 +410,7 @@ public sealed partial class EditorWindow
         {
             try
             {
-                string text = open.Text.Snapshot.ToString();
-                var saved = FileText.SaveOver(path, open.File, text);
-                open.Text.MarkSaved();
-                open.OnSaved(saved.Written);
-                NotifyDocumentSaved(path, text);
+                WriteDocument(open);
                 if (Language(path) == "kotlin")
                 {
                     savedKotlin = true;
@@ -411,7 +418,6 @@ public sealed partial class EditorWindow
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
-                Cue(Shell.SoundCue.SaveRefused);
                 return $"{Path.GetFileName(path)} could not be saved: {error.Message}";
             }
         }

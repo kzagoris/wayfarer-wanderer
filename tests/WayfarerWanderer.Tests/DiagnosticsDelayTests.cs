@@ -500,7 +500,7 @@ public sealed class DiagnosticsDelayTests
         SettingsDialog dialog = window.ShowSettings();
         try
         {
-            dialog.Page = SettingsDialog.EditorPage;
+            dialog.Page = SettingsDialog.AnalysisPage;
             Assert.Contains("Error highlighting delay", dialog.Shown);
             Assert.Contains("Hold new problems where you are typing", dialog.Shown);
             Assert.Contains("Error highlighting delay where you are typing", dialog.Shown);

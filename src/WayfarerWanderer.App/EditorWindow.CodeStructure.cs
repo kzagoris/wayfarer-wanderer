@@ -7,6 +7,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Passenger.Core;
 using Passenger.Editor;
 using Passenger.Text;
 using WayfarerWanderer.App.Shell;
@@ -69,7 +70,11 @@ public sealed partial class EditorWindow
         Move(A.CodeBlockEnd, "Code Block End", () => ToCodeBlock(end: true, extend: false));
         Move(A.CodeBlockStartWithSelection, "Code Block Start with Selection", () => ToCodeBlock(end: false, extend: true));
         Move(A.CodeBlockEndWithSelection, "Code Block End with Selection", () => ToCodeBlock(end: true, extend: true));
-        Move(A.GoToTest, "Go to Test", GoToTest, ["Related Test", "Test File"]);
+        Move(A.GoToTest, "Go to Test", () =>
+        {
+            LastGoToTest = GoToTestAsync();
+            IdeErrors.Observe(LastGoToTest);
+        }, ["Related Test", "Test File"]);
         Move(A.ShowFilePath, "Show File Path", () => ShowFilePath());
         Actions.Registry.Add(new IdeAction(A.NextOccurrence, "Next Occurrence", NavigateGroup, _ => StepOccurrence(forward: true))
         {
@@ -240,7 +245,7 @@ public sealed partial class EditorWindow
                 IReadOnlyDictionary<string, object> options = Reformatting.Options(file.Indentation.Options, file.Conventions);
                 try
                 {
-                    (ChangeTracker asked, System.Text.Json.JsonElement answer, TextRange? ranged, string? note) =
+                    (ChangeTracker asked, System.Text.Json.JsonElement answer, TextRange? ranged, string? note, string? fallback) =
                         await AskFormatAsync(path, language, document, within, options, semanticLifetime.Token);
                     using (asked)
                     {
@@ -256,6 +261,7 @@ public sealed partial class EditorWindow
                         else
                         {
                             StatusText = Applied(asked, answer, ranged, file) + note;
+                            MarkFormatterFallbackSaid(fallback);
                         }
                     }
                 }
@@ -319,7 +325,7 @@ public sealed partial class EditorWindow
     private void FoldOwn(TextRange range)
     {
         List<FoldRegion> regions = [.. Editor.FoldRegions];
-        FoldRegion own = new(range.Start, range.End, FoldPlaceholder.Hidden, Folded: true);
+        FoldRegion own = new(range.Start, range.End, FoldPlaceholder.Hidden, Folded: true, Kind: FoldKind.Own);
         regions.RemoveAll(r => r.Start == own.Start && r.End == own.End);
         regions.Add(own);
         regions.Sort(static (a, b) => a.Start != b.Start ? a.Start.CompareTo(b.Start) : b.End.CompareTo(a.End));
@@ -395,35 +401,34 @@ public sealed partial class EditorWindow
         }
     }
 
+    /// <summary>For a test: awaited before the by-name scan over the folder (Go to Test's and Go to Related's),
+    /// holding that scan in flight while the test moves to another file, with no waiting on time.</summary>
+    internal Func<Task>? TestPartnerScanGate { get; set; }
+
+    /// <summary>For a test: the last Go to Test begun, whose by-name scan runs off the window's thread.</summary>
+    internal Task? LastGoToTest { get; private set; }
+
     /// <summary>Go to Test: from a Java or Kotlin source file to its test file (main and test trees, Test and Tests
-    /// names), and from a test file back to its source.</summary>
-    private void GoToTest()
+    /// names), and from a test file back to its source. The by-name scan over the folder runs off the window's
+    /// thread, and an answer for a file no longer shown is dropped.</summary>
+    private async Task GoToTestAsync()
     {
         if (SourcePath is not { } path)
         {
             return;
         }
-        IReadOnlyList<string> candidates = CodeStructure.TestCandidates(path);
-        string? found = candidates.FirstOrDefault(File.Exists);
-        if (found is null && Session is { } session)
+        string? found = ExistingTestPartners(path).FirstOrDefault();
+        if (found is null)
         {
-            HashSet<string> names = [.. candidates.Select(Path.GetFileName).OfType<string>()];
-            bool toTest = !CodeStructure.IsTestPath(path);
-            try
+            if (TestPartnerScanGate is { } gate)
             {
-                found = Directory.EnumerateFiles(session.Root, "*", new EnumerationOptions
-                    {
-                        RecurseSubdirectories = true,
-                        IgnoreInaccessible = true,
-                        MaxRecursionDepth = 24,
-                    })
-                    .Where(f => names.Contains(Path.GetFileName(f)))
-                    .OrderBy(f => f.Replace('\\', '/').Contains(toTest ? "/test/" : "/main/", StringComparison.Ordinal) ? 0 : 1)
-                    .FirstOrDefault();
+                await gate();
             }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            found = (await BackgroundWork.Run(() => TestPartnersByName(path))).FirstOrDefault();
+            if (SourcePath != path)
             {
-                found = null;
+                // Another file is shown now: the partner was for the one it was asked on.
+                return;
             }
         }
         if (found is null)
@@ -434,6 +439,39 @@ public sealed partial class EditorWindow
             return;
         }
         NavigateTo(found, new TextPosition(0, 0));
+    }
+
+    /// <summary>Every test (or, from a test, main) file at the places <see cref="CodeStructure.TestCandidates"/>
+    /// derives for <paramref name="path"/>, that stands on disk.</summary>
+    internal IReadOnlyList<string> ExistingTestPartners(string path) =>
+        [.. CodeStructure.TestCandidates(path).Where(File.Exists)];
+
+    /// <summary>Every file named as a test (or, from a test, main file) of <paramref name="path"/> anywhere under
+    /// the open folder, the test (main) tree first; none where no folder is open or none is found. The scan
+    /// Go to Test has always made when no derived place held one, kept whole here for Go to Related too.</summary>
+    internal IReadOnlyList<string> TestPartnersByName(string path)
+    {
+        if (Session is not { } session)
+        {
+            return [];
+        }
+        HashSet<string> names = [.. CodeStructure.TestCandidates(path).Select(Path.GetFileName).OfType<string>()];
+        bool toTest = !CodeStructure.IsTestPath(path);
+        try
+        {
+            return [.. Directory.EnumerateFiles(session.Root, "*", new EnumerationOptions
+                    {
+                        RecurseSubdirectories = true,
+                        IgnoreInaccessible = true,
+                        MaxRecursionDepth = 24,
+                    })
+                    .Where(f => names.Contains(Path.GetFileName(f)))
+                    .OrderBy(f => f.Replace('\\', '/').Contains(toTest ? "/test/" : "/main/", StringComparison.Ordinal) ? 0 : 1)];
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
     }
 
     /// <summary>Why Next or Previous Occurrence has nothing to step through: neither the Find window nor Problems

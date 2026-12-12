@@ -224,6 +224,37 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     /// .editorconfig sets <c>insert_final_newline</c> for it.</summary>
     public bool EnsureFinalLineBreak { get; init; }
 
+    /// <summary>The class patterns stepping never enters: each a class name pattern for the debug adapter's
+    /// exclusions (<see cref="Jvm.JvmStepFilters"/>), the defaults until changed; an empty list enters every
+    /// class, and Force Step Into ignores the list either way.</summary>
+    public IReadOnlyList<string> StepFilters { get; init; } = Jvm.JvmStepFilters.Defaults;
+
+    /// <summary>Whether a breakpoint condition that cannot be evaluated stops the program, with its error in
+    /// the Debug console; off, the error is still said there and the program goes on. A log expression's error
+    /// stops it either way, as it always has.</summary>
+    public bool StopOnConditionError { get; init; } = true;
+
+    /// <summary>Whether editing a method breakpoint warns that method entry events can slow HotSpot.</summary>
+    public bool WarnMethodBreakpointsCanBeSlow { get; init; } = true;
+
+    /// <summary>Whether the Tests window's tree shows passed tests; its toolbar toggle changes it too.</summary>
+    public bool ShowPassedTests { get; init; } = true;
+
+    /// <summary>Whether the Tests window's tree shows ignored (skipped) tests; its toolbar toggle changes it too.</summary>
+    public bool ShowIgnoredTests { get; init; } = true;
+
+    /// <summary>Which Java formatter JDT LS lays Java out with: Wayfarer's IntelliJ IDEA profile at first,
+    /// Eclipse's built-in one, or a profile in the Eclipse formatter XML file named by
+    /// <see cref="JavaFormatterFile"/>.</summary>
+    public Jvm.JavaFormatterChoice JavaFormatter { get; init; } = Jvm.JavaFormatterChoice.IntelliJ;
+
+    /// <summary>The Eclipse formatter XML file the File choice reads, by its path; null until one is picked.</summary>
+    public string? JavaFormatterFile { get; init; }
+
+    /// <summary>The profile named in <see cref="JavaFormatterFile"/> to use, where the file has several; null
+    /// for the file's only profile.</summary>
+    public string? JavaFormatterProfile { get; init; }
+
     public double TerminalFontSize { get; init; } = 13;
     /// <summary>The terminal's own font by its family's name, or null for the code font in force.</summary>
     public string? TerminalFontFamily { get; init; }

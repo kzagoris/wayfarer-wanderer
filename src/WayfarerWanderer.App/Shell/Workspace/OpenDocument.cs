@@ -14,6 +14,18 @@ public sealed partial class OpenDocument(string path, TextDocument text, FileTex
 {
     private IReadOnlyList<ChangeMark> changeMarks = [];
     private IReadOnlyList<string?> gutterAnnotations = [];
+
+    /// <summary>What its file last really held: the saved text and how it is stored, put back when a save still
+    /// landing on Windows (<see cref="Landing"/>) never reaches the disk.</summary>
+    internal (SaveMark Mark, FileText File) Landed;
+
+    /// <summary>Completes once every save still landing (Windows only) has reached the disk or been given up.</summary>
+    internal Task Landing { get; set; } = Task.CompletedTask;
+
+    /// <summary>The newest save's own landing, or null where it was written at once: an older save's failure
+    /// says nothing about the text as it is now saved.</summary>
+    internal Task<Exception?>? NewestLanding { get; set; }
+
     private DocumentDecorations? decorations;
     private string filePath = path;
 

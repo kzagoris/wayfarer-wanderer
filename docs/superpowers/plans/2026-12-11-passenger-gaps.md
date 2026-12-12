@@ -1,6 +1,11 @@
 # What Passenger has that Wayfarer still lacks
 
-**Status** (2026-12-12) — Item 1 (1a and 1b), Item 2, Item 3, Item 4, Item 5 and Item 6 (6a and 6b) are implemented. Their starting points are described below.
+**Status** (2026-12-12) — Item 1 (1a and 1b), Item 2, Item 3, Item 4, Item 5, Item 6 (6a and 6b) and Item 7
+(7a, 7b, 7c and 7d: the Settings pages, dropped files, kept folds, Next and Previous Region, Open in New Window,
+Go to Related, and the "Open project in" question with its unsaved-files question) are implemented. Left out of
+Item 7: Run Another Copy, Debug Another Copy and Stop All (the Run window holds one console and ProjectSession
+one program), and what Steps 7b and 7c record in `docs/todo.md` (among them the Build page of Build, Run and
+Debug, and the settings nothing reads yet). Their starting points are described below.
 
 Wayfarer's vendored copy is at Passenger `72f86ac48` (v0.5.3 + 76). Upstream `main` is at `d97d75a0f` (v0.5.3 + 131).
 The three ports of 2026-12-11 (v0.5.3, post-v0.5.3 polish, the remaining IDE features) closed most of the earlier list.

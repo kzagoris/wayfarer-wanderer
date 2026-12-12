@@ -195,9 +195,13 @@ public sealed partial class EditorWindow
     internal string? UnsavedForAgent(string opening)
     {
         List<string> unsaved = [.. documents.Values.Where(d => d.IsModified).Select(d => Path.GetFileName(d.Path))];
-        return unsaved.Count == 0 || Session is null ? null
-            : $"{Plural.Of(unsaved.Count, "file")} open in {Folder} {(unsaved.Count == 1 ? "has" : "have")} unsaved changes ({string.Join(", ", unsaved.Take(5))}{(unsaved.Count > 5 ? ", …" : string.Empty)}), "
-                + $"which opening {opening} would close unsaved: ask the person to save them, then open again";
+        if (unsaved.Count == 0)
+        {
+            return null;
+        }
+        string where = Folder is { } folder ? $"open in {folder}" : "open here";
+        return $"{Plural.Of(unsaved.Count, "file")} {where} {(unsaved.Count == 1 ? "has" : "have")} unsaved changes ({string.Join(", ", unsaved.Take(5))}{(unsaved.Count > 5 ? ", …" : string.Empty)}), "
+            + $"which opening {opening} would close unsaved: ask the person to save them, then open again";
     }
 
     /// <summary>Asks the person whether an agent may work in the window, its calls waiting: Allow, with Always for this
@@ -382,6 +386,14 @@ public sealed partial class EditorWindow
             if (at is ProjectTrustDialog)
             {
                 return "Trusting a folder is the person's alone: no agent's input reaches the trust dialog";
+            }
+            if (at is OpenProjectDialog)
+            {
+                return "Where a folder opens is the person's alone: no agent's input reaches the Open Folder question";
+            }
+            if (at is UnsavedChangesDialog)
+            {
+                return "Unsaved files are the person's alone: no agent's input reaches the Unsaved Changes question";
             }
             if (at is Window asking && (agentDialogs.Contains(asking) || asking is AgentAdmissionDialog or AgentToolDialog))
             {

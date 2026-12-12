@@ -333,6 +333,9 @@ public sealed class JvmLanguageSession : IAsyncDisposable
         IReadOnlyDictionary<string, object> options, CancellationToken cancel)
     {
         JvmLanguageClient client = await clientFor(path, cancel).ConfigureAwait(false);
+        // The Java formatter file is checked again before the reformat: gone since it was pushed, the fallback
+        // is pushed in its place first (and the file again, where it has returned).
+        await client.RefreshFormatterAsync(cancel).ConfigureAwait(false);
         if (!client.Formats && !client.FormatsRanges)
         {
             throw new NotSupportedException((LanguageOf(path) == "kotlin" ? "The Kotlin language server" : "The Java language server") + " lays out no file");

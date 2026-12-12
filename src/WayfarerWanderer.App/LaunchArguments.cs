@@ -1,12 +1,15 @@
 using System.Globalization;
 using Passenger.Core;
+using Passenger.Text;
 
 namespace WayfarerWanderer.App;
 
-/// <summary>The desktop app's command line: <c>WayfarerWanderer.App [FOLDER] [--new-window] [--no-mcp]</c>, an agent's
+/// <summary>The desktop app's command line: <c>WayfarerWanderer.App [FOLDER] [--file FILE [--caret LINE[:COLUMN]]] [--new-window] [--no-mcp]</c>, an agent's
 /// attached server <c>WayfarerWanderer.App --mcp-attach [PID] [FOLDER]</c>, an agent's own headless stdio IDE
 /// <c>WayfarerWanderer.App --mcp [FOLDER]</c>, or a window nobody is at, <c>--headless [FOLDER]</c>. FOLDER opens in the
-/// window in place of the folder open as Wayfarer last quit; <c>--new-window</c> opens a window with nothing open;
+/// window in place of the folder open as Wayfarer last quit; <c>--file</c> (the next window Open in New Window starts)
+/// opens that file in the folder's window at <c>--caret</c>'s place, counted from 1, and names the folder from the
+/// file's own where no folder is given; <c>--new-window</c> opens a window with nothing open;
 /// <c>--no-mcp</c> disables the agent socket for that window. <c>--mcp-attach</c> and <c>--mcp</c> serve Model Context
 /// Protocol over standard input and output, take no other flag, and require any given FOLDER to exist. An empty argument
 /// names nothing, as Passenger reads it; anything else that begins with <c>-</c> is a flag. Unknown flags (including
@@ -24,7 +27,14 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
 
     public const string HeadlessFlag = "--headless";
 
-    private const string Usage = $"WayfarerWanderer.App [FOLDER] [{NewWindowFlag}] [{NoMcpFlag}] | {McpAttachFlag} [PID] [FOLDER] | {McpFlag} [FOLDER] | {HeadlessFlag} [FOLDER]";
+    /// <summary><c>--file FILE</c>: the file the new window opens, as Open in New Window and a new window started for an
+    /// opened folder name it, each path its own argument.</summary>
+    public const string FileFlag = "--file";
+
+    /// <summary><c>--caret LINE[:COLUMN]</c>: where in <see cref="File"/> the new window puts its caret, counted from 1.</summary>
+    public const string CaretFlag = "--caret";
+
+    private const string Usage = $"WayfarerWanderer.App [FOLDER] [{FileFlag} FILE [{CaretFlag} LINE[:COLUMN]]] [{NewWindowFlag}] [{NoMcpFlag}] | {McpAttachFlag} [PID] [FOLDER] | {McpFlag} [FOLDER] | {HeadlessFlag} [FOLDER]";
 
     /// <summary>The first arguments Velopack 1.2.161's <c>VelopackApp.Run</c> takes as an installer's hook, in any case, the
     /// version after it: its own and Squirrel's former ones.</summary>
@@ -54,6 +64,13 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
     /// <summary>Whether the window may let agents in over its socket (<c>--no-mcp</c> says never).</summary>
     public bool ListenForAgents { get; init; } = true;
 
+    /// <summary>The file <c>--file</c> names, made whole, or null; it stands on disk where it is given.</summary>
+    public string? File { get; init; }
+
+    /// <summary>Where <c>--caret</c> puts the caret in <see cref="File"/>, counted from 0 here; null for none, and never
+    /// without a file.</summary>
+    public TextPosition? Caret { get; init; }
+
     /// <summary>Whether the command line is an installer's hook, as Velopack reads one: a hook's name first, in any case,
     /// then the version. An install hands it to Velopack before anything else reads it, and Velopack ends the process.</summary>
     public static bool IsInstallerHook(IReadOnlyList<string> arguments) => arguments.Count >= 2 && InstallerHooks.Contains(arguments[0]);
@@ -72,6 +89,8 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
         bool headless = false;
         int? attachTo = null;
         bool listen = true;
+        string? file = null;
+        string? caretText = null;
         HashSet<string> given = new(StringComparer.Ordinal);
         for (int i = 0; i < arguments.Count; i++)
         {
@@ -97,6 +116,12 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
                         break;
                     case HeadlessFlag:
                         headless = true;
+                        break;
+                    case FileFlag:
+                        file = Value(arguments, ref i, argument);
+                        break;
+                    case CaretFlag:
+                        caretText = Value(arguments, ref i, argument);
                         break;
                     case McpFlag:
                         mcp = true;
@@ -145,7 +170,7 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
             // The folder must exist on disk: never a file, a path not there, or a file spelled as a folder (file/).
             if (!Directory.Exists(whole))
             {
-                throw new FormatException(File.Exists(whole)
+                throw new FormatException(global::System.IO.File.Exists(whole)
                     ? $"{flag} takes a folder, and '{folder}' is a file"
                     : $"{flag} takes a folder, and '{folder}' is no folder");
             }
@@ -155,7 +180,60 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
         {
             throw new FormatException($"{NewWindowFlag} opens nothing, so it takes no folder ('{whole}')");
         }
-        return new LaunchArguments(whole, newWindow) { McpAttach = attach, Mcp = mcp, AttachTo = attachTo, ListenForAgents = listen, Headless = headless };
+        string? wholeFile = null;
+        TextPosition? caret = null;
+        if (file is not null)
+        {
+            if (newWindow)
+            {
+                throw new FormatException($"{NewWindowFlag} opens nothing, so it takes no file ('{file}')");
+            }
+            wholeFile = Whole(file);
+            if (!global::System.IO.File.Exists(wholeFile))
+            {
+                throw new FormatException(Directory.Exists(wholeFile)
+                    ? $"{FileFlag} takes a file, and '{file}' is a folder"
+                    : $"{FileFlag} takes a file, and '{file}' is no file");
+            }
+            wholeFile = PathNames.Canonical(wholeFile);
+            // With no folder named, the file's own folder is the one opened.
+            whole ??= Path.GetDirectoryName(wholeFile);
+        }
+        if (caretText is not null)
+        {
+            if (wholeFile is null)
+            {
+                throw new FormatException($"{CaretFlag} puts the caret in a file, so it needs {FileFlag}: {Usage}");
+            }
+            caret = ParseCaret(caretText);
+        }
+        return new LaunchArguments(whole, newWindow) { McpAttach = attach, Mcp = mcp, AttachTo = attachTo, ListenForAgents = listen, Headless = headless, File = wholeFile, Caret = caret };
+    }
+
+    /// <summary>The value a flag takes, the argument after it; a flag with none, or an empty one, is fatal.</summary>
+    private static string Value(IReadOnlyList<string> arguments, ref int i, string flag)
+    {
+        if (i + 1 >= arguments.Count || arguments[i + 1].Length == 0)
+        {
+            throw new FormatException($"{flag} takes a value, and none was given: {Usage}");
+        }
+        return arguments[++i];
+    }
+
+    /// <summary>A caret's line and column ("12:5", or "12" for its line's start), counted from 1 as the command line
+    /// writes them; unreadable or out of range is fatal.</summary>
+    private static TextPosition ParseCaret(string text)
+    {
+        string[] parts = text.Split(':');
+        int column = 1;
+        if (parts.Length > 2 || !Counted(parts[0], out int line) || (parts.Length == 2 && !Counted(parts[1], out column)))
+        {
+            throw new FormatException($"{CaretFlag} takes a line and column counted from 1 (\"12:5\"), not '{text}'");
+        }
+        return new TextPosition(line - 1, column - 1);
+
+        static bool Counted(string part, out int value) =>
+            int.TryParse(part, NumberStyles.None, CultureInfo.InvariantCulture, out value) && value >= 1;
     }
 
     /// <summary>The path made whole from the folder Wayfarer was started in; one the system cannot read as a path (a NUL in

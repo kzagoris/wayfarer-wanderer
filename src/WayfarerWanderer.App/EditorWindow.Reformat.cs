@@ -54,7 +54,7 @@ public sealed partial class EditorWindow
         StatusText = $"Reformatting {file.Name}…";
         try
         {
-            (ChangeTracker asked, JsonElement answer, TextRange? within, string? note) = await AskFormatAsync(path, language, document, lines, options, semanticLifetime.Token);
+            (ChangeTracker asked, JsonElement answer, TextRange? within, string? note, string? fallback) = await AskFormatAsync(path, language, document, lines, options, semanticLifetime.Token);
             using (asked)
             {
                 if (SourcePath != path || !ReferenceEquals(Editor.Document, document))
@@ -63,6 +63,7 @@ public sealed partial class EditorWindow
                     return;
                 }
                 StatusText = Applied(asked, answer, within, file) + note;
+                MarkFormatterFallbackSaid(fallback);
             }
         }
         catch (Exception error) when (error is OperationCanceledException or IOException or InvalidOperationException or JsonException
@@ -90,7 +91,9 @@ public sealed partial class EditorWindow
         try
         {
             var options = Reformatting.Options(file.Indentation.Options, file.Conventions);
-            var (asked, answer, within, _) = await AskFormatAsync(path, language, file.Text, null, options, deadline.Token);
+            // Its fallback note is not shown of a save, so it is not recorded as said here: the next
+            // Reformat Code still says it.
+            var (asked, answer, within, _, _) = await AskFormatAsync(path, language, file.Text, null, options, deadline.Token);
             using (asked)
             {
                 deadline.Token.ThrowIfCancellationRequested();
@@ -113,10 +116,20 @@ public sealed partial class EditorWindow
     /// is the text as it reads now: what was typed since then is followed from that text (the tracker returned), so the
     /// answer can be carried onto the text as it is once it comes. The lines laid out (null for the whole file), and what to
     /// add to what is said: that the whole file was, where the server formats no range.</summary>
-    private async Task<(ChangeTracker Asked, JsonElement Answer, TextRange? Within, string? Note)> AskFormatAsync(string path, string language,
+    private async Task<(ChangeTracker Asked, JsonElement Answer, TextRange? Within, string? Note, string? Fallback)> AskFormatAsync(string path, string language,
         TextDocument document, TextRange? lines, IReadOnlyDictionary<string, object> options, CancellationToken cancel)
     {
-        await LanguageClientAsync(path, cancel).WaitAsync(cancel);
+        JvmLanguageClient client = await LanguageClientAsync(path, cancel).WaitAsync(cancel);
+        string? fallback = null;
+        bool fallbackNew = false;
+        if (language == "java")
+        {
+            // The formatter file is checked again before the reformat: gone, its fallback is pushed and said
+            // (once, in what is said of the reformat, recorded as said only where a caller shows it); returned,
+            // the file is pushed again. The session checks too, for callers with no window.
+            fallback = await client.RefreshFormatterAsync(cancel);
+            fallbackNew = FormatterFallbackPending(fallback);
+        }
         string server = language == "kotlin" ? "the Kotlin language server" : "the Java language server";
         // Sent as it reads, so the answer's places are in this text; typing since asks for the newer text first.
         for (int tries = 0; ; tries++)
@@ -140,7 +153,11 @@ public sealed partial class EditorWindow
             (JsonElement answer, bool ranged) = await LanguageSession.FormatAsync(path,
                 start?.Line, start?.Column, end?.Line, end?.Column, options, cancel).WaitAsync(cancel);
             string? note = lines is not null && !ranged ? $", the whole file: {server} formats no selection" : null;
-            return (asked, answer, ranged ? lines : null, note);
+            if (fallbackNew)
+            {
+                note = (note ?? string.Empty) + $"; the Java formatter file could not be read: {fallback}. IntelliJ IDEA's style is used.";
+            }
+            return (asked, answer, ranged ? lines : null, note, fallbackNew ? fallback : null);
         }
         catch
         {

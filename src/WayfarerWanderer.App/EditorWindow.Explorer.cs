@@ -1231,8 +1231,9 @@ public sealed partial class EditorWindow
                 Title = $"Wayfarer Wanderer - {now}";
             }
         }
-        // Its bookmarks and its Local History follow it.
+        // Its bookmarks, its folds and its Local History follow it.
         Session?.Bookmarks.Move(from, to);
+        KeptFolds.Move(from, to);
         Session?.LocalHistory?.Moved(from, to);
         history.Moved(from, to);
     }
@@ -1254,6 +1255,10 @@ public sealed partial class EditorWindow
                 {
                     activeGone = true;
                     next = candidate;
+                }
+                if (shown.TryGetValue(closed.Document, out Shown? held))
+                {
+                    RememberFolds(held);
                 }
                 ForgetOutline(closed.Document);
                 ForgetLanguage(closed.Document);

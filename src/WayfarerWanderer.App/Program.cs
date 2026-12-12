@@ -122,11 +122,28 @@ public partial class EditorApplication : Application
                     window.Title = $"Wayfarer Wanderer - {Path.GetFileName(Path.TrimEndingDirectorySeparator(folder))}";
                 }
                 // Let the main window map and paint before loading the Explorer tree, Git status and workspace model.
-                Dispatcher.UIThread.Post(() =>
+                if (Launch.File is { } file)
                 {
-                    window.OpenRecent(folder);
-                    window.FollowRecentShortcuts();
-                }, DispatcherPriority.Loaded);
+                    // A window Open in New Window (or a folder opened in a new window) started: the folder through the
+                    // same interactive path, its trust question included, then the file at the caret it was given.
+                    TextPosition? caret = Launch.Caret;
+                    Dispatcher.UIThread.Post(async () =>
+                    {
+                        if (await window.OpenWorkspaceInteractiveAsync(folder) && File.Exists(file))
+                        {
+                            window.NavigateTo(file, caret ?? new TextPosition(0, 0));
+                        }
+                        window.FollowRecentShortcuts();
+                    }, DispatcherPriority.Loaded);
+                }
+                else
+                {
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        window.OpenRecent(folder);
+                        window.FollowRecentShortcuts();
+                    }, DispatcherPriority.Loaded);
+                }
             }
             else if (!firstStart && !Launch.NewWindow)
             {

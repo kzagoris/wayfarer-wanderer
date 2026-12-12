@@ -3,6 +3,7 @@ using Passenger.Text;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Languages;
 using WayfarerWanderer.App.Shell.Settings;
+using WayfarerWanderer.App.Shell.Workspace;
 using SyntaxLanguage = WayfarerWanderer.App.Shell.Languages.Language;
 
 namespace WayfarerWanderer.App;
@@ -92,7 +93,10 @@ public sealed partial class EditorWindow
         {
             // A file opens wrapped where Settings' masks match its name, its whitespace shown where Settings shows it.
             AppSettings settings = SettingsKept.Effective;
-            shown[document] = held = new Shown(new DocumentDecorations(document), kind => SettingsKept.Value.FoldsByDefault(kind))
+            FoldMemory memory = KeptFolds;
+            Func<int, int, string?> slice = SliceOf(document);
+            shown[document] = held = new Shown(new DocumentDecorations(document), kind => SettingsKept.Value.FoldsByDefault(kind),
+                memory.Of(path, slice), memory.OwnOf(path, slice))
             {
                 SoftWrap = settings.WrapsFile(path),
                 ShowWhitespaces = settings.ShowWhitespaces,
@@ -101,7 +105,17 @@ public sealed partial class EditorWindow
             held.Decorations.SetAddresses(WrittenLink);
             // Its bookmarks' ribbons, which every editor showing it draws.
             held.Decorations.SetBookmarks(Bookmarks.LinesIn(path), Bookmarks.MnemonicsIn(path));
+            // Every change of its folds is its folds to keep after the pause, once they have been found: at once
+            // would hash every folded stretch on each folds change typing brings.
+            held.Decorations.Changed += (_, kind) =>
+            {
+                if (kind == DecorationKind.Folds)
+                {
+                    ScheduleFoldCapture(held);
+                }
+            };
         }
+        held.Path = path;
         if (held.Language != language)
         {
             held.Speak(language, Highlighters.For(language, document), Highlighters.FoldsFor(language, document));
@@ -110,8 +124,10 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>One open text's decorations, which every showing of it draws, what its language gives it, and whether it is
-    /// shown wrapped and with its whitespace (View, Active Editor). Its first folds fold as Settings' Code Folding says.</summary>
-    private sealed class Shown(DocumentDecorations decorations, Func<FoldKind, bool> foldsByDefault)
+    /// shown wrapped and with its whitespace (View, Active Editor). Its first folds fold as it last closed where its
+    /// folds are kept, else as Settings' Code Folding says.</summary>
+    private sealed class Shown(DocumentDecorations decorations, Func<FoldKind, bool> foldsByDefault,
+        Func<FoldRegion, bool>? keptFolded, IReadOnlyList<(int Start, int End)> keptOwn)
     {
         public DocumentDecorations Decorations { get; } = decorations;
 
@@ -119,8 +135,35 @@ public sealed partial class EditorWindow
 
         public bool ShowWhitespaces { get; set; }
 
-        /// <summary>Whether the text's first folds came, which alone fold by default: a region made later stays open.</summary>
-        private bool foldedByDefault;
+        /// <summary>The file's path, which follows a move.</summary>
+        public string Path { get; set; } = string.Empty;
+
+        /// <summary>Whether the text's first folds came, which alone fold by default or as kept: a region made later
+        /// stays open, and until then the file's folds are not settled enough to keep.</summary>
+        public bool FoldsFound { get; private set; }
+
+        /// <summary>The folds it closed with, kept with its folder, applied when its regions are first found and no
+        /// longer after: null where it has none kept, where Settings' Code Folding decides instead.</summary>
+        private Func<FoldRegion, bool>? keptFolded = keptFolded;
+
+        /// <summary>The person's own folds it closed with, laid at once when it opens (their text's fingerprint
+        /// already checked where they were read) and consumed as they are laid: afterwards only the current
+        /// decorations say which own folds stand, so one unfolded or moved meanwhile is not resurrected.</summary>
+        private IReadOnlyList<(int Start, int End)> keptOwn = keptOwn;
+
+        /// <summary>The regions Settings folded as the first ones came, in a file with no folds kept and none the
+        /// person had made: null for any other file.</summary>
+        private HashSet<(int Start, int End)>? foldedByDefault;
+
+        /// <summary>Whether its folds are still just those Settings gave it, which is nothing to keep: kept, they
+        /// would replace what another window kept for the same file.</summary>
+        public bool FoldsAreDefault => foldedByDefault is not null
+            && foldedByDefault.SetEquals(Decorations.FoldRegions.Where(r => r.Folded).Select(r => (r.Start, r.End)));
+
+        /// <summary>Bumped by every folds capture asked for and by every synchronous keeping of this file's
+        /// folds: a background capture whose generation is no longer this was made obsolete by a newer one,
+        /// the file's closing, or the folder's change, and is dropped.</summary>
+        internal long FoldCaptureGeneration;
 
         public SyntaxLanguage? Language { get; private set; }
 
@@ -131,14 +174,36 @@ public sealed partial class EditorWindow
         /// <summary>What finds this text's folds: its language's scan, or its server's answers.</summary>
         public IFoldFinder? Finder => folds;
 
-        /// <summary>Takes a language's colours and fold scan in place of the last language's, whose folds go with it.</summary>
+        /// <summary>Takes a language's colours and fold scan in place of the last language's, whose folds go with it.
+        /// The person's own kept folds are laid at once, finder or none: a text no finder answers for (plain text)
+        /// would never lay them, and one whose server is slow shows them without waiting - and closing before the
+        /// server answers then keeps them, as they stand in the regions already, rather than overwriting them with
+        /// nothing folded.</summary>
         public void Speak(SyntaxLanguage language, IHighlighter? colours, IFoldFinder? finder)
         {
+            // The own folds standing now, where a later language's laying would otherwise wipe them with the
+            // regions: at a first laying there are none yet, and the kept ones below stand instead.
+            List<(int Start, int End)> standingOwn =
+                [.. Decorations.FoldRegions.Where(r => r is { Kind: FoldKind.Own, Folded: true } && r.End > r.Start)
+                    .Select(r => (r.Start, r.End))];
             Release();
             Language = language;
             Colours = colours;
             folds = finder;
             Decorations.SetFoldRegions(FoldList.Empty);
+            IReadOnlyList<(int Start, int End)> laid = keptOwn.Count > 0 ? keptOwn : standingOwn;
+            keptOwn = [];
+            if (laid.Count > 0)
+            {
+                int length = Decorations.Text.Snapshot.Length;
+                List<FoldRegion> own = [.. laid.Where(o => o.Start >= 0 && o.End <= length && o.End > o.Start)
+                    .Select(o => new FoldRegion(o.Start, o.End, FoldPlaceholder.Hidden, Folded: true, Kind: FoldKind.Own))];
+                own.Sort(static (a, b) => a.Start != b.Start ? a.Start.CompareTo(b.Start) : b.End.CompareTo(a.End));
+                if (own.Count > 0)
+                {
+                    Decorations.SetFoldRegions(FoldList.Of(own));
+                }
+            }
             if (finder is not null)
             {
                 finder.FoldsChanged += OnFoldsChanged;
@@ -158,7 +223,10 @@ public sealed partial class EditorWindow
         }
 
         /// <summary>Regions found for the text as it stands, keeping the folds of the ones they replace, matched by where they
-        /// start.</summary>
+        /// start. The first regions fold as the file closed with (kept folds, matched by where they start and end)
+        /// where it has any kept, else as Settings' Code Folding says; a region the person opened or closed meanwhile,
+        /// and their own folds, stand as they left them. After, they keep the folds of the ones they replace, and the
+        /// person's own folds are laid over them again, those unfolded or emptied let go.</summary>
         private void OnFoldsChanged(object? sender, EventArgs e)
         {
             if (!ReferenceEquals(sender, folds) || folds is null)
@@ -166,25 +234,55 @@ public sealed partial class EditorWindow
                 return;
             }
             IReadOnlyList<FoldRegion> found = folds.Folds;
-            if (!foldedByDefault)
+            List<FoldRegion> own = [.. Decorations.FoldRegions.Where(r => r is { Kind: FoldKind.Own, Folded: true } && r.End > r.Start)];
+            if (!FoldsFound)
             {
-                foldedByDefault = true;
-                List<int> starts = [.. found.Where(r => foldsByDefault(r.Kind)).Select(r => r.Start)];
-                if (starts.Count > 0)
+                FoldsFound = true;
+                Dictionary<(int Start, int End), bool> meanwhile = [];
+                foreach (FoldRegion region in Decorations.FoldRegions)
                 {
-                    Decorations.SetFoldRegions(FoldList.Of(found).FoldedAt(starts));
-                    return;
+                    if (region.Kind != FoldKind.Own)
+                    {
+                        meanwhile[(region.Start, region.End)] = region.Folded;
+                    }
                 }
+                List<FoldRegion> first = [];
+                foreach (FoldRegion region in found)
+                {
+                    bool isFolded = meanwhile.TryGetValue((region.Start, region.End), out bool toggled) ? toggled
+                        : keptFolded is not null ? keptFolded(region)
+                        : foldsByDefault(region.Kind);
+                    first.Add(region with { Folded = isFolded });
+                }
+                if (keptFolded is null && own.Count == 0 && meanwhile.Count == 0)
+                {
+                    foldedByDefault = [.. first.Where(r => r.Folded).Select(r => (r.Start, r.End))];
+                }
+                // Only the own folds standing in the decorations now: the kept ones were consumed as they
+                // were laid at opening, so one unfolded or moved since stays as the person left it.
+                keptFolded = null;
+                first.AddRange(own);
+                first.Sort(static (a, b) => a.Start != b.Start ? a.Start.CompareTo(b.Start) : b.End.CompareTo(a.End));
+                Decorations.SetFoldRegions(FoldList.Of(first));
+                return;
             }
             List<int>? folded = null;
             foreach (FoldRegion region in Decorations.FoldRegions)
             {
-                if (region.Folded)
+                if (region.Folded && region.Kind != FoldKind.Own)
                 {
                     (folded ??= []).Add(region.Start);
                 }
             }
-            Decorations.SetFoldRegions(folded is null ? found : FoldList.Of(found).FoldedAt(folded));
+            FoldList regions = folded is null ? FoldList.Of(found) : FoldList.Of(found).FoldedAt(folded);
+            if (own.Count == 0)
+            {
+                Decorations.SetFoldRegions(regions);
+                return;
+            }
+            List<FoldRegion> withOwn = [.. regions, .. own];
+            withOwn.Sort(static (a, b) => a.Start != b.Start ? a.Start.CompareTo(b.Start) : b.End.CompareTo(a.End));
+            Decorations.SetFoldRegions(FoldList.Of(withOwn));
         }
     }
 }

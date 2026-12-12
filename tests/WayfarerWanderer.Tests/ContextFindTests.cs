@@ -442,7 +442,7 @@ public sealed class ContextFindTests : IDisposable
         Assert.DoesNotContain(keys, k => k.Label == "root");
     }
 
-    /// <summary>Settings › Editor's Tab steps over a typed closing bracket or quote reaches the editor.</summary>
+    /// <summary>Settings › Editor › Typing's Tab steps over a typed closing bracket or quote reaches the editor.</summary>
     [AvaloniaFact]
     public async Task TabOverTypedClosersFollowsSettings()
     {
