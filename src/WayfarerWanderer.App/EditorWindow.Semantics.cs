@@ -144,6 +144,7 @@ public sealed partial class EditorWindow
 
     private void ReloadLanguageModels(WorkspaceSnapshot snapshot, bool restartJava = false)
     {
+        ForgetConsoleLinks();
         CancellationToken token = semanticLifetime.Token;
         bool reloadJava = !retryingJavaImport && !restartJava;
         bool freshJava = restartJava || reloadJava && languageClients.TryGetValue("java", out var java) && java.JavaImportProblems.Count > 0;

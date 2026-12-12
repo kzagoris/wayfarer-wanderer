@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Passenger.Core;
 using Passenger.Terminal;
 using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.App.Shell.ToolWindows;
 using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App;
@@ -24,6 +25,28 @@ public sealed class ProgramConsole : DockPanel, IJvmProgramHost
     }
 
     public TerminalView View => view;
+
+    /// <summary>The links in this console's lines (stack frames, compiler messages, web addresses and programs' own
+    /// links), attached by the window; null until then. Forgotten on <see cref="Reset"/>.</summary>
+    public ConsoleLinks? Links { get; private set; }
+
+    /// <summary>The previous links finder's <see cref="ConsoleLinks.Changed"/> handler, unsubscribed when a new finder attaches.</summary>
+    private EventHandler? linksChanged;
+
+    /// <summary>Attaches a links finder to the view: it finds the links, programs' OSC 8 links are read through it,
+    /// and an answer landing off the window's thread repaints the view.</summary>
+    public void AttachLinks(ConsoleLinks links)
+    {
+        if (Links is { } previous && linksChanged is not null)
+        {
+            previous.Changed -= linksChanged;
+        }
+        Links = links;
+        view.Links = links.ForTerminal;
+        view.LinkTo = links.LinkForOsc8;
+        linksChanged = (_, _) => UiThread.Post(view.InvalidateVisual);
+        links.Changed += linksChanged;
+    }
 
     private Shell.Editors.FindBar? find;
 
@@ -77,6 +100,7 @@ public sealed class ProgramConsole : DockPanel, IJvmProgramHost
     /// <summary>Clears the console of the last program's output, ending it if it still runs.</summary>
     public void Reset()
     {
+        Links?.Forget();
         TerminalSession? old = session;
         session = null;
         view.Session = null;

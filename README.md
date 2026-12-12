@@ -174,6 +174,15 @@ and exit, caught and uncaught exceptions, and muting. Use the Run menu to import
   <img src="docs/readme/debugger.webp" width="100%" alt="Paused at a breakpoint on line 10 of Main.java. Inline values show name = Wanderer and line = Hello, Wanderer. The Debug tab lists the frame main:10 and the locals args, travellers, name and line.">
 </p>
 
+### Clickable output in Run, Debug and the Terminal
+
+Stack traces and compiler messages in the Run and Debug consoles are links: click a frame such as
+`at example.Main.run(Main.java:5)` to open the file at that line, and a frame naming a JDK or library class
+opens its library source where the language server has it. In the Terminal, file and folder paths are links too
+(hold <kbd>Ctrl</kbd>, or <kbd>Cmd</kbd> on the Mac, while you click), read against the terminal's working
+directory where the shell reports it (OSC 7) or the tab's starting folder, so a relative path still resolves
+after you `cd` somewhere else. Web addresses in all three open in your browser.
+
 ### New project wizard
 
 Create Java projects using IntelliJ, Maven, or Gradle, Kotlin projects using Maven or Gradle, JavaFX applications

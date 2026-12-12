@@ -189,6 +189,7 @@ public sealed partial class EditorWindow
         }
         ++workspaceRequest;
         ResetSemanticSession();
+        ForgetConsoleLinks();
         ForgetPlaces();
         ResetOpenDocuments();
         Session = null;

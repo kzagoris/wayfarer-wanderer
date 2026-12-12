@@ -312,6 +312,7 @@ public sealed partial class EditorWindow : Window
         opened.SnapshotChanged += () =>
         {
             if (Session != opened) return;
+            ForgetConsoleLinks();
             Explorer.Update(opened.Snapshot);
             ShowMissingJdks();
             // The running language servers learn the new model; a failed import leaves them on the last good one.
@@ -329,6 +330,7 @@ public sealed partial class EditorWindow : Window
         debugTool?.Reset();
         runTool?.Console.Reset();
         debugTool?.Console.Reset();
+        ForgetConsoleLinks();
         // Git reads the folder while it is imported; the folder is open once both are done.
         Task git = OpenVcsAsync(root);
         if (opened.IsTrusted)

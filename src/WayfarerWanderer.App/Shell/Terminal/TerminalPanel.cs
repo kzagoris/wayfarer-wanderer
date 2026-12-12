@@ -12,14 +12,21 @@ using WayfarerWanderer.App.Shell.ToolWindows;
 
 namespace WayfarerWanderer.App.Shell.Terminal;
 
-/// <summary>A tab of the Terminal window: a shell and its name (Local).</summary>
-public sealed class TerminalTab(TerminalSession session, string name) : Observable
+/// <summary>A tab of the Terminal window: a shell, its name (Local), and the folder its shell started in.</summary>
+public sealed class TerminalTab(TerminalSession session, string name, string? initialDirectory = null) : Observable
 {
     private bool isActive;
 
     public TerminalSession Session { get; } = session;
 
     public string Name { get; } = name;
+
+    /// <summary>The folder this tab's shell started in, kept for a shell that never reports its folder (no OSC 7).</summary>
+    public string? InitialDirectory { get; } = initialDirectory;
+
+    /// <summary>The folder this tab's shell is in now: the one it last reported (OSC 7) where it reports one,
+    /// else <see cref="InitialDirectory"/>.</summary>
+    public string? WorkingDirectory => Session.Screen.WorkingDirectory ?? InitialDirectory;
 
     public bool IsActive
     {
@@ -104,6 +111,43 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
 
     public TerminalView View => view;
 
+    /// <summary>The links in this terminal's lines (frames and compiler messages as the consoles find them, any path
+    /// to a file or folder, web addresses and programs' own links), attached by the window; null until then.</summary>
+    public ConsoleLinks? Links { get; private set; }
+
+    /// <summary>The folder the active shell last said it is in (OSC 7), as the links finder last forgot for.</summary>
+    private string? shellFolder;
+
+    /// <summary>The previous links finder's <see cref="ConsoleLinks.Changed"/> handler, unsubscribed when a new finder attaches.</summary>
+    private EventHandler? linksChanged;
+
+    /// <summary>Attaches a links finder to the view. The folder the active shell says it is in is watched as lines
+    /// are read and when the shown tab changes: a change forgets what was found, so a relative path after a
+    /// <c>cd</c> is found again under the new folder. Programs' OSC 8 links are read through the finder, and an
+    /// answer landing off the window's thread repaints the view.</summary>
+    public void AttachLinks(ConsoleLinks links)
+    {
+        if (Links is { } previous && linksChanged is not null)
+        {
+            previous.Changed -= linksChanged;
+        }
+        Links = links;
+        shellFolder = null;
+        view.Links = line =>
+        {
+            string? at = ActiveFolder;
+            if (!string.Equals(at, shellFolder, StringComparison.Ordinal))
+            {
+                shellFolder = at;
+                links.FoldersChanged();
+            }
+            return links.ForTerminal(line);
+        };
+        view.LinkTo = links.LinkForOsc8;
+        linksChanged = (_, _) => UiThread.Post(view.InvalidateVisual);
+        links.Changed += linksChanged;
+    }
+
     private Editors.FindBar? find;
 
     /// <summary>Find over the terminal's scrollback and screen, made over it the first time it is asked for.</summary>
@@ -128,6 +172,10 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
 
     public TerminalSession? Active => ActiveTab?.Session;
 
+    /// <summary>The folder the active shell is in: the one it reported (OSC 7) where it reports one, else its
+    /// tab's starting folder (<see cref="TerminalTab.InitialDirectory"/>); null with no tab shown.</summary>
+    public string? ActiveFolder => ActiveTab?.WorkingDirectory;
+
     /// <summary>The tab shown.</summary>
     public TerminalTab? ActiveTab => tabs.FirstOrDefault(t => t.IsActive);
 
@@ -141,7 +189,8 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
     {
         TerminalSession session = new(view.Session?.Screen.Columns ?? 120, view.Session?.Screen.Rows ?? 30);
         string name = ++opened == 1 ? "Local" : $"Local ({opened})";
-        TerminalTab tab = new(session, name);
+        string startFolder = at ?? folder();
+        TerminalTab tab = new(session, name, startFolder);
         tabs.Add(tab);
         Show(tab, focus);
         session.Exited += (_, _) => Close(tab);
@@ -159,7 +208,7 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
                 throw new InvalidOperationException("the Shell path in Settings names no program to start");
             }
             string zsh = await BackgroundWork.Run(() => FirstOnPath.ZshFolder(Path.Combine(State.StateStore.DefaultRoot, "cache", "terminal")));
-            await session.StartAsync(at ?? folder(), Shell?.App, Shell?.Arguments, marks: zsh);
+            await session.StartAsync(startFolder, Shell?.App, Shell?.Arguments, marks: zsh);
         }
         catch (Exception failed) when (failed is IOException or InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception)
         {
@@ -187,7 +236,8 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
             IdeErrors.Observe(own.Tab.Session.DisposeAsync().AsTask());
         }
         TerminalSession session = new(view.Session?.Screen.Columns ?? 120, view.Session?.Screen.Rows ?? 30);
-        TerminalTab tab = new(session, AgentShellName);
+        string startFolder = folder();
+        TerminalTab tab = new(session, AgentShellName, startFolder);
         tabs.Insert(at, tab);
         if (show || ActiveTab is null)
         {
@@ -214,7 +264,7 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
                     throw new InvalidOperationException("the Shell path in Settings names no program to start");
                 }
                 string zsh = await BackgroundWork.Run(() => FirstOnPath.ZshFolder(Path.Combine(State.StateStore.DefaultRoot, "cache", "terminal")));
-                await session.StartAsync(folder(), given?.App, given?.Arguments, marks: zsh);
+                await session.StartAsync(startFolder, given?.App, given?.Arguments, marks: zsh);
             }
             catch (Exception failed) when (failed is IOException or InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception)
             {
@@ -273,6 +323,13 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
             each.IsActive = each == tab;
         }
         view.Session = tab.Session;
+        string? at = tab.WorkingDirectory;
+        if (Links is not null && !string.Equals(at, shellFolder, StringComparison.Ordinal))
+        {
+            shellFolder = at;
+            Links.FoldersChanged();
+            view.InvalidateVisual();
+        }
         Avalonia.Automation.AutomationProperties.SetName(view, tab.Name);
         if (focus)
         {

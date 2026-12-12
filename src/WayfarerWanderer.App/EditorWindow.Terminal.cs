@@ -84,6 +84,7 @@ public sealed partial class EditorWindow
             }
         };
         FollowTerminal(panel, SettingsKept.Effective, null);
+        AttachTerminalLinks(panel);
         return panel;
     }
 

@@ -42,6 +42,7 @@ public sealed partial class EditorWindow
             tool.Console.View.Focus();
         };
         FollowTerminalView(tool.Console.View, SettingsKept.Effective, null, console: true);
+        AttachConsoleLinks(tool.Console);
         return tool;
     }
 
@@ -73,6 +74,7 @@ public sealed partial class EditorWindow
         tool.DropFrameRequested += frame => UnawaitedWork.Observe(DropFrameAsync(frame));
         AttachDebugValues(tool);
         FollowTerminalView(tool.Console.View, SettingsKept.Effective, null, console: true);
+        AttachConsoleLinks(tool.Console);
         return tool;
     }
 
