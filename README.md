@@ -15,8 +15,8 @@
   <a href="#development">Development</a>
 </p>
 
-<p align="center"><sub>Latest release: <a href="https://github.com/kzagoris/wayfarer-wanderer/releases/tag/v0.5.0"><b>0.5.0</b></a>
-(<a href="docs/releases/0.5.0.md">what's new</a>) · Windows, macOS (alpha), and Linux · <a href="#download">Download</a></sub></p>
+<p align="center"><sub>Latest release: <a href="https://github.com/kzagoris/wayfarer-wanderer/releases/tag/v0.6.0"><b>0.6.0</b></a>
+(<a href="docs/releases/0.6.0.md">what's new</a>) · Windows, macOS (alpha), and Linux · <a href="#download">Download</a></sub></p>
 
 ## Why Wayfarer
 
@@ -87,9 +87,11 @@ controller in sync, and renaming an `fx:id` or `#handler` updates both files tog
 
 IntelliJ GUI Designer forms (`.form`) open in Design, with Code and Split one click away, and are saved in IntelliJ's
 own format, so a project moves between IntelliJ and Wayfarer with no extra diff. **Add › GUI Form…** in a Java source
-folder makes the form and its bound class. Drag components from the Swing Palette onto the canvas (into a grid cell, or
-a new row or column), arrange them in the Component Tree, and set field names, text, combo box items and grid
-constraints in the Property editor. Each field name is written into the bound class as `private JButton runMe;`.
+folder makes the form and its bound class. Drag components from the Swing Palette onto the canvas (into a grid cell, a
+new row or column, or a span insert on `GridLayoutManager` and `GridBagLayout` panels), resize spans with cell-snapping
+handles, insert, split, delete, or drag row and column captions, arrange components in the Component Tree, and set field
+names, text, combo box items and grid constraints in the Property editor. Each field name is written into the bound
+class as `private JButton runMe;`.
 **Create Listener** adds a listener to the class's constructor, as an anonymous class or a lambda, and
 **Code › Generate › Form main()** writes the `main` that shows the form in a `JFrame`. The canvas is drawn headless
 in Metal by your project's JDK from a stand-in class, so the bound class's constructor, listeners and
@@ -379,9 +381,11 @@ the window.
   runs without a custom build task, and `app: "debug"` for debugger launches started by Wayfarer; external JDWP
   attaches do not inject the UI agent).
 
-Open **Settings › MCP Server** for ready-to-copy configuration snippets for Claude Code, Codex, Claude Desktop,
-and OpenCode pointing at your installed copy of Wayfarer (for example `wayfarer-wanderer` from the Linux
-archive installer, `./WayfarerWanderer-linux-x64.AppImage`, or `WayfarerWanderer.App`).
+Open **Settings › Agents** to detect installed coding agents (Claude Code, Claude Desktop, Codex, Copilot, Antigravity,
+Grok Build, OpenCode, Pi, and T3 Code) and connect them in one click with previewed config edits, or open
+**Settings › MCP Server** for ready-to-copy configuration snippets pointing at your installed copy of Wayfarer (for
+example `wayfarer-wanderer` from the Linux archive installer, `./WayfarerWanderer-linux-x64.AppImage`, or
+`WayfarerWanderer.App`).
 
 ### Themes and accessibility
 
@@ -412,7 +416,7 @@ Wayfarer focuses on the desktop IDE shell and delegates language intelligence an
 
 ### Download
 
-The current release is **0.5.0** ([release notes](docs/releases/0.5.0.md)). These links always fetch the latest
+The current release is **0.6.0** ([release notes](docs/releases/0.6.0.md)). These links always fetch the latest
 release.
 
 | | Linux x64 | Windows x64 | macOS Apple Silicon *(alpha)* |
