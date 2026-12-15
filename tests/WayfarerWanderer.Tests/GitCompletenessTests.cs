@@ -196,10 +196,10 @@ public sealed class GitCompletenessTests : IDisposable
             BranchesPanel branches = window.GitWindow.Log.Branches!;
             await branches.LoadAsync();
             await Wait.UntilAsync(() => branches.Worktrees.Count > 0);
-            Assert.Equal([side], branches.Worktrees.Select(w => w.Folder));
+            Assert.Equal([side], branches.Worktrees.Select(w => PathNames.Canonical(w.Folder)));
 
             WorktreesPopup popup = (await window.ShowWorktreesAsync())!;
-            Assert.Equal([side], popup.Rows.Select(r => r.Worktree.Folder));
+            Assert.Equal([side], popup.Rows.Select(r => PathNames.Canonical(r.Worktree.Folder)));
         }
         finally
         {
