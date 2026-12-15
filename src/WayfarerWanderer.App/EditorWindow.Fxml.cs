@@ -268,7 +268,8 @@ public sealed partial class EditorWindow
         RedrawComposePreview();
     }
 
-    /// <summary>A build ended or the project was read again: the previewer starts again on the new classes and classpath.</summary>
+    /// <summary>A build ended or the project was read again: the previewer starts again on the new classes and classpath.
+    /// After a build the Java server also takes the sources it generated.</summary>
     private void FollowFxmlBuilds(ProjectSession session)
     {
         void Built(bool succeeded)
@@ -278,7 +279,15 @@ public sealed partial class EditorWindow
                 PreviewsFollowBuild(succeeded);
             }
         }
-        session.BuildEnded += succeeded => UiThread.Post(() => Built(succeeded));
+        session.BuildEnded += succeeded => UiThread.Post(() =>
+        {
+            Built(succeeded);
+            // A build that failed has generated and compiled the modules before the one it stopped at.
+            if (Session == session && languageClients.GetValueOrDefault("java") is { HasExited: false } java)
+            {
+                UnawaitedWork.Observe(java.TakeGeneratedSourcesAsync());
+            }
+        });
         session.SnapshotChanged += () => Built(true);
     }
 

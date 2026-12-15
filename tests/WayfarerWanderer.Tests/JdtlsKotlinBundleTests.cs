@@ -156,7 +156,8 @@ public sealed class JdtlsKotlinBundleTests
 
     /// <summary>As Guava's build does: a module for Java 8 that compiles its sources again for Java 9 with module-info.java,
     /// another that uses sun.misc.Unsafe and unpacks the first one's sources, which only a package makes, and a Gradle
-    /// build of its own in a folder, which fails. The Java server finds no error in them that javac would not.</summary>
+    /// build of its own in a folder, which fails. As Dubbo's does: a Maven plugin, whose descriptor is made from compiled
+    /// classes, for --release 8 and with the JDK's own HTTP server. The Java server finds no error in them that javac would not.</summary>
     [Fact(SkipUnless = nameof(KotlinClassBridgeTests.RunLanguageAcceptance), SkipType = typeof(KotlinClassBridgeTests),
         Skip = "Set WAYFARER_LANGUAGE_ACCEPTANCE=1 and install JDT LS to run the Maven wrapper and the Java server.")]
     public async Task AMultiReleaseModuleCompilesAsMavenCompilesIt()
@@ -176,7 +177,7 @@ public sealed class JdtlsKotlinBundleTests
             static string Pom(string body) => "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion>" + body + "</project>";
             const string Parent = "<parent><groupId>example</groupId><artifactId>twice</artifactId><version>1</version></parent>";
             await Write("pom.xml", Pom("<groupId>example</groupId><artifactId>twice</artifactId><version>1</version><packaging>pom</packaging>"
-                + "<modules><module>base</module><module>user</module></modules>"
+                + "<modules><module>base</module><module>user</module><module>plugin</module></modules>"
                 + "<properties><maven.compiler.source>1.8</maven.compiler.source><maven.compiler.target>1.8</maven.compiler.target></properties>"));
             await Write("base/pom.xml", Pom(Parent + "<artifactId>base</artifactId><build><plugins><plugin><artifactId>maven-compiler-plugin</artifactId>"
                 + "<version>3.14.0</version><executions><execution><id>default-compile</id><configuration><excludes><exclude>module-info.java</exclude></excludes></configuration></execution>"
@@ -195,6 +196,11 @@ public sealed class JdtlsKotlinBundleTests
                 + "</configuration></execution></executions></plugin></plugins></build>"));
             string user = await Write("user/src/main/java/example/user/User.java",
                 "package example.user;\n\nclass User {\n    static sun.misc.Unsafe memory;\n    String name = example.base.Base.name();\n    int wrong = name;\n}\n");
+            string pluginPom = await Write("plugin/pom.xml", Pom(Parent + "<artifactId>twice-maven-plugin</artifactId><packaging>maven-plugin</packaging>"
+                + "<properties><maven.compiler.release>8</maven.compiler.release></properties>"
+                + "<build><plugins><plugin><artifactId>maven-plugin-plugin</artifactId><version>3.15.2</version></plugin></plugins></build>"));
+            string plugin = await Write("plugin/src/main/java/example/plugin/Served.java",
+                "package example.plugin;\n\nclass Served {\n    com.sun.net.httpserver.HttpServer server;\n    int wrong = \"text\";\n}\n");
             await Write("samples/gradle/settings.gradle", "throw new GradleException('not this project')\n");
             string sample = await Write("samples/gradle/build.gradle", "plugins { id 'java' }\n");
 
@@ -206,18 +212,77 @@ public sealed class JdtlsKotlinBundleTests
 
             // Each file's deliberate type error shows it was compiled, and is its only one.
             string All() => string.Join("\n", java.Diagnostics.SelectMany(file => file.Value.Select(d => $"{file.Key}: {d.Severity} {d.Message}")));
-            await Wait.UntilAsync(() => KotlinClassBridgeTests.Errors(java, twice).Length > 0 && KotlinClassBridgeTests.Errors(java, user).Length > 0,
-                "the Java server to compile both modules", All, TimeSpan.FromMinutes(3), cancel: cancel);
+            await Wait.UntilAsync(() => KotlinClassBridgeTests.Errors(java, twice).Length > 0 && KotlinClassBridgeTests.Errors(java, user).Length > 0
+                    && KotlinClassBridgeTests.Errors(java, plugin).Length > 0,
+                "the Java server to compile the modules", All, TimeSpan.FromMinutes(3), cancel: cancel);
             Assert.Contains("cannot convert from String to int", Assert.Single(KotlinClassBridgeTests.Errors(java, twice)), StringComparison.Ordinal);
             Assert.Contains("cannot convert from String to int", Assert.Single(KotlinClassBridgeTests.Errors(java, user)), StringComparison.Ordinal);
             Assert.Contains(java.Diagnostics[PathNames.Canonical(user)], d => d.Severity == JvmDiagnosticSeverity.Warning && d.Message.Contains("Unsafe", StringComparison.Ordinal));
+            Assert.Contains("cannot convert from String to int", Assert.Single(KotlinClassBridgeTests.Errors(java, plugin)), StringComparison.Ordinal);
             Assert.Empty(KotlinClassBridgeTests.Errors(java, userPom));
+            Assert.Empty(KotlinClassBridgeTests.Errors(java, pluginPom));
             Assert.Empty(KotlinClassBridgeTests.Errors(java, sample));
-            Assert.Equal(2, java.Diagnostics.Values.Sum(file => file.Count(d => d.Severity == JvmDiagnosticSeverity.Error)));
+            Assert.Equal(3, java.Diagnostics.Values.Sum(file => file.Count(d => d.Severity == JvmDiagnosticSeverity.Error)));
         }
         finally
         {
             await ProjectHosts.ReleaseAsync(root);
+            WorkspaceTrust.TakeBack(root);
+            TestFolders.Delete(root);
+        }
+    }
+
+    /// <summary>As Dubbo's own plugin does for its .proto files: a build writes sources in a folder the pom does not name,
+    /// and compiles them. Java sees them after that build, and in the next import; generated files the build did not
+    /// compile stay out.</summary>
+    [Fact(SkipUnless = nameof(JdtInstalled), Skip = "JDT LS is not installed (VS Code redhat.java or WAYFARER_JDTLS_HOME).")]
+    public async Task TheJavaServerTakesTheSourcesABuildGeneratedAndCompiled()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string root = TestFolders.Create("wayfarer jdtls generated ");
+        try
+        {
+            async Task<string> Write(string path, string text)
+            {
+                string full = Path.GetFullPath(Path.Combine(root, path));
+                Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+                await File.WriteAllTextAsync(full, text, cancel);
+                return full;
+            }
+            string pom = await Write("pom.xml", "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion><groupId>example</groupId>"
+                + "<artifactId>generated</artifactId><version>1</version><properties><maven.compiler.release>17</maven.compiler.release></properties></project>");
+            string main = await Write("src/main/java/example/Main.java",
+                "package example;\n\nclass Main {\n    example.made.Made made;\n    int wrong = \"text\";\n}\n");
+            WorkspaceTrust.Trust(root);
+            JvmToolchain none = new(null, null, null);
+            WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Maven, pom, none,
+                [new(".", "generated", root, [], new JvmClasspath([], [], []), none, none, none, [], [])]);
+            string[] Errors(JvmLanguageClient java) => KotlinClassBridgeTests.Errors(java, main);
+            string Said(JvmLanguageClient java) => string.Join("\n", java.Diagnostics.SelectMany(file => file.Value.Select(d => $"{file.Key}: {d.Message}")));
+
+            await using (JvmLanguageClient java = await JvmLanguageClient.StartAsync(root, "java", cancel, snapshot))
+            {
+                Assert.True(java.BundleProblem is null, java.BundleProblem);
+                await java.WaitUntilReadyAsync(cancel);
+                await Wait.UntilAsync(() => Errors(java).Length == 2, "Made to be missing", () => Said(java), TimeSpan.FromMinutes(2), cancel: cancel);
+
+                await Write("target/generated-sources/made/java/example/made/Made.java", "package example.made;\n\npublic class Made { int unused; }\n");
+                await Write("target/classes/example/made/Made.class", "Maven's");
+                await Write("target/generated-sources/sample/src/example/sample/Sample.java", "package example.sample;\n\nclass Sample { Missing missing; }\n");
+                await java.TakeGeneratedSourcesAsync(cancel);
+                await Wait.UntilAsync(() => Errors(java).Length == 1, "Made to be found", () => Said(java), TimeSpan.FromMinutes(1), cancel: cancel);
+            }
+            await using (JvmLanguageClient java = await JvmLanguageClient.StartAsync(root, "java", cancel, snapshot))
+            {
+                await java.WaitUntilReadyAsync(cancel);
+                await Wait.UntilAsync(() => Errors(java).Length > 0, "the Java server to compile Main.java", () => Said(java), TimeSpan.FromMinutes(2), cancel: cancel);
+                Assert.Contains("cannot convert from String to int", Assert.Single(Errors(java)), StringComparison.Ordinal);
+                Assert.Equal(1, java.Diagnostics.Values.Sum(file => file.Count(d => d.Severity == JvmDiagnosticSeverity.Error)));
+            }
+            Assert.Equal("Maven's", await File.ReadAllTextAsync(Path.Combine(root, "target", "classes", "example", "made", "Made.class"), cancel));
+        }
+        finally
+        {
             WorkspaceTrust.TakeBack(root);
             TestFolders.Delete(root);
         }

@@ -95,6 +95,11 @@ public sealed class MavenJvmBuildAdapter : JvmBuildAdapter
 {
     public override JvmBuildSystem BuildSystem => JvmBuildSystem.Maven;
 
+    /// <summary>The phase that leaves a module's classes as another uses them, as Gradle's <c>classes</c> does: the one
+    /// after <c>compile</c>, where plugins work on what was compiled (a Maven plugin's descriptor, without which a module
+    /// that runs that plugin in the same build fails; bytecode enhancement).</summary>
+    internal const string Classes = "process-classes";
+
     protected override string WrapperName => "mvnw";
 
     protected override string WindowsWrapperName => "mvnw.cmd";
@@ -123,7 +128,7 @@ public sealed class MavenJvmBuildAdapter : JvmBuildAdapter
         {
             arguments.Add("-P" + string.Join(',', profiles));
         }
-        arguments.Add(request.Task == "classes" ? "compile" : request.Task);
+        arguments.Add(request.Task == "classes" ? Classes : request.Task);
         arguments.AddRange(request.AdditionalArguments);
         return arguments;
     }
@@ -611,7 +616,7 @@ public static class ProjectBuildTasks
     {
         (ProjectBuildKind.Build, _) => ("classes", []),
         (_, JvmBuildSystem.Idea) => null,
-        (ProjectBuildKind.Rebuild, JvmBuildSystem.Maven) => ("clean", ["compile"]),
+        (ProjectBuildKind.Rebuild, JvmBuildSystem.Maven) => ("clean", [MavenJvmBuildAdapter.Classes]),
         (ProjectBuildKind.Rebuild, _) => ("clean", ["classes"]),
         (ProjectBuildKind.Clean, _) => ("clean", []),
         (ProjectBuildKind.Package, JvmBuildSystem.Maven) => ("package", []),

@@ -248,8 +248,9 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
 
     /// <summary>What <c>Jdtls/lifecycle-mapping-metadata.xml</c> has JDT LS do with a Maven module, counted up at each change
     /// to it: 1 gave it an output folder of its own (<c>Jdtls/OwnOutput.java</c>), 2 left Spotless to Maven, 3 put right
-    /// multi-release sources and JDK-internal classes, and left a failed copy or unpack of dependencies to Maven.</summary>
-    private const string MavenMapping = "3";
+    /// multi-release sources and JDK-internal classes, and left a failed copy or unpack of dependencies to Maven, 4 left it
+    /// a Maven plugin's descriptor too and took the sources a build had generated.</summary>
+    private const string MavenMapping = "4";
 
     /// <summary>Drops, once per <see cref="MavenMapping"/>, the workspace kept from an earlier one: JDT LS configures a Maven
     /// module only as it imports it, so one kept would go on as before (compiling into <c>target/classes</c>, say).</summary>
@@ -472,6 +473,23 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             catch (Exception error) when (error is OperationCanceledException or TimeoutException or IOException or InvalidOperationException)
             {
             }
+        }
+    }
+
+    /// <summary>Has JDT LS take the sources a Maven build has just generated and compiled, in folders only the plugin that
+    /// wrote them names (<c>Jdtls/GeneratedSources.java</c>). Where that fails Java goes on without them.</summary>
+    public async Task TakeGeneratedSourcesAsync(CancellationToken cancel = default)
+    {
+        if (language != "java" || bundles.Length == 0 || snapshot is not { BuildSystem: JvmBuildSystem.Maven }) return;
+        try
+        {
+            using CancellationTokenSource either = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancel);
+            await WaitUntilReadyAsync(either.Token).ConfigureAwait(false);
+            await RequestAsync("workspace/executeCommand",
+                new { command = "wayfarer.generatedSources", arguments = Array.Empty<string>() }, either.Token).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is OperationCanceledException or TimeoutException or IOException or InvalidOperationException or ObjectDisposedException)
+        {
         }
     }
 

@@ -1,13 +1,16 @@
 package wayfarer.jdtls;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
 import org.apache.maven.plugin.MojoExecution;
+import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.Path;
+import org.eclipse.jdt.core.IClasspathAttribute;
 import org.eclipse.jdt.core.IClasspathEntry;
 import org.eclipse.jdt.core.IJavaProject;
 import org.eclipse.jdt.core.JavaCore;
@@ -32,15 +35,14 @@ public final class OwnOutput extends AbstractProjectConfigurator implements IJav
     private static final String RELEASE = "release";
 
     /**
-     * m2e makes a JDK class outside the Java version's API (sun.misc.Unsafe) an error. javac only warns of it, unless
-     * the module compiles with --release, which hides such classes from it.
+     * m2e makes a JDK class outside the Java version's standard API (sun.misc.Unsafe, com.sun.net.httpserver) an error,
+     * where javac warns at most. One that --release hides from javac is not found here either, so it stays an error.
      */
     @Override
     public void configure(ProjectConfigurationRequest request, IProgressMonitor monitor) {
         IJavaProject java = JavaCore.create(request.mavenProjectFacade().getProject());
         if (java == null || !java.exists()) return;
-        boolean hidden = JavaCore.ENABLED.equals(java.getOption(JavaCore.COMPILER_RELEASE, true));
-        java.setOption(JavaCore.COMPILER_PB_FORBIDDEN_REFERENCE, hidden ? JavaCore.ERROR : JavaCore.WARNING);
+        java.setOption(JavaCore.COMPILER_PB_FORBIDDEN_REFERENCE, JavaCore.WARNING);
     }
 
     @Override
@@ -52,15 +54,36 @@ public final class OwnOutput extends AbstractProjectConfigurator implements IJav
             throws CoreException {
         compileOnceForTheOldestJava(request, classpath, monitor);
         IPath main = request.mavenProjectFacade().getOutputLocation();
+        addGeneratedSources(request.mavenProjectFacade().getProject(), main, classpath);
         for (IClasspathEntryDescriptor entry : classpath.getEntryDescriptors()) {
             if (entry.getEntryKind() != IClasspathEntry.CPE_SOURCE) continue;
             // None of its own means the module's, which is Maven's main one.
             IPath output = entry.getOutputLocation() != null ? entry.getOutputLocation() : main;
-            // At least /project/target/classes, and not moved already.
-            if (output == null || output.segmentCount() < 2) continue;
-            IPath parent = output.removeLastSegments(1);
-            if (FOLDER.equals(parent.lastSegment())) continue;
-            entry.setOutputLocation(parent.append(FOLDER).append(output.lastSegment()));
+            if (output != null) entry.setOutputLocation(own(output));
+        }
+    }
+
+    /** The Java server's own folder for what Maven compiles into {@code output}. */
+    static IPath own(IPath output) {
+        // At least /project/target/classes, and not moved already.
+        if (output.segmentCount() < 2) return output;
+        IPath parent = output.removeLastSegments(1);
+        return FOLDER.equals(parent.lastSegment()) ? output : parent.append(FOLDER).append(output.lastSegment());
+    }
+
+    /** The folders of generated sources an earlier build left, which m2e has not. */
+    private static void addGeneratedSources(IProject project, IPath main, IClasspathDescriptor classpath) throws CoreException {
+        if (main == null || main.segmentCount() < 3 || project.getLocation() == null) return;
+        List<IPath> taken = new ArrayList<>();
+        for (IClasspathEntryDescriptor entry : classpath.getEntryDescriptors())
+            if (entry.getEntryKind() == IClasspathEntry.CPE_SOURCE) taken.add(entry.getPath());
+        for (boolean test : new boolean[] { false, true }) {
+            for (IPath root : GeneratedSources.roots(project, main, test, taken)) {
+                IClasspathEntryDescriptor entry = classpath.addSourceEntry(root, test ? GeneratedSources.testOutput(main) : main, true);
+                entry.setClasspathAttribute(IClasspathAttribute.OPTIONAL, "true");
+                entry.setClasspathAttribute(IClasspathAttribute.IGNORE_OPTIONAL_PROBLEMS, "true");
+                if (test) entry.setClasspathAttribute(IClasspathAttribute.TEST, "true");
+            }
         }
     }
 

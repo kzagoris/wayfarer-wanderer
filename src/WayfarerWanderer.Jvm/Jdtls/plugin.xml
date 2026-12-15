@@ -8,6 +8,9 @@
       <delegateCommandHandler class="wayfarer.jdtls.ModuleReferences">
          <command id="wayfarer.moduleReferences"/>
       </delegateCommandHandler>
+      <delegateCommandHandler class="wayfarer.jdtls.GeneratedSources">
+         <command id="wayfarer.generatedSources"/>
+      </delegateCommandHandler>
    </extension>
    <extension point="org.eclipse.m2e.core.projectConfigurators">
       <configurator

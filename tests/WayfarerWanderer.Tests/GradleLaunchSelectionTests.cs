@@ -237,7 +237,7 @@ public sealed class GradleLaunchSelectionTests : IDisposable
         JvmPreparedLaunch prepared = await new JvmLaunch(runner).PrepareAsync(snapshot, tool, cancellationToken: TestContext.Current.CancellationToken);
 
         ProcessStartInfo build = Assert.Single(runner.Starts);
-        Assert.Contains("compile", build.ArgumentList);
+        Assert.Contains("process-classes", build.ArgumentList);
         Assert.DoesNotContain(build.ArgumentList, argument => argument is "spring-boot:run" or "exec:java" or "-pl");
         Assert.NotNull(prepared.Start);
         Assert.Equal(Path.Combine(javaHome, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java"), prepared.Start.FileName);

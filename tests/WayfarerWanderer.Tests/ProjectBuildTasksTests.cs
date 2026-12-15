@@ -12,8 +12,8 @@ public sealed class ProjectBuildTasksTests : IDisposable
     public void Dispose() => TestFolders.Delete(root);
 
     [Theory]
-    [InlineData(ProjectBuildKind.Build, JvmBuildSystem.Maven, "compile")]
-    [InlineData(ProjectBuildKind.Rebuild, JvmBuildSystem.Maven, "clean compile")]
+    [InlineData(ProjectBuildKind.Build, JvmBuildSystem.Maven, "process-classes")]
+    [InlineData(ProjectBuildKind.Rebuild, JvmBuildSystem.Maven, "clean process-classes")]
     [InlineData(ProjectBuildKind.Clean, JvmBuildSystem.Maven, "clean")]
     [InlineData(ProjectBuildKind.Package, JvmBuildSystem.Maven, "package")]
     [InlineData(ProjectBuildKind.Build, JvmBuildSystem.Gradle, "classes --console=plain")]

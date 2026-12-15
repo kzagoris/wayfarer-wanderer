@@ -214,7 +214,7 @@ public sealed class JvmRuntimeFoundationTests
                 snapshot,
                 new JvmLaunchConfiguration { Name = "Run", Module = ".", MainClass = "example.Main", BuildTask = "exec:java" });
             Assert.Equal(jdk, run.Environment["JAVA_HOME"]);
-            int compileIndex = run.ArgumentList.IndexOf("compile");
+            int compileIndex = run.ArgumentList.IndexOf("process-classes");
             int execIndex = run.ArgumentList.IndexOf("exec:java");
             Assert.True(compileIndex >= 0 && execIndex > compileIndex, string.Join(" ", run.ArgumentList));
 

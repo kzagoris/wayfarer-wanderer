@@ -360,9 +360,9 @@ public sealed class WrapperJvmLaunchAdapter : IJvmLaunchAdapter
             arguments.InsertRange(0, configuration.BuildArguments);
             if (task == "exec:java")
             {
-                // exec:java runs validate, not compile; without compile first, Maven would run stale classes in target/classes.
+                // exec:java runs validate, not compile; without the classes first, Maven would run stale classes in target/classes.
                 arguments.Insert(0, "exec:java");
-                task = "compile";
+                task = MavenJvmBuildAdapter.Classes;
             }
         }
         else
