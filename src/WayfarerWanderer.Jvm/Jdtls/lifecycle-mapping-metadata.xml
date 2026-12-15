@@ -17,6 +17,25 @@
         </configurator>
       </action>
     </pluginExecution>
+    <!-- The goals m2e runs as well (its own mapping), with a failure logged and not an error on the pom. -->
+    <pluginExecution>
+      <pluginExecutionFilter>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-dependency-plugin</artifactId>
+        <versionRange>[3.4,)</versionRange>
+        <goals>
+          <goal>copy</goal>
+          <goal>copy-dependencies</goal>
+          <goal>unpack</goal>
+          <goal>unpack-dependencies</goal>
+        </goals>
+      </pluginExecutionFilter>
+      <action>
+        <configurator>
+          <id>wayfarer.jdtls.dependencyFiles</id>
+        </configurator>
+      </action>
+    </pluginExecution>
     <!-- Spotless asks m2e to run it on every build: on JDT LS's own JDK its formatter can fail, which marks every module
          in error, and its apply goal would rewrite sources the editor holds. Maven runs it where the pom says. -->
     <pluginExecution>

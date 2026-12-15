@@ -151,6 +151,8 @@ public sealed class JvmLanguageConfiguration
 
     private object? Jdt(string? section, IReadOnlyList<Jdk>? jdks) => section switch
     {
+        "java.import.gradle.enabled" => ImportsWith(JvmBuildSystem.Gradle),
+        "java.import.maven.enabled" => ImportsWith(JvmBuildSystem.Maven),
         "java.import.gradle.java.home" => GradleJavaHome(),
         "java.import.gradle.arguments" => GradleArguments(jdks ?? (environment ?? JdkEnvironment.Current).All()),
         "java.configuration.runtimes" => snapshot?.BuildSystem switch
@@ -188,7 +190,11 @@ public sealed class JvmLanguageConfiguration
                 break;
             case { }:
                 IReadOnlyList<Jdk> table = jdks ?? (environment ?? JdkEnvironment.Current).All();
-                java["import"] = new { gradle = new { java = new { home = GradleJavaHome() }, arguments = GradleArguments(table) } };
+                java["import"] = new
+                {
+                    gradle = new { enabled = ImportsWith(JvmBuildSystem.Gradle), java = new { home = GradleJavaHome() }, arguments = GradleArguments(table) },
+                    maven = new { enabled = ImportsWith(JvmBuildSystem.Maven) },
+                };
                 java["configuration"] = new { runtimes = BuildRuntimes(table) };
                 break;
         }
@@ -200,6 +206,12 @@ public sealed class JvmLanguageConfiguration
             : new { enabled = true };
         return java;
     }
+
+    /// <summary>Whether the Java server imports <paramref name="system"/>'s projects. It looks for both tools' build files
+    /// in every folder, so a Gradle sample inside a Maven project (or the reverse) would be imported too: a build Wayfarer
+    /// shows no module of, whose failure would be the project's.</summary>
+    private bool ImportsWith(JvmBuildSystem system) =>
+        snapshot is not { BuildSystem: JvmBuildSystem.Maven or JvmBuildSystem.Gradle } || snapshot.BuildSystem == system;
 
     /// <summary>Buildship's Gradle arguments: the table's JDKs as installation paths, quoted where a path has a space;
     /// null for a Maven workspace or an empty table.</summary>

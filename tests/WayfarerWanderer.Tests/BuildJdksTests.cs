@@ -109,6 +109,10 @@ public sealed class BuildJdksTests : IDisposable
             Assert.Contains("JavaSE-17", runtime.ToString(), StringComparison.Ordinal);
             Assert.Contains(seventeen, runtime.ToString(), StringComparison.Ordinal);
             Assert.Empty((object[])configuration.Section("java.configuration.runtimes", [])!);
+
+            // A build of the other tool in some folder is not this project.
+            Assert.Equal(true, configuration.Section("java.import.gradle.enabled", table));
+            Assert.Equal(false, configuration.Section("java.import.maven.enabled", table));
         }
         finally
         {

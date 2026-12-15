@@ -154,6 +154,75 @@ public sealed class JdtlsKotlinBundleTests
         }
     }
 
+    /// <summary>As Guava's build does: a module for Java 8 that compiles its sources again for Java 9 with module-info.java,
+    /// another that uses sun.misc.Unsafe and unpacks the first one's sources, which only a package makes, and a Gradle
+    /// build of its own in a folder, which fails. The Java server finds no error in them that javac would not.</summary>
+    [Fact(SkipUnless = nameof(KotlinClassBridgeTests.RunLanguageAcceptance), SkipType = typeof(KotlinClassBridgeTests),
+        Skip = "Set WAYFARER_LANGUAGE_ACCEPTANCE=1 and install JDT LS to run the Maven wrapper and the Java server.")]
+    public async Task AMultiReleaseModuleCompilesAsMavenCompilesIt()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string root = TestFolders.Create("wayfarer jdtls multi release ");
+        try
+        {
+            JvmFixtures.Copy("maven", root);
+            async Task<string> Write(string path, string text)
+            {
+                string full = Path.GetFullPath(Path.Combine(root, path));
+                Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+                await File.WriteAllTextAsync(full, text, cancel);
+                return full;
+            }
+            static string Pom(string body) => "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion>" + body + "</project>";
+            const string Parent = "<parent><groupId>example</groupId><artifactId>twice</artifactId><version>1</version></parent>";
+            await Write("pom.xml", Pom("<groupId>example</groupId><artifactId>twice</artifactId><version>1</version><packaging>pom</packaging>"
+                + "<modules><module>base</module><module>user</module></modules>"
+                + "<properties><maven.compiler.source>1.8</maven.compiler.source><maven.compiler.target>1.8</maven.compiler.target></properties>"));
+            await Write("base/pom.xml", Pom(Parent + "<artifactId>base</artifactId><build><plugins><plugin><artifactId>maven-compiler-plugin</artifactId>"
+                + "<version>3.14.0</version><executions><execution><id>default-compile</id><configuration><excludes><exclude>module-info.java</exclude></excludes></configuration></execution>"
+                + "<execution><id>compile-java9</id><phase>compile</phase><goals><goal>compile</goal></goals><configuration><release>9</release>"
+                + "<compileSourceRoots><compileSourceRoot>${project.basedir}/src/main/java</compileSourceRoot></compileSourceRoots>"
+                + "<multiReleaseOutput>true</multiReleaseOutput></configuration></execution></executions></plugin></plugins></build>"));
+            await Write("base/src/main/java/module-info.java", "module example.base {\n  exports example.base;\n}\n");
+            string twice = await Write("base/src/main/java/example/base/Base.java",
+                "package example.base;\n\npublic class Base {\n    public static String name() { return \"base\"; }\n"
+                + "    int wrong = name();\n}\n");
+            string userPom = await Write("user/pom.xml", Pom(Parent + "<artifactId>user</artifactId>"
+                + "<dependencies><dependency><groupId>example</groupId><artifactId>base</artifactId><version>1</version></dependency></dependencies>"
+                + "<build><plugins><plugin><artifactId>maven-dependency-plugin</artifactId><version>3.8.1</version><executions><execution><id>unpack-base</id>"
+                + "<phase>generate-resources</phase><goals><goal>unpack-dependencies</goal></goals><configuration><includeArtifactIds>base</includeArtifactIds>"
+                + "<classifier>sources</classifier><type>java-source</type><outputDirectory>${project.build.directory}/base-sources</outputDirectory>"
+                + "</configuration></execution></executions></plugin></plugins></build>"));
+            string user = await Write("user/src/main/java/example/user/User.java",
+                "package example.user;\n\nclass User {\n    static sun.misc.Unsafe memory;\n    String name = example.base.Base.name();\n    int wrong = name;\n}\n");
+            await Write("samples/gradle/settings.gradle", "throw new GradleException('not this project')\n");
+            string sample = await Write("samples/gradle/build.gradle", "plugins { id 'java' }\n");
+
+            WorkspaceTrust.Trust(root);
+            WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(root, 1, cancel);
+            await using JvmLanguageClient java = await JvmLanguageClient.StartAsync(root, "java", cancel, snapshot);
+            Assert.True(java.BundleProblem is null, java.BundleProblem);
+            await java.WaitUntilReadyAsync(cancel);
+
+            // Each file's deliberate type error shows it was compiled, and is its only one.
+            string All() => string.Join("\n", java.Diagnostics.SelectMany(file => file.Value.Select(d => $"{file.Key}: {d.Severity} {d.Message}")));
+            await Wait.UntilAsync(() => KotlinClassBridgeTests.Errors(java, twice).Length > 0 && KotlinClassBridgeTests.Errors(java, user).Length > 0,
+                "the Java server to compile both modules", All, TimeSpan.FromMinutes(3), cancel: cancel);
+            Assert.Contains("cannot convert from String to int", Assert.Single(KotlinClassBridgeTests.Errors(java, twice)), StringComparison.Ordinal);
+            Assert.Contains("cannot convert from String to int", Assert.Single(KotlinClassBridgeTests.Errors(java, user)), StringComparison.Ordinal);
+            Assert.Contains(java.Diagnostics[PathNames.Canonical(user)], d => d.Severity == JvmDiagnosticSeverity.Warning && d.Message.Contains("Unsafe", StringComparison.Ordinal));
+            Assert.Empty(KotlinClassBridgeTests.Errors(java, userPom));
+            Assert.Empty(KotlinClassBridgeTests.Errors(java, sample));
+            Assert.Equal(2, java.Diagnostics.Values.Sum(file => file.Count(d => d.Severity == JvmDiagnosticSeverity.Error)));
+        }
+        finally
+        {
+            await ProjectHosts.ReleaseAsync(root);
+            WorkspaceTrust.TakeBack(root);
+            TestFolders.Delete(root);
+        }
+    }
+
     [Fact]
     public void TheNewestLombokIsTakenAndOnlyWhereTheProjectUsesIt()
     {

@@ -15,6 +15,10 @@
             id="wayfarer.jdtls.ownOutput"
             name="Wayfarer output folders"
             secondaryTo="org.eclipse.m2e.jdt.javaConfigurator"/>
+      <configurator
+            class="wayfarer.jdtls.DependencyFiles"
+            id="wayfarer.jdtls.dependencyFiles"
+            name="Wayfarer dependency files"/>
    </extension>
    <extension point="org.eclipse.m2e.core.lifecycleMappingMetadataSource"/>
 </plugin>

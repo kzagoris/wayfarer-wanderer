@@ -32,9 +32,19 @@ internal static class JdtlsKotlinBundle
         {
             if (File.Exists(jar)) return jar;
             string classes = Path.Combine(work, "classes");
+            // Maven's own classes, which m2e's name, are jars inside its runtime bundle, where javac does not look.
+            string maven = Directory.CreateDirectory(Path.Combine(work, "maven")).FullName;
+            using (ZipArchive runtime = ZipFile.OpenRead(Directory.GetFiles(plugins, "org.eclipse.m2e.maven.runtime_*.jar").Single()))
+            {
+                foreach (ZipArchiveEntry inner in runtime.Entries.Where(entry => entry.Name.StartsWith("maven-", StringComparison.Ordinal)
+                    && entry.Name.EndsWith(".jar", StringComparison.Ordinal)))
+                {
+                    inner.ExtractToFile(Path.Combine(maven, inner.Name));
+                }
+            }
             string javac = Javac();
             ProcessResult compiled = await new ChildProcessRunner().RunAsync(ChildProcesses.Command(javac,
-                ["--release", "21", "-nowarn", "-d", classes, "-cp", Path.Combine(plugins, "*"),
+                ["--release", "21", "-nowarn", "-d", classes, "-cp", Path.Combine(plugins, "*") + Path.PathSeparator + Path.Combine(maven, "*"),
                  .. inputs.Where(path => path.EndsWith(".java", StringComparison.Ordinal))], work), cancellationToken: cancel).ConfigureAwait(false);
             if (compiled.ExitCode != 0)
                 throw new InvalidOperationException("Could not build the JDT LS Kotlin class extension: " +

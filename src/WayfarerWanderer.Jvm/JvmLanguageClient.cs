@@ -247,8 +247,9 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     }
 
     /// <summary>What <c>Jdtls/lifecycle-mapping-metadata.xml</c> has JDT LS do with a Maven module, counted up at each change
-    /// to it: 1 gave it an output folder of its own (<c>Jdtls/OwnOutput.java</c>), 2 left Spotless to Maven.</summary>
-    private const string MavenMapping = "2";
+    /// to it: 1 gave it an output folder of its own (<c>Jdtls/OwnOutput.java</c>), 2 left Spotless to Maven, 3 put right
+    /// multi-release sources and JDK-internal classes, and left a failed copy or unpack of dependencies to Maven.</summary>
+    private const string MavenMapping = "3";
 
     /// <summary>Drops, once per <see cref="MavenMapping"/>, the workspace kept from an earlier one: JDT LS configures a Maven
     /// module only as it imports it, so one kept would go on as before (compiling into <c>target/classes</c>, say).</summary>

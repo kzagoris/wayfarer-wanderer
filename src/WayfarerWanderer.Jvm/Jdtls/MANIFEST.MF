@@ -8,5 +8,6 @@ Require-Bundle: org.eclipse.core.runtime,
  org.eclipse.jdt.core,
  org.eclipse.jdt.ls.core,
  org.eclipse.m2e.core,
+ org.eclipse.m2e.maven.runtime,
  org.eclipse.m2e.jdt
 Bundle-RequiredExecutionEnvironment: JavaSE-21
