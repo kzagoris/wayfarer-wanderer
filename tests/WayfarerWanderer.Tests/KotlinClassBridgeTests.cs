@@ -105,7 +105,7 @@ public sealed class KotlinClassBridgeTests
             await File.WriteAllTextAsync(user, "package addon;\n\nfinal class Addon {\n    example.Greeting greeting;\n    int wrong = \"\";\n}\n", cancel);
             WorkspaceTrust.Trust(root);
             WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(root, 1, cancel);
-            Assert.Equal([Path.Combine(root, "addon"), Path.Combine(root, "library")],
+            Assert.Equal([Path.Combine(root, "addon"), Path.Combine(root, "library"), "main"],
                 JdtModuleReferences.Arguments(snapshot with { Modules = [snapshot.Module("addon")!, snapshot.Module("library")!] }));
 
             await using JvmLanguageClient java = await JvmLanguageClient.StartAsync(root, "java", cancel, snapshot);
@@ -120,6 +120,53 @@ public sealed class KotlinClassBridgeTests
             async Task OnlyTheTypeErrorAsync() =>
                 await Wait.UntilAsync(() => Errors(java, user) is [var only] && only.Contains("cannot convert from String to int", StringComparison.Ordinal),
                     "Java to resolve the project only compiled against", () => string.Join("; ", Errors(java, user)), TimeSpan.FromMinutes(2), cancel: cancel);
+        }
+        finally
+        {
+            await ProjectHosts.ReleaseAsync(root);
+            WorkspaceTrust.TakeBack(root);
+            TestFolders.Delete(root);
+        }
+    }
+
+    /// <summary>Tests that use another module's test output see its test classes with no build of them, and main code still
+    /// does not.</summary>
+    [Fact(SkipUnless = nameof(RunLanguageAcceptance), Skip = "Set WAYFARER_LANGUAGE_ACCEPTANCE=1 and install JDT LS to run the Gradle wrapper and the Java server.")]
+    public async Task JavaResolvesAnotherGradleModulesTestsFromTheTestsThatUseThem()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string root = TestFolders.Create("wayfarer gradle test output ");
+        try
+        {
+            JvmFixtures.Copy("gradle", root);
+            await File.AppendAllTextAsync(Path.Combine(root, "settings.gradle.kts"), "\ninclude(\"core\", \"gui\")\n", cancel);
+            async Task<string> WriteAsync(string file, string text)
+            {
+                string path = Path.Combine(root, file);
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                await File.WriteAllTextAsync(path, text, cancel);
+                return path;
+            }
+            await WriteAsync("core/build.gradle.kts", "plugins { `java-library` }\n");
+            await WriteAsync("core/src/main/java/core/Core.java", "package core;\n\npublic class Core {\n}\n");
+            await WriteAsync("core/src/test/java/core/CoreTestBase.java", "package core;\n\npublic class CoreTestBase {\n    protected Core core;\n}\n");
+            await WriteAsync("gui/build.gradle.kts", "plugins { `java-library` }\nevaluationDependsOn(\":core\")\ndependencies {\n    implementation(project(\":core\"))\n"
+                + "    testImplementation(rootProject.project(\":core\").extensions.getByType<SourceSetContainer>()[\"test\"].output)\n}\n");
+            string main = await WriteAsync("gui/src/main/java/gui/Gui.java", "package gui;\n\nclass Gui {\n    core.Core fine;\n    core.CoreTestBase wrong;\n}\n");
+            string test = await WriteAsync("gui/src/test/java/gui/GuiTest.java",
+                "package gui;\n\nclass GuiTest extends core.CoreTestBase {\n    core.Core same = core;\n    int wrong = \"\";\n}\n");
+            WorkspaceTrust.Trust(root);
+            WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(root, 1, cancel);
+            string gui = Path.Combine(root, "gui"), core = Path.Combine(root, "core");
+            Assert.Equal([gui, core, "main", gui, core, "test"], JdtModuleReferences.Arguments(snapshot with { Modules = [snapshot.Module("gui")!, snapshot.Module("core")!] }));
+
+            await using JvmLanguageClient java = await JvmLanguageClient.StartAsync(root, "java", cancel, snapshot);
+            Assert.Null(java.BundleProblem);
+            await java.WaitUntilReadyAsync(cancel);
+            await Wait.UntilAsync(() => Errors(java, test) is [var only] && only.Contains("cannot convert from String to int", StringComparison.Ordinal),
+                "Java to resolve the other module's test class", () => string.Join("; ", Errors(java, test)), TimeSpan.FromMinutes(2), cancel: cancel);
+            await Wait.UntilAsync(() => Errors(java, main) is [var only] && only.Contains("CoreTestBase", StringComparison.Ordinal),
+                "main code to see the module and not its tests", () => string.Join("; ", Errors(java, main)), TimeSpan.FromMinutes(2), cancel: cancel);
         }
         finally
         {
