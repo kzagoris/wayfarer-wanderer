@@ -1,6 +1,6 @@
 ---
 name: wayfarer-release
-description: Publish a Wayfarer Wanderer release through the Release workflow, write its user-facing notes from git history, bring the README (version, downloads, features, pictures) up to a release, verify published downloads, deploy the website, or draft a release tweet and card image.
+description: Publish a Wayfarer Wanderer release through the Release workflow, write its user-facing notes from git history, bring the README (version, downloads, features, pictures) up to a release, verify published downloads, deploy the website, or announce a release (the LinkedIn post, the tweet and the card PNG).
 ---
 
 Work from the repository root on `main`. For notes alone, do the notes step. For a release, do every step: a release
@@ -121,20 +121,63 @@ new version and release links:
 This runs `hugo --minify && cf deploy ./public` using `site/cloudflare.config.ts`. Verify the live site at
 `https://wayfarer-wanderer-ide.net` shows `X.Y.Z`.
 
-## Tweet
+## Announcement
 
-After the release and site are live, draft a release tweet and a `1600×900` release card PNG (drafts only; never post
-automatically):
+After the release and site are live, draft a LinkedIn post, a tweet and one card PNG for both. Drafts only: the user
+posts them.
 
-- **Voice and rules:** read `../tweet-space/AGENTS.md`, `../tweet-space/tweets.md`, and the skills under
-  `../tweet-space/.agents/skills/` (`social`, `twitter-algorithm-optimizer`, `humanizer`). Match the author's voice in
-  `tweets.md` (direct, developer-to-developer, no hype, no em dashes, no emoji bullets) and keep each draft under 280
-  characters with specific tool/feature names up front.
-- **Formatting:** wrap every draft and the first reply in plain fenced ` ```text ` code blocks (never Markdown
-  blockquotes). Keep external links (`https://wayfarer-wanderer-ide.net` and the GitHub release URL) in the first reply
-  rather than the main post.
-- **Release card PNG:** render a `1600×900` `.png` to `artifacts/release-X.Y.Z/wayfarer-X.Y.Z-tweet.png` using headless
-  `chromium --headless --disable-gpu --no-sandbox --hide-scrollbars --window-size=1600,900 --screenshot=...` from an
-  HTML card matching `site/static/img/og-card.png` (Deep Teal `#103D40`, dark night `#071316`, Amber `#FFBE50`, the
-  Wayfarer SVG mark, `vX.Y.Z` badge, headline highlights, and real screenshots from `docs/readme/` or
-  `site/static/img/` embedded as base64 data URIs). Read the PNG to check layout and legibility before presenting it.
+**Pick the story first.** One change carries the post, the tweet and the card: the one a Java or Kotlin developer who has
+never heard of Wayfarer would care about, stated as the problem it solves. The rest of the release stays in the notes.
+If nothing in a release passes that test (a patch, a round of fixes), say so and draft only the tweet.
+
+The reason is the record so far: the launch post (7 December 2026) opened with "I teach Java, and IntelliJ IDEA was
+always too heavy for student laptops" and reached 18,531 impressions; the 0.6.0 post six days later opened with "🚀
+Wayfarer Wanderer 0.6.0 just dropped" and a feature list, and had 138 after two days. A launch is news only once, so
+don't expect its number again, but open like the first post. When the user shares figures for a later post, add them here.
+
+**Voice.** Read `AGENTS.md`, `tweets.md` and the `social` and `humanizer` skills under `.agents/skills/` in the
+`tweet-space` checkout (`../tweet-space`, or `~/tweet-space` on Windows). Write as the author does in `tweets.md`: first
+person, direct, no hype, no em dashes, no emoji. Personal facts come from `tweets.md` or the user; when the story needs
+one that is in neither (what a student said, how a class went), ask for it instead of making it up.
+
+**LinkedIn post**, 600 to 1,200 characters:
+
+1. The first two lines, about 210 characters, are all a reader sees before "…more". They hold the problem or the
+   experience and make sense without knowing the project. The product name, version and feature names come later.
+2. What was built and how it behaves, in short paragraphs rather than a bulleted feature list.
+3. One limit or rough edge, when the notes or `docs/todo.md` have one that matters to this story.
+4. The version, that it is free and MIT-licensed, and one question that a reader could answer from their own work.
+
+Give two openings for the user to choose between. The links go in the first comment. Suggest a slot from Tuesday to
+Thursday morning, and being around to answer the first comments.
+
+**Tweet:** the same story under 280 characters, with the links (`https://wayfarer-wanderer-ide.net` and the GitHub
+release URL) in the first reply.
+
+Put the post, each opening, the tweet, the first comment and the first reply in their own ` ```text ` blocks, never
+Markdown blockquotes.
+
+**Card PNG:** one headline and one real screenshot, readable at phone width.
+
+- Copy [`card.html`](card.html) to `artifacts/release-X.Y.Z/card.html` and replace every `{{…}}`. The headline says what
+  the reader can now do, in two lines of at most 30 characters. Leave the template's layout alone: feature bullets,
+  extra panels and captions are what made the 0.5.0 and 0.6.0 cards unreadable in the feed.
+- The screenshot shows the story's change in the running app: a picture from `docs/readme/` when one does, otherwise a
+  new one rendered as the README step's Pictures describes. Never draw the UI in HTML. Set `--shot-width`,
+  `--shot-left` and `--shot-up` to crop to the part that matters.
+- Render it from the repository root. `$browser` is `chromium` on Linux and
+  `"/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"` in Git Bash on Windows; `$root` is the checkout's
+  absolute path (`pwd`, or `pwd -W` on Windows). The window is taller than the card because headless browsers can leave
+  a blank band at the bottom, so the crop to 1600×900 is part of the render:
+
+  ```sh
+  dir="$root/artifacts/release-$version"
+  "$browser" --headless=new --disable-gpu --hide-scrollbars --force-device-scale-factor=1 --allow-file-access-from-files \
+    --user-data-dir="$dir/browser" --virtual-time-budget=3000 --window-size=1600,1100 --screenshot="$dir/card-full.png" "file:///${dir#/}/card.html"
+  uv run --no-project --with pillow python -c "import sys; from PIL import Image; Image.open(sys.argv[1]).convert('RGB').crop((0, 0, 1600, 900)).save(sys.argv[2], optimize=True)" \
+    "$dir/card-full.png" "$dir/wayfarer-$version-card.png"
+  ```
+
+- Read the PNG at full size and again scaled to 400 pixels wide. Done means the headline and the subject of the
+  screenshot are both clear at 400, no `{{` is left, and nothing private shows. Then delete `card-full.png` and
+  `browser/`, and send the user the PNG with the drafts, plus one line of alt text for it.

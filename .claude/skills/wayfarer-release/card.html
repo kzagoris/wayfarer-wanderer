@@ -1,0 +1,41 @@
+<!doctype html>
+<!-- The 1600×900 release card. Copy to artifacts/release-X.Y.Z/card.html (the paths below are relative to there) and
+     replace every {{…}}. Filling and rendering it: the Announcement step in SKILL.md. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: "Archivo"; font-weight: 100 900; src: url("../../site/static/fonts/archivo-latin.woff2") format("woff2"); }
+  @font-face { font-family: "Geist"; font-weight: 100 900; src: url("../../site/static/fonts/geist-latin.woff2") format("woff2"); }
+  @font-face { font-family: "Geist Mono"; font-weight: 100 900; src: url("../../site/static/fonts/geist-mono-latin.woff2") format("woff2"); }
+  :root {
+    /* Which part of the screenshot shows: its width on the card, then how far it is pulled left and up. */
+    --shot-width: 1456px; --shot-left: 0px; --shot-up: 0px;
+    --night: #071316; --teal: #103D40; --line: #2A4549; --fog: #A9BDBF; --snow: #F1F6F6; --amber: #FFBE50;
+  }
+  * { margin: 0; box-sizing: border-box; }
+  html { background: var(--night); }
+  body { position: relative; width: 1600px; height: 900px; overflow: hidden; color: var(--snow); font-family: "Geist", sans-serif;
+         background: radial-gradient(1200px 700px at 15% 0%, var(--teal), var(--night)); -webkit-font-smoothing: antialiased; }
+  .brand { position: absolute; left: 72px; right: 72px; top: 48px; display: flex; align-items: center; gap: 18px; font-size: 32px; font-weight: 600; }
+  .brand svg { width: 60px; height: 60px; }
+  .brand .version { padding: 5px 16px; border: 1.5px solid var(--amber); border-radius: 99px; font: 500 24px "Geist Mono", monospace; color: var(--amber); }
+  .brand .what { margin-left: auto; font-size: 28px; font-weight: 450; color: var(--fog); }
+  h1 { position: absolute; left: 72px; right: 72px; top: 144px; font: 800 92px/1 "Archivo", sans-serif; letter-spacing: -0.035em; }
+  h1 em { font-style: normal; color: var(--amber); }
+  .shot { position: absolute; left: 72px; top: 372px; width: 1456px; height: 560px; overflow: hidden; border-radius: 18px 18px 0 0;
+          box-shadow: 0 0 0 2px var(--line), 0 0 90px rgb(0 0 0 / 0.6); }
+  .shot img { display: block; width: var(--shot-width); height: auto; margin: calc(-1 * var(--shot-up)) 0 0 calc(-1 * var(--shot-left)); max-width: none; }
+</style>
+</head>
+<body>
+  <div class="brand">
+    <svg viewBox="0 0 100 100" aria-hidden="true"><rect width="100" height="100" rx="22" fill="#103D40"/><path fill="#FFBE50" d="M12 29h14l7 32 12-24h9l7 20 13-39 15-7-23 68H54l-6-23-12 23H24z"/></svg>
+    <span>Wayfarer Wanderer</span>
+    <span class="version">{{X.Y.Z}}</span>
+    <span class="what">Free, open-source Java and Kotlin IDE</span>
+  </div>
+  <h1>{{First line}}<br><em>{{second line}}</em></h1>
+  <div class="shot"><img src="{{../../docs/readme/picture.webp}}" alt=""></div>
+</body>
+</html>
