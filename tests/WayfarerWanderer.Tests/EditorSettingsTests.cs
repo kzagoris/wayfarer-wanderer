@@ -16,7 +16,7 @@ public sealed class EditorSettingsTests
     [AvaloniaFact]
     public async Task TheEditorFollowsSettingsEditorPageAndEachFileKeepsItsOwnWrap()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-editor-settings-").FullName;
+        string root = TestFolders.Create("wayfarer-editor-settings-");
         var window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -79,12 +79,7 @@ public sealed class EditorSettingsTests
             // XML is markup whose tags typing closes, and its tags fold as it opens while Code Folding says so.
             window.OpenSource(pom);
             Assert.Equal(MarkupKind.Xml, window.Editor.Markup);
-            Stopwatch waited = Stopwatch.StartNew();
-            while (window.Editor.Decorations.FoldRegions.Count == 0 && waited.Elapsed < TimeSpan.FromSeconds(30))
-            {
-                await Task.Delay(20, TestContext.Current.CancellationToken);
-                Dispatcher.UIThread.RunJobs();
-            }
+            await Wait.UntilAsync(() => window.Editor.Decorations.FoldRegions.Count > 0);
             Assert.NotEmpty(window.Editor.Decorations.FoldRegions);
             Assert.All(window.Editor.Decorations.FoldRegions.Where(r => r.Kind == FoldKind.Tag), r => Assert.True(r.Folded));
             window.OpenSource(code);
@@ -94,7 +89,7 @@ public sealed class EditorSettingsTests
         {
             window.SettingsKept.Update(_ => new AppSettings());
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -145,7 +140,7 @@ public sealed class EditorSettingsTests
     [AvaloniaFact]
     public void VsCodesZoomKeysChangeTheEditorsFontInTheEditor()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-zoom-keys-").FullName;
+        string root = TestFolders.Create("wayfarer-zoom-keys-");
         AppActions.Choose(KeymapPreset.VSCode, new Dictionary<string, string[]>());
         var window = EditorApplication.CreateWindow(null);
         window.Show();
@@ -181,7 +176,7 @@ public sealed class EditorSettingsTests
             AppActions.Choose(KeymapPreset.VisualStudio, new Dictionary<string, string[]>());
             window.SettingsKept.Update(_ => new AppSettings());
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 }

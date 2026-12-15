@@ -12,7 +12,7 @@ public sealed class LanguageServerDownloadsTests
     [Fact]
     public void JdtlsInstallsNewestPicksHighestVersionWithLauncherJar()
     {
-        string folder = Directory.CreateTempSubdirectory("wayfarer jdtls ").FullName;
+        string folder = TestFolders.Create("wayfarer jdtls ");
         try
         {
             foreach (string version in new[] { "1.9.0", "1.63.0", "2.0.0", "not-a-version" })
@@ -27,7 +27,7 @@ public sealed class LanguageServerDownloadsTests
             }
             Assert.Equal(Path.Combine(folder, "1.63.0"), JdtlsInstalls.Newest(folder));
         }
-        finally { Directory.Delete(folder, recursive: true); }
+        finally { TestFolders.Delete(folder); }
     }
 
     [Fact]
@@ -110,7 +110,7 @@ public sealed class LanguageServerDownloadsTests
     [Fact]
     public async Task KotlinUpdateAlsoChecksTheBuildNumberOfAnExternalInstall()
     {
-        string home = Directory.CreateTempSubdirectory("wayfarer external kotlin ").FullName;
+        string home = TestFolders.Create("wayfarer external kotlin ");
         try
         {
             File.WriteAllText(Path.Combine(home, "build.txt"), "ILS-271.3588.0\n");
@@ -124,13 +124,13 @@ public sealed class LanguageServerDownloadsTests
                 LanguageServerCatalogue.LatestKotlinAsync(http, expiredHome: home, cancel: TestContext.Current.CancellationToken));
             Assert.Contains("newer than 271.3588.0", error.Message, StringComparison.Ordinal);
         }
-        finally { Directory.Delete(home, recursive: true); }
+        finally { TestFolders.Delete(home); }
     }
 
     [Fact]
     public async Task DownloadAsyncVerifiesAndUnpacksJdtlsTarGz()
     {
-        string temp = Directory.CreateTempSubdirectory("wayfarer lsp dl ").FullName;
+        string temp = TestFolders.Create("wayfarer lsp dl ");
         try
         {
             byte[] archive = BuildTarGz([("plugins/org.eclipse.equinox.launcher_1.7.0.jar", "jar-bytes")]);
@@ -147,13 +147,13 @@ public sealed class LanguageServerDownloadsTests
             Assert.True(JdtlsInstalls.IsInstall(installed));
             Assert.Equal(installed, JdtlsInstalls.Newest(Path.Combine(temp, "jdtls")));
         }
-        finally { Directory.Delete(temp, recursive: true); }
+        finally { TestFolders.Delete(temp); }
     }
 
     [Fact]
     public async Task DownloadAsyncFetchesChecksumAndUnpacksKotlinZip()
     {
-        string temp = Directory.CreateTempSubdirectory("wayfarer kotlin dl ").FullName;
+        string temp = TestFolders.Create("wayfarer kotlin dl ");
         try
         {
             string launcherRel = OperatingSystem.IsWindows() ? "kotlin-server/bin/intellij-server.exe" : "kotlin-server/bin/intellij-server";
@@ -176,13 +176,13 @@ public sealed class LanguageServerDownloadsTests
             Assert.True(File.Exists(KotlinServerInstalls.Launcher(installed)));
             Assert.Equal(installed, KotlinServerInstalls.Newest(Path.Combine(temp, "kotlin-lsp")));
         }
-        finally { Directory.Delete(temp, recursive: true); }
+        finally { TestFolders.Delete(temp); }
     }
 
     [Fact]
     public async Task DownloadAsyncRejectsSha256Mismatch()
     {
-        string temp = Directory.CreateTempSubdirectory("wayfarer lsp badsha ").FullName;
+        string temp = TestFolders.Create("wayfarer lsp badsha ");
         try
         {
             byte[] archive = BuildTarGz([("plugins/org.eclipse.equinox.launcher_1.7.0.jar", "jar-bytes")]);
@@ -198,13 +198,13 @@ public sealed class LanguageServerDownloadsTests
             Assert.Null(JdtlsInstalls.Newest(Path.Combine(temp, "jdtls")));
             Assert.Empty(Directory.GetFiles(Path.Combine(temp, "downloads"), "*.part"));
         }
-        finally { Directory.Delete(temp, recursive: true); }
+        finally { TestFolders.Delete(temp); }
     }
 
     [Fact]
     public async Task DownloadAsyncFollowsAllowedRedirectAndRejectsUnlistedRedirectHost()
     {
-        string temp = Directory.CreateTempSubdirectory("wayfarer lsp redir ").FullName;
+        string temp = TestFolders.Create("wayfarer lsp redir ");
         try
         {
             string launcherRel = OperatingSystem.IsWindows() ? "bin/intellij-server.exe" : "bin/intellij-server";
@@ -234,13 +234,13 @@ public sealed class LanguageServerDownloadsTests
                 Assert.DoesNotContain(evilTarget, evilHandler.Requested);
             }
         }
-        finally { Directory.Delete(temp, recursive: true); }
+        finally { TestFolders.Delete(temp); }
     }
 
     [Fact]
     public async Task DownloadAsyncWrapsChecksumNetworkFailureInLanguageServerDownloadFailed()
     {
-        string temp = Directory.CreateTempSubdirectory("wayfarer lsp offline ").FullName;
+        string temp = TestFolders.Create("wayfarer lsp offline ");
         try
         {
             Uri archiveUri = new("https://download.jetbrains.com/language-server/kotlin-server/271.3588.0/kotlin.zip");
@@ -252,13 +252,13 @@ public sealed class LanguageServerDownloadsTests
             await Assert.ThrowsAsync<LanguageServerDownloadFailed>(() =>
                 downloader.DownloadAsync(spec, cancel: TestContext.Current.CancellationToken));
         }
-        finally { Directory.Delete(temp, recursive: true); }
+        finally { TestFolders.Delete(temp); }
     }
 
     [Fact]
     public async Task CancellingFirstCallerDoesNotAbortSecondCallerSharingDownload()
     {
-        string temp = Directory.CreateTempSubdirectory("wayfarer lsp shared ").FullName;
+        string temp = TestFolders.Create("wayfarer lsp shared ");
         try
         {
             byte[] archive = BuildTarGz([("plugins/org.eclipse.equinox.launcher_1.7.0.jar", "jar-bytes")]);
@@ -286,7 +286,7 @@ public sealed class LanguageServerDownloadsTests
             Assert.True(JdtlsInstalls.IsInstall(installed));
             Assert.Empty(Directory.GetFiles(Path.Combine(temp, "downloads"), "*.part"));
         }
-        finally { Directory.Delete(temp, recursive: true); }
+        finally { TestFolders.Delete(temp); }
     }
 
     private static byte[] BuildTarGz(IReadOnlyList<(string Path, string Content)> files)

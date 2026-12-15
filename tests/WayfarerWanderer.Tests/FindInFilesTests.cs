@@ -14,7 +14,7 @@ namespace WayfarerWanderer.Tests;
 /// All over open and closed files.</summary>
 public sealed class FindInFilesTests : IDisposable
 {
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-find-").FullName);
+    private readonly string root = TestFolders.Create("wayfarer-find-");
 
     public FindInFilesTests()
     {
@@ -29,7 +29,7 @@ public sealed class FindInFilesTests : IDisposable
     {
         try
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
         catch (IOException)
         {
@@ -158,7 +158,7 @@ public sealed class FindInFilesTests : IDisposable
     [AvaloniaFact]
     public async Task ReplaceInFilesNeverWritesThroughALink()
     {
-        string outside = Directory.CreateTempSubdirectory("wayfarer-find-outside-").FullName;
+        string outside = TestFolders.Create("wayfarer-find-outside-");
         string target = Path.Combine(outside, "Shared.java");
         File.WriteAllText(target, "class Shared { String s = \"hello\"; }\n");
         string link = Path.Combine(root, "docs", "Shared.java");
@@ -169,7 +169,7 @@ public sealed class FindInFilesTests : IDisposable
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             // This system lets no one without the right make a link: nothing to check.
-            Directory.Delete(outside, recursive: true);
+            TestFolders.Delete(outside);
             return;
         }
         EditorWindow window = await OpenAsync();
@@ -184,7 +184,7 @@ public sealed class FindInFilesTests : IDisposable
         {
             window.Close();
             File.Delete(link);
-            Directory.Delete(outside, recursive: true);
+            TestFolders.Delete(outside);
         }
     }
 
@@ -223,11 +223,7 @@ public sealed class FindInFilesTests : IDisposable
         {
             await popup.SearchAsync();
         }
-        for (int i = 0; i < 500 && popup.Status == "Searching…"; i++)
-        {
-            await Task.Delay(10, TestContext.Current.CancellationToken);
-            Dispatcher.UIThread.RunJobs();
-        }
+        await Wait.UntilAsync(() => popup.Status != "Searching…");
     }
 
     private async Task<EditorWindow> OpenAsync()

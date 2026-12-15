@@ -33,7 +33,9 @@ internal static class LoudStartupHook
         {
             while (!File.Exists(written + ".asked"))
             {
+#pragma warning disable RS0030 // Loaded alone into Wayfarer, it has only the runtime's own types.
                 Thread.Sleep(50);
+#pragma warning restore RS0030
             }
             Write();
             File.WriteAllText(written, string.Empty);

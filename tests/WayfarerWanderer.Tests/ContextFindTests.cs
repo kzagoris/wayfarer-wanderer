@@ -28,7 +28,7 @@ namespace WayfarerWanderer.Tests;
 /// over a typed closer in Settings; and the two vendored terminal-find fixes.</summary>
 public sealed class ContextFindTests : IDisposable
 {
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-find-").FullName);
+    private readonly string root = TestFolders.Create("wayfarer-find-");
 
     public ContextFindTests() => File.WriteAllText(Path.Combine(root, "pom.xml"), "<project />\n");
 
@@ -36,7 +36,7 @@ public sealed class ContextFindTests : IDisposable
     {
         try
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
         catch (IOException)
         {
@@ -132,7 +132,7 @@ public sealed class ContextFindTests : IDisposable
         {
             window.ToolDock.Show(ToolWindowIds.Terminal);
             window.UpdateLayout();
-            await Until(() => window.TerminalPanel.Active is not null);
+            await Wait.UntilAsync(() => window.TerminalPanel.Active is not null);
             window.TerminalPanel.View.Focus();
             Dispatcher.UIThread.RunJobs();
             Assert.Null(window.Actions.Registry.Run(AppActions.Find));
@@ -144,7 +144,7 @@ public sealed class ContextFindTests : IDisposable
             window.TerminalPanel.Active!.Say("wayfarer-needle one\r\nwayfarer-needle two\r\n");
             find.QueryBox.Text = "wayfarer-needle";
             Dispatcher.UIThread.RunJobs();
-            await Until(() => window.TerminalPanel.View.Matches.Count >= 2);
+            await Wait.UntilAsync(() => window.TerminalPanel.View.Matches.Count >= 2);
             Assert.True(window.TerminalPanel.View.Matches.Count >= 2);
             Assert.Contains("/", find.CountText, StringComparison.Ordinal);
 
@@ -472,14 +472,4 @@ public sealed class ContextFindTests : IDisposable
         return window;
     }
 
-    /// <summary>Waits, the UI thread turning, until <paramref name="done"/> holds or ten seconds pass.</summary>
-    private static async Task Until(Func<bool> done)
-    {
-        Stopwatch waited = Stopwatch.StartNew();
-        while (!done() && waited.Elapsed < TimeSpan.FromSeconds(10))
-        {
-            await Task.Delay(25, TestContext.Current.CancellationToken);
-            Dispatcher.UIThread.RunJobs();
-        }
-    }
 }

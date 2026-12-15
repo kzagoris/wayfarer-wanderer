@@ -26,8 +26,8 @@ namespace WayfarerWanderer.Tests;
 [Collection(JvmTrustCollection.Name)]
 public sealed class SavingAndOpeningTests : IDisposable
 {
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-saving-").FullName);
-    private readonly string state = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-saving-state-").FullName);
+    private readonly string root = TestFolders.Create("wayfarer-saving-");
+    private readonly string state = TestFolders.Create("wayfarer-saving-state-");
     private readonly string folderA;
     private readonly string folderB;
     private readonly string folderC;
@@ -54,7 +54,7 @@ public sealed class SavingAndOpeningTests : IDisposable
         {
             try
             {
-                Directory.Delete(folder, recursive: true);
+                TestFolders.Delete(folder);
             }
             catch (IOException)
             {
@@ -308,11 +308,7 @@ public sealed class SavingAndOpeningTests : IDisposable
             Assert.False(open.IsModified);
 
             landing.SetResult(new IOException("another program holds the file"));
-            for (int i = 0; i < 200 && !open.IsModified; i++)
-            {
-                Dispatcher.UIThread.RunJobs();
-                await Task.Delay(10, TestContext.Current.CancellationToken);
-            }
+            await Wait.UntilAsync(() => open.IsModified);
 
             Assert.True(open.IsModified);
             Assert.Contains("Notes.txt could not be saved", window.StatusText ?? string.Empty, StringComparison.Ordinal);

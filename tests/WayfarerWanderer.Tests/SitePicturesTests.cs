@@ -279,7 +279,7 @@ public sealed class SitePicturesTests
 
     private static async Task CaptureMavenPicturesAsync(string folder, Func<string, bool> want, CancellationToken cancel)
     {
-        string temp = Directory.CreateTempSubdirectory("wayfarer-site-maven-").FullName;
+        string temp = TestFolders.Create("wayfarer-site-maven-");
         string maven = Path.Combine(temp, "maven");
         CopyFolder(Repo.At("tests", "fixtures", "jvm", "maven"), maven);
         string mainJava = Path.Combine(maven, "app", "src", "main", "java", "example", "Main.java");
@@ -420,7 +420,7 @@ public sealed class SitePicturesTests
 
     private static async Task CaptureFxmlDesignerAsync(string folder, CancellationToken cancel)
     {
-        string temp = Directory.CreateTempSubdirectory("wayfarer-site-fxml-").FullName;
+        string temp = TestFolders.Create("wayfarer-site-fxml-");
         string destination = Path.Combine(temp, "temp-converter");
         string jdkHome = Environment.GetEnvironmentVariable("JAVA_HOME")
             ?? JdkEnvironment.Current.Registry.All().First().Home;
@@ -491,7 +491,7 @@ public sealed class SitePicturesTests
 
     private static async Task CaptureComposePreviewAsync(string folder, CancellationToken cancel)
     {
-        string temp = Directory.CreateTempSubdirectory("wayfarer-site-compose-").FullName;
+        string temp = TestFolders.Create("wayfarer-site-compose-");
         string destination = Path.Combine(temp, "trail-notes");
         Directory.CreateDirectory(destination);
 
@@ -674,7 +674,7 @@ public sealed class SitePicturesTests
             Dispatcher.UIThread.RunJobs();
             window.UpdateLayout();
             window.CaptureRenderedFrame()?.Dispose();
-            await Task.Delay(80);
+            await Wait.ForAsync(TimeSpan.FromMilliseconds(80), "the window's drawing settles before its picture");
         }
     }
 
@@ -684,7 +684,7 @@ public sealed class SitePicturesTests
         while (!condition() && timeout.Elapsed < TimeSpan.FromMinutes(2))
         {
             Dispatcher.UIThread.RunJobs();
-            await Task.Delay(40, cancel);
+            await Wait.ForAsync(TimeSpan.FromMilliseconds(40), "between looks at the window", cancel);
         }
         Assert.True(condition(), $"Timed out waiting for {what}. Status={window.StatusText}; Preview={window.FxmlPreviewModel.Status}/{window.FxmlPreviewModel.Error} (scale={window.FxmlPreviewModel.FrameScale:0.##}/{window.FxmlPreviewModel.Scale:0.##}); Debug={window.DebugTool.Status}");
     }

@@ -9,13 +9,13 @@ namespace WayfarerWanderer.Tests;
 /// a search that can't be reached, and the local repository settings.xml names.</summary>
 public sealed class MavenCentralTests : IDisposable
 {
-    private readonly string root = Directory.CreateTempSubdirectory("wayfarer-maven-").FullName;
+    private readonly string root = TestFolders.Create("wayfarer-maven-");
     private readonly FakeCentral fake = new();
     private readonly MavenCentral central;
 
     public MavenCentralTests() => central = new MavenCentral(new HttpClient(fake), "https://search.test/select", "https://repo.test/maven2/");
 
-    public void Dispose() => Directory.Delete(root, recursive: true);
+    public void Dispose() => TestFolders.Delete(root);
 
     [Fact]
     public async Task WordsFindArtifactsWithTheirNewestVersion()

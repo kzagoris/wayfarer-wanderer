@@ -300,7 +300,7 @@ public sealed class NewSettingsTests
     [AvaloniaFact]
     public void AutosaveOnLeavingSavesKeepingCaretSelectionAndUndo()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-autosave-leaving-").FullName;
+        string root = TestFolders.Create("wayfarer-autosave-leaving-");
         var window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -326,14 +326,14 @@ public sealed class NewSettingsTests
         {
             window.SettingsKept.Update(_ => new AppSettings());
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
     public void AutosaveWhenIdleSavesOnceItsWaitElapses()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-autosave-idle-").FullName;
+        string root = TestFolders.Create("wayfarer-autosave-idle-");
         var window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -354,14 +354,14 @@ public sealed class NewSettingsTests
         {
             window.SettingsKept.Update(_ => new AppSettings());
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
     public void AutosaveSkipsAFileChangedOnDiskARemovedFileAndAReadOnlyFile()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-autosave-skips-").FullName;
+        string root = TestFolders.Create("wayfarer-autosave-skips-");
         var window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -393,14 +393,14 @@ public sealed class NewSettingsTests
         {
             window.SettingsKept.Update(_ => new AppSettings());
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
     public async Task AutosaveDoesNotRunInAnUntrustedFolder()
     {
-        string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-autosave-untrusted-").FullName);
+        string root = TestFolders.Create("wayfarer-autosave-untrusted-");
         WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
         var window = EditorApplication.CreateWindow(null);
         window.Show();
@@ -428,14 +428,14 @@ public sealed class NewSettingsTests
             window.SettingsKept.Update(_ => new AppSettings());
             window.Close();
             WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
     public void AutosaveNeverReformats()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-autosave-noreformat-").FullName;
+        string root = TestFolders.Create("wayfarer-autosave-noreformat-");
         var window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -460,14 +460,15 @@ public sealed class NewSettingsTests
         {
             window.SettingsKept.Update(_ => new AppSettings());
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
     public void AFailedAutosaveSaysSoAndLeavesTheFileModified()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-autosave-failed-").FullName;
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows writes into a folder marked read-only; a save that another program holds off is SavingAndOpeningTests'");
+        string root = TestFolders.Create("wayfarer-autosave-failed-");
         var window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -493,14 +494,14 @@ public sealed class NewSettingsTests
         {
             window.SettingsKept.Update(_ => new AppSettings());
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
     public async Task EnsureFinalLineBreakEndsEverySaveUnlessEditorConfigSaysNone()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-final-break-").FullName;
+        string root = TestFolders.Create("wayfarer-final-break-");
         var window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -534,7 +535,7 @@ public sealed class NewSettingsTests
         {
             window.SettingsKept.Update(_ => new AppSettings());
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -543,8 +544,8 @@ public sealed class NewSettingsTests
     [Fact]
     public void TheFormatterChoicesAsJdtLsIsGivenThem()
     {
-        string cache = Directory.CreateTempSubdirectory("wayfarer-formatter-choices-").FullName;
-        string folder = Directory.CreateTempSubdirectory("wayfarer-formatter-file-").FullName;
+        string cache = TestFolders.Create("wayfarer-formatter-choices-");
+        string folder = TestFolders.Create("wayfarer-formatter-file-");
         try
         {
             // IntelliJ IDEA's style: Wayfarer's profile file, as today.
@@ -590,16 +591,16 @@ public sealed class NewSettingsTests
         }
         finally
         {
-            Directory.Delete(cache, true);
-            Directory.Delete(folder, true);
+            TestFolders.Delete(cache);
+            TestFolders.Delete(folder);
         }
     }
 
     [Fact]
     public void AFormatterFileThatCannotBeReadFallsBackToIntelliJ()
     {
-        string cache = Directory.CreateTempSubdirectory("wayfarer-formatter-fallback-").FullName;
-        string folder = Directory.CreateTempSubdirectory("wayfarer-formatter-bad-").FullName;
+        string cache = TestFolders.Create("wayfarer-formatter-fallback-");
+        string folder = TestFolders.Create("wayfarer-formatter-bad-");
         try
         {
             string missing = Path.Combine(folder, "gone.xml");
@@ -629,16 +630,16 @@ public sealed class NewSettingsTests
         }
         finally
         {
-            Directory.Delete(cache, true);
-            Directory.Delete(folder, true);
+            TestFolders.Delete(cache);
+            TestFolders.Delete(folder);
         }
     }
 
     [Fact]
     public void AHandWrittenRelativeFormatterPathIsReadAgainstTheProjectAndAGoneOneFallsBackThenReturns()
     {
-        string cache = Directory.CreateTempSubdirectory("wayfarer-formatter-relative-").FullName;
-        string folder = Directory.CreateTempSubdirectory("wayfarer-formatter-project-").FullName;
+        string cache = TestFolders.Create("wayfarer-formatter-relative-");
+        string folder = TestFolders.Create("wayfarer-formatter-project-");
         try
         {
             string file = Path.Combine(folder, "formatter.xml");
@@ -670,15 +671,15 @@ public sealed class NewSettingsTests
         }
         finally
         {
-            Directory.Delete(cache, true);
-            Directory.Delete(folder, true);
+            TestFolders.Delete(cache);
+            TestFolders.Delete(folder);
         }
     }
 
     [Fact]
     public async Task AClientIsGivenItsFormatterChoiceExplicitlyAndPushesTheFallbackWhenTheFileGoes()
     {
-        string folder = Directory.CreateTempSubdirectory("wayfarer-formatter-client-").FullName;
+        string folder = TestFolders.Create("wayfarer-formatter-client-");
         try
         {
             string file = Path.Combine(folder, "formatter.xml");
@@ -723,14 +724,14 @@ public sealed class NewSettingsTests
         }
         finally
         {
-            Directory.Delete(folder, true);
+            TestFolders.Delete(folder);
         }
     }
 
     [AvaloniaFact]
     public async Task AFallbackIsSaidOnceInTheStatusBarWhenAReformatFindsTheFileGone()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-formatter-status-").FullName;
+        string root = TestFolders.Create("wayfarer-formatter-status-");
         string file = Path.Combine(root, "formatter.xml");
         File.WriteAllText(file, """
             <profiles version="23"><profile kind="CodeFormatterProfile" name="Mine" version="23"/></profiles>
@@ -769,14 +770,14 @@ public sealed class NewSettingsTests
         {
             window.SettingsKept.Update(_ => new AppSettings());
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
     public async Task AFallbackNotShownByReformatOnSaveIsStillSaidByReformatCode()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-formatter-onsave-").FullName;
+        string root = TestFolders.Create("wayfarer-formatter-onsave-");
         string file = Path.Combine(root, "formatter.xml");
         File.WriteAllText(file, """
             <profiles version="23"><profile kind="CodeFormatterProfile" name="Mine" version="23"/></profiles>
@@ -814,14 +815,14 @@ public sealed class NewSettingsTests
         {
             window.SettingsKept.Update(_ => new AppSettings());
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [Fact]
     public async Task AFormatterPushThatFailsToSendIsRetriedAtTheNextCheck()
     {
-        string folder = Directory.CreateTempSubdirectory("wayfarer-formatter-retry-").FullName;
+        string folder = TestFolders.Create("wayfarer-formatter-retry-");
         try
         {
             string file = Path.Combine(folder, "formatter.xml");
@@ -858,7 +859,7 @@ public sealed class NewSettingsTests
         }
         finally
         {
-            Directory.Delete(folder, true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -888,7 +889,7 @@ public sealed class NewSettingsTests
     [AvaloniaFact]
     public void TheCodeStylePageRefusesABadFormatterFileAndAppliesAGoodOne()
     {
-        string folder = Directory.CreateTempSubdirectory("wayfarer-formatter-dialog-").FullName;
+        string folder = TestFolders.Create("wayfarer-formatter-dialog-");
         string file = Path.Combine(folder, "formatter.xml");
         File.WriteAllText(file, """
             <profiles version="23"><profile kind="CodeFormatterProfile" name="Mine" version="23"/></profiles>
@@ -928,7 +929,7 @@ public sealed class NewSettingsTests
             dialog.Close();
             window.SettingsKept.Update(_ => new AppSettings());
             window.Close();
-            Directory.Delete(folder, true);
+            TestFolders.Delete(folder);
         }
     }
 

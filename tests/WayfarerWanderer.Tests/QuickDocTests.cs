@@ -236,7 +236,7 @@ public sealed class QuickDocTests
                 Dispatcher.UIThread.RunJobs();
                 if (!window.QuickDocCard.IsOpen)
                 {
-                    await Task.Delay(500, cancel);
+                    await Wait.ForAsync(TimeSpan.FromMilliseconds(500), "between asks of the language server", cancel);
                 }
             }
 
@@ -262,7 +262,7 @@ public sealed class QuickDocTests
     [AvaloniaFact]
     public async Task QuickDocumentationActionShowsStickyCardDismissesOnEscapeAndEdit()
     {
-        string temp = Directory.CreateTempSubdirectory("wayfarer-quickdoc-").FullName;
+        string temp = TestFolders.Create("wayfarer-quickdoc-");
         string file = Path.Combine(temp, "Main.java");
         const string source = """
             void main() {
@@ -294,8 +294,7 @@ public sealed class QuickDocTests
 
             // Invoking Quick Documentation opens the sticky IDEA-style card.
             Assert.True(window.Actions.TryExecute(AppActions.QuickDocumentation));
-            await Task.Delay(50, TestContext.Current.CancellationToken);
-            Dispatcher.UIThread.RunJobs();
+            await Wait.UntilAsync(() => window.QuickDocCard.IsOpen);
 
             Assert.True(window.QuickDocCard.IsOpen);
             Assert.True(window.QuickDocCard.IsSticky);
@@ -355,7 +354,7 @@ public sealed class QuickDocTests
         finally
         {
             window.Close();
-            try { Directory.Delete(temp, true); } catch (IOException) { }
+            try { TestFolders.Delete(temp); } catch (IOException) { }
         }
     }
 }

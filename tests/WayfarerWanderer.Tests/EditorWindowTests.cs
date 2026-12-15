@@ -202,7 +202,7 @@ public class EditorWindowTests
     public async Task OpenWorkspaceConnectsBuildTestRunAndDebugActionsToOneSession()
     {
         string source = Repo.At("tests/fixtures/jvm/maven");
-        string root = Directory.CreateTempSubdirectory("wayfarer-editor-workspace-").FullName;
+        string root = TestFolders.Create("wayfarer-editor-workspace-");
         CopyTree(source, root);
         string trust = WorkspaceTrust.FolderToTrust(root) ?? root;
         WorkspaceTrust.Trust(root);
@@ -240,19 +240,19 @@ public class EditorWindowTests
                 Assert.True(window.Actions.TryExecute(action), action);
                 Assert.True(window.ToolDock.IsShown(shown), $"{action} shows {shown}");
                 await window.Session.CancelAsync();
-                for (int wait = 0; window.Session.IsRunning && wait < 200; wait++)
-                    await Task.Delay(50, TestContext.Current.CancellationToken);
+                await Wait.UntilAsync(() => !window.Session.IsRunning);
             }
         }
         finally
         {
             window.Close();
             WorkspaceTrust.TakeBack(trust);
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
+    [ExpectsIdeError("Non-readable POM")]
     public async Task AStaleModelTurnsRenameOffKeepsEditsAndARepairTurnsItBackOn()
     {
         string root = WorkspaceImportTests.Copy("maven-layouts");
@@ -299,7 +299,7 @@ public class EditorWindowTests
             window.Close();
             await ProjectHosts.ReleaseAsync(root);
             WorkspaceTrust.TakeBack(trust);
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -439,10 +439,7 @@ public class EditorWindowTests
 
         async Task Until(Func<bool> condition, string what)
         {
-            Stopwatch timeout = Stopwatch.StartNew();
-            while (!condition() && timeout.Elapsed < TimeSpan.FromMinutes(1))
-                await Task.Delay(30, cancel);
-            Assert.True(condition(), $"Waiting for {what}:\nBuild:\n{string.Join("\n", window.BuildTool.Output)}\nRun:\n{window.RunTool.Console.Text}");
+            await Wait.UntilAsync(condition, what, () => $"\nBuild:\n{string.Join("\n", window.BuildTool.Output)}\nRun:\n{window.RunTool.Console.Text}", TimeSpan.FromMinutes(1), cancel: cancel);
         }
 
         static int CountOccurrences(string text, string value)

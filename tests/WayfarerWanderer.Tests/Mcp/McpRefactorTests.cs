@@ -22,7 +22,7 @@ public sealed class McpRefactorTests
     [AvaloniaFact]
     public async Task EditReplacesTextOpensBehindWithoutMovingCaretAndIsOneUndoStep()
     {
-        string folder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-mcp-edit-").FullName);
+        string folder = TestFolders.Create("wayfarer-mcp-edit-");
         string personFile = Path.Combine(folder, "Person.java");
         string otherFile = Path.Combine(folder, "Other.java");
         string readOnlyFile = Path.Combine(folder, "ReadOnly.java");
@@ -106,14 +106,14 @@ public sealed class McpRefactorTests
         {
             window.Close();
             WorkspaceTrust.TakeBack(folder);
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
     [AvaloniaFact]
     public async Task SaveAllSavesEveryModifiedDocument()
     {
-        string folder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-mcp-save-").FullName);
+        string folder = TestFolders.Create("wayfarer-mcp-save-");
         string first = Path.Combine(folder, "First.java");
         string second = Path.Combine(folder, "Second.java");
         File.WriteAllText(first, "class First {}\n");
@@ -142,15 +142,15 @@ public sealed class McpRefactorTests
         {
             window.Close();
             WorkspaceTrust.TakeBack(folder);
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
     [AvaloniaFact]
     public async Task SaveAllRefusesOutsideDirtyTabsBeforeSavingAnyFile()
     {
-        string folder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-mcp-save-inside-").FullName);
-        string outsideFolder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-mcp-save-outside-").FullName);
+        string folder = TestFolders.Create("wayfarer-mcp-save-inside-");
+        string outsideFolder = TestFolders.Create("wayfarer-mcp-save-outside-");
         string inside = Path.Combine(folder, "Inside.java");
         string outside = Path.Combine(outsideFolder, "Outside.java");
         File.WriteAllText(inside, "class Inside {}\n");
@@ -177,16 +177,17 @@ public sealed class McpRefactorTests
         {
             window.Close();
             WorkspaceTrust.TakeBack(folder);
-            Directory.Delete(folder, recursive: true);
-            Directory.Delete(outsideFolder, recursive: true);
+            TestFolders.Delete(folder);
+            TestFolders.Delete(outsideFolder);
         }
     }
 
     [AvaloniaFact]
+    [ExpectsIdeError("The requested edit leaves this workspace")]
     public async Task FormatCodeActionsAndRenameEditBehindTabInOneUndoStep()
     {
-        string folder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-mcp-refactor-").FullName);
-        string outsideFolder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-mcp-out-").FullName);
+        string folder = TestFolders.Create("wayfarer-mcp-refactor-");
+        string outsideFolder = TestFolders.Create("wayfarer-mcp-out-");
         string personFile = Path.Combine(folder, "Person.java");
         string targetFile = Path.Combine(folder, "Target.java");
         string callerFile = Path.Combine(folder, "Caller.java");
@@ -334,16 +335,16 @@ public sealed class McpRefactorTests
         {
             window.Close();
             WorkspaceTrust.TakeBack(folder);
-            Directory.Delete(folder, recursive: true);
-            Directory.Delete(outsideFolder, recursive: true);
+            TestFolders.Delete(folder);
+            TestFolders.Delete(outsideFolder);
         }
     }
 
     [AvaloniaFact]
     public async Task ReplaceInFilesReplacesOpenAndClosedInOneUndoStepAndStaysInsideFolder()
     {
-        string folder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-mcp-replace-").FullName);
-        string outsideFolder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-mcp-replace-out-").FullName);
+        string folder = TestFolders.Create("wayfarer-mcp-replace-");
+        string outsideFolder = TestFolders.Create("wayfarer-mcp-replace-out-");
         string personFile = Path.Combine(folder, "Person.java");
         string openFile = Path.Combine(folder, "Open.java");
         string closedFile = Path.Combine(folder, "Closed.java");
@@ -389,16 +390,16 @@ public sealed class McpRefactorTests
         {
             window.Close();
             WorkspaceTrust.TakeBack(folder);
-            Directory.Delete(folder, recursive: true);
-            Directory.Delete(outsideFolder, recursive: true);
+            TestFolders.Delete(folder);
+            TestFolders.Delete(outsideFolder);
         }
     }
 
     [AvaloniaFact]
     public async Task APreparedReplacementDoesNotWriteAfterTheWindowChangesFolder()
     {
-        string first = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-mcp-replace-before-").FullName);
-        string second = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-mcp-replace-after-").FullName);
+        string first = TestFolders.Create("wayfarer-mcp-replace-before-");
+        string second = TestFolders.Create("wayfarer-mcp-replace-after-");
         string file = Path.Combine(first, "Closed.java");
         File.WriteAllText(file, "class Closed { String value = \"OLD\"; }\n");
         File.WriteAllText(Path.Combine(second, "Main.java"), "class Main {}\n");
@@ -430,8 +431,8 @@ public sealed class McpRefactorTests
             window.Close();
             WorkspaceTrust.TakeBack(first);
             WorkspaceTrust.TakeBack(second);
-            Directory.Delete(first, recursive: true);
-            Directory.Delete(second, recursive: true);
+            TestFolders.Delete(first);
+            TestFolders.Delete(second);
         }
     }
 

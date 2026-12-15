@@ -5,11 +5,11 @@ namespace WayfarerWanderer.Tests;
 
 public sealed class JavaImportHealthTests : IDisposable
 {
-    private readonly string root = Directory.CreateTempSubdirectory("wayfarer-java-import-").FullName;
+    private readonly string root = TestFolders.Create("wayfarer-java-import-");
 
     public void Dispose()
     {
-        try { Directory.Delete(root, true); }
+        try { TestFolders.Delete(root); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 

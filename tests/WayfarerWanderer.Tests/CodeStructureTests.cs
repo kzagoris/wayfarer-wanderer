@@ -28,7 +28,7 @@ public sealed class CodeStructureTests : IDisposable
         }
         """;
 
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-code-structure-").FullName);
+    private readonly string root = TestFolders.Create("wayfarer-code-structure-");
 
     public CodeStructureTests()
     {
@@ -39,7 +39,7 @@ public sealed class CodeStructureTests : IDisposable
     {
         try
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
         catch (IOException)
         {
@@ -237,10 +237,10 @@ public sealed class CodeStructureTests : IDisposable
     [Fact]
     public void TestCandidatesSwapMainAndTestTreesAndNames()
     {
-        string main = "/work/src/main/java/demo/Main.java";
-        Assert.Equal("/work/src/test/java/demo/MainTest.java", CodeStructure.TestCandidates(main)[0]);
-        string test = "/work/src/test/kotlin/demo/MainTests.kt";
-        Assert.Equal("/work/src/main/kotlin/demo/Main.kt", CodeStructure.TestCandidates(test)[0]);
+        string main = TestPaths.Of("/work/src/main/java/demo/Main.java");
+        Assert.Equal(TestPaths.Of("/work/src/test/java/demo/MainTest.java"), CodeStructure.TestCandidates(main)[0]);
+        string test = TestPaths.Of("/work/src/test/kotlin/demo/MainTests.kt");
+        Assert.Equal(TestPaths.Of("/work/src/main/kotlin/demo/Main.kt"), CodeStructure.TestCandidates(test)[0]);
         Assert.True(CodeStructure.IsTestPath(test));
         Assert.False(CodeStructure.IsTestPath(main));
     }
@@ -258,7 +258,7 @@ public sealed class CodeStructureTests : IDisposable
 
     private string Write(string relative, string text)
     {
-        string path = Path.Combine(root, relative);
+        string path = Path.GetFullPath(Path.Combine(root, relative));
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, text);
         return path;

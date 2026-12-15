@@ -41,7 +41,7 @@ public sealed class InlineRenameTests
             Assert.Empty(renames);
 
             window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
-            await Settled(() => renames.Count == 1 && window.StatusText?.StartsWith("Renamed", StringComparison.Ordinal) == true);
+            await Wait.UntilAsync(() => renames.Count == 1 && window.StatusText?.StartsWith("Renamed", StringComparison.Ordinal) == true);
             Assert.False(window.IsRenamingInline);
             Assert.Equal("count", renames[0]);
             Assert.Equal("Renamed value to count in 2 files.", window.StatusText);
@@ -88,7 +88,7 @@ public sealed class InlineRenameTests
             window.KeyTextInput("count");
 
             window.Editor.Selections = SelectionSet.Single(0);
-            await Settled(() => !window.IsRenamingInline);
+            await Wait.UntilAsync(() => !window.IsRenamingInline);
             Assert.Equal(Target, window.Editor.Document.Snapshot.ToString());
             Assert.Equal(0, window.Editor.Selections.Primary.Caret);
             Assert.Empty(renames);
@@ -110,12 +110,12 @@ public sealed class InlineRenameTests
     private static async Task StartAsync(EditorWindow window)
     {
         Assert.True(window.Actions.TryExecute(EditorWindow.RenameAction));
-        await Settled(() => window.IsRenamingInline);
+        await Wait.UntilAsync(() => window.IsRenamingInline);
     }
 
     private static async Task WithTargetAsync(Func<EditorWindow, string, string, string, List<string>, Task> body)
     {
-        string folder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-inline-rename-").FullName);
+        string folder = TestFolders.Create("wayfarer-inline-rename-");
         string targetFile = Path.Combine(folder, "Target.java");
         string callerFile = Path.Combine(folder, "Caller.java");
         File.WriteAllText(targetFile, Target);
@@ -144,7 +144,7 @@ public sealed class InlineRenameTests
         {
             window.Close();
             WorkspaceTrust.TakeBack(folder);
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -181,13 +181,4 @@ public sealed class InlineRenameTests
         return new { start = new { line = start.Line, character = start.Column }, end = new { line = end.Line, character = end.Column } };
     }
 
-    private static async Task Settled(Func<bool> holds)
-    {
-        for (int i = 0; i < 300 && !holds(); i++)
-        {
-            await Task.Delay(10);
-            Dispatcher.UIThread.RunJobs();
-        }
-        Assert.True(holds());
-    }
 }

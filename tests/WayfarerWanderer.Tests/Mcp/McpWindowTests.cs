@@ -81,7 +81,7 @@ public class McpWindowTests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -103,7 +103,7 @@ public class McpWindowTests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -206,7 +206,7 @@ public class McpWindowTests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -246,9 +246,9 @@ public class McpWindowTests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
-            Directory.Delete(asked, recursive: true);
-            Directory.Delete(theirs, recursive: true);
+            TestFolders.Delete(folder);
+            TestFolders.Delete(asked);
+            TestFolders.Delete(theirs);
         }
     }
 
@@ -274,7 +274,7 @@ public class McpWindowTests
             // The question is taken away; an answer that comes later opens nothing.
             await Pumped(() => window.AskingTrust is null, TimeSpan.FromSeconds(5));
             trust.TrySetResult(ProjectTrustDecision.TrustProject);
-            await Pumped(() => window.Folder != folder, TimeSpan.FromSeconds(2));
+            await Wait.ForAsync(TimeSpan.FromSeconds(2), "a folder wrongly opened on the late answer would have opened", Cancel);
             Assert.Equal(folder, window.Folder);
             Assert.Null(window.AskingTrust);
             Assert.False(Passenger.Core.WorkspaceTrust.Trusts(asked));
@@ -282,8 +282,8 @@ public class McpWindowTests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
-            Directory.Delete(asked, recursive: true);
+            TestFolders.Delete(folder);
+            TestFolders.Delete(asked);
         }
     }
 
@@ -307,8 +307,8 @@ public class McpWindowTests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
-            Directory.Delete(asked, recursive: true);
+            TestFolders.Delete(folder);
+            TestFolders.Delete(asked);
         }
     }
 
@@ -329,7 +329,7 @@ public class McpWindowTests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -368,8 +368,8 @@ public class McpWindowTests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
-            Directory.Delete(elsewhere, recursive: true);
+            TestFolders.Delete(folder);
+            TestFolders.Delete(elsewhere);
         }
     }
 
@@ -416,7 +416,7 @@ public class McpWindowTests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -441,7 +441,7 @@ public class McpWindowTests
     /// <summary>A folder of the test's own with one Java file in it, as the window names it.</summary>
     internal static string Folder()
     {
-        string folder = Passenger.Core.PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-mcp-").FullName);
+        string folder = TestFolders.Create("wayfarer-mcp-");
         File.WriteAllText(Path.Combine(folder, "Main.java"), "class Main {}");
         return folder;
     }
@@ -517,13 +517,6 @@ public class McpWindowTests
 
     internal static async Task<T> Until<T>(ValueTask<T> task) => await Until(task.AsTask());
 
-    internal static async Task Pumped(Func<bool> done, TimeSpan? limit = null)
-    {
-        System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
-        while (!done() && clock.Elapsed < (limit ?? TimeSpan.FromSeconds(30)))
-        {
-            Dispatcher.UIThread.RunJobs();
-            await Task.Delay(20, Cancel);
-        }
-    }
+    internal static Task Pumped(Func<bool> done, TimeSpan? limit = null, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(done))] string what = "") =>
+        Wait.UntilAsync(done, what, limit: limit);
 }

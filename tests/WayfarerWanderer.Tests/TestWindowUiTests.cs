@@ -27,7 +27,7 @@ namespace WayfarerWanderer.Tests;
 [Collection(JvmTrustCollection.Name)]
 public sealed class TestWindowUiTests : IDisposable
 {
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-tests-window-").FullName);
+    private readonly string root = TestFolders.Create("wayfarer-tests-window-");
     private readonly string testPath;
 
     public TestWindowUiTests()
@@ -41,7 +41,7 @@ public sealed class TestWindowUiTests : IDisposable
     {
         try
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
         catch (IOException)
         {
@@ -573,7 +573,7 @@ public sealed class TestWindowUiTests : IDisposable
             }
             window.Close();
             WorkspaceTrust.TakeBack(folder);
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -633,7 +633,7 @@ public sealed class TestWindowUiTests : IDisposable
             }
             window.Close();
             WorkspaceTrust.TakeBack(folder);
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -672,16 +672,7 @@ public sealed class TestWindowUiTests : IDisposable
         return window;
     }
 
-    /// <summary>Waits, the UI thread turning, until <paramref name="holds"/> holds; fails after ten seconds (or the limit).</summary>
-    private static async Task Until(Func<bool> holds, CancellationToken cancel = default)
-    {
-        long deadline = Environment.TickCount64 + (cancel == default ? 10_000 : 600_000);
-        while (!holds())
-        {
-            Assert.True(Environment.TickCount64 < deadline && !cancel.IsCancellationRequested, "condition never became true");
-            await Task.Delay(25, TestContext.Current.CancellationToken);
-            Dispatcher.UIThread.RunJobs();
-        }
-        Dispatcher.UIThread.RunJobs();
-    }
+    /// <summary>Waits until <paramref name="holds"/> holds, for ten minutes where a real build is under way (a limit of the test's own).</summary>
+    private static Task Until(Func<bool> holds, CancellationToken cancel = default, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(holds))] string what = "") =>
+        Wait.UntilAsync(holds, what, limit: cancel == default ? null : TimeSpan.FromMinutes(10), cancel: cancel);
 }

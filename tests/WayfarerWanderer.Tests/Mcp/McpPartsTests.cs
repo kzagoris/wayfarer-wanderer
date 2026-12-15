@@ -15,7 +15,7 @@ public class McpPartsTests
     [Fact]
     public void HeadlessTakesAFolderAlone()
     {
-        string folder = Directory.CreateTempSubdirectory("wayfarer-mcp-headless-").FullName;
+        string folder = TestFolders.Create("wayfarer-mcp-headless-");
         try
         {
             Assert.Equal(new LaunchArguments(null, false) { Headless = true }, LaunchArguments.Parse(["--headless"]));
@@ -98,7 +98,7 @@ public class McpPartsTests
     [AvaloniaFact]
     public void AStartForAnAgentLeavesTheFirstStartToTheNext()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-mcp-first-").FullName;
+        string root = TestFolders.Create("wayfarer-mcp-first-");
         try
         {
             // Three starts of one state folder: the agent's asks nothing, the person's next asks, the one after does not.
@@ -113,7 +113,7 @@ public class McpPartsTests
         }
         finally
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
 
         // A start of the state: whether it asks the first start's question, the state used once it ends (its settings kept).

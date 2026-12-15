@@ -21,7 +21,7 @@ namespace WayfarerWanderer.Tests;
 /// the groups, one text edited in two of them, a group gone with its last tab, and the groups joined again.</summary>
 public sealed class EditorSplitTests : IDisposable
 {
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-editor-splits-").FullName);
+    private readonly string root = TestFolders.Create("wayfarer-editor-splits-");
     private readonly string main;
     private readonly string service;
     private readonly string helper;
@@ -38,7 +38,7 @@ public sealed class EditorSplitTests : IDisposable
     {
         try
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
         catch (IOException)
         {
@@ -182,12 +182,7 @@ public sealed class EditorSplitTests : IDisposable
     /// <summary>Waits, running the window's work, until a condition holds; fails after five seconds.</summary>
     private static async Task Settled(EditorWindow window, Func<bool> holds)
     {
-        for (int i = 0; i < 500 && !holds(); i++)
-        {
-            Dispatcher.UIThread.RunJobs();
-            window.UpdateLayout();
-            await Task.Delay(10, TestContext.Current.CancellationToken);
-        }
+        await Wait.UntilAsync(holds, "the window to settle", each: window.UpdateLayout);
         Dispatcher.UIThread.RunJobs();
         window.UpdateLayout();
         Assert.True(holds());
@@ -581,7 +576,7 @@ public sealed class EditorSplitTests : IDisposable
         {
             Dispatcher.UIThread.RunJobs(DispatcherPriority.SystemIdle);
             Avalonia.Headless.AvaloniaHeadlessPlatform.ForceRenderTimerTick();
-            await Task.Delay(50);
+            await Wait.ForAsync(TimeSpan.FromMilliseconds(50), "what still holds the document lets go between collections");
             Dispatcher.UIThread.RunJobs(DispatcherPriority.SystemIdle);
             GC.Collect();
             GC.WaitForPendingFinalizers();

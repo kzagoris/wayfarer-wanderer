@@ -54,7 +54,7 @@ public class WelcomeTests
     [AvaloniaFact]
     public async Task OpeningAFolderPutsTheWelcomeAway()
     {
-        string folder = Directory.CreateTempSubdirectory("wayfarer-welcome-").FullName;
+        string folder = TestFolders.Create("wayfarer-welcome-");
         var window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -66,7 +66,7 @@ public class WelcomeTests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -281,7 +281,7 @@ public class WelcomeTests
     [AvaloniaFact]
     public async Task CloseProjectLeavesTheFolderForTheWelcomeScreen()
     {
-        string folder = Directory.CreateTempSubdirectory("wayfarer-close-").FullName;
+        string folder = TestFolders.Create("wayfarer-close-");
         var window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -301,14 +301,14 @@ public class WelcomeTests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
     [AvaloniaFact]
     public async Task ToolbarHasProjectStructureBesideSettingsOnceAProjectIsOpen()
     {
-        string folder = Directory.CreateTempSubdirectory("wayfarer-structure-").FullName;
+        string folder = TestFolders.Create("wayfarer-structure-");
         var window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -327,7 +327,7 @@ public class WelcomeTests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -338,9 +338,9 @@ public class WelcomeTests
     [Fact]
     public void TrustTakenBackInSettingsEndsTheRepositorysTrustAndKeepsOtherAnswers()
     {
-        string repository = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-trust-").FullName);
+        string repository = TestFolders.Create("wayfarer-trust-");
         string project = Path.Combine(repository, "app");
-        string other = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-other-").FullName);
+        string other = TestFolders.Create("wayfarer-other-");
         Directory.CreateDirectory(Path.Combine(repository, ".git"));
         Directory.CreateDirectory(project);
         try
@@ -361,8 +361,8 @@ public class WelcomeTests
         finally
         {
             WorkspaceTrust.TakeBack(repository);
-            Directory.Delete(repository, recursive: true);
-            Directory.Delete(other, recursive: true);
+            TestFolders.Delete(repository);
+            TestFolders.Delete(other);
         }
     }
 
@@ -407,7 +407,7 @@ public class WelcomeTests
         window.Height = height / Scale;
         window.Show();
         // A copy outside the repository, so the pictures name no branch of the repository they were taken in.
-        string maven = Path.Combine(Directory.CreateTempSubdirectory("wayfarer-pictures-").FullName, "maven");
+        string maven = Path.Combine(TestFolders.Create("wayfarer-pictures-"), "maven");
         CopyFolder(Fixture("maven"), maven);
         try
         {
@@ -428,7 +428,7 @@ public class WelcomeTests
                         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
                         window.UpdateLayout();
                         window.CaptureRenderedFrame()?.Dispose();
-                        await Task.Delay(100);
+                        await Wait.ForAsync(TimeSpan.FromMilliseconds(100), "the code's colours land after the theme changes");
                     }
                     using RenderTargetBitmap shot = new(new PixelSize(width, height), new Vector(96 * Scale, 96 * Scale));
                     shot.Render(window);
@@ -446,7 +446,7 @@ public class WelcomeTests
             window.SettingsKept.Update(_ => new AppSettings());
             window.RequestedThemeVariant = null;
             window.Close();
-            Directory.Delete(Path.GetDirectoryName(maven)!, recursive: true);
+            TestFolders.Delete(Path.GetDirectoryName(maven)!);
         }
     }
 

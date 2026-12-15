@@ -8,19 +8,15 @@ namespace WayfarerWanderer.Tests;
 /// answers, so a query crosses the same interface production does.</summary>
 public sealed class JvmLanguageSessionTests : IDisposable
 {
-    private readonly string root = Directory.CreateTempSubdirectory("wayfarer-language-session-").FullName;
-    private readonly string jdtSources = Directory.CreateTempSubdirectory("wayfarer-jdt-sources-").FullName;
+    private readonly string root = TestFolders.Create("wayfarer-language-session-");
+    private readonly string jdtSources = TestFolders.Create("wayfarer-jdt-sources-");
 
     public void Dispose()
     {
         try
         {
-            foreach (string file in Directory.Exists(jdtSources) ? Directory.EnumerateFiles(jdtSources, "*", SearchOption.AllDirectories) : [])
-            {
-                File.SetAttributes(file, FileAttributes.Normal);
-            }
-            if (Directory.Exists(jdtSources)) Directory.Delete(jdtSources, true);
-            Directory.Delete(root, true);
+            if (Directory.Exists(jdtSources)) TestFolders.Delete(jdtSources);
+            TestFolders.Delete(root);
         }
         catch (IOException)
         {

@@ -62,7 +62,7 @@ public sealed class McpBoundsTests
         {
             window.Close();
             WorkspaceTrust.TakeBack(folder);
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -111,14 +111,14 @@ public sealed class McpBoundsTests
             window.SettingsKept.Update(_ => before);
             window.Close();
             WorkspaceTrust.TakeBack(folder);
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
     [AvaloniaFact]
     public async Task AFilesDiagnosticsComeByPlaceAndTheWorkspacesSeverestFirst()
     {
-        string folder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-mcp-order-").FullName);
+        string folder = TestFolders.Create("wayfarer-mcp-order-");
         string main = Path.Combine(folder, "Main.java");
         string other = Path.Combine(folder, "Other.java");
         File.WriteAllText(main, "class Main {\n    int a = 1;\n    int b = 2;\n}\n");
@@ -150,14 +150,14 @@ public sealed class McpBoundsTests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
     [AvaloniaFact]
     public async Task ACallerIsListedAtEachOfItsCallsInTheOrderTheyAreWritten()
     {
-        string folder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-mcp-callers-").FullName);
+        string folder = TestFolders.Create("wayfarer-mcp-callers-");
         string main = Path.Combine(folder, "Main.java");
         string[] lines =
         [
@@ -203,7 +203,7 @@ public sealed class McpBoundsTests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
 
         static string Range(int line, int column) =>
@@ -271,7 +271,7 @@ public sealed class McpBoundsTests
         {
             window.Close();
             WorkspaceTrust.TakeBack(folder);
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -309,7 +309,7 @@ public sealed class McpBoundsTests
         {
             window.Close();
             WorkspaceTrust.TakeBack(folder);
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 

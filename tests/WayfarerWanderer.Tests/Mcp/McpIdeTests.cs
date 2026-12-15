@@ -31,12 +31,13 @@ public sealed class McpIdeTests
     [AvaloniaFact]
     public async Task VcsToolsCommitLogHistoryStashCheckoutAndResolveConflicts()
     {
-        string folder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-mcp-vcs-").FullName);
+        string folder = TestFolders.Create("wayfarer-mcp-vcs-");
         string notePath = Path.Combine(folder, "Note.txt");
         File.WriteAllText(notePath, "line 1\nline 2\nline 3\n");
         McpWindowTests.Git(folder, "init", "-b", "main");
         McpWindowTests.Git(folder, "config", "user.name", "Test");
         McpWindowTests.Git(folder, "config", "user.email", "test@example.invalid");
+        McpWindowTests.Git(folder, "config", "core.autocrlf", "false");
         McpWindowTests.Git(folder, "add", ".");
         McpWindowTests.Git(folder, "commit", "-m", "initial");
 
@@ -144,7 +145,7 @@ public sealed class McpIdeTests
         {
             window.Close();
             WorkspaceTrust.TakeBack(folder);
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -187,14 +188,14 @@ public sealed class McpIdeTests
             finally
             {
                 WorkspaceTrust.TakeBack(second);
-                Directory.Delete(second, recursive: true);
+                TestFolders.Delete(second);
             }
         }
         finally
         {
             window.Close();
             WorkspaceTrust.TakeBack(folder);
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -272,7 +273,7 @@ public sealed class McpIdeTests
             window.SettingsKept.Update(_ => beforeSettings);
             window.Close();
             WorkspaceTrust.TakeBack(folder);
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -485,7 +486,7 @@ public sealed class McpIdeTests
         {
             window.SettingsKept.Update(s => s with { McpServer = false });
             window.Close();
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 

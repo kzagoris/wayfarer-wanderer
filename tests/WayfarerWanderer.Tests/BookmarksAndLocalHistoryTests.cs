@@ -15,8 +15,8 @@ namespace WayfarerWanderer.Tests;
 /// kept in the history outside the folder, shown beside the file now, put back as an undoable step, labelled, and pruned.</summary>
 public sealed class BookmarksAndLocalHistoryTests : IDisposable
 {
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-marks-").FullName);
-    private readonly string state = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-marks-state-").FullName);
+    private readonly string root = TestFolders.Create("wayfarer-marks-");
+    private readonly string state = TestFolders.Create("wayfarer-marks-state-");
     private readonly string main;
     private readonly string helper;
 
@@ -33,7 +33,7 @@ public sealed class BookmarksAndLocalHistoryTests : IDisposable
         {
             try
             {
-                Directory.Delete(folder, recursive: true);
+                TestFolders.Delete(folder);
             }
             catch (IOException)
             {
@@ -430,11 +430,11 @@ public sealed class BookmarksAndLocalHistoryTests : IDisposable
             {
                 using (history.During("agent-one"))
                 {
-                    await Task.Delay(300, TestContext.Current.CancellationToken);
+                    await Wait.ForAsync(TimeSpan.FromMilliseconds(300), "the second agent's save lands while the first one's call goes on");
                     FileText.Save(a, "a changed\n", System.Text.Encoding.UTF8, bom: false);
                 }
             }, TestContext.Current.CancellationToken);
-            await Task.Delay(60, TestContext.Current.CancellationToken);
+            await Wait.ForAsync(TimeSpan.FromMilliseconds(60), "the first agent's call has begun");
             using (history.During("agent-two"))
             {
                 FileText.Save(b, "b changed\n", System.Text.Encoding.UTF8, bom: false);
@@ -470,7 +470,7 @@ public sealed class BookmarksAndLocalHistoryTests : IDisposable
             await UntilAsync(history, () => history.Snapshot().Events.Any(e => e.Kind == HistoryKind.Changed && PathNames.Same(e.Path!, target)));
 
             // The file replaced by a link out of the folder: reverting through it writes nothing outside.
-            string outsideFolder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-history-outside-").FullName);
+            string outsideFolder = TestFolders.Create("wayfarer-history-outside-");
             string outside = Path.Combine(outsideFolder, "Outside.java");
             File.WriteAllText(outside, "outside\n");
             File.Delete(target);
@@ -493,7 +493,7 @@ public sealed class BookmarksAndLocalHistoryTests : IDisposable
             // A revert bound to the workspace it started in stands down once the folder has changed.
             ProjectSession startedSession = window.Session!;
             long startedGeneration = window.WorkspaceGeneration;
-            string second = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-history-second-").FullName);
+            string second = TestFolders.Create("wayfarer-history-second-");
             File.WriteAllText(Path.Combine(second, "pom.xml"), "<project />\n");
             await window.OpenWorkspaceAsync(second, TestContext.Current.CancellationToken);
             string? stale = await window.RevertAsync([(other, otherBefore)], "Revert", default, startedSession, startedGeneration);
@@ -540,26 +540,11 @@ public sealed class BookmarksAndLocalHistoryTests : IDisposable
 
     private static async Task DrainedAsync(LocalHistory history)
     {
-        for (int i = 0; i < 200 && history.IsRecording; i++)
-        {
-            await Task.Delay(25);
-        }
-        Assert.False(history.IsRecording);
+        await Wait.UntilAsync(() => !history.IsRecording);
     }
 
-    private static async Task UntilAsync(LocalHistory history, Func<bool> done)
-    {
-        for (int i = 0; i < 400; i++)
-        {
-            Dispatcher.UIThread.RunJobs();
-            if (!history.IsRecording && done())
-            {
-                return;
-            }
-            await Task.Delay(25);
-        }
-        Assert.True(done());
-    }
+    private static Task UntilAsync(LocalHistory history, Func<bool> done) =>
+        Wait.UntilAsync(() => !history.IsRecording && done());
 
     private async Task<EditorWindow> OpenAsync()
     {

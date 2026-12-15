@@ -19,7 +19,7 @@ namespace WayfarerWanderer.Tests;
 
 public sealed class ExplorerTests : IDisposable
 {
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-explorer-").FullName);
+    private readonly string root = TestFolders.Create("wayfarer-explorer-");
 
     public ExplorerTests()
     {
@@ -36,7 +36,7 @@ public sealed class ExplorerTests : IDisposable
     {
         try
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
         catch (IOException)
         {
@@ -121,12 +121,7 @@ public sealed class ExplorerTests : IDisposable
         {
             view.Load(root, null);
             Write("NOTES.txt", "later");
-            DateTime until = DateTime.UtcNow.AddSeconds(10);
-            while (!view.Tree.Rows.Any(r => r.Name == "NOTES.txt") && DateTime.UtcNow < until)
-            {
-                await Task.Delay(50, TestContext.Current.CancellationToken);
-                Dispatcher.UIThread.RunJobs();
-            }
+            await Wait.UntilAsync(() => view.Tree.Rows.Any(r => r.Name == "NOTES.txt"));
             Assert.Contains(view.Tree.Rows, r => r.Name == "NOTES.txt");
         }
         finally

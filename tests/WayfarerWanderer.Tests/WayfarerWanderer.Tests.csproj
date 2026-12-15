@@ -3,13 +3,16 @@
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <RunSettingsFilePath>$(MSBuildProjectDirectory)/tests.runsettings</RunSettingsFilePath>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/WayfarerWanderer.App/WayfarerWanderer.App.csproj" />
     <PackageReference Include="Avalonia.Headless.XUnit" />
+    <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" PrivateAssets="all" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit.runner.visualstudio" />
     <PackageReference Include="xunit.v3" />
+    <AdditionalFiles Include="BannedSymbols.txt" />
     <EmbeddedResource Include="../../src/WayfarerWanderer.App/Shell/Theme/Tokens.axaml" LogicalName="WayfarerTheme" />
     <Using Include="Xunit" />
   </ItemGroup>

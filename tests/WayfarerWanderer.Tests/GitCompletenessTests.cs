@@ -18,8 +18,8 @@ namespace WayfarerWanderer.Tests;
 /// across windows.</summary>
 public sealed class GitCompletenessTests : IDisposable
 {
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-git-").FullName);
-    private readonly string trash = Directory.CreateTempSubdirectory("wayfarer-trash-").FullName;
+    private readonly string root = TestFolders.Create("wayfarer-git-");
+    private readonly string trash = TestFolders.Create("wayfarer-trash-");
     private readonly List<string> others = [];
 
     public GitCompletenessTests()
@@ -47,13 +47,9 @@ public sealed class GitCompletenessTests : IDisposable
             {
                 continue;
             }
-            foreach (string file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
-            {
-                File.SetAttributes(file, FileAttributes.Normal);
-            }
             try
             {
-                Directory.Delete(folder, recursive: true);
+                TestFolders.Delete(folder);
             }
             catch (IOException)
             {
@@ -84,7 +80,7 @@ public sealed class GitCompletenessTests : IDisposable
             Assert.Equal("Git", MainMenuPlaces.Of(AppActions.NewWorktree)[0].Path);
             BranchInfo feature = (await window.Vcs.BranchTreeAsync()).Branches.Single(b => b.Name == "feature");
             Task making = window.ShowNewWorktreeAsync(feature);
-            await Until(() => window.WorktreeWindow is not null);
+            await Wait.UntilAsync(() => window.WorktreeWindow is not null);
             WorktreeDialog dialog = window.WorktreeWindow!;
             Assert.False(dialog.KindBox.Choice);
             Assert.Equal("feature", dialog.ExistingBox.SelectedItem);
@@ -96,18 +92,18 @@ public sealed class GitCompletenessTests : IDisposable
             // A new branch of a name the repository has is refused; a folder that holds files too.
             dialog.KindBox.Choice = true;
             dialog.NameBox.Text = "main";
-            await Until(() => dialog.Problem.Length > 0);
+            await Wait.UntilAsync(() => dialog.Problem.Length > 0);
             Assert.Contains("main is a branch already", dialog.Problem);
             dialog.KindBox.Choice = false;
             dialog.FolderBox.Text = root;
-            await Until(() => dialog.Problem.Contains("holds files already"));
+            await Wait.UntilAsync(() => dialog.Problem.Contains("holds files already"));
             Assert.False(dialog.CreateButton.IsEnabled);
             dialog.FolderBox.Text = beside;
-            await Until(() => dialog.CreateButton.IsEnabled);
+            await Wait.UntilAsync(() => dialog.CreateButton.IsEnabled);
 
             await dialog.StartAsync();
             await making;
-            await Until(() => started.Count == 1);
+            await Wait.UntilAsync(() => started.Count == 1);
             Assert.True(File.Exists(Path.Combine(beside, "Main.java")));
             Assert.Equal("feature", GitIn(beside, "branch", "--show-current").Trim());
             Assert.True(WorkspaceTrust.Trusts(PathNames.Canonical(beside)));
@@ -143,7 +139,7 @@ public sealed class GitCompletenessTests : IDisposable
             window.ToolDock.Show(ToolWindowIds.Git);
             BranchesPanel branches = window.GitWindow.Log.Branches!;
             await branches.LoadAsync();
-            await Until(() => branches.Worktrees.Count == 2);
+            await Wait.UntilAsync(() => branches.Worktrees.Count == 2);
             Assert.Equal(2, branches.Worktrees.Count);
             BranchNode here = branches.Rows.Single(r => r.Worktree is { IsMain: true });
             BranchNode other = branches.Rows.Single(r => r.Worktree is { IsMain: false });
@@ -162,11 +158,11 @@ public sealed class GitCompletenessTests : IDisposable
             Assert.Equal([true, false], popup.Rows.Select(r => r.Here));
             Assert.Same(popup.Rows[1], popup.Selected);
             popup.QueryBox.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter, KeyModifiers = Passenger.Editor.Keystroke.Command });
-            await Until(() => started.Count == 1);
+            await Wait.UntilAsync(() => started.Count == 1);
             Assert.Equal([side], started);
 
             Task removing = window.RemoveWorktreeAsync(other.Worktree!);
-            await Until(() => window.WorktreeQuestion is not null);
+            await Wait.UntilAsync(() => window.WorktreeQuestion is not null);
             Assert.Contains("goes to the Trash with it", window.WorktreeQuestion!.Text);
             Assert.Contains("The branch side and its commits stay.", window.WorktreeQuestion.Text);
             window.WorktreeQuestion.Close(true);
@@ -219,7 +215,7 @@ public sealed class GitCompletenessTests : IDisposable
             Assert.Contains(GitView.StashesTitle, window.GitWindow.Titles);
             StashesView stashes = window.ShowStashes();
             await stashes.LoadAsync();
-            await Until(() => stashes.Rows.Count == 1);
+            await Wait.UntilAsync(() => stashes.Rows.Count == 1);
             StashNode stash = Assert.Single(stashes.Rows);
             Assert.Equal("half done", stash.Said.Message);
             Assert.Equal("main", stash.Said.Branch);
@@ -235,23 +231,23 @@ public sealed class GitCompletenessTests : IDisposable
             Assert.Equal(Lines("a", "B", "c"), diff.View.Right.Document.Snapshot.ToString());
             diff.Close();
 
-            await Until(() => stashes.ApplyButton.IsEnabled);
+            await Wait.UntilAsync(() => stashes.ApplyButton.IsEnabled);
             stashes.ApplyButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-            await Until(() => File.Exists(Path.Combine(root, "New.java")) && Read(main) == Lines("a", "B", "c"));
+            await Wait.UntilAsync(() => File.Exists(Path.Combine(root, "New.java")) && Read(main) == Lines("a", "B", "c"));
             Assert.Equal(Lines("a", "B", "c"), Read(main));
             Assert.True(File.Exists(Path.Combine(root, "New.java")), window.StatusText);
             Assert.Equal("stash@{0}", Git("stash", "list", "--format=%gd").Trim());
 
-            await Until(() => stashes.ApplyButton.IsEnabled);
+            await Wait.UntilAsync(() => stashes.ApplyButton.IsEnabled);
             await window.Vcs.Idle;
             Task dropping = window.AskDropStashAsync(stash.Stash);
-            await Until(() => window.DropStashQuestion is not null);
+            await Wait.UntilAsync(() => window.DropStashQuestion is not null);
             Assert.Contains("half done", window.DropStashQuestion!.Text);
             window.DropStashQuestion.Close(true);
             await dropping;
             Assert.Equal(string.Empty, Git("stash", "list").Trim());
             await stashes.LoadAsync();
-            await Until(() => stashes.Rows.Count == 0);
+            await Wait.UntilAsync(() => stashes.Rows.Count == 0);
             Assert.Empty(stashes.Rows);
             Assert.Equal("Nothing is stashed", stashes.Placeholder);
         }
@@ -276,7 +272,7 @@ public sealed class GitCompletenessTests : IDisposable
         {
             CommitInfo from = (await window.Vcs.CommitAtAsync(firstOfThem))!;
             Task rebasing = window.InteractiveRebaseAsync(from);
-            await Until(() => window.InteractiveRebaseWindow is not null);
+            await Wait.UntilAsync(() => window.InteractiveRebaseWindow is not null);
             InteractiveRebaseDialog dialog = window.InteractiveRebaseWindow!;
             Assert.Equal(["add C", "add B", "add A"], dialog.Rows.Select(r => r.Step.Commit.Subject));
             Assert.Equal("first", dialog.History[^1].Subject.Split(' ', 2)[1]);
@@ -289,7 +285,7 @@ public sealed class GitCompletenessTests : IDisposable
             Assert.StartsWith("Left out: ", dialog.LeftOut);
             dialog.Chosen = dialog.RowOf("add A");
             dialog.MessageBox.Text = "add A and B";
-            await Until(() => dialog.History[0].Subject == "add A and B");
+            await Wait.UntilAsync(() => dialog.History[0].Subject == "add A and B");
             Assert.Equal("add A and B", dialog.History[0].Subject);
             Assert.Contains("1 folded in", dialog.History[0].Tags);
             Assert.True(dialog.StartButton.IsEnabled);
@@ -326,12 +322,12 @@ public sealed class GitCompletenessTests : IDisposable
             window.Vcs.GroupsByDirectory = false;
             BranchInfo feature = (await window.Vcs.BranchTreeAsync()).Branches.Single(b => b.Name == "feature");
             WorkingTreeDiffView files = window.ShowWorkingTreeDiff(WorkingTreeComparison.Of(feature))!;
-            await Until(() => files.Files.Count == 3);
+            await Wait.UntilAsync(() => files.Files.Count == 3);
             Assert.All(files.Rows, r => Assert.NotNull(ChangedFileList.FileOf(r)));
 
             Assert.Null(window.Actions.Registry.Run(AppActions.GroupByDirectory));
             Assert.True(window.Vcs.GroupsByDirectory);
-            await Until(() => files.Rows.Any(r => ChangedFileList.FolderOf(r) is not null));
+            await Wait.UntilAsync(() => files.Rows.Any(r => ChangedFileList.FolderOf(r) is not null));
             Assert.Equal(["docs", "Read.md", "src/app", "One.java", "Two.java"],
                 files.Rows.Select(r => ChangedFileList.FolderOf(r) ?? ChangedFileList.FileOf(r)!.Name));
 
@@ -339,12 +335,12 @@ public sealed class GitCompletenessTests : IDisposable
             GitLogView log = window.GitWindow.Log;
             await log.LoadAsync();
             await log.SelectHashAsync(Git("rev-parse", "feature").Trim());
-            await Until(() => log.Files.Count == 3);
-            await Until(() => log.FileRows.Count == 5);
+            await Wait.UntilAsync(() => log.Files.Count == 3);
+            await Wait.UntilAsync(() => log.FileRows.Count == 5);
             Assert.Equal("docs", ChangedFileList.FolderOf(log.FileRows[0]));
 
             window.Vcs.GroupsByDirectory = false;
-            await Until(() => log.FileRows.Count == 3);
+            await Wait.UntilAsync(() => log.FileRows.Count == 3);
         }
         finally
         {
@@ -392,13 +388,13 @@ public sealed class GitCompletenessTests : IDisposable
         try
         {
             Task<VcsOutcome> declined = window.GetFromAsync("refs/heads/feature", "feature", [(main, main)]);
-            await Until(() => window.GetFromQuestion is not null);
+            await Wait.UntilAsync(() => window.GetFromQuestion is not null);
             window.GetFromQuestion!.Close(false);
             Assert.False((await declined).Succeeded);
             Assert.Equal(Lines("a", "b", "c"), File.ReadAllText(main));
 
             Task<VcsOutcome> taking = window.GetFromAsync("refs/heads/feature", "feature", [(main, main), (extra, extra)]);
-            await Until(() => window.GetFromQuestion is not null);
+            await Wait.UntilAsync(() => window.GetFromQuestion is not null);
             Assert.Contains("Extra.java is not in feature and goes to the Trash.", window.GetFromQuestion!.Text);
             window.GetFromQuestion.Close(true);
             VcsOutcome taken = await taking;
@@ -424,7 +420,7 @@ public sealed class GitCompletenessTests : IDisposable
         {
             Assert.Equal("No message has been committed from the Commit window yet", window.Actions.Registry.Run(AppActions.CommitMessageHistory));
             window.ToolDock.Show(ToolWindowIds.Commit);
-            await Until(() => window.CommitView.Chosen.Count == 1);
+            await Wait.UntilAsync(() => window.CommitView.Chosen.Count == 1);
             window.CommitView.Message = "Add d\n\nThe fourth letter.";
             Assert.True(await window.CommitView.CommitAsync(push: false));
             Assert.Equal(string.Empty, window.CommitView.Message);
@@ -497,7 +493,7 @@ public sealed class GitCompletenessTests : IDisposable
             WorktreeInfo loose = (await window.Vcs.WorktreesAsync()).Single(w => !w.IsMain);
             Assert.Equal(1, await window.Vcs.OrphanedByAsync(loose));
             Task removing = window.RemoveWorktreeAsync(loose);
-            await Until(() => window.WorktreeQuestion is not null);
+            await Wait.UntilAsync(() => window.WorktreeQuestion is not null);
             Assert.Contains("holds 1 commit no branch or tag holds", window.WorktreeQuestion!.Text);
             Assert.DoesNotContain("Its changes are all committed;", window.WorktreeQuestion.Text);
             Git("worktree", "lock", "--reason", "on a stick", side);
@@ -549,7 +545,7 @@ public sealed class GitCompletenessTests : IDisposable
         try
         {
             Task rebasing = window.InteractiveRebaseAsync((await window.Vcs.CommitAtAsync(from))!);
-            await Until(() => window.InteractiveRebaseWindow is not null);
+            await Wait.UntilAsync(() => window.InteractiveRebaseWindow is not null);
             InteractiveRebaseDialog dialog = window.InteractiveRebaseWindow!;
             dialog.Chosen = dialog.RowOf("add B");
             dialog.Give(RebaseCommand.Drop);
@@ -600,19 +596,8 @@ public sealed class GitCompletenessTests : IDisposable
         window.Show();
         await window.OpenWorkspaceAsync(root, TestContext.Current.CancellationToken);
         window.UpdateLayout();
-        await Until(() => window.Vcs.Repository is not null);
+        await Wait.UntilAsync(() => window.Vcs.Repository is not null);
         return window;
-    }
-
-    /// <summary>Waits, the UI thread turning, until <paramref name="done"/> holds or ten seconds pass.</summary>
-    private static async Task Until(Func<bool> done)
-    {
-        Stopwatch waited = Stopwatch.StartNew();
-        while (!done() && waited.Elapsed < TimeSpan.FromSeconds(10))
-        {
-            await Task.Delay(25, TestContext.Current.CancellationToken);
-            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-        }
     }
 
     private string Write(string relative, string text)

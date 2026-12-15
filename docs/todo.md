@@ -118,8 +118,8 @@ Files, renames and Explorer moves at their call sites and puts them back whole, 
   strong, not with a read-only editor and the file's highlighter as upstream's do.
 ## Avalonia: shaping with a disposed typeface kills the process
 
-**Status:** avoided in the tests (since 2026-11-29, `tests/WayfarerWanderer.Tests/WindowsCloseWithTheirTest.cs`); not
-reported to Avalonia yet.
+**Status:** avoided in the tests (since 2026-11-29, now `tests/WayfarerWanderer.Tests/Rig/TestsLeaveNothingBehind.cs`);
+not reported to Avalonia yet.
 
 On Avalonia 12.2.0 the test host died in about half of full runs with an access violation in HarfBuzz's
 `hb_shape_full`, under `CodeEditor.PrepareFrame`. Avalonia's headless session gives each test its own `FontManager` and

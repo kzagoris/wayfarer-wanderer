@@ -938,13 +938,13 @@ public sealed class NewProjectTests
     {
         public string Path { get; }
 
-        public TestFolder() => Path = Directory.CreateTempSubdirectory("wayfarer-new-project-").FullName;
+        public TestFolder() => Path = TestFolders.Create("wayfarer-new-project-");
 
         public void Dispose()
         {
             if (Directory.Exists(Path))
             {
-                Directory.Delete(Path, recursive: true);
+                TestFolders.Delete(Path);
             }
         }
     }

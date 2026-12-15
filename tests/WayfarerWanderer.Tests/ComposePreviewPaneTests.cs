@@ -41,7 +41,7 @@ public sealed class ComposePreviewPaneTests : IDisposable
 
         """;
 
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-compose-").FullName);
+    private readonly string root = TestFolders.Create("wayfarer-compose-");
     private readonly string previews;
     private readonly string plain;
     private readonly StubTransport stub = new();
@@ -63,7 +63,7 @@ public sealed class ComposePreviewPaneTests : IDisposable
         }
         try
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
         catch (IOException)
         {

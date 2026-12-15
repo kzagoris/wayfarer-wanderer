@@ -20,7 +20,7 @@ namespace WayfarerWanderer.Tests;
 /// a setting before a shortcut, words typed on a tool window's list going on in its filter, and a greyed action saying why.</summary>
 public sealed class WindowFeaturesTests : IDisposable
 {
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-window-").FullName);
+    private readonly string root = TestFolders.Create("wayfarer-window-");
 
     public WindowFeaturesTests() => File.WriteAllText(Path.Combine(root, "pom.xml"), "<project />\n");
 
@@ -28,7 +28,7 @@ public sealed class WindowFeaturesTests : IDisposable
     {
         try
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
         catch (IOException)
         {
@@ -58,7 +58,7 @@ public sealed class WindowFeaturesTests : IDisposable
             Assert.Equal(new RunOffer("echo wayfarer-run-anything", RunOffersPopup.InTerminal, Command: "echo wayfarer-run-anything"), popup.Rows[^1]);
             popup.Selected = popup.Rows[^1];
             popup.Choose();
-            await Until(() => window.Session.RecentCommands.Read().Contains("echo wayfarer-run-anything"));
+            await Wait.UntilAsync(() => window.Session.RecentCommands.Read().Contains("echo wayfarer-run-anything"));
             Assert.Equal("echo wayfarer-run-anything", window.Session.RecentCommands.Read()[0]);
             Assert.NotNull(window.TerminalPanel.Active);
 
@@ -192,7 +192,8 @@ public sealed class WindowFeaturesTests : IDisposable
             Assert.DoesNotContain("Passenger", body);
             string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             Assert.DoesNotContain(home, body);
-            Assert.Contains("- Log: ~", body);
+            // The run's state folder is named by its variable, whose place alone the log's path gives.
+            Assert.Contains("- Log: <WAYFARER_SETTINGS>/logs/", body);
 
             ReportPrivacy privacy = new("/home/ann", "ann", "anns-laptop", [root]);
             string masked = privacy.Masked($"Ann's {root}/src/A.java, /home/ann/.config and /home/anna, on anns-laptop as ann, "
@@ -396,14 +397,4 @@ public sealed class WindowFeaturesTests : IDisposable
         return window;
     }
 
-    /// <summary>Waits, the UI thread turning, until <paramref name="done"/> holds or ten seconds pass.</summary>
-    private static async Task Until(Func<bool> done)
-    {
-        Stopwatch waited = Stopwatch.StartNew();
-        while (!done() && waited.Elapsed < TimeSpan.FromSeconds(10))
-        {
-            await Task.Delay(25, TestContext.Current.CancellationToken);
-            Dispatcher.UIThread.RunJobs();
-        }
-    }
 }

@@ -136,7 +136,7 @@ public sealed class ComposePreviewScanTests
     [Fact]
     public void HotReloadRunsTheModulesHotRunWithTheMainClassAndReloadsWithItsReload()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-hot-").FullName;
+        string root = TestFolders.Create("wayfarer-hot-");
         try
         {
             File.WriteAllText(Path.Combine(root, OperatingSystem.IsWindows() ? "gradlew.bat" : "gradlew"), string.Empty);
@@ -164,7 +164,7 @@ public sealed class ComposePreviewScanTests
         }
         finally
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
     }
 

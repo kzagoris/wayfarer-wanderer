@@ -27,9 +27,9 @@ public sealed class AgentConnectTests : IDisposable
 
     private const string Exe = "/opt/Wayfarer Wanderer/WayfarerWanderer.App";
 
-    private readonly string home = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-agents-home-").FullName);
+    private readonly string home = TestFolders.Create("wayfarer-agents-home-");
 
-    private readonly string project = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-agents-project-").FullName);
+    private readonly string project = TestFolders.Create("wayfarer-agents-project-");
 
     public void Dispose()
     {
@@ -37,7 +37,7 @@ public sealed class AgentConnectTests : IDisposable
         {
             try
             {
-                Directory.Delete(folder, recursive: true);
+                TestFolders.Delete(folder);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
@@ -360,7 +360,7 @@ public sealed class AgentConnectTests : IDisposable
     [Fact]
     public void AProjectsFileALinkLeadsOutsideTheProjectIsRefused()
     {
-        string outside = Directory.CreateTempSubdirectory("wayfarer-agents-outside-").FullName;
+        string outside = TestFolders.Create("wayfarer-agents-outside-");
         try
         {
             Directory.CreateDirectory(Path.Combine(home, ".cursor"));
@@ -380,7 +380,7 @@ public sealed class AgentConnectTests : IDisposable
         finally
         {
             Directory.Delete(Path.Combine(project, ".cursor"));
-            Directory.Delete(outside, recursive: true);
+            TestFolders.Delete(outside);
         }
     }
 
@@ -414,7 +414,7 @@ public sealed class AgentConnectTests : IDisposable
     public async Task TheAgentsFoundAreOfferedOnceAndDontAskAgainIsForGood()
     {
         Directory.CreateDirectory(Path.Combine(home, ".codex"));
-        string state = Directory.CreateTempSubdirectory("wayfarer-agent-offers-").FullName;
+        string state = TestFolders.Create("wayfarer-agent-offers-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.AgentMachineOf = () => Machine;
         window.AgentOffersKept = new StateDocument<AgentOffersState>(Path.Combine(state, StateStore.AgentOffersFile));
@@ -474,7 +474,7 @@ public sealed class AgentConnectTests : IDisposable
         {
             window.AgentsOffered?.Close();
             window.Close();
-            try { Directory.Delete(state, recursive: true); } catch (IOException) { }
+            try { TestFolders.Delete(state); } catch (IOException) { }
         }
     }
 
@@ -495,7 +495,7 @@ public sealed class AgentConnectTests : IDisposable
         }
         string config = InHome(".config", "opencode", "opencode.json");
         File.WriteAllText(config, "{}\n");
-        string state = Directory.CreateTempSubdirectory("wayfarer-agent-offers-").FullName;
+        string state = TestFolders.Create("wayfarer-agent-offers-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.AgentMachineOf = () => Machine;
         window.AgentOffersKept = new StateDocument<AgentOffersState>(Path.Combine(state, StateStore.AgentOffersFile));
@@ -519,7 +519,7 @@ public sealed class AgentConnectTests : IDisposable
         finally
         {
             window.Close();
-            try { Directory.Delete(state, recursive: true); } catch (IOException) { }
+            try { TestFolders.Delete(state); } catch (IOException) { }
         }
     }
 
@@ -527,7 +527,7 @@ public sealed class AgentConnectTests : IDisposable
     public async Task NoOfferIsShownToAWindowThatStoppedOfferingWhileTheAgentsWereRead()
     {
         Directory.CreateDirectory(Path.Combine(home, ".codex"));
-        string state = Directory.CreateTempSubdirectory("wayfarer-agent-offers-").FullName;
+        string state = TestFolders.Create("wayfarer-agent-offers-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.AgentMachineOf = () =>
         {
@@ -549,7 +549,7 @@ public sealed class AgentConnectTests : IDisposable
         finally
         {
             window.Close();
-            try { Directory.Delete(state, recursive: true); } catch (IOException) { }
+            try { TestFolders.Delete(state); } catch (IOException) { }
         }
     }
 

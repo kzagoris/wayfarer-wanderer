@@ -17,7 +17,7 @@ public sealed class DiagnosticsDelayTests
     [AvaloniaFact]
     public async Task NewDiagnosticsWaitForTypingToPauseAndFixedOnesClearAtOnce()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-diag-delay-").FullName;
+        string root = TestFolders.Create("wayfarer-diag-delay-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -51,7 +51,7 @@ public sealed class DiagnosticsDelayTests
             }
 
             // Typing paused: the new one shows.
-            await Settled(() => window.Editor.Decorations.Markers.Count == 1);
+            await Wait.UntilAsync(() => window.Editor.Decorations.Markers.Count == 1);
             Assert.Equal("other cannot be resolved to a variable", window.Editor.Decorations.Markers[0].Said);
             Assert.Single(window.ProblemsTool.Items);
             Assert.False(window.HoldsDiagnostics);
@@ -59,14 +59,14 @@ public sealed class DiagnosticsDelayTests
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
     public void NewDiagnosticsOnTheLineTypedOnWaitUntilTheCaretLeavesIt()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-diag-line-").FullName;
+        string root = TestFolders.Create("wayfarer-diag-line-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -131,14 +131,14 @@ public sealed class DiagnosticsDelayTests
         {
             window.SettingsKept.Update(_ => new AppSettings());
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
     public async Task DefaultHoldsEditedLineWithoutTimingOutUntilTheCaretLeavesIt()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-diag-until-leave-").FullName;
+        string root = TestFolders.Create("wayfarer-diag-until-leave-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -158,7 +158,7 @@ public sealed class DiagnosticsDelayTests
             window.ApplyDiagnostics(java, [Unresolved(java, "missing", 1, 12)]);
             Assert.Empty(window.Editor.Decorations.Markers);
             Assert.True(window.HoldsDiagnostics);
-            await Task.Delay(150);
+            await Wait.ForAsync(TimeSpan.FromMilliseconds(150), "past the hold's own delay, which must not end it");
             Dispatcher.UIThread.RunJobs();
             Assert.Empty(window.Editor.Decorations.Markers);
             Assert.True(window.HoldsDiagnostics);
@@ -173,14 +173,14 @@ public sealed class DiagnosticsDelayTests
         {
             window.SettingsKept.Update(_ => new AppSettings());
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
     public void ExplicitSaveRevealsHeldErrorsOnTheCurrentLine()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-diag-save-").FullName;
+        string root = TestFolders.Create("wayfarer-diag-save-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -207,14 +207,14 @@ public sealed class DiagnosticsDelayTests
         {
             window.SettingsKept.Update(_ => new AppSettings());
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
     public async Task PressingEnterMovesHoldToNewLineAndPreviousLineWaitsForDiagnosticsDelay()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-diag-enter-").FullName;
+        string root = TestFolders.Create("wayfarer-diag-enter-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -247,7 +247,7 @@ public sealed class DiagnosticsDelayTests
             }
 
             // Once DiagnosticsDelay settles, the previous line's error shows while the new line stays held.
-            await Settled(() => window.Editor.Decorations.Markers.Count == 1);
+            await Wait.UntilAsync(() => window.Editor.Decorations.Markers.Count == 1);
             Assert.Equal(["missing cannot be resolved to a variable"], window.Editor.Decorations.Markers.Select(m => m.Said));
             Assert.True(window.HoldsDiagnostics);
         }
@@ -255,14 +255,14 @@ public sealed class DiagnosticsDelayTests
         {
             window.SettingsKept.Update(_ => new AppSettings());
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
     public void EnterSplittingBracesKeepsHoldOnTheNewInnerLine()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-diag-split-").FullName;
+        string root = TestFolders.Create("wayfarer-diag-split-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -295,14 +295,14 @@ public sealed class DiagnosticsDelayTests
         {
             window.SettingsKept.Update(_ => new AppSettings());
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
     public void CompletionEditHoldsNewErrorsOnTheCaretLine()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-diag-complete-").FullName;
+        string root = TestFolders.Create("wayfarer-diag-complete-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -336,14 +336,14 @@ public sealed class DiagnosticsDelayTests
         {
             window.SettingsKept.Update(_ => new AppSettings());
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
     public async Task TheEditedLinesWaitRunsOutAndNoneHoldsItLongerThanTheFile()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-diag-line-delay-").FullName;
+        string root = TestFolders.Create("wayfarer-diag-line-delay-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -362,7 +362,7 @@ public sealed class DiagnosticsDelayTests
             // Held while the caret stays, until the edited line's wait runs out.
             window.ApplyDiagnostics(java, [Unresolved(java, "missing", 1, 12)]);
             Assert.Empty(window.Editor.Decorations.Markers);
-            await Settled(() => window.Editor.Decorations.Markers.Count == 1);
+            await Wait.UntilAsync(() => window.Editor.Decorations.Markers.Count == 1);
             Assert.False(window.HoldsDiagnostics);
 
             // 0 in AfterDelay mode: the line typed on waits no longer than the rest of the file.
@@ -387,14 +387,14 @@ public sealed class DiagnosticsDelayTests
         {
             window.SettingsKept.Update(_ => new AppSettings());
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
     public async Task DiagnosticsLandWhereTheTextTheyWereFoundInMovedAndOlderOnesAreDropped()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-diag-version-").FullName;
+        string root = TestFolders.Create("wayfarer-diag-version-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -416,7 +416,7 @@ public sealed class DiagnosticsDelayTests
 
             // Found in the text as sent, where "missing" stood on line 2 at column 12.
             window.ApplyDiagnostics(java, [Unresolved(java, "missing", 2, 12)], sent);
-            await Settled(() => window.Editor.Decorations.Markers.Count == 1);
+            await Wait.UntilAsync(() => window.Editor.Decorations.Markers.Count == 1);
             Assert.Equal("missing", document.Snapshot.GetText(window.Editor.Decorations.Markers[0].Range));
 
             // An answer for a text older than the one sent changes nothing.
@@ -427,14 +427,14 @@ public sealed class DiagnosticsDelayTests
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
     public async Task WarningsOfTheLastAnswerWithoutErrorsStayWhileTheFileHasErrors()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-diag-good-").FullName;
+        string root = TestFolders.Create("wayfarer-diag-good-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -451,13 +451,13 @@ public sealed class DiagnosticsDelayTests
 
             window.TrackSentText(java, document);
             window.ApplyDiagnostics(java, [Unused(java, "k", 2), Unused(java, "y", 3)], document.Version);
-            await Settled(() => window.Editor.Decorations.Markers.Count == 2);
+            await Wait.UntilAsync(() => window.Editor.Decorations.Markers.Count == 2);
 
             // The semicolon deleted: the compiler stops looking into the method, so it no longer says k and y are unused.
             document.Rewrite(semicolon, 1, string.Empty);
             window.TrackSentText(java, document);
             window.ApplyDiagnostics(java, [insert], document.Version);
-            await Settled(() => window.Editor.Decorations.Markers.Count == 3);
+            await Wait.UntilAsync(() => window.Editor.Decorations.Markers.Count == 3);
             Assert.Equal(["k", "y"], Underlined(window, MarkerKind.Warning));
             Assert.Equal(3, window.ProblemsTool.Items.Count);
 
@@ -470,7 +470,7 @@ public sealed class DiagnosticsDelayTests
             document.Rewrite(document.Snapshot.GetLineStart(2) + 13, 0, "k");
             window.TrackSentText(java, document);
             window.ApplyDiagnostics(java, [insert], document.Version);
-            await Settled(() => window.Editor.Decorations.Markers.Count == 2);
+            await Wait.UntilAsync(() => window.Editor.Decorations.Markers.Count == 2);
             Assert.Equal(["y"], Underlined(window, MarkerKind.Warning));
 
             // An answer without errors says what stands, and the next error keeps only that.
@@ -481,20 +481,20 @@ public sealed class DiagnosticsDelayTests
             document.Rewrite(semicolon + 1, 1, string.Empty);
             window.TrackSentText(java, document);
             window.ApplyDiagnostics(java, [insert], document.Version);
-            await Settled(() => window.Editor.Decorations.Markers.Count == 1);
+            await Wait.UntilAsync(() => window.Editor.Decorations.Markers.Count == 1);
             Assert.Empty(Underlined(window, MarkerKind.Warning));
         }
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
     public void SettingsSetsTheDelayAndNoneShowsWhatComesWhileTyping()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-diag-setting-").FullName;
+        string root = TestFolders.Create("wayfarer-diag-setting-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
         SettingsDialog dialog = window.ShowSettings();
@@ -530,7 +530,7 @@ public sealed class DiagnosticsDelayTests
             dialog.Close();
             window.SettingsKept.Update(_ => new AppSettings());
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -543,14 +543,4 @@ public sealed class DiagnosticsDelayTests
     private static List<string> Underlined(EditorWindow window, MarkerKind kind) =>
         [.. window.Editor.Decorations.Markers.Where(m => m.Kind == kind).Select(m => window.Editor.Document.Snapshot.GetText(m.Range)).Order()];
 
-    /// <summary>Waits, running the window's work, until a condition holds; fails after three seconds.</summary>
-    private static async Task Settled(Func<bool> holds)
-    {
-        for (int i = 0; i < 300 && !holds(); i++)
-        {
-            await Task.Delay(10);
-            Dispatcher.UIThread.RunJobs();
-        }
-        Assert.True(holds());
-    }
 }

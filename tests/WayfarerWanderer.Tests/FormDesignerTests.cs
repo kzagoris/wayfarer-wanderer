@@ -213,7 +213,7 @@ public sealed class FormDesignerTests : IDisposable
 
         """;
 
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-form-designer-").FullName);
+    private readonly string root = TestFolders.Create("wayfarer-form-designer-");
     private readonly StubTransport stub = new();
     private string? trusted;
 
@@ -230,7 +230,7 @@ public sealed class FormDesignerTests : IDisposable
         }
         try
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
         catch (IOException)
         {

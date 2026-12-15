@@ -25,7 +25,7 @@ public class MissingJdkBannerTests
             $"<orderEntry type=\"jdk\" jdkName=\"{name}\" jdkType=\"JavaSDK\" />", StringComparison.Ordinal));
         string misc = Path.Combine(root, ".idea", "misc.xml");
         File.WriteAllText(misc, File.ReadAllText(misc).Replace("languageLevel=\"JDK_25\"", $"languageLevel=\"JDK_{absent}\"", StringComparison.Ordinal));
-        string jdk = Directory.CreateTempSubdirectory("wayfarer-chosen-jdk-").FullName;
+        string jdk = TestFolders.Create("wayfarer-chosen-jdk-");
         Directory.CreateDirectory(Path.Combine(jdk, "bin"));
         File.WriteAllText(Path.Combine(jdk, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java"), string.Empty);
         File.WriteAllText(Path.Combine(jdk, "release"), $"JAVA_VERSION=\"{absent}.0.1\"\nIMPLEMENTOR=\"Eclipse Adoptium\"\n");
@@ -63,7 +63,7 @@ public class MissingJdkBannerTests
             await ProjectHosts.ReleaseAsync(root);
             JdkEnvironment.Current.Registry.Remove(name);
             WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root) ?? root);
-            Directory.Delete(jdk, recursive: true);
+            TestFolders.Delete(jdk);
         }
     }
 
@@ -80,7 +80,7 @@ public class MissingJdkBannerTests
             $"<orderEntry type=\"jdk\" jdkName=\"{name}\" jdkType=\"JavaSDK\" />", StringComparison.Ordinal));
         string misc = Path.Combine(root, ".idea", "misc.xml");
         File.WriteAllText(misc, File.ReadAllText(misc).Replace("languageLevel=\"JDK_25\"", $"languageLevel=\"JDK_{absent}\"", StringComparison.Ordinal));
-        string jdk = Directory.CreateTempSubdirectory("wayfarer-chosen-jdk-").FullName;
+        string jdk = TestFolders.Create("wayfarer-chosen-jdk-");
         Directory.CreateDirectory(Path.Combine(jdk, "bin"));
         File.WriteAllText(Path.Combine(jdk, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java"), string.Empty);
         File.WriteAllText(Path.Combine(jdk, "release"), $"JAVA_VERSION=\"{absent}.0.1\"\nIMPLEMENTOR=\"Eclipse Adoptium\"\n");
@@ -122,7 +122,7 @@ public class MissingJdkBannerTests
                 JdkEnvironment.Current.Registry.Remove(kept.Name);
             }
             WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root) ?? root);
-            Directory.Delete(jdk, recursive: true);
+            TestFolders.Delete(jdk);
         }
     }
 }

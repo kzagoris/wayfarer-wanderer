@@ -25,8 +25,8 @@ namespace WayfarerWanderer.Tests;
 /// Documentation by the keys, Local History and Git quiet under a stream of writes.</summary>
 public sealed class Passenger053PortTests : IDisposable
 {
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-053-").FullName);
-    private readonly string state = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-053-state-").FullName);
+    private readonly string root = TestFolders.Create("wayfarer-053-");
+    private readonly string state = TestFolders.Create("wayfarer-053-state-");
 
     public Passenger053PortTests()
     {
@@ -42,7 +42,7 @@ public sealed class Passenger053PortTests : IDisposable
         {
             try
             {
-                Directory.Delete(folder, recursive: true);
+                TestFolders.Delete(folder);
             }
             catch (IOException)
             {
@@ -121,7 +121,7 @@ public sealed class Passenger053PortTests : IDisposable
         EditorWindow window = await OpenAsync();
         try
         {
-            window.OpenSource(Path.Combine(root, "src/main/java/demo/A.java"));
+            window.OpenSource(Path.Combine(root, "src", "main", "java", "demo", "A.java"));
             Settle(window);
             long before = window.Editor.Restyles;
             window.Editor.Ligatures = window.Editor.Ligatures;
@@ -177,9 +177,9 @@ public sealed class Passenger053PortTests : IDisposable
         EditorWindow window = await OpenAsync();
         try
         {
-            string a = Path.Combine(root, "src/main/java/demo/A.java");
-            string b = Path.Combine(root, "src/main/java/demo/B.java");
-            string c = Path.Combine(root, "src/main/java/demo/C.java");
+            string a = Path.Combine(root, "src", "main", "java", "demo", "A.java");
+            string b = Path.Combine(root, "src", "main", "java", "demo", "B.java");
+            string c = Path.Combine(root, "src", "main", "java", "demo", "C.java");
 
             // C's own typing, older than the replace: Undo there passes over it while the replace stands.
             window.OpenSource(c);
@@ -207,11 +207,7 @@ public sealed class Passenger053PortTests : IDisposable
             Control asked = Assert.IsAssignableFrom<Control>(window.Asking);
             Assert.Contains(Words(asked), w => w.Contains("Replace in Files", StringComparison.Ordinal));
             Click(Buttons(asked).First(btn => Equals(btn.Content, "Undo")));
-            for (int i = 0; i < 250 && Standing(window, a).Contains("bye", StringComparison.Ordinal); i++)
-            {
-                await Task.Delay(20, TestContext.Current.CancellationToken);
-                Dispatcher.UIThread.RunJobs();
-            }
+            await Wait.UntilAsync(() => !Standing(window, a).Contains("bye", StringComparison.Ordinal), now: () => window.StatusText ?? string.Empty);
             Assert.False(Standing(window, a).Contains("bye", StringComparison.Ordinal), $"status: {window.StatusText}");
             Assert.Contains("hello", Standing(window, a), StringComparison.Ordinal);
             Assert.Contains("hello", File.ReadAllText(b), StringComparison.Ordinal);
@@ -222,7 +218,7 @@ public sealed class Passenger053PortTests : IDisposable
             window.KeyPress(Key.Z, RawInputModifiers.Control | RawInputModifiers.Shift, PhysicalKey.Z, null);
             Control askedRedo = Assert.IsAssignableFrom<Control>(window.Asking);
             Click(Buttons(askedRedo).First(btn => Equals(btn.Content, "Redo")));
-            await UntilAsync(() => File.ReadAllText(b).Contains("bye", StringComparison.Ordinal));
+            await Wait.UntilAsync(() => File.ReadAllText(b).Contains("bye", StringComparison.Ordinal));
             Assert.Contains("bye", Standing(window, a), StringComparison.Ordinal);
 
             // Declined in C: its own step goes instead, the replace stands, and C passes the command over from then on.
@@ -250,7 +246,7 @@ public sealed class Passenger053PortTests : IDisposable
         EditorWindow window = await OpenAsync();
         try
         {
-            window.OpenSource(Path.Combine(root, "src/main/java/demo/A.java"));
+            window.OpenSource(Path.Combine(root, "src", "main", "java", "demo", "A.java"));
             Settle(window);
             QuickDoc doc = QuickDocParser.Parse("See [the docs](https://example.com/docs) and `code`.\n\nMore [other](https://example.com/other) words.", "java");
             Uri? followed = null;
@@ -286,16 +282,16 @@ public sealed class Passenger053PortTests : IDisposable
         EditorWindow window = await OpenAsync();
         try
         {
-            string helper = Path.Combine(root, "src/main/java/demo/B.java");
+            string helper = Path.Combine(root, "src", "main", "java", "demo", "B.java");
             LocalHistory history = window.LocalHistory!;
             window.OpenSource(helper);
             await SettledAsync(history);
             File.WriteAllText(helper, "package demo;\n\nclass B { int once; }\n");
-            await UntilAsync(() => history.Snapshot().Events.Any(e => e.Name == LocalHistory.ExternalChange && PathNames.Same(e.Path!, helper)));
+            await Wait.UntilAsync(() => history.Snapshot().Events.Any(e => e.Name == LocalHistory.ExternalChange && PathNames.Same(e.Path!, helper)));
             int external = history.Snapshot().Events.Count(e => e.Name == LocalHistory.ExternalChange && PathNames.Same(e.Path!, helper));
             // A second write straight after is not read again until its turn comes (10 s): nothing new is kept.
             File.WriteAllText(helper, "package demo;\n\nclass B { int twice; }\n");
-            await Task.Delay(600, TestContext.Current.CancellationToken);
+            await Wait.ForAsync(TimeSpan.FromMilliseconds(600), "a second read wrongly taken at once would be kept");
             Settle(window);
             Assert.Equal(external, history.Snapshot().Events.Count(e => e.Name == LocalHistory.ExternalChange && PathNames.Same(e.Path!, helper)));
         }
@@ -323,7 +319,7 @@ public sealed class Passenger053PortTests : IDisposable
         await controller.RefreshAsync();
         long reads = controller.StatusReads;
         Assert.True(reads > 0);
-        await controller.FolderChangedAsync(gitMoved: false, [Path.Combine(root, "logs/app.log")]).WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        await controller.FolderChangedAsync(gitMoved: false, [Path.Combine(root, "logs", "app.log")]).WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         Assert.Equal(reads, controller.StatusReads);
         File.WriteAllText(tracked, "package demo;\n\nclass A { int x; }\n");
         await controller.FolderChangedAsync(gitMoved: false, [tracked]).WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
@@ -336,8 +332,8 @@ public sealed class Passenger053PortTests : IDisposable
         EditorWindow window = await OpenAsync();
         try
         {
-            string a = Path.Combine(root, "src/main/java/demo/A.java");
-            string b = Path.Combine(root, "src/main/java/demo/B.java");
+            string a = Path.Combine(root, "src", "main", "java", "demo", "A.java");
+            string b = Path.Combine(root, "src", "main", "java", "demo", "B.java");
             window.OpenSource(a);
             await ReplaceHelloAsync(window);
             Assert.Contains("bye", Standing(window, a), StringComparison.Ordinal);
@@ -349,7 +345,7 @@ public sealed class Passenger053PortTests : IDisposable
             Control asked = Assert.IsAssignableFrom<Control>(window.Asking);
             Assert.Contains(Words(asked), w => w.Contains("Replace in Files", StringComparison.Ordinal));
             Click(Buttons(asked).First(btn => Equals(btn.Content, "Undo")));
-            await UntilAsync(() => Standing(window, a).Contains("hello", StringComparison.Ordinal)
+            await Wait.UntilAsync(() => Standing(window, a).Contains("hello", StringComparison.Ordinal)
                 && File.ReadAllText(b).Contains("hello", StringComparison.Ordinal));
         }
         finally
@@ -364,9 +360,9 @@ public sealed class Passenger053PortTests : IDisposable
         EditorWindow window = await OpenAsync();
         try
         {
-            string a = Path.Combine(root, "src/main/java/demo/A.java");
-            string b = Path.Combine(root, "src/main/java/demo/B.java");
-            string c = Path.Combine(root, "src/main/java/demo/C.java");
+            string a = Path.Combine(root, "src", "main", "java", "demo", "A.java");
+            string b = Path.Combine(root, "src", "main", "java", "demo", "B.java");
+            string c = Path.Combine(root, "src", "main", "java", "demo", "C.java");
             window.OpenSource(a);
             window.OpenSource(b);
             await ReplaceHelloAsync(window);
@@ -400,9 +396,9 @@ public sealed class Passenger053PortTests : IDisposable
         EditorWindow window = await OpenAsync();
         try
         {
-            string a = Path.Combine(root, "src/main/java/demo/A.java");
-            string b = Path.Combine(root, "src/main/java/demo/B.java");
-            string c = Path.Combine(root, "src/main/java/demo/C.java");
+            string a = Path.Combine(root, "src", "main", "java", "demo", "A.java");
+            string b = Path.Combine(root, "src", "main", "java", "demo", "B.java");
+            string c = Path.Combine(root, "src", "main", "java", "demo", "C.java");
             window.OpenSource(a);
             await ReplaceHelloAsync(window);
 
@@ -415,7 +411,7 @@ public sealed class Passenger053PortTests : IDisposable
             window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, null);
             Control asked = Assert.IsAssignableFrom<Control>(window.Asking);
             Click(Buttons(asked).First(btn => Equals(btn.Content, "Undo")));
-            await UntilAsync(() => (window.StatusText ?? string.Empty).StartsWith("Cannot undo", StringComparison.Ordinal));
+            await Wait.UntilAsync(() => (window.StatusText ?? string.Empty).StartsWith("Cannot undo", StringComparison.Ordinal));
             Assert.Contains("bye", Standing(window, a), StringComparison.Ordinal);
             Assert.Contains("bye", File.ReadAllText(b), StringComparison.Ordinal);
 
@@ -425,7 +421,7 @@ public sealed class Passenger053PortTests : IDisposable
             window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, null);
             Control askedAgain = Assert.IsAssignableFrom<Control>(window.Asking);
             Click(Buttons(askedAgain).First(btn => Equals(btn.Content, "Undo")));
-            await UntilAsync(() => Standing(window, a).Contains("hello", StringComparison.Ordinal)
+            await Wait.UntilAsync(() => Standing(window, a).Contains("hello", StringComparison.Ordinal)
                 && File.ReadAllText(b).Contains("hello", StringComparison.Ordinal));
         }
         finally
@@ -440,7 +436,7 @@ public sealed class Passenger053PortTests : IDisposable
         EditorWindow window = await OpenAsync();
         try
         {
-            window.OpenSource(Path.Combine(root, "src/main/java/demo/A.java"));
+            window.OpenSource(Path.Combine(root, "src", "main", "java", "demo", "A.java"));
             Settle(window);
             QuickDoc doc = QuickDocParser.Parse("See [the docs](https://example.com/docs) here.", "java");
             Uri? followed = null;
@@ -544,7 +540,7 @@ public sealed class Passenger053PortTests : IDisposable
     public async Task LocalHistoryRenameStaysPairedWhenItsSourceWaitsItsTurn()
     {
         string source = Write("src/main/java/demo/History.java", "package demo;\n\nclass History { int one; }\n");
-        string moved = Path.Combine(root, "src/main/java/demo/HistoryRenamed.java");
+        string moved = Path.Combine(root, "src", "main", "java", "demo", "HistoryRenamed.java");
         LocalHistory history = LocalHistory.Open(root, state, new HistoryKeeping());
         TimeSpan was = LocalHistory.ReadAgainAfter;
         LocalHistory.ReadAgainAfter = TimeSpan.FromMilliseconds(300);
@@ -556,11 +552,11 @@ public sealed class Passenger053PortTests : IDisposable
             string second = "package demo;\n\nclass History { int two; }\n";
             File.WriteAllText(source, second);
             history.Noticed([source], []);
-            await UntilAsync(() => history.Snapshot().Events.Any(e => e.Kind == HistoryKind.Changed
+            await Wait.UntilAsync(() => history.Snapshot().Events.Any(e => e.Kind == HistoryKind.Changed
                 && PathNames.Same(e.Path!, source) && e.After == LocalHistory.Hash(System.Text.Encoding.UTF8.GetBytes(second))));
             File.Move(source, moved);
             history.Noticed([source, moved], [moved]);
-            await UntilAsync(() => history.Snapshot().Events.Any(e => e.Kind == HistoryKind.Moved
+            await Wait.UntilAsync(() => history.Snapshot().Events.Any(e => e.Kind == HistoryKind.Moved
                 && PathNames.Same(e.Path!, source) && PathNames.Same(e.To!, moved)));
             IReadOnlyList<HistoryEvent> events = history.Snapshot().Events;
             Assert.Single(events, e => e.Kind == HistoryKind.Moved);
@@ -602,7 +598,7 @@ public sealed class Passenger053PortTests : IDisposable
 
     private string Write(string relative, string text)
     {
-        string path = Path.Combine(root, relative);
+        string path = Path.GetFullPath(Path.Combine(root, relative));
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, text);
         return path;
@@ -625,24 +621,10 @@ public sealed class Passenger053PortTests : IDisposable
     {
         Dispatcher.UIThread.RunJobs();
         await popup.SearchAsync();
-        for (int i = 0; i < 500 && popup.Status == "Searching…"; i++)
-        {
-            await Task.Delay(10, TestContext.Current.CancellationToken);
-            Dispatcher.UIThread.RunJobs();
-        }
+        await Wait.UntilAsync(() => popup.Status != "Searching…");
     }
 
-    private static Task SettledAsync(LocalHistory history) => UntilAsync(() => !history.IsRecording);
-
-    private static async Task UntilAsync(Func<bool> done)
-    {
-        for (int i = 0; i < 1000 && !done(); i++)
-        {
-            await Task.Delay(20, TestContext.Current.CancellationToken);
-            Dispatcher.UIThread.RunJobs();
-        }
-        Assert.True(done());
-    }
+    private static Task SettledAsync(LocalHistory history) => Wait.UntilAsync(() => !history.IsRecording);
 
     private static void Settle(EditorWindow window)
     {

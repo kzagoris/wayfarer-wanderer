@@ -7,9 +7,9 @@ namespace WayfarerWanderer.Tests;
 /// project's into this machine's choices, an IntelliJ name into the table under that name, a build's into the table.</summary>
 public sealed class MissingJdksTests : IDisposable
 {
-    private readonly string root = Directory.CreateTempSubdirectory("wayfarer-missing-jdks-").FullName;
+    private readonly string root = TestFolders.Create("wayfarer-missing-jdks-");
 
-    public void Dispose() => Directory.Delete(root, recursive: true);
+    public void Dispose() => TestFolders.Delete(root);
 
     [Fact]
     public void EachModulesFirstMissingRequirementIsListedAndTheProjectsOnce()

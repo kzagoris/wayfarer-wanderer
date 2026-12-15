@@ -18,7 +18,7 @@ namespace WayfarerWanderer.Tests;
 /// values git reads by nothing, and the Explorer's Add to .gitignore, Go to Ignoring Line and New .gitattributes.</summary>
 public sealed class GitIgnoreTests : IDisposable
 {
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-ignore-").FullName);
+    private readonly string root = TestFolders.Create("wayfarer-ignore-");
 
     public GitIgnoreTests()
     {
@@ -40,7 +40,7 @@ public sealed class GitIgnoreTests : IDisposable
     {
         try
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -120,9 +120,9 @@ public sealed class GitIgnoreTests : IDisposable
         EditorWindow window = await OpenAsync();
         try
         {
-            await Until(() => window.Vcs.Repository is not null);
+            await Wait.UntilAsync(() => window.Vcs.Repository is not null);
             window.OpenSource(Path.Combine(root, ".gitignore"));
-            await Until(() => window.Editor.Markers.Count > 0);
+            await Wait.UntilAsync(() => window.Editor.Markers.Count > 0);
             Marker faded = Assert.Single(window.Editor.Markers);
             Assert.Equal(MarkerKind.Unnecessary, faded.Kind);
             window.Editor.GoTo(new TextPosition(0, 1));
@@ -133,20 +133,20 @@ public sealed class GitIgnoreTests : IDisposable
             window.Editor.GoTo(document.Snapshot.GetPosition(document.Snapshot.Length));
             window.Editor.Focus();
             window.KeyTextInput("t");
-            await Until(() => window.Completion.Shown.Count > 0);
+            await Wait.UntilAsync(() => window.Completion.Shown.Count > 0);
             Assert.Equal("todo.md", window.Completion.Selected?.Label);
             window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
-            await Until(() => !window.Completion.IsOpen);
+            await Wait.UntilAsync(() => !window.Completion.IsOpen);
             Assert.Equal("*.log\n*.tmp\ntodo.md", document.Snapshot.ToString());
 
             // Ctrl+Space, the keymaps' Complete Code, lists them again once Escape has closed the list, and the menus show it.
             window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
             window.KeyTextInput("n");
-            await Until(() => window.Completion.IsOpen);
+            await Wait.UntilAsync(() => window.Completion.IsOpen);
             window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
             Assert.False(window.Completion.IsOpen);
             window.KeyPress(Key.Space, RawInputModifiers.Control, PhysicalKey.Space, null);
-            await Until(() => window.Completion.IsOpen);
+            await Wait.UntilAsync(() => window.Completion.IsOpen);
             Assert.Equal("notes/", window.Completion.Selected?.Label);
             Assert.Equal("*.log\n*.tmp\ntodo.md\nn", document.Snapshot.ToString());
             Assert.NotNull(window.Actions.Registry.Gesture(EditorWindow.CompleteAction));
@@ -163,12 +163,12 @@ public sealed class GitIgnoreTests : IDisposable
         EditorWindow window = await OpenAsync();
         try
         {
-            await Until(() => window.Vcs.Changes.Any(c => c.Kind == ChangeKind.Unversioned));
+            await Wait.UntilAsync(() => window.Vcs.Changes.Any(c => c.Kind == ChangeKind.Unversioned));
             window.OpenSource(Path.Combine(root, "notes", "a.txt"));
             ActionContext context = window.Actions.Registry.Context();
             Assert.Null(window.Actions.Registry.WhyNot(A.AddToGitIgnore, context));
             Assert.Null(window.Actions.Registry.Run(A.AddToGitIgnore, context));
-            await Until(() => File.ReadAllText(Path.Combine(root, ".gitignore")).Contains("/notes/a.txt"));
+            await Wait.UntilAsync(() => File.ReadAllText(Path.Combine(root, ".gitignore")).Contains("/notes/a.txt"));
             Assert.Equal("*.log\n*.tmp\n/notes/a.txt\n", File.ReadAllText(Path.Combine(root, ".gitignore")));
 
             await window.GoToIgnoringLineAsync(Path.Combine(root, "app.log"));
@@ -212,17 +212,6 @@ public sealed class GitIgnoreTests : IDisposable
         await window.OpenWorkspaceAsync(root, TestContext.Current.CancellationToken);
         window.UpdateLayout();
         return window;
-    }
-
-    /// <summary>Waits, the UI thread turning, until <paramref name="done"/> holds or ten seconds pass.</summary>
-    private static async Task Until(Func<bool> done)
-    {
-        Stopwatch waited = Stopwatch.StartNew();
-        while (!done() && waited.Elapsed < TimeSpan.FromSeconds(10))
-        {
-            await Task.Delay(25, TestContext.Current.CancellationToken);
-            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-        }
     }
 
     private string Write(string relative, string text)

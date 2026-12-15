@@ -16,7 +16,7 @@ namespace WayfarerWanderer.Tests;
 /// with no remote committing nothing, the branch popup listing a remote's branches, and tags made, moved, pushed and deleted on a remote.</summary>
 public sealed class GitChangesTests : IDisposable
 {
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-git-").FullName);
+    private readonly string root = TestFolders.Create("wayfarer-git-");
     private readonly List<string> others = [];
 
     public GitChangesTests()
@@ -39,13 +39,9 @@ public sealed class GitChangesTests : IDisposable
         WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root) ?? root);
         foreach (string folder in (string[])[root, .. others])
         {
-            foreach (string file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
-            {
-                File.SetAttributes(file, FileAttributes.Normal);
-            }
             try
             {
-                Directory.Delete(folder, recursive: true);
+                TestFolders.Delete(folder);
             }
             catch (IOException)
             {
@@ -66,10 +62,10 @@ public sealed class GitChangesTests : IDisposable
         try
         {
             window.SettingsKept.Update(s => s with { ChangesAtCheckout = CheckoutChanges.Ask });
-            await Until(() => window.Vcs.Changes.Count == 1);
+            await Wait.UntilAsync(() => window.Vcs.Changes.Count == 1);
             IReadOnlyList<BranchInfo> all = (await window.Vcs.BranchTreeAsync()).Branches;
             Task<VcsOutcome?> checkout = window.CheckoutAsync(all.Single(b => b.Name == "feature"), all);
-            await Until(() => window.ChangesQuestion is not null);
+            await Wait.UntilAsync(() => window.ChangesQuestion is not null);
             ChoiceDialog question = window.ChangesQuestion!;
             Assert.Equal([EditorWindow.BringChanges, EditorWindow.StashChanges, EditorWindow.DiscardUncommitted, "Cancel"], question.Answers.Select(b => b.Content as string));
             Assert.All(question.Answers, b => Assert.True(b.IsEnabled));
@@ -110,17 +106,17 @@ public sealed class GitChangesTests : IDisposable
         try
         {
             window.SettingsKept.Update(s => s with { ChangesAtCheckout = CheckoutChanges.Bring });
-            await Until(() => window.Vcs.Changes.Count == 1);
+            await Wait.UntilAsync(() => window.Vcs.Changes.Count == 1);
             IReadOnlyList<BranchInfo> all = (await window.Vcs.BranchTreeAsync()).Branches;
             Task<VcsOutcome?> checkout = window.CheckoutAsync(all.Single(b => b.Name == "feature"), all);
-            await Until(() => window.ChangesQuestion is not null);
+            await Wait.UntilAsync(() => window.ChangesQuestion is not null);
             ChoiceDialog question = window.ChangesQuestion!;
             Button bring = question.Answers[0];
             Assert.False(bring.IsEnabled);
             Assert.Contains("Main.java", ToolTip.GetTip(bring) as string);
             Assert.True(question.Answers[1].IsDefault);
             question.Answer(EditorWindow.DiscardUncommitted);
-            await Until(() => window.DiscardQuestion is not null);
+            await Wait.UntilAsync(() => window.DiscardQuestion is not null);
             window.DiscardQuestion!.Close(true);
             VcsOutcome? outcome = await checkout;
             Assert.True(outcome?.Succeeded, outcome?.Message);
@@ -150,10 +146,10 @@ public sealed class GitChangesTests : IDisposable
         EditorWindow window = await OpenAsync();
         try
         {
-            await Until(() => window.Vcs.Changes.Count == 1);
+            await Wait.UntilAsync(() => window.Vcs.Changes.Count == 1);
             window.ToolDock.Show(ToolWindowIds.Git);
             App.Shell.ToolWindows.GitLogView log = window.GitWindow.Log;
-            await Until(() => log.Rows.Count == 2);
+            await Wait.UntilAsync(() => log.Rows.Count == 2);
             Assert.True(log.OnHead(first));
             Assert.False(log.OnHead(side));
 
@@ -164,7 +160,7 @@ public sealed class GitChangesTests : IDisposable
 
             CommitInfo theirs = log.Rows.Select(r => r.Commit).Single(c => c.Hash == side);
             Task<VcsOutcome?> picking = window.CherryPickAsync(theirs);
-            await Until(() => window.ChangesQuestion is not null);
+            await Wait.UntilAsync(() => window.ChangesQuestion is not null);
             ChoiceDialog question = window.ChangesQuestion!;
             Assert.Equal([EditorWindow.StashChanges, EditorWindow.DiscardUncommitted, "Cancel"], question.Answers.Select(b => b.Content as string));
             question.Answer(EditorWindow.StashChanges);
@@ -193,9 +189,9 @@ public sealed class GitChangesTests : IDisposable
         EditorWindow window = await OpenAsync();
         try
         {
-            await Until(() => window.Vcs.Merge.Operation == MergeOperation.Merge);
+            await Wait.UntilAsync(() => window.Vcs.Merge.Operation == MergeOperation.Merge);
             window.ToolDock.Show(ToolWindowIds.Commit);
-            await Until(() => !window.CommitView.CanAmend);
+            await Wait.UntilAsync(() => !window.CommitView.CanAmend);
             Assert.False(window.CommitView.CanAmend);
             Assert.Contains("git amends no commit until it is committed or aborted", window.Vcs.WhyNotAmend);
             Assert.Equal(window.Vcs.WhyNotAmend, window.Vcs.WhyNotCommit(true, "message", amend: true));
@@ -217,18 +213,18 @@ public sealed class GitChangesTests : IDisposable
         EditorWindow window = await OpenAsync();
         try
         {
-            await Until(() => window.Vcs.Repository is not null);
+            await Wait.UntilAsync(() => window.Vcs.Repository is not null);
             Task showing = window.ShowPushAsync(null, elsewhere: false);
-            await Until(() => window.PushWindow is not null);
+            await Wait.UntilAsync(() => window.PushWindow is not null);
             PushDialog dialog = window.PushWindow!;
-            await Until(() => dialog.Sends.Count == 1);
+            await Wait.UntilAsync(() => dialog.Sends.Count == 1);
             Assert.Equal("second", dialog.Sends[0].Subject);
             Assert.Equal("Sends 1 commit to origin/main, as last fetched.", dialog.WhatItDoes[0]);
             Assert.Equal("git push origin main", dialog.GitWords);
             Assert.False(dialog.ForceButton.IsEnabled);
             await dialog.StartAsync();
             await showing;
-            await Until(() => GitIn(remote, "rev-parse", "main").Trim() == Git("rev-parse", "HEAD").Trim());
+            await Wait.UntilAsync(() => GitIn(remote, "rev-parse", "main").Trim() == Git("rev-parse", "HEAD").Trim());
             Assert.Equal(Git("rev-parse", "HEAD").Trim(), GitIn(remote, "rev-parse", "main").Trim());
         }
         finally
@@ -247,18 +243,18 @@ public sealed class GitChangesTests : IDisposable
         EditorWindow window = await OpenAsync();
         try
         {
-            await Until(() => window.Vcs.Repository is not null);
+            await Wait.UntilAsync(() => window.Vcs.Repository is not null);
             Task showing = window.ShowPushAsync(null, elsewhere: false);
-            await Until(() => window.PushWindow is not null);
+            await Wait.UntilAsync(() => window.PushWindow is not null);
             PushDialog dialog = window.PushWindow!;
-            await Until(() => dialog.WhatItDoes.Count >= 2 && dialog.ForceButton.IsEnabled);
+            await Wait.UntilAsync(() => dialog.WhatItDoes.Count >= 2 && dialog.ForceButton.IsEnabled);
             Assert.StartsWith("origin/main has 1 commit main lacks", dialog.WhatItDoes[1]);
             Task forcing = dialog.StartAsync(force: true);
-            await Until(() => window.ForcePushQuestion is not null);
+            await Wait.UntilAsync(() => window.ForcePushQuestion is not null);
             window.ForcePushQuestion!.Close(true);
             await forcing;
             await showing;
-            await Until(() => GitIn(remote, "log", "-1", "--format=%s", "main").Trim() == "first, amended");
+            await Wait.UntilAsync(() => GitIn(remote, "log", "-1", "--format=%s", "main").Trim() == "first, amended");
             Assert.Equal("first, amended", GitIn(remote, "log", "-1", "--format=%s", "main").Trim());
         }
         finally
@@ -273,7 +269,7 @@ public sealed class GitChangesTests : IDisposable
     public async Task ForcePushIsRefusedWhereSomeonePushedSince()
     {
         string remote = Remote();
-        string other = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-other-").FullName);
+        string other = TestFolders.Create("wayfarer-other-");
         others.Add(other);
         GitIn(other, "clone", "-q", remote, ".");
         GitIn(other, "-c", "user.name=Other", "-c", "user.email=other@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "theirs");
@@ -283,13 +279,13 @@ public sealed class GitChangesTests : IDisposable
         EditorWindow window = await OpenAsync();
         try
         {
-            await Until(() => window.Vcs.Repository is not null);
+            await Wait.UntilAsync(() => window.Vcs.Repository is not null);
             Task showing = window.ShowPushAsync(null, elsewhere: false);
-            await Until(() => window.PushWindow is not null);
+            await Wait.UntilAsync(() => window.PushWindow is not null);
             PushDialog dialog = window.PushWindow!;
-            await Until(() => dialog.ForceButton.IsEnabled);
+            await Wait.UntilAsync(() => dialog.ForceButton.IsEnabled);
             Task forcing = dialog.StartAsync(force: true);
-            await Until(() => window.ForcePushQuestion is not null);
+            await Wait.UntilAsync(() => window.ForcePushQuestion is not null);
             window.ForcePushQuestion!.Close(true);
             await forcing;
             await showing;
@@ -307,7 +303,7 @@ public sealed class GitChangesTests : IDisposable
     public async Task PushOpensWhereGitsPushGoes()
     {
         Remote();
-        string fork = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-fork-").FullName);
+        string fork = TestFolders.Create("wayfarer-fork-");
         others.Add(fork);
         GitIn(fork, "init", "-q", "--bare", "-b", "main");
         Git("remote", "add", "fork", fork);
@@ -316,11 +312,11 @@ public sealed class GitChangesTests : IDisposable
         EditorWindow window = await OpenAsync();
         try
         {
-            await Until(() => window.Vcs.Repository is not null);
+            await Wait.UntilAsync(() => window.Vcs.Repository is not null);
             Task showing = window.ShowPushAsync(null, elsewhere: false);
-            await Until(() => window.PushWindow is not null);
+            await Wait.UntilAsync(() => window.PushWindow is not null);
             PushDialog dialog = window.PushWindow!;
-            await Until(() => dialog.GitWords.Length > 0);
+            await Wait.UntilAsync(() => dialog.GitWords.Length > 0);
             Assert.Equal("git push fork main", dialog.GitWords);
             dialog.Close();
             await showing;
@@ -341,7 +337,7 @@ public sealed class GitChangesTests : IDisposable
         try
         {
             window.SettingsKept.Update(s => s with { ChangesAtCheckout = CheckoutChanges.Ask });
-            await Until(() => window.Vcs.Changes.Count == 1);
+            await Wait.UntilAsync(() => window.Vcs.Changes.Count == 1);
             CommitInfo head = (await window.Vcs.LogAsync(["HEAD"]))[0];
             VcsOutcome? outcome = await window.NewBranchAtAsync("bad..name", head);
             Assert.False(outcome?.Succeeded);
@@ -377,9 +373,9 @@ public sealed class GitChangesTests : IDisposable
         EditorWindow window = await OpenAsync();
         try
         {
-            await Until(() => window.Vcs.Changes.Count == 1);
+            await Wait.UntilAsync(() => window.Vcs.Changes.Count == 1);
             Task showing = window.ShowPushAsync(null, elsewhere: false);
-            await Until(() => window.PushWindow is not null);
+            await Wait.UntilAsync(() => window.PushWindow is not null);
             PushDialog dialog = window.PushWindow!;
             Assert.StartsWith("The repository has no remote", dialog.Problem);
             Assert.False(dialog.PushButton.IsEnabled);
@@ -407,7 +403,7 @@ public sealed class GitChangesTests : IDisposable
         EditorWindow window = await OpenAsync();
         try
         {
-            await Until(() => window.Vcs.Repository is not null);
+            await Wait.UntilAsync(() => window.Vcs.Repository is not null);
             List<(BranchInfo Branch, int Read)> asked = [];
             IReadOnlyList<Control> items = await GitBranchWidget.PopupAsync(window.Vcs, id => new MenuItem { Header = id }, () => { }, () => { },
                 (branch, all) =>
@@ -420,7 +416,7 @@ public sealed class GitChangesTests : IDisposable
             MenuItem origin = items.Skip(heading + 1).OfType<MenuItem>().Single();
             Assert.Equal("origin", origin.Header);
             origin.IsSubMenuOpen = true;
-            await Until(() => origin.ItemsSource is IReadOnlyList<Control> { Count: 2 });
+            await Wait.UntilAsync(() => origin.ItemsSource is IReadOnlyList<Control> { Count: 2 });
             Assert.Equal(["main", "review"], ((IReadOnlyList<Control>)origin.ItemsSource!).OfType<MenuItem>().Select(i => i.Header as string).Order());
         }
         finally
@@ -443,24 +439,24 @@ public sealed class GitChangesTests : IDisposable
     [AvaloniaFact]
     public async Task ManageRemotesAddsRenamesAndRemovesARemote()
     {
-        string bare = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-remote-").FullName);
+        string bare = TestFolders.Create("wayfarer-remote-");
         others.Add(bare);
         GitIn(bare, "init", "-q", "--bare", "-b", "main");
         Git("push", "-q", bare, "main");
         EditorWindow window = await OpenAsync();
         try
         {
-            await Until(() => window.Vcs.Repository is not null);
+            await Wait.UntilAsync(() => window.Vcs.Repository is not null);
             RemotesDialog remotes = window.ShowRemotes();
-            await Until(() => remotes.IsVisible);
+            await Wait.UntilAsync(() => remotes.IsVisible);
             Assert.Empty(remotes.Rows);
             Assert.False(remotes.EditButton.IsEnabled);
             Task adding = window.EditRemoteAsync(null);
-            await Until(() => window.RemoteWindow is not null);
+            await Wait.UntilAsync(() => window.RemoteWindow is not null);
             RemoteDialog add = window.RemoteWindow!;
             Assert.Equal("origin", add.NameBox.Text);
             add.UrlBox.Text = bare;
-            await Until(() => add.SaveButton.IsEnabled);
+            await Wait.UntilAsync(() => add.SaveButton.IsEnabled);
             Assert.Equal($"Adds the remote origin, which this repository fetches from and pushes to at {bare}.", add.WhatItDoes[0]);
             Assert.Equal($"git remote add origin {bare}\ngit fetch origin", add.GitWords);
             add.Save();
@@ -472,11 +468,11 @@ public sealed class GitChangesTests : IDisposable
 
             Git("branch", "-q", "--set-upstream-to=origin/main", "main");
             Task editing = window.EditRemoteAsync(remotes.Rows[0]);
-            await Until(() => window.RemoteWindow is not null);
+            await Wait.UntilAsync(() => window.RemoteWindow is not null);
             RemoteDialog edit = window.RemoteWindow!;
             Assert.False(edit.SaveButton.IsEnabled);
             edit.NameBox.Text = "upstream";
-            await Until(() => edit.SaveButton.IsEnabled);
+            await Wait.UntilAsync(() => edit.SaveButton.IsEnabled);
             Assert.Equal("Renames origin to upstream: its 1 branch here becomes upstream/…, and main tracks its branch under the new name.", edit.WhatItDoes[0]);
             edit.Save();
             await editing;
@@ -484,7 +480,7 @@ public sealed class GitChangesTests : IDisposable
 
             await remotes.ReadAsync();
             Task removing = window.AskRemoveRemoteAsync(remotes.Rows[0]);
-            await Until(() => window.RemoveRemoteQuestion is not null);
+            await Wait.UntilAsync(() => window.RemoveRemoteQuestion is not null);
             window.RemoveRemoteQuestion!.Close(true);
             await removing;
             Assert.Equal(string.Empty, Git("remote").Trim());
@@ -506,16 +502,16 @@ public sealed class GitChangesTests : IDisposable
         EditorWindow window = await OpenAsync();
         try
         {
-            await Until(() => window.Vcs.Repository is not null);
+            await Wait.UntilAsync(() => window.Vcs.Repository is not null);
             Task showing = window.ShowNewTagAsync("HEAD");
-            await Until(() => window.TagWindow is not null);
+            await Wait.UntilAsync(() => window.TagWindow is not null);
             TagDialog dialog = window.TagWindow!;
             Assert.False(dialog.Annotated);
             dialog.NameBox.Text = "v1.0";
             dialog.Annotated = true;
             dialog.MessageBox.Text = "The first release";
             dialog.PushBox.SelectedIndex = 1;
-            await Until(() => dialog.CreateButton.IsEnabled);
+            await Wait.UntilAsync(() => dialog.CreateButton.IsEnabled);
             Assert.Equal([$"Makes an annotated tag v1.0 at {head} (first).", "Keeps the message, you as its tagger and the time with it.",
                 "Pushes it to origin, where whoever fetches from origin gets it."], dialog.WhatItDoes);
             Assert.Equal($"git tag -a -m \"…\" v1.0 {head}\ngit push origin v1.0", dialog.GitWords);
@@ -538,9 +534,9 @@ public sealed class GitChangesTests : IDisposable
         EditorWindow window = await OpenAsync();
         try
         {
-            await Until(() => window.Vcs.Repository is not null);
+            await Wait.UntilAsync(() => window.Vcs.Repository is not null);
             Task showing = window.ShowNewTagAsync("HEAD");
-            await Until(() => window.TagWindow is not null);
+            await Wait.UntilAsync(() => window.TagWindow is not null);
             TagDialog dialog = window.TagWindow!;
             Assert.False(dialog.PushBox.IsEnabled);
             dialog.NameBox.Text = "v1";
@@ -550,7 +546,7 @@ public sealed class GitChangesTests : IDisposable
             Assert.False(dialog.CreateButton.IsEnabled);
             dialog.AtBox.Text = "HEAD";
             dialog.Annotated = true;
-            await Until(() => dialog.Problem == "An annotated tag needs a message");
+            await Wait.UntilAsync(() => dialog.Problem == "An annotated tag needs a message");
             Assert.Equal("An annotated tag needs a message", dialog.Problem);
             dialog.Close();
             await showing;
@@ -576,7 +572,7 @@ public sealed class GitChangesTests : IDisposable
         EditorWindow window = await OpenAsync();
         try
         {
-            await Until(() => window.Vcs.Repository is not null);
+            await Wait.UntilAsync(() => window.Vcs.Repository is not null);
             IReadOnlyList<BranchInfo> all = (await window.Vcs.BranchTreeAsync()).Branches;
             BranchInfo tag = all.Single(b => b.Kind == RefKind.Tag && b.Name == "v1");
             App.Shell.ToolWindows.BranchesPanel panel = new(window.Vcs);
@@ -587,9 +583,9 @@ public sealed class GitChangesTests : IDisposable
             Assert.Contains("New Tag at 'main'…", panel.Menu(all.Single(b => b.Kind == RefKind.Local && b.Name == "main"), all).OfType<MenuItem>().Select(i => i.Header as string));
 
             Task moving = window.ShowNewTagAsync("HEAD", "v1");
-            await Until(() => window.TagWindow is not null);
+            await Wait.UntilAsync(() => window.TagWindow is not null);
             TagDialog dialog = window.TagWindow!;
-            await Until(() => dialog.CreateButton.IsEnabled);
+            await Wait.UntilAsync(() => dialog.CreateButton.IsEnabled);
             Assert.Equal($"Moves v1 from {first} (first) to {second} (second).", dialog.WhatItDoes[0]);
             Assert.Equal("Move Tag", dialog.CreateButton.Content);
             Assert.Equal($"git tag -f v1 {second}", dialog.GitWords);
@@ -598,14 +594,14 @@ public sealed class GitChangesTests : IDisposable
             Assert.Equal(Git("rev-parse", "HEAD").Trim(), Git("rev-parse", "v1").Trim());
 
             Task pushing = window.PushTagAsync(tag);
-            await Until(() => window.TagQuestion is not null);
+            await Wait.UntilAsync(() => window.TagQuestion is not null);
             Assert.Equal("Replace origin's Tag v1", window.TagQuestion!.Title);
             window.TagQuestion!.Close(true);
             await pushing;
             Assert.Equal(Git("rev-parse", "HEAD").Trim(), GitIn(remote, "rev-parse", "v1^{commit}").Trim());
 
             Task deleting = window.DeleteRemoteTagAsync(tag);
-            await Until(() => window.TagQuestion is not null);
+            await Wait.UntilAsync(() => window.TagQuestion is not null);
             window.TagQuestion!.Close(true);
             await deleting;
             Assert.Equal(string.Empty, GitIn(remote, "tag").Trim());
@@ -620,7 +616,7 @@ public sealed class GitChangesTests : IDisposable
     /// <summary>A bare repository added as origin, main pushed there and tracking it: its folder.</summary>
     private string Remote()
     {
-        string bare = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-remote-").FullName);
+        string bare = TestFolders.Create("wayfarer-remote-");
         others.Add(bare);
         GitIn(bare, "init", "-q", "--bare", "-b", "main");
         Git("remote", "add", "origin", bare);
@@ -639,17 +635,6 @@ public sealed class GitChangesTests : IDisposable
         await window.OpenWorkspaceAsync(root, TestContext.Current.CancellationToken);
         window.UpdateLayout();
         return window;
-    }
-
-    /// <summary>Waits, the UI thread turning, until <paramref name="done"/> holds or ten seconds pass.</summary>
-    private static async Task Until(Func<bool> done)
-    {
-        Stopwatch waited = Stopwatch.StartNew();
-        while (!done() && waited.Elapsed < TimeSpan.FromSeconds(10))
-        {
-            await Task.Delay(25, TestContext.Current.CancellationToken);
-            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-        }
     }
 
     private string Write(string relative, string text)

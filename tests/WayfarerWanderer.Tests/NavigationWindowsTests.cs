@@ -18,8 +18,8 @@ namespace WayfarerWanderer.Tests;
 /// left and edited with their lines, and the texts copied pasted again as one undoable step.</summary>
 public sealed class NavigationWindowsTests : IDisposable
 {
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-navigation-windows-").FullName);
-    private readonly string state = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-navigation-windows-state-").FullName);
+    private readonly string root = TestFolders.Create("wayfarer-navigation-windows-");
+    private readonly string state = TestFolders.Create("wayfarer-navigation-windows-state-");
     private readonly string main;
     private readonly string helper;
     private readonly string other;
@@ -43,7 +43,7 @@ public sealed class NavigationWindowsTests : IDisposable
         {
             try
             {
-                Directory.Delete(folder, recursive: true);
+                TestFolders.Delete(folder);
             }
             catch (IOException)
             {
@@ -90,7 +90,7 @@ public sealed class NavigationWindowsTests : IDisposable
             Assert.Equal("The structure of the file shown is shown here", view.Said);
 
             window.OpenSource(readme);
-            await Settled(window, () => view.Rows.Count == 3);
+            await Wait.UntilAsync(() => view.Rows.Count == 3);
             Assert.Equal([("Intro", 0), ("Install", 1), ("Usage", 1)], view.Rows.Select(r => (r.Name, r.Depth)));
             Assert.Equal(readme, view.Outlined);
 
@@ -103,16 +103,16 @@ public sealed class NavigationWindowsTests : IDisposable
             // An edit: the outline is read again once typing pauses.
             TextDocument text = window.Editor.Document;
             text.Edit([new TextEdit(text.Snapshot.Length, 0, "\n## Notes\n")], SelectionSet.Single(0), SelectionSet.Single(0));
-            await Settled(window, () => view.Rows.Any(r => r.Name == "Notes"));
+            await Wait.UntilAsync(() => view.Rows.Any(r => r.Name == "Notes"));
             Assert.Equal(1, view.Rows.Single(r => r.Name == "Notes").Depth);
 
             // Another file shown: its own outline.
             window.OpenSource(config);
-            await Settled(window, () => view.Outlined == config && view.Rows.Count > 0);
+            await Wait.UntilAsync(() => view.Outlined == config && view.Rows.Count > 0);
             Assert.Equal([("name", 0), ("scripts", 0), ("build", 1), ("tags", 0), ("0", 1), ("1", 1)], view.Rows.Select(r => (r.Name, r.Depth)));
 
             window.OpenSource(pom);
-            await Settled(window, () => view.Outlined == pom && view.Rows.Count > 0);
+            await Wait.UntilAsync(() => view.Outlined == pom && view.Rows.Count > 0);
             Assert.Equal([("project", (string?)null), ("modelVersion", "4.0.0"), ("artifactId", "demo"), ("dependencies", null), ("dependency", "junit")],
                 view.Rows.Select(r => (r.Name, r.Detail)));
 
@@ -149,7 +149,7 @@ public sealed class NavigationWindowsTests : IDisposable
             window.ToolDock.Show(ToolWindowIds.Structure);
             window.OpenSource(main);
             StructureView view = window.StructureWindow;
-            await Settled(window, () => view.Rows.Count == 3);
+            await Wait.UntilAsync(() => view.Rows.Count == 3);
             Assert.Equal([("Main", 0), ("count", 1), ("start()", 1)], view.Rows.Select(r => (r.Name, r.Depth)));
             window.Editor.GoTo(new TextPosition(6, 8));
             Assert.Equal("start()", view.Selected?.Name);
@@ -409,7 +409,7 @@ public sealed class NavigationWindowsTests : IDisposable
             Assert.Null(await window.ShowCallHierarchyAsync());
             Assert.Equal(["run", "start"], view.Rows.Select(r => r.Node.Name));
             Task expanding = view.ExpandAllAsync();
-            await Settled(window, () => incoming == 2);
+            await Wait.UntilAsync(() => incoming == 2);
             await view.ChooseAsync(first: false);
             Assert.Equal(1, outgoing);
             held.SetResult();
@@ -561,17 +561,6 @@ public sealed class NavigationWindowsTests : IDisposable
                "selectionRange": { "start": { "line": 5, "character": 9 }, "end": { "line": 5, "character": 14 } } }
            ] }]
         """;
-
-    /// <summary>Waits, running the window's work, until a condition holds; fails after five seconds.</summary>
-    private static async Task Settled(EditorWindow window, Func<bool> holds)
-    {
-        for (int i = 0; i < 500 && !holds(); i++)
-        {
-            await Task.Delay(10);
-            Dispatcher.UIThread.RunJobs();
-        }
-        Assert.True(holds());
-    }
 
     private async Task<EditorWindow> OpenAsync()
     {

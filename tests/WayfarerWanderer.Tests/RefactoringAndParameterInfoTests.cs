@@ -57,7 +57,7 @@ public sealed class RefactoringAndParameterInfoTests
             Assert.Equal("app.code.introduceConstant", A.IntroduceConstant);
             Assert.Contains(AppActions.Keymap(Passenger.Editor.KeymapPreset.IntelliJ, new Dictionary<string, string[]>()).ShortcutsFor(A.IntroduceConstant), s => s.Second is null);
 
-            string root = Directory.CreateTempSubdirectory("wayfarer-refactor-menu-").FullName;
+            string root = TestFolders.Create("wayfarer-refactor-menu-");
             try
             {
                 string java = Path.Combine(root, "Main.java");
@@ -85,7 +85,7 @@ public sealed class RefactoringAndParameterInfoTests
             }
             finally
             {
-                Directory.Delete(root, true);
+                TestFolders.Delete(root);
             }
         }
         finally
@@ -127,7 +127,7 @@ public sealed class RefactoringAndParameterInfoTests
     [AvaloniaFact]
     public async Task OptimizeImportsOverAnExplorerFolderAsksFirstThenOptimizesEveryFile()
     {
-        string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-optimize-folder-").FullName);
+        string root = TestFolders.Create("wayfarer-optimize-folder-");
         WorkspaceTrust.Trust(root);
         try
         {
@@ -188,7 +188,7 @@ public sealed class RefactoringAndParameterInfoTests
         finally
         {
             WorkspaceTrust.TakeBack(root);
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -219,7 +219,7 @@ public sealed class RefactoringAndParameterInfoTests
             window.Editor.Select(new TextRange(expr, 6));
             await window.RunRefactoringAsync("extract_method");
             Assert.Contains("extracted()", window.Editor.Document.Snapshot.ToString(), StringComparison.Ordinal);
-            await Settled(() => window.IsRenamingInline);
+            await Wait.UntilAsync(() => window.IsRenamingInline);
             Assert.Contains("extracted", window.Editor.SnippetPlaces!.Select(r => window.Editor.Document.Snapshot.GetText(r)));
             window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
             Assert.False(window.IsRenamingInline);
@@ -325,7 +325,7 @@ public sealed class RefactoringAndParameterInfoTests
             Assert.Equal(["Extract method 'second'", "Extract to method"], popup.Rows.Select(c => c.Title));
             popup.Selected = popup.Rows.Single(c => c.Title == "Extract method 'second'");
             popup.Choose();
-            await Settled(() => window.Editor.Document.Snapshot.ToString().Contains("second()", StringComparison.Ordinal));
+            await Wait.UntilAsync(() => window.Editor.Document.Snapshot.ToString().Contains("second()", StringComparison.Ordinal));
             Assert.DoesNotContain("first()", window.Editor.Document.Snapshot.ToString(), StringComparison.Ordinal);
         });
     }
@@ -363,7 +363,7 @@ public sealed class RefactoringAndParameterInfoTests
             Assert.Equal(["Extract to local variable", "Inline variable 'value'"], popup.Rows.Skip(1).Select(c => c.Title));
             popup.Selected = popup.Rows[0];
             popup.Choose();
-            await Settled(() => window.IsRenamingInline);
+            await Wait.UntilAsync(() => window.IsRenamingInline);
         });
     }
 
@@ -405,7 +405,7 @@ public sealed class RefactoringAndParameterInfoTests
             // The caret moving past the comma updates the bold parameter (re-asked as a retrigger).
             int comma = CallSource.IndexOf(',', CallSource.IndexOf("add(1", StringComparison.Ordinal)) + 2;
             window.Editor.Select(new TextRange(comma, 0));
-            await Settled(() => window.ParameterInfoShown is { ActiveParameter: 1 });
+            await Wait.UntilAsync(() => window.ParameterInfoShown is { ActiveParameter: 1 });
             Assert.Equal("int b", window.ParameterInfoShown!.BoldParameterText);
 
             // Up/Down step through the overloads while the card shows.
@@ -424,7 +424,7 @@ public sealed class RefactoringAndParameterInfoTests
             await window.ShowParameterInfoAsync();
             await SettledCard(window);
             window.Editor.Select(new TextRange(0, 0));
-            await Settled(() => window.ParameterInfoShown is null);
+            await Wait.UntilAsync(() => window.ParameterInfoShown is null);
         });
     }
 
@@ -440,7 +440,7 @@ public sealed class RefactoringAndParameterInfoTests
             Assert.Equal("int a", card.BoldParameterText);
             int comma = CallSource.IndexOf(',', CallSource.IndexOf("add(1", StringComparison.Ordinal)) + 2;
             window.Editor.Select(new TextRange(comma, 0));
-            await Settled(() => window.ParameterInfoShown is { ActiveParameter: 1 });
+            await Wait.UntilAsync(() => window.ParameterInfoShown is { ActiveParameter: 1 });
             Assert.Equal("int b", window.ParameterInfoShown!.BoldParameterText);
         });
     }
@@ -448,7 +448,7 @@ public sealed class RefactoringAndParameterInfoTests
     [AvaloniaFact]
     public async Task ParameterInfoOnTypingFollowsTheSetting()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-param-typing-").FullName;
+        string root = TestFolders.Create("wayfarer-param-typing-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Width = 1000;
         window.Height = 700;
@@ -466,13 +466,13 @@ public sealed class RefactoringAndParameterInfoTests
                 window.Editor.Select(new TextRange(at, 0));
                 window.Editor.Focus();
                 window.KeyTextInput("(");
-                await Task.Delay(500, Cancel);
+                await Wait.ForAsync(TimeSpan.FromMilliseconds(500), "a card wrongly shown would have come", Cancel);
                 Dispatcher.UIThread.RunJobs();
                 Assert.Null(window.ParameterInfoShown);
 
                 window.SettingsKept.Update(s => s with { ParameterInfoOnTyping = true });
                 window.KeyTextInput(",");
-                await Settled(() => window.ParameterInfoShown is not null);
+                await Wait.UntilAsync(() => window.ParameterInfoShown is not null);
             }
             finally
             {
@@ -482,7 +482,7 @@ public sealed class RefactoringAndParameterInfoTests
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -590,7 +590,7 @@ public sealed class RefactoringAndParameterInfoTests
             int at = RunSource.IndexOf("value", StringComparison.Ordinal);
             window.Editor.Select(new TextRange(at + 1, 0));
             Assert.Null(window.Actions.Registry.Run(A.RefactorThis));
-            await Settled(() => window.RefactorPopupShown is not null);
+            await Wait.UntilAsync(() => window.RefactorPopupShown is not null);
             RefactorPopup popup = window.RefactorPopupShown!;
             Assert.StartsWith("Rename", popup.Rows[0].Title, StringComparison.Ordinal);
             Assert.Contains(popup.Rows, c => c.Title == "Extract to local variable");
@@ -665,7 +665,7 @@ public sealed class RefactoringAndParameterInfoTests
     [AvaloniaFact]
     public async Task OptimizeImportsOnOneExplorerFileOptimizesOnlyThatFile()
     {
-        string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-optimize-one-").FullName);
+        string root = TestFolders.Create("wayfarer-optimize-one-");
         WorkspaceTrust.Trust(root);
         try
         {
@@ -720,14 +720,14 @@ public sealed class RefactoringAndParameterInfoTests
         finally
         {
             WorkspaceTrust.TakeBack(root);
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
     public async Task OptimizeImportsOverAFolderSkipsNoActionAndDirtyFiles()
     {
-        string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-optimize-skip-").FullName);
+        string root = TestFolders.Create("wayfarer-optimize-skip-");
         WorkspaceTrust.Trust(root);
         try
         {
@@ -796,7 +796,7 @@ public sealed class RefactoringAndParameterInfoTests
         finally
         {
             WorkspaceTrust.TakeBack(root);
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -804,7 +804,7 @@ public sealed class RefactoringAndParameterInfoTests
     public async Task OptimizeImportsWorksOnAKotlinFileThroughTheFakeServer()
     {
         const string source = "import java.util.ArrayList\nclass Main {}\n";
-        string root = Directory.CreateTempSubdirectory("wayfarer-refactoring-kotlin-").FullName;
+        string root = TestFolders.Create("wayfarer-refactoring-kotlin-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Width = 1000;
         window.Height = 700;
@@ -829,7 +829,7 @@ public sealed class RefactoringAndParameterInfoTests
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -871,7 +871,7 @@ public sealed class RefactoringAndParameterInfoTests
             window.Editor.Select(new TextRange(at, needle.Length));
             await window.RunRefactoringAsync(normalized);
             Assert.Contains(expected, window.Editor.Document.Snapshot.ToString(), StringComparison.Ordinal);
-            await Settled(() => window.IsRenamingInline);
+            await Wait.UntilAsync(() => window.IsRenamingInline);
             Assert.Contains(newName, window.Editor.SnippetPlaces!.Select(r => window.Editor.Document.Snapshot.GetText(r)));
             window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
             Assert.False(window.IsRenamingInline);
@@ -883,7 +883,7 @@ public sealed class RefactoringAndParameterInfoTests
 
     private static async Task WithWindowAsync(string source, Func<EditorWindow, string, string, Task> body)
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-refactoring-").FullName;
+        string root = TestFolders.Create("wayfarer-refactoring-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Width = 1000;
         window.Height = 700;
@@ -899,13 +899,13 @@ public sealed class RefactoringAndParameterInfoTests
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     private static async Task WithParameterInfoAsync(bool stringLabels, Func<EditorWindow, Task> body)
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-parameter-info-").FullName;
+        string root = TestFolders.Create("wayfarer-parameter-info-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Width = 1000;
         window.Height = 700;
@@ -922,7 +922,7 @@ public sealed class RefactoringAndParameterInfoTests
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -983,17 +983,8 @@ public sealed class RefactoringAndParameterInfoTests
 
     private static async Task<ParameterInfoCard> SettledCard(EditorWindow window)
     {
-        await Settled(() => window.ParameterInfoShown is not null);
+        await Wait.UntilAsync(() => window.ParameterInfoShown is not null);
         return window.ParameterInfoShown!;
     }
 
-    private static async Task Settled(Func<bool> holds)
-    {
-        for (int i = 0; i < 300 && !holds(); i++)
-        {
-            await Task.Delay(10, Cancel);
-            Dispatcher.UIThread.RunJobs();
-        }
-        Assert.True(holds());
-    }
 }

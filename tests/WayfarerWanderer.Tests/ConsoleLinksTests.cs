@@ -42,7 +42,7 @@ public class ConsoleLinksTests
             }
             Assert.True(Environment.TickCount64 < deadline,
                 $"no link settled for '{line}' (looking={links.Looking}, found={found.Count})");
-            await Task.Delay(5);
+            await Wait.ForAsync(TimeSpan.FromMilliseconds(5), "between looks at the links found");
         }
     }
 
@@ -50,23 +50,8 @@ public class ConsoleLinksTests
     private static async Task<IReadOnlyList<FoundLink>> SettledAsync(ConsoleLinks links, string line)
     {
         _ = links.In(line.AsSpan());
-        long deadline = Environment.TickCount64 + 10_000;
-        while (links.Looking)
-        {
-            Assert.True(Environment.TickCount64 < deadline, $"lookups never settled for '{line}'");
-            await Task.Delay(5);
-        }
+        await Wait.UntilAsync(() => !links.Looking, $"the lookups for '{line}' to settle");
         return links.In(line.AsSpan());
-    }
-
-    private static async Task UntilTrueAsync(Func<bool> condition)
-    {
-        long deadline = Environment.TickCount64 + 10_000;
-        while (!condition())
-        {
-            Assert.True(Environment.TickCount64 < deadline, "condition never became true");
-            await Task.Delay(5);
-        }
     }
 
     private static void AssertSpan(FoundLink link, string line, string expected)
@@ -117,7 +102,7 @@ public class ConsoleLinksTests
     [Fact]
     public async Task InnerClassLambdaAndInitFramesUseTheOuterFile()
     {
-        string root = Path.Combine(Path.GetTempPath(), "wayfarer-consolelinks-" + Guid.NewGuid().ToString("N"));
+        string root = TestFolders.Create("wayfarer-consolelinks-");
         string file = Path.Combine(root, "com", "example", "Outer.java");
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         File.WriteAllText(file, "package com.example;\nclass Outer { static class Inner { void run() {} } }\n");
@@ -141,7 +126,7 @@ public class ConsoleLinksTests
         }
         finally
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -209,7 +194,7 @@ public class ConsoleLinksTests
         };
         const string line = "at com.example.Ghost.run(Ghost.java:9)";
         _ = links.In(line.AsSpan());
-        await UntilTrueAsync(() => Volatile.Read(ref calls) >= 1 && !links.Looking);
+        await Wait.UntilAsync(() => Volatile.Read(ref calls) >= 1 && !links.Looking);
         IReadOnlyList<FoundLink> found = links.In(line.AsSpan());
         Assert.Empty(found);
         // The negative answer is kept: drawing the line again asks nothing new.
@@ -231,10 +216,10 @@ public class ConsoleLinksTests
     {
         HashSet<string> files = new(StringComparer.Ordinal)
         {
-            "/work/src/com/example/MyException.java",
+            TestPaths.Of("/work/src/com/example/MyException.java"),
         };
         ConsoleLinks links = Links();
-        links.SourceRoots = () => ["/work/src"];
+        links.SourceRoots = () => [TestPaths.Of("/work/src")];
         links.FileExists = files.Contains;
         links.DirectoryExists = _ => false;
 
@@ -242,7 +227,7 @@ public class ConsoleLinksTests
         IReadOnlyList<FoundLink> found = await UntilAsync(links, line);
         FoundLink link = Assert.Single(found);
         FileLink file = Assert.IsType<FileLink>(link.Target);
-        Assert.Equal("/work/src/com/example/MyException.java", file.Path);
+        Assert.Equal(TestPaths.Of("/work/src/com/example/MyException.java"), file.Path);
         Assert.Equal(new TextPosition(0, 0), file.Position);
         AssertSpan(link, line, "com.example.MyException");
 
@@ -268,7 +253,7 @@ public class ConsoleLinksTests
         const string relative = "src/main/java/example/Main.java:4: warning: unchecked";
         found = await UntilAsync(links, relative);
         file = Assert.IsType<FileLink>(found[0].Target);
-        Assert.Equal(MainJava, file.Path);
+        Assert.Equal(MainJava, Path.GetFullPath(file.Path));
         Assert.Equal(new TextPosition(3, 0), file.Position);
         AssertSpan(found[0], relative, "src/main/java/example/Main.java:4");
     }
@@ -308,14 +293,14 @@ public class ConsoleLinksTests
     [Fact]
     public async Task FormCompilerMessageResolves()
     {
-        HashSet<string> files = new(StringComparer.Ordinal) { "/work/forms/Main.form" };
+        HashSet<string> files = new(StringComparer.Ordinal) { "/work/forms/Main.form", TestPaths.Of("/work/forms/Main.form") };
         ConsoleLinks links = Links();
         links.FileExists = files.Contains;
         links.DirectoryExists = _ => false;
         const string line = "/work/forms/Main.form:12: error: class not found";
         IReadOnlyList<FoundLink> found = await UntilAsync(links, line);
         FileLink file = Assert.IsType<FileLink>(found[0].Target);
-        Assert.Equal("/work/forms/Main.form", file.Path);
+        Assert.Equal(TestPaths.Of("/work/forms/Main.form"), file.Path);
         Assert.Equal(new TextPosition(11, 0), file.Position);
         AssertSpan(found[0], line, "/work/forms/Main.form:12");
     }
@@ -341,8 +326,9 @@ public class ConsoleLinksTests
         HashSet<string> files = new(StringComparer.Ordinal)
         {
             "/my project (1)/src/Main.java",
+            TestPaths.Of("/my project (1)/src/Main.java"),
             @"C:\My Projects\App (v2)\Main.java",
-            "/my project/Foo.kt",
+            TestPaths.Of("/my project/Foo.kt"),
         };
         links.FileExists = files.Contains;
         links.DirectoryExists = _ => false;
@@ -350,7 +336,7 @@ public class ConsoleLinksTests
         const string unix = "/my project (1)/src/Main.java:12: error: bad";
         IReadOnlyList<FoundLink> found = await UntilAsync(links, unix);
         FileLink file = Assert.IsType<FileLink>(found[0].Target);
-        Assert.Equal("/my project (1)/src/Main.java", file.Path);
+        Assert.Equal(TestPaths.Of("/my project (1)/src/Main.java"), file.Path);
         Assert.Equal(new TextPosition(11, 0), file.Position);
         AssertSpan(found[0], unix, "/my project (1)/src/Main.java:12");
 
@@ -361,12 +347,13 @@ public class ConsoleLinksTests
         Assert.Equal(new TextPosition(11, 4), file.Position);
         AssertSpan(found[0], windows, @"C:\My Projects\App (v2)\Main.java:12:5");
 
-        const string uri = "e: file:///my%20project/Foo.kt:12:5 unresolved reference";
+        string address = TestPaths.AddressOf("/my project/Foo.kt");
+        string uri = $"e: {address}:12:5 unresolved reference";
         found = await UntilAsync(links, uri);
         file = Assert.IsType<FileLink>(found[0].Target);
-        Assert.Equal("/my project/Foo.kt", file.Path);
+        Assert.Equal(TestPaths.Of("/my project/Foo.kt"), file.Path);
         Assert.Equal(new TextPosition(11, 4), file.Position);
-        AssertSpan(found[0], uri, "file:///my%20project/Foo.kt:12:5");
+        AssertSpan(found[0], uri, $"{address}:12:5");
     }
 
     [Fact]
@@ -454,7 +441,7 @@ public class ConsoleLinksTests
 
         const string line = "/work/File.java:12: error: bad";
         Assert.Empty(links.In(line.AsSpan()));
-        await UntilTrueAsync(() => entered.IsSet);
+        await Wait.UntilAsync(() => entered.IsSet);
 
         if (foldersChanged)
         {
@@ -465,18 +452,18 @@ public class ConsoleLinksTests
             links.Forget();
         }
         firstGate.Set();
-        await UntilTrueAsync(() => firstCallbackLanded.IsSet);
+        await Wait.UntilAsync(() => firstCallbackLanded.IsSet);
 
         // The stale answer populated nothing: the line is read again and asks afresh (still gated).
         Assert.Empty(links.In(line.AsSpan()));
         Assert.True(links.Looking);
-        await UntilTrueAsync(() => Volatile.Read(ref calls) >= 2);
+        await Wait.UntilAsync(() => Volatile.Read(ref calls) >= 2);
         Assert.Equal(2, Volatile.Read(ref calls));
 
         secondGate.Set();
         IReadOnlyList<FoundLink> found = await UntilAsync(links, line);
         FileLink file = Assert.IsType<FileLink>(Assert.Single(found).Target);
-        Assert.Equal("/work/File.java", file.Path);
+        Assert.Equal(TestPaths.Of("/work/File.java"), file.Path);
     }
 
     [Fact]
@@ -496,12 +483,7 @@ public class ConsoleLinksTests
         foreach (string line in lines)
         {
             _ = links.In(line.AsSpan());
-            long deadline = Environment.TickCount64 + 10_000;
-            while (links.Looking)
-            {
-                Assert.True(Environment.TickCount64 < deadline, $"saturation lookup never settled for '{line}'");
-                await Task.Delay(1, TestContext.Current.CancellationToken);
-            }
+            await Wait.UntilAsync(() => !links.Looking, $"the saturation lookup for '{line}' to settle");
             Assert.Single(links.In(line.AsSpan()));
         }
         // Each distinct candidate was asked exactly once to saturate both caches.
@@ -537,34 +519,34 @@ public class ConsoleLinksTests
     [Fact]
     public void ClassTargetPrefersExactQualifiedMatchOverFilenameFallback()
     {
-        const string answer = """
+        string answer = $$"""
             [
-              { "name": "Main", "containerName": "", "location": { "uri": "file:///work/other/Main.java" } },
-              { "name": "Main", "containerName": "example", "location": { "uri": "file:///work/example/Main.java" } }
+              { "name": "Main", "containerName": "", "location": { "uri": "{{TestPaths.AddressOf("/work/other/Main.java")}}" } },
+              { "name": "Main", "containerName": "example", "location": { "uri": "{{TestPaths.AddressOf("/work/example/Main.java")}}" } }
             ]
             """;
         LinkTarget? target = WayfarerWanderer.App.EditorWindow.ConsoleClassTarget(
             TestLanguageSession.Json(answer), "example.Main", "Main.java");
-        Assert.Equal("/work/example/Main.java", Assert.IsType<FileLink>(target).Path);
+        Assert.Equal(TestPaths.Of("/work/example/Main.java"), Assert.IsType<FileLink>(target).Path);
     }
 
     [Fact]
     public void ClassTargetMatchesInnerClassByItsOuterAndByItsContainerMember()
     {
-        const string outer = """[{"name":"Outer","containerName":"example","location":{"uri":"file:///work/example/Outer.java"}}]""";
+        string outer = $$$"""[{"name":"Outer","containerName":"example","location":{"uri":"{{{TestPaths.AddressOf("/work/example/Outer.java")}}}"}}]""";
         LinkTarget? target = WayfarerWanderer.App.EditorWindow.ConsoleClassTarget(
             TestLanguageSession.Json(outer), "example.Outer$Inner", "Outer.java");
-        Assert.Equal("/work/example/Outer.java", Assert.IsType<FileLink>(target).Path);
+        Assert.Equal(TestPaths.Of("/work/example/Outer.java"), Assert.IsType<FileLink>(target).Path);
 
-        const string nestedOuter = """[{"name":"A","containerName":"example","location":{"uri":"file:///work/example/A.java"}}]""";
+        string nestedOuter = $$$"""[{"name":"A","containerName":"example","location":{"uri":"{{{TestPaths.AddressOf("/work/example/A.java")}}}"}}]""";
         target = WayfarerWanderer.App.EditorWindow.ConsoleClassTarget(
             TestLanguageSession.Json(nestedOuter), "example.A$B$C", "A.java");
-        Assert.Equal("/work/example/A.java", Assert.IsType<FileLink>(target).Path);
+        Assert.Equal(TestPaths.Of("/work/example/A.java"), Assert.IsType<FileLink>(target).Path);
 
-        const string member = """[{"name":"Inner","containerName":"example.Outer","location":{"uri":"file:///work/example/Outer.java"}}]""";
+        string member = $$$"""[{"name":"Inner","containerName":"example.Outer","location":{"uri":"{{{TestPaths.AddressOf("/work/example/Outer.java")}}}"}}]""";
         target = WayfarerWanderer.App.EditorWindow.ConsoleClassTarget(
             TestLanguageSession.Json(member), "example.Outer$Inner", "Outer.java");
-        Assert.Equal("/work/example/Outer.java", Assert.IsType<FileLink>(target).Path);
+        Assert.Equal(TestPaths.Of("/work/example/Outer.java"), Assert.IsType<FileLink>(target).Path);
     }
 
     [Fact]
@@ -585,7 +567,7 @@ public class ConsoleLinksTests
         Assert.True(found[0].Hidden);
 
         FileLink second = Assert.IsType<FileLink>(found[1].Target);
-        Assert.Equal(MainJava, second.Path);
+        Assert.Equal(MainJava, Path.GetFullPath(second.Path));
         Assert.Equal(new TextPosition(3, 0), second.Position);
         AssertSpan(found[1], line, "src/main/java/example/Main.java:4");
         Assert.True(found[1].Hidden);
@@ -595,7 +577,7 @@ public class ConsoleLinksTests
         Assert.True(found[2].Hidden);
 
         FileLink fourth = Assert.IsType<FileLink>(found[3].Target);
-        Assert.Equal(Path.Combine(folder, "pom.xml"), fourth.Path);
+        Assert.Equal(Path.Combine(folder, "pom.xml"), Path.GetFullPath(fourth.Path));
         AssertSpan(found[3], line, "./pom.xml");
 
         // The terminal hook sees the same links, in its own shape.
@@ -615,7 +597,7 @@ public class ConsoleLinksTests
 
         const string line = "src/main/java/example/Main.java:4";
         IReadOnlyList<FoundLink> found = await UntilAsync(links, line);
-        Assert.Equal(MainJava, Assert.IsType<FileLink>(found[0].Target).Path);
+        Assert.Equal(MainJava, Path.GetFullPath(Assert.IsType<FileLink>(found[0].Target).Path));
 
         // The shell cd'd elsewhere: the same line now resolves under the new folder, or not at all.
         folders = [Path.Combine(Maven, "library")];
@@ -625,7 +607,7 @@ public class ConsoleLinksTests
         const string kotlin = "src/main/kotlin/example/Greeting.kt:3";
         found = await UntilAsync(links, kotlin);
         FileLink file = Assert.IsType<FileLink>(found[0].Target);
-        Assert.Equal(GreetingKt, file.Path);
+        Assert.Equal(GreetingKt, Path.GetFullPath(file.Path));
         Assert.Equal(new TextPosition(2, 0), file.Position);
     }
 
@@ -655,8 +637,8 @@ public class ConsoleLinksTests
         web = Assert.IsType<WayfarerWanderer.App.Shell.ToolWindows.WebLink>(links.LinkForOsc8("http://example.org/"));
         Assert.Equal("http", web.Address.Scheme);
 
-        ProgramFileLink file = Assert.IsType<ProgramFileLink>(links.LinkForOsc8("file:///tmp/my%20file.kt"));
-        Assert.Equal("/tmp/my file.kt", file.Path);
+        ProgramFileLink file = Assert.IsType<ProgramFileLink>(links.LinkForOsc8(TestPaths.AddressOf("/tmp/my file.kt")));
+        Assert.Equal(TestPaths.Of("/tmp/my file.kt"), file.Path);
 
         // Addresses <see cref="Passenger.Core.FoundPaths.OfFileAddress"/> refuses — another host's file, an
         // automount's, an escaped share's or device's — are never reconstructed into a path to probe.

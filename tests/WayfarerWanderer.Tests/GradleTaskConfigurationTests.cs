@@ -87,7 +87,7 @@ public sealed class GradleTaskConfigurationTests
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            TestFolders.Delete(directory);
         }
     }
 

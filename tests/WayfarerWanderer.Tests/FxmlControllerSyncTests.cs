@@ -71,7 +71,7 @@ public sealed class FxmlControllerSyncTests : IDisposable
 
         """;
 
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-controller-").FullName);
+    private readonly string root = TestFolders.Create("wayfarer-controller-");
     private readonly string view;
     private readonly string controller;
     private readonly FxmlPreviewPaneTests.StubTransport stub = new();
@@ -92,7 +92,7 @@ public sealed class FxmlControllerSyncTests : IDisposable
         }
         try
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
         catch (IOException)
         {
@@ -534,13 +534,8 @@ public sealed class FxmlControllerSyncTests : IDisposable
 
     private static async Task Until(EditorWindow window, Func<bool> done)
     {
-        for (int i = 0; i < 100 && !done(); i++)
-        {
-            Settle(window);
-            await Task.Delay(20, TestContext.Current.CancellationToken);
-        }
         Settle(window);
-        Assert.True(done());
+        await Wait.UntilAsync(done, "the view and its controller to settle", each: () => Settle(window));
     }
 
     private static void Settle(EditorWindow window)

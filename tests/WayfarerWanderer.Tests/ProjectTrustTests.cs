@@ -37,7 +37,7 @@ public sealed class ProjectTrustTests
     [AvaloniaFact]
     public void ForOpenDialogTogglesButtonLabelWithParentCheckboxAndExplainsGitRepo()
     {
-        string parent = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-course-").FullName);
+        string parent = TestFolders.Create("wayfarer-course-");
         string repo = Path.Combine(parent, "course-repo");
         string sub = Path.Combine(repo, "lab-01");
         Directory.CreateDirectory(Path.Combine(repo, ".git"));
@@ -63,14 +63,14 @@ public sealed class ProjectTrustTests
         }
         finally
         {
-            Directory.Delete(parent, recursive: true);
+            TestFolders.Delete(parent);
         }
     }
 
     [AvaloniaFact]
     public void ForActionDialogUsesActionVerbAndOmitsSafeModeButton()
     {
-        string parent = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-action-").FullName);
+        string parent = TestFolders.Create("wayfarer-action-");
         string project = Path.Combine(parent, "hello");
         Directory.CreateDirectory(project);
         try
@@ -87,14 +87,14 @@ public sealed class ProjectTrustTests
         }
         finally
         {
-            Directory.Delete(parent, recursive: true);
+            TestFolders.Delete(parent);
         }
     }
 
     [AvaloniaFact]
     public async Task InteractiveOpenRespectsCancelSafeModeTrustProjectAndTrustParent()
     {
-        string course = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-open-").FullName);
+        string course = TestFolders.Create("wayfarer-open-");
         string lab1 = CreateIdeaProject(course, "lab-01");
         string lab2 = CreateIdeaProject(course, "lab-02");
 
@@ -144,14 +144,14 @@ public sealed class ProjectTrustTests
             WorkspaceTrust.TakeBack(course);
             WorkspaceTrust.TakeBack(lab1);
             WorkspaceTrust.TakeBack(lab2);
-            Directory.Delete(course, recursive: true);
+            TestFolders.Delete(course);
         }
     }
 
     [AvaloniaFact]
     public async Task BuildRunDebugAndTestsStayEnabledInSafeModeAndPromptToTrust()
     {
-        string parent = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-safe-actions-").FullName);
+        string parent = TestFolders.Create("wayfarer-safe-actions-");
         string project = CreateIdeaProject(parent, "demo");
 
         EditorWindow window = EditorApplication.CreateWindow(null);
@@ -200,14 +200,14 @@ public sealed class ProjectTrustTests
         {
             window.Close();
             WorkspaceTrust.TakeBack(project);
-            Directory.Delete(parent, recursive: true);
+            TestFolders.Delete(parent);
         }
     }
 
     [AvaloniaFact]
     public async Task TrustProjectActionAndExternalTrustChangesSyncLive()
     {
-        string parent = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-sync-").FullName);
+        string parent = TestFolders.Create("wayfarer-sync-");
         string project = CreateIdeaProject(parent, "sync-app");
 
         EditorWindow window = EditorApplication.CreateWindow(null);
@@ -242,14 +242,14 @@ public sealed class ProjectTrustTests
         {
             window.Close();
             WorkspaceTrust.TakeBack(project);
-            Directory.Delete(parent, recursive: true);
+            TestFolders.Delete(parent);
         }
     }
 
     [AvaloniaFact]
     public void SettingsTrustedFoldersAddsSafeFoldersAndRejectsHomeOrRoot()
     {
-        string course = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-settings-trust-").FullName);
+        string course = TestFolders.Create("wayfarer-settings-trust-");
         string repo = Path.Combine(course, "repo");
         string sub = Path.Combine(repo, "sub");
         Directory.CreateDirectory(Path.Combine(repo, ".git"));
@@ -295,14 +295,14 @@ public sealed class ProjectTrustTests
             window.Close();
             WorkspaceTrust.TakeBack(course);
             WorkspaceTrust.TakeBack(repo);
-            Directory.Delete(course, recursive: true);
+            TestFolders.Delete(course);
         }
     }
 
     [Fact]
     public void NewProjectAutoTrustRuleTrustsStandaloneProjectWithoutTrustingParentOrEnclosingRepo()
     {
-        string projectsRoot = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-projects-").FullName);
+        string projectsRoot = TestFolders.Create("wayfarer-projects-");
         string created = Path.Combine(projectsRoot, "hello-world");
         string sibling = Path.Combine(projectsRoot, "downloaded-zip");
         string enclosingRepo = Path.Combine(projectsRoot, "untrusted-repo");
@@ -327,7 +327,7 @@ public sealed class ProjectTrustTests
         finally
         {
             WorkspaceTrust.TakeBack(created);
-            Directory.Delete(projectsRoot, recursive: true);
+            TestFolders.Delete(projectsRoot);
         }
     }
 

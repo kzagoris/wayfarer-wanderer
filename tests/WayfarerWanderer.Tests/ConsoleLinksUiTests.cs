@@ -21,7 +21,7 @@ namespace WayfarerWanderer.Tests;
 /// and program links are opened through the window's kept record of them, never a real browser or file manager.</summary>
 public sealed class ConsoleLinksUiTests : IDisposable
 {
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-console-links-").FullName);
+    private readonly string root = TestFolders.Create("wayfarer-console-links-");
     private readonly string main;
     private readonly string sub;
 
@@ -41,7 +41,7 @@ public sealed class ConsoleLinksUiTests : IDisposable
     {
         try
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
         catch (IOException)
         {
@@ -71,7 +71,7 @@ public sealed class ConsoleLinksUiTests : IDisposable
 
             const string frame = "\tat example.Main.run(Main.java:5)";
             window.RunTool.Console.Say(frame);
-            await Until(() => window.RunTool.Console.Links!.In(frame.AsSpan()).Count == 1);
+            await Wait.UntilAsync(() => window.RunTool.Console.Links!.In(frame.AsSpan()).Count == 1);
             FoundLink link = window.RunTool.Console.Links.In(frame.AsSpan())[0];
             FileLink file = Assert.IsType<FileLink>(link.Target);
             Assert.Equal(main, file.Path);
@@ -85,7 +85,7 @@ public sealed class ConsoleLinksUiTests : IDisposable
 
             string message = $"{main}:5:9: error: cannot find symbol";
             window.DebugTool.Console.Say(message);
-            await Until(() => window.DebugTool.Console.Links!.In(message.AsSpan()).Count == 1);
+            await Wait.UntilAsync(() => window.DebugTool.Console.Links!.In(message.AsSpan()).Count == 1);
             FileLink diagnostic = Assert.IsType<FileLink>(window.DebugTool.Console.Links.In(message.AsSpan())[0].Target);
             Assert.Equal(main, diagnostic.Path);
             Assert.Equal(new TextPosition(4, 8), diagnostic.Position);
@@ -125,14 +125,14 @@ public sealed class ConsoleLinksUiTests : IDisposable
 
             const string frame = "at java.base/java.lang.Thread.run(Thread.java:2)";
             window.RunTool.Console.Say(frame);
-            await Until(() => window.RunTool.Console.Links!.In(frame.AsSpan()).Count == 1);
+            await Wait.UntilAsync(() => window.RunTool.Console.Links!.In(frame.AsSpan()).Count == 1);
             LibraryLink library = Assert.IsType<LibraryLink>(window.RunTool.Console.Links!.In(frame.AsSpan())[0].Target);
             Assert.Equal("java.lang.Thread", library.ClassName);
             Assert.Equal(2, library.Line);
             Assert.Equal(jdt, library.Uri);
 
             window.OpenConsoleLink(library);
-            await Until(() => window.SourcePath is not null && window.SourcePath.EndsWith("Thread.java", StringComparison.Ordinal));
+            await Wait.UntilAsync(() => window.SourcePath is not null && window.SourcePath.EndsWith("Thread.java", StringComparison.Ordinal));
             Assert.Contains("public class Thread", File.ReadAllText(window.SourcePath!));
             Assert.Equal(new TextPosition(1, 0), window.Editor.CaretPosition);
         }
@@ -150,7 +150,7 @@ public sealed class ConsoleLinksUiTests : IDisposable
         {
             window.ToolDock.Show(ToolWindowIds.Terminal);
             window.UpdateLayout();
-            await Until(() => window.TerminalPanel.Active is not null);
+            await Wait.UntilAsync(() => window.TerminalPanel.Active is not null);
             Assert.NotNull(window.TerminalPanel.View.Links);
             Assert.NotNull(window.TerminalPanel.View.LinkTo);
             Assert.NotNull(window.TerminalPanel.Links);
@@ -161,30 +161,30 @@ public sealed class ConsoleLinksUiTests : IDisposable
 
             var shell = window.TerminalPanel.Active!.Screen;
             shell.Feed($"\x1b]7;{new Uri(root).AbsoluteUri}\x07");
-            Assert.Equal(root, shell.WorkingDirectory);
+            Assert.Equal(root, Path.GetFullPath(shell.WorkingDirectory!));
 
             const string line = "only.txt:1";
             // Start the lookup before waiting for settlement, so the negative assertion below cannot
             // pass before the async probe has even run.
             _ = findLinks(line.AsSpan());
             Assert.True(linksFinder.Looking);
-            await Until(() => !linksFinder.Looking);
+            await Wait.UntilAsync(() => !linksFinder.Looking);
             Assert.Empty(findLinks(line.AsSpan()));
             Assert.Empty(linksFinder.In(line.AsSpan()));
 
             // The shell cd's into the subfolder (OSC 7): the same relative line is found again there, not at the root.
             shell.Feed($"\x1b]7;{new Uri(sub).AbsoluteUri}\x07");
-            Assert.Equal(sub, shell.WorkingDirectory);
+            Assert.Equal(sub, Path.GetFullPath(shell.WorkingDirectory!));
             window.TerminalPanel.Active!.Say("only.txt:1\r\n");
-            await Until(() => findLinks(line.AsSpan()).Count == 1);
+            await Wait.UntilAsync(() => findLinks(line.AsSpan()).Count == 1);
             var found = findLinks(line.AsSpan());
             FileLink file = Assert.IsType<FileLink>(found[0].Target);
-            Assert.Equal(Path.Combine(sub, "only.txt"), file.Path);
+            Assert.Equal(Path.Combine(sub, "only.txt"), Path.GetFullPath(file.Path));
             Assert.Equal(new TextPosition(0, 0), file.Position);
             Assert.True(found[0].Hidden);
 
             // A program's own link in the terminal is read through the same finder.
-            Assert.IsType<ProgramFileLink>(window.TerminalPanel.View.LinkTo!($"file://{Path.Combine(sub, "only.txt")}"));
+            Assert.IsType<ProgramFileLink>(window.TerminalPanel.View.LinkTo!(new Uri(Path.Combine(sub, "only.txt")).AbsoluteUri));
         }
         finally
         {
@@ -207,7 +207,7 @@ public sealed class ConsoleLinksUiTests : IDisposable
 
             // A relative program path is read against the open folder (no terminal shell is showing).
             window.OpenConsoleLink(new ProgramFileLink("src/main/java/example/Main.java"));
-            await Until(() => window.SourcePath == main);
+            await Wait.UntilAsync(() => window.SourcePath == main);
             Assert.Equal(new TextPosition(0, 0), window.Editor.CaretPosition);
         }
         finally
@@ -231,7 +231,7 @@ public sealed class ConsoleLinksUiTests : IDisposable
                     "workspace/symbol" when query == "Outer" =>
                         TestLanguageSession.Json($$"""
                             [ { "name": "Outer", "containerName": "example", "kind": 5,
-                                "location": { "uri": "file://{{main}}", "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 5 } } } } ]
+                                "location": { "uri": "{{new Uri(main).AbsoluteUri}}", "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 5 } } } } ]
                             """),
                     "workspace/symbol" when query == "Outer$Inner" => TestLanguageSession.Json("[]"),
                     _ => null,
@@ -240,7 +240,7 @@ public sealed class ConsoleLinksUiTests : IDisposable
 
             const string frame = "at example.Outer$Inner.run(Outer.java:5)";
             window.RunTool.Console.Say(frame);
-            await Until(() => window.RunTool.Console.Links!.In(frame.AsSpan()).Count == 1);
+            await Wait.UntilAsync(() => window.RunTool.Console.Links!.In(frame.AsSpan()).Count == 1);
             FileLink file = Assert.IsType<FileLink>(window.RunTool.Console.Links!.In(frame.AsSpan())[0].Target);
             Assert.Equal(main, file.Path);
             // The outer class's file at the frame's own line.
@@ -260,7 +260,7 @@ public sealed class ConsoleLinksUiTests : IDisposable
         {
             window.ToolDock.Show(ToolWindowIds.Terminal);
             window.UpdateLayout();
-            await Until(() => window.TerminalPanel.Active is not null);
+            await Wait.UntilAsync(() => window.TerminalPanel.Active is not null);
             _ = await window.OpenTerminalAt(sub);
 
             var tab = window.TerminalPanel.ActiveTab;
@@ -273,9 +273,9 @@ public sealed class ConsoleLinksUiTests : IDisposable
                 window.TerminalPanel.View.Links!;
             const string line = "only.txt:1";
             _ = findLinks(line.AsSpan());
-            await Until(() => findLinks(line.AsSpan()).Count == 1);
+            await Wait.UntilAsync(() => findLinks(line.AsSpan()).Count == 1);
             FileLink file = Assert.IsType<FileLink>(findLinks(line.AsSpan())[0].Target);
-            Assert.Equal(Path.Combine(sub, "only.txt"), file.Path);
+            Assert.Equal(Path.Combine(sub, "only.txt"), Path.GetFullPath(file.Path));
         }
         finally
         {
@@ -294,13 +294,13 @@ public sealed class ConsoleLinksUiTests : IDisposable
             window.ProgramFileLinkProbeGateForTests = gate;
             window.ProgramFileLinkProbeEnteredForTests = entered;
             Task navigating = window.OpenProgramFileLinkAsync("src/main/java/example/Main.java");
-            await Until(() => entered.IsSet);
+            await Wait.UntilAsync(() => entered.IsSet);
 
             await window.CloseProjectAsync();
             window.StatusText = "closed sentinel";
             gate.Set();
 
-            await Until(() => navigating.IsCompleted);
+            await Wait.UntilAsync(() => navigating.IsCompleted);
             await navigating;
             Assert.Null(window.SourcePath);
             Assert.Equal("closed sentinel", window.StatusText);
@@ -319,26 +319,13 @@ public sealed class ConsoleLinksUiTests : IDisposable
         try
         {
             window.OpenConsoleLink(new ProgramFileLink("//host/share/File.java"));
-            await Until(() => window.StatusText == "//host/share/File.java is not there");
+            await Wait.UntilAsync(() => window.StatusText == "//host/share/File.java is not there");
             Assert.Null(window.SourcePath);
         }
         finally
         {
             window.Close();
         }
-    }
-
-    /// <summary>Waits, the UI thread turning, until <paramref name="holds"/> holds; fails after ten seconds.</summary>
-    private static async Task Until(Func<bool> holds)
-    {
-        long deadline = Environment.TickCount64 + 10_000;
-        while (!holds())
-        {
-            Assert.True(Environment.TickCount64 < deadline, "condition never became true");
-            await Task.Delay(10, TestContext.Current.CancellationToken);
-            Dispatcher.UIThread.RunJobs();
-        }
-        Dispatcher.UIThread.RunJobs();
     }
 
     private async Task<EditorWindow> OpenAsync()

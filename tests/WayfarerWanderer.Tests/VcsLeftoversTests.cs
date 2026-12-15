@@ -24,7 +24,7 @@ namespace WayfarerWanderer.Tests;
 /// one).</summary>
 public sealed class VcsLeftoversTests : IDisposable
 {
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-vcs-leftovers-").FullName);
+    private readonly string root = TestFolders.Create("wayfarer-vcs-leftovers-");
 
     public VcsLeftoversTests()
     {
@@ -40,13 +40,9 @@ public sealed class VcsLeftoversTests : IDisposable
 
     public void Dispose()
     {
-        foreach (string file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
-        {
-            File.SetAttributes(file, FileAttributes.Normal);
-        }
         try
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
         catch (IOException)
         {
@@ -84,16 +80,6 @@ public sealed class VcsLeftoversTests : IDisposable
         await window.OpenWorkspaceAsync(root, TestContext.Current.CancellationToken);
         window.UpdateLayout();
         return window;
-    }
-
-    private static async Task Until(Func<bool> done)
-    {
-        Stopwatch waited = Stopwatch.StartNew();
-        while (!done() && waited.Elapsed < TimeSpan.FromSeconds(10))
-        {
-            await Task.Delay(25, TestContext.Current.CancellationToken);
-            Dispatcher.UIThread.RunJobs();
-        }
     }
 
     [Fact]
@@ -185,7 +171,7 @@ public sealed class VcsLeftoversTests : IDisposable
         DiffView view = new("Main.java", diff, mine, editable: false);
         Assert.Single(view.Hunks);
         view.FollowHead("one\ntwo\n");
-        await Until(() => view.Hunks.Count == 0);
+        await Wait.UntilAsync(() => view.Hunks.Count == 0);
         Assert.Equal("No differences", view.Said);
     }
 
@@ -206,7 +192,7 @@ public sealed class VcsLeftoversTests : IDisposable
         Assert.NotNull(await view.RevertAsync(stale));
         Assert.Equal("one\ntwo\nthree\nfour\n", mine.Snapshot.ToString());
 
-        await Until(() => view.Compared.Head == "one\nTWO\nthree\n"
+        await Wait.UntilAsync(() => view.Compared.Head == "one\nTWO\nthree\n"
             && ReferenceEquals(view.Compared.Text, mine.Snapshot));
         Assert.Equal("one\nTWO\nthree\n", view.Left.Document.Snapshot.ToString());
         Assert.Equal("one\ntwo\nthree\nfour\n", view.Right.Document.Snapshot.ToString());
@@ -224,11 +210,11 @@ public sealed class VcsLeftoversTests : IDisposable
         Assert.False(view.Left.IsVisible);
 
         view.FollowHead("one\n");
-        await Until(() => view.NoFile is null && view.Hunks.Count == 0);
+        await Wait.UntilAsync(() => view.NoFile is null && view.Hunks.Count == 0);
         Assert.True(view.Left.IsVisible);
 
         view.FollowHead(null);
-        await Until(() => view.NoFile == MergeSide.Left && view.Hunks.Count == 1);
+        await Wait.UntilAsync(() => view.NoFile == MergeSide.Left && view.Hunks.Count == 1);
         Assert.False(view.Left.IsVisible);
         Assert.Single(view.Hunks);
     }
@@ -240,7 +226,7 @@ public sealed class VcsLeftoversTests : IDisposable
         EditorWindow window = await OpenAsync();
         try
         {
-            await Until(() => window.Vcs.Changes.Count == 1);
+            await Wait.UntilAsync(() => window.Vcs.Changes.Count == 1);
 
             // Choose Run Configuration: Current File first, Edit Configurations last, no command line typed.
             RunOffersPopup chosen = window.ShowConfigurationChoice(debug: false)!;
@@ -270,12 +256,12 @@ public sealed class VcsLeftoversTests : IDisposable
             // New Branch from the head, checked out (the change committed first, so no checkout question).
             Git("add", ".");
             Git("commit", "-q", "-m", "change");
-            await Until(() => window.Vcs.Changes.Count == 0);
+            await Wait.UntilAsync(() => window.Vcs.Changes.Count == 0);
             window.ShowNewBranch(window.Actions.Registry.Context());
             NamePopup popup = Assert.IsType<NamePopup>(window.Asking);
             popup.Text = "feature2";
             await popup.SubmitAsync();
-            await Until(() => window.BranchShown == "feature2");
+            await Wait.UntilAsync(() => window.BranchShown == "feature2");
             Assert.Equal("feature2", window.BranchShown);
         }
         finally
@@ -302,12 +288,12 @@ public sealed class VcsLeftoversTests : IDisposable
         EditorWindow window = await OpenAsync();
         try
         {
-            await Until(() => window.Vcs.Merge.Operation == MergeOperation.Rebase);
+            await Wait.UntilAsync(() => window.Vcs.Merge.Operation == MergeOperation.Rebase);
             Assert.Equal(MergeOperation.Rebase, window.Vcs.Merge.Operation);
             Assert.Null(window.Vcs.WhyNotSkip);
             VcsOutcome skipped = await window.Vcs.SkipRebaseAsync();
             Assert.True(skipped.Succeeded, skipped.Message);
-            await Until(() => window.Vcs.Merge.Operation != MergeOperation.Rebase);
+            await Wait.UntilAsync(() => window.Vcs.Merge.Operation != MergeOperation.Rebase);
             Assert.NotEqual(MergeOperation.Rebase, window.Vcs.Merge.Operation);
         }
         finally
@@ -334,12 +320,12 @@ public sealed class VcsLeftoversTests : IDisposable
             window.ProblemsTool.Filter.Text = string.Empty;
 
             window.SettingsKept.Update(s => s with { WideLayout = WideLayout.Always });
-            await Until(() => window.ToolDock.IsWide);
+            await Wait.UntilAsync(() => window.ToolDock.IsWide);
             Assert.True(window.ToolDock.IsWide);
             Assert.NotNull(window.ToolDock.Capture().Wide);
 
             window.SettingsKept.Update(s => s with { WideLayout = WideLayout.Never, PlainFolderIcons = false });
-            await Until(() => !window.ToolDock.IsWide && !FileIcons.ShowsPlainFolders);
+            await Wait.UntilAsync(() => !window.ToolDock.IsWide && !FileIcons.ShowsPlainFolders);
             Assert.False(window.ToolDock.IsWide);
             Assert.False(FileIcons.ShowsPlainFolders);
         }

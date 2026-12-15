@@ -217,7 +217,7 @@ public class MissingLanguageServerBannerTests
         finally
         {
             window.Close();
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -250,10 +250,7 @@ public class MissingLanguageServerBannerTests
             window.OpenSource(source);
 
             Assert.True(window.Actions.TryExecute("app.jvm.complete"));
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-            timeout.CancelAfter(TimeSpan.FromSeconds(10));
-            while (window.LanguageShown != "Kotlin · Expired")
-                await Task.Delay(20, timeout.Token);
+            await Wait.UntilAsync(() => window.LanguageShown == "Kotlin · Expired", now: () => window.LanguageShown ?? "nothing shown", cancel: cancel);
 
             Assert.True(window.LanguageServerBanner.IsVisible);
             Assert.Contains(KotlinServerInstalls.Variable, window.LanguageServerBannerText.Text, StringComparison.Ordinal);
@@ -268,7 +265,7 @@ public class MissingLanguageServerBannerTests
             window.Close();
             Environment.SetEnvironmentVariable(KotlinServerInstalls.Variable, previous);
             WorkspaceTrust.TakeBack(root);
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
     }
 }

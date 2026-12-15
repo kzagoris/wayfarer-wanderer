@@ -11,9 +11,9 @@ namespace WayfarerWanderer.Tests;
 [Collection(JvmTrustCollection.Name)]
 public sealed class JavaFxLaunchTests : IDisposable
 {
-    private readonly string root = Directory.CreateTempSubdirectory("wayfarer-javafx-launch-").FullName;
+    private readonly string root = TestFolders.Create("wayfarer-javafx-launch-");
 
-    public void Dispose() => Directory.Delete(root, recursive: true);
+    public void Dispose() => TestFolders.Delete(root);
 
     [Fact]
     public void JavaFxPlatformJarsGoOnTheModulePathAndTheEmptyOnesLeaveTheClasspath()

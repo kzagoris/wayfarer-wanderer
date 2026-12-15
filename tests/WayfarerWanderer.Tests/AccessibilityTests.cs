@@ -143,7 +143,7 @@ public class AccessibilityTests
         Assert.False(SoundCues.IsOn(settings with { SoundOnBuildEnd = false }, SoundCue.BuildFailed));
         Assert.True(SoundCues.IsOn(settings, SoundCue.SaveRefused));
 
-        string folder = Directory.CreateTempSubdirectory("wayfarer-cues-").FullName;
+        string folder = TestFolders.Create("wayfarer-cues-");
         try
         {
             Dictionary<SoundCue, byte[]> made = Enum.GetValues<SoundCue>().ToDictionary(c => c, c => File.ReadAllBytes(SoundCues.FileOf(c, folder)));
@@ -159,7 +159,7 @@ public class AccessibilityTests
         }
         finally
         {
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 

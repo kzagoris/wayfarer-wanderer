@@ -24,7 +24,7 @@ public sealed class FormBoundClassSyncTests : IDisposable
     /// <summary>L11's class once its three fields are written.</summary>
     private const string Fields = "import javax.swing.*;\n\npublic class Main {\n    private JPanel panel1;\n    private JTextField results;\n    private JButton runMe;\n}\n";
 
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-form-bound-").FullName);
+    private readonly string root = TestFolders.Create("wayfarer-form-bound-");
     private readonly StubTransport stub = new();
     private readonly string form;
     private readonly string java;
@@ -44,7 +44,7 @@ public sealed class FormBoundClassSyncTests : IDisposable
         }
         try
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
         catch (IOException)
         {

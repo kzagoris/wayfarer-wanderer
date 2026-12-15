@@ -10,7 +10,7 @@ public sealed class PortableCopyTests
     [Fact]
     public void TheMacAppKeepsItsDataBesideTheBundleThoughItsAppLivesInResources()
     {
-        string folder = Directory.CreateTempSubdirectory().FullName;
+        string folder = TestFolders.Create();
         try
         {
             string programs = Directory.CreateDirectory(Path.Combine(folder, "WayfarerWanderer.app", "Contents", "Resources", "app")).FullName;
@@ -20,13 +20,13 @@ public sealed class PortableCopyTests
             Directory.CreateDirectory(Path.Combine(folder, ThisCopy.DataName));
             Assert.Equal(PathNames.Canonical(Path.Combine(folder, ThisCopy.DataName)), ThisCopy.Of(programs, []).Data);
         }
-        finally { Directory.Delete(folder, recursive: true); }
+        finally { TestFolders.Delete(folder); }
     }
 
     [Fact]
     public void TheWindowsAndLinuxFolderKeepsItsDataBesideTheExecutableAndADataFileIsRefused()
     {
-        string folder = Directory.CreateTempSubdirectory().FullName;
+        string folder = TestFolders.Create();
         try
         {
             string programs = Directory.CreateDirectory(Path.Combine(folder, "WayfarerWanderer")).FullName;
@@ -37,13 +37,13 @@ public sealed class PortableCopyTests
             Assert.Contains("is no folder", refused.Message, StringComparison.Ordinal);
             Assert.DoesNotContain("Passenger", refused.Message, StringComparison.Ordinal);
         }
-        finally { Directory.Delete(folder, recursive: true); }
+        finally { TestFolders.Delete(folder); }
     }
 
     [Fact]
     public void TheLinuxAppImageKeepsItsDataBesideTheImageAndIgnoresInheritedVars()
     {
-        string folder = Directory.CreateTempSubdirectory().FullName;
+        string folder = TestFolders.Create();
         try
         {
             string imageFolder = Directory.CreateDirectory(Path.Combine(folder, "apps")).FullName;
@@ -67,7 +67,7 @@ public sealed class PortableCopyTests
             Assert.Equal(outside, inherited.Folder);
             Assert.Null(inherited.Data);
         }
-        finally { Directory.Delete(folder, recursive: true); }
+        finally { TestFolders.Delete(folder); }
     }
 
     [Fact]

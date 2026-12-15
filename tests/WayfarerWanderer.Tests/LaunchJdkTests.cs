@@ -12,9 +12,9 @@ namespace WayfarerWanderer.Tests;
 [Collection(JvmTrustCollection.Name)]
 public sealed class LaunchJdkTests : IDisposable
 {
-    private readonly string root = Directory.CreateTempSubdirectory("wayfarer-launch-jdk-").FullName;
+    private readonly string root = TestFolders.Create("wayfarer-launch-jdk-");
 
-    public void Dispose() => Directory.Delete(root, recursive: true);
+    public void Dispose() => TestFolders.Delete(root);
 
     [Fact]
     public void ANamedJdkResolvesByNameThenByItsReleaseAndAnOlderOneIsRefused()

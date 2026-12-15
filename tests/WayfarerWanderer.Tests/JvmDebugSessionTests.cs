@@ -15,7 +15,7 @@ public sealed class JvmDebugSessionTests
     public async Task AttachHoldsBreakpointsUntilReadyAndWaitSeesTheNextStop()
     {
         CancellationToken cancel = TestContext.Current.CancellationToken;
-        string root = Directory.CreateTempSubdirectory("wayfarer dap ").FullName;
+        string root = TestFolders.Create("wayfarer dap ");
         WorkspaceTrust.Trust(root);
         try
         {
@@ -50,7 +50,7 @@ public sealed class JvmDebugSessionTests
         finally
         {
             WorkspaceTrust.TakeBack(root);
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -58,7 +58,7 @@ public sealed class JvmDebugSessionTests
     public async Task DebuggerSettingsChangedWhileStartingAreSentBeforeConfigurationDone()
     {
         CancellationToken cancel = TestContext.Current.CancellationToken;
-        string root = Directory.CreateTempSubdirectory("wayfarer dap settings ").FullName;
+        string root = TestFolders.Create("wayfarer dap settings ");
         WorkspaceTrust.Trust(root);
         try
         {
@@ -94,7 +94,7 @@ public sealed class JvmDebugSessionTests
         finally
         {
             WorkspaceTrust.TakeBack(root);
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -102,7 +102,7 @@ public sealed class JvmDebugSessionTests
     public async Task DebuggerSettingsChangedDuringTheFirstSendAreSentAgainBeforeConfigurationDone()
     {
         CancellationToken cancel = TestContext.Current.CancellationToken;
-        string root = Directory.CreateTempSubdirectory("wayfarer dap settings again ").FullName;
+        string root = TestFolders.Create("wayfarer dap settings again ");
         WorkspaceTrust.Trust(root);
         try
         {
@@ -135,7 +135,7 @@ public sealed class JvmDebugSessionTests
         finally
         {
             WorkspaceTrust.TakeBack(root);
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
     }
 

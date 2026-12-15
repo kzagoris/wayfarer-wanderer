@@ -714,7 +714,7 @@ public sealed class FormLectureWalkthroughTests
             }
             Jdk? jdk = JdkEnvironment.Current.Registry.All().Where(candidate => candidate.Feature >= 17).OrderBy(candidate => candidate.Feature).FirstOrDefault();
             Assert.SkipWhen(jdk is null, "No JDK 17 or later here to build and draw with.");
-            string parent = Directory.CreateTempSubdirectory("wayfarer lecture ").FullName;
+            string parent = TestFolders.Create("wayfarer lecture ");
             string? root = null;
             EditorWindow? window = null;
             Lecture? lecture = null;
@@ -754,7 +754,7 @@ public sealed class FormLectureWalkthroughTests
                     }
                     try
                     {
-                        Directory.Delete(parent, recursive: true);
+                        TestFolders.Delete(parent);
                     }
                     catch (Exception error) when (error is IOException or UnauthorizedAccessException)
                     {
@@ -811,7 +811,7 @@ public sealed class FormLectureWalkthroughTests
                 {
                     Assert.Fail($"No drawing of {boxes} boxes: {model.Status} {model.Error} {model.Empty} (last {Last?.Kind} {Last?.Message} {Last?.Elements?.Count})");
                 }
-                await Task.Delay(50, TestContext.Current.CancellationToken);
+                await Wait.ForAsync(TimeSpan.FromMilliseconds(50), "between looks at the drawing");
             }
         }
 
@@ -991,7 +991,7 @@ public sealed class FormLectureWalkthroughTests
                     }
                     Assert.True(waited.Elapsed < TimeSpan.FromMinutes(3), $"Build Project did not end, restart previewer, and redraw: {string.Join("\n", Window.BuildTool.Output)}");
                     Settle();
-                    await Task.Delay(50, TestContext.Current.CancellationToken);
+                    await Wait.ForAsync(TimeSpan.FromMilliseconds(50), "between looks at the drawing");
                 }
             }
             finally
@@ -1113,7 +1113,7 @@ public sealed class FormLectureWalkthroughTests
                     while (!closed.Task.IsCompleted && waited.Elapsed < TimeSpan.FromSeconds(5))
                     {
                         Settle();
-                        await Task.Delay(25);
+                        await Wait.ForAsync(TimeSpan.FromMilliseconds(25), "between looks at the window's close");
                     }
                 }
                 finally
@@ -1127,7 +1127,7 @@ public sealed class FormLectureWalkthroughTests
                 WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(Root) ?? Root);
                 try
                 {
-                    Directory.Delete(parent, recursive: true);
+                    TestFolders.Delete(parent);
                 }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException)
                 {

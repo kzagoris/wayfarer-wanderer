@@ -32,7 +32,7 @@ public sealed class FormPreviewPaneTests : IDisposable
 
         """;
 
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-form-").FullName);
+    private readonly string root = TestFolders.Create("wayfarer-form-");
     private readonly string form;
     private readonly string bound;
     private readonly string view;
@@ -55,7 +55,7 @@ public sealed class FormPreviewPaneTests : IDisposable
         }
         try
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
         catch (IOException)
         {
@@ -285,7 +285,7 @@ public sealed class FormPreviewPaneTests : IDisposable
             Assert.Equal(EditorWindow.FormPreviewRestricted, window.FormPreview.EmptyShown);
             TextDocument text = window.Editor.Document;
             text.Edit([new TextEdit(0, 0, " ")], SelectionSet.Single(0), SelectionSet.Single(1));
-            await Task.Delay(DesignerPreviewModel.TypingPause * 2, TestContext.Current.CancellationToken);
+            await Wait.ForAsync(DesignerPreviewModel.TypingPause * 2, "a drawing wrongly asked for would be under way");
             Settle(window);
             window.PreviewsFollowBuild(true);
             Settle(window);
@@ -505,13 +505,7 @@ public sealed class FormPreviewPaneTests : IDisposable
     /// <summary>Waits out typing's pause, and a little more, until <paramref name="done"/>.</summary>
     private static async Task PauseAsync(EditorWindow window, Func<bool> done)
     {
-        Stopwatch waited = Stopwatch.StartNew();
-        while (!done() && waited.Elapsed < TimeSpan.FromSeconds(10))
-        {
-            await Task.Delay(50, TestContext.Current.CancellationToken);
-            Settle(window);
-        }
-        Assert.True(done(), "the preview drew again once typing paused");
+        await Wait.UntilAsync(done, "the preview to draw again once typing paused", each: () => Settle(window));
     }
 
     /// <summary>The words of the tree's header count.</summary>

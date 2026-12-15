@@ -24,7 +24,7 @@ namespace WayfarerWanderer.Tests;
 [Collection(JvmTrustCollection.Name)]
 public sealed class ShellDeferralsTests : IDisposable
 {
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-shell-deferrals-").FullName);
+    private readonly string root = TestFolders.Create("wayfarer-shell-deferrals-");
 
     public ShellDeferralsTests()
     {
@@ -35,7 +35,7 @@ public sealed class ShellDeferralsTests : IDisposable
     {
         try
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
         catch (IOException)
         {
@@ -60,16 +60,6 @@ public sealed class ShellDeferralsTests : IDisposable
         await window.OpenWorkspaceAsync(root, TestContext.Current.CancellationToken);
         window.UpdateLayout();
         return window;
-    }
-
-    private static async Task Until(Func<bool> done)
-    {
-        Stopwatch waited = Stopwatch.StartNew();
-        while (!done() && waited.Elapsed < TimeSpan.FromSeconds(10))
-        {
-            await Task.Delay(25, TestContext.Current.CancellationToken);
-            Dispatcher.UIThread.RunJobs();
-        }
     }
 
     [Fact]
@@ -263,7 +253,7 @@ public sealed class ShellDeferralsTests : IDisposable
         {
             window.OpenSource(notes);
             window.UpdateLayout();
-            await Until(() => window.MarkdownPreview.Drawn > 0);
+            await Wait.UntilAsync(() => window.MarkdownPreview.Drawn > 0);
             Assert.True(window.MarkdownPreview.IsVisible);
 
             window.MarkdownPreview.SyncToLine(headingLine);
@@ -315,7 +305,7 @@ public sealed class ShellDeferralsTests : IDisposable
             window.OpenSource(notes);
             window.Editor.SoftWrap = true;
             window.UpdateLayout();
-            await Until(() => window.MarkdownPreview.Drawn > 0);
+            await Wait.UntilAsync(() => window.MarkdownPreview.Drawn > 0);
             Assert.True(window.MarkdownPreview.IsVisible);
             Assert.True(window.Editor.PointOf(window.Editor.Document.Snapshot.GetLineStart(headingLine)).Y >= 0);
 
@@ -330,7 +320,7 @@ public sealed class ShellDeferralsTests : IDisposable
             // blocks are arranged, not before.
             int drawn = window.MarkdownPreview.Drawn;
             window.Editor.Document.Edit([new TextEdit(0, 1, "W")], window.Editor.Selections, window.Editor.Selections);
-            await Until(() => window.MarkdownPreview.Drawn > drawn);
+            await Wait.UntilAsync(() => window.MarkdownPreview.Drawn > drawn);
             window.UpdateLayout();
             Dispatcher.UIThread.RunJobs();
             Assert.Equal(headingLine, window.MarkdownPreview.TopLine());
@@ -365,7 +355,7 @@ public sealed class ShellDeferralsTests : IDisposable
             window.Editor.SetFoldRegions([new Passenger.Editor.FoldRegion(
                 snapshot.GetLineStart(2), snapshot.GetLine(10).End, Passenger.Editor.FoldPlaceholder.Hidden, Folded: true)]);
             window.UpdateLayout();
-            await Until(() => window.MarkdownPreview.Drawn > 0);
+            await Wait.UntilAsync(() => window.MarkdownPreview.Drawn > 0);
             Assert.Contains(window.Editor.FoldRegions, r => r.Folded);
 
             window.MarkdownPreview.SyncToLine(headingLine);
@@ -384,7 +374,7 @@ public sealed class ShellDeferralsTests : IDisposable
     public async Task ChoosingAThemeInThePickerKeepsItsIconsAndItsFileIconThemeBesideIt()
     {
         string? prior = Environment.GetEnvironmentVariable(StateStore.Variable);
-        string state = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-theme-state-").FullName);
+        string state = TestFolders.Create("wayfarer-theme-state-");
         Environment.SetEnvironmentVariable(StateStore.Variable, state);
         try
         {
@@ -439,7 +429,7 @@ public sealed class ShellDeferralsTests : IDisposable
             Environment.SetEnvironmentVariable(StateStore.Variable, prior);
             try
             {
-                Directory.Delete(state, recursive: true);
+                TestFolders.Delete(state);
             }
             catch (IOException)
             {
@@ -451,12 +441,12 @@ public sealed class ShellDeferralsTests : IDisposable
     [AvaloniaFact]
     public async Task LocalHistoryToolsListLabelAndRevertThroughMcp()
     {
-        string folder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-mcp-history-").FullName);
+        string folder = TestFolders.Create("wayfarer-mcp-history-");
         Directory.CreateDirectory(folder);
         File.WriteAllText(Path.Combine(folder, "Main.java"), "class Main {\n}\n");
         WorkspaceTrust.Trust(folder);
         EditorWindow window = EditorApplication.CreateWindow(null);
-        window.KeptStateRoot = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-mcp-history-state-").FullName);
+        window.KeptStateRoot = TestFolders.Create("wayfarer-mcp-history-state-");
         window.AgentsUnattended = true;
         window.Width = 1200;
         window.Height = 800;

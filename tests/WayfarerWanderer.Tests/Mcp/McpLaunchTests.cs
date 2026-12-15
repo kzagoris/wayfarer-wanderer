@@ -12,7 +12,7 @@ public class McpLaunchTests
     [Fact]
     public void AttachTakesAProcessIdAndAFolderEachOptional()
     {
-        string folder = Directory.CreateTempSubdirectory("wayfarer-mcp-attach-").FullName;
+        string folder = TestFolders.Create("wayfarer-mcp-attach-");
         // A folder named only in digits, given from the folder Wayfarer starts in as ./NUMBER: read as a folder (one not
         // there, here), never as a process id.
         string digits = Random.Shared.NextInt64(1_000_000_000, 9_999_999_999).ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -80,7 +80,7 @@ public class McpLaunchTests
     [Fact]
     public void AttachRefusesASecondFolderAFileOrAFolderNotThere()
     {
-        string folder = Directory.CreateTempSubdirectory("wayfarer-mcp-attach-").FullName;
+        string folder = TestFolders.Create("wayfarer-mcp-attach-");
         string file = Path.Combine(folder, "notes.txt");
         File.WriteAllText(file, "");
         try
@@ -96,14 +96,14 @@ public class McpLaunchTests
         }
         finally
         {
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
     [Fact]
     public void McpTakesAnOptionalFolderAndRefusesFilesOrMissingFolders()
     {
-        string folder = Directory.CreateTempSubdirectory("wayfarer-mcp-").FullName;
+        string folder = TestFolders.Create("wayfarer-mcp-");
         string file = Path.Combine(folder, "notes.txt");
         File.WriteAllText(file, "");
         try
@@ -118,7 +118,7 @@ public class McpLaunchTests
         }
         finally
         {
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -161,7 +161,7 @@ public class McpLaunchTests
     [InlineData("")]
     public async Task AttachWritesNothingOnStandardOutput(params string[] after)
     {
-        string state = Directory.CreateTempSubdirectory("wayfarer-mcp-attach-").FullName;
+        string state = TestFolders.Create("wayfarer-mcp-attach-");
         try
         {
             (string output, string error, int exit) = await RunAsync(AppContext.BaseDirectory, ["--mcp-attach", state, .. after], state);
@@ -171,7 +171,7 @@ public class McpLaunchTests
         }
         finally
         {
-            Directory.Delete(state, recursive: true);
+            TestFolders.Delete(state);
         }
     }
 
@@ -182,7 +182,7 @@ public class McpLaunchTests
     [InlineData("--velo-typo", "'--velo-typo' is no flag")]
     public async Task AttachThatCannotBeReadSaysWhyOnItsErrorStream(string argument, string said)
     {
-        string state = Directory.CreateTempSubdirectory("wayfarer-mcp-attach-").FullName;
+        string state = TestFolders.Create("wayfarer-mcp-attach-");
         try
         {
             string given = argument == "gone" ? Path.Combine(state, "gone") : argument;
@@ -193,7 +193,7 @@ public class McpLaunchTests
         }
         finally
         {
-            Directory.Delete(state, recursive: true);
+            TestFolders.Delete(state);
         }
     }
 
@@ -208,7 +208,7 @@ public class McpLaunchTests
     [InlineData("PASSENGER_GIT_ASKPASS", true)]
     public async Task GitsHelpersNeverTakeAnAttach(string variable, bool withFolder)
     {
-        string state = Directory.CreateTempSubdirectory("wayfarer-mcp-attach-").FullName;
+        string state = TestFolders.Create("wayfarer-mcp-attach-");
         try
         {
             string standIn = OperatingSystem.IsWindows() ? Path.Combine(Environment.SystemDirectory, "whoami.exe") : "/bin/echo";
@@ -221,7 +221,7 @@ public class McpLaunchTests
         }
         finally
         {
-            Directory.Delete(state, recursive: true);
+            TestFolders.Delete(state);
         }
     }
 
@@ -232,7 +232,7 @@ public class McpLaunchTests
     public async Task OnAWindowsInstallHooksAreVelopacksAndAttachLeavesFirst()
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Velopack installs are Windows'.");
-        string root = Directory.CreateTempSubdirectory("wayfarer-mcp-install-").FullName;
+        string root = TestFolders.Create("wayfarer-mcp-install-");
         try
         {
             string current = Path.Combine(root, "current");
@@ -253,7 +253,7 @@ public class McpLaunchTests
         }
         finally
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
     }
 

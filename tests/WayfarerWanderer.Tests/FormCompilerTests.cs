@@ -142,7 +142,7 @@ public sealed class FormCompilerTests
     [Fact]
     public void TheCompilersArgumentsNameTheOutputClasspathAndEveryRootNestedFormsAreFoundIn()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer forms ").FullName;
+        string root = TestFolders.Create("wayfarer forms ");
         try
         {
             string coreSource = Directory.CreateDirectory(Path.Combine(root, "core", "src")).FullName;
@@ -177,7 +177,7 @@ public sealed class FormCompilerTests
         }
         finally
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -254,7 +254,7 @@ public sealed class FormCompilerTests
     [Fact]
     public void Jdk8UsesSourceAndTargetInsteadOfReleaseAndDiagnosticsParseFormLocations()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-jdk8-").FullName;
+        string root = TestFolders.Create("wayfarer-jdk8-");
         try
         {
             string src = Directory.CreateDirectory(Path.Combine(root, "src")).FullName;
@@ -279,7 +279,7 @@ public sealed class FormCompilerTests
         }
         finally
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -355,7 +355,7 @@ public sealed class FormCompilerTests
     private static string Copy(string fixture)
     {
         string from = Repo.At("tests/fixtures/jvm", fixture);
-        string root = Directory.CreateTempSubdirectory("wayfarer forms ").FullName;
+        string root = TestFolders.Create("wayfarer forms ");
         foreach (string file in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
         {
             string target = Path.Combine(root, Path.GetRelativePath(from, file));
@@ -370,7 +370,7 @@ public sealed class FormCompilerTests
         WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root) ?? root);
         if (Directory.Exists(root))
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
     }
 }

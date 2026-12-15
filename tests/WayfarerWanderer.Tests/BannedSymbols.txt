@@ -1,0 +1,7 @@
+M:System.Threading.Thread.Sleep(System.Int32);A test waits for what it checks (Wait.UntilAsync), and time it needs to pass is Wait.ForAsync's, with why
+M:System.Threading.Thread.Sleep(System.TimeSpan);A test waits for what it checks (Wait.UntilAsync), and time it needs to pass is Wait.ForAsync's, with why
+M:System.Threading.Tasks.Task.Delay(System.Int32);A test waits for what it checks (Wait.UntilAsync), and time it needs to pass is Wait.ForAsync's, with why
+M:System.Threading.Tasks.Task.Delay(System.Int32,System.Threading.CancellationToken);A test waits for what it checks (Wait.UntilAsync), and time it needs to pass is Wait.ForAsync's, with why
+M:System.Threading.Tasks.Task.Delay(System.TimeSpan);A test waits for what it checks (Wait.UntilAsync), and time it needs to pass is Wait.ForAsync's, with why
+M:System.Threading.Tasks.Task.Delay(System.TimeSpan,System.Threading.CancellationToken);A test waits for what it checks (Wait.UntilAsync), and time it needs to pass is Wait.ForAsync's, with why
+M:System.IO.Directory.CreateTempSubdirectory(System.String);A test's folder is TestFolders.Create's, under the run's own folder and removed with its test

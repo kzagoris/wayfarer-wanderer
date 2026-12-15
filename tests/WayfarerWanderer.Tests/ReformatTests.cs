@@ -25,7 +25,7 @@ public sealed class ReformatTests
         Assert.Equal(true, spaces["insertSpaces"]);
         Assert.False(spaces.ContainsKey("insertFinalNewline"));
 
-        string folder = Directory.CreateTempSubdirectory("wayfarer-reformat-editorconfig-").FullName;
+        string folder = TestFolders.Create("wayfarer-reformat-editorconfig-");
         try
         {
             File.WriteAllText(Path.Combine(folder, ".editorconfig"), "root = true\n[*]\ntrim_trailing_whitespace = true\ninsert_final_newline = true\n");
@@ -37,7 +37,7 @@ public sealed class ReformatTests
         }
         finally
         {
-            Directory.Delete(folder, true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -83,7 +83,7 @@ public sealed class ReformatTests
     [AvaloniaFact]
     public async Task ReformatCodeLaysTheFileOutAsOneUndoStep()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-reformat-file-").FullName;
+        string root = TestFolders.Create("wayfarer-reformat-file-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -118,14 +118,14 @@ public sealed class ReformatTests
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
     public void SaveAllFormatsOnlyChangedFilesIncludingBackgroundTabs()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-format-save-all-").FullName;
+        string root = TestFolders.Create("wayfarer-format-save-all-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
         var settings = window.SettingsKept.Value;
@@ -158,14 +158,14 @@ public sealed class ReformatTests
         {
             window.SettingsKept.Update(_ => settings);
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
     public void ClosingAModifiedTabSavesWithoutRequestingFormatting()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-format-implicit-save-").FullName;
+        string root = TestFolders.Create("wayfarer-format-implicit-save-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
         var settings = window.SettingsKept.Value;
@@ -190,14 +190,14 @@ public sealed class ReformatTests
         {
             window.SettingsKept.Update(_ => settings);
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
     public async Task SaveWritesTheLatestTextAfterTimeoutAndIgnoresALateAnswer()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-format-save-timeout-").FullName;
+        string root = TestFolders.Create("wayfarer-format-save-timeout-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
         var settings = window.SettingsKept.Value;
@@ -227,14 +227,14 @@ public sealed class ReformatTests
         {
             window.SettingsKept.Update(_ => settings);
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
     public async Task ASelectionAsksForItsLinesAlone()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-reformat-lines-").FullName;
+        string root = TestFolders.Create("wayfarer-reformat-lines-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -266,14 +266,14 @@ public sealed class ReformatTests
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
     public async Task AnAnswerOverTextEditedMeanwhileIsRefusedAndTypingElsewhereIsKept()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-reformat-typed-").FullName;
+        string root = TestFolders.Create("wayfarer-reformat-typed-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -304,14 +304,14 @@ public sealed class ReformatTests
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
     public async Task AReadOnlyFileOrOneOfAnotherLanguageIsNotReformatted()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-reformat-refused-").FullName;
+        string root = TestFolders.Create("wayfarer-reformat-refused-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -336,14 +336,14 @@ public sealed class ReformatTests
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [Fact]
     public void JdtLsIsGivenWayfarersIntelliJProfile()
     {
-        string cache = Directory.CreateTempSubdirectory("wayfarer-format-profile-").FullName;
+        string cache = TestFolders.Create("wayfarer-format-profile-");
         try
         {
             JvmLanguageConfiguration java = new(null, "java", cache);
@@ -363,7 +363,7 @@ public sealed class ReformatTests
         }
         finally
         {
-            Directory.Delete(cache, true);
+            TestFolders.Delete(cache);
         }
     }
 

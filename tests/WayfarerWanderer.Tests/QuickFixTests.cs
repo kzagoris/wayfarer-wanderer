@@ -29,7 +29,7 @@ public sealed class QuickFixTests
     [AvaloniaFact]
     public async Task TheCardOffersTheServersFixUnderTheProblemAndAppliesItAsOneUndoStep()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-quick-fix-card-").FullName;
+        string root = TestFolders.Create("wayfarer-quick-fix-card-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -55,7 +55,7 @@ public sealed class QuickFixTests
             int at = window.Editor.Document.Snapshot.GetOffset(new TextPosition(1, 14));
 
             Assert.True(await window.ShowQuickDocAtAsync(at, window.Editor.PointOf(at), sticky: false, startServer: false));
-            await Settled(() => window.QuickDocCard.Fixes.Count > 0);
+            await Wait.UntilAsync(() => window.QuickDocCard.Fixes.Count > 0);
             // Asked over the problem; the fixes Wayfarer can apply, the preferred one offered by name.
             Assert.Equal([window.QuickDocCard.Problems[0].Range], asked);
             Assert.Equal(["Create local variable 'missing'", "Create field 'missing'", "Create class 'missing'", "Extract to constant", "Generate constructors..."],
@@ -77,14 +77,14 @@ public sealed class QuickFixTests
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
     public async Task AFixOfferedWithoutItsEditIsResolvedWhenChosenAndIgnoringTheProblemIsNeverOffered()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-quick-fix-resolve-").FullName;
+        string root = TestFolders.Create("wayfarer-quick-fix-resolve-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -120,13 +120,13 @@ public sealed class QuickFixTests
             int at = window.Editor.Document.Snapshot.GetOffset(new TextPosition(1, 14));
 
             Assert.True(await window.ShowQuickDocAtAsync(at, window.Editor.PointOf(at), sticky: false, startServer: false));
-            await Settled(() => window.QuickDocCard.Fixes.Count > 0);
+            await Wait.UntilAsync(() => window.QuickDocCard.Fixes.Count > 0);
             Assert.Equal(["Create local variable 'missing'", "Generate constructors..."], window.QuickDocCard.Fixes.Select(f => f.Title));
             // Nothing is resolved until a fix is chosen.
             Assert.Empty(resolved);
 
             Link(window, "Create local variable 'missing'").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            await Settled(() => window.StatusText == "Create local variable 'missing'");
+            await Wait.UntilAsync(() => window.StatusText == "Create local variable 'missing'");
             Assert.Equal(["Create local variable 'missing'"], resolved);
             Assert.Equal("class Main {\n    int missing;\n    int x = missing;\n    int unused;\n}\n", window.Editor.Document.Snapshot.ToString());
 
@@ -156,14 +156,14 @@ public sealed class QuickFixTests
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
     public async Task ShowContextActionsListsTheActionsAtTheCaretAndAppliesTheOneChosen()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-quick-fix-list-").FullName;
+        string root = TestFolders.Create("wayfarer-quick-fix-list-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -177,7 +177,7 @@ public sealed class QuickFixTests
             window.Editor.Select(new TextRange(window.Editor.Document.Snapshot.GetOffset(new TextPosition(1, 4)), 0));
 
             Assert.True(window.Actions.TryExecute(AppActions.QuickFix));
-            await Settled(() => window.QuickFixesShown is not null);
+            await Wait.UntilAsync(() => window.QuickFixesShown is not null);
             QuickFixPopup popup = window.QuickFixesShown!;
             Assert.Equal("Context Actions", popup.Title);
             Assert.Equal(["Create local variable 'missing'", "Create field 'missing'", "Create class 'missing'", "Extract to constant", "Generate constructors..."], popup.Rows.Select(f => f.Title));
@@ -199,20 +199,20 @@ public sealed class QuickFixTests
             // Nothing to do here: said so, no list.
             actions = JsonDocument.Parse("[]").RootElement.Clone();
             Assert.True(window.Actions.TryExecute(AppActions.QuickFix));
-            await Settled(() => window.StatusText == "No context actions here");
+            await Wait.UntilAsync(() => window.StatusText == "No context actions here");
             Assert.Null(window.QuickFixesShown);
         }
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
     public async Task AStripeMarkSaysItsProblemsAndLineOnHover()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-stripe-tip-").FullName;
+        string root = TestFolders.Create("wayfarer-stripe-tip-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -237,8 +237,8 @@ public sealed class QuickFixTests
             // Moving within the mark keeps the same tip; onto another mark, that one's.
             window.MouseMove(over + new Vector(0, 1), RawInputModifiers.None);
             Assert.Same(tip, ToolTip.GetTip(stripe));
-            await Settled(() => ToolTip.GetIsOpen(stripe));
-            await Task.Delay(400, TestContext.Current.CancellationToken);
+            await Wait.UntilAsync(() => ToolTip.GetIsOpen(stripe));
+            await Wait.ForAsync(TimeSpan.FromMilliseconds(400), "a card wrongly opened behind the tip would show");
             Dispatcher.UIThread.RunJobs();
             // Not the code beside it: the line's message after its code opens no card behind the tip.
             Assert.False(window.QuickDocCard.IsOpen);
@@ -251,7 +251,7 @@ public sealed class QuickFixTests
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -380,17 +380,6 @@ public sealed class QuickFixTests
 
     private static JvmDiagnostic Unused(string path) =>
         new(path, 2, 8, 2, 14, JvmDiagnosticSeverity.Warning, "The value of the field Main.unused is not used", "570425421");
-
-    /// <summary>Waits, running the window's work, until a condition holds; fails after three seconds.</summary>
-    private static async Task Settled(Func<bool> holds)
-    {
-        for (int i = 0; i < 300 && !holds(); i++)
-        {
-            await Task.Delay(10);
-            Dispatcher.UIThread.RunJobs();
-        }
-        Assert.True(holds());
-    }
 
     private static void Save(EditorWindow window, string name)
     {

@@ -24,8 +24,8 @@ public sealed class JvmProcessOwnershipTests
     public async Task EndingTheSessionStopsOnlyItsOwnJvms(string buildTool, string ending)
     {
         CancellationToken cancel = TestContext.Current.CancellationToken;
-        string root = Directory.CreateTempSubdirectory("wayfarer ownership ").FullName;
-        string other = Directory.CreateTempSubdirectory("wayfarer-other-").FullName;
+        string root = TestFolders.Create("wayfarer ownership ");
+        string other = TestFolders.Create("wayfarer-other-");
         Process? unrelated = null;
         var window = EditorApplication.CreateWindow(null);
         try
@@ -89,8 +89,8 @@ public sealed class JvmProcessOwnershipTests
             if (unrelated is { HasExited: false }) unrelated.Kill(entireProcessTree: true);
             unrelated?.Dispose();
             WorkspaceTrust.TakeBack(root);
-            Directory.Delete(root, recursive: true);
-            Directory.Delete(other, recursive: true);
+            TestFolders.Delete(root);
+            TestFolders.Delete(other);
         }
 
         async Task<T> Until<T>(Func<T?> value, Func<bool> alive, string what) where T : struct
@@ -101,7 +101,7 @@ public sealed class JvmProcessOwnershipTests
                 if (value() is T result && !result.Equals(default(T))) return result;
                 Assert.True(alive(), $"The session ended while waiting for {what}." + Environment.NewLine +
                     string.Join(Environment.NewLine, window.BuildTool.Output.TakeLast(20)));
-                await Task.Delay(50, cancel);
+                await Wait.ForAsync(TimeSpan.FromMilliseconds(50), "between looks at the session", cancel);
             }
             throw new TimeoutException($"Timed out waiting for {what}.");
         }
@@ -113,7 +113,7 @@ public sealed class JvmProcessOwnershipTests
     public async Task DirectLaunchMatchesTheBuildTask(string buildTool)
     {
         CancellationToken cancel = TestContext.Current.CancellationToken;
-        string root = Directory.CreateTempSubdirectory("wayfarer launch ").FullName;
+        string root = TestFolders.Create("wayfarer launch ");
         try
         {
             JvmFixtures.Copy(buildTool, root);
@@ -156,7 +156,7 @@ public sealed class JvmProcessOwnershipTests
         finally
         {
             WorkspaceTrust.TakeBack(root);
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
     }
 

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Every `dotnet test` of this project takes these (RunSettingsFilePath). A test that neither ends nor lets another begin for
+     ten minutes ends the run: blame names it, and the results of the tests before it are kept. The longest test takes about two
+     minutes. No dump is written; pass a blame hang dump type on the command line for one. -->
+<RunSettings>
+  <DataCollectionRunSettings>
+    <DataCollectors>
+      <DataCollector friendlyName="blame" enabled="True">
+        <Configuration>
+          <CollectDumpOnTestSessionHang TestTimeout="600000" HangDumpType="None" />
+        </Configuration>
+      </DataCollector>
+    </DataCollectors>
+  </DataCollectionRunSettings>
+</RunSettings>

@@ -25,7 +25,7 @@ public sealed class JdtlsKotlinBundleTests
     public async Task ExtensionBuildsAndRegistersItsCommandInTheInstalledJavaServer()
     {
         CancellationToken cancel = TestContext.Current.CancellationToken;
-        string root = Directory.CreateTempSubdirectory("wayfarer jdtls bundle ").FullName;
+        string root = TestFolders.Create("wayfarer jdtls bundle ");
         try
         {
             WorkspaceTrust.Trust(root);
@@ -41,7 +41,7 @@ public sealed class JdtlsKotlinBundleTests
         finally
         {
             WorkspaceTrust.TakeBack(root);
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
     }
 }

@@ -90,7 +90,7 @@ public sealed class JavaImportAdviceTests
     [Fact]
     public void AnInstallReadsItsVersionsFromItsPluginJarsAndExtensionFolder()
     {
-        string folder = Directory.CreateTempSubdirectory("wayfarer jdtls ").FullName;
+        string folder = TestFolders.Create("wayfarer jdtls ");
         try
         {
             string home = FakeJdtls(Path.Combine(folder, "redhat.java-1.53.0-win32-x64", "server"), "1.57.0.202602250925");
@@ -101,14 +101,14 @@ public sealed class JavaImportAdviceTests
             Assert.Equal("JDT LS 1.57.0 from VS Code's redhat.java 1.53.0", install.Description);
             Assert.Equal(26, install.KnownNewestJava);
         }
-        finally { Directory.Delete(folder, recursive: true); }
+        finally { TestFolders.Delete(folder); }
     }
 
     [Fact]
     public void AutomaticStartsTheNewerCopyAndAChoiceOnlyItsOwn()
     {
         if (Environment.GetEnvironmentVariable(JdtlsInstalls.Variable) is { Length: > 0 }) return;
-        string folder = Directory.CreateTempSubdirectory("wayfarer jdtls ").FullName;
+        string folder = TestFolders.Create("wayfarer jdtls ");
         try
         {
             string own = Path.Combine(folder, "own");
@@ -126,7 +126,7 @@ public sealed class JavaImportAdviceTests
             string newer = FakeJdtls(Path.Combine(folder, "redhat.java-9.0.0", "server"), "1.70.0.1");
             Assert.Equal(JdtlsSource.VsCode, JdtlsInstalls.Find(automatic, own, () => newer)!.Source);
         }
-        finally { Directory.Delete(folder, recursive: true); }
+        finally { TestFolders.Delete(folder); }
     }
 
     [Fact]
@@ -177,7 +177,7 @@ public sealed class JavaImportAdviceTests
     [Fact]
     public void AnInstallNeedsTheHighestJavaAnyPluginRequires()
     {
-        string folder = Directory.CreateTempSubdirectory("wayfarer jdtls ").FullName;
+        string folder = TestFolders.Create("wayfarer jdtls ");
         try
         {
             string plugins = Path.Combine(folder, "plugins");
@@ -195,7 +195,7 @@ public sealed class JavaImportAdviceTests
             File.WriteAllText(Path.Combine(plugins, "broken_1.0.0.jar"), "not a zip");
             Assert.Equal(25, JdtlsInstall.Read(folder, JdtlsSource.Folder).RequiredJava);
         }
-        finally { Directory.Delete(folder, recursive: true); }
+        finally { TestFolders.Delete(folder); }
     }
 
     [Fact]

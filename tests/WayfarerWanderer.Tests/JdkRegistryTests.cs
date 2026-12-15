@@ -6,9 +6,9 @@ namespace WayfarerWanderer.Tests;
 /// detected JDKs listed without being kept, and the one scan the tooling JVM and the project host both use.</summary>
 public sealed class JdkRegistryTests : IDisposable
 {
-    private readonly string root = Directory.CreateTempSubdirectory("wayfarer-jdks-").FullName;
+    private readonly string root = TestFolders.Create("wayfarer-jdks-");
 
-    public void Dispose() => Directory.Delete(root, recursive: true);
+    public void Dispose() => TestFolders.Delete(root);
 
     [Fact]
     public void KeptJdksAreNamedAsIntelliJSuggestsAndSurviveARestart()

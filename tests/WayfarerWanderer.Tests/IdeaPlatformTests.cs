@@ -6,9 +6,9 @@ namespace WayfarerWanderer.Tests;
 /// with Wayfarer's own path variables first.</summary>
 public sealed class IdeaPlatformTests : IDisposable
 {
-    private readonly string root = Directory.CreateTempSubdirectory("wayfarer-idea-platform-").FullName;
+    private readonly string root = TestFolders.Create("wayfarer-idea-platform-");
 
-    public void Dispose() => Directory.Delete(root, recursive: true);
+    public void Dispose() => TestFolders.Delete(root);
 
     [Fact]
     public void PathVariablesAndGlobalLibrariesComeFromTheNewestProductAndWayfarersOwnFirst()

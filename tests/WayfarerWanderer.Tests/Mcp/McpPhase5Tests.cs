@@ -42,7 +42,7 @@ public class McpPhase5Tests
               </component>
             </module>
             """);
-        string state = Directory.CreateTempSubdirectory("wayfarer-mcp-stdio-").FullName;
+        string state = TestFolders.Create("wayfarer-mcp-stdio-");
         Process proc = StartStandalone(folder, state, new Dictionary<string, string>
         {
             [McpNames.LanguageServerVariable] = "off",
@@ -97,8 +97,8 @@ public class McpPhase5Tests
         finally
         {
             await StopStandaloneAsync(proc);
-            Directory.Delete(folder, recursive: true);
-            Directory.Delete(state, recursive: true);
+            TestFolders.Delete(folder);
+            TestFolders.Delete(state);
         }
     }
 
@@ -107,7 +107,7 @@ public class McpPhase5Tests
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "POSIX SIGTERM check is Unix-only.");
         string folder = McpWindowTests.Folder();
-        string state = Directory.CreateTempSubdirectory("wayfarer-mcp-framing-").FullName;
+        string state = TestFolders.Create("wayfarer-mcp-framing-");
         Process proc = StartStandalone(folder, state, new Dictionary<string, string>
         {
             [McpNames.LanguageServerVariable] = "off",
@@ -139,8 +139,8 @@ public class McpPhase5Tests
         {
             if (!proc.HasExited) proc.Kill(entireProcessTree: true);
             proc.Dispose();
-            Directory.Delete(folder, recursive: true);
-            Directory.Delete(state, recursive: true);
+            TestFolders.Delete(folder);
+            TestFolders.Delete(state);
         }
     }
 
@@ -148,7 +148,7 @@ public class McpPhase5Tests
     public async Task StandaloneMcpRefusesInvalidLanguageServerVariable()
     {
         string folder = McpWindowTests.Folder();
-        string state = Directory.CreateTempSubdirectory("wayfarer-mcp-badenv-").FullName;
+        string state = TestFolders.Create("wayfarer-mcp-badenv-");
         Process proc = StartStandalone(folder, state, new Dictionary<string, string>
         {
             [McpNames.LanguageServerVariable] = "bogus",
@@ -171,8 +171,8 @@ public class McpPhase5Tests
         {
             if (!proc.HasExited) proc.Kill(entireProcessTree: true);
             proc.Dispose();
-            Directory.Delete(folder, recursive: true);
-            Directory.Delete(state, recursive: true);
+            TestFolders.Delete(folder);
+            TestFolders.Delete(state);
         }
     }
 
@@ -205,7 +205,7 @@ public class McpPhase5Tests
     [Fact]
     public void CheckVariablesRejectsArbitraryRelaySessionPathAndIgnoresOutsideAttach()
     {
-        string temp = Directory.CreateTempSubdirectory("wayfarer-session-guard-").FullName;
+        string temp = TestFolders.Create("wayfarer-session-guard-");
         string victim = Path.Combine(temp, "precious.txt");
         File.WriteAllText(victim, "keep me");
         string? prior = Environment.GetEnvironmentVariable(McpNames.RelaySessionVariable);
@@ -224,7 +224,7 @@ public class McpPhase5Tests
         finally
         {
             Environment.SetEnvironmentVariable(McpNames.RelaySessionVariable, prior);
-            Directory.Delete(temp, recursive: true);
+            TestFolders.Delete(temp);
         }
     }
 
@@ -318,7 +318,7 @@ public class McpPhase5Tests
     [Fact]
     public void RelayOrderFilesAndUpdaterBlockingProcessesFilterRelaysOnUnix()
     {
-        string state = Directory.CreateTempSubdirectory("wayfarer-relay-order-").FullName;
+        string state = TestFolders.Create("wayfarer-relay-order-");
         string? priorState = Environment.GetEnvironmentVariable("WAYFARER_SETTINGS");
         Environment.SetEnvironmentVariable("WAYFARER_SETTINGS", state);
         try
@@ -357,7 +357,7 @@ public class McpPhase5Tests
         finally
         {
             Environment.SetEnvironmentVariable("WAYFARER_SETTINGS", priorState);
-            Directory.Delete(state, recursive: true);
+            TestFolders.Delete(state);
         }
     }
 
@@ -392,8 +392,8 @@ public class McpPhase5Tests
     [Fact]
     public async Task JvmUiInspectorMutualAuthRedactsPasswordsAndRejectsMalformedRequests()
     {
-        string state = Directory.CreateTempSubdirectory("wayfarer-inspector-state-").FullName;
-        string work = Directory.CreateTempSubdirectory("wayfarer-inspector-app-").FullName;
+        string state = TestFolders.Create("wayfarer-inspector-state-");
+        string work = TestFolders.Create("wayfarer-inspector-app-");
         string toolingHome = JdkEnvironment.Current.FindTooling().Home;
         string java = Path.Combine(toolingHome, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java");
         string javac = Path.Combine(toolingHome, "bin", OperatingSystem.IsWindows() ? "javac.exe" : "javac");
@@ -523,8 +523,8 @@ public class McpPhase5Tests
         Assert.Contains("authentication", spoofErr.Message, StringComparison.OrdinalIgnoreCase);
         await acceptTask;
 
-        Directory.Delete(work, recursive: true);
-        Directory.Delete(state, recursive: true);
+        TestFolders.Delete(work);
+        TestFolders.Delete(state);
     }
 
     [Fact]
@@ -586,7 +586,7 @@ public class McpPhase5Tests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 

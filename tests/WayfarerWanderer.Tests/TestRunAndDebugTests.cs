@@ -175,7 +175,7 @@ public sealed class TestRunAndDebugTests
     [Fact]
     public void DebugBuildRequestsCarryTheJdwpPortForBothTools()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer test selector ").FullName;
+        string root = TestFolders.Create("wayfarer test selector ");
         try
         {
             TestSelector maven = TestSelector.ForMethod(JvmBuildSystem.Maven, "app", "demo.AppTest", "greets");
@@ -196,7 +196,7 @@ public sealed class TestRunAndDebugTests
         }
         finally
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -238,7 +238,7 @@ public sealed class TestRunAndDebugTests
     [Fact]
     public void MavenReportsRecoverTheirOriginatingModule()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer maven modules ").FullName;
+        string root = TestFolders.Create("wayfarer maven modules ");
         try
         {
             string appRoot = Path.Combine(root, "app");
@@ -265,14 +265,14 @@ public sealed class TestRunAndDebugTests
         }
         finally
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
     }
 
     [Fact]
     public void GradleReportsRecoverTheirOriginatingModule()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer gradle modules ").FullName;
+        string root = TestFolders.Create("wayfarer gradle modules ");
         try
         {
             string appRoot = Path.Combine(root, "app");
@@ -296,7 +296,7 @@ public sealed class TestRunAndDebugTests
         }
         finally
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -438,11 +438,7 @@ public sealed class TestRunAndDebugTests
             Task<TestRunResult> debugRun = session.DebugTestAsync(
                 TestSelector.ForMethod(imported.BuildSystem, "app", "example.app.AppTest", "greets"), cancel);
             _ = debugRun.ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);
-            DateTime deadline = DateTime.UtcNow.AddMinutes(3);
-            while (!session.IsPaused && !debugRun.IsCompleted && DateTime.UtcNow < deadline)
-            {
-                await Task.Delay(200, cancel);
-            }
+            await Wait.UntilAsync(() => session.IsPaused || debugRun.IsCompleted, limit: TimeSpan.FromMinutes(3), cancel: cancel);
             Assert.True(session.IsPaused,
                 $"{session.LastDebugError} {string.Join(", ", window.BuildTool.Output)}");
             Assert.Contains(session.LastPause!.Frames, frame =>
@@ -461,7 +457,7 @@ public sealed class TestRunAndDebugTests
             }
             window.Close();
             WorkspaceTrust.TakeBack(folder);
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -599,7 +595,7 @@ public sealed class TestRunAndDebugTests
         {
             window.Close();
             WorkspaceTrust.TakeBack(folder);
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -642,7 +638,7 @@ public sealed class TestRunAndDebugTests
         }
         window.Close();
         WorkspaceTrust.TakeBack(folder);
-        Directory.Delete(folder, recursive: true);
+        TestFolders.Delete(folder);
     }
 
     private static async Task<(TestRunResult? Result, bool Cancelled)> AwaitDebugRunAsync(Task<TestRunResult> run, CancellationToken cancel)
@@ -756,15 +752,8 @@ public sealed class TestRunAndDebugTests
         }
     }
 
-    private static async Task Until(Func<bool> holds, CancellationToken cancel)
-    {
-        DateTime deadline = DateTime.UtcNow.AddMinutes(3);
-        while (!holds())
-        {
-            Assert.True(DateTime.UtcNow < deadline && !cancel.IsCancellationRequested, "condition never became true");
-            await Task.Delay(25, cancel);
-        }
-    }
+    private static Task Until(Func<bool> holds, CancellationToken cancel, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(holds))] string what = "") =>
+        Wait.UntilAsync(holds, what, limit: TimeSpan.FromMinutes(3), cancel: cancel);
 
     // ---- gutter run marks ----
 
@@ -834,7 +823,7 @@ public sealed class TestRunAndDebugTests
             }
             window.Close();
             WorkspaceTrust.TakeBack(folder);
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 }

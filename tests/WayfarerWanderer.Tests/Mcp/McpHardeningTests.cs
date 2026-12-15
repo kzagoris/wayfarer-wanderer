@@ -24,7 +24,7 @@ public sealed class McpHardeningTests
     public async Task WhatElseWritesToAnAgentsWayfarersStandardOutputReachesItsLogAndTheNextCallIsAnswered()
     {
         string folder = McpWindowTests.Folder();
-        string state = Directory.CreateTempSubdirectory("wayfarer-mcp-loud-").FullName;
+        string state = TestFolders.Create("wayfarer-mcp-loud-");
         string written = Path.Combine(state, "written");
         string exe = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "WayfarerWanderer.App.exe" : "WayfarerWanderer.App");
         ProcessStartInfo start = new(exe)
@@ -97,8 +97,8 @@ public sealed class McpHardeningTests
             {
                 process.Kill(entireProcessTree: true);
             }
-            try { Directory.Delete(folder, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-            try { Directory.Delete(state, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            try { TestFolders.Delete(folder); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            try { TestFolders.Delete(state); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
 
@@ -130,7 +130,7 @@ public sealed class McpHardeningTests
     {
         Assert.SkipUnless(OperatingSystem.IsLinux(), "Only Linux takes a window's display from the environment.");
         string folder = McpWindowTests.Folder();
-        string state = Directory.CreateTempSubdirectory("wayfarer-no-display-").FullName;
+        string state = TestFolders.Create("wayfarer-no-display-");
         string exe = Path.Combine(AppContext.BaseDirectory, "WayfarerWanderer.App");
         try
         {
@@ -173,8 +173,8 @@ public sealed class McpHardeningTests
         }
         finally
         {
-            Directory.Delete(folder, recursive: true);
-            Directory.Delete(state, recursive: true);
+            TestFolders.Delete(folder);
+            TestFolders.Delete(state);
         }
 
         static ProcessStartInfo Command(string exe, string state, string folder)
@@ -255,8 +255,8 @@ public sealed class McpHardeningTests
         {
             innermost.Close();
             around.Close();
-            Directory.Delete(outer, recursive: true);
-            Directory.Delete(elsewhere, recursive: true);
+            TestFolders.Delete(outer);
+            TestFolders.Delete(elsewhere);
         }
     }
 }

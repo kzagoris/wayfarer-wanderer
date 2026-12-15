@@ -8,9 +8,9 @@ namespace WayfarerWanderer.Tests;
 /// and Maven (a generated toolchains file that keeps the installation's toolchains), and to JDT LS the same way.</summary>
 public sealed class BuildJdksTests : IDisposable
 {
-    private readonly string root = Directory.CreateTempSubdirectory("wayfarer-build-jdks-").FullName;
+    private readonly string root = TestFolders.Create("wayfarer-build-jdks-");
 
-    public void Dispose() => Directory.Delete(root, recursive: true);
+    public void Dispose() => TestFolders.Delete(root);
 
     [Fact]
     public void GradleKeepsThePersonsAndTheProjectsPathsFirst()
@@ -100,7 +100,7 @@ public sealed class BuildJdksTests : IDisposable
         JvmModule module = new("app", "app", root, [], new JvmClasspath([], [], []), import, missing, missing, [], []);
         WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, "settings.gradle.kts", import, [module]);
 
-        string cache = Directory.CreateTempSubdirectory("wayfarer-config-").FullName;
+        string cache = TestFolders.Create("wayfarer-config-");
         try
         {
             JvmLanguageConfiguration configuration = new(snapshot, "java", cache);
@@ -112,7 +112,7 @@ public sealed class BuildJdksTests : IDisposable
         }
         finally
         {
-            Directory.Delete(cache, true);
+            TestFolders.Delete(cache);
         }
     }
 

@@ -20,8 +20,8 @@ namespace WayfarerWanderer.Tests;
 /// <summary>The Explorer's row menu, its keys, its file operations and its drags, in a window as the person has it.</summary>
 public sealed class ExplorerActionsTests : IDisposable
 {
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-explorer-actions-").FullName);
-    private readonly string trash = Directory.CreateTempSubdirectory("wayfarer-trash-").FullName;
+    private readonly string root = TestFolders.Create("wayfarer-explorer-actions-");
+    private readonly string trash = TestFolders.Create("wayfarer-trash-");
 
     public ExplorerActionsTests()
     {
@@ -40,7 +40,7 @@ public sealed class ExplorerActionsTests : IDisposable
         {
             try
             {
-                Directory.Delete(folder, recursive: true);
+                TestFolders.Delete(folder);
             }
             catch (IOException)
             {
@@ -263,14 +263,12 @@ public sealed class ExplorerActionsTests : IDisposable
             Choose(window, "docs");
             window.Explorer.FocusRows();
             window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
-            await Settle();
-            Assert.True(File.Exists(guide));
+            await Wait.UntilAsync(() => File.Exists(guide) && window.Explorer.Said?.StartsWith("Brought", StringComparison.Ordinal) == true, now: () => window.Explorer.Said ?? "nothing said");
             Assert.Equal($"Brought guide.md back from the {(OperatingSystem.IsWindows() ? "Recycle Bin" : "Trash")}", window.Explorer.Said);
 
             window.Explorer.FocusRows();
             window.KeyPress(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
-            await Settle();
-            Assert.False(File.Exists(guide));
+            await Wait.UntilAsync(() => !File.Exists(guide) && window.Explorer.Said?.StartsWith("Deleted", StringComparison.Ordinal) == true, now: () => window.Explorer.Said ?? "nothing said");
             Assert.Equal("Deleted guide.md", window.Explorer.Said);
         }
         finally
@@ -409,7 +407,7 @@ public sealed class ExplorerActionsTests : IDisposable
         for (int i = 0; i < 5; i++)
         {
             Dispatcher.UIThread.RunJobs();
-            await Task.Delay(20, TestContext.Current.CancellationToken);
+            await Wait.ForAsync(TimeSpan.FromMilliseconds(20), "what the window posted from other threads lands");
         }
         Dispatcher.UIThread.RunJobs();
     }

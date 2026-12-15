@@ -259,10 +259,7 @@ public sealed class ProblemHoldTests
         TextDocument document = new(source);
         using var highlighter = Assert.IsType<TextMateHighlighter>(Highlighters.ForPath(path, document));
         TextSnapshot text = document.Snapshot;
-        for (int i = 0; i < 1500 && !highlighter.HasRead(text) && highlighter.Failure is null; i++)
-        {
-            await Task.Delay(20, TestContext.Current.CancellationToken);
-        }
+        await Wait.UntilAsync(() => highlighter.HasRead(text) || highlighter.Failure is not null);
         Assert.True(highlighter.HasRead(text));
         IReadOnlyList<CodeBlock> blocks = highlighter.BlocksAround(text, source.IndexOf(at, StringComparison.Ordinal), 2)!;
         (int First, int Last)? held = ProblemHolds.HeldBlock(blocks, text);
@@ -272,7 +269,7 @@ public sealed class ProblemHoldTests
 
     private static async Task WithJava(string source, Func<EditorWindow, string, Task> test)
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-problem-hold-").FullName;
+        string root = TestFolders.Create("wayfarer-problem-hold-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -290,7 +287,7 @@ public sealed class ProblemHoldTests
         {
             window.SettingsKept.Update(_ => new AppSettings());
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -314,11 +311,7 @@ public sealed class ProblemHoldTests
     private static async Task ColoursRead(EditorWindow window)
     {
         var highlighter = Assert.IsType<TextMateHighlighter>(window.Editor.Highlighter);
-        for (int i = 0; i < 1500 && !highlighter.HasRead(window.Editor.Document.Snapshot) && highlighter.Failure is null; i++)
-        {
-            await Task.Delay(10);
-            Dispatcher.UIThread.RunJobs();
-        }
+        await Wait.UntilAsync(() => highlighter.HasRead(window.Editor.Document.Snapshot) || highlighter.Failure is not null);
         Assert.True(highlighter.HasRead(window.Editor.Document.Snapshot));
     }
 

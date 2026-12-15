@@ -103,7 +103,7 @@ public sealed class InlayHintTests
         Assert.Null(kotlin.Section("java.inlayHints.variableTypes.enabled"));
         Assert.Null(kotlin.Section("java.format.settings.url"));
 
-        string cache = Directory.CreateTempSubdirectory("wayfarer-config-").FullName;
+        string cache = TestFolders.Create("wayfarer-config-");
         try
         {
             JvmLanguageConfiguration java = new(null, "java", cache);
@@ -122,7 +122,7 @@ public sealed class InlayHintTests
         }
         finally
         {
-            Directory.Delete(cache, true);
+            TestFolders.Delete(cache);
         }
     }
 
@@ -307,17 +307,8 @@ public sealed class InlayHintTests
         InlayHint? Hint(string label) => window.Editor.Decorations.InlayHints.FirstOrDefault(h => h.Label == label) is { Label: not null } found ? found : null;
     }
 
-    private static async Task Until(Func<bool> done, Func<string> failure)
-    {
-        for (Stopwatch clock = Stopwatch.StartNew(); !done(); Dispatcher.UIThread.RunJobs())
-        {
-            if (clock.Elapsed > TimeSpan.FromMinutes(3))
-            {
-                Assert.Fail(failure());
-            }
-            await Task.Delay(100, TestContext.Current.CancellationToken);
-        }
-    }
+    private static Task Until(Func<bool> done, Func<string> failure) =>
+        Wait.UntilAsync(done, "a language server's answer", failure, TimeSpan.FromMinutes(3));
 
     /// <summary>A card's Markdown as the card shows it, its lines with words.</summary>
     private static string[] Words(string markdown) =>

@@ -36,7 +36,7 @@ public sealed class WorkspaceImportTests
         finally
         {
             ChildProcesses.Started -= started;
-            Delete(root);
+            TestFolders.Delete(root);
         }
     }
 
@@ -63,7 +63,7 @@ public sealed class WorkspaceImportTests
         {
             await ProjectHosts.ReleaseAsync(root);
             WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
-            Delete(root);
+            TestFolders.Delete(root);
         }
     }
 
@@ -90,7 +90,7 @@ public sealed class WorkspaceImportTests
         {
             await ProjectHosts.ReleaseAsync(root);
             WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
-            Delete(root);
+            TestFolders.Delete(root);
         }
     }
 
@@ -120,7 +120,7 @@ public sealed class WorkspaceImportTests
             await EndAllHostsAsync();
             Environment.SetEnvironmentVariable("PATH", path);
             WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
-            Delete(root);
+            TestFolders.Delete(root);
         }
     }
 
@@ -144,7 +144,7 @@ public sealed class WorkspaceImportTests
         {
             ProjectHosts.FindJvm = before;
             WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
-            Delete(root);
+            TestFolders.Delete(root);
         }
     }
 
@@ -173,7 +173,7 @@ public sealed class WorkspaceImportTests
         {
             await ProjectHosts.ReleaseAsync(root);
             WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
-            Delete(root);
+            TestFolders.Delete(root);
         }
     }
 
@@ -199,7 +199,7 @@ public sealed class WorkspaceImportTests
         {
             await ProjectHosts.ReleaseAsync(root);
             WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
-            Delete(root);
+            TestFolders.Delete(root);
         }
     }
 
@@ -237,7 +237,7 @@ public sealed class WorkspaceImportTests
         {
             await ProjectHosts.ReleaseAsync(root);
             WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
-            Delete(root);
+            TestFolders.Delete(root);
         }
     }
 
@@ -266,7 +266,7 @@ public sealed class WorkspaceImportTests
         {
             await ProjectHosts.ReleaseAsync(root);
             WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
-            Delete(root);
+            TestFolders.Delete(root);
         }
     }
 
@@ -292,8 +292,8 @@ public sealed class WorkspaceImportTests
         {
             WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(first));
             WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(second));
-            Delete(first);
-            Delete(second);
+            TestFolders.Delete(first);
+            TestFolders.Delete(second);
         }
     }
 
@@ -314,7 +314,7 @@ public sealed class WorkspaceImportTests
         finally
         {
             WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
-            Delete(root);
+            TestFolders.Delete(root);
         }
     }
 
@@ -425,15 +425,15 @@ public sealed class WorkspaceImportTests
             await ProjectHosts.ReleaseAsync(next);
             WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(old));
             WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(next));
-            Delete(old);
-            Delete(next);
+            TestFolders.Delete(old);
+            TestFolders.Delete(next);
         }
     }
 
     [Fact]
     public async Task AKeptModelWhoseInputsStandIsCurrentAndNothingImports()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-warm-").FullName;
+        string root = TestFolders.Create("wayfarer-warm-");
         WorkspaceTrust.Trust(root);
         CountingImporter importer = new();
         WorkspaceImportSession session = new(importer, KeepModel(root));
@@ -450,14 +450,14 @@ public sealed class WorkspaceImportTests
         {
             session.Dispose();
             WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
-            Delete(root);
+            TestFolders.Delete(root);
         }
     }
 
     [Fact]
     public async Task AKeptModelWhoseInputChangedIsStaleWhileItImports()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-warm-").FullName;
+        string root = TestFolders.Create("wayfarer-warm-");
         WorkspaceTrust.Trust(root);
         string cache = KeepModel(root);
         await File.AppendAllTextAsync(Path.Combine(root, "pom.xml"), "<!-- changed -->", TestContext.Current.CancellationToken);
@@ -479,14 +479,14 @@ public sealed class WorkspaceImportTests
         {
             session.Dispose();
             WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
-            Delete(root);
+            TestFolders.Delete(root);
         }
     }
 
     [Fact]
     public async Task NoKeptModelIsReadBeforeTrust()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-warm-").FullName;
+        string root = TestFolders.Create("wayfarer-warm-");
         WorkspaceTrust.Trust(root);
         string cache = KeepModel(root);
         WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root) ?? root);
@@ -502,14 +502,14 @@ public sealed class WorkspaceImportTests
         finally
         {
             session.Dispose();
-            Delete(root);
+            TestFolders.Delete(root);
         }
     }
 
     [Fact]
     public async Task AChangedBuildInputAsksForAReimportOnceAfterTheDebounce()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-watch-").FullName;
+        string root = TestFolders.Create("wayfarer-watch-");
         WorkspaceTrust.Trust(root);
         WorkspaceImportSession session = new(new CountingImporter(), KeepModel(root), TimeSpan.FromMilliseconds(100));
         int changes = 0;
@@ -527,28 +527,28 @@ public sealed class WorkspaceImportTests
             DateTime stamp = File.GetLastWriteTimeUtc(pom);
             await File.WriteAllTextAsync(pom, await File.ReadAllTextAsync(pom, TestContext.Current.CancellationToken), TestContext.Current.CancellationToken);
             File.SetLastWriteTimeUtc(pom, stamp);
-            await Task.Delay(400, TestContext.Current.CancellationToken);
+            await Wait.ForAsync(TimeSpan.FromMilliseconds(400), "a change wrongly raised again would have come");
             Assert.Equal(0, Volatile.Read(ref changes));
             for (int i = 0; i < 3; i++)
             {
                 await File.AppendAllTextAsync(pom, $"<!-- {i} -->", TestContext.Current.CancellationToken);
             }
             await changed.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-            await Task.Delay(400, TestContext.Current.CancellationToken);
+            await Wait.ForAsync(TimeSpan.FromMilliseconds(400), "a change wrongly raised again would have come");
             Assert.Equal(1, Volatile.Read(ref changes));
         }
         finally
         {
             session.Dispose();
             WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
-            Delete(root);
+            TestFolders.Delete(root);
         }
     }
 
     [Fact]
     public async Task WorkWaitsForTheImportRunningForTheFolder()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-idle-").FullName;
+        string root = TestFolders.Create("wayfarer-idle-");
         WorkspaceTrust.Trust(root);
         GatedImporter importer = new();
         WorkspaceImportSession session = new(importer);
@@ -557,7 +557,7 @@ public sealed class WorkspaceImportTests
             Task<WorkspaceSnapshot?> import = session.RefreshAsync(root, TestContext.Current.CancellationToken);
             await importer.Started.Task.WaitAsync(TestContext.Current.CancellationToken);
             Task idle = session.WhenIdleAsync(TestContext.Current.CancellationToken);
-            await Task.Delay(100, TestContext.Current.CancellationToken);
+            await Wait.ForAsync(TimeSpan.FromMilliseconds(100), "a wait that ended early would have ended");
             Assert.False(idle.IsCompleted);
             using CancellationTokenSource cancel = new();
             Task cancelled = session.WhenIdleAsync(cancel.Token);
@@ -572,7 +572,7 @@ public sealed class WorkspaceImportTests
         {
             session.Dispose();
             WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
-            Delete(root);
+            TestFolders.Delete(root);
         }
     }
 
@@ -619,11 +619,8 @@ public sealed class WorkspaceImportTests
 
     private static async Task<bool> ExitsAsync(JvmProjectHost host)
     {
-        for (int i = 0; i < 100 && !host.HasExited; i++)
-        {
-            await Task.Delay(50, TestContext.Current.CancellationToken);
-        }
-        return host.HasExited;
+        await Wait.UntilAsync(() => host.HasExited);
+        return true;
     }
 
     private static async Task EndAllHostsAsync()
@@ -648,7 +645,7 @@ public sealed class WorkspaceImportTests
     internal static string Copy(string fixture)
     {
         string source = FixtureFolder(fixture);
-        string destination = Directory.CreateTempSubdirectory("wayfarer-import-").FullName;
+        string destination = TestFolders.Create("wayfarer-import-");
         string[] skipped = ["build", "target", ".gradle", ".kotlin", "out"];
         foreach (string file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
         {
@@ -676,26 +673,6 @@ public sealed class WorkspaceImportTests
         foreach (string script in new[] { "mvnw.cmd", "gradlew.bat" }.Select(name => Path.Combine(root, name)).Where(File.Exists))
         {
             File.WriteAllText(script, "@echo started> \"%~dp0wrapper-started.marker\"\r\n" + File.ReadAllText(script));
-        }
-    }
-
-    private static void Delete(string root)
-    {
-        for (int attempt = 0; ; attempt++)
-        {
-            try
-            {
-                if (Directory.Exists(root))
-                {
-                    Directory.Delete(root, recursive: true);
-                }
-                return;
-            }
-            catch (Exception locked) when ((locked is IOException or UnauthorizedAccessException) && attempt < 20)
-            {
-                // A daemon or a host may still hold a file a moment after it was let go.
-                Thread.Sleep(250);
-            }
         }
     }
 
@@ -730,7 +707,7 @@ public sealed class WorkspaceImportTests
             if (Interlocked.Increment(ref calls) == 1)
             {
                 FirstStarted.TrySetResult();
-                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                await Wait.ForAsync(Timeout.InfiniteTimeSpan, "an import that goes on until it is cancelled", cancellationToken);
             }
             return Snapshot(workspaceRoot) with { Generation = generation };
         }

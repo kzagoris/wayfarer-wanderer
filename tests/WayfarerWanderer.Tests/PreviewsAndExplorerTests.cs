@@ -23,10 +23,10 @@ namespace WayfarerWanderer.Tests;
 /// once, the watch handed to a window left open, a Mac copy that cannot update itself saying why; What's New's notes.</summary>
 public sealed class PreviewsAndExplorerTests : IDisposable
 {
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-previews-").FullName);
-    private readonly string state = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-previews-state-").FullName);
-    private readonly string outside = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-previews-outside-").FullName);
-    private readonly string trash = Directory.CreateTempSubdirectory("wayfarer-previews-trash-").FullName;
+    private readonly string root = TestFolders.Create("wayfarer-previews-");
+    private readonly string state = TestFolders.Create("wayfarer-previews-state-");
+    private readonly string outside = TestFolders.Create("wayfarer-previews-outside-");
+    private readonly string trash = TestFolders.Create("wayfarer-previews-trash-");
     private readonly string readme;
     private readonly string picture;
     private readonly string page;
@@ -52,7 +52,7 @@ public sealed class PreviewsAndExplorerTests : IDisposable
         {
             try
             {
-                Directory.Delete(folder, recursive: true);
+                TestFolders.Delete(folder);
             }
             catch (IOException)
             {
@@ -72,7 +72,7 @@ public sealed class PreviewsAndExplorerTests : IDisposable
         {
             // A Markdown file opens with its preview beside it, its layouts on the tab strip.
             window.OpenSource(readme);
-            await Settled(() => window.MarkdownPreview.Drawn > 0);
+            await Wait.UntilAsync(() => window.MarkdownPreview.Drawn > 0);
             Assert.True(window.MarkdownPreview.IsVisible);
             Assert.True(window.PreviewLayouts.IsVisible);
             Assert.Equal(PaneView.Split, window.PreviewLayouts.Choice);
@@ -89,11 +89,11 @@ public sealed class PreviewsAndExplorerTests : IDisposable
             int drawn = window.MarkdownPreview.Drawn;
             TextDocument text = window.Editor.Document;
             text.Edit([new TextEdit(text.Snapshot.Length, 0, "\n## Notes\n\nAdded later.\n")], SelectionSet.Single(0), SelectionSet.Single(0));
-            await Settled(() => window.MarkdownPreview.Drawn > drawn && window.MarkdownPreview.Text.Contains("Added later.", StringComparison.Ordinal));
+            await Wait.UntilAsync(() => window.MarkdownPreview.Drawn > drawn && window.MarkdownPreview.Text.Contains("Added later.", StringComparison.Ordinal));
 
             // An SVG shows its picture at its own size, drawn again as it changes; text that draws nothing keeps the last.
             window.OpenSource(picture);
-            await Settled(() => window.SvgPreview.Picture is not null);
+            await Wait.UntilAsync(() => window.SvgPreview.Picture is not null);
             Assert.False(window.MarkdownPreview.IsVisible);
             Assert.True(window.SvgPreview.IsVisible);
             Assert.Equal((40d, 20d), (window.SvgPreview.Picture!.Width, window.SvgPreview.Picture.Height));
@@ -101,11 +101,11 @@ public sealed class PreviewsAndExplorerTests : IDisposable
             text = window.Editor.Document;
             text.Edit([new TextEdit(0, text.Snapshot.Length, "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><text>hi</text><path d=\"M0 0 L10 10\" stroke=\"black\"/></svg>")],
                 SelectionSet.Single(0), SelectionSet.Single(0));
-            await Settled(() => window.SvgPreview.LeftOut is not null);
+            await Wait.UntilAsync(() => window.SvgPreview.LeftOut is not null);
             Assert.Equal("Not drawn here: <text>.", window.SvgPreview.LeftOut);
             Assert.Equal((10d, 10d), (window.SvgPreview.Picture!.Width, window.SvgPreview.Picture.Height));
             text.Edit([new TextEdit(0, text.Snapshot.Length, "<svg")], SelectionSet.Single(0), SelectionSet.Single(0));
-            await Settled(() => window.SvgPreview.Said is not null);
+            await Wait.UntilAsync(() => window.SvgPreview.Said is not null);
             Assert.StartsWith("The picture cannot be drawn", window.SvgPreview.Said, StringComparison.Ordinal);
             Assert.NotNull(window.SvgPreview.Shown);
 
@@ -114,7 +114,7 @@ public sealed class PreviewsAndExplorerTests : IDisposable
             Assert.False(window.HtmlPreview.IsVisible);
             Assert.Equal(PaneView.Editor, window.PreviewLayouts.Choice);
             Assert.Null(window.Actions.Registry.Run(AppActions.HtmlPreview));
-            await Settled(() => window.HtmlPreview.Drawn > 0);
+            await Wait.UntilAsync(() => window.HtmlPreview.Drawn > 0);
             Assert.True(window.HtmlPreview.IsVisible);
             Assert.Equal("Home page", window.HtmlPreview.Title);
             Assert.Equal(["Welcome", "Hello there.", "First", "Second"], window.HtmlPreview.Blocks.Select(b => b.Shown));
@@ -166,7 +166,7 @@ public sealed class PreviewsAndExplorerTests : IDisposable
         {
             window.Close();
         }
-        await Settled(() => File.Exists(Path.Combine(state, StateStore.PreviewsFile)));
+        await Wait.UntilAsync(() => File.Exists(Path.Combine(state, StateStore.PreviewsFile)));
         string kept = await File.ReadAllTextAsync(Path.Combine(state, StateStore.PreviewsFile), TestContext.Current.CancellationToken);
         Assert.Contains("\"markdownLayout\": \"Preview\"", kept, StringComparison.Ordinal);
         Assert.Contains("\"svgLayout\": \"Editor\"", kept, StringComparison.Ordinal);
@@ -176,7 +176,7 @@ public sealed class PreviewsAndExplorerTests : IDisposable
         {
             Assert.Equal((PaneView.Preview, PaneView.Editor, PaneView.Editor), (again.Previews.Of(PaneKind.Markdown), again.Previews.Of(PaneKind.Svg), again.Previews.Of(PaneKind.Html)));
             again.OpenSource(readme);
-            await Settled(() => again.MarkdownPreview.Drawn > 0);
+            await Wait.UntilAsync(() => again.MarkdownPreview.Drawn > 0);
             Assert.Same(again.MarkdownPreview, again.PreviewAlone);
             again.OpenSource(picture);
             Assert.False(again.SvgPreview.IsVisible);
@@ -237,7 +237,7 @@ public sealed class PreviewsAndExplorerTests : IDisposable
             };
             Choose(window, "docs");
             Assert.Null(window.Actions.Registry.Run(AppActions.AddExistingItem, window.Actions.Registry.Context().In(window.ToolDock[ToolWindowIds.Explorer])));
-            await Settled(() => File.Exists(Path.Combine(docs, "data.csv")));
+            await Wait.UntilAsync(() => File.Exists(Path.Combine(docs, "data.csv")));
             // Asked once, of the files outside the folder; the one inside it is said so.
             Assert.Equal([notes, data], asked);
             Assert.Equal("notes", await File.ReadAllTextAsync(Path.Combine(docs, "notes.txt"), TestContext.Current.CancellationToken));
@@ -298,7 +298,7 @@ public sealed class PreviewsAndExplorerTests : IDisposable
             ActionContext inExplorer = window.Actions.Registry.Context().In(window.ToolDock[ToolWindowIds.Explorer]);
             Assert.Equal("Compare Files", window.Actions.Registry[AppActions.CompareFiles]!.TitleWhere(inExplorer));
             Assert.Null(window.Actions.Registry.Run(AppActions.CompareFiles, inExplorer));
-            await Settled(() => window.DiffWindows.Any());
+            await Wait.UntilAsync(() => window.DiffWindows.Any());
             Assert.Equal("a.txt and b.txt", window.DiffWindows.Single().Title);
             window.DiffWindows.Single().Close();
 
@@ -308,7 +308,7 @@ public sealed class PreviewsAndExplorerTests : IDisposable
             window.PickFilesInstead = _ => Task.FromResult<IReadOnlyList<string>>([right]);
             Assert.Equal("Compare With…", window.Actions.Registry[AppActions.CompareFiles]!.TitleWhere(inExplorer));
             Assert.Null(window.Actions.Registry.Run(AppActions.CompareFiles, inExplorer));
-            await Settled(() => window.DiffWindows.Any());
+            await Wait.UntilAsync(() => window.DiffWindows.Any());
             window.DiffWindows.Single().Close();
 
             // A folder is no file to compare.
@@ -346,7 +346,7 @@ public sealed class PreviewsAndExplorerTests : IDisposable
             updater.Look.Reset();
             other.Closing += KeptOpen;
             Assert.Null(watching.Actions.Registry.Run(AppActions.RestartToUpdate));
-            await Settled(() => watching.UpdateNotice.Turning);
+            await Wait.UntilAsync(() => watching.UpdateNotice.Turning);
             Assert.Equal((true, "Restarting to update", "9.9.9", false, true), watching.UpdateNotice);
             Assert.Equal((true, "Restarting to update", "9.9.9", false, true), other.UpdateNotice);
             Assert.Equal("Saving and closing to install version 9.9.9…", watching.StatusText);
@@ -355,12 +355,12 @@ public sealed class PreviewsAndExplorerTests : IDisposable
 
             // A window kept open gives the restart up, its notice back as it was, saying why.
             updater.Look.Set();
-            await Settled(() => other.StatusText?.StartsWith("Did not restart", StringComparison.Ordinal) == true);
+            await Wait.UntilAsync(() => other.StatusText?.StartsWith("Did not restart", StringComparison.Ordinal) == true);
             Assert.Equal("Did not restart to update to version 9.9.9: the window Wayfarer Wanderer - other stayed open.", other.StatusText);
             Assert.Equal((true, "Restart to update", "9.9.9", true, false), other.UpdateNotice);
 
             // The watching window closed meanwhile: the watch, with the update ready, moved to the window left open.
-            await Settled(() => !watching.IsVisible);
+            await Wait.UntilAsync(() => !watching.IsVisible);
             Assert.Same(other, EditorWindow.UpdatesWatcher);
             Assert.Null(other.Actions.Registry.WhyNot(AppActions.RestartToUpdate, other.Actions.Registry.Context()));
             Assert.Equal(0, updater.Installs);
@@ -499,18 +499,18 @@ public sealed class PreviewsAndExplorerTests : IDisposable
         {
             // Another Markdown file shown starts on no page, never the last file's with its links read from the new folder.
             window.OpenSource(readme);
-            await Settled(() => window.MarkdownPreview.Drawn > 0 && window.MarkdownPreview.Blocks.Any());
+            await Wait.UntilAsync(() => window.MarkdownPreview.Drawn > 0 && window.MarkdownPreview.Blocks.Any());
             string guide = Path.Combine(root, "docs", "guide.md");
             window.OpenSource(guide);
             Assert.Empty(window.MarkdownPreview.Blocks);
-            await Settled(() => window.MarkdownPreview.Text == "Guide");
+            await Wait.UntilAsync(() => window.MarkdownPreview.Text == "Guide");
 
             // A picture's address is read decoded; a link to a binary file is said, not a crash.
             Write(root, "docs/my diagram.png", "\0\0not really a picture\0");
             Write(root, "docs/data.bin", "\0\0\0binary");
             TextDocument text = window.Editor.Document;
             text.Edit([new TextEdit(text.Snapshot.Length, 0, "\n![diagram](my%20diagram.png) and [data](data.bin)\n")], SelectionSet.Single(0), SelectionSet.Single(0));
-            await Settled(() => window.MarkdownPreview.Pictures.Any());
+            await Wait.UntilAsync(() => window.MarkdownPreview.Pictures.Any());
             MarkdownText linked = window.MarkdownPreview.Blocks.Single(b => b.Links.Any());
             linked.Open(linked.Links.Single().Target);
             Assert.Equal("data.bin is not text, so it does not open in the editor", window.StatusText);
@@ -593,22 +593,12 @@ public sealed class PreviewsAndExplorerTests : IDisposable
         }
     }
 
-    private static async Task Settled(Func<bool> holds)
-    {
-        for (int i = 0; i < 500 && !holds(); i++)
-        {
-            await Task.Delay(10);
-            Dispatcher.UIThread.RunJobs();
-        }
-        Assert.True(holds());
-    }
-
     private static async Task Settle()
     {
         for (int i = 0; i < 5; i++)
         {
             Dispatcher.UIThread.RunJobs();
-            await Task.Delay(20, TestContext.Current.CancellationToken);
+            await Wait.ForAsync(TimeSpan.FromMilliseconds(20), "what the window posted from other threads lands");
         }
         Dispatcher.UIThread.RunJobs();
     }

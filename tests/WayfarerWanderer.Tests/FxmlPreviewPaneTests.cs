@@ -33,7 +33,7 @@ public sealed class FxmlPreviewPaneTests : IDisposable
 
         """;
 
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-fxml-").FullName);
+    private readonly string root = TestFolders.Create("wayfarer-fxml-");
     private readonly string view;
     private readonly string controller;
     private readonly StubTransport stub = new();
@@ -55,7 +55,7 @@ public sealed class FxmlPreviewPaneTests : IDisposable
         }
         try
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
         catch (IOException)
         {
@@ -224,7 +224,7 @@ public sealed class FxmlPreviewPaneTests : IDisposable
             Assert.Equal(EditorWindow.FxmlPreviewRestricted, window.FxmlPreview.EmptyShown);
             TextDocument text = window.Editor.Document;
             text.Edit([new TextEdit(0, 0, " ")], SelectionSet.Single(0), SelectionSet.Single(1));
-            await Task.Delay(FxmlPreviewModel.TypingPause * 2, TestContext.Current.CancellationToken);
+            await Wait.ForAsync(FxmlPreviewModel.TypingPause * 2, "a drawing wrongly asked for would be under way");
             Settle(window);
             Assert.Equal(0, connects);
             Assert.Equal(0, window.FxmlPreviews.Started);
@@ -436,13 +436,7 @@ public sealed class FxmlPreviewPaneTests : IDisposable
     /// <summary>Waits out typing's pause, and a little more, until <paramref name="done"/>.</summary>
     private static async Task PauseAsync(EditorWindow window, Func<bool> done)
     {
-        Stopwatch waited = Stopwatch.StartNew();
-        while (!done() && waited.Elapsed < TimeSpan.FromSeconds(10))
-        {
-            await Task.Delay(50, TestContext.Current.CancellationToken);
-            Settle(window);
-        }
-        Assert.True(done(), "the preview drew again once typing paused");
+        await Wait.UntilAsync(done, "the preview to draw again once typing paused", each: () => Settle(window));
     }
 
     /// <summary>Where a tag's name is in a text, line and column from 1, as the previewer says.</summary>
@@ -531,6 +525,10 @@ public sealed class FxmlPreviewPaneTests : IDisposable
         {
             foreach ((string name, double x, double y, double w, double h) in new[] { ("VBox", 0.0, 0.0, 200.0, 120.0), ("Button", 10.0, 10.0, 80.0, 30.0), ("Label", 10.0, 50.0, 120.0, 20.0) })
             {
+                if (!text.Contains("<" + name, StringComparison.Ordinal))
+                {
+                    continue;
+                }
                 (int line, int column) = Where(text, "<" + name);
                 yield return (name, new PreviewBox(line, column, x, y, w, h));
             }

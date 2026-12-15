@@ -23,13 +23,13 @@ public class ProjectStructureDialogTests
         File.WriteAllText(Path.Combine(root, ".idea", "libraries", "shared.xml"),
             $"<component name=\"libraryTable\"><library name=\"shared\"><CLASSES><root url=\"jar://${variable}$/shared.jar!/\" /></CLASSES></library></component>");
         IdeaProjectWriter.AddDependency(Path.Combine(root, "core", "core.iml"), "shared");
-        string gone = Directory.CreateTempSubdirectory("wayfarer-gone-jdk-").FullName;
+        string gone = TestFolders.Create("wayfarer-gone-jdk-");
         Directory.CreateDirectory(Path.Combine(gone, "bin"));
         File.WriteAllText(Path.Combine(gone, "bin", OperatingSystem.IsWindows() ? "java.exe" : "java"), string.Empty);
         File.WriteAllText(Path.Combine(gone, "release"), "JAVA_VERSION=\"11.0.99\"\nIMPLEMENTOR=\"Azul Systems, Inc.\"\n");
         string goneName = "gone-" + Guid.NewGuid().ToString("N")[..6];
         JdkEnvironment.Current.Registry.Add(gone, goneName);
-        Directory.Delete(gone, recursive: true);
+        TestFolders.Delete(gone);
         WorkspaceTrust.Trust(root);
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
@@ -157,10 +157,7 @@ public class ProjectStructureDialogTests
             window.ShowStructure = shown => Task.FromResult(dialog.Changed);
             await window.ShowProjectStructureAsync();
             // The build-input watcher may have started its own import of the changed files, which then wins.
-            for (int i = 0; i < 100 && (window.Session!.IsStale || window.Session.Snapshot!.Generation <= before.Generation); i++)
-            {
-                await Task.Delay(100, TestContext.Current.CancellationToken);
-            }
+            await Wait.UntilAsync(() => !(window.Session!.IsStale || window.Session.Snapshot!.Generation <= before.Generation));
             WorkspaceSnapshot after = window.Session!.Snapshot!;
             Assert.True(after.Generation > before.Generation);
             Assert.True(after.Module("core")!.Classpath.Compile.Any(path => PathNames.Same(path, Path.Combine(libs, "shared.jar"))),

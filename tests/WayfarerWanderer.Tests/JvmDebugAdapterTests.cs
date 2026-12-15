@@ -19,7 +19,7 @@ public sealed class JvmDebugAdapterTests
     public async Task AJvmThatConnectsSecondIsRefusedAndNeverRuns()
     {
         CancellationToken cancel = TestContext.Current.CancellationToken;
-        string folder = Directory.CreateTempSubdirectory("wayfarer jdwp ").FullName;
+        string folder = TestFolders.Create("wayfarer jdwp ");
         try
         {
             string program = Path.Combine(folder, "Target.java");
@@ -36,7 +36,7 @@ public sealed class JvmDebugAdapterTests
             Assert.False(File.Exists(marker));
             first.Kill();
         }
-        finally { Directory.Delete(folder, recursive: true); }
+        finally { TestFolders.Delete(folder); }
     }
 
     private static string Java() => Path.Combine(NewProjectTests.JdkHome(), "bin", OperatingSystem.IsWindows() ? "java.exe" : "java");

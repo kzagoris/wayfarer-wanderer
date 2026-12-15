@@ -63,7 +63,7 @@ public class McpConsentTests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -126,7 +126,7 @@ public class McpConsentTests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -150,7 +150,7 @@ public class McpConsentTests
             // Enter must not accept a dialog that appeared on its own.
             asked.Activate();
             asked.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
-            await Task.Delay(50, Cancel);
+            await Wait.ForAsync(TimeSpan.FromMilliseconds(50), "a dialog Enter wrongly accepted would have closed", Cancel);
             Assert.True(asked.IsVisible);
             Assert.False(call.IsCompleted);
 
@@ -163,7 +163,7 @@ public class McpConsentTests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -198,7 +198,7 @@ public class McpConsentTests
         {
             window.SettingsKept.Update(s => s with { McpServer = false });
             window.Close();
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -228,7 +228,7 @@ public class McpConsentTests
             Assert.Equal(AgentToolDialog.AllowOnce, buttons.Single(b => b.Classes.Contains(StyleClasses.Primary)).Content);
             dialog.Activate();
             dialog.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
-            await Task.Delay(50, Cancel);
+            await Wait.ForAsync(TimeSpan.FromMilliseconds(50), "a dialog Enter wrongly accepted would have closed", Cancel);
             Assert.True(dialog.IsVisible);
             McpWindowTests.Answer(dialog, AgentToolDialog.AllowOnce);
             Assert.Null(await McpWindowTests.Until(first));
@@ -273,8 +273,8 @@ public class McpConsentTests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
-            Directory.Delete(other, recursive: true);
+            TestFolders.Delete(folder);
+            TestFolders.Delete(other);
         }
     }
 
@@ -392,8 +392,8 @@ public class McpConsentTests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
-            Directory.Delete(other, recursive: true);
+            TestFolders.Delete(folder);
+            TestFolders.Delete(other);
         }
     }
 
@@ -457,7 +457,7 @@ public class McpConsentTests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -531,7 +531,7 @@ public class McpConsentTests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -588,8 +588,8 @@ public class McpConsentTests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
-            Directory.Delete(other, recursive: true);
+            TestFolders.Delete(folder);
+            TestFolders.Delete(other);
         }
     }
 
@@ -617,8 +617,8 @@ public class McpConsentTests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
-            Directory.Delete(other, recursive: true);
+            TestFolders.Delete(folder);
+            TestFolders.Delete(other);
         }
     }
 
@@ -638,7 +638,7 @@ public class McpConsentTests
                 admission.Activate();
                 Assert.True(allow.Focus());
                 admission.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
-                await Task.Delay(50, Cancel);
+                await Wait.ForAsync(TimeSpan.FromMilliseconds(50), "a dialog Enter wrongly accepted would have closed", Cancel);
                 Assert.True(admission.IsVisible, "Enter approved focused Allow button on AgentAdmissionDialog");
                 Assert.Null(admission.Answered);
 
@@ -663,13 +663,13 @@ public class McpConsentTests
 
                 Assert.True(session.Focus());
                 perTool.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
-                await Task.Delay(50, Cancel);
+                await Wait.ForAsync(TimeSpan.FromMilliseconds(50), "a dialog Enter wrongly accepted would have closed", Cancel);
                 Assert.True(perTool.IsVisible, "Enter approved focused Allow for This Session button on AgentToolDialog");
                 Assert.Null(perTool.Answered);
 
                 Assert.True(once.Focus());
                 perTool.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
-                await Task.Delay(50, Cancel);
+                await Wait.ForAsync(TimeSpan.FromMilliseconds(50), "a dialog Enter wrongly accepted would have closed", Cancel);
                 Assert.True(perTool.IsVisible, "Enter approved focused Allow Once button on AgentToolDialog");
                 Assert.Null(perTool.Answered);
 
@@ -692,7 +692,7 @@ public class McpConsentTests
                 everyTool.Activate();
                 Assert.True(session.Focus());
                 everyTool.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
-                await Task.Delay(50, Cancel);
+                await Wait.ForAsync(TimeSpan.FromMilliseconds(50), "a dialog Enter wrongly accepted would have closed", Cancel);
                 Assert.True(everyTool.IsVisible, "Enter approved focused Allow for This Session button on full-access AgentToolDialog");
                 Assert.Null(everyTool.Answered);
 
@@ -717,7 +717,7 @@ public class McpConsentTests
                 openConfirm.Activate();
                 Assert.True(allow.Focus());
                 openConfirm.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
-                await Task.Delay(50, Cancel);
+                await Wait.ForAsync(TimeSpan.FromMilliseconds(50), "a dialog Enter wrongly accepted would have closed", Cancel);
                 Assert.True(openConfirm.IsVisible, "Enter approved focused Allow button on ConfirmDialog with EnterAgrees=false");
                 Assert.Null(openConfirm.Answered);
 
@@ -734,7 +734,7 @@ public class McpConsentTests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -804,8 +804,8 @@ public class McpConsentTests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
-            Directory.Delete(stateDir, recursive: true);
+            TestFolders.Delete(folder);
+            TestFolders.Delete(stateDir);
         }
     }
 
@@ -843,8 +843,8 @@ public class McpConsentTests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
-            Directory.Delete(other, recursive: true);
+            TestFolders.Delete(folder);
+            TestFolders.Delete(other);
         }
     }
 
@@ -880,7 +880,7 @@ public class McpConsentTests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 

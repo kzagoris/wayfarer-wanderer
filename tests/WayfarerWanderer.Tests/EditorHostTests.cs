@@ -19,6 +19,7 @@ public class TestApp
     internal static void Identify()
     {
         EditorApplication.Identify();
+        TestRun.Begin();
         // Opening a fixture folder starts no language server; a test that wants one asks for it.
         EditorWindow.StartsLanguageServersOnOpen = false;
     }

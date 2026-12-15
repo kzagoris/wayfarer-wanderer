@@ -22,7 +22,7 @@ public class McpAttachTests
     {
         string folder = McpWindowTests.Folder();
         string inside = Directory.CreateDirectory(Path.Combine(folder, "src")).FullName;
-        string state = Directory.CreateTempSubdirectory("wayfarer-mcp-state-").FullName;
+        string state = TestFolders.Create("wayfarer-mcp-state-");
         Process attach = Start(folder, state);
         Process? second = null;
         try
@@ -55,12 +55,12 @@ public class McpAttachTests
                 await EndedAsync(second);
             }
             await EndedAsync(attach);
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
         // Both agents gone, their window went too, and took its socket.
         await WaitAsync(() => Sockets(state).Length == 0, TimeSpan.FromSeconds(30));
         Assert.Empty(Sockets(state));
-        Directory.Delete(state, recursive: true);
+        TestFolders.Delete(state);
     }
 
     /// <summary>An agent's client that asks the system to end its server 20 ms after closing the server's input (OpenCode
@@ -71,7 +71,7 @@ public class McpAttachTests
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no SIGTERM for an agent's client to send");
         string folder = McpWindowTests.Folder();
-        string state = Directory.CreateTempSubdirectory("wayfarer-mcp-state-").FullName;
+        string state = TestFolders.Create("wayfarer-mcp-state-");
         Process attach = Start(folder, state);
         try
         {
@@ -82,7 +82,7 @@ public class McpAttachTests
             int started = int.Parse(Path.GetFileNameWithoutExtension(socket).Split('-')[0], System.Globalization.CultureInfo.InvariantCulture);
 
             attach.StandardInput.Close();
-            await Task.Delay(20, Cancel);
+            await Wait.ForAsync(TimeSpan.FromMilliseconds(20), "the signal comes as the attach ends on its closed input", Cancel);
             using (Process kill = Process.Start("kill", ["-TERM", attach.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)])!)
             {
                 await kill.WaitForExitAsync(Cancel);
@@ -98,8 +98,8 @@ public class McpAttachTests
         finally
         {
             await EndedAsync(attach);
-            Directory.Delete(folder, recursive: true);
-            Directory.Delete(state, recursive: true);
+            TestFolders.Delete(folder);
+            TestFolders.Delete(state);
         }
     }
 
@@ -155,7 +155,7 @@ public class McpAttachTests
                 }
             }
             """);
-        string state = Directory.CreateTempSubdirectory("wayfarer-mcp-state-").FullName;
+        string state = TestFolders.Create("wayfarer-mcp-state-");
         Process attach = Start(root, state);
         try
         {
@@ -180,7 +180,7 @@ public class McpAttachTests
             CallToolResult tested = await agent.CallToolAsync(McpTools.TestsRun, new Dictionary<string, object?>(), cancellationToken: Cancel);
             Assert.True(tested.IsError != true, McpWindowTests.Text(tested));
             JsonElement testJson = McpWindowTests.Json(tested);
-            Assert.Equal(1, testJson.GetProperty("passed").GetInt32());
+            Assert.True(testJson.GetProperty("passed").GetInt32() == 1, McpWindowTests.Text(tested));
             Assert.Equal(0, testJson.GetProperty("failed").GetInt32());
 
             // 4. Set a breakpoint on line 6 ("int count = 3;") and debug_start → debug_step → debug_evaluate → debug_continue.
@@ -229,10 +229,10 @@ public class McpAttachTests
         finally
         {
             await EndedAsync(attach);
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
         await WaitAsync(() => Sockets(state).Length == 0, TimeSpan.FromSeconds(30));
-        Directory.Delete(state, recursive: true);
+        TestFolders.Delete(state);
     }
 
     private static bool Runs(int process)
@@ -253,7 +253,7 @@ public class McpAttachTests
     public async Task AnAgentReadsTheMavenFixtureAndGoesFromJavaToKotlin()
     {
         string root = PathNames.Canonical(WorkspaceImportTests.Copy("maven"));
-        string state = Directory.CreateTempSubdirectory("wayfarer-mcp-state-").FullName;
+        string state = TestFolders.Create("wayfarer-mcp-state-");
         Process attach = Start(root, state);
         try
         {
@@ -289,7 +289,7 @@ public class McpAttachTests
             await EndedAsync(attach);
             await WayfarerWanderer.Jvm.ProjectHosts.ReleaseAsync(root);
             await WaitAsync(() => Sockets(state).Length == 0, TimeSpan.FromSeconds(30));
-            Directory.Delete(state, recursive: true);
+            TestFolders.Delete(state);
         }
     }
 
@@ -356,12 +356,6 @@ public class McpAttachTests
     private static string[] Sockets(string state) =>
         SocketFolders.Found(state) is { } folder && Directory.Exists(folder) ? Directory.GetFiles(folder, "*.sock") : [];
 
-    private static async Task WaitAsync(Func<bool> done, TimeSpan limit)
-    {
-        Stopwatch clock = Stopwatch.StartNew();
-        while (!done() && clock.Elapsed < limit)
-        {
-            await Task.Delay(100, Cancel);
-        }
-    }
+    private static Task WaitAsync(Func<bool> done, TimeSpan limit) =>
+        Wait.UntilAsync(done, "the agent's attach to settle", limit: limit);
 }

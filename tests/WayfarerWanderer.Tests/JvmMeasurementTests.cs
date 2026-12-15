@@ -22,7 +22,7 @@ public sealed class JvmMeasurementTests
             if (Labels(await client.RequestAsync("textDocument/completion", request, cancel)).Any(l => l.StartsWith(expected, StringComparison.Ordinal)))
                 break;
             if (clock.Elapsed > TimeSpan.FromMinutes(5)) throw new TimeoutException($"{language} never completed '{expected}' in {path}.");
-            await Task.Delay(500, cancel);
+            await Wait.ForAsync(TimeSpan.FromMilliseconds(500), "between asks of the language server", cancel);
         }
         TimeSpan first = clock.Elapsed;
         List<long> warm = [];

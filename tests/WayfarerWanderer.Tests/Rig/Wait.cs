@@ -1,0 +1,67 @@
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using Avalonia.Threading;
+
+namespace WayfarerWanderer.Tests;
+
+/// <summary>The one place a test lets time pass (Task.Delay and Thread.Sleep are banned elsewhere, BannedSymbols.txt): a wait
+/// for what the test checks, which fails naming it once its limit is out, and time a test needs to pass, with why. On the UI
+/// thread the window's work runs meanwhile.</summary>
+internal static class Wait
+{
+    private static readonly TimeSpan Often = TimeSpan.FromMilliseconds(10);
+
+    /// <summary>How long a wait lasts unless it says: long enough that only what never comes reaches it.</summary>
+    private static readonly TimeSpan Usual = TimeSpan.FromSeconds(30);
+
+    /// <summary>Waits until <paramref name="done"/> holds, and fails where it does not within the limit
+    /// (<see cref="TestRun.TimeScale"/> times as long), saying what was waited for (the condition as written, unless
+    /// <paramref name="what"/> says it) and how things stood (<paramref name="now"/>). <paramref name="each"/> runs before every
+    /// further look: a window's layout.</summary>
+    public static async Task UntilAsync(Func<bool> done, string? what = null, Func<string>? now = null, TimeSpan? limit = null, Action? each = null,
+        CancellationToken? cancel = null, [CallerArgumentExpression(nameof(done))] string condition = "")
+    {
+        TimeSpan most = (limit ?? Usual) * TestRun.TimeScale;
+        using CancellationTokenSource either = CancellationTokenSource.CreateLinkedTokenSource(cancel ?? CancellationToken.None, TestContext.Current.CancellationToken);
+        long began = Stopwatch.GetTimestamp();
+        while (!done())
+        {
+            if (Stopwatch.GetElapsedTime(began) > most)
+            {
+                Assert.Fail($"Waited {most.TotalSeconds:0} s for {what ?? condition}{(now is null ? string.Empty : $": {now()}")}");
+            }
+#pragma warning disable RS0030 // The one wait between looks at a condition.
+            await Task.Delay(Often, either.Token);
+#pragma warning restore RS0030
+            RunWindowWork();
+            each?.Invoke();
+        }
+    }
+
+    /// <summary>Time that must pass for what the test checks over it (that nothing happens), never for something to happen.</summary>
+    public static async Task ForAsync(TimeSpan time, string why, CancellationToken? cancel = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(why);
+        using CancellationTokenSource either = CancellationTokenSource.CreateLinkedTokenSource(cancel ?? CancellationToken.None, TestContext.Current.CancellationToken);
+#pragma warning disable RS0030 // Time a test needs to pass, said why.
+        await Task.Delay(time, either.Token);
+#pragma warning restore RS0030
+    }
+
+    /// <summary>A short rest between tries on a thread that can await nothing.</summary>
+    internal static void Pause()
+    {
+#pragma warning disable RS0030 // The one wait between tries.
+        Thread.Sleep(50);
+#pragma warning restore RS0030
+    }
+
+    private static void RunWindowWork()
+    {
+        // A plain test's thread has no window's work to run, and asking for its dispatcher would make it one.
+        if (SynchronizationContext.Current is AvaloniaSynchronizationContext)
+        {
+            Dispatcher.UIThread.RunJobs();
+        }
+    }
+}

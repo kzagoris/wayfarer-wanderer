@@ -52,7 +52,7 @@ public sealed class ProjectHostTests
         Assert.Equal(1, (await host.RequestAsync("test.partials", new { count = 1 }, cancel: cancel)).GetInt32());
         Assert.False(host.HasExited);
 
-        await Task.Delay(Testing.PingInterval * (Testing.MissedPings + 3), cancel);
+        await Wait.ForAsync(Testing.PingInterval * (Testing.MissedPings + 3), "a host that missed its pings would have ended itself", cancel);
         Assert.False(host.HasExited);
         Assert.Equal(0, (await host.RequestAsync("test.partials", new { count = 0 }, cancel: cancel)).GetInt32());
     }
@@ -79,13 +79,13 @@ public sealed class ProjectHostTests
         Assert.True(failed.HostEnded);
         Assert.Contains("stopped answering", failed.Reason, StringComparison.Ordinal);
         Assert.True(waited.Elapsed < TimeSpan.FromSeconds(10), $"took {waited.Elapsed}");
-        await WaitUntilAsync(() => host.HasExited);
+        await Wait.UntilAsync(() => host.HasExited);
     }
 
     [Fact]
     public async Task StartsFromAnotherWorkingDirectory()
     {
-        string elsewhere = Directory.CreateTempSubdirectory("wayfarer-host-cwd-").FullName;
+        string elsewhere = TestFolders.Create("wayfarer-host-cwd-");
         string before = Environment.CurrentDirectory;
         Environment.CurrentDirectory = elsewhere;
         try
@@ -100,7 +100,7 @@ public sealed class ProjectHostTests
         finally
         {
             Environment.CurrentDirectory = before;
-            Directory.Delete(elsewhere, recursive: true);
+            TestFolders.Delete(elsewhere);
         }
     }
 
@@ -190,7 +190,7 @@ public sealed class ProjectHostTests
     [Fact]
     public void AMissingJdkRequirementSurvivesAWarmReopen()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-cache-jdk-").FullName;
+        string root = TestFolders.Create("wayfarer-cache-jdk-");
         WorkspaceTrust.Trust(root);
         try
         {
@@ -205,7 +205,7 @@ public sealed class ProjectHostTests
         finally
         {
             WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root) ?? root);
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -221,13 +221,4 @@ public sealed class ProjectHostTests
     internal static string Example(string file) =>
         Repo.At("jvm", "project-host", "protocol", file);
 
-    private static async Task WaitUntilAsync(Func<bool> condition)
-    {
-        Stopwatch waited = Stopwatch.StartNew();
-        while (!condition())
-        {
-            Assert.True(waited.Elapsed < TimeSpan.FromSeconds(10), "the condition did not hold within 10 seconds");
-            await Task.Delay(50, TestContext.Current.CancellationToken);
-        }
-    }
 }

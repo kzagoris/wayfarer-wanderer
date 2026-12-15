@@ -12,19 +12,15 @@ namespace WayfarerWanderer.Tests;
 /// indentation, the language and the read-only lock, and the widgets' changes of the file.</summary>
 public sealed class StatusBarTests : IDisposable
 {
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-status-").FullName);
+    private readonly string root = TestFolders.Create("wayfarer-status-");
 
     public StatusBarTests() => Write("pom.xml", "<project />");
 
     public void Dispose()
     {
-        foreach (string file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
-        {
-            File.SetAttributes(file, FileAttributes.Normal);
-        }
         try
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
         catch (IOException)
         {

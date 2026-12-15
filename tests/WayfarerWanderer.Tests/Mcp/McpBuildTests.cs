@@ -111,7 +111,7 @@ public sealed class McpBuildTests
             }
 
             // Build refuses to save an outside dirty tab.
-            string outsideFolder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-mcp-build-outside-").FullName);
+            string outsideFolder = TestFolders.Create("wayfarer-mcp-build-outside-");
             try
             {
                 string outside = Path.Combine(outsideFolder, "Outside.java");
@@ -129,7 +129,7 @@ public sealed class McpBuildTests
             }
             finally
             {
-                Directory.Delete(outsideFolder, recursive: true);
+                TestFolders.Delete(outsideFolder);
             }
 
             // Debugger workflow on the same imported Maven session: breakpoint_set (keeping Prefix.java active),
@@ -177,7 +177,7 @@ public sealed class McpBuildTests
 
             CallToolResult allBps = await McpWindowTests.CallAsync(agent, McpTools.DebugState, new() { ["of"] = "breakpoints" });
             Assert.Contains(McpWindowTests.Json(allBps).EnumerateArray(), b =>
-                b.GetProperty("path").GetString() == mainRel && b.GetProperty("line").GetInt32() == 6);
+                b.GetProperty("path").GetString() == mainRel.Replace('/', Path.DirectorySeparatorChar) && b.GetProperty("line").GetInt32() == 6);
 
             CallToolResult started = await McpWindowTests.CallAsync(agent, McpTools.DebugStart, new()
             {
@@ -239,7 +239,7 @@ public sealed class McpBuildTests
             Environment.SetEnvironmentVariable(AgentCall.EveryVariable, previousProgressMs);
             window.Close();
             WorkspaceTrust.TakeBack(folder);
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -304,7 +304,7 @@ public sealed class McpBuildTests
         {
             window.Close();
             WorkspaceTrust.TakeBack(folder);
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -358,8 +358,8 @@ public sealed class McpBuildTests
             window.Close();
             WorkspaceTrust.TakeBack(first);
             WorkspaceTrust.TakeBack(second);
-            Directory.Delete(first, recursive: true);
-            Directory.Delete(second, recursive: true);
+            TestFolders.Delete(first);
+            TestFolders.Delete(second);
         }
     }
 
@@ -410,7 +410,7 @@ public sealed class McpBuildTests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 }

@@ -13,7 +13,7 @@ namespace WayfarerWanderer.Tests;
 public sealed class JdkDownloadTests : IDisposable
 {
     private const string Version = "21.0.5+11";
-    private readonly string root = Directory.CreateTempSubdirectory("wayfarer-download-").FullName;
+    private readonly string root = TestFolders.Create("wayfarer-download-");
     private readonly FakeCatalogue fake = new();
     private readonly JdkRegistry registry;
     private readonly JdkDownloader downloader;
@@ -33,7 +33,7 @@ public sealed class JdkDownloadTests : IDisposable
     {
         try
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
         catch (IOException)
         {
@@ -137,7 +137,7 @@ public sealed class JdkDownloadTests : IDisposable
         using CancellationTokenSource cancel = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         Task<Jdk> download = downloader.DownloadAsync(Package("zip"), new SyncProgress(_ => cancel.Cancel()), cancel.Token);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download);
-        await WaitUntilAsync(() => !Directory.EnumerateDirectories(Jdks).Any(folder => Path.GetFileName(folder).StartsWith(".stage-", StringComparison.Ordinal)));
+        await Wait.UntilAsync(() => !Directory.EnumerateDirectories(Jdks).Any(folder => Path.GetFileName(folder).StartsWith(".stage-", StringComparison.Ordinal)));
         Assert.False(Directory.Exists(Path.Combine(Jdks, "temurin-21.0.5")));
         Assert.Empty(registry.All());
     }
@@ -193,15 +193,6 @@ public sealed class JdkDownloadTests : IDisposable
 
     private JdkPackage Package(string type) =>
         new(fake.Id, "temurin", Version, 21, $"OpenJDK21U-jdk.{type}", type, fake.Archive.Length, true);
-
-    private static async Task WaitUntilAsync(Func<bool> condition)
-    {
-        for (int i = 0; i < 100 && !condition(); i++)
-        {
-            await Task.Delay(50, TestContext.Current.CancellationToken);
-        }
-        Assert.True(condition());
-    }
 
     private static byte[] Zip(string version, string? extra = null)
     {
@@ -311,7 +302,7 @@ public sealed class JdkDownloadTests : IDisposable
             Interlocked.Increment(ref ArchiveFetches);
             if (Delay > TimeSpan.Zero)
             {
-                await Task.Delay(Delay, cancellationToken);
+                await Wait.ForAsync(Delay, "a slow server", cancellationToken);
             }
             byte[] body = CutOff ? Archive[..(Archive.Length / 2)] : Archive;
             HttpContent content = Stall ? new StreamContent(new StallingStream(body)) : new ByteArrayContent(body);
@@ -344,7 +335,7 @@ public sealed class JdkDownloadTests : IDisposable
                 bytes.AsMemory(0, count).CopyTo(buffer);
                 return count;
             }
-            await Task.Delay(Timeout.Infinite, cancellationToken);
+            await Wait.ForAsync(Timeout.InfiniteTimeSpan, "a server that stalls until it is given up on", cancellationToken);
             return 0;
         }
 

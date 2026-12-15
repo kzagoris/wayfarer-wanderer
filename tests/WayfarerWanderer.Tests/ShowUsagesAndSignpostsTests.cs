@@ -73,8 +73,8 @@ public sealed class ShowUsagesAndSignpostsTests
     {
         JvmLocation Declaration(string path, int line, int column, int end) =>
             new(new Uri(path).AbsoluteUri, path, line, column, line, end);
-        string main = "/tmp/Main.java";
-        string other = "/tmp/Other.java";
+        string main = TestPaths.Of("/tmp/Main.java");
+        string other = TestPaths.Of("/tmp/Other.java");
         JvmLocation[] references =
         [
             Declaration(main, 1, 11, 16),
@@ -92,7 +92,7 @@ public sealed class ShowUsagesAndSignpostsTests
     public void ExcludeDeclarationHandlesZeroWidthAndWholeDeclarationDefinitions()
     {
         JvmLocation At(int line, int column, int endLine, int endColumn, string path = "/tmp/Main.java") =>
-            new(new Uri(path).AbsoluteUri, path, line, column, endLine, endColumn);
+            new(TestPaths.AddressOf(path), TestPaths.Of(path), line, column, endLine, endColumn);
         JvmLocation[] references =
         [
             At(1, 11, 1, 16),   // the declaration's name
@@ -144,7 +144,7 @@ public sealed class ShowUsagesAndSignpostsTests
         {
             window.Editor.GoTo(new TextPosition(1, 13));
             Assert.True(window.Actions.TryExecute(A.ShowUsages));
-            await Settled(() => window.ShowUsagesShown is not null);
+            await Wait.UntilAsync(() => window.ShowUsagesShown is not null);
             ShowUsagesPopup popup = window.ShowUsagesShown!;
 
             Assert.Equal("2 usages of 'greet'", popup.TitleText);
@@ -164,26 +164,26 @@ public sealed class ShowUsagesAndSignpostsTests
 
             // Down moves to the second usage, Enter goes there and closes the popup.
             window.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
-            await Settled(() => popup.SelectedIndex == 1);
+            await Wait.UntilAsync(() => popup.SelectedIndex == 1);
             window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
-            await Settled(() => window.ShowUsagesShown is null && PathNames.Same(window.SourcePath ?? "", files.Main));
+            await Wait.UntilAsync(() => window.ShowUsagesShown is null && PathNames.Same(window.SourcePath ?? "", files.Main));
             Assert.Equal(new TextPosition(secondLine, secondColumn), window.Editor.CaretPosition);
 
             // Back on the declaration, Escape closes the popup where it stood.
             window.OpenSource(files.Greeter);
             window.Editor.GoTo(new TextPosition(1, 13));
             Assert.True(window.Actions.TryExecute(A.ShowUsages));
-            await Settled(() => window.ShowUsagesShown is not null);
+            await Wait.UntilAsync(() => window.ShowUsagesShown is not null);
             window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
-            await Settled(() => window.ShowUsagesShown is null);
+            await Wait.UntilAsync(() => window.ShowUsagesShown is null);
 
             // Open in Find Window puts the same usages in the Find tool window.
             Assert.True(window.Actions.TryExecute(A.ShowUsages));
-            await Settled(() => window.ShowUsagesShown is not null);
+            await Wait.UntilAsync(() => window.ShowUsagesShown is not null);
             Button openInFind = window.ShowUsagesShown!.GetLogicalDescendants().OfType<Button>()
                 .First(button => button.Content as string == "Open in Find Window");
             openInFind.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            await Settled(() => window.ShowUsagesShown is null && window.FindTool.Matches.Count == 2);
+            await Wait.UntilAsync(() => window.ShowUsagesShown is null && window.FindTool.Matches.Count == 2);
             Assert.Contains("greet", window.FindTool.Summary, StringComparison.Ordinal);
             Assert.Equal("Found 2 usages of 'greet'", window.StatusText);
 
@@ -218,7 +218,7 @@ public sealed class ShowUsagesAndSignpostsTests
         {
             await WithFilesAsync(async (window, files, asked) =>
             {
-                await Settled(() => Words(window).Contains("2 usages") && Words(window).Contains("2 implementations")
+                await Wait.UntilAsync(() => Words(window).Contains("2 usages") && Words(window).Contains("2 implementations")
                     && Words(window).Contains("1 usage"));
                 Assert.Contains("1 usage", Words(window));
                 // The interface and its method each carry implementations; the declaration itself is not counted.
@@ -227,35 +227,35 @@ public sealed class ShowUsagesAndSignpostsTests
 
                 int references = asked.References;
                 window.Editor.ScrollTo(new Avalonia.Vector(0, 240));
-                await Task.Delay(500);
+                await Wait.ForAsync(TimeSpan.FromMilliseconds(500), "a count wrongly asked for again would have been asked");
                 Pump();
                 Assert.Equal(references, asked.References);
 
                 // An edit asks again for the new version of the file.
                 window.Editor.Document.Edit([new TextEdit(0, 0, "// note\n")], window.Editor.Selections, window.Editor.Selections);
-                await Settled(() => asked.References > references && Words(window).Contains("2 usages"));
+                await Wait.UntilAsync(() => asked.References > references && Words(window).Contains("2 usages"));
                 references = asked.References;
 
                 // Off in Settings: every row gone at once. On again: the kept counts stand without asking.
                 window.SettingsKept.Update(s => s with { ShowUsageCounts = false });
-                await Settled(() => window.Editor.RowsAbove.Count == 0);
+                await Wait.UntilAsync(() => window.Editor.RowsAbove.Count == 0);
                 window.SettingsKept.Update(s => s with { ShowUsageCounts = true });
-                await Settled(() => Words(window).Contains("2 usages"));
+                await Wait.UntilAsync(() => Words(window).Contains("2 usages"));
                 Assert.Equal(references, asked.References);
 
                 // Clicking the usages word opens Show Usages for that declaration.
                 SignpostWord usages = WordOf(window, SignpostKind.Usages, "greet");
                 ClickSignpost(window, usages);
-                await Settled(() => window.ShowUsagesShown is not null);
+                await Wait.UntilAsync(() => window.ShowUsagesShown is not null);
                 Assert.Equal("2 usages of 'greet'", window.ShowUsagesShown!.TitleText);
                 window.ShowUsagesShown!.GiveUp();
-                await Settled(() => window.ShowUsagesShown is null);
+                await Wait.UntilAsync(() => window.ShowUsagesShown is null);
 
                 // Clicking the implementations word goes to the implementations where there are two:
                 // listed in the Find window, the first one shown.
                 SignpostWord implementations = WordOf(window, SignpostKind.Implementations, "greet");
                 ClickSignpost(window, implementations);
-                await Settled(() => PathNames.Same(window.SourcePath ?? "", files.Formal) && window.FindTool.Matches.Count == 2);
+                await Wait.UntilAsync(() => PathNames.Same(window.SourcePath ?? "", files.Formal) && window.FindTool.Matches.Count == 2);
                 Assert.Contains("implementations of 'greet'", window.FindTool.Summary, StringComparison.Ordinal);
             });
         }
@@ -274,14 +274,14 @@ public sealed class ShowUsagesAndSignpostsTests
         {
             await WithFilesAsync(async (window, files, asked) =>
             {
-                await Settled(() => Words(window).Contains("2 usages"));
+                await Wait.UntilAsync(() => Words(window).Contains("2 usages"));
 
                 // An edit advances the version: the counts kept for the old text are dropped, and the
                 // declaration is counted again (the fake server now names one call site).
                 int references = asked.References;
                 asked.GreetCallSites = 1;
                 window.Editor.Document.Edit([new TextEdit(0, 0, "// note\n")], window.Editor.Selections, window.Editor.Selections);
-                await Settled(() => asked.References > references && Words(window).Contains("1 usage")
+                await Wait.UntilAsync(() => asked.References > references && Words(window).Contains("1 usage")
                     && !Words(window).Contains("2 usages"));
 
                 // Closing the file lets its counts go with it: reopening it (a fresh text, version 0 again)
@@ -290,7 +290,7 @@ public sealed class ShowUsagesAndSignpostsTests
                 Assert.True(window.CloseTab(window.ShownDocument!));
                 references = asked.References;
                 window.OpenSource(files.Greeter);
-                await Settled(() => asked.References > references && Words(window).Contains("2 usages"));
+                await Wait.UntilAsync(() => asked.References > references && Words(window).Contains("2 usages"));
             });
         }
         finally
@@ -311,7 +311,7 @@ public sealed class ShowUsagesAndSignpostsTests
                 // While the server is still importing, references come back with only the declaration:
                 // the count stands at no usages, provisionally.
                 asked.GreetCallSites = 0;
-                await Settled(() => Words(window).Contains("no usages"));
+                await Wait.UntilAsync(() => Words(window).Contains("no usages"));
 
                 // The server finishing its import (here: a restarted client, as readiness turning over is
                 // reported) lets the provisional counts go, and the declaration is counted again.
@@ -320,7 +320,7 @@ public sealed class ShowUsagesAndSignpostsTests
                 TestLanguageSession.Install(window, Path.GetDirectoryName(files.Greeter)!,
                     responder: (method, request, _) => Task.FromResult(Answer(method, request, files, asked)));
                 window.SignpostsWhenServerChanged();
-                await Settled(() => asked.References > references && Words(window).Contains("2 usages")
+                await Wait.UntilAsync(() => asked.References > references && Words(window).Contains("2 usages")
                     && !Words(window).Contains("no usages"));
             });
         }
@@ -339,7 +339,7 @@ public sealed class ShowUsagesAndSignpostsTests
         {
             await WithFilesAsync(async (window, files, asked) =>
             {
-                await Settled(() => Words(window).Contains("2 usages"));
+                await Wait.UntilAsync(() => Words(window).Contains("2 usages"));
 
                 // Two lines typed above the declaration move its signpost row, but until the recount the
                 // word still carries the declaration's old place. A press on it (its row's line now)
@@ -358,7 +358,7 @@ public sealed class ShowUsagesAndSignpostsTests
                 Assert.Equal(3, rowLine);
                 window.ActivateSignpost(word, rowLine);
 
-                await Settled(() => window.ShowUsagesShown is not null);
+                await Wait.UntilAsync(() => window.ShowUsagesShown is not null);
                 Assert.Equal("2 usages of 'greet'", window.ShowUsagesShown!.TitleText);
                 List<(int Line, int Column, string File)> askedAfter;
                 lock (asked.ReferencePositions)
@@ -367,7 +367,7 @@ public sealed class ShowUsagesAndSignpostsTests
                 }
                 Assert.Contains((3, 11, "Greeter.java"), askedAfter);
                 window.ShowUsagesShown!.GiveUp();
-                await Settled(() => window.ShowUsagesShown is null);
+                await Wait.UntilAsync(() => window.ShowUsagesShown is null);
             });
         }
         finally
@@ -381,7 +381,7 @@ public sealed class ShowUsagesAndSignpostsTests
     {
         TimeSpan delay = EditorWindow.SignpostDelay;
         EditorWindow.SignpostDelay = TimeSpan.FromMilliseconds(30);
-        string folder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-signposts-many-").FullName);
+        string folder = TestFolders.Create("wayfarer-signposts-many-");
         string file = Path.Combine(folder, "Many.java");
         List<string> lines = ["class Many {"];
         for (int i = 0; i < 20; i++)
@@ -419,7 +419,7 @@ public sealed class ShowUsagesAndSignpostsTests
 
             // Twenty visible methods (one batch holds sixteen): every one resolves in the same pass,
             // none left standing on "…" for a later scroll or edit.
-            await Settled(() => window.Editor.RowsAbove.Count == 21
+            await Wait.UntilAsync(() => window.Editor.RowsAbove.Count == 21
                 && window.Editor.RowsAbove.SelectMany(row => row.Words).All(word => word.Text != "…"));
             Assert.All(window.Editor.RowsAbove.SelectMany(row => row.Words.Where(w => w.Text.EndsWith("usage", StringComparison.Ordinal) || w.Text.EndsWith("usages", StringComparison.Ordinal))),
                 word => Assert.Equal("no usages", word.Text));
@@ -430,7 +430,7 @@ public sealed class ShowUsagesAndSignpostsTests
             EditorWindow.SignpostDelay = delay;
             window.Close();
             WorkspaceTrust.TakeBack(folder);
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
 
         JsonElement Outline()
@@ -462,7 +462,7 @@ public sealed class ShowUsagesAndSignpostsTests
     {
         TimeSpan delay = EditorWindow.SignpostDelay;
         EditorWindow.SignpostDelay = TimeSpan.FromMilliseconds(30);
-        string folder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-signposts-split-").FullName);
+        string folder = TestFolders.Create("wayfarer-signposts-split-");
         string file = Path.Combine(folder, "Deep.java");
         List<string> lines = ["class Deep {", "    int top() { return 1; }"];
         lines.AddRange(Enumerable.Repeat("    // filler", 88));
@@ -510,7 +510,7 @@ public sealed class ShowUsagesAndSignpostsTests
                 }
             });
             window.OpenSource(file);
-            await Settled(() => window.Editor.RowsAbove.Count > 0
+            await Wait.UntilAsync(() => window.Editor.RowsAbove.Count > 0
                 && window.Editor.RowsAbove.SelectMany(row => row.Words).All(word => word.Text != "…"));
             Assert.DoesNotContain(window.Editor.RowsAbove, row =>
                 window.Editor.Document.Snapshot.GetLineFromOffset(row.Offset) == bottomLine);
@@ -520,7 +520,7 @@ public sealed class ShowUsagesAndSignpostsTests
             Assert.True(window.RunFromMenu(A.SplitRight));
             CodeEditor resting = Assert.IsType<CodeEditor>(window.Splits.Groups[0].Resting);
             resting.ScrollTo(new Avalonia.Vector(0, 100000));
-            await Settled(() => window.Editor.RowsAbove.Any(row =>
+            await Wait.UntilAsync(() => window.Editor.RowsAbove.Any(row =>
                 window.Editor.Document.Snapshot.GetLineFromOffset(row.Offset) == bottomLine
                 && row.Words.All(word => word.Text != "…")));
         }
@@ -529,7 +529,7 @@ public sealed class ShowUsagesAndSignpostsTests
             EditorWindow.SignpostDelay = delay;
             window.Close();
             WorkspaceTrust.TakeBack(folder);
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -610,30 +610,12 @@ public sealed class ShowUsagesAndSignpostsTests
         static bool Resolved(EditorWindow window) => window.Editor.RowsAbove.Count > 0
             && window.Editor.RowsAbove.SelectMany(row => row.Words).All(word => word.Text != "…");
 
-        static async Task WaitResolvedAsync(EditorWindow window, string failure)
-        {
-            for (int i = 0; i < 1200 && !Resolved(window); i++)
-            {
-                await Task.Delay(50);
-                Dispatcher.UIThread.RunJobs();
-            }
-            Assert.True(Resolved(window), failure);
-        }
+        static Task WaitResolvedAsync(EditorWindow window, string failure) =>
+            Wait.UntilAsync(() => Resolved(window), failure, limit: TimeSpan.FromMinutes(1));
 
         /// <summary>Waits until a fresh signpost pass completes after an edit and every row is resolved.</summary>
-        static async Task WaitRecountedAsync(EditorWindow window, int passesBefore, string failure)
-        {
-            for (int i = 0; i < 4000; i++)
-            {
-                if (window.SignpostPassesCompleted > passesBefore && Resolved(window))
-                {
-                    return;
-                }
-                await Task.Delay(5);
-                Dispatcher.UIThread.RunJobs();
-            }
-            Assert.True(window.SignpostPassesCompleted > passesBefore && Resolved(window), failure);
-        }
+        static Task WaitRecountedAsync(EditorWindow window, int passesBefore, string failure) =>
+            Wait.UntilAsync(() => window.SignpostPassesCompleted > passesBefore && Resolved(window), failure);
     }
 
     private sealed record Files(string Greeter, string Main, string Formal, string Casual);
@@ -652,7 +634,7 @@ public sealed class ShowUsagesAndSignpostsTests
 
     private static async Task WithFilesAsync(Func<EditorWindow, Files, Asked, Task> body)
     {
-        string folder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-show-usages-").FullName);
+        string folder = TestFolders.Create("wayfarer-show-usages-");
         Files files = new(
             Path.Combine(folder, "Greeter.java"), Path.Combine(folder, "Main.java"),
             Path.Combine(folder, "FormalGreeter.java"), Path.Combine(folder, "CasualGreeter.java"));
@@ -679,7 +661,7 @@ public sealed class ShowUsagesAndSignpostsTests
         {
             window.Close();
             WorkspaceTrust.TakeBack(folder);
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -871,13 +853,4 @@ public sealed class ShowUsagesAndSignpostsTests
         }
     }
 
-    private static async Task Settled(Func<bool> holds)
-    {
-        for (int i = 0; i < 500 && !holds(); i++)
-        {
-            await Task.Delay(10);
-            Dispatcher.UIThread.RunJobs();
-        }
-        Assert.True(holds());
-    }
 }

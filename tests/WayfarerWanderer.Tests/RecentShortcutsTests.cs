@@ -28,7 +28,7 @@ public class RecentShortcutsTests
     [Fact]
     public void ShortcutsAreTheRecentFoldersOnDiskNewestFirstEachStartingWayfarerOnIt()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-shortcuts-").FullName;
+        string root = TestFolders.Create("wayfarer-shortcuts-");
         try
         {
             string older = Directory.CreateDirectory(Path.Combine(root, "a", "app")).FullName;
@@ -48,14 +48,14 @@ public class RecentShortcutsTests
         }
         finally
         {
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
     public async Task RecentlyUsedFollowsFoldersOpenedAndForgotten()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-recently-used-").FullName;
+        string root = TestFolders.Create("wayfarer-recently-used-");
         string list = Path.Combine(root, "data", "recently-used.xbel");
         StateStore state = StateStore.Open(Path.Combine(root, "state"));
         LinuxRecentlyUsed.StandIn = new LinuxRecentlyUsed.Place(list, new RecentlyUsed.Program(LinuxRecentlyUsed.DesktopEntry, "/opt/wayfarer/WayfarerWanderer.App %f"),
@@ -83,7 +83,7 @@ public class RecentShortcutsTests
         {
             LinuxRecentlyUsed.StandIn = null;
             state.Release();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 }

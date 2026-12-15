@@ -36,7 +36,7 @@ public sealed class JvmRuntimeFoundationTests
         finally
         {
             ChildProcesses.Started -= started;
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -66,7 +66,7 @@ public sealed class JvmRuntimeFoundationTests
         Assert.Empty(failed.Cases);
         Assert.NotEqual(first.Id, failed.InvocationId);
         Assert.True(File.Exists(Path.Combine(first.ReportDirectory, "TEST-app.xml")));
-        Directory.Delete(root, recursive: true);
+        TestFolders.Delete(root);
     }
 
     [Fact]
@@ -92,7 +92,7 @@ public sealed class JvmRuntimeFoundationTests
         TestRunResult completed = invocation.Complete(0);
         Assert.Single(completed.Cases);
         Assert.Contains("nested", completed.Cases[0].DisplayName, StringComparison.Ordinal);
-        Directory.Delete(root, recursive: true);
+        TestFolders.Delete(root);
     }
 
     [Fact]
@@ -123,7 +123,7 @@ public sealed class JvmRuntimeFoundationTests
         Assert.Single(await store.ListAsync(TestContext.Current.CancellationToken));
         await store.DeleteAsync(expected.Id, TestContext.Current.CancellationToken);
         Assert.Empty(await store.ListAsync(TestContext.Current.CancellationToken));
-        Directory.Delete(root, recursive: true);
+        TestFolders.Delete(root);
     }
 
     [Fact]
@@ -159,7 +159,7 @@ public sealed class JvmRuntimeFoundationTests
             ["-Dspring.profiles.active=local", "-cp", "app.jar" + Path.PathSeparator + "library.jar", "example.Service", "--port=0"],
             start.ArgumentList);
         Assert.Equal("test", start.Environment["MODE"]);
-        Directory.Delete(root, recursive: true);
+        TestFolders.Delete(root);
     }
 
     [Fact]
@@ -425,7 +425,7 @@ public sealed class JvmRuntimeFoundationTests
         finally
         {
             ChildProcesses.Started -= started;
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -491,7 +491,7 @@ public sealed class JvmRuntimeFoundationTests
         WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root) ?? root);
         if (Directory.Exists(root))
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -552,7 +552,7 @@ public sealed class JvmRuntimeFoundationTests
             {
                 return true;
             }
-            await Task.Delay(20, TestContext.Current.CancellationToken);
+            await Wait.ForAsync(TimeSpan.FromMilliseconds(20), "between looks at the process group");
         }
         return false;
     }
@@ -590,7 +590,7 @@ public sealed class JvmRuntimeFoundationTests
 
     private static string TestDirectory()
     {
-        return Directory.CreateTempSubdirectory("wayfarer-jvm-runtime-").FullName;
+        return TestFolders.Create("wayfarer-jvm-runtime-");
     }
 
     private static void CopyTree(string source, string destination)

@@ -156,7 +156,7 @@ public sealed class McpPhase4Tests
     [AvaloniaFact]
     public async Task FindUsagesAndGoToImplementationWorkInUi()
     {
-        string folder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-ui-usages-").FullName);
+        string folder = TestFolders.Create("wayfarer-ui-usages-");
         string iface = Path.Combine(folder, "Greeter.java");
         string implA = Path.Combine(folder, "FormalGreeter.java");
         string implB = Path.Combine(folder, "CasualGreeter.java");
@@ -196,15 +196,15 @@ public sealed class McpPhase4Tests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
     [AvaloniaFact]
     public async Task UsagesAndHierarchyAnswerOverMcpAndRespectAgentReach()
     {
-        string folder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-mcp-nav4-").FullName);
-        string outside = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-mcp-outside-").FullName);
+        string folder = TestFolders.Create("wayfarer-mcp-nav4-");
+        string outside = TestFolders.Create("wayfarer-mcp-outside-");
         string mainFile = Path.Combine(folder, "Main.java");
         string subDir = Path.Combine(folder, "sub");
         Directory.CreateDirectory(subDir);
@@ -254,7 +254,7 @@ public sealed class McpPhase4Tests
             });
             JsonElement scopedJson = McpWindowTests.Json(scoped);
             Assert.Equal(1, scopedJson.GetProperty("count").GetInt32());
-            Assert.Equal("sub/Helper.java", scopedJson.GetProperty("files")[0].GetProperty("path").GetString());
+            Assert.Equal(Path.Combine("sub", "Helper.java"), scopedJson.GetProperty("files")[0].GetProperty("path").GetString());
 
             // from without a file within is refused.
             await McpWindowTests.Refused(agent, McpTools.Usages, new()
@@ -297,15 +297,15 @@ public sealed class McpPhase4Tests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
-            Directory.Delete(outside, recursive: true);
+            TestFolders.Delete(folder);
+            TestFolders.Delete(outside);
         }
     }
 
     [AvaloniaFact]
     public async Task RefactorDescribesAndAppliesActionsBehindTabAsOneUndo()
     {
-        string folder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-mcp-refactor4-").FullName);
+        string folder = TestFolders.Create("wayfarer-mcp-refactor4-");
         string personFile = Path.Combine(folder, "Person.java");
         string targetFile = Path.Combine(folder, "Calc.java");
         File.WriteAllText(personFile, "class Person {\n    int keep = 1;\n}\n");
@@ -496,7 +496,7 @@ public sealed class McpPhase4Tests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -510,7 +510,7 @@ public sealed class McpPhase4Tests
         try
         {
             window.MavenCentralClient = new MavenCentral(new HttpClient(new FakeMavenHandler()));
-            string localRepo = Directory.CreateTempSubdirectory("wayfarer-m2-").FullName;
+            string localRepo = TestFolders.Create("wayfarer-m2-");
             window.MavenLocalRepository = localRepo;
             try
             {
@@ -591,13 +591,13 @@ public sealed class McpPhase4Tests
             }
             finally
             {
-                Directory.Delete(localRepo, recursive: true);
+                TestFolders.Delete(localRepo);
             }
         }
         finally
         {
             window.Close();
-            Directory.Delete(ideaFolder, recursive: true);
+            TestFolders.Delete(ideaFolder);
         }
 
         // 2. Maven project: library_add updates pom.xml as one Undo step; Idea-only project_structure edits are refused;
@@ -628,11 +628,11 @@ public sealed class McpPhase4Tests
         finally
         {
             mavenWindow.Close();
-            Directory.Delete(mavenFolder, recursive: true);
+            TestFolders.Delete(mavenFolder);
         }
 
         // 3. Untrusted workspace: library_search allowed, library_add & debug_attach refused!
-        string untrusted = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-mcp-untrusted4-").FullName);
+        string untrusted = TestFolders.Create("wayfarer-mcp-untrusted4-");
         File.WriteAllText(Path.Combine(untrusted, "Main.java"), "class Main {}\n");
         WorkspaceTrust.TakeBack(untrusted);
         WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(untrusted));
@@ -677,12 +677,12 @@ public sealed class McpPhase4Tests
         finally
         {
             untrustedWindow.Close();
-            Directory.Delete(untrusted, recursive: true);
+            TestFolders.Delete(untrusted);
         }
 
         // 4. Symlinked .idea/libraries pointing outside workspace is refused on library_add and project_structure(remove_library).
         string linkedIdea = CreateIdeaProject();
-        string outsideLibs = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-outside-libs-").FullName);
+        string outsideLibs = TestFolders.Create("wayfarer-outside-libs-");
         File.WriteAllText(Path.Combine(outsideLibs, "secret.xml"), """
             <component name="libraryTable">
               <library name="secret-lib" type="repository">
@@ -715,8 +715,8 @@ public sealed class McpPhase4Tests
         {
             linkedWindow.Close();
             WorkspaceTrust.TakeBack(linkedIdea);
-            Directory.Delete(linkedIdea, recursive: true);
-            Directory.Delete(outsideLibs, recursive: true);
+            TestFolders.Delete(linkedIdea);
+            TestFolders.Delete(outsideLibs);
         }
     }
 
@@ -875,7 +875,7 @@ public sealed class McpPhase4Tests
             try { if (!liveJvm.HasExited) liveJvm.Kill(entireProcessTree: true); } catch { }
             window.Close();
             WorkspaceTrust.TakeBack(folder);
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -904,7 +904,7 @@ public sealed class McpPhase4Tests
 
     private static string CreateIdeaProject()
     {
-        string folder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-mcp-idea4-").FullName);
+        string folder = TestFolders.Create("wayfarer-mcp-idea4-");
         Directory.CreateDirectory(Path.Combine(folder, ".idea"));
         Directory.CreateDirectory(Path.Combine(folder, "src"));
         Jdk jdk = JdkEnvironment.Current.Registry.All().First();

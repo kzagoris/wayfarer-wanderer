@@ -631,6 +631,11 @@ public sealed class VcsController : IDisposable
                     await ReadOnceAsync(history, again);
                     answered.SetResult();
                 }
+                catch (OperationCanceledException)
+                {
+                    // The folder was left as git read it: no fault, so nothing reports it as the IDE's error.
+                    answered.SetCanceled();
+                }
                 catch (Exception failed)
                 {
                     answered.SetException(failed);

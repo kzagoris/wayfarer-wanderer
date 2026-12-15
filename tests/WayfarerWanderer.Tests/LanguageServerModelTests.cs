@@ -102,7 +102,7 @@ public sealed class LanguageServerModelTests
         Stopwatch clock = Stopwatch.StartNew();
         while (!wanted.Equals(seen) && clock.Elapsed < TimeSpan.FromMinutes(3))
         {
-            await Task.Delay(1000, cancel);
+            await Wait.ForAsync(TimeSpan.FromMilliseconds(1000), "between asks of the language server", cancel);
             seen = await FromJdtAsync(java, snapshot, expected, cancel);
         }
         Assert.True(wanted.Equals(seen), $"JDT LS and the snapshot differ on {module}:\n{wanted.Difference(seen)}");
@@ -191,7 +191,7 @@ public sealed class LanguageServerModelTests
             {
                 return;
             }
-            await Task.Delay(1000, cancel);
+            await Wait.ForAsync(TimeSpan.FromMilliseconds(1000), "between asks of the language server", cancel);
         }
         Assert.Fail(expected ? "The Kotlin server never resolved org.apache.commons.text.WordUtils after the dependency was added."
             : "The Kotlin server still resolved org.apache.commons.text.WordUtils after the dependency was removed.");

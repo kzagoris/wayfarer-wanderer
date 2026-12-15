@@ -139,11 +139,12 @@ public static class FoundPaths
     }
 
     /// <summary>What a path's text names, before or after it is made whole: \\?\ and \\.\ open the device namespace (a
-    /// pipe, a port, a volume, \\?\UNC\ a share), as NT's own \??\ does, which Windows passes on as written; any other two
+    /// pipe, a port, a volume, \\?\UNC\ a share), as NT's own \??\ does, which Windows passes on as written, and \?\ (an
+    /// address's \\?\ with the slash before it taken) names nothing, '?' being in no Windows name; any other two
     /// slashes begin a share's path on Windows, and elsewhere a root the system defines, read as a Windows share's.</summary>
     private static FoundPathRefusal? Form(ReadOnlySpan<char> path)
     {
-        if (OperatingSystem.IsWindows() && path.StartsWith(@"\??\", StringComparison.Ordinal))
+        if (OperatingSystem.IsWindows() && path.StartsWith(@"\?", StringComparison.Ordinal))
         {
             return FoundPathRefusal.Device;
         }

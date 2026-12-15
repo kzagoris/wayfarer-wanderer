@@ -15,13 +15,13 @@ namespace WayfarerWanderer.Tests;
 [Collection(JvmTrustCollection.Name)]
 public sealed class NewProjectDialogTests : IDisposable
 {
-    private readonly string folder = Directory.CreateTempSubdirectory("wayfarer-new-project-dialog-").FullName;
+    private readonly string folder = TestFolders.Create("wayfarer-new-project-dialog-");
 
     public void Dispose()
     {
         try
         {
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
         catch (IOException)
         {
@@ -235,7 +235,7 @@ public sealed class NewProjectDialogTests : IDisposable
             ProjectName = "Shared",
         };
         dialog.Show();
-        await Until(() => dialog.MakesRepository);
+        await Wait.UntilAsync(() => dialog.MakesRepository);
 
         await dialog.CreateAsync();
 
@@ -261,23 +261,12 @@ public sealed class NewProjectDialogTests : IDisposable
         NewProjectDialog dialog = new(outer, folder, repository: new App.Shell.State.RepositoryChoices { Repository = true });
         dialog.Show();
 
-        await Until(() => dialog.RepositoryNote is not null);
+        await Wait.UntilAsync(() => dialog.RepositoryNote is not null);
 
         Assert.False(dialog.MakesRepository);
         Assert.StartsWith("The project goes into the Git repository at ", dialog.RepositoryNote, StringComparison.Ordinal);
         Assert.True(dialog.RepositoryChosen.Repository);
         dialog.Close();
-    }
-
-    /// <summary>Waits, the UI thread turning, until <paramref name="done"/> holds or ten seconds pass.</summary>
-    private static async Task Until(Func<bool> done)
-    {
-        System.Diagnostics.Stopwatch waited = System.Diagnostics.Stopwatch.StartNew();
-        while (!done() && waited.Elapsed < TimeSpan.FromSeconds(10))
-        {
-            await Task.Delay(25, TestContext.Current.CancellationToken);
-            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-        }
     }
 
     [AvaloniaFact]

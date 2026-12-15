@@ -2,7 +2,6 @@ using System.Text.Json;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Media.Imaging;
-using Avalonia.Threading;
 using Passenger.Core;
 using Passenger.Editor;
 using Passenger.Text;
@@ -104,7 +103,7 @@ public sealed class SignpostRulesTests
     {
         TimeSpan delay = EditorWindow.SignpostDelay;
         EditorWindow.SignpostDelay = TimeSpan.FromMilliseconds(30);
-        string folder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-signposts-compact-").FullName);
+        string folder = TestFolders.Create("wayfarer-signposts-compact-");
         string file = Path.Combine(folder, "App.java");
         File.WriteAllText(file, CompactSource);
         WorkspaceTrust.Trust(folder);
@@ -125,8 +124,7 @@ public sealed class SignpostRulesTests
             }));
             window.OpenSource(file);
             int passes = window.SignpostPassesCompleted;
-            await UntilAsync(() => window.SignpostPassesCompleted > passes && window.Editor.RowsAbove.Count > 0,
-                () => "The count never ended: " + string.Join(" | ", Rows(window)), TimeSpan.FromSeconds(30));
+            await Wait.UntilAsync(() => window.SignpostPassesCompleted > passes && window.Editor.RowsAbove.Count > 0);
             Assert.Equal(calls > 0 ? ["0: 1 usage", "9: 1 usage"] : ["9: 1 usage"], Rows(window));
         }
         finally
@@ -134,7 +132,7 @@ public sealed class SignpostRulesTests
             EditorWindow.SignpostDelay = delay;
             window.Close();
             WorkspaceTrust.TakeBack(folder);
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
 
         static int LineOf(JsonElement request) =>
@@ -147,7 +145,7 @@ public sealed class SignpostRulesTests
         Skip = "Set WAYFARER_LANGUAGE_ACCEPTANCE=1 and install JDT LS to count usages in a new IntelliJ starter.")]
     public async Task ANewIntelliJStarterShowsNoCountsOverItsMain()
     {
-        string parent = Directory.CreateTempSubdirectory("wayfarer signposts ").FullName;
+        string parent = TestFolders.Create("wayfarer signposts ");
         ProjectGenerationResult generated = await ProjectGenerator.GenerateAsync(new ProjectGenerationOptions
         {
             ProjectName = "Counted",
@@ -173,8 +171,8 @@ public sealed class SignpostRulesTests
         {
             await window.OpenWorkspaceAsync(root, Cancel);
             window.OpenSource(source);
-            await UntilAsync(() => Rows(window).Contains("12: 1 usage"),
-                () => "helper's one usage was never counted: " + string.Join(" | ", Rows(window)), TimeSpan.FromMinutes(3));
+            await Wait.UntilAsync(() => Rows(window).Contains("12: 1 usage"), "helper's one usage",
+                () => string.Join(" | ", Rows(window)), TimeSpan.FromMinutes(3));
             Assert.Equal(["12: 1 usage"], Rows(window));
             if (Environment.GetEnvironmentVariable("WAYFARER_TEST_OUTPUT") is { Length: > 0 } output)
             {
@@ -187,21 +185,7 @@ public sealed class SignpostRulesTests
             window.Close();
             await ProjectHosts.ReleaseAsync(root);
             WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root) ?? root);
-            try { Directory.Delete(parent, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-        }
-    }
-
-    private static async Task UntilAsync(Func<bool> done, Func<string> failure, TimeSpan limit)
-    {
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        while (!done())
-        {
-            if (clock.Elapsed > limit)
-            {
-                Assert.Fail(failure());
-            }
-            await Task.Delay(20, Cancel);
-            Dispatcher.UIThread.RunJobs();
+            try { TestFolders.Delete(parent); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
 

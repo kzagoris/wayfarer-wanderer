@@ -18,7 +18,7 @@ namespace WayfarerWanderer.Tests;
 /// Symbol, Go to Line:Column, File Structure, Recent Files, and Back and Forward.</summary>
 public sealed class NavigationTests : IDisposable
 {
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-navigation-").FullName);
+    private readonly string root = TestFolders.Create("wayfarer-navigation-");
 
     public NavigationTests()
     {
@@ -34,7 +34,7 @@ public sealed class NavigationTests : IDisposable
     {
         try
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
         catch (IOException)
         {
@@ -316,11 +316,7 @@ public sealed class NavigationTests : IDisposable
     private static async Task<T> Shown<T>(EditorWindow window)
         where T : Control
     {
-        for (int i = 0; i < 200 && window.SearchShown is not T; i++)
-        {
-            await Task.Delay(10);
-            Dispatcher.UIThread.RunJobs();
-        }
+        await Wait.UntilAsync(() => window.SearchShown is T, $"{typeof(T).Name} to show");
         Dispatcher.UIThread.RunJobs();
         return Assert.IsType<T>(window.SearchShown);
     }

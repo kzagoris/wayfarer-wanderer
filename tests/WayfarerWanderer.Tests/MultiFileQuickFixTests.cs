@@ -59,12 +59,12 @@ public sealed class MultiFileQuickFixTests
             Assert.Contains("int added;", File.ReadAllText(other), StringComparison.Ordinal);
 
             await UndoCommandAsync(window);
-            await Settled(() => window.Editor.Document.Snapshot.ToString() == MainSource && File.ReadAllText(other) == OtherSource);
+            await Wait.UntilAsync(() => window.Editor.Document.Snapshot.ToString() == MainSource && File.ReadAllText(other) == OtherSource);
         }
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -104,13 +104,13 @@ public sealed class MultiFileQuickFixTests
             Assert.Contains("Helper helper;", window.Editor.Document.Snapshot.ToString(), StringComparison.Ordinal);
 
             await UndoCommandAsync(window);
-            await Settled(() => !File.Exists(helper) && window.FindOpenDocument(helper) is null
+            await Wait.UntilAsync(() => !File.Exists(helper) && window.FindOpenDocument(helper) is null
                 && window.Editor.Document.Snapshot.ToString() == MainSource);
         }
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -147,14 +147,14 @@ public sealed class MultiFileQuickFixTests
             Assert.Contains("New old;", window.Editor.Document.Snapshot.ToString(), StringComparison.Ordinal);
 
             await UndoCommandAsync(window);
-            await Settled(() => File.Exists(oldFile) && !File.Exists(newFile)
+            await Wait.UntilAsync(() => File.Exists(oldFile) && !File.Exists(newFile)
                 && window.Editor.Document.Snapshot.ToString() == "class Main {\n    Old old;\n}\n");
             Assert.Equal("class Old {}\n", File.ReadAllText(oldFile));
         }
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -183,13 +183,13 @@ public sealed class MultiFileQuickFixTests
             Assert.False(File.Exists(dead));
 
             await UndoCommandAsync(window);
-            await Settled(() => File.Exists(dead));
+            await Wait.UntilAsync(() => File.Exists(dead));
             Assert.Equal("class Dead {}\n", File.ReadAllText(dead));
         }
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -197,7 +197,7 @@ public sealed class MultiFileQuickFixTests
     public async Task AnEditEscapingTheWorkspaceIsRefusedAtParseAndAtApplyEditWithoutTouchingDisk()
     {
         string root = TempRoot();
-        string outsideRoot = Directory.CreateTempSubdirectory("wayfarer-multi-fix-outside-").FullName;
+        string outsideRoot = TestFolders.Create("wayfarer-multi-fix-outside-");
         EditorWindow window = NewWindow();
         try
         {
@@ -218,7 +218,7 @@ public sealed class MultiFileQuickFixTests
             transport.Raise(Json($$"""
                 { "jsonrpc": "2.0", "id": 77, "method": "workspace/applyEdit", "params": { "edit": {{escapeEdit}} } }
                 """));
-            await Settled(() => ResponseOf(transport, 77) is { } response && response.TryGetProperty("result", out _));
+            await Wait.UntilAsync(() => ResponseOf(transport, 77) is { } response && response.TryGetProperty("result", out _));
             JsonElement result = ResponseOf(transport, 77)!.Value.GetProperty("result");
             Assert.False(result.GetProperty("applied").GetBoolean());
             Assert.Contains("outside this folder", result.GetProperty("failureReason").GetString(), StringComparison.Ordinal);
@@ -228,8 +228,8 @@ public sealed class MultiFileQuickFixTests
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
-            Directory.Delete(outsideRoot, true);
+            TestFolders.Delete(root);
+            TestFolders.Delete(outsideRoot);
         }
     }
 
@@ -265,7 +265,7 @@ public sealed class MultiFileQuickFixTests
                         lastReason = result.TryGetProperty("failureReason", out JsonElement why) ? why.GetString() : null;
                         break;
                     }
-                    await Task.Delay(10, cancel);
+                    await Wait.ForAsync(TimeSpan.FromMilliseconds(10), "between looks at the edit's answer", cancel);
                     Dispatcher.UIThread.RunJobs();
                 }
                 return null;
@@ -295,7 +295,7 @@ public sealed class MultiFileQuickFixTests
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -328,7 +328,7 @@ public sealed class MultiFileQuickFixTests
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -348,7 +348,7 @@ public sealed class MultiFileQuickFixTests
             Assert.Null(window.PreviewWorkspaceEdit);
 
             Task<bool> applying = window.ApplyQuickFixAsync(fix);
-            await Settled(() => window.Asking is not null && window.WorkspaceEditPreviewShown is not null);
+            await Wait.UntilAsync(() => window.Asking is not null && window.WorkspaceEditPreviewShown is not null);
             Assert.Contains(window.WorkspaceEditPreviewShown!.Files, f => f.Action == "Modified");
             string shown = string.Join("\n", window.Asking!.GetLogicalDescendants().OfType<TextBlock>().Select(t => t.Text));
             Assert.Contains("Main.java", shown, StringComparison.Ordinal);
@@ -366,7 +366,7 @@ public sealed class MultiFileQuickFixTests
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -401,17 +401,17 @@ public sealed class MultiFileQuickFixTests
             Assert.Contains(seen!.Files, f => f.Action == "Modified" && f.Display.Contains("Helper.java", StringComparison.Ordinal));
 
             await UndoCommandAsync(window);
-            await Settled(() => File.ReadAllText(helper) == "class Helper {\n    int old;\n}\n"
+            await Wait.UntilAsync(() => File.ReadAllText(helper) == "class Helper {\n    int old;\n}\n"
                 && window.Editor.Document.Snapshot.ToString() == MainSource);
 
             await RedoCommandAsync(window);
-            await Settled(() => File.ReadAllText(helper) == "class Helper { int added; }\n"
+            await Wait.UntilAsync(() => File.ReadAllText(helper) == "class Helper { int added; }\n"
                 && window.Editor.Document.Snapshot.ToString().Contains("Helper helper;", StringComparison.Ordinal));
         }
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -449,18 +449,18 @@ public sealed class MultiFileQuickFixTests
             Assert.Contains("New old;", window.Editor.Document.Snapshot.ToString(), StringComparison.Ordinal);
 
             await UndoCommandAsync(window);
-            await Settled(() => File.Exists(oldFile) && File.ReadAllText(newFile) == "class New { int dest; }\n"
+            await Wait.UntilAsync(() => File.Exists(oldFile) && File.ReadAllText(newFile) == "class New { int dest; }\n"
                 && window.Editor.Document.Snapshot.ToString() == mainText);
             Assert.Equal("class Old {}\n", File.ReadAllText(oldFile));
 
             await RedoCommandAsync(window);
-            await Settled(() => !File.Exists(oldFile) && File.ReadAllText(newFile) == "class Old {}\n"
+            await Wait.UntilAsync(() => !File.Exists(oldFile) && File.ReadAllText(newFile) == "class Old {}\n"
                 && window.Editor.Document.Snapshot.ToString().Contains("New old;", StringComparison.Ordinal));
         }
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -488,7 +488,7 @@ public sealed class MultiFileQuickFixTests
             transport.Raise(Json($$"""
                 { "jsonrpc": "2.0", "id": 78, "method": "workspace/applyEdit", "params": { "edit": {{deleteEdit}} } }
                 """));
-            await Settled(() => ResponseOf(transport, 78) is { } response && response.TryGetProperty("result", out _));
+            await Wait.UntilAsync(() => ResponseOf(transport, 78) is { } response && response.TryGetProperty("result", out _));
             JsonElement result = ResponseOf(transport, 78)!.Value.GetProperty("result");
             Assert.False(result.GetProperty("applied").GetBoolean());
             Assert.Contains("binary", result.GetProperty("failureReason").GetString(), StringComparison.Ordinal);
@@ -497,7 +497,7 @@ public sealed class MultiFileQuickFixTests
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -529,7 +529,7 @@ public sealed class MultiFileQuickFixTests
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -588,7 +588,7 @@ public sealed class MultiFileQuickFixTests
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -596,7 +596,7 @@ public sealed class MultiFileQuickFixTests
     public async Task SymlinkedPathsThatEscapeOrDangleAreRefused()
     {
         string root = TempRoot();
-        string outsideRoot = Directory.CreateTempSubdirectory("wayfarer-multi-fix-link-").FullName;
+        string outsideRoot = TestFolders.Create("wayfarer-multi-fix-link-");
         EditorWindow window = NewWindow();
         try
         {
@@ -625,8 +625,8 @@ public sealed class MultiFileQuickFixTests
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
-            Directory.Delete(outsideRoot, true);
+            TestFolders.Delete(root);
+            TestFolders.Delete(outsideRoot);
         }
     }
 
@@ -648,13 +648,13 @@ public sealed class MultiFileQuickFixTests
         }
         finally
         {
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     // ---- helpers ---------------------------------------------------------------------------------------------
 
-    private static string TempRoot() => Directory.CreateTempSubdirectory("wayfarer-multi-fix-").FullName;
+    private static string TempRoot() => TestFolders.Create("wayfarer-multi-fix-");
 
     /// <summary>Makes writing <paramref name="file"/> fail from here on: its folder takes no new files off
     /// Windows, the file itself is read-only on Windows.</summary>
@@ -742,7 +742,7 @@ public sealed class MultiFileQuickFixTests
     {
         window.Editor.Focus();
         window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, null);
-        await Settled(() => window.Asking is not null);
+        await Wait.UntilAsync(() => window.Asking is not null);
         Button undo = Buttons(window.Asking!).First(b => Equals(b.Content, "Undo"));
         undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Dispatcher.UIThread.RunJobs();
@@ -753,20 +753,10 @@ public sealed class MultiFileQuickFixTests
     {
         window.Editor.Focus();
         Assert.True(window.UndoThere(redo: true), window.StatusText);
-        await Settled(() => window.Asking is not null);
+        await Wait.UntilAsync(() => window.Asking is not null);
         Button redo = Buttons(window.Asking!).First(b => Equals(b.Content, "Redo"));
         redo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Dispatcher.UIThread.RunJobs();
     }
 
-    /// <summary>Waits, running the window's work, until a condition holds; fails after three seconds.</summary>
-    private static async Task Settled(Func<bool> holds)
-    {
-        for (int i = 0; i < 300 && !holds(); i++)
-        {
-            await Task.Delay(10, Cancel);
-            Dispatcher.UIThread.RunJobs();
-        }
-        Assert.True(holds());
-    }
 }

@@ -31,8 +31,8 @@ public sealed class DropsAndFoldsTests : IDisposable
 {
     private const string Xml = "<root>\n  <a>\n    one\n  </a>\n  <b>\n    two\n  </b>\n</root>\n";
 
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-drops-").FullName);
-    private readonly string state = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-drops-state-").FullName);
+    private readonly string root = TestFolders.Create("wayfarer-drops-");
+    private readonly string state = TestFolders.Create("wayfarer-drops-state-");
     private readonly Dictionary<string, string> written = new(PathNames.Comparer);
 
     private string Write(string name, string text)
@@ -46,7 +46,7 @@ public sealed class DropsAndFoldsTests : IDisposable
 
     private string OtherFolder(string name)
     {
-        string folder = PathNames.Canonical(Directory.CreateTempSubdirectory($"wayfarer-drops-{name}-").FullName);
+        string folder = TestFolders.Create($"wayfarer-drops-{name}-");
         File.WriteAllText(Path.Combine(folder, "pom.xml"), "<project />\n");
         return folder;
     }
@@ -57,7 +57,7 @@ public sealed class DropsAndFoldsTests : IDisposable
         {
             try
             {
-                Directory.Delete(folder, recursive: true);
+                TestFolders.Delete(folder);
             }
             catch (IOException)
             {
@@ -134,20 +134,6 @@ public sealed class DropsAndFoldsTests : IDisposable
         }
     }
 
-    private static async Task Until(Func<bool> holds, string what, Func<string>? now = null)
-    {
-        for (int i = 0; i < 600; i++)
-        {
-            Dispatcher.UIThread.RunJobs();
-            if (holds())
-            {
-                return;
-            }
-            await Task.Delay(25);
-        }
-        Assert.Fail($"Timed out waiting for {what}{now?.Invoke()}");
-    }
-
     // Drops
 
     [AvaloniaFact]
@@ -173,14 +159,14 @@ public sealed class DropsAndFoldsTests : IDisposable
                 return Task.FromResult(ProjectTrustDecision.Cancel);
             };
             await DropAsync(window, window.Editor, three, other);
-            await Until(() => asked == 1, "the folder's trust question");
+            await Wait.UntilAsync(() => asked == 1, "the folder's trust question");
             Assert.Equal(root, window.Session!.Root);
             Assert.Equal(three, window.SourcePath);
 
             // Trusted, the same drop opens the folder as the workspace.
             window.TrustPromptRunner = _ => Task.FromResult(ProjectTrustDecision.TrustProject);
             await DropAsync(window, window.Editor, other);
-            await Until(() => window.Session is not null && PathNames.Same(window.Session.Root, other), "the dropped folder to open");
+            await Wait.UntilAsync(() => window.Session is not null && PathNames.Same(window.Session.Root, other), "the dropped folder to open");
             Assert.True(window.Session!.IsTrusted);
         }
         finally
@@ -200,7 +186,7 @@ public sealed class DropsAndFoldsTests : IDisposable
         {
             window.TrustAndKeep(other);
             await DropAsync(window, window.Editor, file, other);
-            await Until(() => PathNames.Same(window.Session?.Root ?? "", other) && window.SourcePath == file,
+            await Wait.UntilAsync(() => PathNames.Same(window.Session?.Root ?? "", other) && window.SourcePath == file,
                 "the dropped folder to open and the dropped file to open in it");
             Assert.Contains(window.EditorTabs.Tabs, t => PathNames.Same(t.Document.Path, file));
         }
@@ -221,7 +207,7 @@ public sealed class DropsAndFoldsTests : IDisposable
             Assert.True(window.Welcome.IsVisible);
             window.TrustPromptRunner = _ => Task.FromResult(ProjectTrustDecision.TrustProject);
             await DropAsync(window, window.Welcome, other);
-            await Until(() => window.Session is not null && PathNames.Same(window.Session.Root, other), "the folder dropped on Welcome to open");
+            await Wait.UntilAsync(() => window.Session is not null && PathNames.Same(window.Session.Root, other), "the folder dropped on Welcome to open");
             Assert.False(window.Welcome.IsVisible);
             // One interactive open at a time: the second drop waits for the first's import to settle.
             await window.WorkspaceOpened.WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
@@ -229,7 +215,7 @@ public sealed class DropsAndFoldsTests : IDisposable
             // A build file Open accepts as a project acts as Open does: its folder opens.
             string second = OtherFolder("buildfile");
             await DropAsync(window, window.Editor, Path.Combine(second, "pom.xml"));
-            await Until(() => window.Session is not null && PathNames.Same(window.Session.Root, second), "the build file's folder to open",
+            await Wait.UntilAsync(() => window.Session is not null && PathNames.Same(window.Session.Root, second), "the build file's folder to open",
                 () => $" (status: {window.StatusText}, asking open project: {window.AskingOpenProject is not null}, asking unsaved: {window.AskingUnsaved is not null})");
             Assert.Null(window.EditorTabs.Tabs.FirstOrDefault(t => PathNames.Same(t.Document.Path, Path.Combine(second, "pom.xml"))));
         }
@@ -319,22 +305,22 @@ public sealed class DropsAndFoldsTests : IDisposable
             window.TerminalPanel.Shell = ("/bin/sh", []);
             window.ToolDock.Show(ToolWindowIds.Terminal);
             window.UpdateLayout();
-            await Until(() => window.TerminalPanel.Active is not null, "a terminal session");
+            await Wait.UntilAsync(() => window.TerminalPanel.Active is not null, "a terminal session");
             Passenger.Terminal.TerminalSession shell = window.TerminalPanel.Active!;
-            await Until(() => shell.IsRunning, "the terminal's shell to start");
+            await Wait.UntilAsync(() => shell.IsRunning, "the terminal's shell to start");
             shell.Write("echo dropmarker42\r");
-            await Until(() => shell.Screen.ScreenText().Contains("dropmarker42", StringComparison.Ordinal),
+            await Wait.UntilAsync(() => shell.Screen.ScreenText().Contains("dropmarker42", StringComparison.Ordinal),
                 $"typed text to reach the shell (running={shell.IsRunning}):\n{shell.Screen.ScreenText()}");
             // printf, as some systems' basename quotes what it prints.
             shell.Write("printf '<%s>\\n' ");
-            await Until(() => shell.Screen.ScreenText().Contains("printf", StringComparison.Ordinal),
+            await Wait.UntilAsync(() => shell.Screen.ScreenText().Contains("printf", StringComparison.Ordinal),
                 $"the typed prefix to echo:\n{shell.Screen.ScreenText()}");
             DataTransfer data = await DataForAsync(window, [dropped]);
             Assert.True(DataTransferExtensions.Contains(data, DataFormat.File), "the dropped file made no file data");
             DragEventArgs droppedArgs = RaiseDrag(window.TerminalPanel.View, DragDrop.DropEvent, data);
             Assert.True(droppedArgs.Handled, "the window's drop handler never saw the terminal drop");
             shell.Write("\r");
-            await Until(() => shell.Screen.ScreenText().Split('\n').Any(line => line.Trim() == $"<{dropped}>"),
+            await Wait.UntilAsync(() => shell.Screen.ScreenText().Split('\n').Any(line => line.Trim() == $"<{dropped}>"),
                 "the dropped file's name read as it is", () => $":\n{shell.Screen.ScreenText()}");
             Assert.False(File.Exists(Path.Combine(root, "ran")), "The command in the dropped file's name ran");
         }
@@ -359,11 +345,11 @@ public sealed class DropsAndFoldsTests : IDisposable
             window.TerminalPanel.Shell = ("/bin/sh", []);
             window.ToolDock.Show(ToolWindowIds.Terminal);
             window.UpdateLayout();
-            await Until(() => window.TerminalPanel.Active is not null, "a terminal session");
+            await Wait.UntilAsync(() => window.TerminalPanel.Active is not null, "a terminal session");
             Passenger.Terminal.TerminalSession shell = window.TerminalPanel.Active!;
-            await Until(() => shell.IsRunning, "the terminal's shell to start");
+            await Wait.UntilAsync(() => shell.IsRunning, "the terminal's shell to start");
             shell.Write("printf '<%s>\\n' ");
-            await Until(() => shell.Screen.ScreenText().Contains("printf", StringComparison.Ordinal),
+            await Wait.UntilAsync(() => shell.Screen.ScreenText().Contains("printf", StringComparison.Ordinal),
                 $"the typed prefix to echo:\n{shell.Screen.ScreenText()}");
 
             // The name's line break would run its second line as a command in a terminal without bracketed
@@ -382,10 +368,10 @@ public sealed class DropsAndFoldsTests : IDisposable
             // Enter submits only the printf typed before the drop, and a further command drains whatever the
             // shell was fed before it: still nothing has run.
             shell.Write("\r");
-            await Until(() => shell.Screen.ScreenText().Split('\n').Any(line => line.Trim() == "<>"),
+            await Wait.UntilAsync(() => shell.Screen.ScreenText().Split('\n').Any(line => line.Trim() == "<>"),
                 "the pre-typed printf to run on Enter", () => $":\n{shell.Screen.ScreenText()}");
             shell.Write("echo control-done42\r");
-            await Until(() => shell.Screen.ScreenText().Contains("control-done42", StringComparison.Ordinal),
+            await Wait.UntilAsync(() => shell.Screen.ScreenText().Contains("control-done42", StringComparison.Ordinal),
                 "the draining command to run", () => $":\n{shell.Screen.ScreenText()}");
             Assert.False(File.Exists(marker), "The command in the dropped file's name ran");
         }
@@ -479,7 +465,7 @@ public sealed class DropsAndFoldsTests : IDisposable
         try
         {
             window.OpenSource(file);
-            await Until(() => window.Editor.FoldRegions.Count == 3, "the XML folds to be found");
+            await Wait.UntilAsync(() => window.Editor.FoldRegions.Count == 3, "the XML folds to be found");
             Assert.All(window.Editor.FoldRegions, r => Assert.False(r.Folded));
 
             SetFolded(window, "...</b>", folded: true);
@@ -487,7 +473,7 @@ public sealed class DropsAndFoldsTests : IDisposable
             Assert.Null(window.SourcePath);
 
             window.OpenSource(file);
-            await Until(() => window.Editor.FoldRegions.Count == 3, "the XML folds to be found again");
+            await Wait.UntilAsync(() => window.Editor.FoldRegions.Count == 3, "the XML folds to be found again");
             Assert.True(Named(window, "...</b>").Folded);
             Assert.False(Named(window, "...</a>").Folded);
             Assert.False(Named(window, "...</root>").Folded);
@@ -498,12 +484,12 @@ public sealed class DropsAndFoldsTests : IDisposable
         }
 
         // After a restart: a new window over the same kept state opens it folded as it closed.
-        await Until(() => File.Exists(FoldsFile(root)), "the folds to be kept at close");
+        await Wait.UntilAsync(() => File.Exists(FoldsFile(root)), "the folds to be kept at close");
         EditorWindow again = await OpenWindowAsync(root);
         try
         {
             again.OpenSource(file);
-            await Until(() => again.Editor.FoldRegions.Count == 3, "the XML folds after a restart");
+            await Wait.UntilAsync(() => again.Editor.FoldRegions.Count == 3, "the XML folds after a restart");
             Assert.True(Named(again, "...</b>").Folded);
             Assert.False(Named(again, "...</a>").Folded);
         }
@@ -522,18 +508,18 @@ public sealed class DropsAndFoldsTests : IDisposable
         foreach (EditorWindow window in new[] { first, second })
         {
             window.OpenSource(file);
-            await Until(() => window.Editor.FoldRegions.Count == 3, "the XML folds to be found");
+            await Wait.UntilAsync(() => window.Editor.FoldRegions.Count == 3, "the XML folds to be found");
         }
         SetFolded(first, "...</b>", folded: true);
         first.Close();
-        await Until(() => File.Exists(FoldsFile(root)), "the first window's folds to be kept");
+        await Wait.UntilAsync(() => File.Exists(FoldsFile(root)), "the first window's folds to be kept");
         second.Close();
 
         EditorWindow again = await OpenWindowAsync(root);
         try
         {
             again.OpenSource(file);
-            await Until(() => again.Editor.FoldRegions.Count == 3, "the XML folds again");
+            await Wait.UntilAsync(() => again.Editor.FoldRegions.Count == 3, "the XML folds again");
             Assert.True(Named(again, "...</b>").Folded);
         }
         finally
@@ -551,7 +537,7 @@ public sealed class DropsAndFoldsTests : IDisposable
         try
         {
             window.OpenSource(file);
-            await Until(() => window.Editor.FoldRegions.Count == 3, "the XML folds to be found");
+            await Wait.UntilAsync(() => window.Editor.FoldRegions.Count == 3, "the XML folds to be found");
             SetFolded(window, "...</a>", folded: true);
 
             await window.OpenWorkspaceAsync(other, TestContext.Current.CancellationToken);
@@ -559,7 +545,7 @@ public sealed class DropsAndFoldsTests : IDisposable
             await window.OpenWorkspaceAsync(root, TestContext.Current.CancellationToken);
 
             window.OpenSource(file);
-            await Until(() => window.Editor.FoldRegions.Count == 3, "the XML folds after switching back");
+            await Wait.UntilAsync(() => window.Editor.FoldRegions.Count == 3, "the XML folds after switching back");
             Assert.True(Named(window, "...</a>").Folded);
             Assert.False(Named(window, "...</b>").Folded);
         }
@@ -578,7 +564,7 @@ public sealed class DropsAndFoldsTests : IDisposable
         try
         {
             window.OpenSource(file);
-            await Until(() => window.Editor.FoldRegions.Count == 3, "the XML folds to be found");
+            await Wait.UntilAsync(() => window.Editor.FoldRegions.Count == 3, "the XML folds to be found");
             FoldRegion a = Named(window, "...</a>");
             window.Editor.Selections = SelectionSet.Single(new Selection(a.Start, a.End));
             Assert.True(window.RunFromMenu(AppActions.CollapseSelection));
@@ -586,14 +572,14 @@ public sealed class DropsAndFoldsTests : IDisposable
 
             Assert.True(window.CloseTab(window.EditorTabs.Active!));
             window.OpenSource(file);
-            await Until(() => window.Editor.FoldRegions.Count(r => r.Kind == FoldKind.Own) == 1, "the own fold to return");
+            await Wait.UntilAsync(() => window.Editor.FoldRegions.Count(r => r.Kind == FoldKind.Own) == 1, "the own fold to return");
             Assert.Contains(window.Editor.FoldRegions, r => r is { Kind: FoldKind.Own, Folded: true });
 
             // Unfolded, it is let go: closing and reopening leaves it open (gone).
             window.Editor.SetFoldRegions([.. window.Editor.FoldRegions.Select(r => r.Kind == FoldKind.Own ? r with { Folded = false } : r)]);
             Assert.True(window.CloseTab(window.EditorTabs.Active!));
             window.OpenSource(file);
-            await Until(() => window.Editor.FoldRegions.Any(r => r.Placeholder == "...</a>"), "the XML folds again");
+            await Wait.UntilAsync(() => window.Editor.FoldRegions.Any(r => r.Placeholder == "...</a>"), "the XML folds again");
             Assert.DoesNotContain(window.Editor.FoldRegions, r => r.Kind == FoldKind.Own && r.Folded);
         }
         finally
@@ -610,7 +596,7 @@ public sealed class DropsAndFoldsTests : IDisposable
         try
         {
             window.OpenSource(file);
-            await Until(() => window.Editor.FoldRegions.Count == 3, "the XML folds to be found");
+            await Wait.UntilAsync(() => window.Editor.FoldRegions.Count == 3, "the XML folds to be found");
             SetFolded(window, "...</a>", folded: true);
             SetFolded(window, "...</b>", folded: true);
             SetFolded(window, "...</root>", folded: true);
@@ -620,7 +606,7 @@ public sealed class DropsAndFoldsTests : IDisposable
             // longer stand where they stood and are dropped rather than fold the wrong lines; <a> still stands.
             File.WriteAllText(file, Xml.Replace("two\n", "two!\n", StringComparison.Ordinal));
             window.OpenSource(file);
-            await Until(() => window.Editor.FoldRegions.Count == 3, "the changed file's folds");
+            await Wait.UntilAsync(() => window.Editor.FoldRegions.Count == 3, "the changed file's folds");
             Assert.True(Named(window, "...</a>").Folded);
             Assert.False(Named(window, "...</b>").Folded);
             Assert.False(Named(window, "...</root>").Folded);
@@ -645,7 +631,7 @@ public sealed class DropsAndFoldsTests : IDisposable
                     ? TestLanguageSession.Json("[{\"startLine\":0,\"startCharacter\":0,\"endLine\":4,\"endCharacter\":1},{\"startLine\":1,\"startCharacter\":4,\"endLine\":3,\"endCharacter\":5}]")
                     : null));
             window.OpenSource(file);
-            await Until(() => window.Editor.FoldRegions.Count == 2, "the server's folds");
+            await Wait.UntilAsync(() => window.Editor.FoldRegions.Count == 2, "the server's folds");
             FoldRegion method = window.Editor.FoldRegions.MaxBy(r => r.Start)!;
             window.Editor.SetFoldRegions([.. window.Editor.FoldRegions.Select(r => (r.Start, r.End) == (method.Start, method.End) ? r with { Folded = true } : r)]);
             Assert.True(window.CloseTab(window.EditorTabs.Active!));
@@ -665,7 +651,7 @@ public sealed class DropsAndFoldsTests : IDisposable
                 return TestLanguageSession.Json("[{\"startLine\":0,\"startCharacter\":0,\"endLine\":4,\"endCharacter\":1},{\"startLine\":1,\"startCharacter\":4,\"endLine\":3,\"endCharacter\":5}]");
             });
             window.OpenSource(file);
-            await Until(() => entered.Task.IsCompleted, "the late server to be asked");
+            await Wait.UntilAsync(() => entered.Task.IsCompleted, "the late server to be asked");
             TextSnapshot snapshot = window.Editor.Document.Snapshot;
             window.Editor.Selections = SelectionSet.Single(new Selection(snapshot.GetLineStart(2), snapshot.GetLine(2).End));
             Assert.True(window.RunFromMenu(AppActions.CollapseSelection));
@@ -673,7 +659,7 @@ public sealed class DropsAndFoldsTests : IDisposable
 
             gate.SetResult();
             window.OpenSource(file);
-            await Until(() => window.Editor.FoldRegions.Count(r => r.Kind != FoldKind.Own) == 2, "the late answer to land");
+            await Wait.UntilAsync(() => window.Editor.FoldRegions.Count(r => r.Kind != FoldKind.Own) == 2, "the late answer to land");
             FoldRegion folded = window.Editor.FoldRegions.First(r => r.Kind != FoldKind.Own && r.Start == method.Start);
             Assert.True(folded.Folded);
             Assert.Contains(window.Editor.FoldRegions, r => r.Kind == FoldKind.Own && r.Folded);
@@ -698,7 +684,7 @@ public sealed class DropsAndFoldsTests : IDisposable
                     ? TestLanguageSession.Json("[{\"startLine\":0,\"startCharacter\":0,\"endLine\":4,\"endCharacter\":1},{\"startLine\":1,\"startCharacter\":4,\"endLine\":3,\"endCharacter\":5}]")
                     : null));
             window.OpenSource(file);
-            await Until(() => window.Editor.FoldRegions.Count == 2, "the server's folds");
+            await Wait.UntilAsync(() => window.Editor.FoldRegions.Count == 2, "the server's folds");
             TextSnapshot snapshot = window.Editor.Document.Snapshot;
             window.Editor.Selections = SelectionSet.Single(new Selection(snapshot.GetLineStart(2), snapshot.GetLine(2).End));
             Assert.True(window.RunFromMenu(AppActions.CollapseSelection));
@@ -720,12 +706,12 @@ public sealed class DropsAndFoldsTests : IDisposable
                 return TestLanguageSession.Json("[{\"startLine\":0,\"startCharacter\":0,\"endLine\":4,\"endCharacter\":1},{\"startLine\":1,\"startCharacter\":4,\"endLine\":3,\"endCharacter\":5}]");
             });
             window.OpenSource(file);
-            await Until(() => entered.Task.IsCompleted, "the late server to be asked");
-            await Until(() => window.Editor.FoldRegions.Any(r => r is { Kind: FoldKind.Own, Folded: true }), "the kept own fold laid at once");
+            await Wait.UntilAsync(() => entered.Task.IsCompleted, "the late server to be asked");
+            await Wait.UntilAsync(() => window.Editor.FoldRegions.Any(r => r is { Kind: FoldKind.Own, Folded: true }), "the kept own fold laid at once");
             window.Editor.SetFoldRegions([.. window.Editor.FoldRegions.Select(r => r.Kind == FoldKind.Own ? r with { Folded = false } : r)]);
 
             gate.SetResult();
-            await Until(() => window.Editor.FoldRegions.Count(r => r.Kind != FoldKind.Own) == 2, "the late answer to land");
+            await Wait.UntilAsync(() => window.Editor.FoldRegions.Count(r => r.Kind != FoldKind.Own) == 2, "the late answer to land");
             Assert.DoesNotContain(window.Editor.FoldRegions, r => r is { Kind: FoldKind.Own, Folded: true });
         }
         finally
@@ -742,7 +728,7 @@ public sealed class DropsAndFoldsTests : IDisposable
         try
         {
             window.OpenSource(file);
-            await Until(() => window.Editor.FoldRegions.Count == 3, "the XML folds to be found");
+            await Wait.UntilAsync(() => window.Editor.FoldRegions.Count == 3, "the XML folds to be found");
             Assert.True(window.RunFromMenu(AppActions.SplitRight));
             SetFolded(window, "...</b>", folded: true);
 
@@ -758,7 +744,7 @@ public sealed class DropsAndFoldsTests : IDisposable
             Assert.Equal(renamed, window.SourcePath);
             Assert.True(window.CloseTab(window.EditorTabs.Active!));
             window.OpenSource(renamed);
-            await Until(() => window.Editor.FoldRegions.Count == 3, "the renamed file's folds");
+            await Wait.UntilAsync(() => window.Editor.FoldRegions.Count == 3, "the renamed file's folds");
             Assert.True(Named(window, "...</b>").Folded);
         }
         finally
@@ -770,7 +756,7 @@ public sealed class DropsAndFoldsTests : IDisposable
     [AvaloniaFact]
     public void FoldMemoryKeepsOnlyTheLatestFilesAndWritesThemWithTheFolderState()
     {
-        string folder = Directory.CreateTempSubdirectory("wayfarer-folds-memory-").FullName;
+        string folder = TestFolders.Create("wayfarer-folds-memory-");
         try
         {
             FoldMemory memory = new();
@@ -794,7 +780,7 @@ public sealed class DropsAndFoldsTests : IDisposable
         }
         finally
         {
-            Directory.Delete(folder, true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -864,7 +850,7 @@ public sealed class DropsAndFoldsTests : IDisposable
     [Fact]
     public void TwoWindowsOnOneFolderMergeTheirFoldsRatherThanOverwriteThem()
     {
-        string folder = Directory.CreateTempSubdirectory("wayfarer-folds-merge-").FullName;
+        string folder = TestFolders.Create("wayfarer-folds-merge-");
         try
         {
             string x = Path.Combine(root, "X.xml"), y = Path.Combine(root, "Y.xml"), moved = Path.Combine(root, "Y2.xml");
@@ -894,14 +880,14 @@ public sealed class DropsAndFoldsTests : IDisposable
         }
         finally
         {
-            Directory.Delete(folder, true);
+            TestFolders.Delete(folder);
         }
     }
 
     [Fact]
     public void AWindowThatChangedNoFoldsDoesNotOverwriteAnotherWindowsKeptFolds()
     {
-        string folder = Directory.CreateTempSubdirectory("wayfarer-folds-unchanged-").FullName;
+        string folder = TestFolders.Create("wayfarer-folds-unchanged-");
         try
         {
             string x = Path.Combine(root, "X.xml");
@@ -929,7 +915,7 @@ public sealed class DropsAndFoldsTests : IDisposable
         }
         finally
         {
-            Directory.Delete(folder, true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -942,12 +928,12 @@ public sealed class DropsAndFoldsTests : IDisposable
         try
         {
             window.OpenSource(file);
-            await Until(() => window.Editor.FoldRegions.Count == 3, "the XML folds to be found");
+            await Wait.UntilAsync(() => window.Editor.FoldRegions.Count == 3, "the XML folds to be found");
             SetFolded(window, "...</a>", folded: true);
             // Captured after the pause, not on the keystroke that brought the folds change.
             Assert.Equal(1, window.FoldsPendingCapture);
-            await Until(() => window.FoldsPendingCapture == 0, "the folds to be captured after the pause");
-            await Until(() => File.Exists(FoldsFile(root))
+            await Wait.UntilAsync(() => window.FoldsPendingCapture == 0, "the folds to be captured after the pause");
+            await Wait.UntilAsync(() => File.Exists(FoldsFile(root))
                 && JsonSerializer.Deserialize<KeptFolds[]>(File.ReadAllText(FoldsFile(root)), StateFile.Options)!
                     .Any(f => PathNames.Same(f.Path, file)), "the captured folds to be written");
 
@@ -956,7 +942,7 @@ public sealed class DropsAndFoldsTests : IDisposable
             Assert.Equal(1, window.FoldsPendingCapture);
             window.Close();
             closed = true;
-            await Until(() => window.Session is null, "the session to be let go of");
+            await Wait.UntilAsync(() => window.Session is null, "the session to be let go of");
             Pump();
             KeptFolds[] keptFolds = JsonSerializer.Deserialize<KeptFolds[]>(
                 File.ReadAllText(FoldsFile(root)), StateFile.Options)!;
@@ -984,7 +970,7 @@ public sealed class DropsAndFoldsTests : IDisposable
                     ? TestLanguageSession.Json("[{\"startLine\":0,\"startCharacter\":0,\"endLine\":4,\"endCharacter\":1},{\"startLine\":1,\"startCharacter\":4,\"endLine\":3,\"endCharacter\":5}]")
                     : null));
             window.OpenSource(file);
-            await Until(() => window.Editor.FoldRegions.Count == 2, "the server's folds");
+            await Wait.UntilAsync(() => window.Editor.FoldRegions.Count == 2, "the server's folds");
             TextSnapshot snapshot = window.Editor.Document.Snapshot;
             window.Editor.Selections = SelectionSet.Single(new Selection(snapshot.GetLineStart(2), snapshot.GetLine(2).End));
             Assert.True(window.RunFromMenu(AppActions.CollapseSelection));
@@ -1003,14 +989,14 @@ public sealed class DropsAndFoldsTests : IDisposable
                 return TestLanguageSession.Json("[{\"startLine\":0,\"startCharacter\":0,\"endLine\":4,\"endCharacter\":1},{\"startLine\":1,\"startCharacter\":4,\"endLine\":3,\"endCharacter\":5}]");
             });
             window.OpenSource(file);
-            await Until(() => entered.Task.IsCompleted, "the slow server to be asked");
+            await Wait.UntilAsync(() => entered.Task.IsCompleted, "the slow server to be asked");
             // Laid at once, server or none, and closing before its first answer keeps them.
             Assert.Contains(window.Editor.FoldRegions, r => r is { Kind: FoldKind.Own, Folded: true });
             Assert.True(window.CloseTab(window.EditorTabs.Active!));
 
             gate.SetResult();
             window.OpenSource(file);
-            await Until(() => window.Editor.FoldRegions.Count(r => r.Kind != FoldKind.Own) == 2, "the late answer to land");
+            await Wait.UntilAsync(() => window.Editor.FoldRegions.Count(r => r.Kind != FoldKind.Own) == 2, "the late answer to land");
             Assert.Contains(window.Editor.FoldRegions, r => r is { Kind: FoldKind.Own, Folded: true });
         }
         finally

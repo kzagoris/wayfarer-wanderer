@@ -9,9 +9,9 @@ namespace WayfarerWanderer.Tests;
 /// JDK table by the order the golden <c>jdk-resolution.json</c> sets, which the host's tests read too.</summary>
 public sealed class ProjectJdkTests : IDisposable
 {
-    private readonly string root = Directory.CreateTempSubdirectory("wayfarer-project-jdk-").FullName;
+    private readonly string root = TestFolders.Create("wayfarer-project-jdk-");
 
-    public void Dispose() => Directory.Delete(root, recursive: true);
+    public void Dispose() => TestFolders.Delete(root);
 
     public static TheoryData<string> GoldenCases()
     {

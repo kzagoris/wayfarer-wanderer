@@ -19,7 +19,7 @@ namespace WayfarerWanderer.Tests;
 /// a word's places lit by a double click, Ctrl+click's links and declarations, and Read as Text.</summary>
 public sealed class EditorNavigationTests : IDisposable
 {
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-editor-navigation-").FullName);
+    private readonly string root = TestFolders.Create("wayfarer-editor-navigation-");
     private readonly string main;
     private readonly string service;
 
@@ -34,7 +34,7 @@ public sealed class EditorNavigationTests : IDisposable
     {
         try
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
         catch (IOException)
         {
@@ -113,7 +113,7 @@ public sealed class EditorNavigationTests : IDisposable
             window.NavigationBar.ShowOutline(main, EditorWindow.DocumentSymbols(JsonDocument.Parse(MainOutline).RootElement, main));
             Assert.True(window.NavigationBar.Bar.IsVisible);
             window.Editor.GoTo(new TextPosition(6, 8));
-            await Settled(window, () => window.NavigationBar.Shown.Count == 3);
+            await Wait.UntilAsync(() => window.NavigationBar.Shown.Count == 3);
             Assert.Equal(["demo", "Main", "run()"], window.NavigationBar.Shown);
             Assert.True(window.NavigationBar.NamesOutline);
             Assert.Equal(["java", "demo", "Main.java"], window.Breadcrumbs);
@@ -128,7 +128,7 @@ public sealed class EditorNavigationTests : IDisposable
             list.Selected = list.Rows[0];
             list.Choose();
             Assert.Equal(new TextPosition(3, 8), window.Editor.CaretPosition);
-            await Settled(window, () => window.NavigationBar.Shown.Count == 3 && window.NavigationBar.Shown[2] == "count");
+            await Wait.UntilAsync(() => window.NavigationBar.Shown.Count == 3 && window.NavigationBar.Shown[2] == "count");
 
             // Turned off, the bar hides, and Jump to Navigation Bar lists the caret's part's neighbours instead.
             window.NavigationBar.IsOn = false;
@@ -205,11 +205,11 @@ public sealed class EditorNavigationTests : IDisposable
             window.MouseUp(point, MouseButton.Left);
             Assert.Equal("count", editor.Document.Snapshot.GetText(editor.Selections.Primary.Range));
 
-            await Settled(window, () => editor.UsageHighlights.Count == 3);
+            await Wait.UntilAsync(() => editor.UsageHighlights.Count == 3);
             TextSnapshot text = editor.Document.Snapshot;
             Assert.All(editor.UsageHighlights, u => Assert.Equal("count", text.GetText(u.Range)));
             Assert.Equal([3, 6, 6], editor.UsageHighlights.Select(u => text.GetLineFromOffset(u.Range.Start)));
-            await Settled(window, () => editor.StripeMarks.Count(m => m.Kind is StripeMarkKind.Usage) == 3);
+            await Wait.UntilAsync(() => editor.StripeMarks.Count(m => m.Kind is StripeMarkKind.Usage) == 3);
 
             // The caret off the word takes them away; an edit too, until a word is chosen again.
             editor.GoTo(new TextPosition(0, 0));
@@ -257,7 +257,7 @@ public sealed class EditorNavigationTests : IDisposable
             // The address in the comment is a link, underlined as it is drawn.
             int address = editor.Document.Snapshot.GetOffset(new TextPosition(2, 10));
             // Found as the comment's line is coloured and drawn.
-            await Settled(window, () =>
+            await Wait.UntilAsync(() =>
             {
                 using var frame = window.CaptureRenderedFrame();
                 return editor.LinkOn(address) is not null;
@@ -268,19 +268,19 @@ public sealed class EditorNavigationTests : IDisposable
             int name = editor.Document.Snapshot.GetOffset(new TextPosition(4, 8));
             Point over = PointAt(window, name);
             window.MouseMove(over, click);
-            await Settled(window, () => editor.PointedRange is not null);
+            await Wait.UntilAsync(() => editor.PointedRange is not null);
             Assert.Equal("OrderService", editor.Document.Snapshot.GetText(editor.PointedRange!.Value));
             Assert.True(editor.ShowsHand);
             // Over a name it declares nothing for: none.
             window.MouseMove(PointAt(window, editor.Document.Snapshot.GetOffset(new TextPosition(4, 18))), click);
-            await Task.Delay(250, TestContext.Current.CancellationToken);
+            await Wait.ForAsync(TimeSpan.FromMilliseconds(250), "a link wrongly underlined would be drawn");
             Dispatcher.UIThread.RunJobs();
             Assert.Null(editor.PointedRange);
 
             // Ctrl+click on the name goes to its declaration.
             window.MouseDown(over, MouseButton.Left, click);
             window.MouseUp(over, MouseButton.Left, click);
-            await Settled(window, () => window.SourcePath == service);
+            await Wait.UntilAsync(() => window.SourcePath == service);
             Assert.Equal(new TextPosition(2, 6), window.Editor.CaretPosition);
 
             // Back, then Ctrl+click on the address opens it in the browser.
@@ -289,7 +289,7 @@ public sealed class EditorNavigationTests : IDisposable
             Point on = PointAt(window, address);
             window.MouseDown(on, MouseButton.Left, click);
             window.MouseUp(on, MouseButton.Left, click);
-            await Settled(window, () => window.Browsed.Count == 1);
+            await Wait.UntilAsync(() => window.Browsed.Count == 1);
             Assert.Equal(new Uri("https://example.com/docs"), window.Browsed[0]);
             Assert.Equal(links, window.SourcePath);
         }
@@ -333,7 +333,7 @@ public sealed class EditorNavigationTests : IDisposable
             Assert.Equal("Main.java, line 4, column 9", view.Title);
             Assert.Equal("int count" + "\n\n" + "How many times run ran.", view.Text);
             Assert.True(view.Editor.IsReadOnly);
-            await Settled(window, () => view.Editor.IsFocused);
+            await Wait.UntilAsync(() => view.Editor.IsFocused);
             // Asked again in the view: it is open already.
             Assert.False(window.RunFromMenu(WayfarerWanderer.App.Shell.AppActions.ReadAsText));
             window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
@@ -343,7 +343,7 @@ public sealed class EditorNavigationTests : IDisposable
             // Where the server says nothing, the status bar says so.
             window.Editor.GoTo(new TextPosition(0, 0));
             Assert.True(window.RunFromMenu(WayfarerWanderer.App.Shell.AppActions.ReadAsText));
-            await Settled(window, () => window.StatusText == WayfarerWanderer.App.Shell.Refusals.NothingAtCaret);
+            await Wait.UntilAsync(() => window.StatusText == WayfarerWanderer.App.Shell.Refusals.NothingAtCaret);
             Assert.Null(window.PlainText);
         }
         finally
@@ -388,17 +388,6 @@ public sealed class EditorNavigationTests : IDisposable
            ] }]
         """;
 
-    /// <summary>Waits, running the window's work, until a condition holds; fails after two seconds.</summary>
-    private static async Task Settled(EditorWindow window, Func<bool> holds)
-    {
-        for (int i = 0; i < 200 && !holds(); i++)
-        {
-            await Task.Delay(10);
-            Dispatcher.UIThread.RunJobs();
-        }
-        Assert.True(holds());
-    }
-
     private static void CtrlTab(EditorWindow window, bool shift = false)
     {
         window.KeyPress(Key.Tab, RawInputModifiers.Control | (shift ? RawInputModifiers.Shift : RawInputModifiers.None), PhysicalKey.Tab, null);
@@ -426,11 +415,7 @@ public sealed class EditorNavigationTests : IDisposable
     private static async Task<T> Shown<T>(EditorWindow window)
         where T : Control
     {
-        for (int i = 0; i < 200 && window.SearchShown is not T; i++)
-        {
-            await Task.Delay(10);
-            Dispatcher.UIThread.RunJobs();
-        }
+        await Wait.UntilAsync(() => window.SearchShown is T, $"{typeof(T).Name} to show");
         Dispatcher.UIThread.RunJobs();
         return Assert.IsType<T>(window.SearchShown);
     }

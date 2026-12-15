@@ -19,7 +19,7 @@ public sealed class EditorDebugTests
     [AvaloniaFact]
     public void SwitchingSourceRestoresItsBufferAndBreakpoints()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-source-").FullName;
+        string root = TestFolders.Create("wayfarer-source-");
         var window = EditorApplication.CreateWindow(null);
         try
         {
@@ -42,7 +42,7 @@ public sealed class EditorDebugTests
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -170,10 +170,7 @@ public sealed class EditorDebugTests
 
         async Task Until(Func<bool> condition, string what)
         {
-            Stopwatch timeout = Stopwatch.StartNew();
-            while (!condition() && timeout.Elapsed < TimeSpan.FromMinutes(2))
-                await Task.Delay(30, cancel);
-            Assert.True(condition(), $"Waiting for {what}: {window.DebugTool.Status}\n{string.Join("\n", window.BuildTool.Output)}\n{window.DebugTool.Console.Text}\n{window.RunTool.Console.Text}");
+            await Wait.UntilAsync(condition, what, () => $"{window.DebugTool.Status}\n{string.Join("\n", window.BuildTool.Output)}\n{window.DebugTool.Console.Text}\n{window.RunTool.Console.Text}", TimeSpan.FromMinutes(2), cancel: cancel);
         }
     }
 
@@ -184,7 +181,7 @@ public sealed class EditorDebugTests
     {
         CancellationToken cancel = TestContext.Current.CancellationToken;
         string jdk = NewProjectTests.CompactJdkHome();
-        string parent = Directory.CreateTempSubdirectory("wayfarer compact ").FullName;
+        string parent = TestFolders.Create("wayfarer compact ");
         ProjectGenerationResult generated = await ProjectGenerator.GenerateAsync(new ProjectGenerationOptions
         {
             ProjectName = "Compact", Destination = Path.Combine(parent, "compact"), GroupId = "com.example",
@@ -230,17 +227,14 @@ public sealed class EditorDebugTests
             if (window.Session != null) await window.Session.CancelAsync();
             window.Close();
             WorkspaceTrust.TakeBack(generated.Destination);
-            try { Directory.Delete(parent, recursive: true); }
+            try { TestFolders.Delete(parent); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
 
         async Task Until(Func<bool> condition, string what)
         {
-            Stopwatch timeout = Stopwatch.StartNew();
-            while (!condition() && timeout.Elapsed < TimeSpan.FromMinutes(2))
-                await Task.Delay(30, cancel);
-            Assert.True(condition(), $"Waiting for {what}: {window.DebugTool.Status}\n{string.Join("\n", window.BuildTool.Output)}\n{window.DebugTool.Console.Text}");
+            await Wait.UntilAsync(condition, what, () => $"{window.DebugTool.Status}\n{string.Join("\n", window.BuildTool.Output)}\n{window.DebugTool.Console.Text}", TimeSpan.FromMinutes(2), cancel: cancel);
         }
     }
 
@@ -248,7 +242,7 @@ public sealed class EditorDebugTests
     public async Task DebugGradleMainAndStepFromKotlinIntoJava()
     {
         string fixture = Repo.At("tests/fixtures/jvm/gradle");
-        string root = Directory.CreateTempSubdirectory("wayfarer-debug-ui-").FullName;
+        string root = TestFolders.Create("wayfarer-debug-ui-");
         var window = EditorApplication.CreateWindow(null);
         try
         {
@@ -296,14 +290,12 @@ public sealed class EditorDebugTests
             if (window.Session != null) await window.Session.CancelAsync();
             window.Close();
             WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
 
         async Task Until(Func<bool> condition)
         {
-            Stopwatch timeout = Stopwatch.StartNew();
-            while (!condition() && window.Session!.IsRunning && timeout.Elapsed < TimeSpan.FromMinutes(4))
-                await Task.Delay(30, TestContext.Current.CancellationToken);
+            await Wait.UntilAsync(() => condition() || !window.Session!.IsRunning, limit: TimeSpan.FromMinutes(4));
             Assert.True(condition(), window.DebugTool.Status + Environment.NewLine + string.Join(Environment.NewLine, window.BuildTool.Output));
         }
     }

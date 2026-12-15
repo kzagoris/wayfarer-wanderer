@@ -20,7 +20,7 @@ public sealed class ProblemCardTests
     [AvaloniaFact]
     public async Task HoveringASquiggleShowsItsProblemAboveTheDocumentationOrAlone()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-problem-hover-").FullName;
+        string root = TestFolders.Create("wayfarer-problem-hover-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -54,14 +54,14 @@ public sealed class ProblemCardTests
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
     public void ProblemsShowAtTheEndOfTheirLineAsSettingsSay()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-problem-line-end-").FullName;
+        string root = TestFolders.Create("wayfarer-problem-line-end-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -117,14 +117,14 @@ public sealed class ProblemCardTests
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
     public void NextAndPreviousErrorGoFromProblemToProblemWrappingAndShowEach()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-problem-next-").FullName;
+        string root = TestFolders.Create("wayfarer-problem-next-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -169,7 +169,7 @@ public sealed class ProblemCardTests
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 

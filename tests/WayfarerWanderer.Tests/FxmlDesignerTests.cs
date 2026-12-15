@@ -35,7 +35,7 @@ public sealed class FxmlDesignerTests : IDisposable
 
         """;
 
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-designer-").FullName);
+    private readonly string root = TestFolders.Create("wayfarer-designer-");
     private readonly string view;
     private readonly FxmlPreviewPaneTests.StubTransport stub = new();
     private string? trusted;
@@ -55,7 +55,7 @@ public sealed class FxmlDesignerTests : IDisposable
         }
         try
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
         catch (IOException)
         {

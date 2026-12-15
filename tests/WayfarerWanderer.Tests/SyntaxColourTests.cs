@@ -94,11 +94,7 @@ public sealed class SyntaxColourTests
 
     internal static async Task WaitForColours(TextMateHighlighter highlighter, TextSnapshot text)
     {
-        Stopwatch waited = Stopwatch.StartNew();
-        while (!highlighter.HasRead(text) && highlighter.Failure is null && waited.Elapsed < TimeSpan.FromSeconds(30))
-        {
-            await Task.Delay(20, TestContext.Current.CancellationToken);
-        }
+        await Wait.UntilAsync(() => highlighter.HasRead(text) || highlighter.Failure is not null);
         Assert.Null(highlighter.Failure);
         Assert.True(highlighter.HasRead(text));
     }
@@ -112,11 +108,7 @@ public sealed class SyntaxColourTests
         IFoldFinder finder = Highlighters.FoldsFor(Language.ForPath(path), document) ?? throw new InvalidOperationException($"No folds for {path}");
         try
         {
-            Stopwatch waited = Stopwatch.StartNew();
-            while (finder.Folds.Count == 0 && waited.Elapsed < TimeSpan.FromSeconds(30))
-            {
-                await Task.Delay(20, TestContext.Current.CancellationToken);
-            }
+            await Wait.UntilAsync(() => finder.Folds.Count > 0);
             Assert.Equal(placeholders.Order(), finder.Folds.Select(f => f.Placeholder).Order());
         }
         finally
@@ -138,7 +130,7 @@ public sealed class SyntaxColourTests
     public void OpenedFilesShowTheirLanguagesColours()
     {
         string source = Repo.At("tests/fixtures/jvm/maven/app/src/main/java/example/Main.java");
-        string folder = Directory.CreateTempSubdirectory("wayfarer-colours-").FullName;
+        string folder = TestFolders.Create("wayfarer-colours-");
         string notes = Path.Combine(folder, "notes.txt");
         File.WriteAllText(notes, "class is only a word here");
         var window = EditorApplication.CreateWindow(null);
@@ -153,7 +145,7 @@ public sealed class SyntaxColourTests
             while (!highlighter.HasRead(window.Editor.Document.Snapshot) && highlighter.Failure is null && waited.Elapsed < TimeSpan.FromSeconds(30))
             {
                 Dispatcher.UIThread.RunJobs();
-                Thread.Sleep(10);
+                Wait.Pause();
             }
             Assert.Null(highlighter.Failure);
             TextSnapshot text = window.Editor.Document.Snapshot;
@@ -213,7 +205,7 @@ public sealed class SyntaxColourTests
             while (window.Editor.FoldRegions.Count == 0 && waited.Elapsed < TimeSpan.FromSeconds(30))
             {
                 Dispatcher.UIThread.RunJobs();
-                Thread.Sleep(10);
+                Wait.Pause();
             }
             Assert.Contains(window.Editor.FoldRegions, region => region.Placeholder == "...</modules>");
             window.Editor.Decorations.SetFoldRegions([.. window.Editor.FoldRegions.Select(r => r with { Folded = r.Placeholder == "...</modules>" })]);
@@ -229,7 +221,7 @@ public sealed class SyntaxColourTests
         finally
         {
             window.Close();
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 }

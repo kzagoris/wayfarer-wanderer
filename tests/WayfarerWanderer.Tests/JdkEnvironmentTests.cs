@@ -7,9 +7,9 @@ namespace WayfarerWanderer.Tests;
 /// serving tooling selection, launch resolution, project resolution and the missing-JDK banner.</summary>
 public sealed class JdkEnvironmentTests : IDisposable
 {
-    private readonly string root = Directory.CreateTempSubdirectory("wayfarer-jdk-environment-").FullName;
+    private readonly string root = TestFolders.Create("wayfarer-jdk-environment-");
 
-    public void Dispose() => Directory.Delete(root, recursive: true);
+    public void Dispose() => TestFolders.Delete(root);
 
     [Fact]
     public void OneEnvironmentServesEveryDecisionFromItsOwnTwoFiles()

@@ -599,6 +599,22 @@ After an `update`, run the tests. Fix any upstream text the scan lists with
 neutral words, editing `vendor/passenger` in place. Add a literal to the test's
 list only when no one sees it.
 
+### Tests
+
+`dotnet test tests/WayfarerWanderer.Tests` runs everything, headless. What the tests share is in `Rig/`:
+
+- **Their own state.** A run keeps its state, logs, sockets, Git configuration and test folders in
+  `wayfarer-run-<process id>-…` under the temporary folder (`TestRun`), never in your own Wayfarer's, and removes it as it
+  ends; the next run removes what a killed one left. Make a folder with `TestFolders.Create`: it goes with its test.
+- **Waits.** Wait for what the test checks with `Wait.UntilAsync`, which fails naming the condition. Time that must pass
+  is `Wait.ForAsync`, with why. `Task.Delay` and `Thread.Sleep` fail the build (`BannedSymbols.txt`). On a slow machine
+  set `WAYFARER_TEST_TIME_SCALE=2.5` to lengthen every limit.
+- **After each test.** Its windows close and their background work lands before the next begins
+  (`TestsLeaveNothingBehind`), or it fails. A window test also fails where the IDE caught an error, unless
+  `[ExpectsIdeError("words of it")]` says the test means it to, and any test fails where something it started still
+  holds its folder.
+- **A hang** ends the run after ten minutes in which no test began or ended, naming the test (`tests.runsettings`).
+
 ### Editor themes and publish check
 
 Run `dotnet test tests/WayfarerWanderer.Tests -c Debug --no-build` after the

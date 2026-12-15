@@ -14,7 +14,7 @@ public sealed class KotlinClassBridgeTests
     public async Task JavaCompletesKotlinDeclarationsAndSeesTheirChangesAfterRefresh()
     {
         CancellationToken cancel = TestContext.Current.CancellationToken;
-        string root = Directory.CreateTempSubdirectory("wayfarer kotlin bridge ").FullName;
+        string root = TestFolders.Create("wayfarer kotlin bridge ");
         try
         {
             JvmFixtures.Copy("maven", root);
@@ -42,7 +42,7 @@ public sealed class KotlinClassBridgeTests
                 .Any(label => label.StartsWith("farewell", StringComparison.Ordinal)))
             {
                 Assert.True(clock.Elapsed < TimeSpan.FromMinutes(2), "Java never completed the new Kotlin function 'farewell'.");
-                await Task.Delay(500, cancel);
+                await Wait.ForAsync(TimeSpan.FromMilliseconds(500), "between asks of the language server", cancel);
             }
 
             // Eclipse metadata stays out of the user's tree; JDT LS keeps it in its own data folder.
@@ -53,7 +53,7 @@ public sealed class KotlinClassBridgeTests
         finally
         {
             WorkspaceTrust.TakeBack(root);
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
     }
 }

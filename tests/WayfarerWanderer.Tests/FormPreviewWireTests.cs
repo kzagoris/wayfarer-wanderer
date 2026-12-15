@@ -70,7 +70,7 @@ public sealed class FormPreviewWireTests
         Assert.True(File.Exists(Path.Combine(lib, "form-compiler.jar")),
             "the shared form-compiler jar is not beside the previewer");
 
-        string root = Directory.CreateTempSubdirectory("wayfarer-form-preview-cmd-").FullName;
+        string root = TestFolders.Create("wayfarer-form-preview-cmd-");
         try
         {
             string jdk17 = Directory.CreateDirectory(Path.Combine(root, "jdk17")).FullName;
@@ -104,7 +104,7 @@ public sealed class FormPreviewWireTests
         }
         finally
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
     }
 

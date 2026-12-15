@@ -14,7 +14,7 @@ public sealed class SelfUpdateTests
     [Fact]
     public async Task FreshProfileAndFailedChecksAreDueWhileAnAnsweredCheckWaitsOneDay()
     {
-        string folder = Directory.CreateTempSubdirectory().FullName;
+        string folder = TestFolders.Create();
         try
         {
             var schedule = new UpdateSchedule(Path.Combine(folder, "new-profile"));
@@ -26,7 +26,7 @@ public sealed class SelfUpdateTests
             await schedule.RecordAsync(false, cancel);
             Assert.True(schedule.IsDue(DateTime.UtcNow));
         }
-        finally { Directory.Delete(folder, recursive: true); }
+        finally { TestFolders.Delete(folder); }
     }
 
     [Theory]
@@ -41,7 +41,7 @@ public sealed class SelfUpdateTests
         }
         string asset = Assert.IsType<string>(Releases.ThisSystemsAsset());
         CancellationToken cancel = TestContext.Current.CancellationToken;
-        string root = Directory.CreateTempSubdirectory().FullName;
+        string root = TestFolders.Create();
         using HttpListener server = new();
         Uri address = new($"http://127.0.0.1:{WebAddress.FreeLoopbackPort()}/");
         server.Prefixes.Add(address.ToString());
@@ -86,7 +86,7 @@ public sealed class SelfUpdateTests
         }
         finally
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -102,7 +102,7 @@ public sealed class SelfUpdateTests
         }
         string asset = Assert.IsType<string>(Releases.ThisSystemsAsset(portable: false, appImage: true));
         CancellationToken cancel = TestContext.Current.CancellationToken;
-        string root = Directory.CreateTempSubdirectory().FullName;
+        string root = TestFolders.Create();
         using HttpListener server = new();
         Uri address = new($"http://127.0.0.1:{WebAddress.FreeLoopbackPort()}/");
         server.Prefixes.Add(address.ToString());
@@ -147,7 +147,7 @@ public sealed class SelfUpdateTests
         }
         finally
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -161,7 +161,7 @@ public sealed class SelfUpdateTests
         }
         string asset = Assert.IsType<string>(Releases.ThisSystemsAsset(portable: false, appImage: true));
         CancellationToken cancel = TestContext.Current.CancellationToken;
-        string root = Directory.CreateTempSubdirectory().FullName;
+        string root = TestFolders.Create();
         using HttpListener server = new();
         Uri address = new($"http://127.0.0.1:{WebAddress.FreeLoopbackPort()}/");
         server.Prefixes.Add(address.ToString());
@@ -194,7 +194,7 @@ public sealed class SelfUpdateTests
         }
         finally
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
     }
 }

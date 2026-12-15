@@ -7,9 +7,9 @@ namespace WayfarerWanderer.Tests;
 /// an IntelliJ project, and Open… taking a build file for its folder.</summary>
 public sealed class ProjectBuildTasksTests : IDisposable
 {
-    private readonly string root = Directory.CreateTempSubdirectory("wayfarer-build-menu-").FullName;
+    private readonly string root = TestFolders.Create("wayfarer-build-menu-");
 
-    public void Dispose() => Directory.Delete(root, recursive: true);
+    public void Dispose() => TestFolders.Delete(root);
 
     [Theory]
     [InlineData(ProjectBuildKind.Build, JvmBuildSystem.Maven, "compile")]

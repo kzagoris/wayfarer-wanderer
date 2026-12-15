@@ -235,7 +235,7 @@ public sealed class SelectionAndUsageHighlightTests
         {
             int value = UsageSource.IndexOf("value", StringComparison.Ordinal);
             window.Editor.Selections = SelectionSet.Single(value + 2);
-            await Settled(() => window.Editor.UsageHighlights.Count == 3);
+            await Wait.UntilAsync(() => window.Editor.UsageHighlights.Count == 3);
             Assert.True(window.Editor.UsageHighlights[0].IsWrite);
             Assert.False(window.Editor.UsageHighlights[1].IsWrite);
             Assert.False(window.Editor.UsageHighlights[2].IsWrite);
@@ -256,7 +256,7 @@ public sealed class SelectionAndUsageHighlightTests
             int value = UsageSource.IndexOf("value", StringComparison.Ordinal);
             window.Editor.Selections = SelectionSet.Single(value + 2);
             Assert.True(window.Actions.TryExecute(A.HighlightUsages));
-            await Settled(() => window.Editor.UsagesKept && window.Editor.UsageHighlights.Count == 3);
+            await Wait.UntilAsync(() => window.Editor.UsagesKept && window.Editor.UsageHighlights.Count == 3);
             Assert.Equal("3 usages highlighted", window.StatusText);
 
             // Pinned: a move into whitespace keeps them.
@@ -293,7 +293,7 @@ public sealed class SelectionAndUsageHighlightTests
 
             // Pinned again, Escape takes them away.
             Assert.True(window.Actions.TryExecute(A.HighlightUsages));
-            await Settled(() => window.Editor.UsagesKept && window.Editor.UsageHighlights.Count == 3);
+            await Wait.UntilAsync(() => window.Editor.UsagesKept && window.Editor.UsageHighlights.Count == 3);
             window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
             Assert.False(window.Editor.UsagesKept);
             Assert.Empty(window.Editor.UsageHighlights);
@@ -324,7 +324,7 @@ public sealed class SelectionAndUsageHighlightTests
 
     private static async Task WithDelayedHighlightSourceAsync(string source, Func<EditorWindow, Task> body)
     {
-        string folder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-selection-usages-").FullName);
+        string folder = TestFolders.Create("wayfarer-selection-usages-");
         string file = Path.Combine(folder, "Main.java");
         File.WriteAllText(file, source);
         WorkspaceTrust.Trust(folder);
@@ -348,7 +348,7 @@ public sealed class SelectionAndUsageHighlightTests
                 if (line == 1)
                 {
                     // The first name's server is slow: its answer would land after the second ask's.
-                    await Task.Delay(400);
+                    await Wait.ForAsync(TimeSpan.FromMilliseconds(400), "a slow server's answer lands after the second ask's");
                 }
                 return HighlightsOfWord(window.Editor.Document.Snapshot, line, position.GetProperty("character").GetInt32());
             });
@@ -358,7 +358,7 @@ public sealed class SelectionAndUsageHighlightTests
         {
             window.Close();
             WorkspaceTrust.TakeBack(folder);
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
 
         static JsonElement HighlightsOfWord(TextSnapshot text, int line, int column)
@@ -415,7 +415,7 @@ public sealed class SelectionAndUsageHighlightTests
     private static async Task WithSourceAsync(string source, string fileName, bool installServer,
         Func<EditorWindow, Task> body)
     {
-        string folder = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-selection-usages-").FullName);
+        string folder = TestFolders.Create("wayfarer-selection-usages-");
         string file = Path.Combine(folder, fileName);
         File.WriteAllText(file, source);
         WorkspaceTrust.Trust(folder);
@@ -444,7 +444,7 @@ public sealed class SelectionAndUsageHighlightTests
         {
             window.Close();
             WorkspaceTrust.TakeBack(folder);
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -494,13 +494,4 @@ public sealed class SelectionAndUsageHighlightTests
         return new { start = new { line = start.Line, character = start.Column }, end = new { line = end.Line, character = end.Column } };
     }
 
-    private static async Task Settled(Func<bool> holds)
-    {
-        for (int i = 0; i < 300 && !holds(); i++)
-        {
-            await Task.Delay(10);
-            Dispatcher.UIThread.RunJobs();
-        }
-        Assert.True(holds());
-    }
 }

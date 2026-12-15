@@ -566,7 +566,7 @@ public sealed class DebugSteppingUiTests
     {
         CancellationToken cancel = Limit();
         await using var module = await JvmConsoleDebugTests.Module.CreateAsync(cancel, DetachProgram);
-        string folder = Directory.CreateTempSubdirectory("wayfarer detach ui ").FullName;
+        string folder = TestFolders.Create("wayfarer detach ui ");
         Process? target = null;
         var window = EditorApplication.CreateWindow(null);
         window.KeptStateRoot = Path.Combine(module.Root, "state");
@@ -636,7 +636,7 @@ public sealed class DebugSteppingUiTests
             window.Close();
             if (target is { HasExited: false }) target.Kill(entireProcessTree: true);
             target?.Dispose();
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 
@@ -663,14 +663,7 @@ public sealed class DebugSteppingUiTests
 
     private static async Task Until(Func<bool> condition, string what, EditorWindow? window = null, CancellationToken cancel = default)
     {
-        Stopwatch timeout = Stopwatch.StartNew();
-        while (!condition() && timeout.Elapsed < TimeSpan.FromMinutes(2))
-        {
-            await Task.Delay(30, cancel);
-        }
-        Assert.True(condition(), window is null
-            ? $"Waiting for {what}"
-            : $"Waiting for {what}: {window.DebugTool.Status}\n{window.DebugTool.Console.Text}");
+        await Wait.UntilAsync(condition, what, window is null ? null : () => $"{window.DebugTool.Status}\n{window.DebugTool.Console.Text}", TimeSpan.FromMinutes(2), cancel: cancel);
     }
 
     private static string Tool(string name) =>

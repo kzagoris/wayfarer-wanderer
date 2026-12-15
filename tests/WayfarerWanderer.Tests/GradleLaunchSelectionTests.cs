@@ -13,14 +13,14 @@ namespace WayfarerWanderer.Tests;
 [Collection(JvmTrustCollection.Name)]
 public sealed class GradleLaunchSelectionTests : IDisposable
 {
-    private readonly string root = Directory.CreateTempSubdirectory("wayfarer-gradle-launch-").FullName;
+    private readonly string root = TestFolders.Create("wayfarer-gradle-launch-");
 
     public void Dispose()
     {
         WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root) ?? root);
         if (Directory.Exists(root))
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
     }
 

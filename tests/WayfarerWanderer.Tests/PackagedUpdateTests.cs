@@ -15,7 +15,7 @@ public sealed class PackagedUpdateTests
         string? downloads = Environment.GetEnvironmentVariable("WAYFARER_TEST_PACKAGE_DIR");
         Assert.SkipWhen(downloads is null, "Requires the release workflow's packaged artifacts");
         CancellationToken cancel = TestContext.Current.CancellationToken;
-        string root = Directory.CreateTempSubdirectory().FullName;
+        string root = TestFolders.Create();
         using var server = new HttpListener();
         Uri address = new($"http://127.0.0.1:{WebAddress.FreeLoopbackPort()}/");
         server.Prefixes.Add(address.ToString());
@@ -78,7 +78,7 @@ public sealed class PackagedUpdateTests
         }
         finally
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
     }
 
@@ -96,7 +96,7 @@ public sealed class PackagedUpdateTests
         string asset = Assert.IsType<string>(Releases.ThisSystemsAsset(portable: false, appImage: true));
         string? packaged = Directory.GetFiles(downloads!).FirstOrDefault(path => Path.GetFileName(path) == asset);
         Assert.SkipWhen(packaged is null, $"No {asset} in {downloads}");
-        string root = Directory.CreateTempSubdirectory().FullName;
+        string root = TestFolders.Create();
         using var server = new HttpListener();
         Uri address = new($"http://127.0.0.1:{WebAddress.FreeLoopbackPort()}/");
         server.Prefixes.Add(address.ToString());
@@ -140,7 +140,7 @@ public sealed class PackagedUpdateTests
         }
         finally
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
     }
 

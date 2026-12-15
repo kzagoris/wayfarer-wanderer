@@ -17,7 +17,7 @@ public sealed class LiftedLimitationsTests
     [AvaloniaFact]
     public void EditorAppliesLanguageCommentsAndToolDockSettings()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-lifted-").FullName;
+        string root = TestFolders.Create("wayfarer-lifted-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -54,14 +54,14 @@ public sealed class LiftedLimitationsTests
         {
             window.SettingsKept.Update(_ => new AppSettings());
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [AvaloniaFact]
     public void DiagnosticsPopulateEditorMarkersProblemsWindowAndStatusBar()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-diag-").FullName;
+        string root = TestFolders.Create("wayfarer-diag-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
         try
@@ -107,14 +107,14 @@ public sealed class LiftedLimitationsTests
         finally
         {
             window.Close();
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [Fact]
     public void FileIndexKeepsSourcePackagesNamedTargetOrBuildWhileSkippingTopLevelOutputs()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-index-").FullName;
+        string root = TestFolders.Create("wayfarer-index-");
         try
         {
             string pkgFile = Path.Combine(root, "src", "main", "java", "com", "example", "target", "Target.java");
@@ -134,14 +134,14 @@ public sealed class LiftedLimitationsTests
         }
         finally
         {
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 
     [Fact]
     public void MavenLocalRepositoryIgnoresCommentedOutSettingsXmlTag()
     {
-        string home = Directory.CreateTempSubdirectory("wayfarer-m2-").FullName;
+        string home = TestFolders.Create("wayfarer-m2-");
         try
         {
             string m2 = Directory.CreateDirectory(Path.Combine(home, ".m2")).FullName;
@@ -154,14 +154,14 @@ public sealed class LiftedLimitationsTests
         }
         finally
         {
-            Directory.Delete(home, true);
+            TestFolders.Delete(home);
         }
     }
 
     [Fact]
     public void JvmLanguageConfigurationAttachesSiblingSourcesAndUsesJavaSe18ForJava8()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-idea-sources-").FullName;
+        string root = TestFolders.Create("wayfarer-idea-sources-");
         try
         {
             string jar = Path.Combine(root, "demo-1.0.jar");
@@ -198,7 +198,7 @@ public sealed class LiftedLimitationsTests
         }
         finally
         {
-            Directory.Delete(root, true);
+            TestFolders.Delete(root);
         }
     }
 

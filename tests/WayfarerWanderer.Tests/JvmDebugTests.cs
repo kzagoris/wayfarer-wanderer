@@ -17,7 +17,7 @@ public sealed class JvmDebugTests
     public async Task DebugHttpHandlerAndRestartOnTheSamePort(string buildTool, string language, string filename, int line)
     {
         string fixture = Repo.At("tests/fixtures/jvm", buildTool);
-        string root = Directory.CreateTempSubdirectory("wayfarer boot debug ").FullName;
+        string root = TestFolders.Create("wayfarer boot debug ");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         deadline.CancelAfter(TimeSpan.FromMinutes(6));
         CancellationToken cancel = deadline.Token;
@@ -63,7 +63,7 @@ public sealed class JvmDebugTests
         finally
         {
             WorkspaceTrust.TakeBack(root);
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
     }
 

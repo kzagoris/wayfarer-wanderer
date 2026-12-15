@@ -603,7 +603,7 @@ public sealed class JvmDebugSteppingTests
         limit.CancelAfter(TimeSpan.FromSeconds(120));
         CancellationToken cancel = limit.Token;
         await using var module = await JvmConsoleDebugTests.Module.CreateAsync(cancel, DetachProgram);
-        string folder = Directory.CreateTempSubdirectory("wayfarer detach ").FullName;
+        string folder = TestFolders.Create("wayfarer detach ");
         Process? target = null;
         try
         {
@@ -662,7 +662,7 @@ public sealed class JvmDebugSteppingTests
         {
             if (target is { HasExited: false }) target.Kill(entireProcessTree: true);
             target?.Dispose();
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
     }
 

@@ -196,7 +196,7 @@ public sealed class CompletionTests
             window.Close();
             await ProjectHosts.ReleaseAsync(root);
             WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root) ?? root);
-            try { Directory.Delete(root, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            try { TestFolders.Delete(root); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
 
@@ -205,7 +205,7 @@ public sealed class CompletionTests
     public async Task TypingInANewIntelliJStarterSuggestsAndInsertsWithImports()
     {
         CancellationToken cancel = TestContext.Current.CancellationToken;
-        string parent = Directory.CreateTempSubdirectory("wayfarer completion ").FullName;
+        string parent = TestFolders.Create("wayfarer completion ");
         ProjectGenerationResult generated = await ProjectGenerator.GenerateAsync(new ProjectGenerationOptions
         {
             ProjectName = "Typed",
@@ -278,7 +278,7 @@ public sealed class CompletionTests
             window.Close();
             await ProjectHosts.ReleaseAsync(root);
             WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root) ?? root);
-            try { Directory.Delete(parent, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            try { TestFolders.Delete(parent); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
 
@@ -287,7 +287,7 @@ public sealed class CompletionTests
     public async Task SuggestionsStillComeAfterAProblemsCardOfferedItsFixes()
     {
         CancellationToken cancel = TestContext.Current.CancellationToken;
-        string parent = Directory.CreateTempSubdirectory("wayfarer completion ").FullName;
+        string parent = TestFolders.Create("wayfarer completion ");
         ProjectGenerationResult generated = await ProjectGenerator.GenerateAsync(new ProjectGenerationOptions
         {
             ProjectName = "Leaky",
@@ -349,13 +349,13 @@ public sealed class CompletionTests
             Avalonia.Point onCard = window.QuickDocCard.Frame.TranslatePoint(new Avalonia.Point(20, 10), window)!.Value;
             window.MouseMove(new Avalonia.Point(over.X, (over.Y + onCard.Y) / 2), RawInputModifiers.None);
             window.MouseMove(onCard, RawInputModifiers.None);
-            await Task.Delay(500, cancel);
+            await Wait.ForAsync(TimeSpan.FromMilliseconds(500), "a card that wrongly goes as the pointer reaches it would have gone", cancel);
             Dispatcher.UIThread.RunJobs();
             Avalonia.Point away = new(window.Bounds.Width - 300, window.Bounds.Height - 200);
             window.MouseMove(away, RawInputModifiers.None);
             await UntilAsync(() => !window.QuickDocCard.IsOpen, "The card never went.");
             // Asking how to fix the leak leaves the file's problems shown.
-            await Task.Delay(3000, cancel);
+            await Wait.ForAsync(TimeSpan.FromMilliseconds(3000), "problems wrongly taken back would be gone", cancel);
             Dispatcher.UIThread.RunJobs();
             Assert.Contains(window.Editor.Markers, m => m.Said.Contains("myScanner", StringComparison.Ordinal));
 
@@ -374,7 +374,7 @@ public sealed class CompletionTests
             window.Close();
             await ProjectHosts.ReleaseAsync(root);
             WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root) ?? root);
-            try { Directory.Delete(parent, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            try { TestFolders.Delete(parent); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
 
@@ -386,14 +386,6 @@ public sealed class CompletionTests
 
     private static Task UntilAsync(Func<bool> done, string failure) => UntilAsync(done, () => failure);
 
-    private static async Task UntilAsync(Func<bool> done, Func<string> failure)
-    {
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        while (!done())
-        {
-            if (clock.Elapsed > TimeSpan.FromMinutes(3)) Assert.Fail(failure());
-            await Task.Delay(100, TestContext.Current.CancellationToken);
-            Dispatcher.UIThread.RunJobs();
-        }
-    }
+    private static Task UntilAsync(Func<bool> done, Func<string> failure) =>
+        Wait.UntilAsync(done, "a language server's answer", failure, TimeSpan.FromMinutes(3));
 }

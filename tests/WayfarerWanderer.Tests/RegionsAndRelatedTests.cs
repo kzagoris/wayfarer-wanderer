@@ -39,8 +39,8 @@ public sealed class RegionsAndRelatedTests : IDisposable
     private const string BoundJava = "public class Login {\n}\n";
     private const string FormText = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<form xmlns=\"http://www.intellij.com/uidesigner/form/\" version=\"1\" bind-to-class=\"Login\">\n  <grid id=\"1\" binding=\"panel1\" layout-manager=\"GridLayoutManager\" row-count=\"1\" column-count=\"1\">\n    <children/>\n  </grid>\n</form>\n";
 
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-regions-").FullName);
-    private readonly string state = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-regions-state-").FullName);
+    private readonly string root = TestFolders.Create("wayfarer-regions-");
+    private readonly string state = TestFolders.Create("wayfarer-regions-state-");
     private readonly string folderA;
     private readonly string folderB;
 
@@ -62,7 +62,7 @@ public sealed class RegionsAndRelatedTests : IDisposable
         {
             try
             {
-                Directory.Delete(folder, recursive: true);
+                TestFolders.Delete(folder);
             }
             catch (IOException)
             {
@@ -100,12 +100,7 @@ public sealed class RegionsAndRelatedTests : IDisposable
 
     private async Task Until(Func<bool> holds, string what)
     {
-        for (int i = 0; i < 600 && !holds(); i++)
-        {
-            Dispatcher.UIThread.RunJobs();
-            await Task.Delay(25);
-        }
-        Assert.True(holds(), $"Timed out waiting for {what}");
+        await Wait.UntilAsync(holds, what);
     }
 
     private static void Pump()

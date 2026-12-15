@@ -219,7 +219,7 @@ public sealed class HelperWatchdogTests
         {
             HelperFolders.Root = was;
             HelperFolders.Reset();
-            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+            try { TestFolders.Delete(root); } catch (IOException) { }
         }
     }
 

@@ -164,8 +164,12 @@ public sealed class AgentSetupTests
         // macOS bundle resolves both Contents/Resources/app and Contents/MacOS paths.
         const string macBinary = "/Applications/WayfarerWanderer.app/Contents/Resources/app/WayfarerWanderer.App";
         Assert.Equal(macBinary, InstalledApp.ProgramOf(null, macBinary, null, macBinary));
-        Assert.Equal("/Applications/WayfarerWanderer.app", InstalledApp.BundleOf(macBinary));
-        Assert.Equal("/Applications/WayfarerWanderer.app", InstalledApp.BundleOf("/Applications/WayfarerWanderer.app/Contents/MacOS/WayfarerWanderer"));
+        // A bundle's path is read by the system's own separator, and only macOS has bundles.
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal("/Applications/WayfarerWanderer.app", InstalledApp.BundleOf(macBinary));
+            Assert.Equal("/Applications/WayfarerWanderer.app", InstalledApp.BundleOf("/Applications/WayfarerWanderer.app/Contents/MacOS/WayfarerWanderer"));
+        }
         Assert.Null(InstalledApp.BundleOf("/opt/wayfarer/WayfarerWanderer.App"));
 
         // Portable copy (including renamed) uses its own path; dotnet, testhost or test host falls back to Product.Program.

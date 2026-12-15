@@ -264,11 +264,7 @@ public sealed class Passenger054PortTests
             Dispatcher.UIThread.RunJobs();
             Assert.Equal(0, removed);
             RaiseKey(popup.QueryBox, Key.Delete);
-            for (int i = 0; removed == 0 && i < 50; i++)
-            {
-                Dispatcher.UIThread.RunJobs();
-                await Task.Delay(10);
-            }
+            await Wait.UntilAsync(() => removed > 0);
             Assert.Equal(1, removed);
             Assert.Equal(2, popup.Rows.Count);
             Assert.DoesNotContain(popup.Rows, r => r.Worktree == shop);
@@ -363,7 +359,7 @@ public sealed class Passenger054PortTests
     [AvaloniaFact]
     public async Task ServerFoldsStayWithTheirFileAcrossSwitchesAndRefreshAfterEdits()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-folds-").FullName;
+        string root = TestFolders.Create("wayfarer-folds-");
         string aFile = Path.Combine(root, "A.java");
         string bFile = Path.Combine(root, "B.java");
         File.WriteAllText(aFile, "class A {\n    void go() {\n        hello();\n    }\n}\n");
@@ -394,23 +390,23 @@ public sealed class Passenger054PortTests
             });
 
             window.OpenSource(aFile);
-            await UntilAsync(() => enteredA.Task.IsCompleted, "A's folds asked");
+            await Wait.UntilAsync(() => enteredA.Task.IsCompleted, "A's folds asked");
             window.OpenSource(bFile);
             string bStart = new TextDocument(File.ReadAllText(bFile)).Snapshot.GetLine(0).End.ToString();
-            await UntilAsync(() => window.Editor.FoldRegions.Count == 1
+            await Wait.UntilAsync(() => window.Editor.FoldRegions.Count == 1
                 && window.Editor.FoldRegions[0].Start == new TextDocument(File.ReadAllText(bFile)).Snapshot.GetLine(0).End,
                 "B's own folds laid");
             Assert.Equal(bStart, window.Editor.FoldRegions[0].Start.ToString());
 
             // A's slow answer lands now: it belongs to A, and B's folds stand as its own server laid them.
             gateA.SetResult();
-            await Task.Delay(300, TestContext.Current.CancellationToken);
+            await Wait.ForAsync(TimeSpan.FromMilliseconds(300), "a late answer wrongly taken for the other file would be laid");
             Dispatcher.UIThread.RunJobs();
             Assert.Single(window.Editor.FoldRegions);
             Assert.Equal(new TextDocument(File.ReadAllText(bFile)).Snapshot.GetLine(0).End, window.Editor.FoldRegions[0].Start);
 
             window.OpenSource(aFile);
-            await UntilAsync(() => window.Editor.FoldRegions.Count == 1
+            await Wait.UntilAsync(() => window.Editor.FoldRegions.Count == 1
                 && window.Editor.FoldRegions[0].Start == new TextDocument(File.ReadAllText(aFile)).Snapshot.GetLine(1).End,
                 "A's folds after switching back");
             int aStart = window.Editor.FoldRegions[0].Start;
@@ -419,8 +415,8 @@ public sealed class Passenger054PortTests
             int beforeEdit = Volatile.Read(ref askedA);
             TextDocument aText = window.Editor.Document;
             aText.Edit([new TextEdit(0, 0, "// note\n")], SelectionSet.Single(0), SelectionSet.Single(0));
-            await UntilAsync(() => Volatile.Read(ref askedA) > beforeEdit, "A's folds asked again after the edit");
-            await UntilAsync(() => window.Editor.FoldRegions.Count == 1 && window.Editor.FoldRegions[0].Start != aStart,
+            await Wait.UntilAsync(() => Volatile.Read(ref askedA) > beforeEdit, "A's folds asked again after the edit");
+            await Wait.UntilAsync(() => window.Editor.FoldRegions.Count == 1 && window.Editor.FoldRegions[0].Start != aStart,
                 "A's folds laid in the edited text");
         }
         finally
@@ -435,7 +431,7 @@ public sealed class Passenger054PortTests
     [Fact]
     public void AJdkZipIsHeldToItsTotalBudgetAndKeepsItsUnixModes()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-jdkzip-").FullName;
+        string root = TestFolders.Create("wayfarer-jdkzip-");
         try
         {
             string big = Path.Combine(root, "big.zip");
@@ -492,7 +488,7 @@ public sealed class Passenger054PortTests
     [AvaloniaFact]
     public async Task FindUsagesCountsEveryPlaceOnce()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-usages-").FullName;
+        string root = TestFolders.Create("wayfarer-usages-");
         string main = Path.Combine(root, "Main.java");
         File.WriteAllText(main, "class Main { void go() { hello(); hello(); } }\n");
         var window = EditorApplication.CreateWindow(null);
@@ -523,7 +519,7 @@ public sealed class Passenger054PortTests
     [AvaloniaFact]
     public async Task TypeHierarchyDoesNotOpenForASelectionLeftMeanwhile()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-hierarchy-").FullName;
+        string root = TestFolders.Create("wayfarer-hierarchy-");
         string aFile = Path.Combine(root, "A.java");
         string bFile = Path.Combine(root, "B.java");
         File.WriteAllText(aFile, "class A {\n    void go() {\n    }\n}\n");
@@ -553,7 +549,7 @@ public sealed class Passenger054PortTests
             window.OpenSource(aFile);
             window.Editor.GoTo(new TextPosition(0, 6));
             Task<string?> showing = window.ShowTypeHierarchyAsync();
-            await UntilAsync(() => entered.Task.IsCompleted, "supertypes asked");
+            await Wait.UntilAsync(() => entered.Task.IsCompleted, "supertypes asked");
             window.Editor.GoTo(new TextPosition(2, 6));
             gate.SetResult();
             Assert.Null(await showing.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken));
@@ -637,8 +633,8 @@ public sealed class Passenger054PortTests
     [AvaloniaFact]
     public async Task DiffFindSearchesTheSideWithTheKeys()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-diff-find-").FullName;
-        string trash = Directory.CreateTempSubdirectory("wayfarer-diff-trash-").FullName;
+        string root = TestFolders.Create("wayfarer-diff-find-");
+        string trash = TestFolders.Create("wayfarer-diff-trash-");
         string? previousTrash = Trash.Folder;
         Trash.Folder = trash;
         try
@@ -660,7 +656,7 @@ public sealed class Passenger054PortTests
             try
             {
                 await window.OpenWorkspaceAsync(root, TestContext.Current.CancellationToken);
-                await UntilAsync(() => window.Vcs.Repository is not null, "repository read");
+                await Wait.UntilAsync(() => window.Vcs.Repository is not null, "repository read");
 
                 window.SettingsKept.Update(s => s with { OpenDiffsIn = DiffPlace.Window });
                 _ = await window.ShowDiffAsync(main);
@@ -755,7 +751,7 @@ public sealed class Passenger054PortTests
             TaskCompletionSource until = new(TaskCreationOptions.RunContinuationsAsynchronously);
             Task held = window.Vcs.HoldNextTrash(until.Task);
             Task<bool> removing = window.RemoveWorktreeAsync(sideInfo);
-            await UntilAsync(() => window.WorktreeQuestion is not null, "removal question");
+            await Wait.UntilAsync(() => window.WorktreeQuestion is not null, "removal question");
             window.WorktreeQuestion!.Close(true);
             await held.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
 
@@ -778,9 +774,9 @@ public sealed class Passenger054PortTests
     [AvaloniaFact]
     public async Task AWorktreeMadeOutsideWayfarerIsReadAgain()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-ext-wt-").FullName;
-        string state = Directory.CreateTempSubdirectory("wayfarer-ext-state-").FullName;
-        string trash = Directory.CreateTempSubdirectory("wayfarer-ext-trash-").FullName;
+        string root = TestFolders.Create("wayfarer-ext-wt-");
+        string state = TestFolders.Create("wayfarer-ext-state-");
+        string trash = TestFolders.Create("wayfarer-ext-trash-");
         string external = PathNames.Canonical(Path.Combine(Path.GetDirectoryName(root)!, Path.GetFileName(root) + "-external"));
         string? previousTrash = Trash.Folder;
         Trash.Folder = trash;
@@ -799,10 +795,10 @@ public sealed class Passenger054PortTests
             BranchesPanel branches = window.GitWindow.Log.Branches!;
             window.ToolDock.Show(ToolWindowIds.Git);
             await branches.LoadAsync();
-            await UntilAsync(() => branches.Worktrees.Count == 1, "main worktree listed");
+            await Wait.UntilAsync(() => branches.Worktrees.Count == 1, "main worktree listed");
 
             GitIn(root, "worktree", "add", "-q", "-b", "external", external);
-            await UntilAsync(() => branches.Worktrees.Count == 2, "external worktree read again");
+            await Wait.UntilAsync(() => branches.Worktrees.Count == 2, "external worktree read again");
         }
         finally
         {
@@ -873,21 +869,11 @@ public sealed class Passenger054PortTests
         Assert.Equal(@"a \*b\*", JvmInlayHints.Tooltip(TestLanguageSession.Json("{\"tooltip\":\"a *b*\"}")));
     }
 
-    private static async Task UntilAsync(Func<bool> holds, string what)
-    {
-        for (int i = 0; i < 500 && !holds(); i++)
-        {
-            await Task.Delay(10);
-            Dispatcher.UIThread.RunJobs();
-        }
-        Assert.True(holds(), what);
-    }
-
     private static void DeleteQuietly(string folder)
     {
         try
         {
-            Directory.Delete(folder, recursive: true);
+            TestFolders.Delete(folder);
         }
         catch (Exception gone) when (gone is IOException or UnauthorizedAccessException)
         {
@@ -913,10 +899,10 @@ public sealed class Passenger054PortTests
     /// <summary>A repository with a side worktree on its own branch, a state folder and a Trash folder.</summary>
     private static async Task<(string Root, string Side, string State, string Trash)> RepoWithSideAsync()
     {
-        string root = Directory.CreateTempSubdirectory("wayfarer-wt-").FullName;
+        string root = TestFolders.Create("wayfarer-wt-");
         string side = PathNames.Canonical(Path.Combine(Path.GetDirectoryName(root)!, Path.GetFileName(root) + "-side-check"));
-        string state = Directory.CreateTempSubdirectory("wayfarer-wt-state-").FullName;
-        string trash = Directory.CreateTempSubdirectory("wayfarer-wt-trash-").FullName;
+        string state = TestFolders.Create("wayfarer-wt-state-");
+        string trash = TestFolders.Create("wayfarer-wt-trash-");
         File.WriteAllText(Path.Combine(root, "Main.java"), "class Main {}\n");
         GitIn(root, "init", "-q", "-b", "main");
         GitIn(root, "config", "user.name", "Test");
@@ -939,7 +925,7 @@ public sealed class Passenger054PortTests
         window.Show();
         await window.OpenWorkspaceAsync(root, TestContext.Current.CancellationToken);
         window.UpdateLayout();
-        await UntilAsync(() => window.Vcs.Repository is not null, "repository read");
+        await Wait.UntilAsync(() => window.Vcs.Repository is not null, "repository read");
         return window;
     }
 

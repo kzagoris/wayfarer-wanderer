@@ -7,7 +7,7 @@ public sealed class KotlinServerInstallsTests
     [Fact]
     public void NewestPicksTheHighestVersionThatHasALauncher()
     {
-        string folder = Directory.CreateTempSubdirectory("wayfarer kotlin ").FullName;
+        string folder = TestFolders.Create("wayfarer kotlin ");
         try
         {
             foreach (string version in new[] { "9.0.1", "271.2085.0", "1000.0.0", "not-a-version" })
@@ -20,7 +20,7 @@ public sealed class KotlinServerInstallsTests
             // Numeric, not ordinal: 271 beats 9.
             Assert.Equal(Path.Combine(folder, "271.2085.0"), KotlinServerInstalls.Newest(folder));
         }
-        finally { Directory.Delete(folder, recursive: true); }
+        finally { TestFolders.Delete(folder); }
     }
 
     [Fact]

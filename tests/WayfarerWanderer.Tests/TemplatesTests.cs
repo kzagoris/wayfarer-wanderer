@@ -18,7 +18,7 @@ namespace WayfarerWanderer.Tests;
 /// With around the chosen code.</summary>
 public sealed class TemplatesTests : IDisposable
 {
-    private readonly string root = PathNames.Canonical(Directory.CreateTempSubdirectory("wayfarer-templates-").FullName);
+    private readonly string root = TestFolders.Create("wayfarer-templates-");
 
     public TemplatesTests()
     {
@@ -29,7 +29,7 @@ public sealed class TemplatesTests : IDisposable
     {
         try
         {
-            Directory.Delete(root, recursive: true);
+            TestFolders.Delete(root);
         }
         catch (IOException)
         {

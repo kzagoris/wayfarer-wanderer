@@ -8,9 +8,9 @@ namespace WayfarerWanderer.Tests;
 /// order entries, the project JDK), written as IntelliJ writes them and read back by the host.</summary>
 public sealed class ProjectStructureTests : IDisposable
 {
-    private readonly string root = Directory.CreateTempSubdirectory("wayfarer-structure-").FullName;
+    private readonly string root = TestFolders.Create("wayfarer-structure-");
 
-    public void Dispose() => Directory.Delete(root, recursive: true);
+    public void Dispose() => TestFolders.Delete(root);
 
     [Fact]
     public void RenameUpdatesTheChoicesAndTheToolingJdkButNeverTheProjectsFiles()
@@ -43,7 +43,7 @@ public sealed class ProjectStructureTests : IDisposable
         JdkRegistry registry = Isolated(Path.Combine(root, "jdks.json"));
         string home = FakeJdk("gone", "17.0.12", "Amazon.com Inc.");
         registry.Add(home, "work-17");
-        Directory.Delete(home, recursive: true);
+        TestFolders.Delete(home);
 
         Assert.Empty(registry.All());
         MissingKeptJdk missing = Assert.Single(registry.MissingKept());

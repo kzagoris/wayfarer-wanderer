@@ -49,7 +49,7 @@ public sealed class BreakpointTests
     [AvaloniaFact]
     public void EditsCancelApplyAndRender()
     {
-        string folder = Directory.CreateTempSubdirectory().FullName;
+        string folder = TestFolders.Create();
         var window = EditorApplication.CreateWindow(null);
         window.Width = 1080;
         window.Height = 720;
@@ -105,7 +105,7 @@ public sealed class BreakpointTests
         finally
         {
             window.Close();
-            Directory.Delete(folder, true);
+            TestFolders.Delete(folder);
         }
 
         static void Picture(Window window, string name)
@@ -124,7 +124,7 @@ public sealed class BreakpointTests
     [AvaloniaFact]
     public void FollowsEditsAndRestoresFolder()
     {
-        string folder = Directory.CreateTempSubdirectory().FullName;
+        string folder = TestFolders.Create();
         try
         {
             string path = Path.Combine(folder, "App.java");
@@ -155,7 +155,7 @@ public sealed class BreakpointTests
             Assert.Empty(model.All);
             model.Flush();
         }
-        finally { Directory.Delete(folder, true); }
+        finally { TestFolders.Delete(folder); }
     }
 
     [AvaloniaFact]

@@ -95,7 +95,7 @@ public sealed class JvmConsoleDebugTests
 
         public static async Task<Module> CreateAsync(CancellationToken cancel, string program = Program)
         {
-            string parent = Directory.CreateTempSubdirectory("wayfarer console ").FullName;
+            string parent = TestFolders.Create("wayfarer console ");
             ProjectGenerationResult generated = await ProjectGenerator.GenerateAsync(new ProjectGenerationOptions
             {
                 ProjectName = "Console", Destination = Path.Combine(parent, "console"), GroupId = "com.example",
@@ -119,7 +119,7 @@ public sealed class JvmConsoleDebugTests
         public ValueTask DisposeAsync()
         {
             WorkspaceTrust.TakeBack(Snapshot.Root);
-            try { Directory.Delete(Root, recursive: true); }
+            try { TestFolders.Delete(Root); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
             return ValueTask.CompletedTask;
