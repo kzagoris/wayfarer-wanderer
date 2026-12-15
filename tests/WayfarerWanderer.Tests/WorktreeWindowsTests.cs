@@ -136,7 +136,7 @@ public sealed class WorktreeWindowsTests
             window?.Close();
             WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(side));
             CleanRepo(root, side, trash, state);
-            Directory.Delete(third, recursive: true);
+            TestFolders.Delete(third);
         }
     }
 
@@ -227,7 +227,7 @@ public sealed class WorktreeWindowsTests
         finally
         {
             CleanRepo(root, side, trash, state);
-            Directory.Delete(third, recursive: true);
+            TestFolders.Delete(third);
         }
     }
 

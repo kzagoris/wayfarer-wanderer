@@ -73,7 +73,7 @@ public sealed class UpdateRestartTests : IDisposable
 
         updater.Install(restart: true);
         Assert.Equal(1, letGo);
-        await Wait.UntilAsync(() => File.Exists(said));
+        await Wait.UntilAsync(() => File.Exists(said) && new FileInfo(said).Length > 0);
         Assert.Equal("start", (await File.ReadAllTextAsync(said, TestContext.Current.CancellationToken)).Trim());
     }
 

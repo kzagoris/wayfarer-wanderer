@@ -51,6 +51,8 @@ public sealed class TestsLeaveNothingBehindAttribute : BeforeAfterTestAttribute
         if (IsWindowTest(methodUnderTest))
         {
             UiThread.Own();
+            // Work posted late to an earlier test's dispatcher, which never runs it, is not this test's to wait for.
+            BackgroundWork.Forget();
             IdeErrors.Clear();
         }
     }
