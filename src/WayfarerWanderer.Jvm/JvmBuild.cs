@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.RegularExpressions;
@@ -487,8 +488,34 @@ public sealed partial class JvmBuild
         }
         IJvmBuildAdapter adapter = adapters.FirstOrDefault(candidate => candidate.BuildSystem == snapshot.BuildSystem && candidate.CanBuild(request.WorkspaceRoot))
             ?? throw new FileNotFoundException($"No {snapshot.BuildSystem} wrapper was found in '{request.WorkspaceRoot}'.");
-        return await adapter.RunAsync(runner, new JvmBuildInvocation(snapshot, request, wholeProject), output, cancellationToken).ConfigureAwait(false);
+        JvmBuildInvocation invocation = new(snapshot, request, wholeProject);
+        if (adapter.BuildSystem != JvmBuildSystem.Maven)
+        {
+            return await adapter.RunAsync(runner, invocation, output, cancellationToken).ConfigureAwait(false);
+        }
+        SemaphoreSlim turn = MavenTurns.GetOrAdd(PathNames.Canonical(request.WorkspaceRoot), _ => new SemaphoreSlim(1));
+        if (!turn.Wait(0, CancellationToken.None))
+        {
+            output?.Invoke(new ProcessOutput(ProcessOutputStream.StandardOutput, "Waiting for this project's other Maven run to end…"));
+            await turn.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        try
+        {
+            // Trust may have been taken back while it waited.
+            WorkspaceTrust.Check(request.WorkspaceRoot);
+            return await adapter.RunAsync(runner, invocation, output, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            turn.Release();
+        }
     }
+
+    /// <summary>Each Maven project's turn, by its folder, for every <see cref="JvmBuild"/> of the process: its runs write the
+    /// same <c>target</c> folders with no lock of Maven's own, and the Kotlin compile that <see cref="KotlinClassBridge"/>
+    /// runs unasked may come beside a build the person asked for.
+    /// A Gradle build locks its own outputs, and one of its runs may have to go beside another (Compose Hot Reload's).</summary>
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> MavenTurns = new(PathNames.Comparer);
 
     /// <summary>The request that runs a saved Gradle task configuration at <paramref name="workspaceRoot"/>: the task
     /// through <c>saved-task.gradle</c>, which registers it under the name the person picked so Gradle's abbreviation

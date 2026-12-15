@@ -525,6 +525,91 @@ public sealed class JvmRuntimeFoundationTests
         }
     }
 
+    /// <summary>The Kotlin compile that runs unasked for the Java server, and the build a person asks for, are runs of two
+    /// <see cref="JvmBuild"/>s writing the same target folders: one waits for the other, saying so, whatever way the folder is
+    /// written. Another project's run does not wait, and one cancelled, or whose folder is no longer trusted, as it waits starts
+    /// nothing and holds up nobody.</summary>
+    [Fact]
+    public async Task MavenRunsOfOneProjectTakeTurnsAndAnotherProjectsDoNot()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string root = MavenProject();
+        string other = MavenProject();
+        try
+        {
+            HeldRunner held = new();
+            Task<ProcessResult> first = new JvmBuild(held).RunAsync(Snapshot(root), new JvmBuildRequest(root, ".", "compile", []), cancellationToken: cancel);
+            await Wait.UntilAsync(() => held.Started == 1);
+
+            RecordingRunner second = new();
+            RecordingRunner cancelled = new();
+            List<string> said = [];
+            string samePlace = Path.Combine(root, "src", "..");
+            Task<ProcessResult> waiting = new JvmBuild(second).RunAsync(Snapshot(samePlace), new JvmBuildRequest(samePlace, ".", "compile", []), line => said.Add(line.Line), cancel);
+            using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            Task<ProcessResult> stopped = new JvmBuild(cancelled).RunAsync(Snapshot(root), new JvmBuildRequest(root, ".", "compile", []), cancellationToken: stop.Token);
+            await stop.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => stopped);
+            Assert.Equal(0, (await new JvmBuild(new RecordingRunner()).RunAsync(Snapshot(other), new JvmBuildRequest(other, ".", "compile", []), cancellationToken: cancel)).ExitCode);
+            Assert.False(waiting.IsCompleted);
+            Assert.Empty(second.Starts);
+            Assert.Contains("other Maven run", Assert.Single(said), StringComparison.Ordinal);
+
+            held.Release();
+            await first;
+            Assert.Equal(0, (await waiting).ExitCode);
+            Assert.Single(second.Starts);
+            Assert.Empty(cancelled.Starts);
+
+            // Trust taken back while a run waits: its wrapper never starts.
+            HeldRunner again = new();
+            RecordingRunner untrusted = new();
+            Task<ProcessResult> running = new JvmBuild(again).RunAsync(Snapshot(root), new JvmBuildRequest(root, ".", "compile", []), cancellationToken: cancel);
+            await Wait.UntilAsync(() => again.Started == 1);
+            Task<ProcessResult> late = new JvmBuild(untrusted).RunAsync(Snapshot(root), new JvmBuildRequest(root, ".", "compile", []), cancellationToken: cancel);
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root) ?? root);
+            again.Release();
+            await running;
+            await Assert.ThrowsAsync<UntrustedFolderException>(() => late);
+            Assert.Empty(untrusted.Starts);
+        }
+        finally
+        {
+            foreach (string folder in (string[])[root, other])
+            {
+                WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(folder) ?? folder);
+            }
+        }
+
+        static string MavenProject()
+        {
+            string folder = TestFolders.Create("wayfarer-maven-turns-");
+            File.WriteAllText(Path.Combine(folder, "mvnw"), string.Empty);
+            File.WriteAllText(Path.Combine(folder, "mvnw.cmd"), string.Empty);
+            Directory.CreateDirectory(Path.Combine(folder, "src"));
+            WorkspaceTrust.Trust(folder);
+            return folder;
+        }
+    }
+
+    /// <summary>A build that goes on until it is let go.</summary>
+    private sealed class HeldRunner : IChildProcessRunner
+    {
+        private readonly TaskCompletionSource released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int started;
+
+        public int Started => Volatile.Read(ref started);
+
+        public void Release() => released.SetResult();
+
+        public async Task<ProcessResult> RunAsync(ProcessStartInfo start, Action<ProcessOutput>? output = null, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref started);
+            await released.Task.WaitAsync(cancellationToken);
+            return new ProcessResult(0, [], TimeSpan.Zero);
+        }
+    }
+
     private sealed class RecordingRunner(int exitCode = 0, string? stderr = null) : IChildProcessRunner
     {
         public List<ProcessStartInfo> Starts { get; } = [];
