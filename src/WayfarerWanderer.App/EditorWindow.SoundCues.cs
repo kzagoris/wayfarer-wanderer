@@ -44,7 +44,7 @@ public sealed partial class EditorWindow
         {
             if (Session == next && !ended.WasCancelled)
             {
-                Cue(ended.ExitCode != 0 || ended.Cases.Any(c => c.Outcome == WayfarerWanderer.Jvm.TestOutcome.Failed) ? SoundCue.TestsFailed : SoundCue.TestsPassed);
+                Cue(ended.Failed ? SoundCue.TestsFailed : SoundCue.TestsPassed);
             }
         };
         next.PausedAt += _ =>

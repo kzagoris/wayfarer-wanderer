@@ -499,7 +499,13 @@ public sealed class TestToolWindow : UserControl
         running = false;
         ProgressLabel = null;
         ReplaceCases(result.Cases);
-        if (result.Cases.Count == 0)
+        if (result.UnreadableSuites.Count > 0)
+        {
+            // Ahead of the counts, as a failure is: the passes alone would read as a run that passed.
+            string unreadable = UnreadableText(result.UnreadableSuites.Count);
+            summary.Text = result.Cases.Count == 0 ? unreadable : $"{unreadable}, {CountsText(result.Cases)}";
+        }
+        else if (result.Cases.Count == 0)
         {
             summary.Text = result.WasCancelled ? "Cancelled" : result.ExitCode == 0 ? "No tests found" : $"Failed (exit {result.ExitCode})";
         }
@@ -549,6 +555,16 @@ public sealed class TestToolWindow : UserControl
         running = false;
         summary.Text = $"Failed on run #{pass} (exit code {exitCode})";
     }
+
+    /// <summary>Run Until Failure stopped on a run some of whose reports could not be read, so whose missing tests
+    /// may have failed.</summary>
+    public void ShowRunUntilFailureUnreadable(int pass, int reports)
+    {
+        running = false;
+        summary.Text = $"Stopped on run #{pass}: {UnreadableText(reports)}";
+    }
+
+    private static string UnreadableText(int reports) => $"{reports} {(reports == 1 ? "report" : "reports")} unreadable";
 
     /// <summary>Run Until Failure stopped on a run in which no tests ran at all (a compile failure above all):
     /// the header names the pass rather than counting it a pass.</summary>

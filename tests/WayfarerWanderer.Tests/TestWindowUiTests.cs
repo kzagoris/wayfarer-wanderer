@@ -422,6 +422,39 @@ public sealed class TestWindowUiTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task AnUnreadableReportIsNamedInTheHeaderAndStopsRunUntilFailure()
+    {
+        EditorWindow window = await OpenSimpleAsync();
+        try
+        {
+            TestRunResult result = Result([Case("greets", TestOutcome.Passed, 5)], exit: 0) with
+            {
+                UnreadableSuites = ["example.BrokenTest"],
+            };
+            window.TestsTool.Show(result);
+            Assert.Equal("1 report unreadable, 1 passed · 5 ms", window.TestsTool.Summary);
+            window.TestsTool.Show(result with { Cases = [] });
+            Assert.Equal("1 report unreadable", window.TestsTool.Summary);
+
+            window.Session!.LastTestSelector = new TestSelector(JvmBuildSystem.Maven, "app", string.Empty);
+            int calls = 0;
+            window.RunTestOverrideForTests = (_, _) =>
+            {
+                calls++;
+                return Task.FromResult(result);
+            };
+            await window.RunTestsUntilFailureAsync();
+            Assert.Equal(1, calls);
+            Assert.Equal("Stopped on run #1: 1 report unreadable", window.TestsTool.Summary);
+        }
+        finally
+        {
+            window.RunTestOverrideForTests = null;
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
     public async Task RunUntilFailureStopsOnCancelledEmptyAndNonZeroRunsAndResetKeepsItsLabel()
     {
         EditorWindow window = await OpenSimpleAsync();

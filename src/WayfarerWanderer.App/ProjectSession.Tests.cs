@@ -19,8 +19,11 @@ public sealed partial class ProjectSession
     /// <summary>The selector of the last test run in this session (run or debugged), for Rerun Tests and Run Until Failure.</summary>
     public TestSelector? LastTestSelector { get; internal set; }
 
+    /// <summary>The last completed test run, or null before the first.</summary>
+    public TestRunResult? LastTestResult { get; private set; }
+
     /// <summary>The cases of the last completed test run, for Rerun Failed Tests.</summary>
-    public IReadOnlyList<JunitCase> LastTestCases { get; private set; } = [];
+    public IReadOnlyList<JunitCase> LastTestCases => LastTestResult?.Cases ?? [];
 
     /// <summary>Whether a test run (not a build or program run) is under way now, run or debugged, for Stop Tests.</summary>
     public bool IsTestRunActive => testRunActive;
@@ -195,26 +198,13 @@ public sealed partial class ProjectSession
             }
             if (cancelled)
             {
-                TestRunResult cancelledResult = invocation.Complete(-1, wasCancelled: true);
-                LastTestCases = cancelledResult.Cases;
-                RecordTestCases(cancelledResult.Cases);
-                OnUi(() =>
-                {
-                    TestWindow.Show(cancelledResult);
-                    TestsEnded?.Invoke(cancelledResult);
-                });
+                PublishTestResult(invocation.Complete(-1, wasCancelled: true));
             }
             testRunActive = false;
             EndOperation(running);
         }
         TestRunResult result = invocation.Complete(process.ExitCode, cancelled);
-        LastTestCases = result.Cases;
-        RecordTestCases(result.Cases);
-        OnUi(() =>
-        {
-            TestWindow.Show(result);
-            TestsEnded?.Invoke(result);
-        });
+        PublishTestResult(result);
         return result;
     }
 
@@ -394,26 +384,37 @@ public sealed partial class ProjectSession
             ended.TrySetResult();
         }
         TestRunResult result = invocation!.Complete(process.ExitCode, cancelled);
-        LastTestCases = result.Cases;
-        RecordTestCases(result.Cases);
-        OnUi(() =>
-        {
-            TestWindow.Show(result);
-            TestsEnded?.Invoke(result);
-        });
+        PublishTestResult(result);
         return result;
     }
 
-    /// <summary>A loopback port free right now, for a test JVM's JDWP agent to listen on.</summary>
+    /// <summary>Makes an ended run the session's last one and shows it, naming in the build output each suite whose
+    /// report could not be read.</summary>
+    private void PublishTestResult(TestRunResult result)
+    {
+        LastTestResult = result;
+        RecordTestCases(result.Cases);
+        OnUi(() =>
+        {
+            foreach (string suite in result.UnreadableSuites)
+            {
+                BuildWindow.AppendError($"The test report of {suite} could not be read, so its results are missing.");
+            }
+            TestWindow.Show(result);
+            TestsEnded?.Invoke(result);
+        });
+    }
+
     /// <summary>Publishes a combined multi-module test result (e.g. from Rerun Failed across several modules)
     /// so every module's cases stay visible and eligible for further reruns.</summary>
     internal void PublishCombinedTestResult(TestRunResult combined)
     {
-        LastTestCases = combined.Cases;
+        LastTestResult = combined;
         RecordTestCases(combined.Cases);
         OnUi(() => TestWindow.Show(combined));
     }
 
+    /// <summary>A loopback port free right now, for a test JVM's JDWP agent to listen on.</summary>
     private static int FreeLoopbackPort()
     {
         TcpListener listener = new(IPAddress.Loopback, 0);

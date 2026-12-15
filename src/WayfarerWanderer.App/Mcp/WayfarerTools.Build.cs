@@ -430,7 +430,11 @@ public sealed partial class WayfarerTools
         {
             summary += $"; test invocation failed (exit code {result.ExitCode})";
         }
-        string? output = result.ExitCode != 0
+        if (result.UnreadableSuites.Count > 0)
+        {
+            summary += $"; results missing, test report unreadable: {AgentAnswers.Cut(string.Join(", ", result.UnreadableSuites), 1_000)}";
+        }
+        string? output = result.ExitCode != 0 || result.UnreadableSuites.Count > 0
             ? TailLines([.. window.BuildTool.Output], 120)
             : null;
 

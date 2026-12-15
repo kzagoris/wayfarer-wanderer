@@ -521,6 +521,7 @@ public sealed partial class EditorWindow
             return;
         }
         List<JunitCase> combined = [];
+        List<string> unreadable = [];
         int exitCode = 0;
         bool wasCancelled = false;
         TestSelector? lastSelector = null;
@@ -540,6 +541,7 @@ public sealed partial class EditorWindow
                 wasCancelled = true;
             }
             combined.AddRange(session.LastTestCases);
+            unreadable.AddRange(session.LastTestResult?.UnreadableSuites ?? []);
             if (session.LastTestCases.Any(test => test.Outcome == TestOutcome.Failed) && exitCode == 0)
             {
                 exitCode = 1;
@@ -552,7 +554,10 @@ public sealed partial class EditorWindow
         if (lastSelector is not null)
         {
             session.PublishCombinedTestResult(new TestRunResult(
-                Guid.NewGuid(), session.Root, lastSelector, exitCode, combined, wasCancelled));
+                Guid.NewGuid(), session.Root, lastSelector, exitCode, combined, wasCancelled)
+            {
+                UnreadableSuites = wasCancelled ? [] : unreadable,
+            });
         }
     }
 
@@ -637,6 +642,12 @@ public sealed partial class EditorWindow
                 if (result.Cases.Any(test => test.Outcome == TestOutcome.Failed))
                 {
                     tool.ShowRunUntilFailureSummary(pass, failed: true);
+                    break;
+                }
+                if (result.UnreadableSuites.Count > 0)
+                {
+                    // Some results are missing, so nothing shows that this pass had no failure.
+                    tool.ShowRunUntilFailureUnreadable(pass, result.UnreadableSuites.Count);
                     break;
                 }
                 if (result.Cases.Count == 0)

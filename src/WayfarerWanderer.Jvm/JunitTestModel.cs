@@ -108,7 +108,16 @@ public sealed record TestRunResult(
     TestSelector Selector,
     int ExitCode,
     IReadOnlyList<JunitCase> Cases,
-    bool WasCancelled);
+    bool WasCancelled)
+{
+    /// <summary>The suites whose report was there but could not be read (cut short, or not a JUnit report), so their
+    /// tests are missing from <see cref="Cases"/> and the run is no pass whatever its exit code. Always empty for a
+    /// cancelled run, where a report cut short is what stopping the test JVM leaves.</summary>
+    public IReadOnlyList<string> UnreadableSuites { get; init; } = [];
+
+    /// <summary>Whether the run shows that the tests failed, or cannot show that they passed.</summary>
+    public bool Failed => ExitCode != 0 || UnreadableSuites.Count > 0 || Cases.Any(test => test.Outcome == TestOutcome.Failed);
+}
 
 public sealed class TestInvocation
 {
@@ -249,7 +258,7 @@ public sealed class TestInvocation
             }
             return read;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Xml.XmlException or InvalidDataException)
+        catch (Exception error) when (IsUnreadable(error))
         {
             // The suite is still writing this report; the next poll reads it whole.
             return [];
@@ -336,6 +345,7 @@ public sealed class TestInvocation
         // Each report to read with the path that names its originating module: a Maven report copied into this
         // invocation's folder loses its module folder, so its source path is what its cases are matched by.
         List<(string ReadPath, string ModulePath)> reports = [];
+        List<string> unreadable = [];
         try
         {
             if (Directory.Exists(ReportDirectory))
@@ -361,7 +371,15 @@ public sealed class TestInvocation
                     .Order(StringComparer.Ordinal))
                 {
                     string copy = Path.Combine(ReportDirectory, $"{index++:D4}-{Path.GetFileName(source)}");
-                    File.Copy(source, copy, overwrite: true);
+                    try
+                    {
+                        File.Copy(source, copy, overwrite: true);
+                    }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                    {
+                        unreadable.Add(SuiteOf(source));
+                        continue;
+                    }
                     reports.Add((copy, source));
                 }
             }
@@ -372,10 +390,34 @@ public sealed class TestInvocation
         List<JunitCase> cases = [];
         foreach ((string readPath, string modulePath) in reports)
         {
-            using TextReader report = File.OpenText(readPath);
-            cases.AddRange(JunitResults.Read(report, ModuleForReportPath(modulePath)));
+            try
+            {
+                using TextReader report = File.OpenText(readPath);
+                cases.AddRange(JunitResults.Read(report, ModuleForReportPath(modulePath)));
+            }
+            catch (Exception error) when (IsUnreadable(error))
+            {
+                // A test JVM killed while it wrote its report leaves it cut short: the other reports still count.
+                unreadable.Add(SuiteOf(modulePath));
+            }
         }
-        return new TestRunResult(Id, WorkspaceRoot, Selector, exitCode, cases, wasCancelled);
+        return new TestRunResult(Id, WorkspaceRoot, Selector, exitCode, cases, wasCancelled)
+        {
+            UnreadableSuites = wasCancelled ? [] : unreadable,
+        };
+    }
+
+    private static bool IsUnreadable(Exception error) =>
+        error is IOException or UnauthorizedAccessException or System.Xml.XmlException or InvalidDataException;
+
+    /// <summary>The suite a report file is named for: <c>TEST-example.AppTest.xml</c>, with or without this
+    /// invocation's suffix, gives <c>example.AppTest</c>.</summary>
+    private string SuiteOf(string path)
+    {
+        string name = Path.GetFileNameWithoutExtension(path);
+        name = name.StartsWith("TEST-", StringComparison.Ordinal) ? name["TEST-".Length..] : name;
+        string suffix = "-" + ReportNameSuffix;
+        return name.EndsWith(suffix, StringComparison.Ordinal) ? name[..^suffix.Length] : name;
     }
 
     /// <summary>The build request that runs this invocation's tests. With <paramref name="debugPort"/>, the test JVM
