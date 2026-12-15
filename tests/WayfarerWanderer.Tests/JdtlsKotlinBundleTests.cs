@@ -73,6 +73,75 @@ public sealed class JdtlsKotlinBundleTests
         }
     }
 
+    /// <summary>The Java server resolves what Lombok generates, and leaves Spotless to Maven: its own pom asks m2e to run
+    /// it, and here it would fail on a file it cannot parse.</summary>
+    [Fact(SkipUnless = nameof(KotlinClassBridgeTests.RunLanguageAcceptance), SkipType = typeof(KotlinClassBridgeTests),
+        Skip = "Set WAYFARER_LANGUAGE_ACCEPTANCE=1 and install JDT LS to run the Maven wrapper and the Java server.")]
+    public async Task LombokResolvesAndSpotlessIsLeftToMaven()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string root = TestFolders.Create("wayfarer jdtls lombok ");
+        try
+        {
+            JvmFixtures.Copy("maven", root);
+            string pom = Path.Combine(root, "app", "pom.xml");
+            string text = await File.ReadAllTextAsync(pom, cancel);
+            await File.WriteAllTextAsync(pom, text
+                .Replace("</dependencies>", "<dependency><groupId>org.projectlombok</groupId><artifactId>lombok</artifactId><version>1.18.38</version><scope>provided</scope></dependency></dependencies>"
+                    + "<build><plugins><plugin><groupId>com.diffplug.spotless</groupId><artifactId>spotless-maven-plugin</artifactId><version>3.8.0</version>"
+                    + "<executions><execution><goals><goal>check</goal></goals></execution></executions>"
+                    + "<configuration><java><googleJavaFormat><version>1.17.0</version></googleJavaFormat></java></configuration></plugin></plugins></build>",
+                    StringComparison.Ordinal), cancel);
+            string person = Path.Combine(root, "app/src/main/java/example/Person.java");
+            await File.WriteAllTextAsync(person,
+                "package example;\n\nimport lombok.Getter;\nimport lombok.extern.java.Log;\n\n@Log\n@Getter\nclass Person {\n"
+                + "    private String name;\n    static void greet(Person p) { log.info(p.getName()); int wrong = p.getName(); }\n}\n", cancel);
+            WorkspaceTrust.Trust(root);
+            WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(root, 1, cancel);
+            await using JvmLanguageClient java = await JvmLanguageClient.StartAsync(root, "java", cancel, snapshot);
+            Assert.True(java.BundleProblem is null, java.BundleProblem);
+            await java.WaitUntilReadyAsync(cancel);
+
+            // The deliberate type error shows the file was compiled; it is the only one, so getName() and log were known.
+            await Wait.UntilAsync(() => KotlinClassBridgeTests.Errors(java, person).Length > 0, "the Java server to compile Person.java", limit: TimeSpan.FromMinutes(3), cancel: cancel);
+            string error = Assert.Single(KotlinClassBridgeTests.Errors(java, person));
+            Assert.Contains("cannot convert from String to int", error, StringComparison.Ordinal);
+            Assert.DoesNotContain(KotlinClassBridgeTests.Errors(java, pom), message => message.Contains("spotless", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            await ProjectHosts.ReleaseAsync(root);
+            WorkspaceTrust.TakeBack(root);
+            TestFolders.Delete(root);
+        }
+    }
+
+    [Fact]
+    public void TheNewestLombokIsTakenAndOnlyWhereTheProjectUsesIt()
+    {
+        string folder = TestFolders.Create("wayfarer-lombok-");
+        try
+        {
+            string own = Path.Combine(folder, "lombok-1.18.38.jar"), binding = Path.Combine(folder, "lombok-mapstruct-binding-0.2.0.jar");
+            File.WriteAllText(own, string.Empty);
+            File.WriteAllText(binding, string.Empty);
+            string newer = Path.Combine(folder, "lombok-1.18.39-4050.jar"), older = Path.Combine(folder, "lombok-1.18.9.jar");
+            JvmToolchain none = new(null, null, null);
+            WorkspaceSnapshot With(params string[] compile) => new(1, folder, JvmBuildSystem.Maven, "pom.xml", none,
+                [new("app", "app", folder, [], new JvmClasspath(compile, [], []), none, none, none, [], [])]);
+
+            Assert.Null(JdtlsLombok.Jar(null, [newer]));
+            Assert.Null(JdtlsLombok.Jar(With(binding), [newer]));
+            Assert.Equal(own, JdtlsLombok.Jar(With(binding, own), []));
+            Assert.Equal(own, JdtlsLombok.Jar(With(own), [older]));
+            Assert.Equal(newer, JdtlsLombok.Jar(With(own), [newer]));
+        }
+        finally
+        {
+            TestFolders.Delete(folder);
+        }
+    }
+
     /// <summary>A server workspace kept from before the output folder was its own is imported again, once.</summary>
     [Fact]
     public void AKeptWorkspaceIsImportedAgainOnce()
@@ -87,6 +156,10 @@ public sealed class JdtlsKotlinBundleTests
             Directory.CreateDirectory(workspace);
             JvmLanguageClient.ImportAgainForOwnOutput(state);
             Assert.True(Directory.Exists(workspace));
+            // The stamp an earlier mapping left.
+            File.WriteAllText(Path.Combine(state, "own-output.stamp"), string.Empty);
+            JvmLanguageClient.ImportAgainForOwnOutput(state);
+            Assert.False(Directory.Exists(workspace));
         }
         finally
         {

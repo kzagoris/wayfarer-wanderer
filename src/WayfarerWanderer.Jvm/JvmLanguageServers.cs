@@ -96,7 +96,8 @@ public static class JvmLanguageServers
         return $"{Path.GetFullPath(jdt)}|{Path.GetFileName(jar)}";
     }
 
-    public static ProcessStartInfo Command(string language, string root, string state, JdkEnvironment? environment = null)
+    public static ProcessStartInfo Command(string language, string root, string state, JdkEnvironment? environment = null,
+        WorkspaceSnapshot? snapshot = null)
     {
         if (language == "kotlin")
         {
@@ -124,8 +125,9 @@ public static class JvmLanguageServers
         runtime ??= Environment.GetEnvironmentVariable("JAVA_HOME") is string jdk ? Path.Combine(jdk, "bin", java) : java;
         string config = Path.Combine(jdt, OperatingSystem.IsWindows() ? "config_win" : OperatingSystem.IsMacOS() ? "config_mac" : "config_linux");
         string jar = Directory.GetFiles(Path.Combine(jdt, "plugins"), "org.eclipse.equinox.launcher_*.jar").Single();
+        string? lombok = JdtlsLombok.Jar(snapshot, JdtlsLombok.Bundled());
         return ChildProcesses.Command(runtime,
-            [.. HelperFolders.JvmOptions(), "-Xms64m", "-Xmx1G",
+            [.. HelperFolders.JvmOptions(), .. lombok is null ? Array.Empty<string>() : ["-javaagent:" + lombok], "-Xms64m", "-Xmx1G",
              "-XX:+UseG1GC", "-XX:+UseStringDeduplication",
              "-XX:GCTimeRatio=4", "-XX:AdaptiveSizePolicyWeight=90",
              "-XX:MinHeapFreeRatio=10", "-XX:MaxHeapFreeRatio=25",

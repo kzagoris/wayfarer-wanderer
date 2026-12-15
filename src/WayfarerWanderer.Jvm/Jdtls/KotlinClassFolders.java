@@ -18,7 +18,7 @@ import org.eclipse.jdt.core.JavaCore;
 import org.eclipse.jdt.ls.core.internal.IDelegateCommandHandler;
 
 /**
- * Maven projects reach JDT LS through m2e, which compiles no Kotlin. Wayfarer compiles the Kotlin
+ * Maven projects reach JDT LS through m2e and Gradle ones through Buildship, and neither compiles Kotlin. Wayfarer compiles the Kotlin
  * classes with the project's wrapper and names a class folder per module root here. Each folder
  * becomes an exported library entry of that module's project, so the module and its dependents
  * resolve Kotlin declarations. Calling again replaces every entry this handler added before.
@@ -61,7 +61,8 @@ public final class KotlinClassFolders implements IDelegateCommandHandler {
             if (folder != null) {
                 if (!alreadyAttached) {
                     IClasspathAttribute[] marker = { JavaCore.newClasspathAttribute(MARKER, "true") };
-                    entries.add(JavaCore.newLibraryEntry(new Path(folder), null, null, null, marker, true));
+                    // First: Buildship's container may name Gradle's own Kotlin output, as it was when JDT LS last read it.
+                    entries.add(0, JavaCore.newLibraryEntry(new Path(folder), null, null, null, marker, true));
                 }
                 attached.add(root);
             }

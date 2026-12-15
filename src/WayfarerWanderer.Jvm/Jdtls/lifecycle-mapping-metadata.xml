@@ -17,5 +17,21 @@
         </configurator>
       </action>
     </pluginExecution>
+    <!-- Spotless asks m2e to run it on every build: on JDT LS's own JDK its formatter can fail, which marks every module
+         in error, and its apply goal would rewrite sources the editor holds. Maven runs it where the pom says. -->
+    <pluginExecution>
+      <pluginExecutionFilter>
+        <groupId>com.diffplug.spotless</groupId>
+        <artifactId>spotless-maven-plugin</artifactId>
+        <versionRange>[0,)</versionRange>
+        <goals>
+          <goal>apply</goal>
+          <goal>check</goal>
+        </goals>
+      </pluginExecutionFilter>
+      <action>
+        <ignore/>
+      </action>
+    </pluginExecution>
   </pluginExecutions>
 </lifecycleMappingMetadata>

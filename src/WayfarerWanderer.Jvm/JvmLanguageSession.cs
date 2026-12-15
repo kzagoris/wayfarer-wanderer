@@ -385,9 +385,9 @@ public sealed class JvmLanguageSession : IAsyncDisposable
         return await client.ExecuteCommandAsync(command, arguments, cancel).ConfigureAwait(false);
     }
 
-    // ---- Maven Kotlin bridge ------------------------------------------------------------------------
+    // ---- Kotlin class bridge ------------------------------------------------------------------------
 
-    /// <summary>Refreshes the Kotlin classes the Java server sees on Maven, coalescing saves into one more refresh.
+    /// <summary>Refreshes the Kotlin classes the Java server sees, coalescing saves into one more refresh.
     /// <paramref name="report"/> hears a failure that is not cancellation.</summary>
     public void RefreshKotlinClasses(WorkspaceSnapshot? snapshot, JvmLanguageClient? java, bool forceCompile, CancellationToken token, Action<Exception>? report = null)
     {

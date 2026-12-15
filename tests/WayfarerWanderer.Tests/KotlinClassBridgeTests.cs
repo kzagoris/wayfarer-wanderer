@@ -10,6 +10,86 @@ public sealed class KotlinClassBridgeTests
 {
     public static bool RunLanguageAcceptance => Environment.GetEnvironmentVariable("WAYFARER_LANGUAGE_ACCEPTANCE") == "1";
 
+    private static readonly JvmToolchain NoJdk = new(null, null, null);
+
+    private static JvmModule Module(string id, string root, params JvmSourceKind[] kinds) =>
+        new(id, id, root, [.. kinds.Select(kind => new JvmSourceRoot(
+            Path.Combine(root, "src", "main", kind == JvmSourceKind.MainKotlin ? "kotlin" : "java"), kind))],
+            new JvmClasspath([], [], []), NoJdk, NoJdk, NoJdk, [], []);
+
+    /// <summary>Gradle's Kotlin plugin names a Kotlin folder in each module it is applied to, and compiles a Kotlin file that
+    /// lies among the Java ones: only modules with such a file are compiled, each by its own task.</summary>
+    [Fact]
+    public void GradleCompilesOnlyTheModulesThatHoldKotlinFiles()
+    {
+        string root = TestFolders.Create("wayfarer-kotlin-modules-");
+        try
+        {
+            JvmModule gui = Module("gui", Path.Combine(root, "gui"), JvmSourceKind.MainJava, JvmSourceKind.MainKotlin);
+            JvmModule nested = Module("plugins:script", Path.Combine(root, "plugins", "script"), JvmSourceKind.MainJava, JvmSourceKind.MainKotlin);
+            JvmModule empty = Module("empty", Path.Combine(root, "empty"), JvmSourceKind.MainJava, JvmSourceKind.MainKotlin);
+            JvmModule plain = Module("plain", Path.Combine(root, "plain"), JvmSourceKind.MainJava);
+            foreach (string file in new[] { "gui/src/main/java/a/Action.kt", "plugins/script/src/main/kotlin/a/Script.kt", "empty/src/main/java/a/Only.java" })
+            {
+                string path = Path.Combine(root, file);
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, string.Empty);
+            }
+            WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, "settings.gradle.kts", NoJdk, [gui, nested, empty, plain]);
+
+            Assert.True(KotlinClassBridge.Applies(snapshot));
+            JvmModule[] modules = KotlinClassBridge.ModulesToCompile(snapshot);
+            Assert.Equal([gui, nested], modules);
+            JvmBuildRequest request = KotlinClassBridge.CompileRequest(snapshot, modules);
+            Assert.Equal((".", ":gui:compileKotlin"), (request.Module, request.Task));
+            Assert.Equal([":plugins:script:compileKotlin"], request.AdditionalArguments);
+        }
+        finally
+        {
+            TestFolders.Delete(root);
+        }
+    }
+
+    /// <summary>A Gradle project never built has no Kotlin output for Buildship to name: Java resolves its Kotlin, a file
+    /// among the Java sources too, once the bridge has compiled it.</summary>
+    [Fact(SkipUnless = nameof(RunLanguageAcceptance), Skip = "Set WAYFARER_LANGUAGE_ACCEPTANCE=1 and install JDT LS to run the Gradle wrapper and the Java server.")]
+    public async Task JavaResolvesKotlinInAGradleProjectNeverBuilt()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string root = TestFolders.Create("wayfarer kotlin gradle ");
+        try
+        {
+            JvmFixtures.Copy("gradle", root);
+            string folder = Path.Combine(root, "app/src/main/java/example");
+            Directory.CreateDirectory(folder);
+            await File.WriteAllTextAsync(Path.Combine(folder, "Beside.kt"), "package example\n\nclass Beside { fun hello() = \"hi\" }\n", cancel);
+            string caller = Path.Combine(folder, "Caller.java");
+            await File.WriteAllTextAsync(caller, "package example;\n\nfinal class Caller {\n    String call() { return new Beside().hello(); }\n}\n", cancel);
+            WorkspaceTrust.Trust(root);
+            WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(root, 1, cancel);
+
+            using var bridge = new KotlinClassBridge();
+            await using JvmLanguageClient java = await JvmLanguageClient.StartAsync(root, "java", cancel, snapshot);
+            Assert.Null(java.BundleProblem);
+            await java.WaitUntilReadyAsync(cancel);
+            await Wait.UntilAsync(() => Errors(java, caller).Length > 0, "Java to miss the Kotlin class before it is compiled", limit: TimeSpan.FromMinutes(2), cancel: cancel);
+
+            IReadOnlyList<string> attached = await bridge.RefreshAsync(java, snapshot, cancel: cancel);
+            Assert.Equal([Path.GetFullPath(Path.Combine(root, "app"))], attached);
+            await Wait.UntilAsync(() => Errors(java, caller).Length == 0, "Java to resolve the Kotlin class", limit: TimeSpan.FromMinutes(2), cancel: cancel);
+        }
+        finally
+        {
+            await ProjectHosts.ReleaseAsync(root);
+            WorkspaceTrust.TakeBack(root);
+            TestFolders.Delete(root);
+        }
+    }
+
+    internal static string[] Errors(JvmLanguageClient java, string path) =>
+        java.Diagnostics.TryGetValue(PathNames.Canonical(path), out IReadOnlyList<JvmDiagnostic>? problems)
+            ? [.. problems.Where(problem => problem.Severity == JvmDiagnosticSeverity.Error).Select(problem => problem.Message)] : [];
+
     [Fact(SkipUnless = nameof(RunLanguageAcceptance), Skip = "Set WAYFARER_LANGUAGE_ACCEPTANCE=1 and install JDT LS to run the Maven wrapper and the Java server.")]
     public async Task JavaCompletesKotlinDeclarationsAndSeesTheirChangesAfterRefresh()
     {

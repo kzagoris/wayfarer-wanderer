@@ -86,7 +86,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             {
                 PrepareJdtCache(state);
             }
-            ProcessStartInfo start = JvmLanguageServers.Command(language, root, state);
+            ProcessStartInfo start = JvmLanguageServers.Command(language, root, state, snapshot: snapshot);
             if (language == "kotlin") kotlinHome = Directory.GetParent(start.FileName)!.Parent!.FullName;
             // JDT LS loads Wayfarer's extension for Kotlin class folders and an output folder of its own on Maven. Without it
             // Java still works; Kotlin stays invisible on Maven, and JDT LS compiles into target/classes beside Maven.
@@ -97,7 +97,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
                 try { bundles = [await JdtlsKotlinBundle.EnsureAsync(JvmLanguageServers.JdtHome(), cancel).ConfigureAwait(false)]; }
                 catch (Exception error) when (error is not OperationCanceledException)
                 {
-                    bundleProblem = "Java cannot see Kotlin classes on Maven: " + error.Message;
+                    bundleProblem = "Java cannot see Kotlin classes: " + error.Message;
                 }
                 if (!ownsState && bundles.Length > 0 && snapshot is null or { BuildSystem: JvmBuildSystem.Maven })
                 {
@@ -245,15 +245,18 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         }
     }
 
-    /// <summary>Drops, once, the workspace kept by a Wayfarer whose extension did not yet give JDT LS an output folder of
-    /// its own (<c>Jdtls/OwnOutput.java</c>): JDT LS configures a Maven module only as it imports it, so one kept would go
-    /// on compiling into <c>target/classes</c>.</summary>
+    /// <summary>What <c>Jdtls/lifecycle-mapping-metadata.xml</c> has JDT LS do with a Maven module, counted up at each change
+    /// to it: 1 gave it an output folder of its own (<c>Jdtls/OwnOutput.java</c>), 2 left Spotless to Maven.</summary>
+    private const string MavenMapping = "2";
+
+    /// <summary>Drops, once per <see cref="MavenMapping"/>, the workspace kept from an earlier one: JDT LS configures a Maven
+    /// module only as it imports it, so one kept would go on as before (compiling into <c>target/classes</c>, say).</summary>
     internal static void ImportAgainForOwnOutput(string state)
     {
         try
         {
             string stampFile = Path.Combine(state, "own-output.stamp");
-            if (File.Exists(stampFile))
+            if (File.Exists(stampFile) && File.ReadAllText(stampFile) == MavenMapping)
             {
                 return;
             }
@@ -262,7 +265,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             {
                 Directory.Delete(workspace, true);
             }
-            File.WriteAllText(stampFile, string.Empty);
+            File.WriteAllText(stampFile, MavenMapping);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {

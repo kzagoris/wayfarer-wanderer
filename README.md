@@ -44,7 +44,7 @@ IntelliJ IDEA and [OpenIDEA](https://openidea.sh/en) aim to cover dozens of lang
 ### Mixed Java and Kotlin projects
 
 Java and Kotlin files are handled by their own language servers: Eclipse JDT LS for Java and
-`kotlin-lsp` for Kotlin. In Maven projects, Wayfarer compiles Kotlin sources using the project's wrapper
+`kotlin-lsp` for Kotlin. In Maven and Gradle projects, Wayfarer compiles Kotlin sources using the project's wrapper
 so Java code can resolve Kotlin declarations, letting you jump between languages with
 <kbd>Ctrl</kbd>+<kbd>B</kbd>, find usages, or jump to implementations. Format Java and Kotlin selections or whole files through **Code › Reformat Code**
 (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>L</kbd> in the IntelliJ keymap) or automatically on save, respecting `.editorconfig` and a bundled IntelliJ

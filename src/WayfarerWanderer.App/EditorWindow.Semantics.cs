@@ -521,7 +521,7 @@ public sealed partial class EditorWindow
         }
     }
 
-    /// <summary>On Maven, ensures Kotlin classes are compiled and handed to the Java server, so Java sees Kotlin
+    /// <summary>On Maven and Gradle, ensures Kotlin classes are compiled and handed to the Java server, so Java sees Kotlin
     /// declarations. Saves during a refresh coalesce into one more refresh.</summary>
     private void RefreshKotlinClasses(bool forceCompile = false)
     {
