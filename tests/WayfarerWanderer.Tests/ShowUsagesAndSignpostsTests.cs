@@ -568,7 +568,9 @@ public sealed class ShowUsagesAndSignpostsTests
             window.Editor.Document.Edit([new TextEdit(0, 0, "// measurement\n")], window.Editor.Selections, window.Editor.Selections);
             await WaitRecountedAsync(window, mainPassesBefore, "Main.java's signposts never resolved after the edit");
             counting.Stop();
-            int declarations = window.Editor.RowsAbove.Count;
+            // The class and its main, which is counted too but, as the launcher starts it and nothing calls it, has no row.
+            Assert.Equal("Main", Assert.IsType<SignpostWord>(Assert.Single(Assert.Single(window.Editor.RowsAbove).Words).Data).Name);
+            const int declarations = 2;
             int implementations = window.Editor.RowsAbove.SelectMany(row => row.Words)
                 .Count(word => word.Text.EndsWith("implementations", StringComparison.Ordinal));
             int requests = 1 + 2 * declarations + implementations;
@@ -592,7 +594,6 @@ public sealed class ShowUsagesAndSignpostsTests
                 $"recount after edit {counting.ElapsedMilliseconds} ms\n" +
                 $"Greeting.kt: {greetingDeclarations} declarations in sight, recount after edit {greetingCounting.ElapsedMilliseconds} ms\n", Cancel);
 
-            Assert.True(declarations >= 2, "Main.java should show its class and its main method");
             Assert.True(requests <= 1 + 3 * declarations, $"{requests} requests for {declarations} declarations is not bounded");
             Assert.True(counting.ElapsedMilliseconds < 500,
                 $"recounting {declarations} declarations took {counting.ElapsedMilliseconds} ms, over the 500 ms gate");

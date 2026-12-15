@@ -230,9 +230,10 @@ public sealed partial class EditorWindow
             TextSnapshot snapshot = document.Snapshot;
             int version = document.Version;
             SignpostDocState state = SignpostStateFor(open, version);
-            List<SymbolRow> declarations = [.. outline.Where(row => Signposted(row))];
+            SignpostRules rules = new(outline, snapshot, path);
+            List<SymbolRow> declarations = [.. outline.Where(rules.Heads)];
             List<SymbolRow> inSight = InSight(declarations, document);
-            SetSignpostRows(document, snapshot, state, path, inSight, decorations);
+            SetSignpostRows(document, snapshot, state, path, inSight, rules, decorations);
             int caretLine = Editor.CaretPosition.Line;
             // Bounded batches, nearest the caret first, until every declaration in sight is counted:
             // more in sight than one batch holds asks for the next batch in this pass, not on the next pause.
@@ -252,13 +253,13 @@ public sealed partial class EditorWindow
                 {
                     List<SymbolRow> batch = uncounted.Skip(at).Take(SignpostsInFlight).ToList();
                     await Task.WhenAll(batch.Select(row => CountSignpostAsync(
-                        client, path, document, snapshot, version, state, generation, row, asking.Token)));
+                        client, path, document, snapshot, version, state, generation, row, rules, asking.Token)));
                     if (asking.IsCancellationRequested || generation != signpostGeneration || !SignpostsOn || SourcePath != path
                         || !ReferenceEquals(Editor.Document, document) || !ReferenceEquals(document.Snapshot, snapshot))
                     {
                         return;
                     }
-                    SetSignpostRows(document, snapshot, state, path, inSight, decorations);
+                    SetSignpostRows(document, snapshot, state, path, inSight, rules, decorations);
                 }
             }
             if (!asking.IsCancellationRequested && generation == signpostGeneration)
@@ -303,7 +304,7 @@ public sealed partial class EditorWindow
     /// it, any place still given for it removed against its definition), and its implementations where
     /// the word applies. Kept by its file and version, so it is counted once for that text.</summary>
     private async Task CountSignpostAsync(JvmLanguageClient client, string path, TextDocument document, TextSnapshot snapshot,
-        int version, SignpostDocState state, long generation, SymbolRow row, CancellationToken cancel)
+        int version, SignpostDocState state, long generation, SymbolRow row, SignpostRules rules, CancellationToken cancel)
     {
         (int Line, int Column) at = (row.Position.Line, row.Position.Column);
         IReadOnlyList<JvmLocation> references = await client.ReferencesAsync(path, at.Line, at.Column, includeDeclaration: false, cancel);
@@ -318,7 +319,7 @@ public sealed partial class EditorWindow
         }
         int usages = Distinct(JvmNavigation.ExcludeDeclaration(references, definitions, LiveLineTextAt));
         int? implementations = null;
-        if (client.HasImplementation && HasImplementationsWord(row, snapshot))
+        if (client.HasImplementation && rules.CanBeImplemented(row))
         {
             implementations = Distinct(await client.ImplementationAsync(path, at.Line, at.Column, cancel));
         }
@@ -335,24 +336,6 @@ public sealed partial class EditorWindow
     private static int Distinct(IReadOnlyList<JvmLocation> locations) =>
         locations.Select(location => (location.LocalPath ?? location.Uri, location.Line, location.Column, location.EndLine, location.EndColumn))
             .Distinct().Count();
-
-    /// <summary>The declarations a signpost heads: a type, a method, a constructor or a function, not a
-    /// field, variable or package.</summary>
-    private static bool Signposted(SymbolRow row) => row.Kind is SymbolKind.Class or SymbolKind.Interface or SymbolKind.Enum
-        or SymbolKind.Struct or SymbolKind.Method or SymbolKind.Function or SymbolKind.Constructor;
-
-    /// <summary>Whether a declaration carries an implementations word beside its usages: an interface, a
-    /// method or function (which an implementation or override may answer), or an abstract type.</summary>
-    private static bool HasImplementationsWord(SymbolRow row, TextSnapshot snapshot)
-    {
-        if (row.Kind is SymbolKind.Interface or SymbolKind.Method or SymbolKind.Function)
-        {
-            return true;
-        }
-        int line = Math.Clamp(row.Position.Line, 0, Math.Max(0, snapshot.LineCount - 1));
-        string text = snapshot.LineCount > 0 ? snapshot.GetLineText(line) : string.Empty;
-        return text.Contains("abstract", StringComparison.OrdinalIgnoreCase);
-    }
 
     /// <summary>The declarations in or near what the editors showing the file show (twenty lines past
     /// either end, a folded line in none), nearest the caret kept in file order for their rows: every
@@ -382,9 +365,10 @@ public sealed partial class EditorWindow
     private void RestingFoldsChanged(object? sender, IReadOnlyList<FoldRegion> folds) => SignpostsSoon();
 
     /// <summary>Rows above the declarations in sight: each worded from its count where counted, saying
-    /// nothing yet ("…") where its count is on its way, at its name's offset.</summary>
+    /// nothing yet ("…") where its count is on its way, at its name's offset. A main the launcher starts has
+    /// no row until something is counted for it: nothing calling it does not mean it goes unused.</summary>
     private void SetSignpostRows(TextDocument document, TextSnapshot snapshot, SignpostDocState state, string path,
-        IReadOnlyList<SymbolRow> declarations, DocumentDecorations decorations)
+        IReadOnlyList<SymbolRow> declarations, SignpostRules rules, DocumentDecorations decorations)
     {
         if (document.Version != state.Version || state.Generation != signpostGeneration
             || !ReferenceEquals(document.Snapshot, snapshot) || !SignpostsOn)
@@ -397,19 +381,26 @@ public sealed partial class EditorWindow
             int offset = snapshot.GetOffset(new TextPosition(
                 Math.Clamp(row.Position.Line, 0, Math.Max(0, snapshot.LineCount - 1)), row.Position.Column));
             List<RowAboveWord> words = [];
+            bool launched = rules.IsLaunched(row);
             if (state.Counts.TryGetValue(SymbolKey(row), out (int Usages, int? Implementations) counted))
             {
-                words.Add(new RowAboveWord(SignpostText.Usages(counted.Usages), Word(SignpostKind.Usages, path, row)));
-                if (counted.Implementations is { } implementations)
+                if (counted.Usages > 0 || !launched)
+                {
+                    words.Add(new RowAboveWord(SignpostText.Usages(counted.Usages), Word(SignpostKind.Usages, path, row)));
+                }
+                if (counted.Implementations is { } implementations && (implementations > 0 || !launched))
                 {
                     words.Add(new RowAboveWord(SignpostText.Implementations(implementations), Word(SignpostKind.Implementations, path, row)));
                 }
             }
-            else
+            else if (!launched)
             {
                 words.Add(new RowAboveWord("…"));
             }
-            rows.Add(new RowAbove(offset, words));
+            if (words.Count > 0)
+            {
+                rows.Add(new RowAbove(offset, words));
+            }
         }
         decorations.SetRowsAbove([.. rows.OrderBy(r => r.Offset)]);
     }
