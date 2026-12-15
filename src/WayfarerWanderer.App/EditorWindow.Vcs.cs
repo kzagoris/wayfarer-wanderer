@@ -569,10 +569,21 @@ public sealed partial class EditorWindow
         {
             WhyNot = _ => Vcs.Repository is null ? Vcs.NoRepository : null,
         });
-        // A diff's own, whatever it compares: how its differences are highlighted, and its file shown.
-        Actions.Registry.Add(new IdeAction(AppActions.DiffSettings, "Diff Settings", "Git", context => DiffWithKeys(context)!.ShowSettings())
+        // A diff's own, whatever it compares, and a merge's: how its differences are highlighted, whether its lines wrap; and
+        // the diff's file shown.
+        Actions.Registry.Add(new IdeAction(AppActions.DiffSettings, "Diff Settings", "Git", context =>
         {
-            WhyNot = context => DiffWithKeys(context) is null ? NoDiff : null,
+            if (DiffWithKeys(context) is { } diff)
+            {
+                diff.ShowSettings();
+            }
+            else
+            {
+                MergeWithKeys(context)!.ShowSettings();
+            }
+        })
+        {
+            WhyNot = context => DiffWithKeys(context) is null && MergeWithKeys(context) is null ? NoDiff : null,
         });
         Actions.Registry.Add(new IdeAction(AppActions.DiffJumpToSource, "Jump to Source", "Git", context => DiffWithKeys(context)!.AskForSource())
         {
@@ -627,6 +638,9 @@ public sealed partial class EditorWindow
     private const string NoDiff = "No diff has the keys";
 
     private static DiffView? DiffWithKeys(ActionContext context) => (context.Focused as Visual)?.FindAncestorOfType<DiffView>(includeSelf: true);
+
+    /// <summary>The merge whose window has the keys, wherever in it they are.</summary>
+    private static MergeView? MergeWithKeys(ActionContext context) => context.Focused is Visual focused ? (TopLevel.GetTopLevel(focused) as MergeWindow)?.View : null;
 
     /// <summary>Stage or Unstage: in a diff that stages, the changes at its carets (Stage's keys turning to Unstage where the
     /// index holds them whole already, as the change's own button turns); in the Commit window, the files chosen there.</summary>

@@ -205,18 +205,10 @@ public sealed partial class EditorWindow
         bool wasShown = worked && SourcePath is not null && PathNames.Same(SourcePath, document.Path);
         bool restingShown = !worked && tabs.Active == document;
         OpenDocument? next = tabs.Remove(document);
-        if (!elsewhere && documents.Remove(document.Path))
+        // A diff editing it keeps it open, and closes it as the diff closes.
+        if (!elsewhere && !heldFiles.ContainsKey(document))
         {
-            filesUsed.Went(document);
-            if (shown.TryGetValue(document.Document, out Shown? held))
-            {
-                RememberFolds(held);
-            }
-            ForgetOutline(document.Document);
-            ForgetLanguage(document.Document);
-            NotifyDocumentClosed(document.Path);
-            DocumentClosed(document);
-            PreviewersFollowOpenFiles();
+            CloseDocument(document);
         }
         if (remembered)
         {
@@ -381,6 +373,7 @@ public sealed partial class EditorWindow
         }
         InvalidateSignposts();
         documents.Clear();
+        heldFiles.Clear();
         ClearOutlines();
         EditorTabs.Clear();
         closedTabs.Clear();
@@ -388,6 +381,7 @@ public sealed partial class EditorWindow
         {
             ClearEditor();
         }
+        CloseDiffsOf(_ => true);
     }
 
     /// <summary>The tabs a split's strip hides, listed under its button, the one chosen gone to.</summary>

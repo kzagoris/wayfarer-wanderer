@@ -136,7 +136,7 @@ public sealed class GitUiTests : IDisposable
     }
 
     [AvaloniaFact]
-    public async Task RollbackLinesInADiffOfAFileNotOpenWritesTheChangeBackOnDisk()
+    public async Task RollbackLinesInADiffOfAFileNotOpenIsItsEditSavedAsTheDiffCloses()
     {
         string main = Write("Main.java", Lines("a", "B", "c", "d", "e", "f", "g", "h", "i", "j"));
         EditorWindow window = await OpenAsync();
@@ -146,12 +146,16 @@ public sealed class GitUiTests : IDisposable
             await Until(() => window.Vcs.Changes.Count == 1);
             DiffWindow diffs = (await window.ShowDiffAsync(main))!;
             DiffView view = diffs.View;
-            Assert.False(view.IsEditable);
+            Assert.True(view.IsEditable);
+            string changed = File.ReadAllText(main), first = Lines("a", "b", "c", "d", "e", "f", "g", "h", "i", "j");
             view.Right.Selections = SelectionSet.Single(view.Right.Document.Snapshot.GetOffset(new TextPosition(1, 0)));
             Assert.Null(window.Actions.Registry.Run(A.RollbackLines, new ActionContext(window.Editor, view.Right)));
-            await Until(() => File.ReadAllText(main) == Lines("a", "b", "c", "d", "e", "f", "g", "h", "i", "j"));
-            Assert.Equal(Lines("a", "b", "c", "d", "e", "f", "g", "h", "i", "j"), File.ReadAllText(main));
+            await Until(() => view.Right.Document.Snapshot.ToString() == first);
+            Assert.Equal(first, view.Right.Document.Snapshot.ToString());
+            Assert.Equal(changed, File.ReadAllText(main));
+            Assert.True(view.Right.Document.CanUndo);
             diffs.Close();
+            Assert.Equal(first, File.ReadAllText(main));
         }
         finally
         {

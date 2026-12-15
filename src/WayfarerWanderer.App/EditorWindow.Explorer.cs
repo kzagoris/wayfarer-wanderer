@@ -1239,16 +1239,19 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>The open files a delete took away let go of: the one shown gives way to the next tab, or leaves the editor empty.</summary>
-    private void Forget(string path)
+    internal void Forget(string path)
     {
         string full = Path.GetFullPath(path);
         bool activeGone = false;
         Shell.Workspace.OpenDocument? next = null;
+        List<Shell.Workspace.OpenDocument> gone = [];
         foreach (string open in documents.Keys.Where(p => PathNames.Within(p, full)).ToList())
         {
             bool wasShown = SourcePath == open;
             if (documents.Remove(open, out var closed))
             {
+                gone.Add(closed);
+                heldFiles.Remove(closed);
                 TakeFromRestingGroups(closed);
                 Shell.Workspace.OpenDocument? candidate = EditorTabs.Remove(closed);
                 if (wasShown)
@@ -1269,6 +1272,7 @@ public sealed partial class EditorWindow
                 activeGone = true;
             }
         }
+        CloseDiffsOf(gone.Contains);
         PreviewersFollowOpenFiles();
         if (activeGone)
         {
