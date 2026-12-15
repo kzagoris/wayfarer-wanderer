@@ -137,8 +137,9 @@ don't expect its number again, but open like the first post. When the user share
 
 **Voice.** Read `AGENTS.md`, `tweets.md` and the `social` and `humanizer` skills under `.agents/skills/` in the
 `tweet-space` checkout (`../tweet-space`, or `~/tweet-space` on Windows). Write as the author does in `tweets.md`: first
-person, direct, no hype, no em dashes, no emoji. Personal facts come from `tweets.md` or the user; when the story needs
-one that is in neither (what a student said, how a class went), ask for it instead of making it up.
+person, direct, no hype, no em dashes, no emoji (the tweet may have one, below). Personal facts come from `tweets.md` or
+the user; when the story needs one that is in neither (what a student said, how a class went), ask for it instead of
+making it up.
 
 **LinkedIn post**, 600 to 1,200 characters:
 
@@ -152,7 +153,9 @@ Give two openings for the user to choose between. The links go in the first comm
 Thursday morning, and being around to answer the first comments.
 
 **Tweet:** the same story under 280 characters, with the links (`https://wayfarer-wanderer-ide.net` and the GitHub
-release URL) in the first reply.
+release URL) in the first reply. It can have more energy and personality than the post, with a tasteful emoji or emoticon
+where one fits naturally. Lead with a Java, Kotlin or JVM feature by name (the Swing, JavaFX and Compose designers, JVM
+debugging, JUnit, refactoring) rather than a generic shell import from Passenger.
 
 Put the post, each opening, the tweet, the first comment and the first reply in their own ` ```text ` blocks, never
 Markdown blockquotes.
