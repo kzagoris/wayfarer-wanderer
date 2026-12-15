@@ -330,11 +330,12 @@ JUnit tests run through your project's Maven or Gradle build. Each run writes to
 so stale results from an earlier pass can't mask a failed build.
 
 A run icon sits in the gutter beside each test class, each test method, and each `main` (Java
-`public static void main`, a Kotlin top-level `main`, and a `@JvmStatic main`). A test's icon is coloured by
-its last outcome. Clicking it offers **Run** and **Debug** for that method, class, or program. **Run Tests**
-and **Debug Tests** in the **Tests** menu run what the caret (or the Explorer selection) stands in, and the
-menu names it, for example "Run 'AppTest.greets()'". Debugging a test starts the test JVM suspended on a
-loopback port Wayfarer chooses, then attaches to it with the window's breakpoints, for Maven and Gradle alike.
+`public static void main`, the `void main()` of a Java compact source file, a Kotlin top-level `main`, and a
+`@JvmStatic main`). A test's icon is coloured by its last outcome. Clicking it offers **Run** and **Debug**
+for that method, class, or program. **Run Tests** and **Debug Tests** in the **Tests** menu run what the caret
+(or the Explorer selection) stands in, and the menu names it, for example "Run 'AppTest.greets()'". Debugging
+a test starts the test JVM suspended on a loopback port Wayfarer chooses, then attaches to it with the
+window's breakpoints, for Maven and Gradle alike.
 
 The **Tests** tool window shows the last run as a tree: module, class, then method, with parameterized and
 repeated invocations nested under their base method. Each row carries its outcome and time, and the header

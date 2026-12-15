@@ -23,7 +23,8 @@ public sealed record JunitTestClassSource(string ModuleId, string ClassName, str
     public int EndLine { get; init; } = Line;
 }
 
-/// <summary>A <c>main</c> entry point found in Java or Kotlin source: a Java <c>main</c> method, a Kotlin top-level
+/// <summary>A <c>main</c> entry point found in Java or Kotlin source: a Java <c>main</c> method (one outside every type
+/// is in the implicit class of a compact source file, named after the file), a Kotlin top-level
 /// <c>fun main</c> (whose class is the file's <c>…Kt</c> facade), or a Kotlin <c>@JvmStatic fun main</c> in an
 /// <c>object</c> or <c>companion object</c>.</summary>
 public sealed record JunitMainSource(string ModuleId, string ClassName, string Path, int Line, string MethodName = "main")
@@ -420,8 +421,9 @@ public static partial class JunitTestDiscovery
 }
 
 /// <summary>Finds <c>main</c> entry points in Java and Kotlin source text: Java <c>static void main</c> (and the
-/// no-argument instance <c>void main()</c> a modern JDK launches), Kotlin top-level <c>fun main</c>, and Kotlin
-/// <c>@JvmStatic fun main</c> in an <c>object</c> or <c>companion object</c>.</summary>
+/// no-argument instance <c>void main()</c> a modern JDK launches, in a class or in a compact source file), Kotlin
+/// top-level <c>fun main</c>, and Kotlin <c>@JvmStatic fun main</c> in an <c>object</c> or <c>companion object</c>.
+/// The project host's <c>MainScan</c> finds the mains of the run configurations by the same rules.</summary>
 public static partial class JunitMainDiscovery
 {
     public static IReadOnlyList<JunitMainSource> Scan(string moduleId, string path, string text, bool kotlin)
@@ -564,9 +566,18 @@ public static partial class JunitMainDiscovery
                     }
                 }
             }
-            else if (stack.Count > 0 && JavaMainPattern().IsMatch(trimmed))
+            else if (depthBefore == stack.Count && JavaMainPattern().IsMatch(trimmed))
             {
-                AddMain(stack[^1].Qualified, i + 1, depthBefore);
+                // Every brace open here is a type's body: a main in any other block is local, and nothing launches it.
+                if (stack.Count > 0)
+                {
+                    AddMain(stack[^1].Qualified, i + 1, depthBefore);
+                }
+                else if (CompactMainPattern().IsMatch(string.Join('\n', lines[i..])))
+                {
+                    // A compact source file (JEP 512): the implicit class is named after the file, in the unnamed package.
+                    AddMain(Path.GetFileNameWithoutExtension(path), i + 1, depthBefore);
+                }
             }
             jvmStatic = false;
             pendingAnnotationLine = 0;
@@ -602,6 +613,11 @@ public static partial class JunitMainDiscovery
     [GeneratedRegex(@"\b(?:suspend\s+)?fun\s+main\s*\(\s*(?:args\s*:\s*Array\s*<\s*String\s*>)?\s*\)")]
     private static partial Regex KotlinMainPattern();
 
-    [GeneratedRegex(@"^\s*(?:public\s+|protected\s+|private\s+|final\s+|static\s+|synchronized\s+)*?(?:static\s+)?void\s+main\s*\(")]
+    /// <summary>A Java <c>main</c>'s declaration line; a <c>private</c> one does not match, as the launcher refuses it.</summary>
+    [GeneratedRegex(@"^\s*(?:public\s+|protected\s+|final\s+|static\s+|synchronized\s+)*?(?:static\s+)?void\s+main\s*\(")]
     private static partial Regex JavaMainPattern();
+
+    /// <summary>The parameters the launcher takes, none or one array of strings, after the text's first <c>main</c>.</summary>
+    [GeneratedRegex(@"^[^(]*\bmain\s*\(\s*(?:(?:final\s+)?(?:java\.lang\.)?String\s*(?:(?:\[\s*\]|\.\.\.)\s*[A-Za-z_$][\w$]*|\s[A-Za-z_$][\w$]*\s*\[\s*\])\s*)?\)")]
+    private static partial Regex CompactMainPattern();
 }

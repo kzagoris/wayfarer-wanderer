@@ -109,6 +109,34 @@ public sealed class TestRunAndDebugTests
             mains.Select(m => (m.ClassName, m.Line)).ToArray());
     }
 
+    /// <summary>A main outside every type makes a compact source file (JEP 512): its implicit class is named after the
+    /// file and sits in the unnamed package.</summary>
+    [Theory]
+    [InlineData("void main() {\n}\n", 1, 2)]
+    [InlineData("import java.util.List;\n\nint count = 1;\n\nstatic void main(String[] args)\n{\n    IO.println(args);\n}\n", 5, 8)]
+    [InlineData("record Point(int x) {\n}\nclass Helper {\n}\npublic static void main(final String... args) {\n}\n", 5, 6)]
+    [InlineData("void greet() {\n    if (true) {\n    }\n}\nvoid main(\n    String args[]) {\n}\n", 5, 7)]
+    [InlineData("void main(int count) {\n}\nvoid main() {\n}\n", 3, 4)]
+    public void DiscoversTheMainOfACompactSourceFile(string text, int line, int endLine)
+    {
+        JunitMainSource main = Assert.Single(JunitTestDiscovery.ScanMains("app", "src/App.java", text, kotlin: false));
+        Assert.Equal(("App", line, endLine), (main.ClassName, main.Line, main.EndLine));
+    }
+
+    /// <summary>A main the launcher would not run is none: a private one, one in a block (a local class's, an anonymous
+    /// class's), and one outside every type with parameters of its own.</summary>
+    [Theory]
+    [InlineData("private void main() {\n}\n")]
+    [InlineData("class Tool {\n    private static void main(String[] args) {\n    }\n}\n")]
+    [InlineData("void main(int count) {\n}\n")]
+    [InlineData("void main(String name) {\n}\n")]
+    [InlineData("Object tool = new Object() {\n    void main() {\n    }\n};\n")]
+    [InlineData("void run() {\n    class Local {\n        void main() {\n        }\n    }\n}\n")]
+    [InlineData("class Tool {\n    void run() {\n        class Local {\n            void main() {\n            }\n        }\n    }\n}\n")]
+    [InlineData("// void main() {\n/*\nvoid main() {\n}\n*/\n")]
+    public void LeavesOutJavaMainsTheLauncherWouldNotRun(string text) =>
+        Assert.Empty(JunitTestDiscovery.ScanMains("app", "src/App.java", text, kotlin: false));
+
     [Fact]
     public void DiscoversKotlinMainsTopLevelAndJvmStatic()
     {
@@ -835,6 +863,85 @@ public sealed class TestRunAndDebugTests
             window.Close();
             WorkspaceTrust.TakeBack(folder);
             Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    /// <summary>The JDK 25 starter's App, a compact source file, has the run mark beside its main, and the mark's Run and
+    /// Debug launch the implicit class App.</summary>
+    [AvaloniaFact]
+    public async Task TheCompactStarterHasARunMarkThatRunsAndDebugsApp()
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+        limit.CancelAfter(TimeSpan.FromMinutes(4));
+        CancellationToken cancel = limit.Token;
+        string jdk = NewProjectTests.CompactJdkHome();
+        string parent = Directory.CreateTempSubdirectory("wayfarer compact mark ").FullName;
+        ProjectGenerationResult generated = await ProjectGenerator.GenerateAsync(new ProjectGenerationOptions
+        {
+            ProjectName = "Compact", Destination = Path.Combine(parent, "compact"), GroupId = "com.example",
+            ArtifactId = "compact", PackageName = "com.example.compact", JdkHome = jdk,
+            Kind = NewProjectKind.Application, Language = NewProjectLanguage.Java, Build = NewProjectBuild.IntelliJ,
+            LaunchName = "Run",
+        }, cancel);
+        WorkspaceTrust.Trust(generated.Destination);
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.Width = 1200;
+        window.Height = 800;
+        try
+        {
+            window.Show();
+            await window.OpenWorkspaceAsync(generated.Destination, cancel);
+            ProjectSession session = window.Session ?? throw new InvalidOperationException("No project session");
+            string source = Path.Combine(generated.Destination, "src", "App.java");
+            window.OpenSource(source);
+            RunMark mark = Assert.Single(window.RunMarks.Marks);
+            Assert.Equal((0, RunMarkKind.Main, "App", "App.main()"), (mark.Line, mark.Kind, mark.ClassName, mark.Label));
+
+            Choose("Run 'App.main()'");
+            await Until(() => window.RunTool.Console.Text.Contains("Hello from Compact!", StringComparison.Ordinal), "the program's line");
+            await Until(() => !session.IsRunning, "the run to end");
+
+            session.Breakpoints.Add(new WayfarerWanderer.App.Debugging.LineBreakpoint(source, 1));
+            Choose("Debug 'App.main()'");
+            await Until(() => session.IsPaused, "the breakpoint");
+            Assert.Equal("main:2, App", window.DebugTool.Frames[0]);
+            await session.ResumeAsync(debug => debug.ContinueAsync());
+            await Until(() => !session.IsRunning, "the debugged program to end");
+
+            // Both took the starter's own configuration, whose main class is App, rather than adding another.
+            Assert.Equal("App", Assert.Single(await session.Launches.ListAsync(cancel)).MainClass);
+        }
+        finally
+        {
+            if (window.Session is { } running)
+            {
+                await running.CancelAsync();
+            }
+            window.Close();
+            WorkspaceTrust.TakeBack(generated.Destination);
+            try { Directory.Delete(parent, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        void Choose(string header)
+        {
+            RunMark mark = Assert.Single(window.RunMarks.Marks);
+            window.RunMarks.Press(new GutterPress(
+                new GutterClick(mark.Line, KeyModifiers.None, new Point(4, 4), Context: false), X: 0, Width: 20));
+            MenuItem item = Assert.Single(window.RunMarkMenu!.Items.OfType<MenuItem>(), item => item.Header as string == header);
+            item.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+            window.RunMarkMenu?.Close();
+        }
+
+        async Task Until(Func<bool> condition, string what)
+        {
+            DateTime deadline = DateTime.UtcNow.AddMinutes(2);
+            while (!condition() && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(30, cancel);
+            }
+            Assert.True(condition(), $"Waiting for {what}: {window.DebugTool.Status}\n{string.Join("\n", window.BuildTool.Output)}\n{window.RunTool.Console.Text}");
         }
     }
 }
