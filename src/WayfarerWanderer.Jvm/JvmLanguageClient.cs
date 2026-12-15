@@ -824,7 +824,14 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         lifetime.Dispose();
         if (ownsState && state is not null)
         {
-            try { Directory.Delete(state, true); } catch (IOException) { }
+            try
+            {
+                Directory.Delete(state, true);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                // Windows may hold a library the server loaded a moment after it ended: the next Wayfarer removes the folder.
+            }
         }
     }
 }
