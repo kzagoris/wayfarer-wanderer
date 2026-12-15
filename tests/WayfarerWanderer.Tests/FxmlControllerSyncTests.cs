@@ -490,8 +490,13 @@ public sealed class FxmlControllerSyncTests : IDisposable
         window.FxmlPreviews.Connect = _ => (stub, null);
         window.Show();
         await window.OpenWorkspaceAsync(root, TestContext.Current.CancellationToken);
+        // Trusting the folder imports it, and an import tells the status bar of its steps and its end (a failure: the pom
+        // is a stub). It is over before a test acts, so the status a test reads is the one its own step left.
+        bool imported = false;
+        window.Session!.ImportEnded += _ => imported = true;
         trusted = WorkspaceTrust.FolderToTrust(root) ?? root;
         WorkspaceTrust.Trust(root);
+        await Wait.UntilAsync(() => imported && window.ImportShown is null, "the import trust began to end", each: () => Settle(window));
         window.ChooseFxmlMode(FxmlViewMode.Code);
         window.OpenSource(view);
         Settle(window);

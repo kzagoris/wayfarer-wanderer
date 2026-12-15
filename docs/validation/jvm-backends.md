@@ -263,6 +263,13 @@ newer than its source, Maven then kept it. JDT LS now writes to
 `target/.jdtls/classes` and `target/.jdtls/test-classes`. A server workspace kept
 from before is imported again once.
 
+An IntelliJ project needs no extension: `java.project.outputPath` is sent blank, and
+JDT LS compiles into a folder in its own workspace. It was once sent the module's
+`out/production/<module>`, where a class JDT LS compiled after a save could replace
+the one the form compiler had just instrumented, leaving every bound field null at run
+time. JDT LS applies the setting at each start, so a workspace kept from before moves
+by itself.
+
 JDT LS now starts with `-Djava.import.generatesMetadataFilesAtProjectRoot=false`.
 Before, it wrote `.project`, `.classpath` and `.settings` into every module of the
 user's tree; the bridge test asserts none appear.

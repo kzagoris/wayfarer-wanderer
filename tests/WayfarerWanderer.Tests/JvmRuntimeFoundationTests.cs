@@ -291,7 +291,8 @@ public sealed class JvmRuntimeFoundationTests
             Assert.Equal(Path.Combine(root, "out"), snapshot.OutputRoot);
             JvmLanguageConfiguration configuration = new(snapshot, "java", Path.Combine(root, "formatter"));
             Assert.Equal(["src"], (string[])configuration.Section("java.project.sourcePaths")!);
-            Assert.Equal("out/production/Course", configuration.Section("java.project.outputPath"));
+            // Blank: the Java server compiles into its own workspace, never over the build's classes.
+            Assert.Equal("", configuration.Section("java.project.outputPath"));
             Assert.Empty((string[])configuration.Section("java.project.referencedLibraries")!);
             Assert.Null(configuration.Section("java.other"));
 

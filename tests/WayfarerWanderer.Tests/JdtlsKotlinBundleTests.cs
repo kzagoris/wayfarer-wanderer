@@ -73,6 +73,44 @@ public sealed class JdtlsKotlinBundleTests
         }
     }
 
+    /// <summary>JDT LS compiles an IntelliJ module into its own workspace, so its classes never land on those the build
+    /// compiled into the module's output, which the form compiler has instrumented.</summary>
+    [Fact(SkipUnless = nameof(JdtInstalled), Skip = "JDT LS is not installed (VS Code redhat.java or WAYFARER_JDTLS_HOME).")]
+    public async Task TheJavaServerCompilesAnIntelliJModuleBesideTheBuildsClassesNotOverThem()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string root = TestFolders.Create("wayfarer jdtls idea output ");
+        try
+        {
+            JvmFixtures.Copy("idea/course", root);
+            string output = Path.Combine(root, "out", "production", "Course");
+            string built = Path.Combine(output, "Main.class");
+            Directory.CreateDirectory(output);
+            await File.WriteAllTextAsync(built, "The build's", cancel);
+            WorkspaceTrust.Trust(root);
+            WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(root, 1, cancel);
+            await using JvmLanguageClient java = await JvmLanguageClient.StartAsync(root, "java", cancel, snapshot);
+            // The server takes a folder without a build tool as a project once one of its files is open.
+            string main = Path.Combine(root, "src", "Main.java");
+            await java.NotifyAsync("textDocument/didOpen", new
+            {
+                textDocument = new { uri = new Uri(main).AbsoluteUri, languageId = "java", version = 1, text = await File.ReadAllTextAsync(main, cancel) },
+            }, cancel);
+
+            string workspace = Path.GetDirectoryName(Path.GetDirectoryName(java.ServerLogPath!))!;
+            bool Compiled(string folder) => Directory.EnumerateFiles(folder, "Helper.class", SearchOption.AllDirectories).Any();
+            await Wait.UntilAsync(() => Compiled(workspace) || Compiled(output), "JDT LS to compile the module", limit: TimeSpan.FromMinutes(2), cancel: cancel);
+            Assert.Equal([built], Directory.GetFiles(output));
+            Assert.Equal("The build's", await File.ReadAllTextAsync(built, cancel));
+        }
+        finally
+        {
+            await ProjectHosts.ReleaseAsync(root);
+            WorkspaceTrust.TakeBack(root);
+            TestFolders.Delete(root);
+        }
+    }
+
     /// <summary>The Java server resolves what Lombok generates, and leaves Spotless to Maven: its own pom asks m2e to run
     /// it, and here it would fail on a file it cannot parse.</summary>
     [Fact(SkipUnless = nameof(KotlinClassBridgeTests.RunLanguageAcceptance), SkipType = typeof(KotlinClassBridgeTests),
