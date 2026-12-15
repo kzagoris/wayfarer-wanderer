@@ -340,11 +340,13 @@ window's breakpoints, for Maven and Gradle alike.
 The **Tests** tool window shows the last run as a tree: module, class, then method, with parameterized and
 repeated invocations nested under their base method. Each row carries its outcome and time, and the header
 carries the counts and total duration (for example `1 failed, 3 passed · 142 ms`, or `Running…` with the
-counts so far while a run is under way). Its toolbar has Rerun, Rerun Failed, Run All, Debug, and Stop,
-toggles for showing passed and ignored (skipped) tests (kept in **Settings › Build, Run and Debug › Unit Tests**,
-changed by the toggles themselves), Expand All and Collapse All, and Run Until Failure,
-which runs the last (or caret's) tests again and again until one fails, a run fails to build or runs no
-tests, you stop it, or 100 passes complete, naming the pass under way and the pass it failed on in the header.
+counts so far while a run is under way). A report that could not be read is counted there too (`1 report
+unreadable, 3 passed`), since its tests may have failed, and the Build output names its class. Its toolbar has
+Rerun, Rerun Failed, Run All, Debug, and Stop, toggles for showing passed and ignored (skipped) tests (kept in
+**Settings › Build, Run and Debug › Unit Tests**, changed by the toggles themselves), Expand All and Collapse
+All, and Run Until Failure, which runs the last (or caret's) tests again and again until one fails, a run
+fails to build, runs no tests or leaves an unreadable report, you stop it, or 100 passes complete, naming the
+pass under way and the pass it failed on in the header.
 The filter narrows the tree, keeping the module and class rows above matching tests. Enter or a double-click
 on a test, class, or invocation goes to its source line: where a report carries no source path (as passing
 tests' reports usually do not), the test is found in the module's test sources by its class and method, and

@@ -263,6 +263,41 @@ public sealed class TestRunAndDebugTests
     private static string ReportXml(string className, string method) =>
         $"<testsuite name=\"{className}\"><testcase classname=\"{className}\" name=\"{method}\" time=\"0.01\"/></testsuite>";
 
+    [Theory]
+    [InlineData(JvmBuildSystem.Maven, true)]
+    [InlineData(JvmBuildSystem.Maven, false)]
+    [InlineData(JvmBuildSystem.Gradle, true)]
+    [InlineData(JvmBuildSystem.Gradle, false)]
+    public void ATruncatedReportKeepsTheOthersAndIsNoPassUnlessTheRunWasCancelled(JvmBuildSystem buildSystem, bool cancelled)
+    {
+        string root = TestFolders.Create("wayfarer truncated report ");
+        try
+        {
+            TestInvocation invocation = new(Path.Combine(root, ".wayfarer", "test-results"), root,
+                TestSelector.ForModule(buildSystem, "app"));
+            bool maven = buildSystem == JvmBuildSystem.Maven;
+            string reports = Directory.CreateDirectory(maven
+                ? Path.Combine(root, "app", "target", "surefire-reports")
+                : Path.Combine(invocation.ReportDirectory, "app", "test")).FullName;
+            string suffix = maven ? $"-wayfarer-{invocation.Id:N}" : string.Empty;
+            string broken = ReportXml("example.BrokenTest", "breaks");
+            // The truncated report sorts first, so the good one is read after it.
+            File.WriteAllText(Path.Combine(reports, $"TEST-example.BrokenTest{suffix}.xml"), broken[..(broken.Length / 2)]);
+            File.WriteAllText(Path.Combine(reports, $"TEST-example.GoodTest{suffix}.xml"), ReportXml("example.GoodTest", "works"));
+
+            TestRunResult result = invocation.Complete(cancelled ? -1 : 0, cancelled);
+
+            Assert.Equal("example.GoodTest", Assert.Single(result.Cases).ClassName);
+            Assert.Equal(cancelled, result.WasCancelled);
+            Assert.Equal(cancelled ? [] : ["example.BrokenTest"], result.UnreadableSuites);
+            Assert.True(cancelled || result.Failed, "a run with missing results read as a pass");
+        }
+        finally
+        {
+            TestFolders.Delete(root);
+        }
+    }
+
     [Fact]
     public void MavenReportsRecoverTheirOriginatingModule()
     {
