@@ -45,7 +45,8 @@ internal static class JdtlsKotlinBundle
             {
                 // The manifest leads the archive, as the OSGi framework expects.
                 archive.CreateEntryFromFile(Path.Combine(source, "MANIFEST.MF"), "META-INF/MANIFEST.MF");
-                archive.CreateEntryFromFile(Path.Combine(source, "plugin.xml"), "plugin.xml");
+                foreach (string xml in inputs.Where(path => path.EndsWith(".xml", StringComparison.Ordinal)))
+                    archive.CreateEntryFromFile(xml, Path.GetFileName(xml));
                 foreach (string file in Directory.EnumerateFiles(classes, "*.class", SearchOption.AllDirectories))
                     archive.CreateEntryFromFile(file, Path.GetRelativePath(classes, file).Replace('\\', '/'));
             }

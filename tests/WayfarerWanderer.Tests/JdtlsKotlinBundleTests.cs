@@ -44,4 +44,57 @@ public sealed class JdtlsKotlinBundleTests
             Directory.Delete(root, recursive: true);
         }
     }
+
+    /// <summary>JDT LS compiles a Maven module into a folder of its own, so a class it finds an error in (Main.java calls
+    /// Kotlin it cannot see here) never lands on the one Maven compiled into target/classes.</summary>
+    [Fact(SkipUnless = nameof(JdtInstalled), Skip = "JDT LS is not installed (VS Code redhat.java or WAYFARER_JDTLS_HOME).")]
+    public async Task TheJavaServerCompilesAMavenModuleBesideMavensClassesNotOverThem()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string root = Directory.CreateTempSubdirectory("wayfarer jdtls output ").FullName;
+        try
+        {
+            JvmFixtures.Copy("maven", root);
+            string mavens = Path.Combine(root, "app", "target", "classes", "example", "Main.class");
+            Directory.CreateDirectory(Path.GetDirectoryName(mavens)!);
+            await File.WriteAllTextAsync(mavens, "Maven's", cancel);
+            WorkspaceTrust.Trust(root);
+            await using JvmLanguageClient java = await JvmLanguageClient.StartAsync(root, "java", cancel);
+            Assert.True(java.BundleProblem is null, java.BundleProblem);
+
+            string own = Path.Combine(root, "app", "target", ".jdtls", "classes", "example", "Main.class");
+            for (int i = 0; i < 600 && !File.Exists(own); i++)
+            {
+                await Task.Delay(200, cancel);
+            }
+            Assert.True(File.Exists(own), "JDT LS compiled nothing into its own folder");
+            Assert.Equal("Maven's", await File.ReadAllTextAsync(mavens, cancel));
+        }
+        finally
+        {
+            WorkspaceTrust.TakeBack(root);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    /// <summary>A server workspace kept from before the output folder was its own is imported again, once.</summary>
+    [Fact]
+    public void AKeptWorkspaceIsImportedAgainOnce()
+    {
+        string state = Directory.CreateTempSubdirectory("wayfarer-jdtls-state-").FullName;
+        try
+        {
+            string workspace = Path.Combine(state, "workspace");
+            Directory.CreateDirectory(workspace);
+            JvmLanguageClient.ImportAgainForOwnOutput(state);
+            Assert.False(Directory.Exists(workspace));
+            Directory.CreateDirectory(workspace);
+            JvmLanguageClient.ImportAgainForOwnOutput(state);
+            Assert.True(Directory.Exists(workspace));
+        }
+        finally
+        {
+            Directory.Delete(state, recursive: true);
+        }
+    }
 }

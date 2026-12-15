@@ -254,6 +254,15 @@ extension appears in the Build tool window instead of failing silently.
 `KotlinClassBridgeTests` (`WAYFARER_LANGUAGE_ACCEPTANCE=1`) proves Java
 completes a Kotlin function on Maven and sees a newly added one after a refresh.
 
+The same extension gives JDT LS an output folder of its own on Maven
+(`Jdtls/OwnOutput.java`, an m2e project configurator). m2e has JDT LS compile
+into `target/classes`, where Maven compiles too. A class JDT LS found an error in,
+such as a call to Kotlin before the bridge attached it, replaced the one Maven
+had just written with one that throws "Unresolved compilation problem". Being
+newer than its source, Maven then kept it. JDT LS now writes to
+`target/.jdtls/classes` and `target/.jdtls/test-classes`. A server workspace kept
+from before is imported again once.
+
 JDT LS now starts with `-Djava.import.generatesMetadataFilesAtProjectRoot=false`.
 Before, it wrote `.project`, `.classpath` and `.settings` into every module of the
 user's tree; the bridge test asserts none appear.
