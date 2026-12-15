@@ -873,7 +873,7 @@ public sealed class Passenger054PortTests
         Assert.Equal(@"a \*b\*", JvmInlayHints.Tooltip(TestLanguageSession.Json("{\"tooltip\":\"a *b*\"}")));
     }
 
-    private static async Task UntilAsync(Func<bool> holds, string what)
+    internal static async Task UntilAsync(Func<bool> holds, string what)
     {
         for (int i = 0; i < 500 && !holds(); i++)
         {
@@ -895,7 +895,7 @@ public sealed class Passenger054PortTests
         }
     }
 
-    private static string GitIn(string folder, params string[] args)
+    internal static string GitIn(string folder, params string[] args)
     {
         ProcessStartInfo start = new("git") { WorkingDirectory = folder, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (string arg in args)
@@ -911,7 +911,7 @@ public sealed class Passenger054PortTests
     }
 
     /// <summary>A repository with a side worktree on its own branch, a state folder and a Trash folder.</summary>
-    private static async Task<(string Root, string Side, string State, string Trash)> RepoWithSideAsync()
+    internal static async Task<(string Root, string Side, string State, string Trash)> RepoWithSideAsync()
     {
         string root = Directory.CreateTempSubdirectory("wayfarer-wt-").FullName;
         string side = PathNames.Canonical(Path.Combine(Path.GetDirectoryName(root)!, Path.GetFileName(root) + "-side-check"));
@@ -930,7 +930,7 @@ public sealed class Passenger054PortTests
         return (PathNames.Canonical(root), side, state, trash);
     }
 
-    private static async Task<EditorWindow> OpenRepoWindowAsync(string root, string state)
+    internal static async Task<EditorWindow> OpenRepoWindowAsync(string root, string state)
     {
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.KeptStateRoot = state;
@@ -943,7 +943,7 @@ public sealed class Passenger054PortTests
         return window;
     }
 
-    private static void CleanRepo(string root, string side, string trash, string? state = null)
+    internal static void CleanRepo(string root, string side, string trash, string? state = null)
     {
         Trash.Folder = null;
         WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));

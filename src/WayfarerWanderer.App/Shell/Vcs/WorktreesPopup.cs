@@ -1,4 +1,4 @@
-// From Passenger 72f86ac4 src/Passenger.App/Vcs/WorktreesPopup.cs, MIT (notices/Passenger/LICENSE): English literals in
+// From Passenger 04f94b027 src/Passenger.App/Vcs/WorktreesPopup.cs, MIT (notices/Passenger/LICENSE): English literals in
 // place of Words, narrowed as Run Anything narrows (FuzzyMatch.Narrowed, Wayfarer's ChoicePopup.Narrowed).
 using Avalonia;
 using Avalonia.Automation;
@@ -13,13 +13,9 @@ using WayfarerWanderer.App.Shell.Navigation;
 
 namespace WayfarerWanderer.App.Shell.Vcs;
 
-/// <summary>One worktree Open Worktree… offers: what it has checked out, what it says beside that, and whether it is this
-/// window's.</summary>
-public sealed record WorktreeRow(string Label, string Detail, WorktreeInfo Worktree, bool Here);
-
 /// <summary>Open Worktree…: a search box over the repository's worktrees, this window's first, its name strong behind a
-/// tick and its mark in the chosen mark's colour, and the next one chosen as it opens; narrowed as Run Anything narrows.
-/// Enter or a double-click takes the one chosen, <see cref="ApartKey"/> takes it for a window of its own
+/// tick and its mark in the chosen mark's colour, then the last used first (<see cref="WorktreeRow.Ordered"/>), the next
+/// one chosen as it opens, one another window has open behind a window's mark; narrowed as Run Anything narrows. Enter or a double-click takes the one chosen, <see cref="ApartKey"/> takes it for a window of its own
 /// (<see cref="InNewWindow"/>), Delete removes it and leaves the rest listed (<see cref="RemoveAsync"/>), as the search's
 /// hint says, Escape gives up. Both Enters are its own (<see cref="IOwnKeys"/>), so no keymap runs them while it has the
 /// keys.</summary>
@@ -65,7 +61,7 @@ public sealed class WorktreesPopup : SearchPopup<WorktreeRow>
         Show(found, "No worktree matches", Query.Length == 0 && found is [{ Here: true }, _, ..] ? 1 : 0);
     }
 
-    private IReadOnlyList<WorktreeRow> Found() => FuzzyMatch.Narrowed([.. worktrees.OrderByDescending(w => w.Here)], Query, w => w.Label, w => w.Detail);
+    private IReadOnlyList<WorktreeRow> Found() => FuzzyMatch.Narrowed(WorktreeRow.Ordered(worktrees), Query, w => w.Label, w => w.Detail);
 
     /// <summary>Nothing is taken while a worktree is being removed: the one chosen may be the one going.</summary>
     public override void Choose()
@@ -118,23 +114,27 @@ public sealed class WorktreesPopup : SearchPopup<WorktreeRow>
 
     protected override bool OwnsKey(KeyEventArgs e) => e.Key == Key.Enter;
 
-    /// <summary>A worktree's row: a tick's column, filled for this window's alone so every row's mark and name line up,
-    /// its mark, in the chosen mark's colour for this window's, what it has checked out, strong for this window's, and
-    /// what it says beside that at the right, muted.</summary>
+    /// <summary>A worktree's row: a column of marks down the left edge, a tick for this window's and a window for one
+    /// another window has open, so the list tells which are open at a glance, its mark, in the chosen mark's colour for
+    /// this window's, what it has checked out, strong for this window's, and what it says beside that at the right, muted.</summary>
     protected override Control Row()
     {
-        RowIcon here = new() { ForegroundKey = TokenKeys.Text, Margin = new Thickness(0, 0, Gaps.Tight, 0), VerticalAlignment = VerticalAlignment.Center };
+        RowIcon open = new() { ForegroundKey = TokenKeys.Text, Margin = new Thickness(0, 0, Gaps.Tight, 0), VerticalAlignment = VerticalAlignment.Center };
         RowIcon mark = new() { DataKey = IconKeys.Explorer, Margin = new Thickness(0, 0, Gaps.Small, 0), VerticalAlignment = VerticalAlignment.Center };
-        TextBlock beside = ListRow.DetailText();
+        // Its folder kept to its end, which tells two folders of one name apart.
+        TextBlock beside = ListRow.DetailText(path: true);
         TextBlock named = new() { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-        ShrinkingRow row = new() { Height = ListRow.Height, Margin = ListRow.Inset, Children = { here, mark, named, beside } };
+        // Transparent so the pointer anywhere along the row meets its tip.
+        ShrinkingRow row = new() { Height = ListRow.Height, Margin = ListRow.Inset, Background = Brushes.Transparent, Children = { open, mark, named, beside } };
         return row.Showing<WorktreeRow>(worktree =>
         {
-            here.DataKey = worktree.Here ? IconKeys.Check : null;
+            open.DataKey = worktree.Here ? IconKeys.Check : worktree.Elsewhere ? IconKeys.OtherWindow : null;
             mark.ForegroundKey = worktree.Here ? TokenKeys.ChosenMark : null;
             named.Classes.Set(StyleClasses.Strong, worktree.Here);
-            // A reader hears this window's said so, which the tick and the strong name only show.
-            AutomationProperties.SetName(row, worktree.Here ? $"{worktree.Label}, this window" : null);
+            // The marks only show which window has it open: a reader hears it said, and a pointer resting there reads it.
+            string? said = worktree.Here ? $"{worktree.Label}, this window" : worktree.Elsewhere ? $"{worktree.Label}, open in another window" : null;
+            AutomationProperties.SetName(row, said);
+            ToolTip.SetTip(row, said);
             beside.Text = worktree.Detail;
             named.Text = worktree.Label;
         });

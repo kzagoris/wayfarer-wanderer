@@ -7,6 +7,15 @@ Work left for later, each with what it needs.
 The .NET profiler, Aspire, MAUI Hot Reload, mobile simulators, C# class diagrams and expanded C# hover
 documentation depend on Passenger's .NET tooling or Roslyn. They stay outside the JVM port.
 
+## Problems groups and worktrees across windows: what was left out (2026-12-15)
+
+- **Problems by module.** Problems groups by file (Passenger c18f4e38e's chevrons, keys, Expand All, Collapse All and
+  filter). Upstream's project level above the files is left out, as are its C#, Godot and Bindings tabs.
+- **A worktree's window brought forward on Windows.** Choosing a worktree another window has open, or naming it with
+  `--worktree`, asks that window's process to come forward (`OpenWorktrees.AskForwardAsync`). Windows may only flash its
+  taskbar button, as it keeps a program from taking the front by itself; the asking process could hand its right over
+  (`AllowSetForegroundWindow`). Not tried on Windows or macOS.
+
 ## Passenger post-v0.5.3 port: what was left out (2026-12-11)
 
 **Status:** left out of the 72f86ac48 port, each for the reason given; the rest of v0.5.3..72f86ac48's shell
