@@ -176,6 +176,12 @@ public sealed partial class EditorWindow
             WhyNot = _ => SourcePath is null ? Refusals.NoFile : Explorer.Tree.Root is null ? Refusals.NoFolder : null,
             Words = ["Locate in Project", "Track Current File", "Sync with Active Document", "Scroll from Source", "Autoscroll from Source"],
         });
+        Actions.Registry.Add(new IdeAction(A.ExpandAll, "Expand All Nodes", "Tool Windows", c => (c.ToolWindow ?? ToolDock.Active)!.ExpandAll!())
+        {
+            WhyNot = c => (c.ToolWindow ?? ToolDock.Active) is not { } tool ? "No tool window has focus"
+                : tool.ExpandAll is null ? $"{tool.Title} has no tree to open" : null,
+            Words = ["Expand All", "Expand Tree"],
+        });
         Actions.Registry.Add(new IdeAction(A.CollapseAll, "Collapse All Nodes", "Tool Windows", c => (c.ToolWindow ?? ToolDock.Active)!.CollapseAll!())
         {
             WhyNot = c => (c.ToolWindow ?? ToolDock.Active) is not { } tool ? "No tool window has focus"
@@ -1239,16 +1245,19 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>The open files a delete took away let go of: the one shown gives way to the next tab, or leaves the editor empty.</summary>
-    private void Forget(string path)
+    internal void Forget(string path)
     {
         string full = Path.GetFullPath(path);
         bool activeGone = false;
         Shell.Workspace.OpenDocument? next = null;
+        List<Shell.Workspace.OpenDocument> gone = [];
         foreach (string open in documents.Keys.Where(p => PathNames.Within(p, full)).ToList())
         {
             bool wasShown = SourcePath == open;
             if (documents.Remove(open, out var closed))
             {
+                gone.Add(closed);
+                heldFiles.Remove(closed);
                 TakeFromRestingGroups(closed);
                 Shell.Workspace.OpenDocument? candidate = EditorTabs.Remove(closed);
                 if (wasShown)
@@ -1269,6 +1278,7 @@ public sealed partial class EditorWindow
                 activeGone = true;
             }
         }
+        CloseDiffsOf(gone.Contains);
         PreviewersFollowOpenFiles();
         if (activeGone)
         {

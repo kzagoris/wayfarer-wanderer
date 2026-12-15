@@ -1,5 +1,6 @@
 // From Passenger 494009d7 src/Passenger.App/MainWindow.ActiveEditor.cs and MainWindow.Settings.cs's ApplyTo, MIT
-// (notices/Passenger/LICENSE): over Wayfarer's one editor, each file's soft wrap and whitespace kept with its view.
+// (notices/Passenger/LICENSE): over Wayfarer's one editor, each file's soft wrap and whitespace kept with its view. Taken from
+// 12fd7db14: a diff's and a merge's panes take the editor's settings (TakeLookOfCode) and Soft-Wrap turns theirs.
 using Avalonia.Threading;
 using Passenger.Editor;
 using WayfarerWanderer.App.Shell;
@@ -11,7 +12,7 @@ namespace WayfarerWanderer.App;
 
 /// <summary>The editor as Settings' Editor page has it: its font's size and line spacing, ligatures, line numbers, rainbow
 /// braces, closing tags, parameter and type name hints, wrapped fragments' indent and Ctrl+wheel zoom, followed as Settings previews or applies them. View,
-/// Active Editor: Soft-Wrap and Show Whitespaces for the file shown, and Increase, Decrease and Reset Font Size, which
+/// Active Editor: Soft-Wrap (with the keys in a diff or a merge, for that view's panes) and Show Whitespaces for the file shown, and Increase, Decrease and Reset Font Size, which
 /// Ctrl+wheel (Cmd+wheel on macOS) also does while Settings allows it. A file opens soft-wrapped when Settings' masks match
 /// its name and with whitespace shown when Settings shows it; the font size is Settings' own, so a zoom is kept as
 /// Settings keeps it.</summary>
@@ -34,16 +35,26 @@ public sealed partial class EditorWindow
         };
         Editor.ZoomRequested += (_, points) => Zoom(SettingsKept.Value.CodeSize() + points);
 
-        Actions.Registry.Add(new IdeAction(A.SoftWrap, "Soft-Wrap", EditorGroup, _ =>
+        Actions.Registry.Add(new IdeAction(A.SoftWrap, "Soft-Wrap", EditorGroup, context =>
         {
+            if (DiffWithKeys(context) is { } diff)
+            {
+                diff.SoftWrap = !diff.SoftWrap;
+                return;
+            }
+            if (MergeWithKeys(context) is { } merge)
+            {
+                merge.SoftWrap = !merge.SoftWrap;
+                return;
+            }
             Shown view = ShownView!;
             view.SoftWrap = !view.SoftWrap;
             Editor.SoftWrap = view.SoftWrap;
             FollowViewInSplits();
         })
         {
-            WhyNot = _ => ShownView is null ? Refusals.NoFile : null,
-            IsChecked = _ => ShownView?.SoftWrap == true,
+            WhyNot = context => DiffWithKeys(context) is null && MergeWithKeys(context) is null && ShownView is null ? Refusals.NoFile : null,
+            IsChecked = context => DiffWithKeys(context)?.SoftWrap ?? MergeWithKeys(context)?.SoftWrap ?? ShownView?.SoftWrap == true,
             Words = ["Wrap Lines", "Word Wrap"],
         });
         Actions.Registry.Add(new IdeAction(A.ShowWhitespaces, "Show Whitespaces", EditorGroup, _ =>
@@ -106,6 +117,10 @@ public sealed partial class EditorWindow
                 Look(resting, next);
             }
         }
+        foreach (CodeEditor pane in diffPanes)
+        {
+            LookOfCode(pane, next);
+        }
         FollowDiagnosticsDelay(next.DiagnosticsDelay);
         FollowEditedLineHold(next.ProblemsHeldUntil, next.EditedLineDiagnosticsDelay);
         FollowProblemHolds(next.ProblemsHeldIn, next.ProblemsHeldPart);
@@ -129,20 +144,45 @@ public sealed partial class EditorWindow
     /// middle click, and the problems at a line's end.</summary>
     private static void Look(CodeEditor editor, AppSettings next)
     {
-        editor.FontSize = next.CodeSize();
-        editor.LineSpacing = next.EditorLineSpacing;
-        editor.Ligatures = next.Ligatures;
+        LookOfCode(editor, next);
         editor.ShowLineNumbers = next.ShowLineNumbers;
-        editor.RainbowBraces = next.RainbowBraces;
         editor.ClosesTags = next.CloseTags;
         editor.TabStepsOverClosers = next.TabStepsOverClosers;
-        editor.WrapIndent = next.SoftWrapIndent;
-        editor.ZoomsWithWheel = next.WheelZoom;
-        editor.MiddleClickScrolls = next.MiddleClick == MiddleClick.Autoscroll;
         editor.ShowParameterHints = next.ParameterHints;
         editor.ShowTypeHints = next.TypeHints;
         editor.LineEndMessages = next.ProblemsAtLineEnd;
         editor.LineEndMessageOpacity = next.ProblemsAtLineEndOpacity / 100.0;
+    }
+
+    /// <summary>How an editor's code looks and is read, a diff's and a merge's panes as the editor's: its font's size and
+    /// spacing, ligatures, brace colours and wrapped lines' indent, the wheel's zoom and the middle button's scroll.</summary>
+    private static void LookOfCode(CodeEditor editor, AppSettings next)
+    {
+        editor.FontSize = next.CodeSize();
+        editor.LineSpacing = next.EditorLineSpacing;
+        editor.Ligatures = next.Ligatures;
+        editor.RainbowBraces = next.RainbowBraces;
+        editor.WrapIndent = next.SoftWrapIndent;
+        editor.ZoomsWithWheel = next.WheelZoom;
+        editor.MiddleClickScrolls = next.MiddleClick == MiddleClick.Autoscroll;
+        editor.InvalidateVisual();
+    }
+
+    /// <summary>The panes of diffs and merges shown now, which follow the editor's settings.</summary>
+    private readonly HashSet<CodeEditor> diffPanes = [];
+
+    /// <summary>A diff's or a merge's pane takes the editor's settings for code: now, again each time it is shown, and as they
+    /// change while it is; a turn of the wheel over it zooms every editor.</summary>
+    private void TakeLookOfCode(CodeEditor pane)
+    {
+        LookOfCode(pane, SettingsKept.Effective);
+        pane.AttachedToVisualTree += (_, _) =>
+        {
+            diffPanes.Add(pane);
+            LookOfCode(pane, SettingsKept.Effective);
+        };
+        pane.DetachedFromVisualTree += (_, _) => diffPanes.Remove(pane);
+        pane.ZoomRequested += (_, points) => Zoom(SettingsKept.Value.CodeSize() + points);
     }
 
     /// <summary>The open files take a change to Settings' soft wrap or whitespace where it changes what Settings says of

@@ -145,6 +145,7 @@ public sealed partial class EditorWindow : Window
         Closing += CloseSession;
         foldCapture.Tick += (_, _) => CapturePendingFolds();
         Closed += (_, _) => Breakpoints.Model.Flush();
+        Closed += (_, _) => IdeErrors.SayRepeats();
         Closed += (_, _) => foldCapture.Stop();
         Closed += (_, _) => ForgetAllLanguages();
     }
@@ -451,7 +452,13 @@ public sealed partial class EditorWindow : Window
         AddStructureWindow();
         AddHierarchyWindow();
         ToolDock.Add(new ToolWindow(ToolWindowIds.Find, "Find", IconKeys.Search, MakeFindTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowFind, ActionTitle = "Find Tool Window" });
-        ToolDock.Add(new ToolWindow(ToolWindowIds.Problems, "Problems", IconKeys.Problems, MakeProblemsTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowProblems, ActionTitle = "Problems Tool Window" });
+        ToolDock.Add(new ToolWindow(ToolWindowIds.Problems, "Problems", IconKeys.Problems, MakeProblemsTool, ToolAnchor.BottomLeft)
+        {
+            Action = AppActions.ShowProblems,
+            ActionTitle = "Problems Tool Window",
+            ExpandAll = () => ProblemsTool.ExpandAll(),
+            CollapseAll = () => ProblemsTool.CollapseAll(),
+        });
         if (EditorApplication.State is { } state)
         {
             TakePersonsLayout(state);

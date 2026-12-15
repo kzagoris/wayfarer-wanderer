@@ -1,5 +1,5 @@
 // From Passenger 494009d7 src/Passenger.App/Updates/VelopackUpdater.cs, MIT (notices/Passenger/LICENSE): without its relays
-// and Numbers.
+// and Numbers, with a873147fd's start again where no update was handed over.
 using System.ComponentModel;
 using System.Diagnostics;
 using Passenger.Core;
@@ -99,12 +99,15 @@ public sealed class VelopackUpdater(IVelopackLocator locator, string? log = null
         NotInstalled = null;
         if (manager is null || package is null || Ready is not { } version)
         {
+            StartAgain(restart);
             return;
         }
         IReadOnlyList<int> others = OtherProcesses();
         // None runs from a locator with no content folder (RunningHere).
         if (HeldBack(others, version, locator.AppContentDir ?? Installed))
         {
+            StartAgain(restart);
+            IdeErrors.Flush();
             return;
         }
 
@@ -126,8 +129,32 @@ public sealed class VelopackUpdater(IVelopackLocator locator, string? log = null
         {
             NotInstalled = $"Update.exe did not start: {error.Message}";
             IdeErrors.Write($"Updates: Wayfarer Wanderer {version} was not installed: {NotInstalled}");
+            StartAgain(restart);
         }
         IdeErrors.Flush();
+    }
+
+    /// <summary>For Restart to Update where Update.exe was handed no update to apply: this version started again through
+    /// Update.exe's start, as the hand-off's own restart starts it; a failure logged.</summary>
+    private void StartAgain(bool restart)
+    {
+        if (!restart)
+        {
+            return;
+        }
+        try
+        {
+            if (locator.UpdateExePath is not { } update || !File.Exists(update))
+            {
+                throw new FileNotFoundException("Cannot find Update.exe.", locator.UpdateExePath);
+            }
+            BeforeRestart?.Invoke();
+            ChildProcesses.StartApart(ChildProcesses.Command(update, ["start"], Path.GetDirectoryName(update)));
+        }
+        catch (Exception error) when (error is IOException or Win32Exception or InvalidOperationException)
+        {
+            IdeErrors.Write($"Updates: Wayfarer Wanderer could not be started again: {error.Message}");
+        }
     }
 
     public override Task DiscardAsync()

@@ -335,7 +335,7 @@ public sealed partial class EditorWindow
     {
         UiThread.Check();
         string full = Path.GetFullPath(path);
-        if (documents.TryGetValue(full, out OpenDocument? existing))
+        if (documents.TryGetValue(full, out OpenDocument? existing) && HasTab(existing))
         {
             return existing;
         }
@@ -343,6 +343,12 @@ public sealed partial class EditorWindow
         {
             OpenSource(full);
             return documents[full];
+        }
+        if (existing is not null)
+        {
+            // Open in a diff alone: it gets its tab.
+            EditorTabs.Add(existing);
+            return existing;
         }
         FileText file = FileText.Load(full) ?? throw new InvalidDataException($"Cannot open binary file '{full}'.");
         OpenDocument opened = new(full, new TextDocument(file.Text), file);

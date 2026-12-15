@@ -1,6 +1,8 @@
-// From Passenger 72f86ac4 src/Passenger.App/MainWindow.Worktrees.cs, MIT (notices/Passenger/LICENSE): English literals in
+// From Passenger 1724c9bc2 src/Passenger.App/MainWindow.Worktrees.cs, MIT (notices/Passenger/LICENSE): English literals in
 // place of Words; a window of its own is another Wayfarer started on the folder as an agent's attach starts one
 // (InstalledApp: the AppImage, a Velopack install's current folder, a Mac bundle), as Wayfarer runs one window a process.
+// Which worktrees other windows are on, and bringing one forward, go through OpenWorktrees across processes, where
+// upstream looks through its own process's windows (IsOn); a launch's worktree is trusted by Program as it opens it.
 using Passenger.Core;
 using Passenger.Vcs;
 using WayfarerWanderer.App.Shell;
@@ -76,14 +78,15 @@ public sealed partial class EditorWindow
         }
         else
         {
-            TrustAsRepository(PathNames.Canonical(choice.Plan.Folder));
+            TrustAsRepository(PathNames.Canonical(choice.Plan.Folder), vcs.Repository?.CommonDir);
         }
     }
 
     /// <summary>Open Worktree…: the repository's worktrees to choose from, each by what it has checked out with its folder's
-    /// name beside it, this window's first and marked so; another chosen opens through <see cref="OpenWorktree"/>, in a
-    /// window of its own where asked (<see cref="WorktreesPopup.InNewWindow"/>), and its Delete removes the one chosen as
-    /// Remove Worktree… does, the rest read again. Null, said, with no other worktree.</summary>
+    /// name beside it, this window's first and marked so, then the last used first (opened in Wayfarer, else made), one
+    /// another window shows marked so; another chosen opens through <see cref="OpenWorktree"/>, in a window of its own where
+    /// asked (<see cref="WorktreesPopup.InNewWindow"/>), and its Delete removes the one chosen as Remove Worktree… does, the
+    /// rest read again. Null, said, with no other worktree.</summary>
     public async Task<WorktreesPopup?> ShowWorktreesAsync()
     {
         VcsController vcs = Vcs;
@@ -112,28 +115,86 @@ public sealed partial class EditorWindow
         });
         return popup;
 
-        IReadOnlyList<WorktreeRow> Listed(IReadOnlyList<WorktreeInfo> read) => [.. read.Where(w => w.Gone is null)
-            .Select(w => new WorktreeRow(BranchesPanel.CheckedOut(w), BranchesPanel.Named(w, read), w, vcs.Shows(w)))];
+        IReadOnlyList<WorktreeRow> Listed(IReadOnlyList<WorktreeInfo> read)
+        {
+            // The recent folders as their file has them now: every other window, a process of its own, writes its openings there.
+            IReadOnlyDictionary<WorktreeInfo, DateTimeOffset> opened = WorktreeRow.LastOpened(read,
+                (RecentKept?.Peek() ?? new()).Folders.Select(recent => KeyValuePair.Create(recent.Key, recent.Value.Opened)));
+            return [.. read.Where(w => w.Gone is null && !w.Bare).Select(w => new WorktreeRow(BranchesPanel.CheckedOut(w), BranchesPanel.Named(w, read), w, vcs.Shows(w),
+                Elsewhere: ShownElsewhere(PathNames.Canonical(w.Folder)), Used: opened.TryGetValue(w, out DateTimeOffset at) ? at : w.Made))];
+        }
+    }
+
+    /// <summary>Whether another window is on the worktree in a folder (a canonical path), whatever folder of it that window
+    /// shows: another window of this process, or one of another Wayfarer process holding its lock in the shared state folder.
+    /// The one rule for Open Worktree…'s mark and choice and the refusal to remove a worktree. Any thread.</summary>
+    private bool ShownElsewhere(string worktree) =>
+        OpenWorktrees.AnotherWindow(worktree, this) is not null || OpenWorktrees.HeldElsewhere(worktree, KeptStateRoot);
+
+    /// <summary>Brings the other window on a worktree forward (<see cref="ShownElsewhere"/>), or says it did not come.</summary>
+    private async Task BringWorktreeForwardAsync(string worktree)
+    {
+        if (OpenWorktrees.AnotherWindow(worktree, this) is { } other)
+        {
+            other.BringForward(null, null);
+        }
+        else if (KeptStateRoot is not { } state || !await OpenWorktrees.AskForwardAsync(worktree, state, null, null))
+        {
+            StatusText = OpenWorktrees.DidNotCome(worktree);
+        }
+    }
+
+    /// <summary>This window in front of the rest, the keys its, as another Wayfarer asks (<see cref="OpenWorktrees"/>) on being
+    /// asked for the worktree this one shows, with the file it was asked to open, at its caret's place.</summary>
+    internal void BringForward(string? file, Passenger.Text.TextPosition? caret)
+    {
+        UiThread.Check();
+        if (!IsVisible)
+        {
+            return;
+        }
+        if (WindowState == Avalonia.Controls.WindowState.Minimized)
+        {
+            WindowState = Avalonia.Controls.WindowState.Normal;
+        }
+        Activate();
+        if (file is not null && File.Exists(file))
+        {
+            NavigateTo(file, caret ?? new Passenger.Text.TextPosition(0, 0));
+        }
     }
 
     /// <summary>The one way a worktree opens (Open Worktree…, the branches panel's Open, New Worktree…): showing what this
     /// window shows of its repository, the project folder at the same path below the worktree's top where it has one, else
     /// its folder; trusted as the repository is, and in a window of its own with <paramref name="newWindow"/>, else in
-    /// this one.</summary>
+    /// this one. One another window shows opens no second time: that window comes forward.</summary>
     public void OpenWorktree(string worktree, bool newWindow)
     {
         string folder = PathNames.Canonical(worktree);
-        TrustAsRepository(folder);
-        string? same = Session is { } open && Vcs.Repository is { } repository && PathNames.Relative(open.Root, repository.Root) is { } below
-            ? PathNames.Canonical(Path.Combine(folder, below))
-            : null;
-        string opened = same is not null && Directory.Exists(same) ? same : folder;
+        if (ShownElsewhere(folder))
+        {
+            IdeErrors.Observe(BringWorktreeForwardAsync(folder));
+            return;
+        }
+        TrustAsRepository(folder, Vcs.Repository?.CommonDir);
+        string opened = SameInWorktree(Session?.Root, Vcs.Repository?.Root, folder);
         if (newWindow)
         {
             IdeErrors.Observe(StartApartAsync(opened));
             return;
         }
         UnawaitedWork.Observe(OpenWorkspaceInteractiveAsync(opened));
+    }
+
+    /// <summary>What a worktree opens on (<see cref="OpenWorktree"/>, <see cref="WorktreeLaunch"/>): the folder at the same path
+    /// below its folder as <paramref name="shown"/> lies below <paramref name="top"/>, the top of the worktree it was opened
+    /// in, where the worktree has one; else the worktree's folder. Canonical paths.</summary>
+    internal static string SameInWorktree(string? shown, string? top, string worktree)
+    {
+        string? same = shown is not null && top is not null && PathNames.Relative(shown, top) is { } below
+            ? PathNames.Canonical(Path.Combine(worktree, below))
+            : null;
+        return same is not null && Directory.Exists(same) ? same : worktree;
     }
 
     /// <summary>Remove Worktree… in the branches panel, and Delete in Open Worktree…: refused, said, by the one rule
@@ -202,22 +263,18 @@ public sealed partial class EditorWindow
         worktreeHold = session is null ? null : OpenWorktrees.Hold(this, session.Root, KeptStateRoot);
     }
 
-    /// <summary>Why a worktree cannot be removed while a window shows it: another window of this process, or a window
-    /// of another Wayfarer process holding its lock in the shared state folder; null where none does. Thread-safe
-    /// (<see cref="OpenWorktrees"/>): a removal asks it again on its worker, immediately before the folder moves.</summary>
-    private string? WhyNotRemoveWorktree(WorktreeInfo worktree)
-    {
-        string root = PathNames.Canonical(worktree.Folder);
-        return OpenWorktrees.AnotherWindowShows(root, this) || OpenWorktrees.HeldElsewhere(root, KeptStateRoot)
-            ? $"A window shows {worktree.Name}: close it there first"
-            : null;
-    }
+    /// <summary>Why a worktree cannot be removed while another window is on it (<see cref="ShownElsewhere"/>); null where none
+    /// is. A removal asks it again on its worker, immediately before the folder moves.</summary>
+    private string? WhyNotRemoveWorktree(WorktreeInfo worktree) =>
+        ShownElsewhere(PathNames.Canonical(worktree.Folder)) ? $"A window shows {worktree.Name}: close it there first" : null;
 
-    /// <summary>A worktree of a trusted repository trusted as it is, where trusting it trusts it alone (beside the
-    /// repository, in no other): its files are the repository's own, checked out elsewhere.</summary>
-    private void TrustAsRepository(string worktree)
+    /// <summary>The one rule a worktree opened as a worktree (Open Worktree…, the branches panel, New Worktree…, a launch's
+    /// <c>--worktree</c>) is trusted by: as its repository is, the folder git keeps it in (<paramref name="repository"/>, its
+    /// common folder, which trusting the main worktree trusts), never as the worktree it was opened from happens to be; only
+    /// where trusting it trusts it alone (beside the repository, in no other).</summary>
+    internal void TrustAsRepository(string worktree, string? repository)
     {
-        if (Vcs.Repository is { } repository && WorkspaceTrust.Trusts(repository.Root) && !WorkspaceTrust.Trusts(worktree) && WorkspaceTrust.TrustsAlone(worktree))
+        if (repository is not null && WorkspaceTrust.Trusts(repository) && !WorkspaceTrust.Trusts(worktree) && WorkspaceTrust.TrustsAlone(worktree))
         {
             TrustAndKeep(worktree);
         }

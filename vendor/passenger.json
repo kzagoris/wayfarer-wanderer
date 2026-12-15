@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/Zaneris/passenger.git",
-  "commit": "d97d75a0f92cd4c51323ad8e19a0b1622043830a",
+  "commit": "df7b99fcd2b512c7741b1378643fbca203346c19",
   "keep": [
     ".editorconfig",
     ".gitattributes",
@@ -26,7 +26,8 @@
     "src/Passenger.App/Theme/Shell.axaml",
     "src/Passenger.App/Theme/Tokens.axaml",
     "src/Passenger.Languages/TextMate/Grammars/",
-    "tools/Passenger.Notices/Licenses/"
+    "tools/Passenger.Notices/Licenses/",
+    "tools/supported-versions.json"
   ],
   "drop": []
 }

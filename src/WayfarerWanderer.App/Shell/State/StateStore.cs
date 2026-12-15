@@ -43,7 +43,7 @@ public sealed class StateStore
         Settings = SettingsStore.Kept(new StateDocument<AppSettings>(Path.Combine(root, SettingsFile)));
         Layout = new(Path.Combine(root, "layout.json"));
         Placement = new(Path.Combine(root, "windowPlacement.json"));
-        Recent = new(Path.Combine(root, "recentFolders.json"));
+        Recent = new(Path.Combine(root, RecentFile));
         Trust = new(Path.Combine(root, "trust.json"));
         NewProject = new(Path.Combine(root, NewProjectFile));
         FxmlViews = new(Path.Combine(root, FxmlViewsFile));
@@ -87,6 +87,9 @@ public sealed class StateStore
             IdeErrors.Write($"First start: the marker {marker} could not be {(left ? "written" : "taken away")}: {error.Message}");
         }
     }
+
+    /// <summary>The file <see cref="Recent"/> is kept in.</summary>
+    public const string RecentFile = "recentFolders.json";
 
     /// <summary>A state folder other than the person's, for a test or a second, separate setup.</summary>
     public const string Variable = "WAYFARER_SETTINGS";

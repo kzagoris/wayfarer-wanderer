@@ -578,6 +578,8 @@ public sealed class TestRunAndDebugTests
                 ["waitSeconds"] = 60,
             }, TimeSpan.FromMinutes(2));
             Assert.Equal("idle", McpWindowTests.Json(continued).GetProperty("state").GetString());
+            // Idle means the build that ran the test has ended too: the next command is not refused.
+            Assert.False(window.Session!.IsRunning);
 
             await McpWindowTests.CallAsync(agent, McpTools.BreakpointSet, new()
             {

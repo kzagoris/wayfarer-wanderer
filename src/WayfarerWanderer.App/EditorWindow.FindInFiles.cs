@@ -147,7 +147,7 @@ public sealed partial class EditorWindow
         IReadOnlyList<string> named = scope.Named switch
         {
             RecentlyViewedScope => [.. recentFiles],
-            OpenFilesScope => [.. documents.Keys],
+            OpenFilesScope => [.. documents.Where(d => HasTab(d.Value)).Select(d => d.Key)],
             CurrentFileScope => SourcePath is { } shown ? [shown] : [],
             _ => [],
         };

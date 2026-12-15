@@ -251,8 +251,8 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>Two files side by side in a diff, each change tinted and joined as Show Diff's are, the left's text as the
-    /// editor shows it where it is open. The right side is the open file's own text where it is open, so an edit there is
-    /// the file's; otherwise it is read-only. A binary file has no lines to compare, which the status line says.</summary>
+    /// editor shows it where it is open. The right side is the file's own text, open in a tab or not
+    /// (<see cref="WorkingFile"/>), so an edit there is the file's. A binary file has no lines to compare, which the status line says.</summary>
     public async Task<DiffWindow?> CompareFilesAsync(string left, string right)
     {
         foreach (string path in (string[])[left, right])
@@ -264,7 +264,8 @@ public sealed partial class EditorWindow
             }
         }
         string? before = documents.TryGetValue(left, out OpenDocument? leftOpen) ? leftOpen.Text.Snapshot.ToString() : ReadText(left);
-        OpenDocument? open = documents.GetValueOrDefault(right);
+        (OpenDocument? open, IDisposable? lent) = WorkingFile(right);
+        using IDisposable? lending = lent;
         string? after = open is null ? ReadText(right) : null;
         if (before is null || (open is null && after is null))
         {

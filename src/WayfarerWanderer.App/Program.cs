@@ -11,6 +11,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.State;
+using WayfarerWanderer.App.Shell.Vcs;
 
 namespace WayfarerWanderer.App;
 
@@ -120,6 +121,11 @@ public partial class EditorApplication : Application
                 if (Directory.Exists(folder))
                 {
                     window.Title = $"Wayfarer Wanderer - {Path.GetFileName(Path.TrimEndingDirectorySeparator(folder))}";
+                }
+                if (Launch.Worktree is { } worktree)
+                {
+                    // As Open Worktree… opens one: trusted where its repository is, asking nothing.
+                    window.TrustAsRepository(worktree.Folder, worktree.Repository);
                 }
                 // Let the main window map and paint before loading the Explorer tree, Git status and workspace model.
                 if (Launch.File is { } file)
@@ -257,6 +263,17 @@ internal static class Program
         if (launch.Headless)
         {
             return Mcp.McpHost.RunHeadless(launch);
+        }
+        // A worktree another window has open is not opened twice: that window comes forward, with the file named.
+        if (launch.Worktree is { } worktree && OpenWorktrees.HeldElsewhere(worktree.Folder, StateStore.DefaultRoot))
+        {
+            // Main has no synchronization context yet, so waiting here holds no thread the work needs.
+            if (OpenWorktrees.AskForwardAsync(worktree.Folder, StateStore.DefaultRoot, launch.File, launch.Caret).GetAwaiter().GetResult())
+            {
+                return 0;
+            }
+            Console.Error.WriteLine($"wayfarer: {OpenWorktrees.DidNotCome(worktree.Folder)}");
+            return 2;
         }
         if (installed)
         {

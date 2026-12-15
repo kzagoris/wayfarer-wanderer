@@ -412,6 +412,10 @@ public static class Declared
         new(D.VersionControlPage, "Highlighting differences", "diff highlight highlighting differences words characters lines inline changed git vcs",
             "What a diff marks inside the lines that changed. A diff's own Settings changes it too."));
 
+    public static readonly ToggleSetting DiffSoftWrap = new(s => s.DiffSoftWrap, (s, v) => s with { DiffSoftWrap = v },
+        new(D.VersionControlPage, "Soft-wrap diffs and merges", "diff merge soft wrap wrapping wrapped long lines conflicts git vcs",
+            "Whether a new diff or merge wraps the lines wider than its panes. A diff's or a merge's own Settings turns it for that one alone."));
+
     public static readonly ChoiceSetting<CheckoutChanges> ChangesAtCheckout = new(s => s.ChangesAtCheckout, (s, v) => s with { ChangesAtCheckout = v },
         [(CheckoutChanges.Ask, "Ask"), (CheckoutChanges.Bring, "Bring them along"), (CheckoutChanges.StashAndReturn, "Stash them, unstashed on return"),
             (CheckoutChanges.Stash, "Stash them")],

@@ -22,6 +22,10 @@ public sealed partial class EditorWindow
     private readonly DockPanel inlineDiffHost = new() { IsVisible = false };
     private DiffView? inlineDiffView;
 
+    /// <summary>What the inline diff shows, and the hold that keeps the file its right side edits open.</summary>
+    private DiffContent? inlineDiff;
+    private IDisposable? inlineDiffHold;
+
     /// <summary>The editor's Git blame column, left of the breakpoints.</summary>
     private BlameColumn Blame { get; } = new();
 
@@ -38,17 +42,39 @@ public sealed partial class EditorWindow
     /// <see cref="DiffPlace.Tab"/>, or null.</summary>
     public DiffView? InlineDiffView => inlineDiffView;
 
-    /// <summary>Closes any inline diff shown in the editor area and restores the editor view.</summary>
-    public void CloseInlineDiff()
+    /// <summary>Closes any inline diff shown in the editor area and restores the editor view; a file only the diff had open
+    /// is saved and closed.</summary>
+    public void CloseInlineDiff() => PutInlineDiffAway()?.Dispose();
+
+    /// <summary>Takes any inline diff out of the editor area, giving the hold on the file it edited, let go of by the
+    /// caller.</summary>
+    private IDisposable? PutInlineDiffAway()
     {
         if (inlineDiffView is null)
         {
-            return;
+            return null;
         }
+        IDisposable? hold = inlineDiffHold;
+        inlineDiffHold = null;
+        inlineDiff = null;
         inlineDiffView = null;
         inlineDiffHost.Children.Clear();
         inlineDiffHost.IsVisible = false;
         Editor.IsVisible = SourcePath is not null || Editor.Document.Snapshot.Length > 0;
+        return hold;
+    }
+
+    /// <summary>Closes the diffs, inline and in windows, whose right side edits a file that <paramref name="which"/> takes.</summary>
+    private void CloseDiffsOf(Func<OpenDocument, bool> which)
+    {
+        if (inlineDiff?.File is { } file && which(file))
+        {
+            CloseInlineDiff();
+        }
+        foreach (DiffWindow window in DiffWindows.Where(w => w.Shown.File is { } edited && which(edited)).ToList())
+        {
+            window.Close();
+        }
     }
 
     /// <summary>The gutter's columns: Git blame and the breakpoints at its left, the change bars at its right; a click on a
@@ -82,12 +108,12 @@ public sealed partial class EditorWindow
     // Diffs.
 
     /// <summary>How the window's diffs and merges are made: Highlighting Differences as Settings has it, kept when a diff
-    /// changes it.</summary>
+    /// changes it, each pane taking the editor's settings for code, and Soft-Wrap as Settings starts one.</summary>
     private DiffPanes Diffs => diffs ??= new(() => SettingsKept.Effective.DiffHighlighting,
-        way => SettingsKept.Update(now => now with { DiffHighlighting = way }));
+        way => SettingsKept.Update(now => now with { DiffHighlighting = way }), TakeLookOfCode, () => SettingsKept.Value.DiffSoftWrap);
 
-    /// <summary>Show Diff: the last commit's text beside the file's, the right side the open file's own text when it is open,
-    /// so an edit or a change put back there is the file's. A binary file has no lines to compare: the status line says how
+    /// <summary>Show Diff: the last commit's text beside the file's, the right side the file's own text, open in a tab or not
+    /// (<see cref="WorkingFile"/>), so an edit or a change put back there is the file's. A binary file has no lines to compare: the status line says how
     /// it differs.</summary>
     public async Task<DiffWindow?> ShowDiffAsync(string path)
     {
@@ -102,7 +128,8 @@ public sealed partial class EditorWindow
             StatusText = mode is null ? binary.Said(Path.GetFileName(path)).Shown : $"{binary.Said(Path.GetFileName(path)).Shown}; {mode.Said.Shown}";
             return null;
         }
-        OpenDocument? open = documents.GetValueOrDefault(path);
+        (OpenDocument? open, IDisposable? lent) = WorkingFile(path);
+        using IDisposable? lending = lent;
         Task<string?> encoding = Vcs.EncodingChangeAsync(path);
         Task<bool> breaksAlike = Vcs.BreaksStoredAlikeAsync(path);
         TextDocument mine = open?.Text ?? new TextDocument(ReadText(path) ?? string.Empty);
@@ -122,7 +149,7 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>A version of a file beside the file as it is now: <paramref name="revision"/>'s text of it at
-    /// <paramref name="then"/> (where it was in that version), the right side the open file's own text when it is open. A
+    /// <paramref name="then"/> (where it was in that version), the right side the file's own text, open in a tab or not. A
     /// file <paramref name="added"/> since that version, which has none of it, is beside an empty side.</summary>
     public async Task<DiffWindow?> CompareWithAsync(string path, string revision, string version, string then, bool added = false)
     {
@@ -137,7 +164,8 @@ public sealed partial class EditorWindow
             StatusText = was is null ? $"{Path.GetFileName(then)} is not in {version}" : $"{Path.GetFileName(then)} is binary in {version}, so it has no lines to compare";
             return null;
         }
-        OpenDocument? open = documents.GetValueOrDefault(path);
+        (OpenDocument? open, IDisposable? lent) = WorkingFile(path);
+        using IDisposable? lending = lent;
         TextDocument mine = open?.Text ?? new TextDocument(ReadText(path) ?? string.Empty);
         TextSnapshot text = mine.Snapshot;
         Task<bool> breaksAlike = was is null ? Task.FromResult(false) : Vcs.BreaksStoredAlikeAsync(revision, then, was, path);
@@ -188,6 +216,10 @@ public sealed partial class EditorWindow
                 view.PutsBackOnDisk = (compared, edit, what) => PutBackOnDiskAsync(path, version, compared, edit, what);
                 FollowDisk(path, view);
             }
+            else
+            {
+                FollowHeld(open, view);
+            }
             if (version == "HEAD" && note is null && commitView is { } commits)
             {
                 commits.ConfigureDiff(path, view);
@@ -212,44 +244,74 @@ public sealed partial class EditorWindow
             return null;
         }
         DiffWindow window = new(shown, view);
+        if (shown.File is { } edited)
+        {
+            IDisposable hold = HoldOpen(edited);
+            window.Closed += (_, _) => hold.Dispose();
+        }
         view.SourceRequested += (_, _) =>
         {
             if (view.Source is { } file && File.Exists(file))
             {
+                // Held until its tab shows it, so its Undo goes with it.
+                using IDisposable? kept = shown.File is { } open ? HoldOpen(open) : null;
                 window.Close();
                 OpenFromExplorer(file);
                 Editor.GoTo(new TextPosition(Math.Min(view.Right.CaretPosition.Line, Editor.Document.Snapshot.LineCount - 1), 0));
             }
         };
-        window.AddHandler(KeyDownEvent, (_, e) =>
-        {
-            if (keys.ActionFor(new Shortcut(Keystroke.From(e))) is { } pressed)
-            {
-                if (FindShortcutActions.Contains(pressed))
-                {
-                    e.Handled = RouteDiffFind(pressed, view);
-                }
-                else if (DiffActions.Contains(pressed))
-                {
-                    ActionContext context = new(Editor, window.FocusManager?.GetFocusedElement());
-                    e.Handled = pressed == AppActions.GoToDeclaration ? GoToDeclarationFromDiff(view, window.Close) : Actions.Registry.Run(pressed, context) is null;
-                }
-            }
-        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        HearKeys(window, pressed => FindShortcutActions.Contains(pressed) ? RouteDiffFind(pressed, view) : RunInDiff(pressed, shown, view, window.Close));
         window.Show(this);
         return window;
     }
 
+    /// <summary>The window's keymap in a window of a diff's or a merge's own: <paramref name="run"/> given the action of each
+    /// key before what has the keys sees it, and of a chord as its second key completes it, saying whether it took it.</summary>
+    private void HearKeys(Window window, Func<string, bool> run)
+    {
+        window.AddHandler(KeyDownEvent, (_, e) => e.Handled = keys.ActionFor(new Shortcut(Keystroke.From(e))) is { } pressed && run(pressed),
+            Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        KeymapDispatcher chorded = new(keys);
+        window.AddHandler(KeyDownEvent, (sender, e) =>
+        {
+            chorded.Keymap = keys;
+            bool second = chorded.IsPending;
+            if (chorded.Press(e, out _, out _) is { } action && second && !e.Handled)
+            {
+                e.Handled = run(action);
+            }
+        }, Avalonia.Interactivity.RoutingStrategies.Bubble, handledEventsToo: true);
+    }
+
+    /// <summary>Runs an action whose keys a diff takes for itself (<see cref="DiffActions"/>): whether it was one and ran.</summary>
+    private bool RunInDiff(string pressed, DiffContent shown, DiffView view, Action close)
+    {
+        if (pressed == EditorActions.SaveSource && shown.File is { } file)
+        {
+            IdeErrors.Observe(SaveExplicitlyAsync(all: false, file));
+            return true;
+        }
+        if (!DiffActions.Contains(pressed))
+        {
+            return false;
+        }
+        ActionContext context = new(Editor, TopLevel.GetTopLevel(view)?.FocusManager?.GetFocusedElement());
+        return pressed == AppActions.GoToDeclaration ? GoToDeclarationFromDiff(shown, view, close) : Actions.Registry.Run(pressed, context) is null;
+    }
+
     private void ShowDiffInline(DiffContent shown, DiffView view)
     {
+        // Held before the diff shown until now lets go: it may be the same file's.
+        IDisposable? hold = shown.File is { } edited ? HoldOpen(edited) : null;
         CloseInlineDiff();
+        inlineDiffHold = hold;
+        inlineDiff = shown;
         inlineDiffView = view;
         view.SourceRequested += (_, _) =>
         {
             if (view.Source is { } file && File.Exists(file))
             {
                 int line = view.Right.CaretPosition.Line;
-                CloseInlineDiff();
                 OpenFromExplorer(file);
                 Editor.GoTo(new TextPosition(Math.Min(line, Editor.Document.Snapshot.LineCount - 1), 0));
             }
@@ -288,10 +350,9 @@ public sealed partial class EditorWindow
                 {
                     e.Handled = RouteDiffFind(pressed, view);
                 }
-                else if (DiffActions.Contains(pressed))
+                else
                 {
-                    ActionContext context = new(Editor, FocusManager?.GetFocusedElement());
-                    e.Handled = pressed == AppActions.GoToDeclaration ? GoToDeclarationFromDiff(view, CloseInlineDiff) : Actions.Registry.Run(pressed, context) is null;
+                    e.Handled = RunInDiff(pressed, shown, view, () => { });
                 }
             }
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
@@ -302,7 +363,8 @@ public sealed partial class EditorWindow
 
     /// <summary>The actions whose keys a diff's window takes for its diff.</summary>
     private static readonly HashSet<string> DiffActions =
-        [AppActions.Stage, AppActions.Unstage, AppActions.RollbackLines, AppActions.DiffSettings, AppActions.DiffJumpToSource, AppActions.GoToDeclaration];
+        [AppActions.Stage, AppActions.Unstage, AppActions.RollbackLines, AppActions.DiffSettings, AppActions.DiffJumpToSource, AppActions.GoToDeclaration,
+            AppActions.SoftWrap, AppActions.SaveAll];
 
     /// <summary>Routes a Find key pressed in a diff (its own window's, or inline) to the bar bound to the side with
     /// the keys, and Replace where that side takes one: whether the key was taken.</summary>
@@ -325,15 +387,17 @@ public sealed partial class EditorWindow
         return true;
     }
 
-    /// <summary>Go to Declaration asked on a diff's side that is the open file's own text: the file is shown at the diff's
-    /// caret, where Go to Declaration goes from, as from the file's editor. False where no such side has the keys.</summary>
-    private bool GoToDeclarationFromDiff(DiffView view, Action close)
+    /// <summary>Go to Declaration asked on a diff's side that is the working file, whether or not the file is open in a tab:
+    /// the file is shown at the diff's caret, where Go to Declaration goes from, as from the file's editor. False where no
+    /// such side has the keys.</summary>
+    private bool GoToDeclarationFromDiff(DiffContent shown, DiffView view, Action close)
     {
-        if (!view.IsEditable || !view.Right.IsKeyboardFocusWithin || view.Source is not { } file || !File.Exists(file))
+        if (!view.IsWorkingFile || !view.Right.IsKeyboardFocusWithin || view.Source is not { } file || !File.Exists(file))
         {
             return false;
         }
         TextPosition caret = view.Right.CaretPosition;
+        using IDisposable? kept = shown.File is { } open ? HoldOpen(open) : null;
         close();
         OpenFromExplorer(file);
         int line = Math.Min(caret.Line, Editor.Document.Snapshot.LineCount - 1);
@@ -376,6 +440,21 @@ public sealed partial class EditorWindow
     {
         void Follow(object? sender, EventArgs e) => IdeErrors.Observe(FollowDiskAsync());
         async Task FollowDiskAsync() => view.FollowDisk(await BackgroundWork.Run(() => ReadText(path)));
+        view.AttachedToVisualTree += (_, _) => Vcs.Changed += Follow;
+        view.DetachedFromVisualTree += (_, _) => Vcs.Changed -= Follow;
+    }
+
+    /// <summary>The same for a file only the diff has open: read again unless it has edits of its own, as the files in tabs
+    /// are when the window is gone back to.</summary>
+    private void FollowHeld(OpenDocument open, DiffView view)
+    {
+        void Follow(object? sender, EventArgs e)
+        {
+            if (!HasTab(open) && documents.ContainsValue(open))
+            {
+                open.Reload();
+            }
+        }
         view.AttachedToVisualTree += (_, _) => Vcs.Changed += Follow;
         view.DetachedFromVisualTree += (_, _) => Vcs.Changed -= Follow;
     }
@@ -661,10 +740,13 @@ public sealed partial class EditorWindow
             }
             return false;
         }
-        MergeView view = DiffPanes.ForMerge(texts, path);
+        MergeView view = Diffs.ForMerge(texts, path);
         MergeWindow window = null!;
         window = new MergeWindow($"Merge Revisions for {repository.Relative(path)}", view, async text => (await Vcs.ResolveAsync(path, text)).Succeeded,
             (title, text, yes, no) => new ConfirmDialog(title, text, yes, no).ShowDialog<bool>(window));
+        // A merge's own of the window's actions: its Settings and Soft-Wrap.
+        HearKeys(window, pressed => pressed is AppActions.DiffSettings or AppActions.SoftWrap
+            && Actions.Registry.Run(pressed, new ActionContext(Editor, window.FocusManager?.GetFocusedElement() ?? view.Result)) is null);
         Window owner = over is { IsVisible: true } ? over : this;
         await window.ShowDialog<bool?>(owner);
         return window.Resolved;

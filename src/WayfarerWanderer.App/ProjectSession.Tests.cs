@@ -11,6 +11,9 @@ public sealed partial class ProjectSession
     private readonly object testOutcomesGate = new();
     private readonly Dictionary<(string ClassName, string MethodName), TestOutcome> latestTestOutcomes = [];
     private CancellationTokenSource? pendingTestDebug;
+
+    /// <summary>Completes once the last test debug has let the workspace go, its build ended with its debugger.</summary>
+    private TaskCompletionSource? testDebugEnded;
     private volatile bool testRunActive;
 
     /// <summary>The selector of the last test run in this session (run or debugged), for Rerun Tests and Run Until Failure.</summary>
@@ -229,6 +232,8 @@ public sealed partial class ProjectSession
         // which cancels the operation, cancels the build and the debugger together.
         CancellationTokenSource running = BeginOperation(cancellationToken);
         pendingTestDebug = running;
+        TaskCompletionSource ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        testDebugEnded = ended;
         testRunActive = true;
         LastTestSelector = selector;
         TestInvocation? invocation = null;
@@ -386,6 +391,7 @@ public sealed partial class ProjectSession
             pendingTestDebug = null;
             testRunActive = false;
             EndOperation(running);
+            ended.TrySetResult();
         }
         TestRunResult result = invocation!.Complete(process.ExitCode, cancelled);
         LastTestCases = result.Cases;

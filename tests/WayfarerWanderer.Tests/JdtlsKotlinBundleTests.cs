@@ -44,4 +44,53 @@ public sealed class JdtlsKotlinBundleTests
             TestFolders.Delete(root);
         }
     }
+
+    /// <summary>JDT LS compiles a Maven module into a folder of its own, so a class it finds an error in (Main.java calls
+    /// Kotlin it cannot see here) never lands on the one Maven compiled into target/classes.</summary>
+    [Fact(SkipUnless = nameof(JdtInstalled), Skip = "JDT LS is not installed (VS Code redhat.java or WAYFARER_JDTLS_HOME).")]
+    public async Task TheJavaServerCompilesAMavenModuleBesideMavensClassesNotOverThem()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string root = TestFolders.Create("wayfarer jdtls output ");
+        try
+        {
+            JvmFixtures.Copy("maven", root);
+            string mavens = Path.Combine(root, "app", "target", "classes", "example", "Main.class");
+            Directory.CreateDirectory(Path.GetDirectoryName(mavens)!);
+            await File.WriteAllTextAsync(mavens, "Maven's", cancel);
+            WorkspaceTrust.Trust(root);
+            await using JvmLanguageClient java = await JvmLanguageClient.StartAsync(root, "java", cancel);
+            Assert.True(java.BundleProblem is null, java.BundleProblem);
+
+            string own = Path.Combine(root, "app", "target", ".jdtls", "classes", "example", "Main.class");
+            await Wait.UntilAsync(() => File.Exists(own), "JDT LS to compile into its own folder", limit: TimeSpan.FromMinutes(2), cancel: cancel);
+            Assert.Equal("Maven's", await File.ReadAllTextAsync(mavens, cancel));
+        }
+        finally
+        {
+            WorkspaceTrust.TakeBack(root);
+            TestFolders.Delete(root);
+        }
+    }
+
+    /// <summary>A server workspace kept from before the output folder was its own is imported again, once.</summary>
+    [Fact]
+    public void AKeptWorkspaceIsImportedAgainOnce()
+    {
+        string state = TestFolders.Create("wayfarer-jdtls-state-");
+        try
+        {
+            string workspace = Path.Combine(state, "workspace");
+            Directory.CreateDirectory(workspace);
+            JvmLanguageClient.ImportAgainForOwnOutput(state);
+            Assert.False(Directory.Exists(workspace));
+            Directory.CreateDirectory(workspace);
+            JvmLanguageClient.ImportAgainForOwnOutput(state);
+            Assert.True(Directory.Exists(workspace));
+        }
+        finally
+        {
+            TestFolders.Delete(state);
+        }
+    }
 }

@@ -88,7 +88,8 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             }
             ProcessStartInfo start = JvmLanguageServers.Command(language, root, state);
             if (language == "kotlin") kotlinHome = Directory.GetParent(start.FileName)!.Parent!.FullName;
-            // JDT LS loads Wayfarer's extension for Kotlin class folders. Without it Java still works; Kotlin stays invisible on Maven.
+            // JDT LS loads Wayfarer's extension for Kotlin class folders and an output folder of its own on Maven. Without it
+            // Java still works; Kotlin stays invisible on Maven, and JDT LS compiles into target/classes beside Maven.
             string[] bundles = [];
             string? bundleProblem = null;
             if (language == "java")
@@ -97,6 +98,10 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
                 catch (Exception error) when (error is not OperationCanceledException)
                 {
                     bundleProblem = "Java cannot see Kotlin classes on Maven: " + error.Message;
+                }
+                if (!ownsState && bundles.Length > 0 && snapshot is null or { BuildSystem: JvmBuildSystem.Maven })
+                {
+                    ImportAgainForOwnOutput(state);
                 }
             }
             start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
@@ -237,6 +242,31 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             // A stamp that cannot be updated leaves JDT LS to refresh its own configuration.
+        }
+    }
+
+    /// <summary>Drops, once, the workspace kept by a Wayfarer whose extension did not yet give JDT LS an output folder of
+    /// its own (<c>Jdtls/OwnOutput.java</c>): JDT LS configures a Maven module only as it imports it, so one kept would go
+    /// on compiling into <c>target/classes</c>.</summary>
+    internal static void ImportAgainForOwnOutput(string state)
+    {
+        try
+        {
+            string stampFile = Path.Combine(state, "own-output.stamp");
+            if (File.Exists(stampFile))
+            {
+                return;
+            }
+            string workspace = Path.Combine(state, "workspace");
+            if (Directory.Exists(workspace))
+            {
+                Directory.Delete(workspace, true);
+            }
+            File.WriteAllText(stampFile, string.Empty);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // Tried again at the next start.
         }
     }
 

@@ -34,7 +34,8 @@ public sealed partial class EditorWindow
 
     public void OpenSource(string path)
     {
-        CloseInlineDiff();
+        // Let go of once the file opened has its tab: the diff's own file, gone to from it, stays open with its Undo.
+        using IDisposable? diffed = PutInlineDiffAway();
         path = Path.GetFullPath(path);
         // Moving to another split, the editor still shows the file of the split it leaves, whose carets that one kept.
         if (!switchingGroups)
@@ -234,7 +235,7 @@ public sealed partial class EditorWindow
             () => UnawaitedWork.Observe(PickWorkspaceAsync())) { KeepsMenuOrder = true, Words = ["Open Folder", "Open Project"] });
         Actions.Add(new EditorAction(EditorActions.OpenSource, "Open File…", () => true,
             () => UnawaitedWork.Observe(PickSourceAsync())) { KeepsMenuOrder = true });
-        Actions.Add(new EditorAction(EditorActions.SaveSource, "Save", () => SourcePath != null,
+        Actions.Add(new EditorAction(EditorActions.SaveSource, "Save", () => SourcePath != null || inlineDiff?.File is not null,
             () => UnawaitedWork.Observe(SaveExplicitlyAsync(all: false))));
         Actions.Registry.Add(new Shell.IdeAction(Shell.AppActions.SaveAll, "Save All", "File", _ =>
             UnawaitedWork.Observe(SaveExplicitlyAsync(all: true)))
@@ -566,18 +567,21 @@ public sealed partial class EditorWindow
         await session.AttachDebugAsync(target.Host, target.Port);
     }
 
-    private async Task SaveExplicitlyAsync(bool all)
+    /// <summary>Save and Save All: the file <paramref name="diffed"/> a diff's window edits, else the one the diff shown
+    /// inline does, else the editor's; or every file with changes.</summary>
+    private async Task SaveExplicitlyAsync(bool all, OpenDocument? diffed = null)
     {
+        OpenDocument? one = diffed ?? inlineDiff?.File ?? ShownFile;
         if (!SettingsKept.Value.ReformatOnSave)
         {
-            if (!all) SaveSource();
+            if (!all) { if (one is not null) SaveDocument(one); }
             else if (SaveAllModified() is { } refused) StatusText = refused;
             ReleaseHeldDiagnosticsOnSave(all);
             return;
         }
 
         OpenDocument[] files = all ? [.. documents.Values.Where(d => d.IsModified)]
-            : SourcePath is { } path ? [documents[path]] : [];
+            : one is not null ? [one] : [];
         List<string> results = [];
         foreach (OpenDocument file in files)
         {
@@ -751,6 +755,8 @@ public sealed partial class EditorWindow
         // against the folder this close lets go of, and must write nothing.
         Autosaves = false;
         idleSave.Stop();
+        // A file only a diff has open is saved as the diff closes, while its folder is still open.
+        CloseDiffsOf(_ => true);
         // Its folds are kept in its session's folds, while the session is still this window's: once it is let go
         // of below, they would go to the window's in-memory folds and be lost.
         RememberAllFolds();

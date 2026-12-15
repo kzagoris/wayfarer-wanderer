@@ -1,15 +1,18 @@
 using System.Globalization;
 using Passenger.Core;
 using Passenger.Text;
+using WayfarerWanderer.App.Shell.State;
 
 namespace WayfarerWanderer.App;
 
-/// <summary>The desktop app's command line: <c>WayfarerWanderer.App [FOLDER] [--file FILE [--caret LINE[:COLUMN]]] [--new-window] [--no-mcp]</c>, an agent's
+/// <summary>The desktop app's command line: <c>WayfarerWanderer.App [FOLDER | --worktree NAME] [--file FILE [--caret LINE[:COLUMN]]] [--new-window] [--no-mcp]</c>, an agent's
 /// attached server <c>WayfarerWanderer.App --mcp-attach [PID] [FOLDER]</c>, an agent's own headless stdio IDE
 /// <c>WayfarerWanderer.App --mcp [FOLDER]</c>, or a window nobody is at, <c>--headless [FOLDER]</c>. FOLDER opens in the
 /// window in place of the folder open as Wayfarer last quit; <c>--file</c> (the next window Open in New Window starts)
 /// opens that file in the folder's window at <c>--caret</c>'s place, counted from 1, and names the folder from the
-/// file's own where no folder is given; <c>--new-window</c> opens a window with nothing open;
+/// file's own where no folder is given; <c>--worktree</c> names by its branch or folder a worktree of the repository
+/// Wayfarer is started in, opened as Open Worktree… opens one, with FILE read from its top
+/// (<see cref="WorktreeLaunch"/>); <c>--new-window</c> opens a window with nothing open;
 /// <c>--no-mcp</c> disables the agent socket for that window. <c>--mcp-attach</c> and <c>--mcp</c> serve Model Context
 /// Protocol over standard input and output, take no other flag, and require any given FOLDER to exist. An empty argument
 /// names nothing, as Passenger reads it; anything else that begins with <c>-</c> is a flag. Unknown flags (including
@@ -34,7 +37,11 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
     /// <summary><c>--caret LINE[:COLUMN]</c>: where in <see cref="File"/> the new window puts its caret, counted from 1.</summary>
     public const string CaretFlag = "--caret";
 
-    private const string Usage = $"WayfarerWanderer.App [FOLDER] [{FileFlag} FILE [{CaretFlag} LINE[:COLUMN]]] [{NewWindowFlag}] [{NoMcpFlag}] | {McpAttachFlag} [PID] [FOLDER] | {McpFlag} [FOLDER] | {HeadlessFlag} [FOLDER]";
+    /// <summary><c>--worktree NAME</c>: the worktree of the repository Wayfarer is started in on the branch, or in the folder,
+    /// named so.</summary>
+    public const string WorktreeFlag = "--worktree";
+
+    private const string Usage = $"WayfarerWanderer.App [FOLDER | {WorktreeFlag} NAME] [{FileFlag} FILE [{CaretFlag} LINE[:COLUMN]]] [{NewWindowFlag}] [{NoMcpFlag}] | {McpAttachFlag} [PID] [FOLDER] | {McpFlag} [FOLDER] | {HeadlessFlag} [FOLDER]";
 
     /// <summary>The first arguments Velopack 1.2.161's <c>VelopackApp.Run</c> takes as an installer's hook, in any case, the
     /// version after it: its own and Squirrel's former ones.</summary>
@@ -71,6 +78,10 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
     /// without a file.</summary>
     public TextPosition? Caret { get; init; }
 
+    /// <summary>The worktree <c>--worktree</c> names, whose <see cref="WorktreeLaunch.Found.Opens"/> is <see cref="Folder"/>;
+    /// null for a launch naming none.</summary>
+    public WorktreeLaunch.Found? Worktree { get; init; }
+
     /// <summary>Whether the command line is an installer's hook, as Velopack reads one: a hook's name first, in any case,
     /// then the version. An install hands it to Velopack before anything else reads it, and Velopack ends the process.</summary>
     public static bool IsInstallerHook(IReadOnlyList<string> arguments) => arguments.Count >= 2 && InstallerHooks.Contains(arguments[0]);
@@ -91,6 +102,7 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
         bool listen = true;
         string? file = null;
         string? caretText = null;
+        string? worktreeName = null;
         HashSet<string> given = new(StringComparer.Ordinal);
         for (int i = 0; i < arguments.Count; i++)
         {
@@ -122,6 +134,9 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
                         break;
                     case CaretFlag:
                         caretText = Value(arguments, ref i, argument);
+                        break;
+                    case WorktreeFlag:
+                        worktreeName = Value(arguments, ref i, argument);
                         break;
                     case McpFlag:
                         mcp = true;
@@ -163,7 +178,21 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
         {
             throw new FormatException($"{HeadlessFlag} is a window nobody is at, for an agent, and takes only a folder, not {beside}");
         }
-        string? whole = folder is null ? null : Whole(folder);
+        WorktreeLaunch.Found? worktree = null;
+        if (worktreeName is not null)
+        {
+            // The repository is the one Wayfarer is started in, so a folder would name a second place to open.
+            if (folder is not null)
+            {
+                throw new FormatException($"{WorktreeFlag} opens a worktree of the repository Wayfarer is started in, and takes no folder, not '{folder}'");
+            }
+            if (newWindow)
+            {
+                throw new FormatException($"{NewWindowFlag} opens nothing, so it takes no {WorktreeFlag}");
+            }
+            worktree = WorktreeLaunch.Find(worktreeName, Environment.CurrentDirectory, StateStore.DefaultRoot);
+        }
+        string? whole = worktree is not null ? worktree.Opens : folder is null ? null : Whole(folder);
         if ((attach || mcp) && whole is not null)
         {
             string flag = attach ? McpAttachFlag : McpFlag;
@@ -188,7 +217,8 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
             {
                 throw new FormatException($"{NewWindowFlag} opens nothing, so it takes no file ('{file}')");
             }
-            wholeFile = Whole(file);
+            // A worktree's files are read from its top, whatever lies below it that the window opens.
+            wholeFile = Whole(file, worktree?.Folder);
             if (!global::System.IO.File.Exists(wholeFile))
             {
                 throw new FormatException(Directory.Exists(wholeFile)
@@ -207,7 +237,7 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
             }
             caret = ParseCaret(caretText);
         }
-        return new LaunchArguments(whole, newWindow) { McpAttach = attach, Mcp = mcp, AttachTo = attachTo, ListenForAgents = listen, Headless = headless, File = wholeFile, Caret = caret };
+        return new LaunchArguments(whole, newWindow) { McpAttach = attach, Mcp = mcp, AttachTo = attachTo, ListenForAgents = listen, Headless = headless, File = wholeFile, Caret = caret, Worktree = worktree };
     }
 
     /// <summary>The value a flag takes, the argument after it; a flag with none, or an empty one, is fatal.</summary>
@@ -236,13 +266,13 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
             int.TryParse(part, NumberStyles.None, CultureInfo.InvariantCulture, out value) && value >= 1;
     }
 
-    /// <summary>The path made whole from the folder Wayfarer was started in; one the system cannot read as a path (a NUL in
+    /// <summary>The path made whole from the folder Wayfarer was started in, or from <paramref name="from"/>; one the system cannot read as a path (a NUL in
     /// it, a name Windows refuses) is fatal as the rest of the command line is.</summary>
-    private static string Whole(string path)
+    private static string Whole(string path, string? from = null)
     {
         try
         {
-            return Path.GetFullPath(path);
+            return from is null ? Path.GetFullPath(path) : Path.GetFullPath(path, from);
         }
         catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
         {

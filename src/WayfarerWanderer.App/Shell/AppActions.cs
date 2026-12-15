@@ -732,6 +732,9 @@ public static class AppActions
     // The Refresh of the windows that read what they show again on asking: no keys of Rider's.
     public const string EndpointsRefresh = "app.endpoints.refresh";
     public const string GitLogRefresh = "app.vcs.refreshLog";
+
+    // The Git log's own: the commit at the other end of a line its graph cuts short. No keys of Rider's.
+    public const string GitLogOtherEnd = "app.vcs.logOtherEnd";
     public const string StashesRefresh = "app.vcs.refreshStashes";
 
     // Commit Signing…, the Commit window's and the Git menu's: no keys of Rider's.

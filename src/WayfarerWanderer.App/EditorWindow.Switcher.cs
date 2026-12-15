@@ -65,7 +65,7 @@ public sealed partial class EditorWindow
     private void SwitcherFollowsFile(OpenDocument shown) => filesUsed.Came(shown);
 
     private string? NothingToSwitchTo() =>
-        documents.Count > 0 || SwitchableWindows().Any() ? null : Refusals.NothingToSwitchTo;
+        documents.Values.Any(HasTab) || SwitchableWindows().Any() ? null : Refusals.NothingToSwitchTo;
 
     private IEnumerable<Shell.Docking.ToolWindow> SwitchableWindows() => ToolDock.Windows.Where(w => w.Unserved is null && w.Action is not null);
 
@@ -75,7 +75,7 @@ public sealed partial class EditorWindow
     {
         string? root = Session?.Root;
         filesUsed.Keep(d => documents.TryGetValue(d.Path, out OpenDocument? open) && open == d);
-        List<OpenDocument> open = [.. documents.Values.OrderBy(d => RankIn(recentFiles, d))];
+        List<OpenDocument> open = [.. documents.Values.Where(HasTab).OrderBy(d => RankIn(recentFiles, d))];
         List<SwitcherRow> rows = [.. filesUsed.Of(open).Select(d => new SwitcherRow(Path.GetFileName(d.Path),
             Path.GetDirectoryName(FileIndex.Shown(d.Path, root)) ?? string.Empty, d.Path, null))];
         rows.AddRange(SwitchableWindows().OrderBy(w => w.Title, StringComparer.CurrentCultureIgnoreCase)

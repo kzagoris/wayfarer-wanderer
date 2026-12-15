@@ -6,4 +6,12 @@
          <command id="wayfarer.kotlinClassFolders"/>
       </delegateCommandHandler>
    </extension>
+   <extension point="org.eclipse.m2e.core.projectConfigurators">
+      <configurator
+            class="wayfarer.jdtls.OwnOutput"
+            id="wayfarer.jdtls.ownOutput"
+            name="Wayfarer output folders"
+            secondaryTo="org.eclipse.m2e.jdt.javaConfigurator"/>
+   </extension>
+   <extension point="org.eclipse.m2e.core.lifecycleMappingMetadataSource"/>
 </plugin>

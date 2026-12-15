@@ -178,6 +178,36 @@ public sealed class GitCompletenessTests : IDisposable
         }
     }
 
+    /// <summary>A bare repository worked in through its linked worktrees is no worktree itself: neither the branches panel
+    /// nor Open Worktree… lists it, as it has no files to open.</summary>
+    [AvaloniaFact]
+    public async Task ABareRepositoryIsNotListedAmongItsWorktrees()
+    {
+        string bare = TestFolders.Create("wayfarer-bare-");
+        others.Add(bare);
+        string side = Path.Combine(bare, "side");
+        GitIn(bare, "clone", "-q", "--bare", root, "repository.git");
+        GitIn(Path.Combine(bare, "repository.git"), "worktree", "add", "-q", "-b", "side", side);
+        WorkspaceTrust.Trust(side);
+        EditorWindow window = await OpenAsync(side);
+        try
+        {
+            window.ToolDock.Show(ToolWindowIds.Git);
+            BranchesPanel branches = window.GitWindow.Log.Branches!;
+            await branches.LoadAsync();
+            await Wait.UntilAsync(() => branches.Worktrees.Count > 0);
+            Assert.Equal([side], branches.Worktrees.Select(w => w.Folder));
+
+            WorktreesPopup popup = (await window.ShowWorktreesAsync())!;
+            Assert.Equal([side], popup.Rows.Select(r => r.Worktree.Folder));
+        }
+        finally
+        {
+            window.Close();
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(side));
+        }
+    }
+
     /// <summary>A folder not trusted makes no worktree (checking out runs the repository's filters and hooks), and with
     /// no other worktree Open Worktree… has nothing to offer: both said.</summary>
     [AvaloniaFact]
@@ -588,13 +618,13 @@ public sealed class GitCompletenessTests : IDisposable
 
     private static string Lines(params string[] lines) => string.Concat(lines.Select(l => l + "\n"));
 
-    private async Task<EditorWindow> OpenAsync()
+    private async Task<EditorWindow> OpenAsync(string? folder = null)
     {
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Width = 1000;
         window.Height = 700;
         window.Show();
-        await window.OpenWorkspaceAsync(root, TestContext.Current.CancellationToken);
+        await window.OpenWorkspaceAsync(folder ?? root, TestContext.Current.CancellationToken);
         window.UpdateLayout();
         await Wait.UntilAsync(() => window.Vcs.Repository is not null);
         return window;
