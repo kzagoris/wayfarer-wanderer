@@ -335,8 +335,25 @@ public sealed partial class ProjectSession
         }
     }
 
-    /// <summary>Waits until a stop past <paramref name="beforeStops"/> or the session's end, at most <paramref name="limit"/>.</summary>
+    /// <summary>Waits until a stop past <paramref name="beforeStops"/> or the session's end, at most <paramref name="limit"/>.
+    /// An end is the whole operation's: the debugger goes first, then its cleanup and, for a test debug, the build writing
+    /// its reports, and another command is refused until they are done.</summary>
     internal async Task WaitForDebugStopOrEndAsync(int beforeStops, TimeSpan limit, CancellationToken cancel)
+    {
+        long began = System.Diagnostics.Stopwatch.GetTimestamp();
+        await WaitForDebuggerAsync(beforeStops, limit, cancel);
+        TimeSpan left = limit - System.Diagnostics.Stopwatch.GetElapsedTime(began);
+        if (DebugStopCount > beforeStops || IsDebugging || left <= TimeSpan.Zero)
+        {
+            return;
+        }
+        Task ending = Task.WhenAll(debugWork ?? Task.CompletedTask, testDebugEnded?.Task ?? Task.CompletedTask);
+        // How it ended is the snapshot's to say; only that it has is waited for.
+        await Task.WhenAny(ending, Task.Delay(left, cancel));
+        cancel.ThrowIfCancellationRequested();
+    }
+
+    private async Task WaitForDebuggerAsync(int beforeStops, TimeSpan limit, CancellationToken cancel)
     {
         if (DebugStopCount > beforeStops || !IsDebugging)
         {
