@@ -176,6 +176,12 @@ public sealed partial class EditorWindow
             WhyNot = _ => SourcePath is null ? Refusals.NoFile : Explorer.Tree.Root is null ? Refusals.NoFolder : null,
             Words = ["Locate in Project", "Track Current File", "Sync with Active Document", "Scroll from Source", "Autoscroll from Source"],
         });
+        Actions.Registry.Add(new IdeAction(A.ExpandAll, "Expand All Nodes", "Tool Windows", c => (c.ToolWindow ?? ToolDock.Active)!.ExpandAll!())
+        {
+            WhyNot = c => (c.ToolWindow ?? ToolDock.Active) is not { } tool ? "No tool window has focus"
+                : tool.ExpandAll is null ? $"{tool.Title} has no tree to open" : null,
+            Words = ["Expand All", "Expand Tree"],
+        });
         Actions.Registry.Add(new IdeAction(A.CollapseAll, "Collapse All Nodes", "Tool Windows", c => (c.ToolWindow ?? ToolDock.Active)!.CollapseAll!())
         {
             WhyNot = c => (c.ToolWindow ?? ToolDock.Active) is not { } tool ? "No tool window has focus"
