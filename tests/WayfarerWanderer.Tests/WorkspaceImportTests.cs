@@ -41,10 +41,13 @@ public sealed class WorkspaceImportTests
     }
 
     [Theory]
-    [InlineData("maven-layouts")]
-    public async Task TheModelIsWhatTheBuildToolResolves(string fixture)
+    [InlineData("maven-layouts", "3.9.11")]
+    [InlineData("maven-layouts", "3.10.2")]
+    public async Task TheModelIsWhatTheBuildToolResolves(string fixture, string maven)
     {
         string root = Copy(fixture);
+        string wrapper = Path.Combine(root, ".mvn", "wrapper", "maven-wrapper.properties");
+        File.WriteAllText(wrapper, File.ReadAllText(wrapper).Replace("3.9.11", maven, StringComparison.Ordinal));
         WorkspaceTrust.Trust(root);
         try
         {

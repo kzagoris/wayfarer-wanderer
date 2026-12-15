@@ -38,6 +38,7 @@ import org.codehaus.plexus.DefaultPlexusContainer;
 import org.codehaus.plexus.PlexusConstants;
 import org.codehaus.plexus.classworlds.ClassWorld;
 import org.eclipse.aether.DefaultRepositorySystemSession;
+import org.eclipse.aether.RepositorySystemSession;
 
 /**
  * Evaluates a Maven reactor with the Maven whose jars loaded this class: its effective models with profiles, settings
@@ -134,7 +135,11 @@ public final class MavenModel implements Function<Object[], String> {
         populator.populateDefaults(execution);
 
         DefaultMaven maven = (DefaultMaven) plexus.lookup(Maven.class);
-        DefaultRepositorySystemSession session = (DefaultRepositorySystemSession) maven.newRepositorySession(execution);
+        RepositorySystemSession own = maven.newRepositorySession(execution);
+        // Maven 3.9 hands over one whose workspace reader can be set; 3.10 one that is fixed once built, and that is
+        // closed after use.
+        DefaultRepositorySystemSession session = own instanceof DefaultRepositorySystemSession settable
+                ? settable : new DefaultRepositorySystemSession(own);
         MavenSession mavenSession = new MavenSession(plexus, session, execution, new DefaultMavenExecutionResult());
         LegacySupport legacy = plexus.lookup(LegacySupport.class);
         MavenSession previous = legacy.getSession();
@@ -179,6 +184,9 @@ public final class MavenModel implements Function<Object[], String> {
             return answer;
         } finally {
             legacy.setSession(previous);
+            if (own instanceof AutoCloseable closeable) {
+                closeable.close();
+            }
         }
     }
 
