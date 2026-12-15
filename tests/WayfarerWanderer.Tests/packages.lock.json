@@ -286,36 +286,36 @@
       "passenger.dap": {
         "type": "Project",
         "dependencies": {
-          "Passenger.Core": "[0.5.3, )"
+          "Passenger.Core": "[0.5.5, )"
         }
       },
       "passenger.editor": {
         "type": "Project",
         "dependencies": {
           "Avalonia": "[12.2.1, )",
-          "Passenger.Core": "[0.5.3, )",
-          "Passenger.Text": "[0.5.3, )"
+          "Passenger.Core": "[0.5.5, )",
+          "Passenger.Text": "[0.5.5, )"
         }
       },
       "passenger.terminal": {
         "type": "Project",
         "dependencies": {
           "Avalonia": "[12.2.1, )",
-          "Passenger.Editor": "[0.5.3, )",
-          "Porta.Pty": "[2.2.4, )"
+          "Passenger.Editor": "[0.5.5, )",
+          "Porta.Pty": "[2.2.5, )"
         }
       },
       "passenger.text": {
         "type": "Project",
         "dependencies": {
-          "Passenger.Core": "[0.5.3, )"
+          "Passenger.Core": "[0.5.5, )"
         }
       },
       "passenger.vcs": {
         "type": "Project",
         "dependencies": {
-          "Passenger.Core": "[0.5.3, )",
-          "Passenger.Text": "[0.5.3, )"
+          "Passenger.Core": "[0.5.5, )",
+          "Passenger.Text": "[0.5.5, )"
         }
       },
       "wayfarerwanderer.app": {
@@ -328,21 +328,21 @@
           "HarfBuzzSharp": "[15.0.0.100, )",
           "HarfBuzzSharp.NativeAssets.Linux": "[15.0.0.100, )",
           "ModelContextProtocol.Core": "[2.4.1, )",
-          "Passenger.Editor": "[0.5.3, )",
-          "Passenger.Terminal": "[0.5.3, )",
-          "Passenger.Vcs": "[0.5.3, )",
+          "Passenger.Editor": "[0.5.5, )",
+          "Passenger.Terminal": "[0.5.5, )",
+          "Passenger.Vcs": "[0.5.5, )",
           "SkiaSharp": "[4.159.0, )",
           "SkiaSharp.NativeAssets.Linux": "[4.159.0, )",
           "Tint": "[0.3.0, )",
           "Velopack": "[1.2.161, )",
-          "WayfarerWanderer.Jvm": "[0.5.0, )"
+          "WayfarerWanderer.Jvm": "[0.6.0, )"
         }
       },
       "wayfarerwanderer.jvm": {
         "type": "Project",
         "dependencies": {
-          "Passenger.Core": "[0.5.3, )",
-          "Passenger.Dap": "[0.5.3, )"
+          "Passenger.Core": "[0.5.5, )",
+          "Passenger.Dap": "[0.5.5, )"
         }
       },
       "Avalonia": {
@@ -462,9 +462,9 @@
       },
       "Porta.Pty": {
         "type": "CentralTransitive",
-        "requested": "[2.2.4, )",
-        "resolved": "2.2.4",
-        "contentHash": "9oXgJBgdSZU2gEmxyyR4rLvWG16jR+WWeg9bQvwm32TxGYbaD/80UIH4Uc3fY8xCjR9ApKKZ0CKghg88XvulOA==",
+        "requested": "[2.2.5, )",
+        "resolved": "2.2.5",
+        "contentHash": "BswXkFV/OI3p0NTSE2FuoBALmRCPZShTkfc1FVmNSuKo5CY9HKDVaGgIE23KIh2RozkG9zPLhcHjAAz+gIeCJg==",
         "dependencies": {
           "Microsoft.Windows.Console.ConPTY": "1.24.260710001"
         }
@@ -553,9 +553,9 @@
       },
       "Porta.Pty": {
         "type": "CentralTransitive",
-        "requested": "[2.2.4, )",
-        "resolved": "2.2.4",
-        "contentHash": "9oXgJBgdSZU2gEmxyyR4rLvWG16jR+WWeg9bQvwm32TxGYbaD/80UIH4Uc3fY8xCjR9ApKKZ0CKghg88XvulOA==",
+        "requested": "[2.2.5, )",
+        "resolved": "2.2.5",
+        "contentHash": "BswXkFV/OI3p0NTSE2FuoBALmRCPZShTkfc1FVmNSuKo5CY9HKDVaGgIE23KIh2RozkG9zPLhcHjAAz+gIeCJg==",
         "dependencies": {
           "Microsoft.Windows.Console.ConPTY": "1.24.260710001"
         }
@@ -619,9 +619,9 @@
       },
       "Porta.Pty": {
         "type": "CentralTransitive",
-        "requested": "[2.2.4, )",
-        "resolved": "2.2.4",
-        "contentHash": "9oXgJBgdSZU2gEmxyyR4rLvWG16jR+WWeg9bQvwm32TxGYbaD/80UIH4Uc3fY8xCjR9ApKKZ0CKghg88XvulOA==",
+        "requested": "[2.2.5, )",
+        "resolved": "2.2.5",
+        "contentHash": "BswXkFV/OI3p0NTSE2FuoBALmRCPZShTkfc1FVmNSuKo5CY9HKDVaGgIE23KIh2RozkG9zPLhcHjAAz+gIeCJg==",
         "dependencies": {
           "Microsoft.Windows.Console.ConPTY": "1.24.260710001"
         }
@@ -685,9 +685,9 @@
       },
       "Porta.Pty": {
         "type": "CentralTransitive",
-        "requested": "[2.2.4, )",
-        "resolved": "2.2.4",
-        "contentHash": "9oXgJBgdSZU2gEmxyyR4rLvWG16jR+WWeg9bQvwm32TxGYbaD/80UIH4Uc3fY8xCjR9ApKKZ0CKghg88XvulOA==",
+        "requested": "[2.2.5, )",
+        "resolved": "2.2.5",
+        "contentHash": "BswXkFV/OI3p0NTSE2FuoBALmRCPZShTkfc1FVmNSuKo5CY9HKDVaGgIE23KIh2RozkG9zPLhcHjAAz+gIeCJg==",
         "dependencies": {
           "Microsoft.Windows.Console.ConPTY": "1.24.260710001"
         }
@@ -751,9 +751,9 @@
       },
       "Porta.Pty": {
         "type": "CentralTransitive",
-        "requested": "[2.2.4, )",
-        "resolved": "2.2.4",
-        "contentHash": "9oXgJBgdSZU2gEmxyyR4rLvWG16jR+WWeg9bQvwm32TxGYbaD/80UIH4Uc3fY8xCjR9ApKKZ0CKghg88XvulOA==",
+        "requested": "[2.2.5, )",
+        "resolved": "2.2.5",
+        "contentHash": "BswXkFV/OI3p0NTSE2FuoBALmRCPZShTkfc1FVmNSuKo5CY9HKDVaGgIE23KIh2RozkG9zPLhcHjAAz+gIeCJg==",
         "dependencies": {
           "Microsoft.Windows.Console.ConPTY": "1.24.260710001"
         }
@@ -817,9 +817,9 @@
       },
       "Porta.Pty": {
         "type": "CentralTransitive",
-        "requested": "[2.2.4, )",
-        "resolved": "2.2.4",
-        "contentHash": "9oXgJBgdSZU2gEmxyyR4rLvWG16jR+WWeg9bQvwm32TxGYbaD/80UIH4Uc3fY8xCjR9ApKKZ0CKghg88XvulOA==",
+        "requested": "[2.2.5, )",
+        "resolved": "2.2.5",
+        "contentHash": "BswXkFV/OI3p0NTSE2FuoBALmRCPZShTkfc1FVmNSuKo5CY9HKDVaGgIE23KIh2RozkG9zPLhcHjAAz+gIeCJg==",
         "dependencies": {
           "Microsoft.Windows.Console.ConPTY": "1.24.260710001"
         }
@@ -883,9 +883,9 @@
       },
       "Porta.Pty": {
         "type": "CentralTransitive",
-        "requested": "[2.2.4, )",
-        "resolved": "2.2.4",
-        "contentHash": "9oXgJBgdSZU2gEmxyyR4rLvWG16jR+WWeg9bQvwm32TxGYbaD/80UIH4Uc3fY8xCjR9ApKKZ0CKghg88XvulOA==",
+        "requested": "[2.2.5, )",
+        "resolved": "2.2.5",
+        "contentHash": "BswXkFV/OI3p0NTSE2FuoBALmRCPZShTkfc1FVmNSuKo5CY9HKDVaGgIE23KIh2RozkG9zPLhcHjAAz+gIeCJg==",
         "dependencies": {
           "Microsoft.Windows.Console.ConPTY": "1.24.260710001"
         }
@@ -949,9 +949,9 @@
       },
       "Porta.Pty": {
         "type": "CentralTransitive",
-        "requested": "[2.2.4, )",
-        "resolved": "2.2.4",
-        "contentHash": "9oXgJBgdSZU2gEmxyyR4rLvWG16jR+WWeg9bQvwm32TxGYbaD/80UIH4Uc3fY8xCjR9ApKKZ0CKghg88XvulOA==",
+        "requested": "[2.2.5, )",
+        "resolved": "2.2.5",
+        "contentHash": "BswXkFV/OI3p0NTSE2FuoBALmRCPZShTkfc1FVmNSuKo5CY9HKDVaGgIE23KIh2RozkG9zPLhcHjAAz+gIeCJg==",
         "dependencies": {
           "Microsoft.Windows.Console.ConPTY": "1.24.260710001"
         }
@@ -1015,9 +1015,9 @@
       },
       "Porta.Pty": {
         "type": "CentralTransitive",
-        "requested": "[2.2.4, )",
-        "resolved": "2.2.4",
-        "contentHash": "9oXgJBgdSZU2gEmxyyR4rLvWG16jR+WWeg9bQvwm32TxGYbaD/80UIH4Uc3fY8xCjR9ApKKZ0CKghg88XvulOA==",
+        "requested": "[2.2.5, )",
+        "resolved": "2.2.5",
+        "contentHash": "BswXkFV/OI3p0NTSE2FuoBALmRCPZShTkfc1FVmNSuKo5CY9HKDVaGgIE23KIh2RozkG9zPLhcHjAAz+gIeCJg==",
         "dependencies": {
           "Microsoft.Windows.Console.ConPTY": "1.24.260710001"
         }

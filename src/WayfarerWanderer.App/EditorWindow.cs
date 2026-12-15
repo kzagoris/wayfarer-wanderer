@@ -145,6 +145,7 @@ public sealed partial class EditorWindow : Window
         Closing += CloseSession;
         foldCapture.Tick += (_, _) => CapturePendingFolds();
         Closed += (_, _) => Breakpoints.Model.Flush();
+        Closed += (_, _) => IdeErrors.SayRepeats();
         Closed += (_, _) => foldCapture.Stop();
         Closed += (_, _) => ForgetAllLanguages();
     }

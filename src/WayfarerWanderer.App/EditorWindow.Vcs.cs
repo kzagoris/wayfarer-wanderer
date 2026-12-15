@@ -555,6 +555,12 @@ public sealed partial class EditorWindow
                 ?? (gitView?.Log.Selected is null ? "Choose the oldest commit to rebase in the Git log first" : null),
             Words = ["Rebase", "Squash", "Reword", "Fixup"],
         });
+        // The arrow of a line the log's graph cuts short, followed from the commit chosen, as a click on it follows it.
+        Actions.Registry.Add(new IdeAction(AppActions.GitLogOtherEnd, GitLogView.OtherEndTitle, "Git", context => GoToOtherEnd(LogWithKeys(context)!))
+        {
+            WhyNot = context => Session is null ? Refusals.NoFolder : Vcs.Repository is null ? Vcs.NoRepository
+                : LogWithKeys(context) is { OtherEnds.Count: > 0 } ? null : GitLogView.NoLineCutShort,
+        });
         Actions.Registry.Add(new IdeAction(AppActions.GitLogRefresh, "Refresh Git Log", "Git", _ =>
         {
             Vcs.Signatures.Forget();
@@ -593,6 +599,30 @@ public sealed partial class EditorWindow
         : onFile && SourcePath is null ? "No file is open"
         : remote ? Vcs.WhyNotRemote
         : whyNot?.Invoke();
+
+    /// <summary>The Git log with the keys, else the Git window's Log.</summary>
+    private GitLogView? LogWithKeys(ActionContext context) =>
+        (context.Focused as Visual)?.FindAncestorOfType<GitLogView>(includeSelf: true) ?? gitView?.Log;
+
+    /// <summary>The commit at the other end of the chosen commit's line cut short chosen; of several, the one the person
+    /// picks.</summary>
+    private void GoToOtherEnd(GitLogView log)
+    {
+        IReadOnlyList<string> ends = log.OtherEnds;
+        if (ends.Count == 1)
+        {
+            log.GoToOtherEnd(ends[0]);
+            return;
+        }
+        OtherEndsPopup popup = new(GitLogView.OtherEndTitle, [.. ends.Select(hash => new OtherEnd(hash, log.Read(hash)))]);
+        ShowSearch(popup, popup, chosen =>
+        {
+            if (chosen is not null)
+            {
+                log.GoToOtherEnd(chosen.Hash);
+            }
+        });
+    }
 
     private const string NoDiff = "No diff has the keys";
 

@@ -101,8 +101,8 @@ public sealed partial class EditorWindow
     {
         installer = updater;
         watching = this;
-        if (installer is InPlaceUpdater inPlace)
-            inPlace.BeforeRestart = ReleaseUpdateLock;
+        if (installer is not null)
+            installer.BeforeRestart = ReleaseUpdateLock;
         DispatcherTimer timer = new() { Interval = TimeSpan.FromHours(1) };
         timer.Tick += (_, _) =>
         {
@@ -415,10 +415,13 @@ public sealed partial class EditorWindow
     {
         stopWatching?.Invoke();
         Ending.Cancel();
-        if (enabled && installer?.Ready is { } version && EditorApplication.State is { } state)
+        if (enabled && installer is not null && EditorApplication.State is { } state)
         {
-            try { File.WriteAllText(Path.Combine(state.Root, "installing-version"), version); }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { IdeErrors.Write(error.Message); }
+            if (installer.Ready is { } version)
+            {
+                try { File.WriteAllText(Path.Combine(state.Root, "installing-version"), version); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { IdeErrors.Write(error.Message); }
+            }
             installer.Install(restart);
         }
         ReleaseUpdateLock();

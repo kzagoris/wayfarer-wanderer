@@ -1,4 +1,5 @@
-// From Passenger 494009d7 src/Passenger.App/Updates/InPlaceUpdater.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 494009d7 src/Passenger.App/Updates/InPlaceUpdater.cs, MIT (notices/Passenger/LICENSE), with a873147fd's start
+// again whatever keeps the release out.
 using Passenger.Core;
 
 namespace WayfarerWanderer.App.Updates;
@@ -6,9 +7,10 @@ using WayfarerWanderer.App.Shell;
 
 /// <summary>An updater that puts the release made ready in place itself as Wayfarer ends, before the process has gone:
 /// macOS's app bundle and Linux's folder. Its install is one sequence over each system's own steps: the release made
-/// ready found (<see cref="Staged"/>), held back while another Wayfarer runs from the install, the release put in place (<see cref="Replace"/>) and the system told (<see cref="Placed"/>), Restart to
-/// Update's start, then what is left removed (<see cref="Tidy"/>). Why it did not install is kept
-/// (<see cref="Updater.NotInstalled"/>) for the next start to say.</summary>
+/// ready found (<see cref="Staged"/>), held back while another Wayfarer runs from the install, the release put in place
+/// (<see cref="Replace"/>) and the system told (<see cref="Placed"/>), what is left removed (<see cref="Tidy"/>), then
+/// Restart to Update's start. Whatever keeps the release out, Restart to Update starts Wayfarer again, why it did not
+/// install kept (<see cref="Updater.NotInstalled"/>) and logged.</summary>
 /// <param name="start">How Restart to Update starts the install, given its path.</param>
 public abstract class InPlaceUpdater(Func<string, Task> start) : Updater
 {
@@ -26,47 +28,25 @@ public abstract class InPlaceUpdater(Func<string, Task> start) : Updater
     /// <summary>Tells the system of the release put in place, before it starts; a failure is logged.</summary>
     protected abstract void Placed();
 
-    /// <summary>Removes what installing <paramref name="version"/> left that nothing needs, once it has started.</summary>
+    /// <summary>Removes what installing <paramref name="version"/> left that nothing needs.</summary>
     protected abstract void Tidy(string version);
-
-    internal Action? BeforeRestart { get; set; }
 
     public sealed override void Install(bool restart)
     {
         NotInstalled = null;
-        if (Ready is not { } version)
-        {
-            return;
-        }
-        string staged = Staged(version);
-        if (!Path.Exists(staged))
-        {
-            NotInstalled = $"{staged} is gone";
-            IdeErrors.Write($"Updates: Wayfarer Wanderer {version} was not installed: {NotInstalled}");
-            return;
-        }
         try
         {
-            IReadOnlyList<int> others = FollowRelays(Others(), version);
-            if (HeldBack(others, version, Installed))
+            if (Ready is not { } version)
             {
-                return;
-            }
-
-            string? why = Replace(staged, version);
-
-            if (why is not null)
-            {
-                NotInstalled = why;
-                IdeErrors.Write($"Updates: Wayfarer Wanderer {version} was not installed in {Installed}: {why}");
                 Restart(restart);
-                IdeErrors.Flush();
                 return;
             }
-            Placed();
-            IdeErrors.Write($"Updates: Wayfarer Wanderer {version} installed in {Installed}{(restart ? ", and started" : string.Empty)}");
-            Ready = null;
-            Tidy(version);
+            if (Placing(version))
+            {
+                IdeErrors.Write($"Updates: Wayfarer Wanderer {version} installed in {Installed}{(restart ? ", and started" : string.Empty)}");
+                Ready = null;
+                Tidy(version);
+            }
             Restart(restart);
             IdeErrors.Flush();
         }
@@ -74,6 +54,33 @@ public abstract class InPlaceUpdater(Func<string, Task> start) : Updater
         {
             LetRelaysGo();
         }
+    }
+
+    /// <summary>The release <paramref name="version"/> put in place of the install and the system told: whether it was.
+    /// Where it was not (gone, held back by another Wayfarer, its place refused), why is kept and logged, the install as
+    /// it was.</summary>
+    private bool Placing(string version)
+    {
+        string staged = Staged(version);
+        if (!Path.Exists(staged))
+        {
+            NotInstalled = $"{staged} is gone";
+            IdeErrors.Write($"Updates: Wayfarer Wanderer {version} was not installed: {NotInstalled}");
+            return false;
+        }
+        IReadOnlyList<int> others = FollowRelays(Others(), version);
+        if (HeldBack(others, version, Installed))
+        {
+            return false;
+        }
+        if (Replace(staged, version) is { } why)
+        {
+            NotInstalled = why;
+            IdeErrors.Write($"Updates: Wayfarer Wanderer {version} was not installed in {Installed}: {why}");
+            return false;
+        }
+        Placed();
+        return true;
     }
 
     /// <summary>The release <paramref name="version"/> at <paramref name="release"/> takes the install's place in two

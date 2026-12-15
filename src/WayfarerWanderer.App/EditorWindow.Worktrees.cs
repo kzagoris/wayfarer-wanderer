@@ -112,7 +112,7 @@ public sealed partial class EditorWindow
         });
         return popup;
 
-        IReadOnlyList<WorktreeRow> Listed(IReadOnlyList<WorktreeInfo> read) => [.. read.Where(w => w.Gone is null)
+        IReadOnlyList<WorktreeRow> Listed(IReadOnlyList<WorktreeInfo> read) => [.. read.Where(w => w.Gone is null && !w.Bare)
             .Select(w => new WorktreeRow(BranchesPanel.CheckedOut(w), BranchesPanel.Named(w, read), w, vcs.Shows(w)))];
     }
 

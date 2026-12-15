@@ -25,6 +25,10 @@ public abstract class Updater
     /// installed, or had nothing to install.</summary>
     public string? NotInstalled { get; protected set; }
 
+    /// <summary>Runs before <see cref="Install"/> starts Wayfarer again itself: the updates' lock let go, which that start
+    /// takes.</summary>
+    internal Action? BeforeRestart { get; set; }
+
     /// <summary>Why a version that was to install as the last session ended did not, in the installer's own words, read
     /// off the window's thread at the next start: null where the installer keeps none, or said nothing.</summary>
     public virtual string? WhyNotInstalled(string version) => null;
