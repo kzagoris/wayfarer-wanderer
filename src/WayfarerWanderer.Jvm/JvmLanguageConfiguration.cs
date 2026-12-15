@@ -160,7 +160,7 @@ public sealed class JvmLanguageConfiguration
             _ => null,
         },
         "java.project.sourcePaths" => snapshot is { BuildSystem: JvmBuildSystem.Idea } ? SourcePaths() : null,
-        "java.project.outputPath" => snapshot is { BuildSystem: JvmBuildSystem.Idea } ? OutputPath() : null,
+        "java.project.outputPath" => snapshot is { BuildSystem: JvmBuildSystem.Idea } ? OwnOutput : null,
         "java.project.referencedLibraries" => snapshot is { BuildSystem: JvmBuildSystem.Idea } ? ReferencedLibraries() : null,
         "java.inlayHints.parameterNames.enabled" => "literals",
         "java.inlayHints.variableTypes.enabled" or "java.inlayHints.parameterTypes.enabled" or "java.signatureHelp.enabled" => true,
@@ -181,7 +181,7 @@ public sealed class JvmLanguageConfiguration
                 java["project"] = new
                 {
                     sourcePaths = SourcePaths(),
-                    outputPath = OutputPath(),
+                    outputPath = OwnOutput,
                     referencedLibraries = ReferencedLibraries(),
                 };
                 java["configuration"] = new { runtimes = IdeaRuntimes() };
@@ -254,11 +254,10 @@ public sealed class JvmLanguageConfiguration
             .Select(root => Relative(snapshot.Root, root.Path))
             .Distinct(StringComparer.Ordinal)];
 
-    private string OutputPath()
-    {
-        string? classes = snapshot!.Modules.Select(module => module.Classpath.Runtime.FirstOrDefault()).FirstOrDefault(path => path is not null);
-        return classes is null ? "bin" : Relative(snapshot.Root, classes);
-    }
+    /// <summary>The output folder an IntelliJ project gives the Java server: blank, which is one in the server's own
+    /// workspace. Never the module's: the server compiles each save in its own time, and there it would write its classes
+    /// over those the build has just compiled, losing what the form compiler put in them (every bound field is then null).</summary>
+    private const string OwnOutput = "";
 
     /// <summary>Every module's libraries; another module's classes are left out, since its sources are among the
     /// source paths.</summary>
