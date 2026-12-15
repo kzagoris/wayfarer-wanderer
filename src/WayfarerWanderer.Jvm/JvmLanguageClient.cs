@@ -177,6 +177,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             client.ResolvesInlayHints = hints.ValueKind == JsonValueKind.Object
                 && hints.TryGetProperty("resolveProvider", out JsonElement resolves) && resolves.ValueKind == JsonValueKind.True;
             await client.NotifyAsync("initialized", new { }, cancel).ConfigureAwait(false);
+            client.ReferModules();
             return client;
         }
         catch (Exception error)
@@ -440,6 +441,36 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         {
             object[] identifiers = [.. BuildFiles(next).Select(path => new { uri = new Uri(path).AbsoluteUri })];
             await NotifyAsync("java/projectConfigurationsUpdate", new { identifiers }, cancel).ConfigureAwait(false);
+        }
+        ReferModules();
+    }
+
+    /// <summary>Has JDT LS add, once it has imported, the modules a Gradle module compiles against that its own import
+    /// left out. Where that fails Java goes on as it was imported.</summary>
+    private void ReferModules()
+    {
+        if (language != "java" || bundles.Length == 0 || snapshot is not { } current) return;
+        string[] arguments = JdtModuleReferences.Arguments(current);
+        // None is told too: what an earlier snapshot asked for goes.
+        if (current.BuildSystem == JvmBuildSystem.Gradle) UnawaitedWork.Observe(ReferAsync(lifetime.Token));
+
+        async Task ReferAsync(CancellationToken cancel)
+        {
+            try
+            {
+                await WaitUntilReadyAsync(cancel).ConfigureAwait(false);
+                // Its import can go on past ready; a module with no project yet is asked for again, until the next snapshot.
+                for (int attempt = 0; attempt < 30 && ReferenceEquals(snapshot, current); attempt++)
+                {
+                    JsonElement missing = await RequestAsync("workspace/executeCommand",
+                        new { command = JdtModuleReferences.Command, arguments }, cancel).ConfigureAwait(false);
+                    if (missing.ValueKind != JsonValueKind.Array || missing.GetArrayLength() == 0) return;
+                    await Task.Delay(TimeSpan.FromSeconds(1), cancel).ConfigureAwait(false);
+                }
+            }
+            catch (Exception error) when (error is OperationCanceledException or TimeoutException or IOException or InvalidOperationException)
+            {
+            }
         }
     }
 

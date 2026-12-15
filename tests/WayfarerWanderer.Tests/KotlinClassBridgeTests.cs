@@ -86,6 +86,49 @@ public sealed class KotlinClassBridgeTests
         }
     }
 
+    /// <summary>Gradle's Eclipse model leaves out a project a module only compiles against; Java resolves its classes all the
+    /// same, after the model is reloaded too.</summary>
+    [Fact(SkipUnless = nameof(RunLanguageAcceptance), Skip = "Set WAYFARER_LANGUAGE_ACCEPTANCE=1 and install JDT LS to run the Gradle wrapper and the Java server.")]
+    public async Task JavaResolvesAGradleProjectThatIsOnlyCompiledAgainst()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string root = TestFolders.Create("wayfarer gradle compile only ");
+        try
+        {
+            JvmFixtures.Copy("gradle", root);
+            await File.AppendAllTextAsync(Path.Combine(root, "settings.gradle.kts"), "\ninclude(\"addon\")\n", cancel);
+            string folder = Path.Combine(root, "addon/src/main/java/addon");
+            Directory.CreateDirectory(folder);
+            await File.WriteAllTextAsync(Path.Combine(root, "addon/build.gradle.kts"),
+                "plugins { `java-library` }\ndependencies { compileOnly(project(\":library\")) }\n", cancel);
+            string user = Path.Combine(folder, "Addon.java");
+            await File.WriteAllTextAsync(user, "package addon;\n\nfinal class Addon {\n    example.Greeting greeting;\n    int wrong = \"\";\n}\n", cancel);
+            WorkspaceTrust.Trust(root);
+            WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(root, 1, cancel);
+            Assert.Equal([Path.Combine(root, "addon"), Path.Combine(root, "library")],
+                JdtModuleReferences.Arguments(snapshot with { Modules = [snapshot.Module("addon")!, snapshot.Module("library")!] }));
+
+            await using JvmLanguageClient java = await JvmLanguageClient.StartAsync(root, "java", cancel, snapshot);
+            Assert.Null(java.BundleProblem);
+            await java.WaitUntilReadyAsync(cancel);
+            // The deliberate error shows the file was compiled; Greeting is not among them.
+            await OnlyTheTypeErrorAsync();
+            await java.ReloadModelAsync(snapshot with { Generation = 2 }, cancel);
+            await Wait.ForAsync(TimeSpan.FromSeconds(15), "for the Java server to read the build again", cancel);
+            await OnlyTheTypeErrorAsync();
+
+            async Task OnlyTheTypeErrorAsync() =>
+                await Wait.UntilAsync(() => Errors(java, user) is [var only] && only.Contains("cannot convert from String to int", StringComparison.Ordinal),
+                    "Java to resolve the project only compiled against", () => string.Join("; ", Errors(java, user)), TimeSpan.FromMinutes(2), cancel: cancel);
+        }
+        finally
+        {
+            await ProjectHosts.ReleaseAsync(root);
+            WorkspaceTrust.TakeBack(root);
+            TestFolders.Delete(root);
+        }
+    }
+
     internal static string[] Errors(JvmLanguageClient java, string path) =>
         java.Diagnostics.TryGetValue(PathNames.Canonical(path), out IReadOnlyList<JvmDiagnostic>? problems)
             ? [.. problems.Where(problem => problem.Severity == JvmDiagnosticSeverity.Error).Select(problem => problem.Message)] : [];
