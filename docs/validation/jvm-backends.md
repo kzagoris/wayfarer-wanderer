@@ -284,15 +284,15 @@ jar of the server's own names the build's.
 
 `RealRepositoryTests` (`WAYFARER_REPOSITORIES` names a folder of clones) imports
 each repository, opens it in the Java server, builds it and counts the server's
-errors before and after. Clean clones, 2026-12-16, JDT LS 1.63.0, one run each on a
-machine doing other work; "before" is the import by m2e and Buildship.
+errors before and after. Clean clones, 2026-12-16, JDT LS 1.63.0, one run each, the
+earlier ones on a machine doing other work; "before" is the import by m2e and Buildship.
 
 | | Errors before | Errors now | Server ready before | Now | Server's peak memory before | Now |
 | --- | --- | --- | --- | --- | --- | --- |
-| jadx (Gradle, 25 modules) | 51 | 0 | 20 s | 7 s | 1,081 MiB | 958 MiB |
-| java-design-patterns (Maven, 211) | 0 | 0 | 117 s | 35 s | 1,133 MiB | 1,018 MiB |
-| guava (Maven, 6) | 24 | 24 | 25 s | 9 s | 1,200 MiB | 935 MiB |
-| dubbo (Maven, 117) | 538, 0 once built | 538, 0 once built | 234 s | 33 s | 1,469 MiB | 1,097 MiB |
+| jadx (Gradle, 25 modules) | 51 | 0 | 20 s | 10 s | 1,081 MiB | 978 MiB |
+| java-design-patterns (Maven, 211) | 0 | 0 | 117 s | 38 s | 1,133 MiB | 1,007 MiB |
+| guava (Maven, 6) | 24 | 24 | 25 s | 11 s | 1,200 MiB | 1,014 MiB |
+| dubbo (Maven, 117) | 538, 0 once built | 538, 0 once built | 234 s | 41 s | 1,469 MiB | 1,025 MiB |
 
 guava's 24 are code javac takes and Eclipse's compiler does not; its build of the
 classes alone stops at guava-gwt, which asks for a packaged test jar, before and now.

@@ -55,7 +55,7 @@ extension on JDT LS 1.63.0 and 1.57.0.
 - [x] Prove processors, modules, Lombok, Kotlin, generated sources, outside file changes and recovery on both servers.
 - [x] Switch Maven, Gradle and IntelliJ projects, each once its acceptance tests pass.
 - [x] Remove the old handlers, the switch and the workspaces kept from before; update `docs/validation/jvm-backends.md`.
-- [ ] Run the full suites and the four repositories.
+- [x] Run the full suites and the four repositories.
 
 ## Targets
 
