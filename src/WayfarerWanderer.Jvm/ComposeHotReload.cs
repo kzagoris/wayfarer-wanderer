@@ -84,7 +84,7 @@ public static class ComposeHotReload
         ArgumentNullException.ThrowIfNull(module);
         ProcessStartInfo start = new GradleJvmBuildAdapter().Command(
             new JvmBuildRequest(snapshot.Root, JvmBuild.ModuleOnly(snapshot, module.Id), task, arguments));
-        ProjectJdk.Apply(start, string.IsNullOrWhiteSpace(javaHome) ? module.RuntimeToolchain.Home : javaHome);
+        ProjectJdk.Apply(start, string.IsNullOrWhiteSpace(javaHome) ? ProjectJdk.WrapperHome(module) : javaHome);
         return start;
     }
 

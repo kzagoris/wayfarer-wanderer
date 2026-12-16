@@ -82,7 +82,7 @@ final class MavenEvaluator {
             throw new Problems.Problem("Maven could not evaluate " + root + ": " + Problems.say(failure), failure);
         }
         JsonObject rest = Host.JSON.fromJson(answer, JsonObject.class);
-        List<String> inputs = new ArrayList<>();
+        List<String> inputs = new ArrayList<>(BuildInputs.jdkFiles(root));
         rest.getAsJsonArray("buildInputs").forEach(element -> inputs.add(element.getAsString()));
         return new Protocol.WorkspaceResult(params.generation(), root.toString(), "maven", rest.get("buildFile").getAsString(),
                 jvm, targets, BuildInputs.stamp(inputs), null);

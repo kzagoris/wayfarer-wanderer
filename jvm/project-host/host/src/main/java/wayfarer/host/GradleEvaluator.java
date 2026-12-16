@@ -187,6 +187,7 @@ final class GradleEvaluator {
         String userHome = System.getenv("GRADLE_USER_HOME");
         Path gradleHome = userHome != null && !userHome.isBlank() ? Path.of(userHome) : Path.of(System.getProperty("user.home"), ".gradle");
         inputs.add(gradleHome.resolve("gradle.properties").toString());
+        inputs.addAll(BuildInputs.jdkFiles(root));
         return inputs;
     }
 

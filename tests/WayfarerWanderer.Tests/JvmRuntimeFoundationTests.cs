@@ -214,6 +214,13 @@ public sealed class JvmRuntimeFoundationTests
                 snapshot,
                 new JvmLaunchConfiguration { Name = "Run", Module = ".", MainClass = "example.Main", BuildTask = "exec:java" });
             Assert.Equal(jdk, run.Environment["JAVA_HOME"]);
+            // A module whose program runs on an older toolchain is run by the same build, on the JDK that build needs.
+            WorkspaceSnapshot older = snapshot with
+            {
+                Modules = [.. snapshot.Modules.Select(module => module with { RuntimeToolchain = new JvmToolchain(Path.Combine(root, "older"), 17, null) })],
+            };
+            Assert.Equal(jdk, new WrapperJvmLaunchAdapter().Command(older,
+                new JvmLaunchConfiguration { Name = "Run", Module = ".", MainClass = "example.Main", BuildTask = "exec:java" }).Environment["JAVA_HOME"]);
             int compileIndex = run.ArgumentList.IndexOf("process-classes");
             int execIndex = run.ArgumentList.IndexOf("exec:java");
             Assert.True(compileIndex >= 0 && execIndex > compileIndex, string.Join(" ", run.ArgumentList));

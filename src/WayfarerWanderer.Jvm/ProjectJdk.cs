@@ -11,10 +11,12 @@ namespace WayfarerWanderer.Jvm;
 /// requirement (schema 2: <c>{"jdk": {"name", "feature", "vendor"}}</c>), so a clone or another machine resolves it from
 /// its own <see cref="JdkRegistry"/>, and import, Build, Test and Run take the JDK it resolves to. A per-machine choice
 /// (<see cref="ProjectJdkChoices"/>) wins over the shared requirement and never goes into the file. A schema 1 file,
-/// which held an absolute path, still reads: a home that exists is registered and counts as a requirement for it. A
-/// project that asks for nothing, or whose requirement no JDK meets, takes <c>JAVA_HOME</c> instead.
+/// which held an absolute path, still reads: a home that exists is registered and counts as a requirement for it. A project
+/// whose file asks for none may ask in the one its team keeps for a JDK manager (<see cref="ManagerFiles"/>), as a terminal
+/// in the folder would have it: Spring Boot's <c>.sdkmanrc</c> asks for 25, and its build fails on 26. A project that asks
+/// for nothing, or whose requirement no JDK meets, takes <c>JAVA_HOME</c> instead.
 /// </summary>
-public static class ProjectJdk
+public static partial class ProjectJdk
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
@@ -26,6 +28,11 @@ public static class ProjectJdk
     public static JdkRequirement? Requirement(string projectRoot, JdkRegistry registry)
     {
         ArgumentNullException.ThrowIfNull(registry);
+        return OwnRequirement(projectRoot, registry) ?? ManagerRequirement(projectRoot);
+    }
+
+    private static JdkRequirement? OwnRequirement(string projectRoot, JdkRegistry registry)
+    {
         if (Read(projectRoot) is not { } document || document["jdk"] is not { } jdk)
         {
             return null;
@@ -53,6 +60,82 @@ public static class ProjectJdk
         }
     }
 
+    /// <summary>The files JDK managers keep a project's version in, in the order they are asked: SDKMAN!'s, asdf's and mise's,
+    /// jenv's.</summary>
+    public static IReadOnlyList<string> ManagerFiles { get; } = [".sdkmanrc", ".tool-versions", ".java-version"];
+
+    /// <summary>What the first of <see cref="ManagerFiles"/> that names a Java release asks for: that release, and the vendor
+    /// where it names one. The update it names is not held to: any of the release builds the project.</summary>
+    private static JdkRequirement? ManagerRequirement(string projectRoot)
+    {
+        foreach (string name in ManagerFiles)
+        {
+            string file = Path.Combine(projectRoot, name);
+            string[] lines;
+            try
+            {
+                if (!File.Exists(file)) continue;
+                lines = File.ReadAllLines(file);
+            }
+            catch (Exception unreadable) when (unreadable is IOException or UnauthorizedAccessException)
+            {
+                continue;
+            }
+            foreach (string text in lines)
+            {
+                string line = text.Split('#')[0].Trim();
+                string? version = name switch
+                {
+                    ".sdkmanrc" => SdkmanJava().Match(line) is { Success: true } java ? java.Groups[1].Value : null,
+                    // Several may stand on the line, the first preferred.
+                    ".tool-versions" => AsdfJava().Match(line) is { Success: true } java ? java.Groups[1].Value : null,
+                    _ => line.Length > 0 ? line : null,
+                };
+                if (version is not null && Release(version) is { } asked) return asked;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>The release and vendor of a version as a JDK manager writes it: <c>25.0.5.1+5-librca</c>,
+    /// <c>temurin-21.0.5+11.0.LTS</c>, <c>temurin64-21.0.5</c>, <c>1.8</c>; null for one that names no release
+    /// (<c>system</c>).</summary>
+    private static JdkRequirement? Release(string version)
+    {
+        // A GraalVM of before 2023 has a version of its own, and says which Java it is after it.
+        int? feature = GraalJava().Match(version) is { Success: true } of
+            ? int.Parse(of.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)
+            : JdkRequirement.FeatureOfName(version);
+        if (feature is null) return null;
+        string? vendor = VendorWords().Matches(version).Select(word => word.Value.ToLowerInvariant() switch
+        {
+            "tem" => "temurin",
+            "amzn" => "corretto",
+            "librca" or "nik" => "liberica",
+            "graal" or "graalce" => "graalvm",
+            "sem" => "semeru",
+            "sapmchn" => "sapmachine",
+            "albba" => "dragonwell",
+            "open" => "openjdk",
+            // No vendor's word: what it says of the build, or of the JVM in it.
+            "java" or "jre" or "jdk" => "jdk",
+            string word1 => JdkRegistry.Distribution(word1),
+        }).FirstOrDefault(named => named != "jdk");
+        return new JdkRequirement(null, feature, vendor, JdkRequirement.Project);
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^java\s*=\s*(\S+)")]
+    private static partial System.Text.RegularExpressions.Regex SdkmanJava();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^java\s+(\S+)")]
+    private static partial System.Text.RegularExpressions.Regex AsdfJava();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"(?:\+java|\.r)(\d{1,3})\b")]
+    private static partial System.Text.RegularExpressions.Regex GraalJava();
+
+    [System.Text.RegularExpressions.GeneratedRegex("[A-Za-z]+")]
+    private static partial System.Text.RegularExpressions.Regex VendorWords();
+
     /// <summary>The JDK the project runs on: the one chosen for it on this machine, else the one its requirement
     /// resolves to (<see cref="JdkResolution.Choose"/>); null when it asks for none or none meets it.</summary>
     public static Jdk? Resolve(string projectRoot, JdkRegistry registry, ProjectJdkChoices? choices = null)
@@ -62,9 +145,9 @@ public static class ProjectJdk
         {
             return picked;
         }
-        if (Read(projectRoot)?["jdk"] is { } jdk && jdk.GetValueKind() == JsonValueKind.String)
+        if (Read(projectRoot)?["jdk"] is { } jdk && jdk.GetValueKind() == JsonValueKind.String && SchemaOne(projectRoot, jdk, registry) is { } home)
         {
-            return SchemaOne(projectRoot, jdk, registry);
+            return home;
         }
         return Requirement(projectRoot, registry) is { } requirement ? JdkResolution.Choose(requirement, registry.All()) : null;
     }
@@ -105,6 +188,14 @@ public static class ProjectJdk
     /// <summary>The text of a new project file asking for <paramref name="requirement"/>.</summary>
     public static string Serialize(JdkRequirement requirement) =>
         new JsonObject { ["schema"] = 2, ["jdk"] = Node(requirement) }.ToJsonString(JsonOptions);
+
+    /// <summary>The JDK a module's build tool runs on, for a build, a test or a run alike: the one the import ran it on. The
+    /// program it starts runs on the module's own toolchain, which the build gives it.</summary>
+    public static string? WrapperHome(JvmModule module)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        return module.ImportToolchain.Home ?? module.RuntimeToolchain.Home;
+    }
 
     /// <summary>Has a wrapper started by <paramref name="start"/> run on <paramref name="home"/>; none leaves the environment's.</summary>
     public static void Apply(ProcessStartInfo start, string? home)

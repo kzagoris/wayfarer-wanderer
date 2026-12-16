@@ -389,7 +389,7 @@ public sealed class WrapperJvmLaunchAdapter : IJvmLaunchAdapter
         {
             start.Environment[variable.Key] = variable.Value;
         }
-        ProjectJdk.Apply(start, configuration.JavaHome.Length > 0 ? configuration.JavaHome : module.RuntimeToolchain.Home);
+        ProjectJdk.Apply(start, configuration.JavaHome.Length > 0 ? configuration.JavaHome : ProjectJdk.WrapperHome(module));
         return start;
     }
 
@@ -446,7 +446,7 @@ public sealed class WrapperJvmLaunchAdapter : IJvmLaunchAdapter
         {
             start.Environment[variable.Key] = variable.Value;
         }
-        ProjectJdk.Apply(start, configuration.JavaHome.Length > 0 ? configuration.JavaHome : module.RuntimeToolchain.Home);
+        ProjectJdk.Apply(start, configuration.JavaHome.Length > 0 ? configuration.JavaHome : ProjectJdk.WrapperHome(module));
         return start;
     }
 

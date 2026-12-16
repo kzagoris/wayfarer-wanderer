@@ -16,6 +16,11 @@ final class BuildInputs {
     private BuildInputs() {
     }
 
+    /** The files the app reads the project's JDK from ({@code ProjectJdk.ManagerFiles}): another JDK is another import. */
+    static List<String> jdkFiles(Path root) {
+        return List.of(root.resolve(".sdkmanrc").toString(), root.resolve(".tool-versions").toString(), root.resolve(".java-version").toString());
+    }
+
     static List<Protocol.BuildInput> stamp(Iterable<String> paths) {
         List<Protocol.BuildInput> stamped = new ArrayList<>();
         for (String path : new LinkedHashSet<>(toList(paths))) {

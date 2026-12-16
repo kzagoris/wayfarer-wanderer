@@ -76,6 +76,51 @@ public sealed class ProjectJdkTests : IDisposable
         Assert.Equal(99, ProjectJdk.Requirement(root, registry)?.Feature);
     }
 
+    [Theory]
+    // Spring Boot's and Spring Framework's.
+    [InlineData(".sdkmanrc", "# Enable auto-env\n# java=8.0.1-tem\njava=25.0.5.1+5-librca\n", 25, "liberica")]
+    [InlineData(".sdkmanrc", "maven=3.9.9\njava = 8.0.402-amzn # why\n", 8, "corretto")]
+    [InlineData(".sdkmanrc", "java=21.0.2-open", 21, "openjdk")]
+    [InlineData(".sdkmanrc", "java=22.3.1.r17-grl", 17, null)]
+    [InlineData(".sdkmanrc", "gradle=8.9\n", null, null)]
+    [InlineData(".tool-versions", "nodejs 22.1.0\njava temurin-21.0.5+11.0.LTS openjdk-17\n", 21, "temurin")]
+    [InlineData(".tool-versions", "java graalvm-22.3.1+java11\n", 11, "graalvm")]
+    [InlineData(".tool-versions", "java semeru-openj9-17.0.9+9_openj9-0.41.0\n", 17, "semeru")]
+    [InlineData(".tool-versions", "javascript 17\n", null, null)]
+    [InlineData(".java-version", "17\n", 17, null)]
+    [InlineData(".java-version", "1.8\n", 8, null)]
+    [InlineData(".java-version", "temurin64-21.0.5\n", 21, "temurin")]
+    [InlineData(".java-version", "system\n", null, null)]
+    public void AJdkManagersFileAsksForItsRelease(string file, string text, int? feature, string? vendor)
+    {
+        File.WriteAllText(Path.Combine(root, file), text);
+        Assert.Equal(feature is null ? null : new JdkRequirement(null, feature, vendor, JdkRequirement.Project), ProjectJdk.Requirement(root, Isolated()));
+    }
+
+    [Fact]
+    public void TheProjectsOwnFileAndThisMachinesChoiceComeBeforeAJdkManagers()
+    {
+        JdkRegistry registry = Isolated(Path.Combine(root, "jdks.json"));
+        string twenty1 = registry.Add(FakeJdk("a", "21.0.7", "Eclipse Adoptium")).Home, twenty5 = registry.Add(FakeJdk("b", "25.0.1", "BellSoft")).Home;
+        Jdk seventeen = registry.Add(FakeJdk("c", "17.0.9", "Azul Systems, Inc."));
+        File.WriteAllText(Path.Combine(root, ".java-version"), "17\n");
+        Assert.Equal(seventeen.Home, ProjectJdk.Resolve(root, registry)?.Home);
+        File.WriteAllText(Path.Combine(root, ".sdkmanrc"), "java=25.0.5.1+5-librca\n");
+        Assert.Equal(twenty5, ProjectJdk.Resolve(root, registry)?.Home);
+        Write("""{ "schema": 2, "mavenProfiles": ["x"] }""");
+        Assert.Equal(twenty5, ProjectJdk.Resolve(root, registry)?.Home);
+        Write("""{ "schema": 2, "jdk": { "name": null, "feature": 21, "vendor": null } }""");
+        Assert.Equal(twenty1, ProjectJdk.Resolve(root, registry)?.Home);
+        ProjectJdkChoices choices = new(null);
+        choices.Choose(root, seventeen.Name);
+        Assert.Equal(seventeen.Home, ProjectJdk.Resolve(root, registry, choices)?.Home);
+        // One no JDK here meets is asked for all the same: the window offers it.
+        File.Delete(ProjectJdk.FileOf(root));
+        File.WriteAllText(Path.Combine(root, ".sdkmanrc"), "java=99-tem\n");
+        Assert.Null(ProjectJdk.Resolve(root, registry));
+        Assert.Equal(99, ProjectJdk.Requirement(root, registry)?.Feature);
+    }
+
     [Fact]
     public void ASchemaOnePathStillReadsForThisProjectWithoutTouchingTheTableOrTheFile()
     {
