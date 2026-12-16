@@ -234,6 +234,29 @@ public sealed class JavaModelTests
             "only the one without it to have errors", () => string.Join("\n", java.Diagnostics.Select(file => file.Key + ": " + string.Join("|", file.Value.Select(p => p.Message)))), TimeSpan.FromMinutes(1));
     }
 
+    /// <summary>A set compiled with its own Java's preview features (Elasticsearch's, for Java 21) has them, with the classes of
+    /// that Java and what is wrong in it; one compiled without them can use it.</summary>
+    [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = NoServer)]
+    public async Task AnOlderJavasPreviewFeaturesAreRead()
+    {
+        // Primitive types in patterns: a preview from Java 23.
+        Jdk? jdk = JdkEnvironment.Current.All().Where(jdk => jdk.Feature is >= 23 and < 27).OrderBy(jdk => jdk.Feature).FirstOrDefault();
+        Assert.SkipWhen(jdk is null, "No JDK from 23 to 26 is here.");
+        await using Made made = new();
+        made.Write("ahead/src/main/java/a/Ahead.java", "package a;\n\npublic class Ahead {\n    public String of(int n) { return switch (n) { case 0 -> \"\"; case int i when i > 3 -> \"b\"; case int i -> \"c\"; }; }\n}\n");
+        made.Write("ahead/src/main/java/a/Wrong.java", "package a;\n\nclass Wrong {\n    int n = \"\";\n}\n");
+        made.Module("ahead", [], compiler: new() { Release = jdk.Feature, Preview = true });
+        JvmModule ahead = made.Modules.Single();
+        made.Modules.Remove(ahead);
+        made.Modules.Add(ahead with { SourceSets = [.. ahead.SourceSets.Select(set => set with { Jdk = new JvmToolchain(jdk.Home, jdk.Feature, null) })] });
+        made.Write("uses/src/main/java/b/Uses.java", "package b;\n\nclass Uses {\n    String of(a.Ahead ahead) { return ahead.of(1); }\n    int n = \"\";\n}\n");
+        made.Module("uses", ["ahead:main"]);
+
+        await using JvmLanguageClient java = await made.StartAsync();
+        Assert.Empty(java.JavaImportProblems);
+        await Has(java, "Uses.java: Type mismatch", "Wrong.java: Type mismatch");
+    }
+
     /// <summary>A package opened by an argument is opened in the module that has it: another project's, a library's or the JDK's.</summary>
     [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = NoServer)]
     public async Task AnAddedExportIsGivenToTheModuleThatHasThePackage()

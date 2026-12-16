@@ -311,7 +311,11 @@ public final class WorkspaceModel implements IDelegateCommandHandler {
         Map<String, String> wanted = new LinkedHashMap<>();
         int newest = feature(JavaCore.latestSupportedJavaVersion());
         // Wayfarer says it where the build's Java is newer than this server's, from the answer's newestJava.
-        int level = model.level() == null ? newest : Math.min(model.level(), newest);
+        // Eclipse's compiler has preview features at its newest level alone, where those of an older Java are preview still or
+        // final since. javac takes --enable-preview only for its own release, so the set's JDK is the one of its level, and the
+        // classes it sees are that Java's all the same. Syntax newer than its Java passes here.
+        boolean preview = model.preview();
+        int level = model.level() == null || preview ? newest : Math.min(model.level(), newest);
         // Eclipse's compiler reads nothing older than Java 8: Java 7 is read as that, and newer syntax in it passes here.
         String version = level <= 8 ? JavaCore.VERSION_1_8 : String.valueOf(level);
         JavaCore.setComplianceOptions(version, wanted);
@@ -319,7 +323,6 @@ public final class WorkspaceModel implements IDelegateCommandHandler {
         // said in its files: its own classes serve until the build's JDK is there.
         boolean known = jdk instanceof IVMInstall2 vm && vm.getJavaVersion() != null && feature(vm.getJavaVersion()) >= level;
         wanted.put(JavaCore.COMPILER_RELEASE, model.release() && known ? JavaCore.ENABLED : JavaCore.DISABLED);
-        boolean preview = model.preview() && level == newest;
         wanted.put(JavaCore.COMPILER_PB_ENABLE_PREVIEW_FEATURES, preview ? JavaCore.ENABLED : JavaCore.DISABLED);
         wanted.put(JavaCore.COMPILER_PB_REPORT_PREVIEW_FEATURES, preview ? JavaCore.IGNORE : JavaCore.WARNING);
         wanted.put(JavaCore.COMPILER_CODEGEN_METHOD_PARAMETERS_ATTR, model.parameters() ? JavaCore.GENERATE : JavaCore.DO_NOT_GENERATE);
