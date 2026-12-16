@@ -24,6 +24,12 @@ public sealed class RealRepositoryTests(ITestOutputHelper said)
     [InlineData("java-design-patterns", 0)]
     [InlineData("guava", 24)]
     [InlineData("dubbo", 0)]
+    [InlineData("RxJava", 0)]
+    [InlineData("halo", -1)]
+    [InlineData("spring-framework", -1)]
+    [InlineData("spring-boot", -1)]
+    [InlineData("keycloak", -1)]
+    [InlineData("elasticsearch", -1)]
     public async Task TheJavaServerAgreesWithTheBuild(string repository, int most)
     {
         CancellationToken cancel = TestContext.Current.CancellationToken;
@@ -55,7 +61,9 @@ public sealed class RealRepositoryTests(ITestOutputHelper said)
             using KotlinClassBridge bridge = new(cacheRoot: state);
             if (KotlinClassBridge.Applies(snapshot))
             {
-                await bridge.RefreshAsync(java, snapshot, cancel: cancel);
+                // Its failure is measured too: the Java errors it leaves count as any other.
+                try { await bridge.RefreshAsync(java, snapshot, cancel: cancel); }
+                catch (Exception failure) when (!cancel.IsCancellationRequested) { report["kotlinProblem"] = failure.Message; }
                 report["kotlinSeconds"] = Seconds(clock);
             }
             long peak = await SettledAsync(java, cancel);
@@ -81,6 +89,13 @@ public sealed class RealRepositoryTests(ITestOutputHelper said)
             string written = Write(results, repository, report);
             said.WriteLine(written);
             Assert.True(most < 0 || errors <= most, $"{repository} has {errors} errors, at most {most} expected:\n{written}");
+        }
+        catch (Exception failure) when (failure is not Xunit.Sdk.IAssertionException)
+        {
+            // What was measured until then is kept: an import that fails is a result.
+            report["failed"] = failure.Message;
+            said.WriteLine(Write(results, repository, report));
+            throw;
         }
         finally
         {
