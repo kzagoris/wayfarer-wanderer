@@ -159,14 +159,18 @@ Resolution, for the project and for each module:
      The language level is the feature only when the name carries none. A module's own `LANGUAGE_LEVEL` overrides
      the project's level in `misc.xml`.
 2. Otherwise the project's `jdk` requirement, unless the person chose a JDK for this project on this machine
-   (`ProjectJdkChoices`, kept per folder in Wayfarer's state, never in the shared file).
+   (`ProjectJdkChoices`, kept per folder in Wayfarer's state, never in the shared file). A project whose
+   `.wayfarer/project.json` names none asks in its JDK manager's file: `.sdkmanrc`, `.tool-versions`, `.java-version`, the
+   first that names a Java release. The release and vendor are asked for, not the exact update.
 3. Match against the registry: the exact name (any case), else the same feature and distribution, else the same
    feature and any vendor (newest update first, table order on a tie). C# (`JdkResolution.Choose`) and the host
    (`ImportJvms.choose`) both test against `protocol/jdk-resolution.json`.
 4. **No match** → the module's toolchain has a requirement and no home (no free-text `Problem` alone). The window
    shows a banner like IntelliJ's: *"Module `api` needs JDK 17 (any vendor). None is installed. [Choose…]
    [Download…]"*. Retrying reimports through the session. The import toolchain never empties: it falls back to the
-   recorded JDK, `JAVA_HOME`, then the host's JVM, because build and test run the wrapper on it.
+   recorded JDK, `JAVA_HOME`, then the host's JVM, because build, test and run start the wrapper on it. Where the whole
+   import waits for a JDK (`gradle/gradle-daemon-jvm.properties`), the host's error says so as data (`failure`, kind
+   `missing-jdk`), and the same banner offers it: *"Gradle needs JDK 21 (any vendor)."*
 
 A schema 1 file that holds an absolute path still reads. The path resolves **for that project only** and is never
 added to the person's `jdks.json`, because the file comes with the project. A UNC path or one inside the project is

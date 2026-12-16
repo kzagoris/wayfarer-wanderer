@@ -250,6 +250,23 @@ installed, builds and loads the extension and calls its command. With an extensi
 that does not load, the server has no projects and the window says so; nothing
 falls back to another importer.
 
+**Generated sources.** Each generated type comes from one place. Where the build has its
+annotation processors write to a folder with `-s`, and that folder holds sources, they are
+the set's and JDT runs no processor for it. Elasticsearch keeps esql's generated classes in
+Git so, and its processor fails in JDT: it names a package by
+`getPackageOf(type).toString()`, which there begins with `package `. With that folder
+missing or empty JDT runs the processors, as for any other set. Folders under Maven's
+`target/generated-sources` are roots where their files' packages say, compiled or not,
+except files the set also has in its own sources and files that a later compile left out.
+The window's file watcher has the model made again when a generated file comes or goes, so a
+run, a test or a build in a terminal counts as Wayfarer's own Build does.
+
+**Memory.** The server's heap is 1 GB up to 200 source sets and 5 MB more for each one
+past them, at most three fifths of what `HelperWatchdog` lets a helper hold
+(`JavaServerHeap`). The server ends at its first `OutOfMemoryError`, where it would go on
+without the threads that met it. It is then started once with twice the heap where there
+is room; after a second, only a restart that is asked for starts it.
+
 `JavaModelTests` covers what a source set sees, the JDK and modules as javac has
 them, annotation processors, Lombok's configuration, changes outside the editor,
 library sources and a server without its extension.

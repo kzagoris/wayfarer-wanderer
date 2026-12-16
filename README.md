@@ -307,7 +307,8 @@ with a partial directory if creation fails.
 
 Project Structure follows IntelliJ's layout: each page lists its items beside the chosen one's details, with a
 count of problems on each page. Give a module its own JDK, change a dependency's scope in its row, mark folders
-in the Sources tab, and add libraries from Maven Central or from disk. In the IntelliJ keymap, <kbd>F4</kbd> on a
+in the Sources tab, and add libraries from Maven Central or from disk. A project with a `.sdkmanrc`, `.tool-versions` or
+`.java-version` is imported, built, tested and run on the Java it names, unless you choose another. In the IntelliJ keymap, <kbd>F4</kbd> on a
 module in the project tree opens it here.
 
 <p align="center">
