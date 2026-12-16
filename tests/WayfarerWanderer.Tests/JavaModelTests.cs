@@ -220,9 +220,18 @@ public sealed class JavaModelTests
         made.Write("lombok.config", "lombok.log.fieldName = LOGGER\n");
         made.Write("app/src/main/java/a/Logs.java", "package a;\n\n@lombok.extern.java.Log\n@lombok.Getter\nclass Logs {\n    private String name;\n"
             + "    void say() { LOGGER.info(getName()); log.info(\"\"); }\n}\n");
-        made.Module("app", [lombok]);
-        await using JvmLanguageClient java = await made.StartAsync();
-        await Has(java, "Logs.java: log cannot be resolved");
+        // The nearer file has the last word, and one that stops the search hides those above it.
+        made.Write("near/lombok.config", "lombok.log.fieldName = NEAR\n");
+        made.Write("near/src/main/java/b/Near.java", "package b;\n\n@lombok.extern.java.Log\nclass Near {\n    void say() { NEAR.info(\"\"); LOGGER.info(\"\"); }\n}\n");
+        made.Write("alone/lombok.config", "config.stopBubbling = true\n");
+        made.Write("alone/src/main/java/c/Alone.java", "package c;\n\n@lombok.extern.java.Log\nclass Alone {\n    void say() { log.info(\"\"); LOGGER.info(\"\"); }\n}\n");
+        foreach (string module in new[] { "app", "near", "alone" }) made.Module(module, [lombok]);
+        string[] expected = ["Alone.java: LOGGER cannot be resolved", "Logs.java: log cannot be resolved", "Near.java: LOGGER cannot be resolved"];
+        await using (JvmLanguageClient java = await made.StartAsync()) await Has(java, expected);
+
+        // A kept workspace may compile as soon as the server is up.
+        made.Write("app/src/main/java/a/More.java", "package a;\n\n@lombok.extern.java.Log\nclass More {\n    void say() { LOGGER.info(\"\"); log.info(\"\"); }\n}\n");
+        await using (JvmLanguageClient java = await made.StartAsync()) await Has(java, [.. expected, "More.java: log cannot be resolved"]);
     }
 
     /// <summary>What a branch switch or another program does to files the server does not watch, and the first file of a
