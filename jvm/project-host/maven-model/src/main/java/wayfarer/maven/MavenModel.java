@@ -12,6 +12,7 @@ import java.util.Properties;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.stream.Stream;
 import org.apache.maven.DefaultMaven;
 import org.apache.maven.Maven;
 import org.apache.maven.execution.DefaultMavenExecutionRequest;
@@ -19,6 +20,7 @@ import org.apache.maven.execution.DefaultMavenExecutionResult;
 import org.apache.maven.execution.MavenExecutionRequest;
 import org.apache.maven.execution.MavenExecutionRequestPopulator;
 import org.apache.maven.execution.MavenSession;
+import org.apache.maven.model.building.ModelProblem;
 import org.apache.maven.plugin.LegacySupport;
 import org.apache.maven.project.DefaultDependencyResolutionRequest;
 import org.apache.maven.project.DependencyResolutionException;
@@ -150,15 +152,24 @@ public final class MavenModel implements Function<Object[], String> {
             building.setRepositorySession(session);
             building.setProcessPlugins(true);
             building.setResolveDependencies(false);
-            List<ProjectBuildingResult> results;
-            try {
-                results = plexus.lookup(ProjectBuilder.class).build(List.of(pom), true, building);
-            } catch (ProjectBuildingException failure) {
-                throw new IllegalStateException(Problems.of(failure), failure);
-            }
             List<MavenProject> projects = new ArrayList<>();
-            for (ProjectBuildingResult result : results) {
-                projects.add(result.getProject());
+            List<ProjectBuildingResult> failed = new ArrayList<>();
+            try {
+                for (ProjectBuildingResult result : plexus.lookup(ProjectBuilder.class).build(List.of(pom), true, building)) {
+                    projects.add(result.getProject());
+                }
+            } catch (ProjectBuildingException failure) {
+                // Maven reads every module before it says that one is wrong: the others stand.
+                for (ProjectBuildingResult result : failure.getResults() == null ? List.<ProjectBuildingResult>of() : failure.getResults()) {
+                    if (result.getProject() == null || result.getProject().getFile() == null || errors(result).findAny().isPresent()) {
+                        failed.add(result);
+                    } else {
+                        projects.add(result.getProject());
+                    }
+                }
+                if (projects.stream().noneMatch(project -> project.getFile().equals(pom)) || failed.stream().anyMatch(result -> result.getPomFile() == null)) {
+                    throw new IllegalStateException(Problems.of(failure), failure);
+                }
             }
             mavenSession.setProjects(projects);
             session.setWorkspaceReader(new Reactor(projects));
@@ -180,6 +191,9 @@ public final class MavenModel implements Function<Object[], String> {
                 }
                 partial.accept(targets.of(project, resolved, problem, repositories, session));
             }
+            for (ProjectBuildingResult result : failed) {
+                partial.accept(targets.failed(result.getPomFile(), errors(result).map(ModelProblem::getMessage).distinct().toList()));
+            }
             Answer answer = new Answer();
             answer.buildFile = pom.getPath();
             answer.buildInputs = targets.buildInputs(root, userSettings, globalSettings);
@@ -190,6 +204,10 @@ public final class MavenModel implements Function<Object[], String> {
                 closeable.close();
             }
         }
+    }
+
+    private static Stream<ModelProblem> errors(ProjectBuildingResult result) {
+        return result.getProblems().stream().filter(problem -> problem.getSeverity() != ModelProblem.Severity.WARNING);
     }
 
     /** What the host asks: the workspace, the JDK Maven runs on, and what its command line would have said. */

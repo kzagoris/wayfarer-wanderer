@@ -10,12 +10,15 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.gradle.tooling.BuildActionExecuter;
 import org.gradle.tooling.CancellationTokenSource;
 import org.gradle.tooling.GradleConnectionException;
@@ -30,13 +33,20 @@ import wayfarer.gradle.WorkspaceAction;
  * Evaluates a Gradle workspace through the Tooling API, on the Gradle its wrapper selects: an init script applies
  * Wayfarer's model plugin to each build, whose builder returns exactly Wayfarer's model per project (never the
  * built-in Eclipse or IDEA models), and one build action collects every project of the build and of the builds it
- * includes. Connections stay open per workspace so a reimport finds the daemon warm.
+ * includes. A project whose script fails is left unconfigured and the rest asked for again, its failure its own problem:
+ * Gradle configures a build whole or not at all (BuildController.fetch gives no model of the others either, as of 9.7).
+ * Connections stay open per workspace so a reimport finds the daemon warm.
  */
 final class GradleEvaluator {
+    private static final String UNCONFIGURED = "wayfarer.unconfigured";
     static final GradleVersion MINIMUM = GradleVersion.version("8.0");
 
     private final Map<Path, ProjectConnection> connections = new ConcurrentHashMap<>();
     private volatile Path initScript;
+
+    /** The most projects that may fail before the build does: each is another evaluation. */
+    private static final int MOST_FAILED = 10;
+    private static final Pattern FAILED_PROJECT = Pattern.compile("(?:configuring|evaluating) project '(:[^']+)'");
 
     Protocol.WorkspaceResult evaluate(Path root, Protocol.ImportParams params, Host.Context context) {
         Protocol.Jvm daemonJvm = ImportJvms.forGradle(root, params);
@@ -62,22 +72,41 @@ final class GradleEvaluator {
             }
             Protocol.Jvm importJvm = Jvms.at(environment.getJava().getJavaHome().toPath());
             List<String> arguments = new ArrayList<>(List.of("--init-script", initScript().toString()));
-            BuildActionExecuter<List<String>> action = connection.action(new WorkspaceAction())
-                    .withArguments(arguments)
-                    .withCancellationToken(cancel.token())
-                    .setStandardOutput(output)
-                    .setStandardError(output);
             // The IDE's JDKs, so a toolchain resolves to one Gradle's own detection would miss.
             Map<String, String> jdkPaths = GradleJdks.environment(root, params.jdks());
-            if (jdkPaths != null) {
-                action.setEnvironmentVariables(jdkPaths);
-            }
-            if (daemonJvm != null) {
-                action.setJavaHome(Path.of(daemonJvm.home()).toFile());
-            }
-            reports.listenTo(action);
             reports.step("Evaluating the build with Gradle " + version.getVersion());
-            List<String> models = action.run();
+            List<String> models = null;
+            Map<String, GradleConnectionException> failed = new LinkedHashMap<>();
+            while (models == null) {
+                List<String> said = new ArrayList<>(arguments);
+                if (!failed.isEmpty()) {
+                    said.add("-D" + UNCONFIGURED + "=" + String.join(",", failed.keySet()));
+                }
+                BuildActionExecuter<List<String>> action = connection.action(new WorkspaceAction())
+                        .withArguments(said)
+                        .withCancellationToken(cancel.token())
+                        .setStandardOutput(output)
+                        .setStandardError(output);
+                if (jdkPaths != null) {
+                    action.setEnvironmentVariables(jdkPaths);
+                }
+                if (daemonJvm != null) {
+                    action.setJavaHome(Path.of(daemonJvm.home()).toFile());
+                }
+                reports.listenTo(action);
+                try {
+                    models = action.run();
+                } catch (GradleConnectionException failure) {
+                    context.cancellation().throwIfCancelled();
+                    String project = failure.getClass().getSimpleName().contains("Cancel") ? null : failedProject(failure);
+                    if (project == null || failed.containsKey(project) || failed.size() == MOST_FAILED) {
+                        // What failed first is what is wrong: later failures may come of the projects left out.
+                        throw failed.isEmpty() ? failure : failed.values().iterator().next();
+                    }
+                    failed.put(project, failure);
+                    reports.step("Evaluating the build without " + String.join(", ", failed.keySet()));
+                }
+            }
             List<Protocol.BuildTarget> targets = new ArrayList<>();
             Set<String> inputs = new LinkedHashSet<>(rootInputs(root));
             for (String json : models) {
@@ -87,6 +116,13 @@ final class GradleEvaluator {
                     files.forEach(file -> inputs.add(file.getAsString()));
                 }
                 Protocol.BuildTarget target = withImportHome(Host.JSON.fromJson(model, Protocol.BuildTarget.class), importJvm);
+                GradleConnectionException failure = failed.get(":" + target.id());
+                if (failure != null) {
+                    target = unconfigured(target, failure);
+                    for (String name : List.of("build.gradle", "build.gradle.kts")) {
+                        inputs.add(Path.of(target.baseDirectory(), name).toString());
+                    }
+                }
                 target = MainScan.withDiscovered(target);
                 targets.add(target);
                 context.partial(new Protocol.TargetEvaluated(target));
@@ -105,10 +141,55 @@ final class GradleEvaluator {
             // A broken connection is not kept for the next import.
             connections.remove(root);
             closeQuietly(connection);
-            throw new Problems.Problem(say(root, failure), failure);
+            Protocol.Requirement jdk = missingJdk(failure);
+            throw jdk == null ? new Problems.Problem(say(root, failure), failure)
+                    : new Problems.Problem(say(root, failure), new Protocol.Failure(Protocol.MISSING_JDK, jdk));
         } finally {
             closeQuietly(output);
         }
+    }
+
+    /** The project of the root build whose script failed; null where the failure names none (the settings, the root's own). */
+    private static String failedProject(Throwable failure) {
+        for (Throwable cause = failure; cause != null && cause != cause.getCause(); cause = cause.getCause()) {
+            Matcher named = FAILED_PROJECT.matcher(String.valueOf(cause.getMessage()));
+            if (named.find()) {
+                return named.group(1);
+            }
+        }
+        return null;
+    }
+
+    /** A project left unconfigured: where it is, why, and the JDK it asks for where the want of it is why. */
+    private static Protocol.BuildTarget unconfigured(Protocol.BuildTarget target, Throwable failure) {
+        Protocol.Requirement jdk = missingJdk(failure);
+        Protocol.JvmEnvironment environment = jdk == null ? target.jvmBuildTarget() : new Protocol.JvmEnvironment(null, jdk.feature(), null, jdk);
+        return new Protocol.BuildTarget(target.id(), target.displayName(), target.baseDirectory(), target.languageIds(), environment, environment,
+                List.of(), target.tasks(), List.of(), target.activeProfiles(), target.absentLibraries(), deepest(failure), target.siblings());
+    }
+
+    private static final Pattern TOOLCHAIN = Pattern.compile("languageVersion=(\\d+)(?:, vendor=([^,}]+))?");
+
+    /** The toolchain Gradle looked for in vain; null where something else failed. */
+    private static Protocol.Requirement missingJdk(Throwable failure) {
+        for (Throwable cause = failure; cause != null && cause != cause.getCause(); cause = cause.getCause()) {
+            Matcher asked = TOOLCHAIN.matcher(String.valueOf(cause.getMessage()));
+            if (asked.find()) {
+                String vendor = asked.group(2);
+                return new Protocol.Requirement(null, Integer.valueOf(asked.group(1)), vendor == null || vendor.contains("any") ? null : vendor.strip(), "gradle-toolchain");
+            }
+        }
+        return null;
+    }
+
+    private static String deepest(Throwable failure) {
+        String said = failure.getClass().getSimpleName();
+        for (Throwable cause = failure; cause != null && cause != cause.getCause(); cause = cause.getCause()) {
+            if (cause.getMessage() != null && !cause.getMessage().isBlank()) {
+                said = cause.getMessage().strip();
+            }
+        }
+        return said;
     }
 
     private ProjectConnection connect(Path root, Protocol.ImportParams params) {
@@ -209,6 +290,12 @@ final class GradleEvaluator {
                     + "// Wayfarer Wanderer: registers the builder of its project model in each project (the registry is per project).\n"
                     + "allprojects {\n"
                     + "    apply plugin: wayfarer.gradle.WayfarerModelPlugin\n"
+                    + "}\n"
+                    + "// A project whose script fails is there with no script, so that the others can be read.\n"
+                    + "if (gradle.parent == null) gradle.settingsEvaluated { settings ->\n"
+                    + "    (System.getProperty('" + UNCONFIGURED + "') ?: '').split(',').findAll { it }.each { path ->\n"
+                    + "        settings.findProject(path)?.buildFileName = 'wayfarer-left-unconfigured.gradle'\n"
+                    + "    }\n"
                     + "}\n";
             try {
                 Path written = Files.createTempFile("wayfarer-model-", ".gradle");

@@ -40,6 +40,7 @@ final class Targets {
     private final Path root;
     private final List<MavenProject> projects;
     private final MavenModel.Request request;
+    private final List<File> failed = new ArrayList<>();
     private final Map<String, List<String>> processorPaths = new LinkedHashMap<>();
     private final Map<String, Map<String, String>> generatorPhases = new LinkedHashMap<>();
 
@@ -133,6 +134,23 @@ final class Targets {
             }
         }
         return languages;
+    }
+
+    /** A module whose model Maven could not build: where it is, and why. */
+    Target failed(File pom, List<String> why) {
+        failed.add(pom);
+        Path base = pom.toPath().getParent();
+        Target target = new Target();
+        target.id = MavenModel.relative(root, base);
+        target.displayName = base.getFileName().toString();
+        target.baseDirectory = base.toString();
+        target.languageIds = List.of("java");
+        target.sourceSets = List.of();
+        target.tasks = List.of();
+        target.mainClasses = List.of();
+        target.activeProfiles = List.of();
+        target.problem = why.isEmpty() ? "Maven could not read " + pom : String.join("; ", why);
+        return target;
     }
 
     /** What the module depends on of the build's other modules, as its model declares it, and what it unpacks of them. */
@@ -399,6 +417,7 @@ final class Targets {
                 }
             }
         }
+        failed.forEach(pom -> inputs.add(pom.getPath()));
         for (String name : List.of("maven.config", "jvm.config", "extensions.xml")) {
             inputs.add(new File(new File(rootFolder, ".mvn"), name).getPath());
         }

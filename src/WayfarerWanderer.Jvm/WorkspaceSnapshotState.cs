@@ -232,7 +232,7 @@ public sealed class WorkspaceImportSession : IDisposable
             Ended?.Invoke(new ImportEnding(workspaceRoot, generation, outcome, clock.Elapsed, reason, failure));
         try
         {
-            WorkspaceSnapshot snapshot = await importer.ImportAsync(workspaceRoot, generation, run.Cancellation.Token).ConfigureAwait(false);
+            WorkspaceSnapshot snapshot = (await importer.ImportAsync(workspaceRoot, generation, run.Cancellation.Token).ConfigureAwait(false)).KeepingWhatFailed(State.Current);
             if (!State.Accept(snapshot))
             {
                 End(ImportOutcome.Superseded);

@@ -117,6 +117,83 @@ public sealed class WorkspaceImportTests
         }
     }
 
+    /// <summary>A project whose script fails is its own problem: the rest of the build is imported whole.</summary>
+    [Fact]
+    public async Task OneGradleProjectThatFailsLeavesTheOthersImported()
+    {
+        string root = Copy("gradle");
+        foreach (string module in new[] { "library", "app", "service" }) Directory.Delete(Path.Combine(root, module), recursive: true);
+        void Write(string path, string text)
+        {
+            string full = Path.Combine(root, path);
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            File.WriteAllText(full, text);
+        }
+        Write("settings.gradle.kts", "include(\"good\", \"bad\", \"after\", \"worse\")\n");
+        Write("good/build.gradle", "plugins { id 'java-library' }\n");
+        Write("good/src/main/java/Good.java", "public class Good { }\n");
+        Write("bad/build.gradle", "plugins { id 'java' }\nthrow new GradleException('the bad one is broken')\n");
+        // Without its JDK nothing of it configures, and the window offers that JDK.
+        Write("worse/build.gradle", "plugins { id 'java' }\njavaToolchains.compilerFor { languageVersion = JavaLanguageVersion.of(99) }.get()\n");
+        Write("after/build.gradle", "plugins { id 'java' }\ndependencies { implementation project(':good') }\n");
+        Write("after/src/main/java/After.java", "class After { }\n");
+        WorkspaceTrust.Trust(root);
+        try
+        {
+            WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(root, 1, TestContext.Current.CancellationToken);
+            Assert.Contains("the bad one is broken", snapshot.Module("bad")!.Problem, StringComparison.Ordinal);
+            Assert.Empty(snapshot.Module("bad")!.SourceSets);
+            Assert.Contains(snapshot.BuildInputs, input => PathNames.Same(input.Path, Path.Combine(root, "bad", "build.gradle")) && input.Length > 0);
+            Assert.Equal([new MissingJdk("worse", new JdkRequirement(null, 99, null, JdkRequirement.GradleToolchain))], JdkEnvironment.Current.Missing(snapshot));
+            Assert.Null(snapshot.Module("good")!.Problem);
+            Assert.Null(snapshot.Module("after")!.Problem);
+            Assert.Equal("good:main", Assert.Single(snapshot.Module("after")!.SourceSet("main")!.CompileClasspath).ModuleRef);
+        }
+        finally
+        {
+            await ProjectHosts.ReleaseAsync(root);
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
+            TestFolders.Delete(root);
+        }
+    }
+
+    /// <summary>A Maven module whose POM Maven refuses is its own problem, as a Gradle project's script is.</summary>
+    [Fact]
+    public async Task OneMavenModuleThatFailsLeavesTheOthersImported()
+    {
+        string root = Copy("maven");
+        foreach (string folder in Directory.GetDirectories(root).Where(folder => Path.GetFileName(folder) != ".mvn")) Directory.Delete(folder, recursive: true);
+        static string Pom(string body) => "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion>" + body + "</project>";
+        const string Parent = "<parent><groupId>g</groupId><artifactId>top</artifactId><version>1</version></parent>";
+        void Write(string path, string text)
+        {
+            string full = Path.Combine(root, path);
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            File.WriteAllText(full, text);
+        }
+        Write("pom.xml", Pom("<groupId>g</groupId><artifactId>top</artifactId><version>1</version><packaging>pom</packaging><modules><module>good</module><module>bad</module><module>after</module></modules>"));
+        Write("good/pom.xml", Pom(Parent + "<artifactId>good</artifactId>"));
+        Write("bad/pom.xml", Pom(Parent + "<artifactId>bad</artifactId><dependencies><dependency><groupId>x</groupId><artifactId>none</artifactId></dependency></dependencies>"));
+        Write("after/pom.xml", Pom(Parent + "<artifactId>after</artifactId><dependencies><dependency><groupId>g</groupId><artifactId>good</artifactId><version>1</version></dependency></dependencies>"));
+        WorkspaceTrust.Trust(root);
+        try
+        {
+            WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(root, 1, TestContext.Current.CancellationToken);
+            Assert.Contains("x:none:jar is missing", snapshot.Module("bad")!.Problem, StringComparison.Ordinal);
+            Assert.Empty(snapshot.Module("bad")!.SourceSets);
+            Assert.Null(snapshot.Module("good")!.Problem);
+            Assert.Null(snapshot.Module("after")!.Problem);
+            Assert.Equal("good:main", Assert.Single(snapshot.Module("after")!.SourceSet("main")!.CompileClasspath).ModuleRef);
+            Assert.Contains(snapshot.BuildInputs, input => PathNames.Same(input.Path, Path.Combine(root, "bad", "pom.xml")));
+        }
+        finally
+        {
+            await ProjectHosts.ReleaseAsync(root);
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
+            TestFolders.Delete(root);
+        }
+    }
+
     /// <summary>Elasticsearch takes Gradle's warnings as errors: what Wayfarer tells Gradle must give it none, and reach a
     /// Gradle the build starts itself (Spring Framework).</summary>
     [Fact]
@@ -255,7 +332,22 @@ public sealed class WorkspaceImportTests
         {
             WorkspaceImportSession session = new(new ProjectHostImporter());
             WorkspaceSnapshot good = (await session.RefreshAsync(root, TestContext.Current.CancellationToken))!;
-            string pom = Path.Combine(root, "core", "pom.xml");
+            // One module's file half edited: the module stays as it was, and its problem is said.
+            string core = Path.Combine(root, "core", "pom.xml");
+            string coreText = await File.ReadAllTextAsync(core, TestContext.Current.CancellationToken);
+            await File.WriteAllTextAsync(core, coreText.Replace("</project>", "<broken>", StringComparison.Ordinal), TestContext.Current.CancellationToken);
+            WorkspaceSnapshot partly = (await session.RefreshAsync(root, TestContext.Current.CancellationToken))!;
+            Assert.NotNull(partly.Module("core")!.Problem);
+            foreach (JvmModule module in good.Modules)
+            {
+                Assert.Equal(module.SourceSets.Select(set => set.Id), partly.Module(module.Id)!.SourceSets.Select(set => set.Id));
+                Assert.Equal(module.SourceSets.SelectMany(set => set.CompileClasspath), partly.Module(module.Id)!.SourceSets.SelectMany(set => set.CompileClasspath));
+            }
+            await File.WriteAllTextAsync(core, coreText, TestContext.Current.CancellationToken);
+            good = (await session.RefreshAsync(root, TestContext.Current.CancellationToken))!;
+            Assert.All(good.Modules, module => Assert.Null(module.Problem));
+
+            string pom = Path.Combine(root, "pom.xml");
             string text = await File.ReadAllTextAsync(pom, TestContext.Current.CancellationToken);
             await File.WriteAllTextAsync(pom, text.Replace("</project>", "<broken>", StringComparison.Ordinal), TestContext.Current.CancellationToken);
             ProjectHostFailed failed = await Assert.ThrowsAsync<ProjectHostFailed>(() => session.RefreshAsync(root, TestContext.Current.CancellationToken));

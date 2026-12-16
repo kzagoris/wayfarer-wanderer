@@ -142,6 +142,9 @@ public sealed record JvmModule(
     /// while the rest of it stands; null when it evaluated whole.</summary>
     public string? Problem { get; init; }
 
+    /// <summary>Whether nothing of the module could be evaluated: its build file is wrong, and the others' stand.</summary>
+    public bool Failed => Problem is not null && SourceSets.Count == 0;
+
     /// <summary>What a Maven module depends on of the build's other modules (<see cref="MavenBuildPlan"/>).</summary>
     public IReadOnlyList<JvmSibling> Siblings { get; init; } = [];
 
@@ -169,6 +172,21 @@ public sealed record WorkspaceSnapshot(
     public IReadOnlyList<JvmMainClass> MainClasses { get; } = [.. Modules.SelectMany(module => module.MainClasses)];
 
     public IReadOnlyList<string> Tasks { get; } = [.. Modules.SelectMany(module => module.Tasks).Distinct(StringComparer.Ordinal)];
+
+    /// <summary>This model with the modules that failed as <paramref name="last"/> had them, their problem said: a build file
+    /// half edited does not take its module's code from the editor. So are those that could not be resolved for want of one.</summary>
+    public WorkspaceSnapshot KeepingWhatFailed(WorkspaceSnapshot? last)
+    {
+        HashSet<string> failed = [.. Modules.Where(module => module.Failed).Select(module => module.Id)];
+        if (last is null || failed.Count == 0 || !Passenger.Core.PathNames.Same(last.Root, Root)) return this;
+        bool Uses(JvmModule module) => module.SourceSets.Any(set => set.CompileClasspath.Concat(set.RuntimeClasspath)
+            .Any(entry => entry.ModuleRef is { } used && failed.Contains(used[..Math.Max(0, used.LastIndexOf(':'))])));
+        return this with
+        {
+            Modules = [.. Modules.Select(module => module.Problem is { } problem && last.Module(module.Id) is { SourceSets.Count: > 0 } had
+                && (module.Failed || had.Problem is null && Uses(had)) ? had with { Problem = problem } : module)],
+        };
+    }
 
     public JvmModule? Module(string id) =>
         Modules.FirstOrDefault(module => string.Equals(module.Id, id, StringComparison.Ordinal)) ??
