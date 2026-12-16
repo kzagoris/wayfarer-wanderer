@@ -287,7 +287,9 @@ public sealed partial class EditorWindow
         return qualified is not null ? (qualified.Groups[1].Value.TrimEnd('.'), qualified.Groups[2].Value) : null;
     }
 
-    /// <summary>The package and class a <c>jdt://contents/…/package/Class.class?…</c> address names, else null.</summary>
+    /// <summary>The package and class a <c>jdt://contents/…/package/Class.class?…</c> address names, else null. The path of
+    /// a class that says its source file names that instead (<c>Greeting.kt</c>), and the class is only in the query:
+    /// <c>…&lt;package(Class.class</c>.</summary>
     internal static (string Package, string Class)? KotlinClassOf(string jdtUri)
     {
         if (!Uri.TryCreate(jdtUri, UriKind.Absolute, out Uri? address))
@@ -295,11 +297,13 @@ public sealed partial class EditorWindow
             return null;
         }
         string[] parts = Uri.UnescapeDataString(address.AbsolutePath).Trim('/').Split('/');
-        if (parts.Length < 2 || !parts[^1].EndsWith(".class", StringComparison.Ordinal))
+        string query = Uri.UnescapeDataString(address.Query);
+        string file = parts[^1].EndsWith(".class", StringComparison.Ordinal) ? parts[^1] : query[(query.LastIndexOf('(') + 1)..];
+        if (address.Scheme != "jdt" || parts.Length < 2 || !file.EndsWith(".class", StringComparison.Ordinal))
         {
             return null;
         }
-        string name = parts[^1][..^".class".Length];
+        string name = file[..^".class".Length];
         int inner = name.IndexOf('$');
         return (parts[^2] is "(default package)" ? string.Empty : parts[^2], inner < 0 ? name : name[..inner]);
     }
@@ -323,7 +327,7 @@ public sealed partial class EditorWindow
         foreach (string language in SourceLanguages(session.Snapshot!, cancel))
         {
             JvmLanguageClient client = await AgentServerAsync(language, say, cancel);
-            rows.AddRange(WorkspaceSymbols(await client.RequestAsync("workspace/symbol", new { query }, cancel), Session?.Root));
+            rows.AddRange(WorkspaceSymbols(await client.OwnSymbolsAsync(query, cancel), Session?.Root));
         }
         return rows;
     }

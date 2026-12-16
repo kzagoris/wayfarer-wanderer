@@ -171,8 +171,8 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>Where the server of a file's language says what is at a place of it is declared, in a file on disk (a
-    /// library's class inside a jar has none to open); null where it declares nothing, or no server can answer: one started
-    /// for the ask only where <paramref name="startServer"/>.</summary>
+    /// library's class written to one, a Kotlin declaration Java uses in its own); null where it declares nothing, or no
+    /// server can answer: one started for the ask only where <paramref name="startServer"/>.</summary>
     private async Task<(string Path, TextPosition At)?> DeclarationAsync(string path, TextPosition at, bool startServer, CancellationToken cancel)
     {
         if (Language(path) is null || (startServer ? !SemanticAvailable() : RunningServerFor(path) is null))
@@ -181,10 +181,31 @@ public sealed partial class EditorWindow
         }
         try
         {
-            return await LanguageSession.DeclarationAsync(path, at.Line, at.Column, cancel) is { } declared
+            return await LanguageSession.DeclarationAsync(path, at.Line, at.Column, cancel,
+                address => UiThread.InvokeAsync(() => KotlinSourceAsync(path, at, address, cancel))) is { } declared
                 ? (declared.Path, new TextPosition(declared.Line, declared.Column)) : null;
         }
         catch (Exception error) when (error is IOException or InvalidOperationException or JsonException or KeyNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The Kotlin declaration the class at <paramref name="address"/> was compiled from, where it is the project's
+    /// (<see cref="KotlinDeclarationAsync"/>); null for any other, or where which declaration it is stays in doubt.</summary>
+    private async Task<(string Path, int Line, int Column)?> KotlinSourceAsync(string path, TextPosition at, string address, CancellationToken cancel)
+    {
+        if (KotlinClassOf(address) is not { } compiled || Session?.Snapshot is not { } model || !KotlinClassBridge.Applies(model)
+            || RunningServerFor(path) is not { } server)
+        {
+            return null;
+        }
+        string card = JvmInlayHints.Hover(await server.RequestAsync("textDocument/hover", new { textDocument = DocumentId(path), position = Point(at) }, cancel));
+        try
+        {
+            return await KotlinDeclarationAsync(compiled, card, cancel) is { } kotlin ? (kotlin.Path, kotlin.At.Line, kotlin.At.Column) : null;
+        }
+        catch (InvalidOperationException)
         {
             return null;
         }

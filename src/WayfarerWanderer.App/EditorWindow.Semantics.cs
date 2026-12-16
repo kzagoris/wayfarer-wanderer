@@ -98,6 +98,7 @@ public sealed partial class EditorWindow
             if (completing is not null) NarrowCompletion();
             FollowInlineRename();
         };
+        Editor.ScrollChanged += (_, _) => FollowCompletion();
         Editor.LostFocus += (_, _) => { if (!IsActive) CloseCompletion(); };
         Deactivated += (_, _) => CloseCompletion();
     }
@@ -693,6 +694,16 @@ public sealed partial class EditorWindow
         }
         CloseQuickDoc();
         Completion.Show(shown, Editor.PointOf(session.WordStart), Editor.LineHeight, snapshot.GetText(session.WordStart, caret - session.WordStart));
+    }
+
+    /// <summary>Keeps the open list under its word as the view scrolls or rows come above it (a declaration's usages), and
+    /// closes it once the word is out of sight.</summary>
+    private void FollowCompletion()
+    {
+        if (completing is not { } session || completionPopup is not { IsOpen: true } || session.WordStart > Editor.Document.Snapshot.Length) return;
+        Avalonia.Point word = Editor.PointOf(session.WordStart);
+        if (word.Y < 0 || word.Y + Editor.LineHeight > Editor.Bounds.Height) CloseCompletion();
+        else completionPopup.Follow(word, Editor.LineHeight);
     }
 
     private void CloseCompletion()

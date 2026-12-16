@@ -358,6 +358,27 @@ public sealed class JavaModelTests
         }
     }
 
+    /// <summary>A name's usages are the project's own, not those inside the JDK's and libraries' classes: String.trim() has
+    /// hundreds there.</summary>
+    [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = NoServer)]
+    public async Task UsagesAreTheProjectsOwn()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        await using Made made = new();
+        string job = made.Write("app/src/main/java/a/Job.java", "package a;\n\npublic class Job implements Runnable {\n    @Override public void run() { }\n    @Override public String toString() { return \"job\".trim(); }\n}\n");
+        string user = made.Write("app/src/main/java/a/User.java", "package a;\n\nclass User {\n    void use(Job job) { job.run(); job.toString(); }\n}\n");
+        made.Module("app", []);
+        await using JvmLanguageClient java = await made.StartAsync();
+        foreach ((int line, int column, string file) in new[] { (3, 27, user), (4, 29, user), (4, 56, job) })
+        {
+            IReadOnlyList<JvmLocation> uses = await java.ReferencesAsync(job, line, column, includeDeclaration: false, cancel);
+            Assert.Equal(file, Assert.Single(uses).LocalPath, PathNames.Comparer);
+        }
+        // Nor are the JDK's classes among the project's symbols: a list the server cuts short would leave the project's out.
+        JsonElement symbols = await java.OwnSymbolsAsync("Job", cancel);
+        Assert.Equal("Job", Assert.Single(symbols.EnumerateArray()).GetProperty("name").GetString());
+    }
+
     /// <summary>A Maven module's tests that depend on another's test jar see its test classes, with nothing packaged.</summary>
     [Fact(SkipUnless = nameof(KotlinClassBridgeTests.RunLanguageAcceptance), SkipType = typeof(KotlinClassBridgeTests),
         Skip = "Set WAYFARER_LANGUAGE_ACCEPTANCE=1 and install JDT LS to run the Maven wrapper and the Java server.")]

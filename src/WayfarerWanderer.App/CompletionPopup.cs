@@ -158,6 +158,17 @@ public sealed class CompletionPopup
         Select(index);
     }
 
+    /// <summary>The open list put under its word's row again, the rows or the view having moved under it.</summary>
+    public void Follow(Point caretTop, double lineHeight)
+    {
+        if (!IsOpen)
+        {
+            return;
+        }
+        (lastCaretTop, lastLineHeight) = (caretTop, lineHeight);
+        PlaceAt(caretTop, lineHeight);
+    }
+
     /// <summary>Puts the list in the window's overlay under the caret's row, or over it where the editor has no room
     /// below, held to the editor's height (fewer rows, scrolling) where neither side has its ten, with its names under the
     /// word and slid left to stay inside. False where the editor is in no window.</summary>

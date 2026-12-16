@@ -361,7 +361,7 @@ public sealed partial class EditorWindow
         {
             try
             {
-                JsonElement answer = await client.RequestAsync("workspace/symbol", new { query = query.Trim() }, cancel);
+                JsonElement answer = await client.OwnSymbolsAsync(query.Trim(), cancel);
                 rows.AddRange(WorkspaceSymbols(answer, session.Root));
             }
             catch (Exception error) when (error is not OperationCanceledException)

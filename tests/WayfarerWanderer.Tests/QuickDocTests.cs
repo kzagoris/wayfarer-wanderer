@@ -259,6 +259,42 @@ public sealed class QuickDocTests
         }
     }
 
+    /// <summary>Java sees a Kotlin function only as the class compiled of it: Go to Declaration opens the Kotlin file, not
+    /// that class taken apart.</summary>
+    [AvaloniaFact(SkipUnless = nameof(KotlinClassBridgeTests.RunLanguageAcceptance), SkipType = typeof(KotlinClassBridgeTests),
+        Skip = "Set WAYFARER_LANGUAGE_ACCEPTANCE=1 and install JDT LS to go from Java to Kotlin.")]
+    public async Task GoToDeclarationFromJavaOpensTheKotlinFile()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string root = PathNames.Canonical(WorkspaceImportTests.Copy("maven"));
+        string service = Path.Combine(root, "service", "src", "main", "java", "example", "Service.java");
+        string greeting = Path.Combine(root, "library", "src", "main", "kotlin", "example", "Greeting.kt");
+        WorkspaceTrust.Trust(root);
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.Show();
+        try
+        {
+            await window.OpenWorkspaceAsync(root, cancel);
+            window.OpenSource(service);
+            int call = window.Editor.Document.Snapshot.ToString().IndexOf("GreetingKt.message", StringComparison.Ordinal) + "GreetingKt.me".Length;
+            window.Editor.GoTo(window.Editor.Document.Snapshot.GetPosition(call));
+            // The Kotlin classes reach the server after it starts: until they do, the call has no declaration.
+            await Wait.UntilAsync(() =>
+            {
+                if (window.SourcePath == service) window.Actions.TryExecute(AppActions.GoToDeclaration);
+                return window.SourcePath != service;
+            }, "Go to Declaration to leave Service.java", () => window.StatusText ?? "", TimeSpan.FromMinutes(2));
+            Assert.Equal(greeting, window.SourcePath, PathNames.Comparer);
+            Assert.StartsWith("message(", window.Editor.Document.Snapshot.ToString()[window.Editor.Selections.Primary.Caret..], StringComparison.Ordinal);
+        }
+        finally
+        {
+            window.Close();
+            await ProjectHosts.ReleaseAsync(root);
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
+        }
+    }
+
     [AvaloniaFact]
     public async Task QuickDocumentationActionShowsStickyCardDismissesOnEscapeAndEdit()
     {

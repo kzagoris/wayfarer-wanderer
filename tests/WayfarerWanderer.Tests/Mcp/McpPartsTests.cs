@@ -153,6 +153,7 @@ public class McpPartsTests
     {
         Assert.Equal(("example", "GreetingKt"), EditorWindow.KotlinClassOf("jdt://contents/classes/example/GreetingKt.class?=library/%3Cexample(GreetingKt.class"));
         Assert.Equal(("example", "Outer"), EditorWindow.KotlinClassOf("jdt://contents/library.jar/example/Outer$Inner.class"));
+        Assert.Equal(("example", "GreetingKt"), EditorWindow.KotlinClassOf("jdt://contents/0/example/Greeting.kt?=app.main/C:%5C/classes%5C/0%3Cexample%28GreetingKt.class"));
         Assert.Null(EditorWindow.KotlinClassOf("file:///tmp/Main.java"));
     }
 

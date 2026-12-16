@@ -149,6 +149,7 @@ public sealed class JvmLanguageConfiguration
         "java.import.gradle.enabled" or "java.import.maven.enabled" => false,
         "java.inlayHints.parameterNames.enabled" => "literals",
         "java.inlayHints.variableTypes.enabled" or "java.inlayHints.parameterTypes.enabled" or "java.signatureHelp.enabled" => true,
+        "java.references.includeDecompiledSources" => false,
         "java.format.enabled" => true,
         "java.format.settings.url" => FormatterNow().Url,
         "java.format.settings.profile" => FormatterNow().Profile,
@@ -162,6 +163,8 @@ public sealed class JvmLanguageConfiguration
         java["import"] = new { gradle = new { enabled = false }, maven = new { enabled = false } };
         java["inlayHints"] = InlayHints;
         java["signatureHelp"] = SignatureHelp;
+        // Usages are the project's own (ReferencesAsync): the server need not decompile a library's classes to place theirs.
+        java["references"] = new { includeDecompiledSources = false };
         (string? url, string? profile, _) = FormatterNow();
         // Named even where there is none: JDT LS lays a document over the settings it has and changes only those named, so
         // one leaving these out keeps the profile sent before.

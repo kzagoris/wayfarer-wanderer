@@ -71,8 +71,10 @@ public sealed class JvmLanguageSession : IAsyncDisposable
     // ---- declarations -------------------------------------------------------------------------------
 
     /// <summary>Where the server says the symbol at 0-based <paramref name="line"/>:<paramref name="column"/> is declared,
-    /// in a file on disk: a <c>jdt://</c> class is materialized first. Null where it declares nothing.</summary>
-    public async Task<(string Path, int Line, int Column)?> DeclarationAsync(string path, int line, int column, CancellationToken cancel)
+    /// in a file on disk: a <c>jdt://</c> class is materialized first, unless <paramref name="sourceOf"/> knows the file its
+    /// address was compiled from. Null where it declares nothing.</summary>
+    public async Task<(string Path, int Line, int Column)?> DeclarationAsync(string path, int line, int column, CancellationToken cancel,
+        Func<string, Task<(string Path, int Line, int Column)?>>? sourceOf = null)
     {
         JvmLanguageClient client = await clientFor(path, cancel).ConfigureAwait(false);
         JsonElement answer = await client.RequestAsync("textDocument/definition",
@@ -83,6 +85,10 @@ public sealed class JvmLanguageSession : IAsyncDisposable
         }
         if (FirstVirtualDeclaration(answer) is { } virtualTarget && virtualTarget.Uri.StartsWith("jdt://", StringComparison.OrdinalIgnoreCase))
         {
+            if (sourceOf is not null && await sourceOf(virtualTarget.Uri).ConfigureAwait(false) is { } source)
+            {
+                return source;
+            }
             string? materialized = await MaterializeJdtClassAsync(virtualTarget.Uri, cancel).ConfigureAwait(false);
             return materialized is null ? null : (materialized, virtualTarget.Line, virtualTarget.Column);
         }

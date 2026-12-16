@@ -543,6 +543,13 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         finally { pending.TryRemove(id, out _); }
     }
 
+    /// <summary>The project's own classes and members <paramref name="query"/> names, as <c>workspace/symbol</c> answers.
+    /// JDT LS answers that with the JDK's and libraries' too, and may cut the list short, so it is asked for the sources'
+    /// alone.</summary>
+    public Task<JsonElement> OwnSymbolsAsync(string query, CancellationToken cancel) => language == "java"
+        ? RequestAsync("java/searchSymbols", new { query, sourceOnly = true }, cancel)
+        : RequestAsync("workspace/symbol", new { query }, cancel);
+
     /// <summary>Finds every reference to the symbol at 0-based <paramref name="line"/>:<paramref name="column"/>.</summary>
     public async Task<IReadOnlyList<JvmLocation>> ReferencesAsync(string path, int line, int column, bool includeDeclaration, CancellationToken cancel)
     {
@@ -552,7 +559,8 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             position = new { line, character = column },
             context = new { includeDeclaration },
         }, cancel).ConfigureAwait(false);
-        return JvmNavigation.ParseLocations(answer);
+        // The project's own: a JDK method's are in every JDK class that calls it too, hundreds of them.
+        return [.. JvmNavigation.ParseLocations(answer).Where(use => use.LocalPath is not null)];
     }
 
     /// <summary>Every place the server says the symbol at 0-based <paramref name="line"/>:<paramref name="column"/>

@@ -142,10 +142,24 @@ public sealed class RealRepositoryTests(ITestOutputHelper said)
         {
             string name = Path.GetFileName(path);
             if (name is ".project" or ".classpath" or ".settings" or ".factorypath") found.Add(path);
-            // The import has Gradle build buildSrc, and the bridge the Kotlin classes; every other class is the server's.
-            else if (name.EndsWith(".class", StringComparison.Ordinal) && !path.Split(Path.DirectorySeparatorChar).Any(part => part is "kotlin" or "buildSrc" or "build-logic")) found.Add(path);
+            // The import has Gradle build buildSrc, and the bridge the Kotlin classes and the Java ones they use; every other
+            // class is the server's.
+            else if (name.EndsWith(".class", StringComparison.Ordinal) && !path.Split(Path.DirectorySeparatorChar).Any(part => part is "kotlin" or "buildSrc" or "build-logic")
+                && !IsGradles(path)) found.Add(path);
         }
         return found;
+    }
+
+    /// <summary>Whether Gradle compiled a class: its set's Java compile left its record, and the class is no newer than that.</summary>
+    private static bool IsGradles(string path)
+    {
+        string classes = Path.Combine("build", "classes", "java") + Path.DirectorySeparatorChar;
+        int at = path.LastIndexOf(Path.DirectorySeparatorChar + classes, StringComparison.Ordinal);
+        if (at < 0) return false;
+        string set = path[(at + 1 + classes.Length)..].Split(Path.DirectorySeparatorChar)[0];
+        string task = set == "main" ? "compileJava" : $"compile{char.ToUpperInvariant(set[0])}{set[1..]}Java";
+        FileInfo record = new(Path.Combine(path[..at], "build", "tmp", task, "previous-compilation-data.bin"));
+        return record.Exists && File.GetLastWriteTimeUtc(path) <= record.LastWriteTimeUtc;
     }
 
     private static double Seconds(Stopwatch clock) => Math.Round(clock.Elapsed.TotalSeconds, 1);
