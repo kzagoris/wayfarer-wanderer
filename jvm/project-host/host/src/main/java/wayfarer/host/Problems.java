@@ -19,16 +19,34 @@ public final class Problems {
         return said != null ? said : error.getClass().getSimpleName();
     }
 
+    /** What the window can do something about in {@code error}; null for nothing. */
+    static Protocol.Failure failure(Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
+            if (cause instanceof Problem problem) {
+                return problem.failure;
+            }
+        }
+        return null;
+    }
+
     /** A failure whose message is already what the window should show. */
     public static final class Problem extends RuntimeException {
         private static final long serialVersionUID = 1L;
 
+        private final transient Protocol.Failure failure;
+
         public Problem(String message) {
+            this(message, (Protocol.Failure) null);
+        }
+
+        Problem(String message, Protocol.Failure failure) {
             super(message);
+            this.failure = failure;
         }
 
         public Problem(String message, Throwable cause) {
             super(message, cause);
+            this.failure = Problems.failure(cause);
         }
     }
 }

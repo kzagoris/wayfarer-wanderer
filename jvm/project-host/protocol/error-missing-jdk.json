@@ -1,0 +1,1 @@
+{"id":7,"error":"gradle/gradle-daemon-jvm.properties asks for Java 21 to run Gradle, and no JDK 21 was found. Install one, or record it as the project's JDK.","failure":{"kind":"missing-jdk","jdk":{"name":null,"feature":21,"vendor":"adoptium","source":"gradle-daemon"}}}

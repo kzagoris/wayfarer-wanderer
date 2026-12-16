@@ -95,6 +95,15 @@ public sealed record HostBuildTarget(
 /// <see cref="JavaHome"/> with one means no JDK in the table meets it.</summary>
 public sealed record HostJvmEnvironment(string? JavaHome, int? JavaVersion, string? Vendor, HostRequirement? Required = null);
 
+/// <summary>What an error is, beside its words, where the window can offer a way out of it: <see cref="MissingJdkKind"/> names
+/// the <see cref="Jdk"/> the import waits for.</summary>
+public sealed record HostFailure(string Kind, HostRequirement? Jdk)
+{
+    public const string MissingJdkKind = "missing-jdk";
+
+    public JdkRequirement? MissingJdk => Kind == MissingJdkKind ? Jdk?.ToRequirement() : null;
+}
+
 /// <summary>A JDK asked for, as <see cref="JdkRequirement"/> carries it on the wire.</summary>
 public sealed record HostRequirement(string? Name, int? Feature, string? Vendor, string? Source)
 {

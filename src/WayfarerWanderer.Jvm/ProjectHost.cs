@@ -8,13 +8,16 @@ namespace WayfarerWanderer.Jvm;
 
 /// <summary>The JVM project host could not answer: it would not start (no host staged, no JVM new enough), it ended or
 /// stopped answering while a request waited, or the request failed in it. The one failure a caller catches.</summary>
-public sealed class ProjectHostFailed(string reason, Exception? inner = null, bool hostEnded = false) : Exception(reason, inner)
+public sealed class ProjectHostFailed(string reason, Exception? inner = null, bool hostEnded = false, JdkRequirement? missingJdk = null) : Exception(reason, inner)
 {
     public string Reason { get; } = reason;
 
     /// <summary>The host's process ended under the request (it crashed, was killed, or stopped answering): a host
     /// started anew may answer it.</summary>
     public bool HostEnded { get; } = hostEnded;
+
+    /// <summary>The JDK the whole import waits for, where none here meets it: Gradle's own, as the project asks for it.</summary>
+    public JdkRequirement? MissingJdk { get; } = missingJdk;
 }
 
 /// <summary>A JVM project host ended for the memory it held: the folders it served and what it held.</summary>
@@ -292,7 +295,7 @@ public sealed class JvmProjectHost : IAsyncDisposable
                     }
                     else
                     {
-                        waiting.Answer.TrySetException(new ProjectHostFailed(error));
+                        waiting.Answer.TrySetException(new ProjectHostFailed(error, missingJdk: reply.Failure?.MissingJdk));
                     }
                 }
                 else
@@ -483,8 +486,9 @@ public sealed class JvmProjectHost : IAsyncDisposable
     }
 }
 
-/// <summary>One reply line: its request's id, and its partial answer, result or error.</summary>
-public sealed record HostReply(int Id, JsonElement? Partial, JsonElement? Result, string? Error)
+/// <summary>One reply line: its request's id, and its partial answer, result or error, with what the error is where the host
+/// says.</summary>
+public sealed record HostReply(int Id, JsonElement? Partial, JsonElement? Result, string? Error, HostFailure? Failure = null)
 {
     public static HostReply? Read(string line)
     {
@@ -499,12 +503,19 @@ public sealed record HostReply(int Id, JsonElement? Partial, JsonElement? Result
             JsonElement? partial = root.TryGetProperty("partial", out JsonElement p) ? p.Clone() : null;
             JsonElement? result = root.TryGetProperty("result", out JsonElement r) ? r.Clone() : null;
             string? error = root.TryGetProperty("error", out JsonElement e) ? e.GetString() ?? "failed" : null;
-            return partial is null && result is null && error is null ? null : new HostReply(number, partial, result, error);
+            return partial is null && result is null && error is null ? null : new HostReply(number, partial, result, error, FailureOf(root));
         }
         catch (JsonException)
         {
             return null;
         }
+    }
+
+    /// <summary>One that does not read leaves the error its words: the request is answered all the same.</summary>
+    private static HostFailure? FailureOf(JsonElement root)
+    {
+        try { return root.TryGetProperty("failure", out JsonElement failure) ? failure.Deserialize<HostFailure>(HostProtocol.Json) : null; }
+        catch (JsonException) { return null; }
     }
 }
 

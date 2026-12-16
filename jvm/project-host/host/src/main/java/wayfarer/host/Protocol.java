@@ -7,7 +7,7 @@ import java.util.Map;
 /**
  * The host's protocol, one UTF-8 JSON object per line on stdio, shaped like Passenger's project host. A request is
  * {@code {"id":N,"method":"…","params":{…}}}. A reply is {@code {"id":N,"partial":…}}, {@code {"id":N,"result":…}}
- * or {@code {"id":N,"error":"…"}}. The first line, id 0, says which protocol and JVM the host runs on, or why it cannot
+ * or {@code {"id":N,"error":"…"}}, with a {@link Failure} under {@code failure} where the window can offer a way out. The first line, id 0, says which protocol and JVM the host runs on, or why it cannot
  * start. Names in the model follow the Build Server Protocol: build targets, sources, dependency modules and JVM
  * environments. The golden examples under {@code protocol/} are read by the tests on both sides.
  */
@@ -23,6 +23,13 @@ public final class Protocol {
 
     public record Request(int id, String method, JsonElement params) {
     }
+
+    /** What an error is, beside its words: {@code kind} says which; a {@link #MISSING_JDK} names the {@code jdk} asked for. */
+    public record Failure(String kind, Requirement jdk) {
+    }
+
+    /** The whole import waits for a JDK that no JDK of the table meets. */
+    public static final String MISSING_JDK = "missing-jdk";
 
     /** The first line's result. */
     public record Ready(int protocol, Jvm java, long pid) {

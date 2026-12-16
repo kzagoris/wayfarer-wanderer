@@ -39,12 +39,14 @@ final class ImportJvms {
                     table.add(new Protocol.Jdk(candidate.home(), candidate.home(), candidate.version(), candidate.feature(), candidate.vendor()));
                 }
             }
-            Protocol.Jdk chosen = choose(new Protocol.Requirement(null, feature, criteria.getProperty("toolchainVendor"), "gradle-daemon"), table);
+            Protocol.Requirement required = new Protocol.Requirement(null, feature, criteria.getProperty("toolchainVendor"), "gradle-daemon");
+            Protocol.Jdk chosen = choose(required, table);
             if (chosen != null) {
                 return usable(chosen.home());
             }
             throw new Problems.Problem("gradle/gradle-daemon-jvm.properties asks for Java " + feature
-                    + " to run Gradle, and no JDK " + feature + " was found. Install one, or record it as the project's JDK.");
+                    + " to run Gradle, and no JDK " + feature + " was found. Install one, or record it as the project's JDK.",
+                    new Protocol.Failure(Protocol.MISSING_JDK, required));
         }
         if (GradleEvaluator.properties(root.resolve("gradle.properties")).getProperty("org.gradle.java.home") != null) {
             return null;

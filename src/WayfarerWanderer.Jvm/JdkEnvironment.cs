@@ -197,7 +197,8 @@ public sealed class JdkEnvironment
             return string.Empty;
         }
         MissingJdk first = missing[0];
-        string who = first.Module is null ? "The project"
+        string who = first.Requirement.Source == JdkRequirement.GradleDaemon ? "Gradle"
+            : first.Module is null ? "The project"
             : first.Requirement.Source == JdkRequirement.Launch ? $"The run configuration '{first.Module}'"
             : $"Module '{first.Module}'";
         string more = missing.Count > 1 ? $", and {missing.Count - 1} more" : string.Empty;

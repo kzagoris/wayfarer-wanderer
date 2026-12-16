@@ -67,6 +67,52 @@ public class MissingJdkBannerTests
         }
     }
 
+    /// <summary>Elasticsearch on a machine without JDK 21: no module is read at all, as the whole import waits for the JDK
+    /// Gradle itself is to run on.</summary>
+    [AvaloniaFact]
+    public async Task AnImportThatCannotStartWithoutAJdkOffersItAndRetriesOnceDownloaded()
+    {
+        int absent = Math.Max(Environment.Version.Major, JdkEnvironment.Current.Registry.All().Select(jdk => jdk.Feature).DefaultIfEmpty(0).Max()) + 40;
+        ToolingJvm real = JdkEnvironment.Current.FindTooling();
+        string root = WorkspaceImportTests.Copy("gradle");
+        string daemon = Path.Combine(root, "gradle", "gradle-daemon-jvm.properties");
+        File.WriteAllText(daemon, $"toolchainVersion={absent}\n");
+        WorkspaceTrust.Trust(root);
+        Func<ToolingJvm> before = ProjectHosts.FindJvm;
+        ProjectHosts.FindJvm = () => real;
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        window.Show();
+        try
+        {
+            await window.OpenWorkspaceAsync(root, TestContext.Current.CancellationToken);
+            await Wait.UntilAsync(() => window.JdkBanner.IsVisible, "the banner", () => $"{window.ImportBannerTitle.Text} {window.ImportBannerText.Text} {window.StatusText} {window.Session?.IsImporting} {string.Join("|", window.MissingJdkList)}", TimeSpan.FromSeconds(60));
+            Assert.Equal($"Gradle needs JDK {absent} (any vendor). No installed JDK matches.", window.JdkBannerText.Text);
+            Assert.False(window.ImportBanner.IsVisible);
+            Assert.Null(window.Session!.Snapshot);
+
+            JdkRequirement? asked = null;
+            window.DownloadJdk = wanted =>
+            {
+                asked = wanted;
+                // No JDK of that release exists to run Gradle: the project now asks for one that does.
+                File.WriteAllText(daemon, $"toolchainVersion={real.Feature}\n");
+                return Task.FromResult<Jdk?>(JdkEnvironment.Current.All().First(jdk => PathNames.Same(jdk.Home, real.Home)));
+            };
+            await window.DownloadMissingJdkAsync();
+
+            Assert.Equal(new JdkRequirement(null, absent, null, JdkRequirement.GradleDaemon), asked);
+            Assert.NotEmpty(window.Session.Snapshot!.Modules);
+            Assert.True(!window.JdkBanner.IsVisible, window.JdkBannerText.Text);
+        }
+        finally
+        {
+            ProjectHosts.FindJvm = before;
+            window.Close();
+            await ProjectHosts.ReleaseAsync(root);
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root) ?? root);
+        }
+    }
+
     [AvaloniaFact]
     public async Task DownloadingTheMissingJdkImportsAgainAndPutsTheBannerAway()
     {

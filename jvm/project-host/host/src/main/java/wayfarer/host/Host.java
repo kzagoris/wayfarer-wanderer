@@ -124,7 +124,7 @@ public final class Host {
             } else {
                 System.err.println("wayfarer host: " + request.method() + " failed:");
                 error.printStackTrace(System.err);
-                replies.error(request.id(), Problems.say(error));
+                replies.error(request.id(), Problems.say(error), Problems.failure(error));
             }
         } finally {
             cancellation.unbind();

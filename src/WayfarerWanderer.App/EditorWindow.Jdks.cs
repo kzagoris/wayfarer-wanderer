@@ -36,6 +36,9 @@ public sealed partial class EditorWindow
     /// <summary>What the banner's model asks for that no JDK meets, in the order the banner names them.</summary>
     public IReadOnlyList<MissingJdk> MissingJdkList { get; private set; } = [];
 
+    /// <summary>The JDK the last import could not start without; null when it could.</summary>
+    private MissingJdk? importMissing;
+
     /// <summary>Asks the person for a JDK for a missing requirement; the picker dialog unless a test sets another.</summary>
     public Func<MissingJdk, Task<Jdk?>> PickJdk { get; set; } = null!;
 
@@ -93,7 +96,7 @@ public sealed partial class EditorWindow
     private void ShowMissingJdks()
     {
         MissingJdkList = Session is { IsTrusted: true } session
-            ? [.. JdkEnvironment.Current.Missing(session.Snapshot), .. launchMissing is { } launch ? new[] { launch } : []]
+            ? [.. importMissing is { } import ? new[] { import } : [], .. JdkEnvironment.Current.Missing(session.Snapshot), .. launchMissing is { } launch ? new[] { launch } : []]
             : [];
         JdkBannerText.Text = JdkEnvironment.Current.SayMissing(MissingJdkList);
         JdkBanner.IsVisible = MissingJdkList.Count > 0;

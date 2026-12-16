@@ -87,7 +87,7 @@ elasticsearch on Linux, not built, by the Java server's heap (the 6 GB run also 
   - [ ] A cap for the project host: 512 MB set; still to be checked on elasticsearch.
   - [ ] Open question: why the server still uses over one core after 40 minutes on elasticsearch (slow compiling, a repeating
     build loop, something else). Report the finding before designing any fix.
-- [ ] **1.4** A typed `missing-jdk` failure, carried to `ProjectHostFailed` and `ShowMissingJdks`; the import retries after the
+- [x] **1.4** A typed `missing-jdk` failure, carried to `ProjectHostFailed` and `ShowMissingJdks`; the import retries after the
   download. *Proven.*
 - [ ] **1.5** `.sdkmanrc`, `.tool-versions` and `.java-version` as a requirement, after this machine's choice and
   `.wayfarer/project.json`, before `JAVA_HOME`. The same JDK for import, build, test and run. *Proven.*

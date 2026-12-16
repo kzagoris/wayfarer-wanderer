@@ -1,7 +1,7 @@
 package wayfarer.host;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -11,7 +11,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /** The golden examples the C# client's tests read too: each reads into the host's records and writes back the same. */
 class ProtocolExamplesTest {
@@ -50,6 +52,19 @@ class ProtocolExamplesTest {
         host.run(new java.io.StringReader(input));
         JsonElement expected = JsonParser.parseString(Files.readString(EXAMPLES.resolve("result-ping.json")));
         assertEquals(expected, JsonParser.parseString(out.toString(StandardCharsets.UTF_8).strip()));
+    }
+
+    /** Elasticsearch on a machine without JDK 21: nothing of it can be read, and the window offers to download one. */
+    @Test
+    void anImportThatLacksGradlesJdkSaysWhichAsTheExampleSays(@TempDir Path root) throws IOException {
+        Files.createDirectories(root.resolve("gradle"));
+        Files.writeString(root.resolve("gradle/gradle-daemon-jvm.properties"), "toolchainVendor=adoptium\ntoolchainVersion=999\n");
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        Throwable failed = assertThrows(Problems.Problem.class,
+                () -> ImportJvms.forGradle(root, new Protocol.ImportParams(root.toString(), 1, null, null, List.of(), null, List.of())));
+        new Replies(out).error(7, Problems.say(failed), Problems.failure(new RuntimeException(failed)));
+        assertEquals(JsonParser.parseString(Files.readString(EXAMPLES.resolve("error-missing-jdk.json"))),
+                JsonParser.parseString(out.toString(StandardCharsets.UTF_8).replace("999", "21")));
     }
 
     private static <T> void roundTrip(String file, String kind, Class<T> type) throws IOException {

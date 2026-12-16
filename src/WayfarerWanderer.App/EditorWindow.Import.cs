@@ -82,6 +82,7 @@ public sealed partial class EditorWindow
             importName += $" with {kind}";
         }
         ImportBanner.IsVisible = false;
+        importMissing = null;
         BuildTool.Append($"Importing {session.Root}…");
         importTime.Restart();
         importClock.Start();
@@ -134,6 +135,11 @@ public sealed partial class EditorWindow
                 // The tooling banner says this, with a way out.
                 work?.Tell(false, $"{name} was not imported: no JVM to read it with");
                 break;
+            case ImportOutcome.Failed when ending.Failure is ProjectHostFailed { MissingJdk: { } wanted }:
+                // The missing-JDK banner says this, as it does for a module's, and imports again once there is one.
+                importMissing = new MissingJdk(null, wanted);
+                work?.Tell(false, $"{name} was not imported: it needs {wanted.Describe()}");
+                break;
             case ImportOutcome.Failed:
                 ShowImportProblem($"Wayfarer could not import {name}", ending.Reason ?? "The build tool gave no reason.");
                 work?.Tell(false, $"Import of {name} failed");
@@ -146,6 +152,7 @@ public sealed partial class EditorWindow
                 work?.Tell(false, $"Import of {name} stopped");
                 break;
         }
+        ShowMissingJdks();
         work?.Dispose();
         UpdateToolbar();
     }

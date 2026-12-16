@@ -23,13 +23,29 @@ public final class Replies {
     }
 
     public void error(int id, String reason) {
-        write(id, "error", reason == null ? "failed" : reason);
+        error(id, reason, null);
+    }
+
+    public void error(int id, String reason, Protocol.Failure failure) {
+        JsonObject line = line(id, "error", reason == null ? "failed" : reason);
+        if (failure != null) {
+            line.add("failure", Host.JSON.toJsonTree(failure));
+        }
+        write(line);
     }
 
     private void write(int id, String kind, Object value) {
+        write(line(id, kind, value));
+    }
+
+    private static JsonObject line(int id, String kind, Object value) {
         JsonObject line = new JsonObject();
         line.addProperty("id", id);
         line.add(kind, Host.JSON.toJsonTree(value));
+        return line;
+    }
+
+    private void write(JsonObject line) {
         byte[] bytes = (Host.JSON.toJson(line) + "\n").getBytes(StandardCharsets.UTF_8);
         synchronized (this) {
             try {

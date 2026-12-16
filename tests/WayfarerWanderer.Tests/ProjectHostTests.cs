@@ -173,6 +173,10 @@ public sealed class ProjectHostTests
         Assert.Equal(-1, snapshot.BuildInputs[2].Length);
 
         Assert.Equal("cancelled", HostReply.Read(File.ReadAllText(Example("error-cancelled.json")))!.Error);
+        HostReply lacks = HostReply.Read(File.ReadAllText(Example("error-missing-jdk.json")))!;
+        Assert.Contains("no JDK 21 was found", lacks.Error, StringComparison.Ordinal);
+        Assert.Equal(new JdkRequirement(null, 21, "adoptium", JdkRequirement.GradleDaemon), lacks.Failure!.MissingJdk);
+        Assert.Equal((null, "words"), (HostReply.Read("{\"id\":7,\"error\":\"words\",\"failure\":3}") is { } other ? (other.Failure, other.Error) : default));
         Assert.Contains("needs Java 21 or later", HostReply.Read(File.ReadAllText(Example("refused.json")))!.Error, StringComparison.Ordinal);
     }
 
