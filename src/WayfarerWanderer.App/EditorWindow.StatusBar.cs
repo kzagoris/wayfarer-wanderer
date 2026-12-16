@@ -305,8 +305,29 @@ public sealed partial class EditorWindow
         }
         string name = LanguageOf.ForPath(path).Name;
         (string? state, string tip) = Language(path) is { } served ? ServerState(served, name) : (null, name);
+        if (state is null && Language(path) is not null && OutsideTheBuild(path) is { } outside) (state, tip) = ("Not in the build", outside);
         languageText.Text = state is null ? name : $"{name} · {state}";
         ToolTip.SetTip(languageText, tip);
+    }
+
+    /// <summary>Why a source file of the project shows no errors of types and finds none: no module of the build has it; null
+    /// for one that has, and for one outside the project.</summary>
+    private string? OutsideTheBuild(string path)
+    {
+        // Asked at every word of a server, and read off every POM where the file is outside.
+        if (outsideTheBuild.Path != path || !ReferenceEquals(outsideTheBuild.Snapshot, Session?.Snapshot)) outsideTheBuild = (path, Session?.Snapshot, Why(path));
+        return outsideTheBuild.Why;
+    }
+
+    private (string? Path, Jvm.WorkspaceSnapshot? Snapshot, string? Why) outsideTheBuild;
+
+    private string? Why(string path)
+    {
+        if (Session is not { IsTrusted: true, Snapshot: { Modules.Count: > 0 } snapshot } session || !PathNames.Within(path, session.Root) || snapshot.Has(path))
+            return null;
+        string why = $"{Path.GetFileName(path)} is in no source folder of the build, so only its syntax is checked";
+        return snapshot.BuildSystem == Jvm.JvmBuildSystem.Maven && Jvm.MavenProfiles.Of(session.Root, snapshot).Any(profile => !profile.Active)
+            ? why + ". Its module may belong to a Maven profile that is off: see File › Project Structure › Project" : why;
     }
 
     /// <summary>A language's server as the language widget words it: its state while it is not ready (null once it is), and

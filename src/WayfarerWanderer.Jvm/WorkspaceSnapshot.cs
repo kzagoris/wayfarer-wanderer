@@ -173,6 +173,13 @@ public sealed record WorkspaceSnapshot(
 
     public IReadOnlyList<string> Tasks { get; } = [.. Modules.SelectMany(module => module.Tasks).Distinct(StringComparer.Ordinal)];
 
+    /// <summary>Whether the build has a file: it is in a source folder of one of its sets. One below a module that failed is
+    /// not said to be outside.</summary>
+    public bool Has(string path) => Modules.Any(module => module.Failed && Passenger.Core.PathNames.Within(path, module.Root)
+        || module.SourceSets.Any(set => set.Roots.Select(root => root.Path).Concat(set.Languages.SelectMany(language => language.Folders))
+            .Concat(set.Generators.Select(generator => generator.Path)).Append(set.Compiler?.GeneratedSources).Append(JdtWorkspaceModels.SourceOutput(module, set.Compiler))
+            .OfType<string>().Any(folder => Passenger.Core.PathNames.Within(path, Path.GetFullPath(folder)))));
+
     /// <summary>This model with the modules that failed as <paramref name="last"/> had them, their problem said: a build file
     /// half edited does not take its module's code from the editor. So are those that could not be resolved for want of one.</summary>
     public WorkspaceSnapshot KeepingWhatFailed(WorkspaceSnapshot? last)

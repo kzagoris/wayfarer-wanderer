@@ -160,6 +160,18 @@ public static partial class ProjectJdk
     public static IReadOnlyList<string> MavenProfiles(string projectRoot) =>
         Read(projectRoot)?["mavenProfiles"] is JsonArray profiles ? [.. profiles.Select(Text).OfType<string>()] : [];
 
+    /// <summary>Writes the profiles the project asks for, keeping every other key the file holds; none takes the key out.</summary>
+    public static void WriteMavenProfiles(string projectRoot, IReadOnlyList<string> profiles)
+    {
+        ArgumentNullException.ThrowIfNull(profiles);
+        JsonObject document = Read(projectRoot) ?? new JsonObject { ["schema"] = 2 };
+        if (profiles.Count == 0) document.Remove("mavenProfiles");
+        else document["mavenProfiles"] = new JsonArray([.. profiles.Select(profile => (JsonNode)profile)]);
+        string file = FileOf(projectRoot);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        AtomicFile.Write(file, Encoding.UTF8.GetBytes(document.ToJsonString(JsonOptions)));
+    }
+
     /// <summary>The JDK Maven, Gradle and the program run on: the resolved one, else <c>JAVA_HOME</c>.</summary>
     public static string? HomeOf(string projectRoot, JdkRegistry registry, ProjectJdkChoices? choices = null) =>
         Recorded(projectRoot, registry, choices) ??

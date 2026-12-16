@@ -180,8 +180,10 @@ public sealed class RealRepositoryTests(ITestOutputHelper said)
         if (at < 0) return false;
         string set = path[(at + 1 + classes.Length)..].Split(Path.DirectorySeparatorChar)[0];
         string task = set == "main" ? "compileJava" : $"compile{char.ToUpperInvariant(set[0])}{set[1..]}Java";
-        FileInfo record = new(Path.Combine(path[..at], "build", "tmp", task, "previous-compilation-data.bin"));
-        return record.Exists && File.GetLastWriteTimeUtc(path) <= record.LastWriteTimeUtc;
+        string work = Path.Combine(path[..at], "build", "tmp", task);
+        FileInfo record = new(Path.Combine(work, "previous-compilation-data.bin"));
+        // A compile that keeps no record for the next (Spring Boot's) leaves its work folder alone.
+        return record.Exists ? File.GetLastWriteTimeUtc(path) <= record.LastWriteTimeUtc : Directory.Exists(work);
     }
 
     private static double Seconds(Stopwatch clock) => Math.Round(clock.Elapsed.TotalSeconds, 1);

@@ -288,7 +288,37 @@ public sealed partial class ProjectStructureDialog : IdeWindow
         else
         {
             body.Children.Add(FormRows.Of("Language level", new TextBlock { Text = level?.ToString(CultureInfo.InvariantCulture) ?? "as the build says", VerticalAlignment = VerticalAlignment.Center }));
+            if (snapshot?.BuildSystem == JvmBuildSystem.Maven) ShowMavenProfiles();
             body.Children.Add(DialogFooter.Paragraph("The JDK chosen here is this machine's choice for the project. The project's own requirement (.wayfarer/project.json) and its build's toolchains are left as they are."));
+        }
+    }
+
+    /// <summary>The profiles the project's POMs declare, ticked where active: one turned on or off here is the project's, for
+    /// everyone who opens it.</summary>
+    private void ShowMavenProfiles()
+    {
+        IReadOnlyList<MavenProfile> profiles = MavenProfiles.Of(root, snapshot);
+        if (profiles.Count == 0)
+        {
+            return;
+        }
+        WrapPanel boxes = new() { Orientation = Orientation.Horizontal };
+        foreach (MavenProfile profile in profiles)
+        {
+            CheckBox box = new() { Content = profile.Id, IsChecked = profile.Active, Margin = new Avalonia.Thickness(0, 0, Gaps.Wide, 0) };
+            box.IsCheckedChanged += (_, _) => Try(() => ChooseMavenProfile(profile.Id, box.IsChecked == true));
+            boxes.Children.Add(box);
+        }
+        body.Children.Add(FormRows.Of("Maven profiles", boxes, [FormRows.Note("Import, Build, Test and Run use the profiles ticked here. A change is kept in the project's .wayfarer/project.json.")], top: true));
+    }
+
+    /// <summary>Turns a Maven profile on or off for the project.</summary>
+    public void ChooseMavenProfile(string id, bool active)
+    {
+        if (MavenProfiles.Of(root, snapshot).FirstOrDefault(profile => profile.Id == id) is { } profile && profile.Active != active)
+        {
+            MavenProfiles.Choose(root, profile, active);
+            Changed = true;
         }
     }
 
