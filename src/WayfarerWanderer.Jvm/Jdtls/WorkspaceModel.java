@@ -221,6 +221,9 @@ public final class WorkspaceModel implements IDelegateCommandHandler {
             classpath.add(JavaCore.newSourceEntry(link.getFullPath(), patterns(root.includes()), patterns(root.excludes()), null,
                     attributes.toArray(IClasspathAttribute[]::new)));
         }
+        // Before every library, as javac has it: an old jar may carry a package of the JDK's own (xml-apis' org.w3c.dom), and
+        // whichever comes first is the one taken.
+        classpath.add(jre(model, jdk));
         for (Entry entry : model.entries()) {
             IClasspathAttribute[] module = entry.module() ? new IClasspathAttribute[] {attribute(IClasspathAttribute.MODULE, "true")} : new IClasspathAttribute[0];
             IAccessRule[] rules = entry.closed() ? CLOSED : new IAccessRule[0];
@@ -231,8 +234,6 @@ public final class WorkspaceModel implements IDelegateCommandHandler {
                         null, rules, module, false));
             }
         }
-        classpath.add(jre(model, jdk));
-
         boolean changed = options(java, model, jdk);
         changed |= encoding(project, model, problems, monitor);
         changed |= processing(java, model, classpath);

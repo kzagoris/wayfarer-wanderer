@@ -178,6 +178,30 @@ public sealed class JavaModelTests
             "Outside.java: The type sun.nio.ch.IOUtil is not accessible", "Served.java: sun.misc.Unsafe cannot be resolved");
     }
 
+    /// <summary>An old library that carries a package the JDK has too (xml-apis' org.w3c.dom): javac takes the JDK's, and a
+    /// type only the library has is still found.</summary>
+    [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = NoServer)]
+    public async Task TheJdksPackagesComeBeforeALibrarysCopyOfThem()
+    {
+        await using Made made = new();
+        string old = await JarAsync(made, "document", "package org.w3c.dom;\n\npublic interface Document { }\n", sources: false, release: 8);
+        string lib = await JarAsync(made, "lib", "package lib;\n\npublic class Lib { }\n", sources: false);
+        const string Uses = "package a;\n\nimport org.w3c.dom.Document;\n\nclass Uses {\n    String of(Document document) { return document.getDocumentURI(); }\n    lib.Lib lib;\n}\n";
+        made.Write("app/src/main/java/a/Uses.java", Uses);
+        made.Module("app", [old, lib]);
+        made.Write("named/src/main/java/module-info.java", "module named { requires java.xml; requires other; }\n");
+        made.Write("named/src/main/java/b/Named.java", "package b;\n\nclass Named {\n    org.w3c.dom.Document document;\n    c.Other other;\n}\n");
+        made.Write("other/src/main/java/module-info.java", "module other { exports c; }\n");
+        made.Write("other/src/main/java/c/Other.java", "package c;\n\npublic class Other {\n    int wrong = \"\";\n}\n");
+        made.Module("other", []);
+        made.Module("named", ["other:main"]);
+
+        await using JvmLanguageClient java = await made.StartAsync();
+        Assert.Empty(java.JavaImportProblems);
+        // The one mistake shows the server has compiled them.
+        await Has(java, "Other.java: Type mismatch");
+    }
+
     [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = NoServer)]
     public async Task AProcessorsTypesComeFromOnePlaceAndReachTheSetsThatUseThem()
     {
@@ -431,8 +455,9 @@ public sealed class JavaModelTests
         finally { await ProjectHosts.ReleaseAsync(made.Root); }
     }
 
-    /// <summary>A jar of one class of the package <c>lib</c>, with its source in another beside it where asked.</summary>
-    private static async Task<string> JarAsync(Made made, string name, string text, bool sources)
+    /// <summary>A jar of one class of the package <c>lib</c>, with its source in another beside it where asked. Only for a
+    /// release before 9 does javac compile a package that the JDK has.</summary>
+    private static async Task<string> JarAsync(Made made, string name, string text, bool sources, int release = 17)
     {
         string work = Path.Combine(made.State, "jar-" + name), classes = Path.Combine(work, "classes"), source = Path.Combine(work, "src", "lib");
         Directory.CreateDirectory(classes);
@@ -440,7 +465,7 @@ public sealed class JavaModelTests
         string file = Path.Combine(source, char.ToUpperInvariant(name[0]) + name[1..] + ".java");
         await File.WriteAllTextAsync(file, text);
         string jar = Path.Combine(work, name + ".jar");
-        await ToolAsync("javac", ["--release", "17", "-d", classes, file], work);
+        await ToolAsync("javac", ["--release", release.ToString(System.Globalization.CultureInfo.InvariantCulture), "-d", classes, file], work);
         await ToolAsync("jar", ["--create", "--file", jar, "-C", classes, "."], work);
         if (sources) await ToolAsync("jar", ["--create", "--file", Path.Combine(work, name + "-sources.jar"), "-C", Path.Combine(work, "src"), "."], work);
         return jar;

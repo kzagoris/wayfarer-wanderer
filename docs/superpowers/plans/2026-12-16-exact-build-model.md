@@ -74,7 +74,7 @@ elasticsearch on Linux, not built, by the Java server's heap (the 6 GB run also 
 
 ## Phase 1: small, high-value fixes
 
-- [ ] **1.1** JDK before the jars in `WorkspaceModel.configure`. Modular projects still resolve. *Proven.*
+- [x] **1.1** JDK before the jars in `WorkspaceModel.configure`. Modular projects still resolve. *Proven.*
 - [ ] **1.2** JDK homes to Gradle through `ORG_GRADLE_PROJECT_org.gradle.java.installations.paths`, with the inherited
   environment kept for the Tooling API. Check nested builds (spring-framework). *Proven on 8.9 and 9.9.4.*
 - [ ] **1.3** Java server memory. *Proven: with 6 GB the out-of-memory errors stop.*
