@@ -107,11 +107,13 @@ elasticsearch on Linux, not built, by the Java server's heap (the 6 GB run also 
   - [x] Roots refreshed after a run, a test or a terminal build: the window's file watcher already told the Java server, which
     now knows a generated folder that it has no project folder for. *Proven.*
 - [ ] **1.8** Smaller items.
-  - [ ] Offer the pinned JDT LS when the only one found is older.
-  - [ ] `--mcp` reads the JDK table without writing the user's state.
-  - [ ] Kotlin classes and Java project in the build's classpath order. *Likely; confirm first.*
-  - [ ] `--add-exports` on the entry that supplies the module.
-  - [ ] Launcher shims resolve to the real JDK home in `build-jvm-host.py` and `JdkRegistry.OnPath`.
+  - [x] Offer the pinned JDT LS when the only one found is older, in the Java notice. Not for one chosen in Settings.
+  - [x] `--mcp` reads the JDK table without writing the user's state.
+  - [x] Kotlin classes and Java project in the build's classpath order. *Confirmed:* spring-boot-docs has 413 classes in both
+    languages under one name, which its Java tests use.
+  - [x] `--add-exports` on the entry that supplies the module: *no change made.* A test shows that Eclipse's compiler opens
+    another project's and a jar's package with the argument on the JDK's entry; the test stays.
+  - [x] Launcher shims resolve to the real JDK home in `build-jvm-host.py` and `JdkRegistry.OnPath`.
 - [ ] Full suite, every repository measured again, README and `docs/validation/jvm-backends.md`, report.
 
 **Expected:** keycloak about 1 after a build; spring-boot 0 to 2 and its build passes; elasticsearch's build does not fail on

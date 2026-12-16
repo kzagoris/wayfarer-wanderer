@@ -129,9 +129,16 @@ internal static partial class JdtWorkspaceModels
             if (entry.ModuleRef is { } id && byId.TryGetValue(id, out Part? used) || entry.Coordinates is null && byOutput.TryGetValue(Path.GetFullPath(entry.Path), out used))
             {
                 if (ReferenceEquals(used, part)) return;
-                if (used.Kotlin is { } classes) Add(new JdtEntry(null, classes, Closed: closed));
+                // Of a Java and a Kotlin class of one name (Spring Boot's examples), the one the build finds first.
+                if (KotlinFirst(used)) AddKotlin();
                 if (used.Roots.Count > 0) Add(new JdtEntry(used.Name, null, Closed: closed, Module: part.Modular && used.Modular));
+                AddKotlin();
                 return;
+
+                void AddKotlin()
+                {
+                    if (used.Kotlin is { } classes) Add(new JdtEntry(null, classes, Closed: closed));
+                }
             }
             string path = Path.GetFullPath(entry.Path);
             if (Directory.Exists(path) || IsArchive(path) && File.Exists(path))
@@ -143,6 +150,11 @@ internal static partial class JdtWorkspaceModels
             if (taken.Add(entry.Project is { } project ? "project:" + project : entry.Path!)) entries.Add(entry);
         }
     }
+
+    /// <summary>Whether a set's Kotlin classes stand before its Java ones on a classpath, as its outputs do: Gradle keeps each
+    /// language's in a folder of its own (<c>classes/kotlin/main</c>), Java's first; Maven's share one.</summary>
+    private static bool KotlinFirst(Part part) =>
+        part.Set.Outputs.Count > 1 && Path.GetFileName(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(part.Set.Outputs[0])))) == "kotlin";
 
     private static bool IsArchive(string path) => Path.GetExtension(path).ToLowerInvariant() is ".jar" or ".zip";
 

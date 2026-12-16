@@ -202,6 +202,76 @@ public sealed class JavaModelTests
         await Has(java, "Other.java: Type mismatch");
     }
 
+    /// <summary>A package opened by an argument is opened in the module that has it: another project's, a library's or the JDK's.</summary>
+    [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = NoServer)]
+    public async Task AnAddedExportIsGivenToTheModuleThatHasThePackage()
+    {
+        await using Made made = new();
+        string work = Path.Combine(made.State, "shut"), classes = Path.Combine(work, "classes"), jar = Path.Combine(work, "shut.jar");
+        Directory.CreateDirectory(Path.Combine(work, "in", "shut"));
+        await File.WriteAllTextAsync(Path.Combine(work, "module-info.java"), "module lib.shut { }\n", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(work, "in", "shut", "Shut.java"), "package in.shut;\n\npublic class Shut { }\n", TestContext.Current.CancellationToken);
+        await ToolAsync("javac", ["--release", "17", "-d", classes, "module-info.java", Path.Combine("in", "shut", "Shut.java")], work);
+        await ToolAsync("jar", ["--create", "--file", jar, "-C", classes, "."], work);
+        made.Write("other/src/main/java/module-info.java", "/** module wrong { */\nopen module other.kept { }\n");
+        made.Write("other/src/main/java/e/kept/Unseen.java", "package e.kept;\n\npublic class Unseen { }\n");
+        made.Module("other", []);
+        const string Uses = "package a;\n\nclass Uses {\n    e.kept.Unseen unseen;\n    in.shut.Shut shut;\n    sun.nio.ch.IOUtil util;\n}\n";
+        foreach (string module in new[] { "opened", "closed" })
+        {
+            made.Write($"{module}/src/main/java/module-info.java", $"module {module} {{ requires other.kept; requires lib.shut; }}\n");
+            made.Write($"{module}/src/main/java/a/Uses.java", Uses);
+        }
+        made.Module("opened", ["other:main", jar], compiler: new() { Source = 17, Target = 17,
+            AddExports = ["other.kept/e.kept=opened", "java.base/sun.nio.ch=opened", "lib.shut/in.shut=opened"] });
+        made.Module("closed", ["other:main", jar], compiler: new() { Source = 17, Target = 17 });
+
+        await using JvmLanguageClient java = await made.StartAsync();
+        Assert.Empty(java.JavaImportProblems);
+        // The closed one's alone.
+        await Has(java, "Uses.java: The type e.kept.Unseen is not accessible", "Uses.java: The type in.shut.Shut is not accessible",
+            "Uses.java: The type sun.nio.ch.IOUtil is not accessible");
+        Assert.All(java.Diagnostics.Where(file => file.Value.Any(problem => problem.Severity == JvmDiagnosticSeverity.Error)),
+            file => Assert.Contains("closed", file.Key, StringComparison.Ordinal));
+    }
+
+    /// <summary>Spring Boot's documentation has its examples in Java and in Kotlin under one name: the sets that use them see the
+    /// one its build puts first, as its outputs are listed.</summary>
+    [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = NoServer)]
+    public async Task OfAJavaAndAKotlinClassOfOneNameTheBuildsFirstIsSeen()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        await using Made made = new();
+        string kotlin = Path.Combine(made.State, "kotlin"), work = Path.Combine(made.State, "twin");
+        Directory.CreateDirectory(work);
+        await File.WriteAllTextAsync(Path.Combine(work, "Twin.java"), "package a;\n\npublic class Twin {\n    public void kotlins() { }\n}\n", cancel);
+        await ToolAsync("javac", ["--release", "17", "-d", kotlin, "Twin.java"], work);
+        Dictionary<string, string> folders = new(PathNames.Comparer);
+        foreach ((string module, string[] languages) in new[] { ("javas", new[] { "java", "kotlin" }), ("kotlins", ["kotlin", "java"]) })
+        {
+            made.Write($"{module}/src/main/java/a/Twin.java", "package a;\n\npublic class Twin {\n    public void javas() { }\n}\n");
+            made.Write($"{module}/src/test/java/a/TwinTest.java", "package a;\n\nclass TwinTest {\n    void use(Twin twin) { twin.javas(); twin.kotlins(); }\n}\n");
+            made.Module(module, [], [module + ":main"]);
+            JvmModule whole = made.Modules.Single(made => made.Id == module);
+            made.Modules.Remove(whole);
+            made.Modules.Add(whole with
+            {
+                SourceSets = [.. whole.SourceSets.Select(set => set.Name != "main" ? set : set with
+                {
+                    Outputs = [.. languages.Select(language => Path.Combine(whole.Root, "build", "classes", language, "main"))],
+                })],
+            });
+            // Only the classes of the bridge are there to be seen, and they are the same for both.
+            folders[Path.GetFullPath(whole.Root)] = kotlin;
+        }
+        await using JvmLanguageClient java = await made.StartAsync();
+        Assert.True(await java.TakeKotlinClassesAsync(folders, cancel));
+        await Has(java, "TwinTest.java: The method javas() is undefined", "TwinTest.java: The method kotlins() is undefined");
+        string At(string method) => java.Diagnostics.Single(file => file.Value.Any(problem => problem.Message.Contains($"method {method}()", StringComparison.Ordinal))).Key;
+        Assert.Contains("javas" + Path.DirectorySeparatorChar, At("kotlins"), StringComparison.Ordinal);
+        Assert.Contains("kotlins" + Path.DirectorySeparatorChar, At("javas"), StringComparison.Ordinal);
+    }
+
     [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = NoServer)]
     public async Task AProcessorsTypesComeFromOnePlaceAndReachTheSetsThatUseThem()
     {
