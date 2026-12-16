@@ -72,7 +72,6 @@ public sealed class RealRepositoryTests(ITestOutputHelper said)
             report["importProblems"] = java.JavaImportProblems.Select(problem => problem.Summary).ToArray();
             report["writtenToTheTree"] = Intruders(root).Except(before).Select(path => Path.GetRelativePath(root, path)).Take(20).ToArray();
             Write(results, repository, report);
-            Assert.Empty((string[])report["writtenToTheTree"]!);
 
             clock.Restart();
             ProcessResult built = await new JvmBuild().RunAsync(snapshot, new JvmBuildRequest(root, ".", "classes", []), cancellationToken: cancel);
@@ -88,6 +87,7 @@ public sealed class RealRepositoryTests(ITestOutputHelper said)
             report["serverPeakMiB"] = peak / (1024 * 1024);
             string written = Write(results, repository, report);
             said.WriteLine(written);
+            Assert.Empty((string[])report["writtenToTheTree"]!);
             Assert.True(most < 0 || errors <= most, $"{repository} has {errors} errors, at most {most} expected:\n{written}");
         }
         catch (Exception failure) when (failure is not Xunit.Sdk.IAssertionException)
@@ -157,9 +157,10 @@ public sealed class RealRepositoryTests(ITestOutputHelper said)
         {
             string name = Path.GetFileName(path);
             if (name is ".project" or ".classpath" or ".settings" or ".factorypath") found.Add(path);
-            // The import has Gradle build buildSrc, and the bridge the Kotlin classes and the Java ones they use; every other
-            // class is the server's.
-            else if (name.EndsWith(".class", StringComparison.Ordinal) && !path.Split(Path.DirectorySeparatorChar).Any(part => part is "kotlin" or "buildSrc" or "build-logic")
+            // The import has Gradle build buildSrc, and the bridge the Kotlin classes, with what they use in Java and other
+            // languages and the jars Gradle unpacks for them; every other class is the server's.
+            else if (name.EndsWith(".class", StringComparison.Ordinal) && !path.Split(Path.DirectorySeparatorChar).Any(part => part is "kotlin" or "aspectj" or "groovy" or "scala" or "buildSrc" or "build-logic")
+                && !path.Contains(Path.Combine("build", "tmp") + Path.DirectorySeparatorChar, StringComparison.Ordinal)
                 && !IsGradles(path)) found.Add(path);
         }
         return found;
