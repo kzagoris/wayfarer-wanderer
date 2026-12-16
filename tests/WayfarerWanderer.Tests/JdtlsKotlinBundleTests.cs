@@ -272,11 +272,16 @@ public sealed class JdtlsKotlinBundleTests
                 await java.WaitUntilReadyAsync(cancel);
                 await Wait.UntilAsync(() => Errors(java).Length == 2, "Made to be missing", () => Said(java), TimeSpan.FromMinutes(2), cancel: cancel);
 
-                await Write("target/generated-sources/made/java/example/made/Made.java", "package example.made;\n\npublic class Made { int unused; }\n");
-                await Write("target/classes/example/made/Made.class", "Maven's");
-                await Write("target/generated-sources/sample/src/example/sample/Sample.java", "package example.sample;\n\nclass Sample { Missing missing; }\n");
-                await java.TakeGeneratedSourcesAsync(cancel);
+                // Generated and not compiled, by a test run or a terminal: found by the files that changed.
+                string made = await Write("target/generated-sources/made/java/example/made/Made.java", "package example.made;\n\npublic class Made { int unused; }\n");
+                await java.FilesChangedAsync([made], _ => false, cancel);
                 await Wait.UntilAsync(() => Errors(java).Length == 1, "Made to be found", () => Said(java), TimeSpan.FromMinutes(1), cancel: cancel);
+
+                // What Maven did not compile with the rest is no source.
+                string sample = await Write("target/generated-sources/sample/src/example/sample/Sample.java", "package example.sample;\n\nclass Sample { Missing missing; }\n");
+                File.SetLastWriteTimeUtc(sample, DateTime.UtcNow.AddSeconds(-5));
+                await Write("target/classes/example/made/Made.class", "Maven's");
+                await java.TakeGeneratedSourcesAsync(cancel);
             }
             await using (JvmLanguageClient java = await JvmLanguageClient.StartAsync(root, "java", cancel, snapshot))
             {

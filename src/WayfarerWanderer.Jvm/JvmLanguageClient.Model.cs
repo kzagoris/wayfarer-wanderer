@@ -225,6 +225,8 @@ public sealed partial class JvmLanguageClient
             }
             // The first file of a source folder that was not there: its source set has no project yet.
             else if (java && current.Modules.Any(module => module.SourceRoots.Any(root => PathNames.Within(path, root.Path)))) all = true;
+            // What a generator wrote, in whatever way the build was started: a run, a test or a terminal.
+            else if (java && !all && GeneratedRoots.Holds(current, path)) all = true;
             // A folder above one moved in or away, which is told of alone.
             else if (javaRoots.Any(root => PathNames.Within(root.Key, path) && Directory.Exists(root.Key) != root.Value)) all = true;
         }

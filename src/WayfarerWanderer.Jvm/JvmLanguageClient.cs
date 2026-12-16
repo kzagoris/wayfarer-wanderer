@@ -437,7 +437,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         else await RequestAsync("intellij/reloadWorkspace", new { initializationOptions = configuration.Init(bundles) }, cancel).ConfigureAwait(false);
     }
 
-    /// <summary>Has the Java server take the sources a build has just generated and compiled, in folders only the plugin that
+    /// <summary>Has the Java server take the sources a build has just generated, in folders only the plugin that
     /// wrote them names (<see cref="GeneratedRoots"/>). Where that fails Java goes on without them.</summary>
     public async Task TakeGeneratedSourcesAsync(CancellationToken cancel = default)
     {

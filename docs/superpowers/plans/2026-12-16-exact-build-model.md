@@ -93,15 +93,19 @@ elasticsearch on Linux, not built, by the Java server's heap (the 6 GB run also 
   `.wayfarer/project.json`, before `JAVA_HOME`. The same JDK for import, build, test and run. *Proven.*
 - [x] **1.6** `getEditableBuilds()`, so `buildSrc` is imported; a fallback for older Gradle; no build twice. *Proven.*
 - [ ] **1.7** Generated sources that already exist.
-  - [ ] An `-s` folder that has sources in it is a generated source root, and JDT then runs no processor for that set: each
+  - [x] An `-s` folder that has sources in it is a generated source root, and JDT then runs no processor for that set: each
     generated type comes from one place. *Likely; to confirm on elasticsearch's `x-pack/plugin/esql` and
     `x-pack/plugin/esql/compute`.*
-  - [ ] Fixture: a processor that names its package by `elements.getPackageOf(type).toString()`. JDT's text starts with
+  - [x] Fixture: a processor that names its package by `elements.getPackageOf(type).toString()`. JDT's text starts with
     `package `, which it then rejects as a package name, so the classes are missing; this is how esql's processor fails.
     Over 1,300 of the 3,888 errors are in esql's main sources and their generated code, not all proven to come from this.
-  - [ ] Decide what a missing or empty `-s` folder means, and say so here. No special case for elasticsearch.
-  - [ ] `GeneratedRoots.RootOf` by package declaration and folder, not by `.class` files. *Proven.*
-  - [ ] Roots refreshed after a run, a test or a terminal build. *Proven.*
+  - [x] A missing or empty `-s` folder: JDT runs the processor itself, as for any set, since its types are then the only ones.
+    Once a build writes to the folder, the folder is the source and the processor stops. A processor that works in javac alone
+    leaves its types missing until then.
+  - [x] `GeneratedRoots.RootOf` by package declaration and folder, not by `.class` files. *Proven.* Left out: a file the set
+    also has in its own sources, and one a later compile passed over (a plugin's samples, which would be false errors).
+  - [x] Roots refreshed after a run, a test or a terminal build: the window's file watcher already told the Java server, which
+    now knows a generated folder that it has no project folder for. *Proven.*
 - [ ] **1.8** Smaller items.
   - [ ] Offer the pinned JDT LS when the only one found is older.
   - [ ] `--mcp` reads the JDK table without writing the user's state.

@@ -240,6 +240,43 @@ public sealed class JavaModelTests
         Assert.Equal(before, made.Files());
     }
 
+    /// <summary>Elasticsearch's esql has its processor write to a folder of the source tree (<c>-s</c>), where what it writes is
+    /// kept in Git, and the processor names the package by its text, which Eclipse's begins with "package". The types are there
+    /// once, from that folder; with none in it the server runs the processor as any other.</summary>
+    [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = NoServer)]
+    public async Task TypesKeptInTheFolderTheBuildHasItsProcessorWriteToAreTakenFromThere()
+    {
+        await using Made made = new();
+        string jar = await ProcessorAsync(made), named = await ProcessorAsync(made, byText: true);
+        JvmCompilerSettings Into(string module, string processor, params string[] includes) => JvmCompilerSettings.From(new HostCompiler(Release: "17", ProcessorPath: [processor],
+            Arguments: ["-Asuffix=Made", "-s", $"src{Path.DirectorySeparatorChar}main{Path.DirectorySeparatorChar}generated"], Includes: includes,
+            Generated: Path.Combine(made.Root, module, "build", "generated")));
+        void Module(string module, string processor, string type, params string[] includes)
+        {
+            made.Write($"{module}/src/main/java/a/{type}.java", $"package a;\n\n@make.Make\nclass {type} {{\n    {type}Made made;\n}}\n");
+            made.Module(module, [processor], compiler: Into(module, processor, includes));
+        }
+        // Only what is in the tree has the method: it is that one, and not one of the server's own making.
+        const string Kept = "package a;\n\npublic class KeptMade {\n    public void kept() { }\n}\n";
+        Module("kept", named, "Kept", "a/Kept.java");
+        made.Write("kept/src/main/generated/a/KeptMade.java", Kept);
+        made.Write("kept/build/generated/a/KeptMade.java", "package a;\n\npublic class KeptMade { }\n");
+        made.Write("kept/src/main/java/a/Kept.java", "package a;\n\n@make.Make\nclass Kept {\n    void use(KeptMade made) { made.kept(); }\n}\n");
+        Module("empty", jar, "Empty");
+        Directory.CreateDirectory(Path.Combine(made.Root, "empty", "src", "main", "generated"));
+        Module("missing", jar, "Missing");
+        Module("never", named, "Never");
+
+        await using JvmLanguageClient java = await made.StartAsync();
+        Assert.Empty(java.JavaImportProblems);
+        await Has(java, "Never.java: NeverMade cannot be resolved");
+
+        // Written since, by a build in a terminal.
+        string written = made.Write("never/src/main/generated/a/NeverMade.java", "package a;\n\npublic class NeverMade { }\n");
+        await java.FilesChangedAsync([written], _ => false, TestContext.Current.CancellationToken);
+        await Has(java);
+    }
+
     /// <summary>java-design-patterns renames every log field in a lombok.config at its root, which Lombok looks for upward from
     /// the file itself.</summary>
     [Fact(SkipUnless = nameof(KotlinClassBridgeTests.RunLanguageAcceptance), SkipType = typeof(KotlinClassBridgeTests),
@@ -480,9 +517,9 @@ public sealed class JavaModelTests
 
     /// <summary>A jar of an annotation and three processors that each make a class for a use of it, the last not among the
     /// jar's services.</summary>
-    private static async Task<string> ProcessorAsync(Made made)
+    private static async Task<string> ProcessorAsync(Made made, bool byText = false)
     {
-        string work = Path.Combine(made.State, "processor"), classes = Path.Combine(work, "classes");
+        string work = Path.Combine(made.State, byText ? "processor-by-text" : "processor"), classes = Path.Combine(work, "classes");
         Directory.CreateDirectory(Path.Combine(classes, "META-INF", "services"));
         await File.WriteAllTextAsync(Path.Combine(work, "Make.java"), "package make;\n\npublic @interface Make { }\n");
         string maker = """
@@ -512,6 +549,8 @@ public sealed class JavaModelTests
                 }
             }
             """;
+        // In javac the two are the same.
+        if (byText) maker = maker.Replace(".getPackageOf(type).getQualifiedName().toString()", ".getPackageOf(type).toString()", StringComparison.Ordinal);
         foreach (string other in new[] { "Maker", "Meddler", "Quiet" })
             await File.WriteAllTextAsync(Path.Combine(work, other + ".java"), other == "Maker" ? maker
                 : maker.Replace("Maker", other, StringComparison.Ordinal).Replace("processingEnv.getOptions().get(\"suffix\")", $"\"{other}\"", StringComparison.Ordinal));

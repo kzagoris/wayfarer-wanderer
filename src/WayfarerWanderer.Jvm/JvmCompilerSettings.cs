@@ -57,6 +57,10 @@ public sealed record JvmCompilerSettings
     /// <summary>The folder the build has processors write sources to.</summary>
     public string? GeneratedSources { get; init; }
 
+    /// <summary>The folder the build has processors write to in place of <see cref="GeneratedSources"/> (javac's <c>-s</c>), as
+    /// it names it: from the module's folder where it is relative. One in the source tree is kept in Git with what is in it.</summary>
+    public string? SourceOutput { get; init; }
+
     /// <summary>The level the Java is written in.</summary>
     public int? Level => Release ?? Source ?? Target;
 
@@ -67,7 +71,7 @@ public sealed record JvmCompilerSettings
         ArgumentNullException.ThrowIfNull(said);
         int? source = Feature(said.Source), target = Feature(said.Target), release = Feature(said.Release);
         bool preview = said.Preview, parameters = said.Parameters;
-        string? encoding = said.Encoding;
+        string? encoding = said.Encoding, sourceOutput = null;
         JvmProcessing processing = said.Proc switch
         {
             "none" => JvmProcessing.Off,
@@ -111,8 +115,9 @@ public sealed record JvmCompilerSettings
                     path = Value().Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
                     if (processing == JvmProcessing.Default) processing = JvmProcessing.On;
                     break;
+                case "-s": sourceOutput = Value() is { Length: > 0 } written ? written : sourceOutput; break;
                 // Each takes a value of its own that is no option.
-                case "-d" or "-s" or "-h" or "-cp" or "-classpath" or "--class-path" or "-sourcepath" or "--source-path" or "-p" or "--module-path"
+                case "-d" or "-h" or "-cp" or "-classpath" or "--class-path" or "-sourcepath" or "--source-path" or "-p" or "--module-path"
                     or "--module-source-path" or "--patch-module" or "--limit-modules" or "--system" or "--module" or "-m" or "--module-version"
                     or "-Xmaxerrs" or "-Xmaxwarns" or "-bootclasspath" or "-extdirs" or "-endorseddirs":
                     _ = Value(); break;
@@ -131,7 +136,7 @@ public sealed record JvmCompilerSettings
             Source = release is null ? source : null, Target = release is null ? target : null, Release = release, Preview = preview,
             Parameters = parameters, Encoding = encoding, Includes = said.Includes ?? [], Excludes = said.Excludes ?? [],
             AddExports = exports, AddReads = reads, AddModules = modules, Processing = processing, ProcessorPath = path,
-            Processors = processors, ProcessorOptions = options, GeneratedSources = said.Generated,
+            Processors = processors, ProcessorOptions = options, GeneratedSources = said.Generated, SourceOutput = sourceOutput,
         };
     }
 

@@ -169,9 +169,14 @@ internal static partial class JdtWorkspaceModels
     {
         JvmCompilerSettings? compiler = set.Compiler;
         string[] includes = Patterns(compiler?.Includes), excludes = Patterns(compiler?.Excludes);
-        string? processed = compiler?.GeneratedSources is { } folder ? Path.GetFullPath(folder) : null;
+        string? unused = compiler?.GeneratedSources is { } folder ? Path.GetFullPath(folder) : null;
+        string? processed = SourceOutput(module, compiler) ?? unused;
         List<JdtRoot> roots = [];
         HashSet<string> taken = new(PathNames.Comparer);
+        bool written = processed is not null && !processes && HasJava(processed);
+        if (written) taken.Add(processed!);
+        // An earlier build's, from before its processors were given another folder.
+        if (unused is not null && !PathNames.Same(unused, processed!)) taken.Add(unused);
         foreach (JvmSourceRoot root in set.Roots)
         {
             bool generated = root.Kind == JvmSourceKind.Generated;
@@ -182,7 +187,9 @@ internal static partial class JdtWorkspaceModels
         }
         if (snapshot.BuildSystem == JvmBuildSystem.Maven && set.Name is "main" or "test")
             foreach (string root in GeneratedRoots.Compiled(set, processed)) Add(root, generated: true);
-        if (processed is not null && !processes && HasJava(processed)) Add(processed, generated: true);
+        // Compiled whatever the set's patterns take of its sources. The last, as it comes with a build: the server numbers the
+        // folders, and what it said of the files of one that is given another number would stand.
+        if (written) roots.Add(new JdtRoot(processed!, [], [], Generated: true));
         return roots;
 
         void Add(string path, bool generated)
@@ -192,6 +199,10 @@ internal static partial class JdtWorkspaceModels
             if (Directory.Exists(full) && taken.Add(full)) roots.Add(new JdtRoot(full, includes, excludes, generated));
         }
     }
+
+    /// <summary>The folder the build has processors write to with <c>-s</c>; null where it names none.</summary>
+    internal static string? SourceOutput(JvmModule module, JvmCompilerSettings? compiler) =>
+        compiler?.SourceOutput is { } folder ? Path.GetFullPath(folder, Path.GetFullPath(module.Root)) : null;
 
     private static bool HasJava(string folder) => Directory.Exists(folder)
         && Directory.EnumerateFiles(folder, "*.java", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }).Any();
@@ -228,6 +239,10 @@ internal static partial class JdtWorkspaceModels
     private static JdtProcessing? Processing(JvmModule module, JvmSourceSet set)
     {
         if (set.Compiler is not { Processing: not JvmProcessing.Off } compiler) return null;
+        // What the build's processors wrote where it has them write is kept beside the sources, and is the types as the build
+        // has them: run here too they would make each a second time, and a processor may work in javac alone (Elasticsearch's
+        // esql names a package by its text). With nothing there the server's own are the only ones, as for any other set.
+        if (SourceOutput(module, compiler) is { } written && HasJava(written)) return null;
         IEnumerable<string> path;
         if (compiler.ProcessorPath is { } named) path = named;
         else
