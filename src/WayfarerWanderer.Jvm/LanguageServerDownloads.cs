@@ -30,9 +30,9 @@ public sealed class LanguageServerDownloadFailed(string message, Exception? inne
 /// <c>WAYFARER_JDTLS_MIRROR</c> and <c>WAYFARER_KOTLIN_LSP_MIRROR</c> override the base URLs for internal mirrors.</summary>
 public static class LanguageServerCatalogue
 {
-    public const string JdtlsVersion = "1.63.0";
-    public const string JdtlsFileName = "jdt-language-server-1.63.0-202610191322.tar.gz";
-    public const string JdtlsSha256 = "b1f2abe0b3cccb462cf64fb4a5587c7d09df60cf8be7748b152cbd89d018bdc4";
+    public const string JdtlsVersion = "1.64.0";
+    public const string JdtlsFileName = "jdt-language-server-1.64.0-202612071418.tar.gz";
+    public const string JdtlsSha256 = "3621cbc4649c676873676bfde8bcf07bf3ed08da19e04bd98ab8aff5debdf6fd";
     public static Uri DefaultJdtlsBaseUri { get; } = new($"https://download.eclipse.org/jdtls/milestones/{JdtlsVersion}/");
 
     public const string KotlinVersion = "271.3588.0";

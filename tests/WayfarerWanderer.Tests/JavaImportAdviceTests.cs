@@ -85,7 +85,7 @@ public sealed class JavaImportAdviceTests
     [Fact]
     public void AServerThatTookNothingIsToldBeforeAModulesOwnProblem()
     {
-        JdtlsInstall current = new(@"C:\own\1.63.0", JdtlsSource.Wayfarer, new(1, 63, 0), null);
+        JdtlsInstall current = new(@"C:\own\jdtls", JdtlsSource.Wayfarer, JavaImportAdvice.WayfarerServer, null);
         JavaImportProblem all = new(null, "The Java language server could not load Wayfarer's extension, so it has no projects.", "why");
         JavaImportProblem one = new(root, "The Java language server could not build untitled2: a jar is torn.", "why");
         JavaImportAdvice advice = JavaImportAdvice.For(Snapshot(21), [TooOld(27, 25), one, all], current)!;
@@ -100,11 +100,11 @@ public sealed class JavaImportAdviceTests
     [Fact]
     public void AFailureLeftByAReplacedServerOffersARetryNotTheSwitch()
     {
-        JdtlsInstall current = new(@"C:\own\1.63.0", JdtlsSource.Wayfarer, new(1, 63, 0), null);
+        JdtlsInstall current = new(@"C:\own\jdtls", JdtlsSource.Wayfarer, JavaImportAdvice.WayfarerServer, null);
         JavaImportAdvice advice = JavaImportAdvice.For(Snapshot(27), [TooOld(27, 25)], current)!;
         Assert.False(advice.OfferWayfarerServer);
         Assert.True(advice.RetryHelps);
-        Assert.EndsWith("Wayfarer's JDT LS 1.63.0 knows Java 27: Retry Java Import to use it.", advice.Explanation, StringComparison.Ordinal);
+        Assert.EndsWith($"Wayfarer's JDT LS {JavaImportAdvice.WayfarerServer} knows Java 27: Retry Java Import to use it.", advice.Explanation, StringComparison.Ordinal);
     }
 
     [Fact]
