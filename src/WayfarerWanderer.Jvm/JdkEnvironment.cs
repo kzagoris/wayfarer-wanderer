@@ -47,6 +47,13 @@ public sealed class JdkEnvironment
     /// their own with temporary files instead of sharing this one.</summary>
     public static JdkEnvironment Current { get; set; } = new(new JdkRegistry(null), new ProjectJdkChoices(null));
 
+    /// <summary>The environment kept in a state folder: the person's, whose table and choices stay two files (shared table,
+    /// per-machine choices). One that does not keep reads both and writes neither, for a run beside the person's own
+    /// Wayfarer (an agent's <c>--mcp</c>).</summary>
+    public static JdkEnvironment In(string stateFolder, bool keeps = true) => new(
+        new JdkRegistry(Path.Combine(stateFolder, "jdks.json"), keeps: keeps),
+        new ProjectJdkChoices(Path.Combine(stateFolder, "project-jdks.json"), keeps));
+
     /// <summary>The JDK table, saved as <c>jdks.json</c>.</summary>
     public JdkRegistry Registry => registry;
 

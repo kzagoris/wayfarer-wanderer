@@ -89,11 +89,7 @@ public partial class EditorApplication : Application
             // Only the person's desktop app reads and writes the state folder; a headless run keeps the defaults.
             IdeErrors.Install();
             State = StateStore.Open(StateStore.DefaultRoot);
-            // The JDK table and this machine's project choices stay two files (shared table, per-machine choices), joined
-            // by the one environment the window resolves JDKs through.
-            WayfarerWanderer.Jvm.JdkEnvironment.Current = new WayfarerWanderer.Jvm.JdkEnvironment(
-                new WayfarerWanderer.Jvm.JdkRegistry(Path.Combine(State.Root, "jdks.json")),
-                new WayfarerWanderer.Jvm.ProjectJdkChoices(Path.Combine(State.Root, "project-jdks.json")));
+            WayfarerWanderer.Jvm.JdkEnvironment.Current = WayfarerWanderer.Jvm.JdkEnvironment.In(State.Root);
             WayfarerWanderer.Jvm.IdeaPlatform.Current = new WayfarerWanderer.Jvm.IdeaPlatform(Path.Combine(State.Root, "path-variables.json"));
             // What cut-off JDK downloads left: their .part files and staging folders.
             string stateRoot = State.Root;

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -60,15 +61,18 @@ public sealed class JdkRegistry
     /// <param name="file">Where the kept JDKs are saved; null keeps them in memory only.</param>
     /// <param name="candidates">JDK homes to detect; the usual install folders when null.</param>
     /// <param name="intelliJConfig">The folder of JetBrains products' configuration folders; the person's when null.</param>
-    public JdkRegistry(string? file, Func<IEnumerable<string>>? candidates = null, string? intelliJConfig = null)
+    /// <param name="keeps">Whether what is added is saved to <paramref name="file"/>; false reads the table there and keeps
+    /// what is added in memory.</param>
+    public JdkRegistry(string? file, Func<IEnumerable<string>>? candidates = null, string? intelliJConfig = null, bool keeps = true)
     {
-        File = file;
+        File = keeps ? file : null;
         this.candidates = candidates ?? JdkScanner.Candidates;
         this.intelliJConfig = intelliJConfig;
         (kept, tooling) = Load(file);
-        loaded = Stamp(file);
+        loaded = Stamp(File);
     }
 
+    /// <summary>The file the table is saved to; null for one kept in memory.</summary>
     public string? File { get; }
 
     /// <summary>The name of the JDK Wayfarer's own JVM tools run on (the project host, the debug adapter), as the person
@@ -606,7 +610,8 @@ public static class JdkScanner
         return Path.Combine(config, "JetBrains");
     }
 
-    /// <summary>The home of the <c>java</c> first on <c>PATH</c>, through any links; null for none.</summary>
+    /// <summary>The home of the first <c>java</c> on <c>PATH</c> that has one, through any links and version managers' shims;
+    /// null for none.</summary>
     public static string? OnPath()
     {
         string name = OperatingSystem.IsWindows() ? "java.exe" : "java";
@@ -617,12 +622,55 @@ public static class JdkScanner
             {
                 continue;
             }
-            // The folders on the way are links too, not only the file: Arch's /usr/bin/java leads to
-            // /usr/lib/jvm/default-runtime/bin/java, whose default-runtime is itself a link to the JDK's own folder.
-            string resolved = PathNames.Canonical(candidate);
-            return Path.GetDirectoryName(Path.GetDirectoryName(resolved));
+            if (HomeOf(candidate) is { } home)
+            {
+                return home;
+            }
         }
         return null;
+    }
+
+    /// <summary>The homes launchers said when asked, by the launcher as it was: asking starts a JVM.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(string Launcher, DateTime Written), string?> Said = new();
+
+    /// <summary>The home of the JDK a <c>java</c> starts. One in no JDK's folder is a launcher of another program's (mise's,
+    /// asdf's and scoop's shims, Oracle's javapath), and only the Java it starts knows its home.</summary>
+    internal static string? HomeOf(string launcher)
+    {
+        // The folders on the way are links too, not only the file: Arch's /usr/bin/java leads to
+        // /usr/lib/jvm/default-runtime/bin/java, whose default-runtime is itself a link to the JDK's own folder.
+        string resolved = PathNames.Canonical(launcher);
+        return Path.GetDirectoryName(Path.GetDirectoryName(resolved)) is { } home && JdkRelease.At(home) is not null
+            ? home
+            : Said.GetOrAdd((launcher, File.GetLastWriteTimeUtc(launcher)), asked => Ask(asked.Launcher));
+    }
+
+    private static string? Ask(string launcher)
+    {
+        try
+        {
+            ProcessStartInfo start = ChildProcesses.Command(launcher, ["-XshowSettings:properties", "-version"],
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+            start.RedirectStandardOutput = start.RedirectStandardError = true;
+            using Process java = Process.Start(start)!;
+            Task<string> output = java.StandardOutput.ReadToEndAsync(), errors = java.StandardError.ReadToEndAsync();
+            if (!java.WaitForExit(TimeSpan.FromSeconds(10)))
+            {
+                ChildProcesses.Kill(java);
+                return null;
+            }
+            string? home = (errors.GetAwaiter().GetResult() + "\n" + output.GetAwaiter().GetResult()).Split('\n')
+                .Select(line => line.Trim()).FirstOrDefault(line => line.StartsWith("java.home = ", StringComparison.Ordinal))?["java.home = ".Length..];
+            if (home is null) return null;
+            // A JDK 8 runs on the JRE inside it.
+            if (Path.GetFileName(Path.TrimEndingDirectorySeparator(home)) == "jre" && Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(home)) is { } outer
+                && JdkRelease.At(outer) is not null) return outer;
+            return JdkRelease.At(home) is not null ? home : null;
+        }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     internal static IEnumerable<string> Children(string folder)

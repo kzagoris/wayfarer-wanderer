@@ -63,7 +63,7 @@ public sealed partial class EditorWindow
         JvmLanguageClient? client = languageClients.GetValueOrDefault("java");
         IReadOnlyList<JavaImportProblem> problems = client?.JavaImportProblems ?? javaImportCarryOver.Problems;
         JdtlsInstall? install = client?.JdtlsInstall ?? JdtlsInstalls.Find();
-        return JavaImportAdvice.For(model, problems, install);
+        return JavaImportAdvice.For(model, problems, install) ?? JavaImportAdvice.Older(install, JdtlsInstalls.Preference.Choice);
     }
 
     /// <summary>The prompt Ask an Agent copies for the advice given now.</summary>
@@ -91,6 +91,8 @@ public sealed partial class EditorWindow
         }
         JavaAdviceTitle.Text = advice.Title;
         JavaAdviceText.Text = advice.Explanation;
+        // Nothing failed that an agent could look into.
+        AskAgentButton.IsVisible = JavaAdviceDetailsButton.IsVisible = !advice.OlderOnly;
         UseWayfarerJdtlsButton.IsVisible = advice.OfferWayfarerServer || advice.RetryHelps;
         UseWayfarerJdtlsButton.IsEnabled = !switchingJavaServer && !retryingJavaImport && serverDownload is null;
         UseWayfarerJdtlsButton.Content = switchingJavaServer ? "Switching…"

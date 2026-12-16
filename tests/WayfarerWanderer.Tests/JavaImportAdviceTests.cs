@@ -48,6 +48,21 @@ public sealed class JavaImportAdviceTests
         finally { TestFolders.Delete(folder); }
     }
 
+    [Fact]
+    public void AnOlderServerThatWasOnlyFoundIsOfferedWayfarers()
+    {
+        JdtlsInstall code = new(@"C:\code\server", JdtlsSource.VsCode, new(1, 49, 0), "1.45.0");
+        JavaImportAdvice advice = JavaImportAdvice.Older(code, JavaLanguageServerChoice.Automatic)!;
+        Assert.True(advice.OfferWayfarerServer && advice.OlderOnly);
+        Assert.Contains("JDT LS 1.49.0 from VS Code's redhat.java 1.45.0", advice.Explanation, StringComparison.Ordinal);
+        Assert.NotNull(JavaImportAdvice.Older(code with { Source = JdtlsSource.Wayfarer }, JavaLanguageServerChoice.Automatic));
+        // One the person asked for, in Settings or by the variable, and one as new.
+        Assert.Null(JavaImportAdvice.Older(code, JavaLanguageServerChoice.VsCode));
+        Assert.Null(JavaImportAdvice.Older(code with { Source = JdtlsSource.Variable }, JavaLanguageServerChoice.Automatic));
+        Assert.Null(JavaImportAdvice.Older(code with { Version = JavaImportAdvice.WayfarerServer }, JavaLanguageServerChoice.Automatic));
+        Assert.Null(JavaImportAdvice.Older(null, JavaLanguageServerChoice.Automatic));
+    }
+
     private JavaImportProblem TooOld(int java, int newest) =>
         new(root, $"untitled2 is compiled as Java {java}, and the Java language server knows Java up to {newest}.", "", new ServerTooOldForJava(java, newest));
 

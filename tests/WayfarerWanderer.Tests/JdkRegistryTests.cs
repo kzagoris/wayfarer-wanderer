@@ -10,6 +10,50 @@ public sealed class JdkRegistryTests : IDisposable
 
     public void Dispose() => TestFolders.Delete(root);
 
+    /// <summary>An agent's headless Wayfarer has the person's JDKs and choices, and leaves their files as they are.</summary>
+    [Fact]
+    public void AnEnvironmentThatKeepsNothingReadsTheTableAndWritesNone()
+    {
+        string state = Path.Combine(root, "state"), project = Path.Combine(root, "project");
+        JdkEnvironment person = JdkEnvironment.In(state);
+        Jdk kept = person.Registry.Add(FakeJdk("a", "21.0.5", "Eclipse Adoptium"), "work");
+        person.Choices.Choose(project, "work");
+        Dictionary<string, string> before = Files();
+
+        JdkEnvironment agent = JdkEnvironment.In(state, keeps: false);
+        Assert.Equal(kept.Home, agent.ResolveProject(project)?.Home);
+        Jdk added = agent.Registry.Add(FakeJdk("b", "25.0.1", "BellSoft"), "theirs");
+        agent.Choices.Choose(project, "theirs");
+        agent.ToolingName = "theirs";
+        Assert.Equal(added.Home, agent.ResolveProject(project)?.Home);
+        Assert.Equal(before, Files());
+        // With no state yet, none is made.
+        Directory.Delete(state, recursive: true);
+        JdkEnvironment.In(state, keeps: false).Choices.Choose(project, "theirs");
+        Assert.False(Directory.Exists(state));
+
+        Dictionary<string, string> Files() => Directory.GetFiles(state).ToDictionary(file => file, File.ReadAllText);
+    }
+
+    /// <summary>mise's, asdf's and scoop's java on PATH stands in a folder of shims: the JDK is the one it starts.</summary>
+    [Fact]
+    public void AShimsHomeIsThatOfTheJdkItStarts()
+    {
+        ToolingJvm real = JdkEnvironment.Current.FindTooling();
+        Assert.Equal(real.Home, JdkScanner.HomeOf(real.Java), Passenger.Core.PathNames.Comparer);
+        string shims = Directory.CreateDirectory(Path.Combine(root, "tools", "shims")).FullName;
+        string Shim(string name, string windows, string shell)
+        {
+            string file = Path.Combine(shims, OperatingSystem.IsWindows() ? name + ".cmd" : name);
+            File.WriteAllText(file, OperatingSystem.IsWindows() ? $"@{windows}\r\n" : $"#!/bin/sh\n{shell}\n");
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            return file;
+        }
+        Assert.Equal(real.Home, JdkScanner.HomeOf(Shim("java", $"\"{real.Java}\" %*", $"exec \"{real.Java}\" \"$@\"")), Passenger.Core.PathNames.Comparer);
+        // One with no version chosen says so and starts nothing.
+        Assert.Null(JdkScanner.HomeOf(Shim("none", "exit /b 1", "exit 1")));
+    }
+
     [Fact]
     public void KeptJdksAreNamedAsIntelliJSuggestsAndSurviveARestart()
     {

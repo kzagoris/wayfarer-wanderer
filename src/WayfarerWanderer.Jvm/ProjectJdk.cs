@@ -279,9 +279,10 @@ public sealed class ProjectJdkChoices
     private List<Choice> choices;
 
     /// <param name="file">Where the choices are saved; null keeps them in memory only.</param>
-    public ProjectJdkChoices(string? file)
+    /// <param name="keeps">Whether a choice made is saved there; false reads the file and keeps what is chosen in memory.</param>
+    public ProjectJdkChoices(string? file, bool keeps = true)
     {
-        File = file;
+        File = keeps ? file : null;
         choices = Load(file);
     }
 

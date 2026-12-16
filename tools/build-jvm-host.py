@@ -40,7 +40,9 @@ def java_home() -> Path:
         candidates.append(Path(os.environ["JAVA_HOME"]))
     on_path = shutil.which("java")
     if on_path:
-        candidates.append(Path(on_path).resolve().parent.parent)
+        home = Path(on_path).resolve().parent.parent
+        # A version manager's shim (mise, asdf, scoop) stands in no JDK: the Java it starts says where its home is.
+        candidates.append(home if release_feature(home) is not None else said_home(on_path) or home)
     for home in candidates:
         feature = release_feature(home)
         if feature is not None and feature >= MINIMUM_JAVA and has_javac(home):
@@ -48,6 +50,15 @@ def java_home() -> Path:
     named = ", ".join(f"{home} (Java {release_feature(home) or '?'})" for home in candidates) or "none"
     sys.exit(f"build-jvm-host: the JVM project host needs a JDK {MINIMUM_JAVA} or later to build; found {named}. "
              "Set JAVA_HOME to one, or build with -p:WayfarerSkipJvmHost=true.")
+
+
+def said_home(java: str) -> Path | None:
+    try:
+        said = subprocess.run([java, "-XshowSettings:properties", "-version"], capture_output=True, text=True, errors="replace", timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    match = re.search(r"^\s*java\.home = (.+?)\s*$", said.stderr + "\n" + said.stdout, re.MULTILINE)
+    return Path(match.group(1)) if match else None
 
 
 def release_feature(home: Path) -> int | None:

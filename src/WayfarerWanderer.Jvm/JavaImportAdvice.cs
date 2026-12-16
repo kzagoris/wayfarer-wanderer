@@ -13,6 +13,20 @@ public sealed record JavaImportAdvice(string Key, string Title, string Explanati
     /// build's Java.</summary>
     public bool RetryHelps { get; init; }
 
+    /// <summary>Whether nothing is known to be wrong: the server is only older than the one Wayfarer is made for.</summary>
+    public bool OlderOnly { get; init; }
+
+    /// <summary>The advice where the one JDT LS found on the machine is older than <see cref="WayfarerServer"/>: VS Code's, or
+    /// Wayfarer's from before an update. Null for a newer one, and for one the person chose.</summary>
+    public static JavaImportAdvice? Older(JdtlsInstall? install, JavaLanguageServerChoice choice)
+    {
+        if (choice != JavaLanguageServerChoice.Automatic || install is not { Source: JdtlsSource.VsCode or JdtlsSource.Wayfarer, Version: { } version }
+            || version >= WayfarerServer) return null;
+        string said = $"Java code intelligence runs on {install.Description}, the newest found here. This Wayfarer is made for JDT LS {WayfarerServer}: "
+            + "an older one may report errors that the build does not have.";
+        return new($"older:{install.Home}", "The Java language server is an older one", said, true, null, new JavaImportProblem(null, said, said), install) { OlderOnly = true };
+    }
+
     /// <summary>The JDT LS Wayfarer downloads into its own folder.</summary>
     public static Version WayfarerServer { get; } = Version.Parse(LanguageServerCatalogue.JdtlsVersion);
 

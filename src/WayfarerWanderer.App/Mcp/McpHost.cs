@@ -264,6 +264,8 @@ public static class McpHost
 
         bool startServers = StartsLanguageServer;
         WorkspaceTrust.TrustEverything();
+        // The person's JDKs, as their own window has them; what an agent adds is this run's alone.
+        WayfarerWanderer.Jvm.JdkEnvironment.Current = WayfarerWanderer.Jvm.JdkEnvironment.In(Shell.State.StateStore.DefaultRoot, keeps: false);
 
         using CancellationTokenSource done = new();
         TaskCompletionSource<(EditorWindow Window, WayfarerTools Tools)> ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -391,6 +393,8 @@ public static class McpHost
         EditorApplication.StandsStill = true;
         Stream input = Console.OpenStandardInput();
         WorkspaceTrust.TrustEverything();
+        // The person's JDKs, as their own window has them; what an agent adds is this run's alone.
+        WayfarerWanderer.Jvm.JdkEnvironment.Current = WayfarerWanderer.Jvm.JdkEnvironment.In(Shell.State.StateStore.DefaultRoot, keeps: false);
         Program.BuildAvaloniaApp()
             .UseHeadless(new Avalonia.Headless.AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
             .SetupWithoutStarting();
