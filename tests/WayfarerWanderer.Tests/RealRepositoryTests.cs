@@ -66,9 +66,10 @@ public sealed class RealRepositoryTests(ITestOutputHelper said)
                 catch (Exception failure) when (!cancel.IsCancellationRequested) { report["kotlinProblem"] = failure.Message; }
                 report["kotlinSeconds"] = Seconds(clock);
             }
-            long peak = await SettledAsync(java, cancel);
+            (long peak, bool settled) = await SettledAsync(java, cancel);
             report["diagnosticsSeconds"] = Seconds(clock);
             report["beforeBuild"] = Counted(java, root);
+            report["settledBeforeBuild"] = settled;
             report["importProblems"] = java.JavaImportProblems.Select(problem => problem.Summary).ToArray();
             report["writtenToTheTree"] = Intruders(root).Except(before).Select(path => Path.GetRelativePath(root, path)).Take(20).ToArray();
             Write(results, repository, report);
@@ -80,7 +81,9 @@ public sealed class RealRepositoryTests(ITestOutputHelper said)
             if (built.ExitCode != 0) report["buildSaid"] = built.Output.TakeLast(30).Select(line => line.Line).ToArray();
             clock.Restart();
             await java.TakeGeneratedSourcesAsync(cancel);
-            peak = Math.Max(peak, await SettledAsync(java, cancel));
+            (long later, settled) = await SettledAsync(java, cancel);
+            peak = Math.Max(peak, later);
+            report["settledAfterBuild"] = settled;
             report["afterBuildSeconds"] = Seconds(clock);
             (int errors, object counted) = (Errors(java).Count(), Counted(java, root));
             report["afterBuild"] = counted;
@@ -106,8 +109,10 @@ public sealed class RealRepositoryTests(ITestOutputHelper said)
     }
 
     /// <summary>Waits until the server has worked itself out: no diagnostics published and next to no processor time used for
-    /// 15 seconds together. "Ready" comes before its build and the diagnostics of it. Returns the most memory it held.</summary>
-    private static async Task<long> SettledAsync(JvmLanguageClient java, CancellationToken cancel)
+    /// 15 seconds together. "Ready" comes before its build and the diagnostics of it. One still at work after 40 minutes
+    /// is left to it: its counts are then a moment's, to be compared with another's of the same time. Returns the most memory it
+    /// held, and whether it was done.</summary>
+    private static async Task<(long Peak, bool Settled)> SettledAsync(JvmLanguageClient java, CancellationToken cancel)
     {
         long heard = Stopwatch.GetTimestamp();
         void Heard(string path, int? version, IReadOnlyList<JvmDiagnostic> problems) => Volatile.Write(ref heard, Stopwatch.GetTimestamp());
@@ -116,9 +121,10 @@ public sealed class RealRepositoryTests(ITestOutputHelper said)
         {
             using Process server = Process.GetProcessById(java.ServerProcessId ?? throw new InvalidOperationException("The Java server has no process."));
             TimeSpan used = server.TotalProcessorTime;
-            for (int looks = 0, quiet = 0; quiet < 3; looks++)
+            Stopwatch clock = Stopwatch.StartNew();
+            int quiet = 0;
+            while (quiet < 3 && clock.Elapsed < TimeSpan.FromMinutes(40))
             {
-                Assert.True(looks < 720, "The Java server never settled.");
                 await Wait.ForAsync(TimeSpan.FromSeconds(5), "for the Java server to work itself out", cancel);
                 Assert.False(java.HasExited, "The Java server ended.");
                 server.Refresh();
@@ -127,7 +133,7 @@ public sealed class RealRepositoryTests(ITestOutputHelper said)
                 quiet = idle ? quiet + 1 : 0;
                 used = now;
             }
-            return server.PeakWorkingSet64;
+            return (server.PeakWorkingSet64, quiet == 3);
         }
         finally { java.DiagnosticsChanged -= Heard; }
     }
