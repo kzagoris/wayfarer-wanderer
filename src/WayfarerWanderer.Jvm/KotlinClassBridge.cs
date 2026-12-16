@@ -143,8 +143,9 @@ public sealed class KotlinClassBridge : IDisposable
 
             // JDT LS may still be importing; wait until every module project exists.
             await java.WaitUntilReadyAsync(cancel).ConfigureAwait(false);
-            IReadOnlyList<string> attached = [];
-            for (int attempt = 0; attempt < 30; attempt++)
+            IReadOnlyList<string> attached = JvmLanguageClient.OwnImport
+                ? await java.TakeKotlinClassesAsync(arguments.Chunk(2).ToDictionary(pair => pair[0], pair => pair[1], PathNames.Comparer), cancel).ConfigureAwait(false) : [];
+            for (int attempt = 0; !JvmLanguageClient.OwnImport && attempt < 30; attempt++)
             {
                 var reply = await java.RequestAsync("workspace/executeCommand", new { command = Command, arguments }, cancel).ConfigureAwait(false);
                 attached = [.. reply.EnumerateArray().Select(root => root.GetString()!)];

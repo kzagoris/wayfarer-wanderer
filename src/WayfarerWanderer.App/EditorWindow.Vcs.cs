@@ -92,6 +92,10 @@ public sealed partial class EditorWindow
                 treeOverflow = false;
             }
             IdeErrors.Observe(Vcs.FolderChangedAsync(gitMoved: false, paths));
+            if (languageClients.GetValueOrDefault("java") is { HasExited: false } java)
+            {
+                UnawaitedWork.Observe(java.FilesChangedAsync(paths, sentSources.ContainsKey, semanticLifetime.Token));
+            }
         }));
         Vcs.SaveFirst = SaveAllFirstAsync;
         Vcs.WhyNotRemoveElsewhere = WhyNotRemoveWorktree;

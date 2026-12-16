@@ -149,7 +149,8 @@ public sealed partial class EditorWindow
         ForgetConsoleLinks();
         CancellationToken token = semanticLifetime.Token;
         bool reloadJava = !retryingJavaImport && !restartJava;
-        bool freshJava = restartJava || reloadJava && languageClients.TryGetValue("java", out var java) && java.JavaImportProblems.Count > 0;
+        languageClients.TryGetValue("java", out var java);
+        bool freshJava = restartJava || reloadJava && java is not null && (java.JavaImportProblems.Count > 0 || java.NeedsRestartFor(snapshot));
         foreach (var (language, client) in languageClients)
             if (!client.HasExited && (language != "java" || reloadJava && !freshJava))
                 UnawaitedWork.Observe(client.ReloadModelAsync(snapshot, token));
@@ -472,7 +473,13 @@ public sealed partial class EditorWindow
                         UnawaitedWork.Observe(client.PushConfigurationAsync(now, lifetime));
                     }
                 }
-                if (language == "java") javaImportCarryOver.Clear();
+                if (language == "java")
+                {
+                    javaImportCarryOver.Clear();
+                    // A project imported again while the server started: it was told of the one before.
+                    if (Session?.Snapshot is { } latest && !ReferenceEquals(latest, client.Snapshot))
+                        UnawaitedWork.Observe(client.ReloadModelAsync(latest, lifetime));
+                }
                 ClearMissingLanguageServer(language);
                 client.StatusChanged += () => Shell.UiThread.Post(() =>
                 {

@@ -14,8 +14,12 @@ internal static class JdtlsKotlinBundle
     public static string Cache =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "wayfarer", "jdtls-bundles");
 
+    /// <summary>Why the extension cannot be built, for a test of what then happens; null builds it.</summary>
+    internal static string? Broken { get; set; }
+
     public static async Task<string> EnsureAsync(string jdtHome, CancellationToken cancel)
     {
+        if (Broken is { } broken) throw new InvalidOperationException(broken);
         string source = Path.Combine(AppContext.BaseDirectory, "Jdtls");
         string plugins = Path.Combine(jdtHome, "plugins");
         string core = Directory.GetFiles(plugins, "org.eclipse.jdt.ls.core_*.jar").Single();

@@ -48,6 +48,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         folders = [new { uri = new Uri(root).AbsoluteUri, name = Path.GetFileName(root) }];
         // Servers that never wait for readiness must not leave its failure unobserved.
         ready.Task.ContinueWith(task => _ = task.Exception, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
+        serving.Task.ContinueWith(task => _ = task.Exception, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
         transport.Received += OnMessage;
         transport.ErrorLine += OnErrorLine;
         transport.Ended += OnEnded;
@@ -99,7 +100,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
                 {
                     bundleProblem = "Java cannot see Kotlin classes: " + error.Message;
                 }
-                if (!ownsState && bundles.Length > 0 && snapshot is null or { BuildSystem: JvmBuildSystem.Maven })
+                if (!ownsState && bundles.Length > 0 && !OwnImport && snapshot is null or { BuildSystem: JvmBuildSystem.Maven })
                 {
                     ImportAgainForOwnOutput(state);
                 }
@@ -110,7 +111,8 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             ProcessLanguageTransport transport = new(process, language == "kotlin" ? "Kotlin language server" : "Java language server");
             client = new(transport, state, ownsState, stateLock, root, language, snapshot, previousJavaProblems, formatterChoice)
             {
-                BundleProblem = bundleProblem, bundles = bundles,
+                BundleProblem = bundleProblem, bundles = bundles, OwnsModel = OwnImport && language == "java",
+                lombok = language == "java" ? JdtlsLombok.Jar(snapshot, JdtlsLombok.Bundled()) : null,
                 JdtlsInstall = language == "java" ? JdtlsInstalls.Find() : null,
             };
             object initializationOptions = client.configuration.Init(bundles);
@@ -177,7 +179,8 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             client.ResolvesInlayHints = hints.ValueKind == JsonValueKind.Object
                 && hints.TryGetProperty("resolveProvider", out JsonElement resolves) && resolves.ValueKind == JsonValueKind.True;
             await client.NotifyAsync("initialized", new { }, cancel).ConfigureAwait(false);
-            client.ReferModules();
+            if (client.OwnsModel) await client.StartModelAsync(cancel).ConfigureAwait(false);
+            else client.ReferModules();
             return client;
         }
         catch (Exception error)
@@ -425,6 +428,11 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     public async Task ReloadModelAsync(WorkspaceSnapshot next, CancellationToken cancel)
     {
         snapshot = next;
+        if (OwnsModel)
+        {
+            await PublishModelAsync(cancel).ConfigureAwait(false);
+            return;
+        }
         configuration = new(next, language, formatterChoice: formatterChoice);
         (string? sentUrl, string? sentProfile, _) = configuration.FormatterNow();
         javaImport?.BeginAttempt(next);
@@ -483,11 +491,16 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     /// wrote them names (<c>Jdtls/GeneratedSources.java</c>). Where that fails Java goes on without them.</summary>
     public async Task TakeGeneratedSourcesAsync(CancellationToken cancel = default)
     {
-        if (language != "java" || bundles.Length == 0 || snapshot is not { BuildSystem: JvmBuildSystem.Maven }) return;
+        if (language != "java" || !OwnsModel && (bundles.Length == 0 || snapshot is not { BuildSystem: JvmBuildSystem.Maven })) return;
         try
         {
             using CancellationTokenSource either = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancel);
             await WaitUntilReadyAsync(either.Token).ConfigureAwait(false);
+            if (OwnsModel)
+            {
+                await PublishModelAsync(either.Token).ConfigureAwait(false);
+                return;
+            }
             await RequestAsync("workspace/executeCommand",
                 new { command = "wayfarer.generatedSources", arguments = Array.Empty<string>() }, either.Token).ConfigureAwait(false);
         }
@@ -587,7 +600,10 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         }
     }
 
-    public async Task<JsonElement> RequestAsync(string method, object parameters, CancellationToken cancel)
+    public Task<JsonElement> RequestAsync(string method, object parameters, CancellationToken cancel) =>
+        RequestAsync(method, parameters, cancel, TimeSpan.FromMinutes(3));
+
+    private async Task<JsonElement> RequestAsync(string method, object parameters, CancellationToken cancel, TimeSpan limit)
     {
         int id = Interlocked.Increment(ref nextId);
         TaskCompletionSource<JsonElement> answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -596,7 +612,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         {
             if (HasExited) throw new IOException("Language server exited. " + lastError);
             await SendAsync(new { jsonrpc = "2.0", id, method, @params = parameters }, cancel).ConfigureAwait(false);
-            return await answer.Task.WaitAsync(TimeSpan.FromMinutes(3), cancel).ConfigureAwait(false);
+            return await answer.Task.WaitAsync(limit, cancel).ConfigureAwait(false);
         }
         finally { pending.TryRemove(id, out _); }
     }
@@ -743,6 +759,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     {
         if (Interlocked.Exchange(ref ended, 1) != 0) return;
         ready.TrySetException(error);
+        serving.TrySetException(error);
         StatusChanged?.Invoke();
         foreach (var answer in pending.Values)
             answer.TrySetException(error);
@@ -767,7 +784,12 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
                         string? status = JdtImportHealth.String(said, "type");
                         if (JdtImportHealth.String(said, "message") is { Length: > 0 } text)
                             Status = text;
-                        if (status is "ServiceReady" or "Started")
+                        // Started comes before JDT LS has removed the Java nature of projects with no classpath yet.
+                        if (OwnsModel)
+                        {
+                            if (status is "ServiceReady") serving.TrySetResult();
+                        }
+                        else if (status is "ServiceReady" or "Started")
                         {
                             ready.TrySetResult();
                             CheckJavaImportRecovery();

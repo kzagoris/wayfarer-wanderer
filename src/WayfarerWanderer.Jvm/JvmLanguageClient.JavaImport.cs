@@ -6,7 +6,7 @@ public sealed partial class JvmLanguageClient
 {
     private readonly JdtImportHealth? javaImport;
 
-    public IReadOnlyList<JavaImportProblem> JavaImportProblems => javaImport?.Problems ?? [];
+    public IReadOnlyList<JavaImportProblem> JavaImportProblems => OwnsModel ? modelProblems : javaImport?.Problems ?? [];
 
     /// <summary>The JDT LS this client started, read when it started; null for another language's server.</summary>
     public JdtlsInstall? JdtlsInstall { get; private set; }
@@ -14,7 +14,8 @@ public sealed partial class JvmLanguageClient
     /// <summary>JDT LS's own log, which holds every entry it forwarded and those it did not; null for another server.</summary>
     public string? ServerLogPath => language == "java" && state is { } workspace ? Path.Combine(workspace, "workspace", ".metadata", ".log") : null;
 
-    public JavaImportProblem? JavaImportProblemFor(string path) => javaImport?.ProblemFor(path);
+    public JavaImportProblem? JavaImportProblemFor(string path) =>
+        OwnsModel ? snapshot is { } current ? JdtImportHealth.ForPath(current, modelProblems, path) : null : javaImport?.ProblemFor(path);
 
     public static JavaImportProblem? JavaImportProblemFor(
         WorkspaceSnapshot snapshot, string path, IReadOnlyList<JavaImportProblem> problems) =>

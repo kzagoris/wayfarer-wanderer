@@ -1,0 +1,333 @@
+using System.Diagnostics;
+using Passenger.Core;
+using WayfarerWanderer.Jvm;
+
+namespace WayfarerWanderer.Tests;
+
+/// <summary>The Java server's projects as Wayfarer makes them of its own import: what each source set sees, and that nothing
+/// the server writes reaches the user's tree.</summary>
+[Collection(JvmTrustCollection.Name)]
+public sealed class JavaModelTests
+{
+    private const string NoServer = "JDT LS is not installed (VS Code redhat.java or WAYFARER_JDTLS_HOME).";
+
+    /// <summary>A project on disk and the snapshot an import of it would give, made by hand: no build tool runs.</summary>
+    private sealed class Made : IAsyncDisposable
+    {
+        private static readonly JvmToolchain Jdk = new(JdkEnvironment.Current.FindTooling().Home, 21, null);
+
+        public string Root { get; } = TestFolders.Create("wayfarer java model ");
+
+        public List<JvmModule> Modules { get; } = [];
+
+        public string State { get; } = TestFolders.Create("wayfarer-java-state-");
+
+        public string Write(string path, string text)
+        {
+            string full = Path.GetFullPath(Path.Combine(Root, path));
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            File.WriteAllText(full, text);
+            return full;
+        }
+
+        /// <summary>A module of Maven's layout; its sets' classpaths name other sets (<c>core:main</c>) or files, those only
+        /// run with after a <c>~</c>.</summary>
+        public void Module(string name, string[] main, string[]? test = null, JvmCompilerSettings? compiler = null, JvmCompilerSettings? testCompiler = null)
+        {
+            string at = Path.Combine(Root, name);
+            JvmSourceSet Set(string set, string[] uses, JvmCompilerSettings? settings)
+            {
+                bool isTest = set == "test";
+                JvmClasspathEntry Entry(string use) => use.Contains(':') && !Path.IsPathRooted(use) ? new(Output(use), null, use) : new(use, null, null);
+                return new JvmSourceSet($"{name}:{set}", set, isTest, [new(Path.Combine(at, "src", set, "java"), isTest ? JvmSourceKind.TestJava : JvmSourceKind.MainJava)],
+                    [Output($"{name}:{set}")], [.. uses.Where(use => use[0] != '~').Select(Entry)], [.. uses.Select(use => Entry(use.TrimStart('~')))])
+                { Compiler = settings ?? new JvmCompilerSettings { Release = 17 } };
+            }
+            JvmSourceSet[] sets = [Set("main", main, compiler), Set("test", test ?? [], testCompiler)];
+            Modules.RemoveAll(module => module.Id == name);
+            Modules.Add(new JvmModule(name, name, at, [.. sets.SelectMany(set => set.Roots)], new JvmClasspath([], [], []), Jdk, Jdk, Jdk, [], []) { SourceSets = sets });
+        }
+
+        private string Output(string set) => Path.Combine(Root, set.Split(':')[0], "target", set.EndsWith(":test", StringComparison.Ordinal) ? "test-classes" : "classes");
+
+        public WorkspaceSnapshot Snapshot(long generation = 1) =>
+            new(generation, Root, JvmBuildSystem.Maven, Path.Combine(Root, "pom.xml"), Jdk, [.. Modules]);
+
+        public Task<JvmLanguageClient> StartAsync(string? state = null)
+        {
+            WorkspaceTrust.Trust(Root);
+            return JvmLanguageClient.StartAsync(Root, "java", TestContext.Current.CancellationToken, Snapshot(), state ?? State);
+        }
+
+        public Dictionary<string, string> Files() => Directory.EnumerateFiles(Root, "*", SearchOption.AllDirectories)
+            .ToDictionary(path => Path.GetRelativePath(Root, path), path => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path))));
+
+        public ValueTask DisposeAsync()
+        {
+            WorkspaceTrust.TakeBack(Root);
+            TestFolders.Delete(Root);
+            TestFolders.Delete(State);
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private static string[] Errors(JvmLanguageClient java) => [.. java.Diagnostics.SelectMany(file => file.Value)
+        .Where(problem => problem.Severity == JvmDiagnosticSeverity.Error).Select(problem => $"{Path.GetFileName(problem.Path)}: {problem.Message}").Order(StringComparer.Ordinal)];
+
+    /// <summary>Waits for exactly these errors, each by its start, to be every one the server has.</summary>
+    private static Task Has(JvmLanguageClient java, params string[] errors) =>
+        Wait.UntilAsync(() => Errors(java) is var now && now.Length == errors.Length && errors.Order(StringComparer.Ordinal).Zip(now).All(pair => pair.Second.StartsWith(pair.First, StringComparison.Ordinal)),
+            "the errors to be " + string.Join(" | ", errors), () => string.Join("\n", Errors(java).Concat(java.JavaImportProblems.Select(problem => problem.Details))), TimeSpan.FromMinutes(2));
+
+    [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = NoServer)]
+    public async Task EachSourceSetSeesWhatItsBuildGivesItAndTheTreeIsLeftAlone()
+    {
+        Assert.SkipUnless(JvmLanguageClient.OwnImport, "The old import is in use.");
+        await using Made made = new();
+        // A checkout that has Eclipse's own files: the server would take them for its own, and write over them.
+        made.Write("core/.project", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<projectDescription><name>theirs</name><buildSpec><buildCommand><name>org.eclipse.jdt.core.javabuilder</name></buildCommand></buildSpec><natures><nature>org.eclipse.jdt.core.javanature</nature></natures></projectDescription>\n");
+        made.Write("core/.classpath", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<classpath><classpathentry kind=\"src\" path=\"src/main/java\"/><classpathentry kind=\"output\" path=\"target/classes\"/></classpath>\n");
+        made.Write("core/.settings/org.eclipse.jdt.core.prefs", "theirs=1\n");
+        made.Write("core/target/classes/core/Api.class", "the build's");
+        string api = made.Write("core/src/main/java/core/Api.java", "package core;\n\npublic class Api {\n    public static String hi() { return \"hi\"; }\n}\n");
+        // Two modules whose tests use each other: no cycle between source sets, though there is one between modules.
+        made.Write("core/src/test/java/core/CoreFixture.java", "package core;\n\npublic class CoreFixture {\n    public static int n = gui.App.run().length();\n}\n");
+        string app = made.Write("gui/src/main/java/gui/App.java", "package gui;\n\npublic class App {\n    public static String run() { return core.Api.hi(); }\n}\n");
+        string test = made.Write("gui/src/test/java/gui/AppTest.java", "package gui;\n\nclass AppTest {\n    int n = core.CoreFixture.n;\n    String s = App.run();\n}\n");
+        made.Write("gui/src/main/java/gui/SeesTests.java", "package gui;\n\nclass SeesTests {\n    int n = core.CoreFixture.n;\n}\n");
+        // Only run with: closed to code, and there for the compiler where a class it may use extends it.
+        made.Write("hidden/src/main/java/hidden/Thing.java", "package hidden;\n\npublic class Thing { }\n");
+        made.Write("middle/src/main/java/middle/Mid.java", "package middle;\n\npublic class Mid extends hidden.Thing { }\n");
+        made.Write("gui/src/main/java/gui/Indirect.java", "package gui;\n\nclass Indirect {\n    String s = new middle.Mid().toString();\n}\n");
+        made.Write("gui/src/main/java/gui/Direct.java", "package gui;\n\nclass Direct {\n    hidden.Thing t;\n}\n");
+        made.Module("core", [], ["core:main", "gui:main"]);
+        made.Module("hidden", []);
+        made.Module("middle", ["hidden:main"]);
+        made.Module("gui", ["core:main", "middle:main", "~hidden:main"], ["gui:main", "core:main", "core:test"]);
+        Dictionary<string, string> before = made.Files();
+        string[] expected = ["Direct.java: Access restriction: The type 'Thing'", "SeesTests.java: core.CoreFixture cannot be resolved"];
+
+        await using (JvmLanguageClient java = await made.StartAsync())
+        {
+            Assert.True(java.BundleProblem is null, java.BundleProblem);
+            Assert.Empty(java.JavaImportProblems);
+            // hidden and middle have no tests on disk, and so no project for them.
+            Assert.Equal(["core.main", "core.test", "gui.main", "gui.test", "hidden.main", "middle.main"], java.ModelApplied!.Projects.Select(project => project.Name).Order(StringComparer.Ordinal));
+            Assert.Equal(6, java.ModelApplied.Created);
+            await Has(java, expected);
+
+            IReadOnlyList<JvmLocation> uses = await java.ReferencesAsync(api, 3, 26, includeDeclaration: false, TestContext.Current.CancellationToken);
+            Assert.Equal(app, Assert.Single(uses).LocalPath, PathNames.Comparer);
+            IReadOnlyList<JvmLocation> declared = await java.DefinitionLocationsAsync(test, 3, 20, TestContext.Current.CancellationToken);
+            Assert.EndsWith("CoreFixture.java", Assert.Single(declared).LocalPath, StringComparison.Ordinal);
+        }
+        Assert.Equal(before, made.Files());
+
+        // Kept, the same projects stand; changed while the server was away, the files are read again.
+        made.Write("gui/src/main/java/gui/Direct.java", "package gui;\n\nclass Direct { }\n");
+        await using (JvmLanguageClient java = await made.StartAsync())
+        {
+            Assert.Equal((0, 0, 0), (java.ModelApplied!.Created, java.ModelApplied.Changed, java.ModelApplied.Removed));
+            await Has(java, expected[1]);
+
+            // A module gone and a dependency with it.
+            made.Modules.RemoveAll(module => module.Id is "hidden" or "middle");
+            made.Module("gui", ["core:main"], ["gui:main", "core:main", "core:test"]);
+            await java.ReloadModelAsync(made.Snapshot(2), TestContext.Current.CancellationToken);
+            Assert.Equal(2, java.ModelApplied!.Removed);
+            await Has(java, "Indirect.java: middle cannot be resolved", expected[1]);
+        }
+    }
+
+    [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = NoServer)]
+    public async Task TheJdkAndModulesAreJavacs()
+    {
+        Assert.SkipUnless(JvmLanguageClient.OwnImport, "The old import is in use.");
+        await using Made made = new();
+        // javac --release 8 takes the JDK's HTTP server and hides Unsafe; without a release it has both.
+        made.Write("released/src/main/java/a/Served.java", "package a;\n\nclass Served {\n    com.sun.net.httpserver.HttpServer server;\n    sun.misc.Unsafe memory;\n}\n");
+        made.Module("released", [], compiler: new() { Release = 8 });
+        made.Write("levels/src/main/java/b/Both.java", "package b;\n\nclass Both {\n    com.sun.net.httpserver.HttpServer server;\n    sun.misc.Unsafe memory;\n}\n");
+        made.Module("levels", [], compiler: new() { Source = 8, Target = 8 });
+        // Guava's test library: its module-info.java is another compile's, for Java 9, and no part of this one.
+        made.Write("twice/src/main/java/module-info.java", "module twice { requires not.there; }\n");
+        made.Write("twice/src/main/java/c/Twice.java", "package c;\n\nclass Twice {\n    java.sql.Connection connection;\n}\n");
+        made.Module("twice", [], compiler: new() { Source = 8, Target = 8, Excludes = ["**/module-info.java"] });
+        // A named module sees what it requires; its tests, with no descriptor, everything.
+        made.Write("named/src/main/java/module-info.java", "module named { requires other; }\n");
+        made.Write("named/src/main/java/d/Named.java", "package d;\n\nclass Named {\n    e.open.Seen seen;\n    e.kept.Unseen unseen;\n    java.sql.Connection connection;\n}\n");
+        made.Write("named/src/test/java/d/NamedTest.java", "package d;\n\nclass NamedTest {\n    Named named;\n    java.sql.Connection connection;\n}\n");
+        made.Write("other/src/main/java/module-info.java", "module other { exports e.open; }\n");
+        made.Write("other/src/main/java/e/open/Seen.java", "package e.open;\n\npublic class Seen { }\n");
+        made.Write("other/src/main/java/e/kept/Unseen.java", "package e.kept;\n\npublic class Unseen { }\n");
+        made.Module("other", []);
+        made.Module("named", ["other:main"], ["named:main", "other:main"]);
+        // A package the JDK keeps to itself, opened by an argument.
+        made.Write("inside/src/main/java/f/Inside.java", "package f;\n\nclass Inside {\n    sun.nio.ch.IOUtil util;\n}\n");
+        made.Module("inside", [], compiler: new() { Source = 17, Target = 17, AddExports = ["java.base/sun.nio.ch=ALL-UNNAMED"] });
+        made.Write("outside/src/main/java/g/Outside.java", "package g;\n\nclass Outside {\n    sun.nio.ch.IOUtil util;\n}\n");
+        made.Module("outside", [], compiler: new() { Source = 17, Target = 17 });
+
+        await using JvmLanguageClient java = await made.StartAsync();
+        Assert.Empty(java.JavaImportProblems);
+        await Has(java, "Named.java: The type e.kept.Unseen is not accessible", "Named.java: The type java.sql.Connection is not accessible",
+            "Outside.java: The type sun.nio.ch.IOUtil is not accessible", "Served.java: sun.misc.Unsafe cannot be resolved");
+    }
+
+    [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = NoServer)]
+    public async Task AProcessorsTypesComeFromOnePlaceAndReachTheSetsThatUseThem()
+    {
+        Assert.SkipUnless(JvmLanguageClient.OwnImport, "The old import is in use.");
+        await using Made made = new();
+        string jar = await ProcessorAsync(made);
+        const string Uses = "package a;\n\n@make.Make\npublic class Base {\n    BaseMade made;\n}\n";
+        made.Write("live/src/main/java/a/Base.java", Uses);
+        // What an earlier build left, which would be the same type a second time.
+        made.Write("live/target/generated-sources/annotations/a/BaseMade.java", "package a;\n\npublic class BaseMade { }\n");
+        made.Write("live/target/classes/a/BaseMade.class", "the build's");
+        JvmCompilerSettings On(string module) => new()
+        {
+            Release = 17, Processing = JvmProcessing.On, ProcessorPath = [jar], ProcessorOptions = new Dictionary<string, string> { ["suffix"] = "Made" },
+            GeneratedSources = Path.Combine(made.Root, module, "target", "generated-sources", "annotations"),
+        };
+        made.Module("live", [jar], compiler: On("live"));
+        made.Write("uses/src/main/java/b/User.java", "package b;\n\nclass User {\n    a.BaseMade made;\n}\n");
+        made.Module("uses", ["live:main", jar]);
+        // Turned off in the build, and its folder the one place left.
+        made.Write("left/src/main/java/c/Left.java", "package c;\n\n@make.Make\nclass Left {\n    LeftMade made;\n}\n");
+        made.Write("left/target/generated-sources/annotations/c/LeftMade.java", "package c;\n\nclass LeftMade { }\n");
+        made.Module("left", [jar], compiler: On("left") with { Processing = JvmProcessing.Off });
+        made.Write("never/src/main/java/d/Never.java", "package d;\n\n@make.Make\nclass Never {\n    NeverMade made;\n}\n");
+        made.Module("never", [jar], compiler: On("never") with { Processing = JvmProcessing.Off });
+        Dictionary<string, string> before = made.Files();
+
+        await using JvmLanguageClient java = await made.StartAsync();
+        Assert.Empty(java.JavaImportProblems);
+        await Has(java, "Never.java: NeverMade cannot be resolved");
+        Assert.Equal(before, made.Files());
+    }
+
+    /// <summary>java-design-patterns renames every log field in a lombok.config at its root, which Lombok looks for upward from
+    /// the file itself.</summary>
+    [Fact(SkipUnless = nameof(KotlinClassBridgeTests.RunLanguageAcceptance), SkipType = typeof(KotlinClassBridgeTests),
+        Skip = "Set WAYFARER_LANGUAGE_ACCEPTANCE=1 and install JDT LS, with Lombok 1.18.38 in Maven's repository.")]
+    public async Task LombokFindsItsConfigurationAboveTheSource()
+    {
+        Assert.SkipUnless(JvmLanguageClient.OwnImport, "The old import is in use.");
+        string lombok = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".m2", "repository", "org", "projectlombok", "lombok", "1.18.38", "lombok-1.18.38.jar");
+        Assert.SkipUnless(File.Exists(lombok), $"{lombok} is not there.");
+        await using Made made = new();
+        made.Write("lombok.config", "lombok.log.fieldName = LOGGER\n");
+        made.Write("app/src/main/java/a/Logs.java", "package a;\n\n@lombok.extern.java.Log\n@lombok.Getter\nclass Logs {\n    private String name;\n"
+            + "    void say() { LOGGER.info(getName()); log.info(\"\"); }\n}\n");
+        made.Module("app", [lombok]);
+        await using JvmLanguageClient java = await made.StartAsync();
+        await Has(java, "Logs.java: log cannot be resolved");
+    }
+
+    /// <summary>What a branch switch or another program does to files the server does not watch, and the first file of a
+    /// source folder that was not there.</summary>
+    [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = NoServer)]
+    public async Task ChangesOutsideTheEditorReachTheServer()
+    {
+        Assert.SkipUnless(JvmLanguageClient.OwnImport, "The old import is in use.");
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        await using Made made = new();
+        string one = made.Write("app/src/main/java/a/One.java", "package a;\n\nclass One {\n    Two two;\n}\n");
+        made.Module("app", [], ["app:main"]);
+        await using JvmLanguageClient java = await made.StartAsync();
+        Task Told(params string[] paths) => java.FilesChangedAsync(paths, _ => false, cancel);
+        await Has(java, "One.java: Two cannot be resolved");
+
+        string two = made.Write("app/src/main/java/a/Two.java", "package a;\n\nclass Two { }\n");
+        await Told(two, Path.GetDirectoryName(two)!);
+        await Has(java);
+
+        File.Delete(two);
+        made.Write("app/src/main/java/a/One.java", "package a;\n\nclass One {\n    int n = \"\";\n    b.Three three;\n}\n");
+        await Told(two, one);
+        await Has(java, "One.java: Type mismatch", "One.java: b cannot be resolved");
+
+        // A folder moved in is one change, its files none.
+        string three = made.Write("app/src/main/java/b/Three.java", "package b;\n\npublic class Three { }\n");
+        await Told(Path.GetDirectoryName(three)!);
+        await Has(java, "One.java: Type mismatch");
+
+        string test = made.Write("app/src/test/java/a/OneTest.java", "package a;\n\nclass OneTest {\n    One one;\n    Missing missing;\n}\n");
+        await Told(test);
+        await Has(java, "One.java: Type mismatch", "OneTest.java: Missing cannot be resolved");
+        // What changed is not known: a watcher overrun by a build.
+        made.Write("app/src/main/java/a/Missing.java", "package a;\n\nclass Missing { }\n");
+        await java.FilesChangedAsync(null, _ => false, cancel);
+        await Has(java, "One.java: Type mismatch");
+    }
+
+    /// <summary>An extension that cannot load leaves a server with no projects, and the tree as it was: the server's own
+    /// import would open a committed .project, write it anew and compile into the folder it names.</summary>
+    [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = NoServer)]
+    public async Task WithoutItsExtensionTheServerImportsNothingAndSaysSo()
+    {
+        Assert.SkipUnless(JvmLanguageClient.OwnImport, "The old import is in use.");
+        await using Made made = new();
+        made.Write("app/.project", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<projectDescription><name>theirs</name><buildSpec><buildCommand><name>org.eclipse.jdt.core.javabuilder</name></buildCommand></buildSpec><natures><nature>org.eclipse.jdt.core.javanature</nature></natures></projectDescription>\n");
+        made.Write("app/.classpath", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<classpath><classpathentry kind=\"src\" path=\"src/main/java\"/><classpathentry kind=\"con\" path=\"org.eclipse.jdt.launching.JRE_CONTAINER\"/><classpathentry kind=\"output\" path=\"target/classes\"/></classpath>\n");
+        string one = made.Write("app/src/main/java/a/One.java", "package a;\n\nclass One { }\n");
+        made.Module("app", []);
+        Dictionary<string, string> before = made.Files();
+        JdtlsKotlinBundle.Broken = "broken for a test";
+        try
+        {
+            await using JvmLanguageClient java = await made.StartAsync();
+            Assert.True(java.IsReady);
+            Assert.Contains("extension", Assert.Single(java.JavaImportProblems).Summary, StringComparison.Ordinal);
+            Assert.NotNull(java.JavaImportProblemFor(one));
+            await Wait.ForAsync(TimeSpan.FromSeconds(8), "for a build the server must not start");
+            Assert.Equal(before, made.Files());
+        }
+        finally { JdtlsKotlinBundle.Broken = null; }
+    }
+
+    /// <summary>A jar of an annotation and the processor that makes a class for each use of it.</summary>
+    private static async Task<string> ProcessorAsync(Made made)
+    {
+        string home = JdkEnvironment.Current.FindTooling().Home, work = Path.Combine(made.State, "processor"), classes = Path.Combine(work, "classes");
+        Directory.CreateDirectory(Path.Combine(classes, "META-INF", "services"));
+        await File.WriteAllTextAsync(Path.Combine(work, "Make.java"), "package make;\n\npublic @interface Make { }\n");
+        await File.WriteAllTextAsync(Path.Combine(work, "Maker.java"), """
+            package make;
+
+            import java.io.Writer;
+            import java.util.Set;
+            import javax.annotation.processing.*;
+            import javax.lang.model.SourceVersion;
+            import javax.lang.model.element.*;
+
+            @SupportedAnnotationTypes("make.Make")
+            @SupportedOptions("suffix")
+            public class Maker extends AbstractProcessor {
+                @Override public SourceVersion getSupportedSourceVersion() { return SourceVersion.latest(); }
+                @Override public boolean process(Set<? extends TypeElement> annotations, RoundEnvironment round) {
+                    for (Element type : round.getElementsAnnotatedWith(Make.class)) {
+                        String name = type.getSimpleName() + processingEnv.getOptions().get("suffix");
+                        String in = processingEnv.getElementUtils().getPackageOf(type).getQualifiedName().toString();
+                        try (Writer out = processingEnv.getFiler().createSourceFile(in + "." + name, type).openWriter()) {
+                            out.write("package " + in + "; public class " + name + " { }");
+                        } catch (java.io.IOException failed) {
+                            throw new IllegalStateException(failed);
+                        }
+                    }
+                    return true;
+                }
+            }
+            """);
+        await File.WriteAllTextAsync(Path.Combine(classes, "META-INF", "services", "javax.annotation.processing.Processor"), "make.Maker\n");
+        string jar = Path.Combine(work, "make.jar");
+        foreach ((string tool, string[] arguments) in new (string, string[])[]
+            { ("javac", ["-proc:none", "--release", "17", "-d", classes, "Make.java", "Maker.java"]), ("jar", ["--create", "--file", jar, "-C", classes, "."]) })
+        {
+            ProcessResult ran = await new ChildProcessRunner().RunAsync(ChildProcesses.Command(Path.Combine(home, "bin", OperatingSystem.IsWindows() ? tool + ".exe" : tool), arguments, work));
+            Assert.True(ran.ExitCode == 0, string.Join("\n", ran.Output.Select(line => line.Line)));
+        }
+        return jar;
+    }
+}

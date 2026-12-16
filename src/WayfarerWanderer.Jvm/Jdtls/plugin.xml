@@ -2,6 +2,9 @@
 <?eclipse version="3.4"?>
 <plugin>
    <extension point="org.eclipse.jdt.ls.core.delegateCommandHandler">
+      <delegateCommandHandler class="wayfarer.jdtls.WorkspaceModel">
+         <command id="wayfarer.applyWorkspaceModel"/>
+      </delegateCommandHandler>
       <delegateCommandHandler class="wayfarer.jdtls.KotlinClassFolders">
          <command id="wayfarer.kotlinClassFolders"/>
       </delegateCommandHandler>
@@ -11,6 +14,14 @@
       <delegateCommandHandler class="wayfarer.jdtls.GeneratedSources">
          <command id="wayfarer.generatedSources"/>
       </delegateCommandHandler>
+   </extension>
+   <extension point="org.eclipse.jdt.ls.core.buildSupport">
+      <buildSupport id="wayfarerBuildSupport" order="100" class="wayfarer.jdtls.WayfarerBuildSupport"/>
+   </extension>
+   <extension id="project" name="Wayfarer project" point="org.eclipse.core.resources.natures">
+      <runtime>
+         <run class="wayfarer.jdtls.WayfarerNature"/>
+      </runtime>
    </extension>
    <extension point="org.eclipse.m2e.core.projectConfigurators">
       <configurator

@@ -93,11 +93,15 @@ public sealed partial class EditorWindow
     /// <summary>The shown file's latest diagnostics, while some of them wait for typing to pause.</summary>
     private (string Path, int? Version, IReadOnlyList<JvmDiagnostic> List)? heldDiagnostics;
 
-    private void FollowDiagnostics(JvmLanguageClient client) =>
+    private void FollowDiagnostics(JvmLanguageClient client)
+    {
         client.DiagnosticsChanged += (path, version, list) => UiThread.Post(() =>
         {
             if (languageClients.ContainsValue(client)) ApplyDiagnostics(path, list, version);
         });
+        // What it published while it started, before anyone listened.
+        foreach ((string path, IReadOnlyList<JvmDiagnostic> list) in client.Diagnostics) ApplyDiagnostics(path, list, null);
+    }
 
     /// <summary>Whether some of the shown file's diagnostics wait for typing to pause.</summary>
     public bool HoldsDiagnostics => heldDiagnostics is not null;

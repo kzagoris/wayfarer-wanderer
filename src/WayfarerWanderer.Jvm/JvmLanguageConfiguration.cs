@@ -135,6 +135,9 @@ public sealed class JvmLanguageConfiguration
     /// server reads at startup. The Kotlin server reads its settings only through <see cref="Section"/>.</summary>
     public object Init(string[] bundles) => language == "kotlin"
         ? new { bundles }
+        // Wayfarer's extension makes the projects. Left to itself the server imports what it finds, and should the extension
+        // not load that is a repository's own .project: it would be rewritten, and compiled into the folder it names.
+        : JvmLanguageClient.OwnImport ? new { bundles, settings = Document(), extendedClientCapabilities = new { skipProjectConfiguration = true } }
         : new { bundles, settings = Document() };
 
     /// <summary>The settings document as <c>workspace/didChangeConfiguration</c> carries it.
@@ -151,6 +154,10 @@ public sealed class JvmLanguageConfiguration
 
     private object? Jdt(string? section, IReadOnlyList<Jdk>? jdks) => section switch
     {
+        "java.import.gradle.enabled" or "java.import.maven.enabled" when JvmLanguageClient.OwnImport => false,
+        _ when JvmLanguageClient.OwnImport && section is { } asked
+            && (asked.StartsWith("java.import.", StringComparison.Ordinal) || asked.StartsWith("java.project.", StringComparison.Ordinal)
+                || asked == "java.configuration.runtimes") => null,
         "java.import.gradle.enabled" => ImportsWith(JvmBuildSystem.Gradle),
         "java.import.maven.enabled" => ImportsWith(JvmBuildSystem.Maven),
         "java.import.gradle.java.home" => GradleJavaHome(),
@@ -177,7 +184,9 @@ public sealed class JvmLanguageConfiguration
     private object Java(IReadOnlyList<Jdk>? jdks)
     {
         Dictionary<string, object?> java = [];
-        switch (snapshot)
+        if (JvmLanguageClient.OwnImport)
+            java["import"] = new { gradle = new { enabled = false }, maven = new { enabled = false } };
+        else switch (snapshot)
         {
             case { BuildSystem: JvmBuildSystem.Idea }:
                 java["project"] = new

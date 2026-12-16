@@ -64,6 +64,7 @@ public sealed class RealRepositoryTests(ITestOutputHelper said)
             report["importProblems"] = java.JavaImportProblems.Select(problem => problem.Summary).ToArray();
             report["writtenToTheTree"] = Intruders(root).Except(before).Select(path => Path.GetRelativePath(root, path)).Take(20).ToArray();
             Write(results, repository, report);
+            Assert.Empty((string[])report["writtenToTheTree"]!);
 
             clock.Restart();
             ProcessResult built = await new JvmBuild().RunAsync(snapshot, new JvmBuildRequest(root, ".", "classes", []), cancellationToken: cancel);
@@ -141,7 +142,8 @@ public sealed class RealRepositoryTests(ITestOutputHelper said)
         {
             string name = Path.GetFileName(path);
             if (name is ".project" or ".classpath" or ".settings" or ".factorypath") found.Add(path);
-            else if (name.EndsWith(".class", StringComparison.Ordinal)) found.Add(path);
+            // The import has Gradle build buildSrc, and the bridge the Kotlin classes; every other class is the server's.
+            else if (name.EndsWith(".class", StringComparison.Ordinal) && !path.Split(Path.DirectorySeparatorChar).Any(part => part is "kotlin" or "buildSrc" or "build-logic")) found.Add(path);
         }
         return found;
     }
