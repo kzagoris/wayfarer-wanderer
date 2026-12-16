@@ -278,6 +278,9 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
 
     public bool HasExited => transport.HasExited;
 
+    /// <summary>The server's process, for what measures it; null for one that is not a process of ours.</summary>
+    internal int? ServerProcessId => (transport as ProcessLanguageTransport)?.ProcessId;
+
     /// <summary>Why the server was stopped for the memory it held (<see cref="HelperWatchdog"/>); null for one that was not.</summary>
     public HelperOverMemory? OverMemory => (transport as ProcessLanguageTransport)?.OverMemory;
 
