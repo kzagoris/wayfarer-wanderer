@@ -36,8 +36,9 @@ public static class HelperWatchdog
     public static event Action<HelperOverMemory>? Ended;
 
     /// <summary>The most a helper may hold: what <see cref="BoundVariable"/> says, else half the memory the machine gives
-    /// Wayfarer (its physical memory, or a container's limit). JDT LS runs with a 1 GB heap, so half of any machine is far
-    /// past what a helper needs, and one past it leaves the rest of the machine less than the helper alone. Never throws:
+    /// Wayfarer (its physical memory, or a container's limit). JDT LS's heap is at most three fifths of this
+    /// (<see cref="JavaServerHeap"/>), so a helper past it is one that leaks, and leaves the rest of the machine less than
+    /// the helper alone. Never throws:
     /// it is read on the watcher's timer. Not <see cref="HelperMemory.Bound"/>, which a malformed variable of the
     /// libraries' own, inherited from another program's environment, would make throw there.</summary>
     public static long Bound => BoundOf(Environment.GetEnvironmentVariable(BoundVariable), HalfTheMachine);

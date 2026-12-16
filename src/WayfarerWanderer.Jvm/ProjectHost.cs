@@ -128,8 +128,10 @@ public sealed class JvmProjectHost : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(jvm);
         options ??= ProjectHostOptions.Default;
         string jar = Locate() ?? throw new ProjectHostFailed("The JVM project host is missing from Wayfarer's folder (jvm-host/host.jar).");
+        // What it keeps of a build is small (Elasticsearch's leaves about 100 MB live), but with no limit a JVM takes a quarter
+        // of the machine before it looks for what is free.
         // Run in the host's own folder, never the workspace's, which may be deleted under it.
-        ProcessStartInfo start = ChildProcesses.Command(jvm.Java, [.. HelperFolders.JvmOptions(), "-Xss4m", "-XX:+UseSerialGC", "-jar", jar], Path.GetDirectoryName(jar));
+        ProcessStartInfo start = ChildProcesses.Command(jvm.Java, [.. HelperFolders.JvmOptions(), "-Xss4m", "-Xmx512m", "-XX:+UseSerialGC", .. JvmLanguageServers.OutOfMemory, "-jar", jar], Path.GetDirectoryName(jar));
         foreach (KeyValuePair<string, string> variable in options.Environment)
         {
             start.Environment[variable.Key] = variable.Value;

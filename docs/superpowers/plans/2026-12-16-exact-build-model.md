@@ -80,10 +80,11 @@ elasticsearch on Linux, not built, by the Java server's heap (the 6 GB run also 
   and macOS the wrapper also gets `-Dorg.gradle.project.…`, as dash drops a variable with a dot in its name. *Proven on 8.9 and
   9.9.4.*
 - [ ] **1.3** Java server memory. *Proven: with 6 GB the out-of-memory errors stop.*
-  - [ ] Heap from the number of source sets and the machine's memory; small projects keep 1 GB; the whole process well under
-    `HelperWatchdog.Bound`, whose comment is updated.
-  - [ ] An `OutOfMemoryError` is fatal: one restart with more memory where there is room, else the user is told. Never a loop.
-  - [ ] A cap for the project host, near 512 MB, checked on elasticsearch.
+  - [x] Heap from the number of source sets and the machine's memory; small projects keep 1 GB; the whole process well under
+    `HelperWatchdog.Bound`, whose comment is updated. 1 GB up to 200 sets, 5 MB for each more, at most three fifths of the bound (`JavaServerHeap`).
+  - [x] An `OutOfMemoryError` is fatal: one restart with more memory where there is room, else the user is told. Never a loop: after the
+    second, only a restart asked for starts the server again.
+  - [ ] A cap for the project host: 512 MB set; still to be checked on elasticsearch.
   - [ ] Open question: why the server still uses over one core after 40 minutes on elasticsearch (slow compiling, a repeating
     build loop, something else). Report the finding before designing any fix.
 - [ ] **1.4** A typed `missing-jdk` failure, carried to `ProjectHostFailed` and `ShowMissingJdks`; the import retries after the

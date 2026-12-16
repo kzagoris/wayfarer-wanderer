@@ -331,6 +331,7 @@ public sealed partial class EditorWindow
         }
         if (client.HasExited)
         {
+            if (language == "java" && javaOutOfMemory is { } ran) return ("Out of memory", $"{name}: {ran.Message}");
             return ("Stopped", $"{name}: the language server stopped; the next completion or rename starts it again");
         }
         // The Kotlin server says nothing of its import: it is ready once it answered.

@@ -96,8 +96,16 @@ public static class JvmLanguageServers
         return $"{Path.GetFullPath(jdt)}|{Path.GetFileName(jar)}";
     }
 
+    /// <summary>Has a JVM end at its first <c>OutOfMemoryError</c>, with a word of it on its error stream, where it would go on
+    /// without the threads that met it; its standard output is a conversation.</summary>
+    internal static IReadOnlyList<string> OutOfMemory { get; } = ["-XX:+ExitOnOutOfMemoryError", "-XX:+DisplayVMOutputToStderr"];
+
+    /// <summary>Whether <paramref name="line"/> is that word.</summary>
+    internal static bool SaysOutOfMemory(string line) => line.Contains("Terminating due to java.lang.OutOfMemoryError", StringComparison.Ordinal);
+
+    /// <param name="heap">The Java server's heap in MB; what its project needs (<see cref="JavaServerHeap"/>) when null.</param>
     public static ProcessStartInfo Command(string language, string root, string state, JdkEnvironment? environment = null,
-        WorkspaceSnapshot? snapshot = null)
+        WorkspaceSnapshot? snapshot = null, int? heap = null)
     {
         if (language == "kotlin")
         {
@@ -127,7 +135,8 @@ public static class JvmLanguageServers
         string jar = Directory.GetFiles(Path.Combine(jdt, "plugins"), "org.eclipse.equinox.launcher_*.jar").Single();
         string? lombok = JdtlsLombok.Jar(snapshot, JdtlsLombok.Bundled());
         return ChildProcesses.Command(runtime,
-            [.. HelperFolders.JvmOptions(), .. lombok is null ? Array.Empty<string>() : ["-javaagent:" + lombok], "-Xms64m", "-Xmx1G",
+            [.. HelperFolders.JvmOptions(), .. lombok is null ? Array.Empty<string>() : ["-javaagent:" + lombok], "-Xms64m",
+             string.Create(System.Globalization.CultureInfo.InvariantCulture, $"-Xmx{heap ?? JavaServerHeap.For(snapshot)}m"), .. OutOfMemory,
              "-XX:+UseG1GC", "-XX:+UseStringDeduplication",
              "-XX:GCTimeRatio=4", "-XX:AdaptiveSizePolicyWeight=90",
              "-XX:MinHeapFreeRatio=10", "-XX:MaxHeapFreeRatio=25",

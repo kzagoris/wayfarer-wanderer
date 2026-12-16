@@ -152,6 +152,72 @@ public sealed class HelperWatchdogTests
     }
 
     [Fact]
+    public void TheJavaServersHeapGrowsWithTheSourceSetsAndStaysWellWithinTheBound()
+    {
+        const long Gigabyte = 1024L * 1024 * 1024;
+        Assert.Equal(1024, JavaServerHeap.For(3, 16 * Gigabyte));
+        Assert.Equal(1024, JavaServerHeap.For(200, 16 * Gigabyte));
+        // Elasticsearch, which held 4 GB when given 6.
+        Assert.InRange(JavaServerHeap.For(952, 16 * Gigabyte), 4096, 6144);
+        Assert.Equal(16 * 1024 * 3 / 5, JavaServerHeap.For(100_000, 16 * Gigabyte));
+        // A small machine: what it always had, and nothing more to try.
+        Assert.Equal(1024, JavaServerHeap.For(952, 1 * Gigabyte));
+        Assert.Null(JavaServerHeap.After(1024, 1 * Gigabyte));
+        Assert.Equal(2048, JavaServerHeap.After(1024, 16 * Gigabyte));
+        Assert.Equal(16 * 1024 * 3 / 5, JavaServerHeap.After(6000, 16 * Gigabyte));
+        // Too near what ran out already to be worth a second import.
+        Assert.Null(JavaServerHeap.After(9000, 16 * Gigabyte));
+    }
+
+    [Fact]
+    public async Task AServerThatRunsOutOfItsHeapEndsAndSaysSo()
+    {
+        string folder = TestFolders.Create("wayfarer-heap-");
+        string source = Path.Combine(folder, "Fills.java");
+        // Goes on after the error, as a server's worker threads do.
+        await File.WriteAllTextAsync(source, """
+            public class Fills {
+                public static void main(String[] args) throws Exception {
+                    try { var held = new java.util.ArrayList<byte[]>(); while (true) held.add(new byte[1 << 20]); }
+                    catch (OutOfMemoryError error) { Thread.sleep(600_000); }
+                }
+            }
+            """, TestContext.Current.CancellationToken);
+        ProcessStartInfo start = ChildProcesses.Command(JdkEnvironment.Current.FindTooling().Java, ["-Xmx64m", .. JvmLanguageServers.OutOfMemory, source], folder);
+        start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
+        JvmLanguageClient client = JvmLanguageClient.Attach(new ProcessLanguageTransport(Process.Start(start)!), "java", folder);
+        bool? known = null;
+        client.StatusChanged += () => known = client.OutOfMemory;
+        await Wait.UntilAsync(() => client.HasExited && known is not null, "the server to end", limit: TimeSpan.FromMinutes(1));
+        Assert.True(known);
+        Assert.Null(client.OverMemory);
+        await client.DisposeAsync();
+    }
+
+    [AvaloniaFact]
+    public void AJavaServerOutOfItsHeapIsStartedOnceWithMoreThenLeftStopped()
+    {
+        string? was = Environment.GetEnvironmentVariable(HelperWatchdog.BoundVariable);
+        Environment.SetEnvironmentVariable(HelperWatchdog.BoundVariable, "16384");
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        try
+        {
+            window.JavaServerOutOfMemory(1024);
+            // No folder trusted here: said stopped, and kept for the start that comes.
+            Assert.Equal("The Java language server ran out of its 1 GB of memory and was stopped", window.StatusText);
+            Assert.Equal(2048, window.JavaHeap);
+            window.JavaServerOutOfMemory(2048);
+            Assert.StartsWith("The Java language server ran out of its 2 GB of memory and was stopped; WAYFARER_HELPER_MEMORY_MB", window.StatusText, StringComparison.Ordinal);
+            Assert.Equal(2048, window.JavaHeap);
+        }
+        finally
+        {
+            window.Close();
+            Environment.SetEnvironmentVariable(HelperWatchdog.BoundVariable, was);
+        }
+    }
+
+    [Fact]
     public async Task ALanguageServerWithinItsBoundSaysNothingOfMemory()
     {
         using FakeWatcher watcher = new();

@@ -57,6 +57,9 @@ public sealed class ProcessLanguageTransport : ILanguageTransport
     /// <summary>Why the server was killed for the memory it held (<see cref="HelperWatchdog"/>); null for one that was not.</summary>
     public HelperOverMemory? OverMemory => Volatile.Read(ref overMemory);
 
+    /// <summary>Whether the server, a JVM, ended for want of heap (<see cref="JvmLanguageServers.OutOfMemory"/>).</summary>
+    public bool OutOfMemory { get; private set; }
+
     public string LastError => Volatile.Read(ref lastError);
 
     public event Action<JsonElement>? Received;
@@ -108,6 +111,7 @@ public sealed class ProcessLanguageTransport : ILanguageTransport
     /// <summary>A line of the server's error stream, or the transport's own last word, told to whoever listens.</summary>
     private void Heard(string line)
     {
+        if (JvmLanguageServers.SaysOutOfMemory(line)) OutOfMemory = true;
         Volatile.Write(ref lastError, line);
         Action<string>? listening;
         lock (heard)
@@ -159,6 +163,8 @@ public sealed class ProcessLanguageTransport : ILanguageTransport
         }
         finally
         {
+            // Its error stream says why, and ends with it: read first, or the end is told without its reason.
+            await Task.WhenAny(errors, Task.Delay(TimeSpan.FromSeconds(1))).ConfigureAwait(false);
             over = true;
             Ended?.Invoke();
         }

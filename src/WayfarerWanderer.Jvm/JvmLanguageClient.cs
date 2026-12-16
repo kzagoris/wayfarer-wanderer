@@ -72,7 +72,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     }
 
     public static async Task<JvmLanguageClient> StartAsync(string root, string language, CancellationToken cancel,
-        WorkspaceSnapshot? snapshot = null, string? cacheRoot = null, JavaFormatterSelection? formatterChoice = null)
+        WorkspaceSnapshot? snapshot = null, string? cacheRoot = null, JavaFormatterSelection? formatterChoice = null, int? heap = null)
     {
         WorkspaceTrust.Check(root);
         cancel.ThrowIfCancellationRequested();
@@ -86,7 +86,8 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
                 PrepareJdtCache(state);
                 DropWorkspaceFromBefore(state);
             }
-            ProcessStartInfo start = JvmLanguageServers.Command(language, root, state, snapshot: snapshot);
+            int memory = heap ?? JavaServerHeap.For(snapshot);
+            ProcessStartInfo start = JvmLanguageServers.Command(language, root, state, snapshot: snapshot, heap: memory);
             if (language == "kotlin") kotlinHome = Directory.GetParent(start.FileName)!.Parent!.FullName;
             // JDT LS loads Wayfarer's extension, which makes its projects. Without it a Java file is still read by itself.
             string[] bundles = [];
@@ -105,7 +106,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             ProcessLanguageTransport transport = new(process, language == "kotlin" ? "Kotlin language server" : "Java language server");
             client = new(transport, state, ownsState, stateLock, root, language, snapshot, formatterChoice)
             {
-                BundleProblem = bundleProblem, bundles = bundles,
+                BundleProblem = bundleProblem, bundles = bundles, Heap = memory,
                 lombok = language == "java" ? JdtlsLombok.Jar(snapshot, JdtlsLombok.Bundled()) : null,
                 JdtlsInstall = language == "java" ? JdtlsInstalls.Find() : null,
             };
@@ -193,6 +194,8 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             // Stopped for its memory as it started: said as such, so its window answers as for a running one.
             if (client?.OverMemory is { } over && !cancel.IsCancellationRequested)
                 throw new LanguageServerHeldTooMuchException(over, error);
+            if (client?.OutOfMemory == true && !cancel.IsCancellationRequested)
+                throw new LanguageServerOutOfMemoryException(client.Heap, error);
             throw;
         }
     }
@@ -278,6 +281,12 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
 
     /// <summary>Why the server was stopped for the memory it held (<see cref="HelperWatchdog"/>); null for one that was not.</summary>
     public HelperOverMemory? OverMemory => (transport as ProcessLanguageTransport)?.OverMemory;
+
+    /// <summary>The heap a Java server was started with, in MB.</summary>
+    public int Heap { get; internal init; } = JavaServerHeap.Least;
+
+    /// <summary>Whether the server ended because <see cref="Heap"/> was too little for it.</summary>
+    public bool OutOfMemory => (transport as ProcessLanguageTransport)?.OutOfMemory == true;
 
     /// <summary>Whether the server said it gives hover documentation (<c>textDocument/hover</c>).</summary>
     public bool HasHover { get; private set; }

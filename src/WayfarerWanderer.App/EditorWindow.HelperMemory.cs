@@ -48,6 +48,40 @@ public partial class EditorWindow
         {
             LanguageServerHeldTooMuch(language, over);
         }
+        else if (client is { HasExited: true, OutOfMemory: true } && language == "java" && answeredForMemory.TryAdd(client, language))
+        {
+            JavaServerOutOfMemory(client.Heap);
+        }
+    }
+
+    /// <summary>The heap to start the Java server with in place of its project's, after it ran out of that.</summary>
+    private int? javaHeap;
+
+    internal int? JavaHeap => javaHeap;
+
+    /// <summary>Set once the Java server ran out of all the memory it can be given here: no completion or rename starts it
+    /// again, only to run out again minutes later.</summary>
+    private LanguageServerOutOfMemoryException? javaOutOfMemory;
+
+    private void ForgetJavaOutOfMemory()
+    {
+        javaHeap = null;
+        javaOutOfMemory = null;
+    }
+
+    /// <summary>The Java server ran out of its <paramref name="heap"/> MB, running or as it started: started again once with
+    /// more where the machine has room, else left stopped and said.</summary>
+    internal void JavaServerOutOfMemory(int heap)
+    {
+        LanguageServerOutOfMemoryException ran = new(heap);
+        if (javaHeap is null && JavaServerHeap.After(heap, HelperWatchdog.Bound) is { } more)
+        {
+            javaHeap = more;
+            StartAgainForMemory("java", ran.Message);
+            return;
+        }
+        javaOutOfMemory = ran;
+        StatusText = $"{ran.Message} and was stopped; {HelperWatchdog.BoundVariable} sets how much Wayfarer's helpers may take";
     }
 
     /// <summary>A language server of the window's was stopped for its memory, running or as it started: said, and outside
@@ -61,12 +95,18 @@ public partial class EditorWindow
             return;
         }
         restartedForMemory[language] = now;
+        StartAgainForMemory(language, over.Message);
+    }
+
+    /// <summary>Starts a server stopped for its memory again, in a trusted folder; <paramref name="why"/> begins what is said.</summary>
+    private void StartAgainForMemory(string language, string why)
+    {
         if (Session is not { IsTrusted: true })
         {
-            StatusText = $"{over.Message} and was stopped";
+            StatusText = $"{why} and was stopped";
             return;
         }
-        string starting = $"{over.Message} and was stopped; starting it again…";
+        string starting = $"{why} and was stopped; starting it again…";
         StatusText = starting;
         UnawaitedWork.Observe(StartAgainAsync());
 
@@ -77,7 +117,7 @@ public partial class EditorWindow
             {
                 // The start says this attempt's words while it runs, rather than the plain "Starting the … server".
                 await StartedClientAsync(language, startingWords: starting);
-                said = $"{over.Message} and was started again";
+                said = $"{why} and was started again";
             }
             catch (OperationCanceledException)
             {
@@ -87,7 +127,7 @@ public partial class EditorWindow
             }
             catch (Exception error)
             {
-                said = $"{over.Message} and was stopped; it could not be started again: {error.Message}";
+                said = $"{why} and was stopped; it could not be started again: {error.Message}";
             }
             // Unless something newer was said meanwhile.
             if (StatusText == starting) StatusText = said;

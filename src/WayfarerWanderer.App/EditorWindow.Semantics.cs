@@ -120,6 +120,7 @@ public sealed partial class EditorWindow
         semanticLifetime.Cancel();
         semanticLifetime.Dispose();
         semanticLifetime = new();
+        ForgetJavaOutOfMemory();
         if (languageClients.Count != 0 || starting.Length != 0)
         {
             stoppedLanguageClients = Task.WhenAll(languageClients.Values.Select(server => server.DisposeAsync().AsTask())
@@ -426,6 +427,12 @@ public sealed partial class EditorWindow
             expiredKotlinServer = null;
             ClearMissingLanguageServer(language);
         }
+        if (language == "java")
+        {
+            // Asked for by a person (or by an import of a changed project), it is tried anew.
+            if (restart) ForgetJavaOutOfMemory();
+            else if (javaOutOfMemory is { } ran) return Task.FromException<JvmLanguageClient>(ran);
+        }
         starting = StartAsync();
         startingClients[language] = starting;
         ShowLanguage();
@@ -456,7 +463,7 @@ public sealed partial class EditorWindow
                 // A server that could not take the project at all is followed by one with a fresh workspace.
                 JvmLanguageClient client = await JvmLanguageClient.StartAsync(Session!.Root, language, lifetime, Session.Snapshot,
                     language == "java" ? javaImportCarryOver.CacheRoot(WorkspaceCacheRoot(), restart) : WorkspaceCacheRoot(),
-                    language == "java" ? formatterAtStart : null);
+                    language == "java" ? formatterAtStart : null, language == "java" ? javaHeap : null);
                 if (lifetime.IsCancellationRequested)
                 {
                     await client.DisposeAsync();
@@ -511,6 +518,14 @@ public sealed partial class EditorWindow
                 Shell.UiThread.Post(() =>
                 {
                     if (!lifetime.IsCancellationRequested) LanguageServerHeldTooMuch(language, held.Over);
+                });
+                throw;
+            }
+            catch (LanguageServerOutOfMemoryException ran)
+            {
+                Shell.UiThread.Post(() =>
+                {
+                    if (!lifetime.IsCancellationRequested) JavaServerOutOfMemory(ran.Heap);
                 });
                 throw;
             }
