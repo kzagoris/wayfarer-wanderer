@@ -165,6 +165,12 @@ public sealed class JavaModelTests
         made.Module("inside", [], compiler: new() { Source = 17, Target = 17, AddExports = ["java.base/sun.nio.ch=ALL-UNNAMED"] });
         made.Write("outside/src/main/java/g/Outside.java", "package g;\n\nclass Outside {\n    sun.nio.ch.IOUtil util;\n}\n");
         made.Module("outside", [], compiler: new() { Source = 17, Target = 17 });
+        // A module javac adds only when told to: the server has every one that exports a package, with other arguments or without.
+        const string Vector = "package h;\n\nclass Vector {\n    jdk.incubator.vector.IntVector vector;\n}\n";
+        made.Write("vector/src/main/java/h/Vector.java", Vector);
+        made.Module("vector", [], compiler: new() { Source = 17, Target = 17, AddModules = ["jdk.incubator.vector"] });
+        made.Write("exported/src/main/java/h/Vector.java", Vector);
+        made.Module("exported", [], compiler: new() { Source = 17, Target = 17, AddModules = ["jdk.incubator.vector"], AddExports = ["java.base/sun.nio.ch=ALL-UNNAMED"] });
 
         await using JvmLanguageClient java = await made.StartAsync();
         Assert.Empty(java.JavaImportProblems);
@@ -196,11 +202,17 @@ public sealed class JavaModelTests
         made.Module("left", [jar], compiler: On("left") with { Processing = JvmProcessing.Off });
         made.Write("never/src/main/java/d/Never.java", "package d;\n\n@make.Make\nclass Never {\n    NeverMade made;\n}\n");
         made.Module("never", [jar], compiler: On("never") with { Processing = JvmProcessing.Off });
+        // One the build names is the only one run, be it among the jar's services or not.
+        made.Write("named/src/main/java/e/Named.java", "package e;\n\n@make.Make\nclass Named {\n    NamedMade made;\n    NamedMeddler meddler;\n    NamedQuiet quiet;\n}\n");
+        made.Module("named", [jar], compiler: On("named") with { Processors = ["make.Maker"] });
+        made.Write("quiet/src/main/java/f/Alone.java", "package f;\n\n@make.Make\nclass Alone {\n    AloneMade made;\n    AloneMeddler meddler;\n    AloneQuiet quiet;\n}\n");
+        made.Module("quiet", [jar], compiler: On("quiet") with { Processors = ["make.Quiet"] });
         Dictionary<string, string> before = made.Files();
 
         await using JvmLanguageClient java = await made.StartAsync();
         Assert.Empty(java.JavaImportProblems);
-        await Has(java, "Never.java: NeverMade cannot be resolved");
+        await Has(java, "Never.java: NeverMade cannot be resolved", "Named.java: NamedMeddler cannot be resolved", "Named.java: NamedQuiet cannot be resolved",
+            "Alone.java: AloneMade cannot be resolved", "Alone.java: AloneMeddler cannot be resolved");
         Assert.Equal(before, made.Files());
     }
 
@@ -259,6 +271,14 @@ public sealed class JavaModelTests
 
         string test = made.Write("app/src/test/java/a/OneTest.java", "package a;\n\nclass OneTest {\n    One one;\n    Missing missing;\n}\n");
         await Told(test);
+        await Has(java, "One.java: Type mismatch", "OneTest.java: Missing cannot be resolved");
+        // A folder above a source folder moved away and back is told of alone, as is one moved in that holds a new one.
+        string src = Path.Combine(made.Root, "app", "src"), away = Path.Combine(made.State, "away");
+        Directory.Move(src, away);
+        await Told(src);
+        await Has(java);
+        Directory.Move(away, src);
+        await Told(src);
         await Has(java, "One.java: Type mismatch", "OneTest.java: Missing cannot be resolved");
         // What changed is not known: a watcher overrun by a build.
         made.Write("app/src/main/java/a/Missing.java", "package a;\n\nclass Missing { }\n");
@@ -433,13 +453,14 @@ public sealed class JavaModelTests
         Assert.True(ran.ExitCode == 0, string.Join("\n", ran.Output.Select(line => line.Line)));
     }
 
-    /// <summary>A jar of an annotation and the processor that makes a class for each use of it.</summary>
+    /// <summary>A jar of an annotation and three processors that each make a class for a use of it, the last not among the
+    /// jar's services.</summary>
     private static async Task<string> ProcessorAsync(Made made)
     {
         string work = Path.Combine(made.State, "processor"), classes = Path.Combine(work, "classes");
         Directory.CreateDirectory(Path.Combine(classes, "META-INF", "services"));
         await File.WriteAllTextAsync(Path.Combine(work, "Make.java"), "package make;\n\npublic @interface Make { }\n");
-        await File.WriteAllTextAsync(Path.Combine(work, "Maker.java"), """
+        string maker = """
             package make;
 
             import java.io.Writer;
@@ -462,13 +483,16 @@ public sealed class JavaModelTests
                             throw new IllegalStateException(failed);
                         }
                     }
-                    return true;
+                    return false;
                 }
             }
-            """);
-        await File.WriteAllTextAsync(Path.Combine(classes, "META-INF", "services", "javax.annotation.processing.Processor"), "make.Maker\n");
+            """;
+        foreach (string other in new[] { "Maker", "Meddler", "Quiet" })
+            await File.WriteAllTextAsync(Path.Combine(work, other + ".java"), other == "Maker" ? maker
+                : maker.Replace("Maker", other, StringComparison.Ordinal).Replace("processingEnv.getOptions().get(\"suffix\")", $"\"{other}\"", StringComparison.Ordinal));
+        await File.WriteAllTextAsync(Path.Combine(classes, "META-INF", "services", "javax.annotation.processing.Processor"), "make.Maker\nmake.Meddler\n");
         string jar = Path.Combine(work, "make.jar");
-        await ToolAsync("javac", ["-proc:none", "--release", "17", "-d", classes, "Make.java", "Maker.java"], work);
+        await ToolAsync("javac", ["-proc:none", "--release", "17", "-d", classes, "Make.java", "Maker.java", "Meddler.java", "Quiet.java"], work);
         await ToolAsync("jar", ["--create", "--file", jar, "-C", classes, "."], work);
         return jar;
     }

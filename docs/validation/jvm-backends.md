@@ -263,6 +263,41 @@ compiler's bundle (`org.eclipse.jdt.core.compiler.batch`), which can see neither
 that bundle both packages as the extension starts. Without it java-design-patterns,
 whose root configuration renames every log field, had 1,058 errors.
 
+**Library classes.** The client says it can read a class the server has no file for
+(`classFileContentsSupport`), without which a library's class had no declaration to
+go to. JDT LS then also gives usages and symbols inside the JDK's and libraries'
+classes. Wayfarer keeps both to the project's own (`ReferencesAsync`,
+`OwnSymbolsAsync`), and takes a class compiled of the project's Kotlin back to the
+Kotlin file that declares it.
+
+**What the server cannot be told.** Eclipse's compiler reads nothing older than
+Java 8, so a module of Java 7 is read as Java 8 and a lambda in it is no error here,
+though it is one in its build. It also has every JDK module that exports a package,
+so code that uses an incubator module without the `--add-modules` javac asks for is
+no error either.
+
+**Named processors.** The server runs every processor a jar's services name. Where
+the build names those it runs, each jar is copied without its services, and a small
+jar of the server's own names the build's.
+
+### Measured on real repositories
+
+`RealRepositoryTests` (`WAYFARER_REPOSITORIES` names a folder of clones) imports
+each repository, opens it in the Java server, builds it and counts the server's
+errors before and after. Clean clones, 2026-12-16, JDT LS 1.63.0, one run each on a
+machine doing other work; "before" is the import by m2e and Buildship.
+
+| | Errors before | Errors now | Server ready before | Now | Server's peak memory before | Now |
+| --- | --- | --- | --- | --- | --- | --- |
+| jadx (Gradle, 25 modules) | 51 | 0 | 20 s | 7 s | 1,081 MiB | 958 MiB |
+| java-design-patterns (Maven, 211) | 0 | 0 | 117 s | 35 s | 1,133 MiB | 1,018 MiB |
+| guava (Maven, 6) | 24 | 24 | 25 s | 9 s | 1,200 MiB | 935 MiB |
+| dubbo (Maven, 117) | 538, 0 once built | 538, 0 once built | 234 s | 33 s | 1,469 MiB | 1,097 MiB |
+
+guava's 24 are code javac takes and Eclipse's compiler does not; its build of the
+classes alone stops at guava-gwt, which asks for a packaged test jar, before and now.
+dubbo's 538 are types its build generates. Nothing of the server's was left in any of the trees.
+
 ## Kotlin classes for Java
 
 JDT LS compiles no Kotlin. `KotlinClassBridge` compiles the Kotlin modules with the

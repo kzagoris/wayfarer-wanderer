@@ -4,10 +4,13 @@ import com.google.gson.Gson;
 import com.google.gson.JsonPrimitive;
 import java.io.File;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.net.URI;
 import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -17,6 +20,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+import java.util.zip.ZipOutputStream;
 import org.eclipse.core.resources.ICommand;
 import org.eclipse.core.resources.IFolder;
 import org.eclipse.core.resources.IProject;
@@ -61,6 +68,7 @@ public final class WorkspaceModel implements IDelegateCommandHandler {
     private static final String VM_TYPE = "org.eclipse.jdt.internal.debug.ui.launcher.StandardVMType";
     private static final String OUTPUT = "bin";
     private static final String GENERATED = "generated";
+    private static final String PROCESSORS = "META-INF/services/javax.annotation.processing.Processor";
     private static final IAccessRule[] OPEN = {JavaCore.newAccessRule(IPath.fromPortableString("**/*"), IAccessRule.K_ACCESSIBLE)};
     private static final IAccessRule[] CLOSED = {JavaCore.newAccessRule(IPath.fromPortableString("**/*"), IAccessRule.K_NON_ACCESSIBLE)};
 
@@ -89,8 +97,9 @@ public final class WorkspaceModel implements IDelegateCommandHandler {
     record Applied(long revision, String newestJava, int created, int changed, int removed, long milliseconds, List<State> projects) {
     }
 
-    /** A project as it now stands: where it lies, the JDK it resolved, how many of its roots and libraries it has, and what went wrong. */
-    record State(String name, String location, String jdk, int roots, int libraries, List<String> problems) {
+    /** A project as it now stands: where it lies, the JDK it resolved, how many of its roots and libraries it has, what went
+     * wrong, and whether it kept the classpath it had for that. */
+    record State(String name, String location, String jdk, int roots, int libraries, List<String> problems, boolean kept) {
     }
 
     @Override
@@ -112,7 +121,7 @@ public final class WorkspaceModel implements IDelegateCommandHandler {
         Model model = read(file);
         IWorkspaceRoot root = ResourcesPlugin.getWorkspace().getRoot();
         if (model.session().equals(session) && model.revision() <= revision) {
-            return new Applied(revision, JavaCore.latestSupportedJavaVersion(), 0, 0, 0, 0, states(root, model, Map.of()));
+            return new Applied(revision, JavaCore.latestSupportedJavaVersion(), 0, 0, 0, 0, states(root, model, Map.of(), Set.of()));
         }
         Map<String, List<String>> problems = new HashMap<>();
         Map<String, IVMInstall> jdks = jdks(model, problems);
@@ -122,6 +131,7 @@ public final class WorkspaceModel implements IDelegateCommandHandler {
             created += create(root.getProject(project.name()), monitor) ? 1 : 0;
         }
         List<IJavaElement> stands = new ArrayList<>();
+        Set<String> kept = new HashSet<>();
         for (Project project : model.projects()) {
             IJavaProject java = JavaCore.create(root.getProject(project.name()));
             try {
@@ -129,6 +139,7 @@ public final class WorkspaceModel implements IDelegateCommandHandler {
             } catch (CoreException failure) {
                 // The others stand; this one keeps the classpath it had.
                 say(problems, project.name(), failure.getStatus().getMessage());
+                kept.add(project.name());
                 Platform.getLog(WorkspaceModel.class).log(failure.getStatus());
             }
             stands.add(java);
@@ -147,7 +158,7 @@ public final class WorkspaceModel implements IDelegateCommandHandler {
         session = model.session();
         revision = model.revision();
         return new Applied(revision, JavaCore.latestSupportedJavaVersion(), created, changed, removed, System.currentTimeMillis() - began,
-                states(root, model, problems));
+                states(root, model, problems, kept));
     }
 
     private static Model read(Path file) throws CoreException {
@@ -300,6 +311,7 @@ public final class WorkspaceModel implements IDelegateCommandHandler {
         int newest = feature(JavaCore.latestSupportedJavaVersion());
         // Wayfarer says it where the build's Java is newer than this server's, from the answer's newestJava.
         int level = model.level() == null ? newest : Math.min(model.level(), newest);
+        // Eclipse's compiler reads nothing older than Java 8: Java 7 is read as that, and newer syntax in it passes here.
         String version = level <= 8 ? JavaCore.VERSION_1_8 : String.valueOf(level);
         JavaCore.setComplianceOptions(version, wanted);
         // A JDK older than the release has no record of it, and the project would then not be compiled at all, nor anything
@@ -370,8 +382,8 @@ public final class WorkspaceModel implements IDelegateCommandHandler {
         }
         IFactoryPath path = AptConfig.getDefaultFactoryPath(java);
         // The last added is looked in first.
-        for (String jar : list(processing.path()).reversed()) {
-            path.addExternalJar(new File(jar));
+        for (File jar : processorJars(processing).reversed()) {
+            path.addExternalJar(jar);
         }
         if (!path.equals(AptConfig.getFactoryPath(java))) {
             AptConfig.setFactoryPath(java, path);
@@ -382,6 +394,65 @@ public final class WorkspaceModel implements IDelegateCommandHandler {
             changed = true;
         }
         return changed;
+    }
+
+    /**
+     * The jars the server finds processors in. It runs every one their services name, so where the build names those it
+     * runs, each jar is taken without its services, and before them one whose services are the build's.
+     */
+    private static List<File> processorJars(Processing processing) throws CoreException {
+        List<File> jars = new ArrayList<>(list(processing.path()).stream().map(File::new).toList());
+        List<String> named = list(processing.processors());
+        if (named.isEmpty()) {
+            return jars;
+        }
+        try {
+            Path folder = ResourcesPlugin.getWorkspace().getRoot().getLocation().toPath().resolve(".metadata").resolve(".wayfarer");
+            Files.createDirectories(folder);
+            for (int i = 0; i < jars.size(); i++) {
+                File jar = jars.get(i);
+                try (ZipFile zip = new ZipFile(jar)) {
+                    if (zip.getEntry(PROCESSORS) != null) {
+                        jars.set(i, made(folder, jar.getPath() + "|" + jar.lastModified() + "|" + jar.length(), out -> copyWithoutServices(zip, out)));
+                    }
+                }
+            }
+            String services = String.join("\n", named) + "\n";
+            jars.add(0, made(folder, services, out -> {
+                out.putNextEntry(new ZipEntry(PROCESSORS));
+                out.write(services.getBytes(StandardCharsets.UTF_8));
+            }));
+            return jars;
+        } catch (IOException failure) {
+            throw new CoreException(new Status(IStatus.ERROR, WorkspaceModel.class, "The annotation processors the build names could not be set apart: " + failure.getMessage(), failure));
+        }
+    }
+
+    private interface Filling {
+        void fill(ZipOutputStream out) throws IOException;
+    }
+
+    /** A jar of the server's own, named for what it is made of: once made it is never written again, as the server may hold it open. */
+    private static File made(Path folder, String of, Filling filling) throws IOException {
+        Path jar = folder.resolve("processors-" + UUID.nameUUIDFromBytes(of.getBytes(StandardCharsets.UTF_8)) + ".jar");
+        if (!Files.exists(jar)) {
+            Path staged = folder.resolve(jar.getFileName() + ".tmp");
+            try (OutputStream file = Files.newOutputStream(staged); ZipOutputStream out = new ZipOutputStream(file)) {
+                filling.fill(out);
+            }
+            Files.move(staged, jar, StandardCopyOption.REPLACE_EXISTING);
+        }
+        return jar.toFile();
+    }
+
+    private static void copyWithoutServices(ZipFile zip, ZipOutputStream out) throws IOException {
+        Set<String> taken = new HashSet<>(Set.of(PROCESSORS));
+        for (ZipEntry entry : (Iterable<ZipEntry>) zip.stream().map(ZipEntry.class::cast)::iterator) {
+            if (taken.add(entry.getName())) {
+                out.putNextEntry(new ZipEntry(entry.getName()));
+                zip.getInputStream(entry).transferTo(out);
+            }
+        }
     }
 
     /** The JDKs the projects compile with, each known to the server by its home. */
@@ -418,7 +489,7 @@ public final class WorkspaceModel implements IDelegateCommandHandler {
         return found;
     }
 
-    private static List<State> states(IWorkspaceRoot root, Model model, Map<String, List<String>> problems) {
+    private static List<State> states(IWorkspaceRoot root, Model model, Map<String, List<String>> problems, Set<String> kept) {
         List<State> states = new ArrayList<>();
         for (Project project : model.projects()) {
             IProject eclipse = root.getProject(project.name());
@@ -440,7 +511,8 @@ public final class WorkspaceModel implements IDelegateCommandHandler {
             } catch (CoreException unreadable) {
                 said.add(unreadable.getStatus().getMessage());
             }
-            states.add(new State(project.name(), eclipse.getLocation() == null ? null : eclipse.getLocation().toOSString(), jdk, roots, libraries, said));
+            states.add(new State(project.name(), eclipse.getLocation() == null ? null : eclipse.getLocation().toOSString(), jdk, roots, libraries, said,
+                    kept.contains(project.name())));
         }
         return states;
     }

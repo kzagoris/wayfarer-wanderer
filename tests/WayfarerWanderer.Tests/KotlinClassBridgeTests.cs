@@ -188,7 +188,8 @@ public sealed class KotlinClassBridgeTests
             string service = Path.Combine(root, "service/src/main/java/example/Service.java");
             string greeting = Path.Combine(root, "library/src/main/kotlin/example/Greeting.kt");
 
-            using var bridge = new KotlinClassBridge();
+            string cache = TestFolders.Create("wayfarer-kotlin-cache-");
+            using var bridge = new KotlinClassBridge(cacheRoot: cache);
             await using JvmLanguageClient java = await JvmLanguageClient.StartAsync(root, "java", cancel, snapshot);
             Assert.Null(java.BundleProblem);
             IReadOnlyList<string> attached = await bridge.RefreshAsync(java, snapshot, cancel: cancel);
@@ -208,6 +209,20 @@ public sealed class KotlinClassBridgeTests
                 Assert.True(clock.Elapsed < TimeSpan.FromMinutes(2), "Java never completed the new Kotlin function 'farewell'.");
                 await Wait.ForAsync(TimeSpan.FromMilliseconds(500), "between asks of the language server", cancel);
             }
+
+            // Classes the server could not be given leave it those it had, until the next it takes.
+            string[] Kept() => [.. Directory.EnumerateDirectories(Path.Combine(cache, "kotlin-classes")).Select(path => Path.GetFileName(path))];
+            string had = Assert.Single(Kept());
+            string blocked = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(java.ServerLogPath!)))!, "wayfarer-model.json.tmp");
+            Directory.CreateDirectory(blocked);
+            Assert.Empty(await bridge.RefreshAsync(java, snapshot, cancel: cancel, forceCompile: true));
+            Assert.Contains(java.JavaImportProblems, found => found.ModuleRoot is null);
+            Assert.Contains(had, Kept());
+            Directory.Delete(blocked);
+            Assert.Single(await bridge.RefreshAsync(java, snapshot, cancel: cancel, forceCompile: true));
+            Assert.Empty(java.JavaImportProblems);
+            Assert.DoesNotContain(had, Kept());
+            Assert.Single(Kept());
 
             // Eclipse metadata stays out of the user's tree; JDT LS keeps it in its own data folder.
             string[] metadata = [.. Directory.EnumerateFileSystemEntries(root, "*", SearchOption.AllDirectories)

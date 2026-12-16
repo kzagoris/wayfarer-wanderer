@@ -5,8 +5,9 @@ using Passenger.Core;
 
 namespace WayfarerWanderer.Jvm;
 
-/// <summary>A project of the Java server as it stands after a model was applied (<c>Jdtls/WorkspaceModel.java</c>).</summary>
-public sealed record JavaProjectState(string Name, string? Location, string? Jdk, int Roots, int Libraries, IReadOnlyList<string> Problems);
+/// <summary>A project of the Java server as it stands after a model was applied (<c>Jdtls/WorkspaceModel.java</c>);
+/// <paramref name="Kept"/> where the server could not take it and it has the classpath it had.</summary>
+public sealed record JavaProjectState(string Name, string? Location, string? Jdk, int Roots, int Libraries, IReadOnlyList<string> Problems, bool Kept = false);
 
 /// <summary>What came of a model applied: its revision, the newest Java the server compiles, how many projects were made,
 /// changed and removed, and each of them.</summary>
@@ -31,6 +32,9 @@ public sealed partial class JvmLanguageClient
     private IReadOnlyList<JavaImportProblem> modelProblems = [];
     private string? lombok;
     private string[] linkedRoots = [];
+
+    /// <summary>The build's Java source folders, and whether each was there when the server was last given its projects.</summary>
+    private IReadOnlyDictionary<string, bool> javaRoots = new Dictionary<string, bool>(PathNames.Comparer);
 
     /// <summary>The errors the server has of its projects themselves (a build path it finds incomplete), by project name.</summary>
     private readonly ConcurrentDictionary<string, string[]> projectProblems = new(StringComparer.OrdinalIgnoreCase);
@@ -62,23 +66,28 @@ public sealed partial class JvmLanguageClient
     }
 
     /// <summary>Has the server make its projects again of the snapshot, the Kotlin classes and the sources builds have
-    /// generated, as each is now. What it cannot take is an import problem (<see cref="JavaImportProblems"/>).</summary>
-    private async Task PublishModelAsync(CancellationToken cancel)
+    /// generated, as each is now. What it cannot take is an import problem (<see cref="JavaImportProblems"/>). Answers
+    /// whether every project is now as the model has it, none left on what it had.</summary>
+    private async Task<bool> PublishModelAsync(CancellationToken cancel)
     {
         await publishing.WaitAsync(cancel).ConfigureAwait(false);
+        bool taken = false;
         try
         {
-            if (snapshot is not { } current || state is null) return;
+            if (snapshot is not { } current || state is null) return false;
             if (BundleProblem is { } missing)
             {
                 modelProblems = [new(null, "The Java language server could not load Wayfarer's extension, so it has no projects.", missing)];
-                return;
+                return false;
             }
             string file = Path.Combine(state, ModelFile);
             IReadOnlyDictionary<string, string> kotlin = kotlinClasses;
             long next = ++modelRevision;
+            Dictionary<string, bool> there = new(PathNames.Comparer);
             IReadOnlyList<JdtProject> projects = await Task.Run(() =>
             {
+                foreach (JvmSourceRoot root in current.Modules.SelectMany(module => module.SourceRoots).Where(root => root.Kind is JvmSourceKind.MainJava or JvmSourceKind.TestJava))
+                    there[Path.GetFullPath(root.Path)] = Directory.Exists(root.Path);
                 IReadOnlyList<JdtProject> made = JdtWorkspaceModels.Projects(current, kotlin);
                 string staged = file + ".tmp";
                 using (FileStream stream = File.Create(staged))
@@ -90,9 +99,13 @@ public sealed partial class JvmLanguageClient
                 TimeSpan.FromMinutes(30)).ConfigureAwait(false);
             JavaModelApplied applied = answer.Deserialize<JavaModelApplied>(ModelJson) ?? throw new InvalidDataException("The Java server took the model without a word.");
             ModelApplied = applied;
+            javaRoots = there;
+            taken = !applied.Projects.Any(project => project.Kept);
             madeProjects = projects.ToDictionary(project => project.Name, StringComparer.OrdinalIgnoreCase);
             foreach (string gone in projectProblems.Keys.Where(name => !madeProjects.ContainsKey(name))) projectProblems.TryRemove(gone, out _);
+            string[] left = linkedRoots;
             linkedRoots = [.. projects.SelectMany(project => project.Roots).Select(root => root.Path).Distinct(PathNames.Comparer)];
+            ForgetProblemsOf([.. left.Except(linkedRoots, PathNames.Comparer)]);
             modelProblems = Problems(current, projects, applied, NewestJava);
         }
         catch (Exception error) when (error is InvalidOperationException or IOException or InvalidDataException or JsonException or UnauthorizedAccessException
@@ -103,6 +116,17 @@ public sealed partial class JvmLanguageClient
         }
         finally { publishing.Release(); }
         StatusChanged?.Invoke();
+        return taken;
+    }
+
+    /// <summary>Takes back what was said of the files of source folders no project has any more: the server takes such a
+    /// project out without a word of its files.</summary>
+    private void ForgetProblemsOf(string[] roots)
+    {
+        if (roots.Length == 0) return;
+        string[] gone = [.. roots.Select(PathNames.Canonical)], stand = [.. linkedRoots.Select(PathNames.Canonical)];
+        foreach (string path in diagnostics.Keys.Where(path => gone.Any(root => PathNames.Within(path, root)) && !stand.Any(root => PathNames.Within(path, root))))
+            if (diagnostics.TryRemove(path, out _)) DiagnosticsChanged?.Invoke(path, null, []);
     }
 
     /// <summary>Each module's problems, as the server had them of its source sets, and where the build's Java is newer than
@@ -201,15 +225,18 @@ public sealed partial class JvmLanguageClient
             }
             // The first file of a source folder that was not there: its source set has no project yet.
             else if (java && current.Modules.Any(module => module.SourceRoots.Any(root => PathNames.Within(path, root.Path)))) all = true;
+            // A folder above one moved in or away, which is told of alone.
+            else if (javaRoots.Any(root => PathNames.Within(root.Key, path) && Directory.Exists(root.Key) != root.Value)) all = true;
         }
         if (all || changes.Count > MostToldApart) await PublishModelAsync(cancel).ConfigureAwait(false);
         else if (changes.Count > 0) await NotifyAsync("workspace/didChangeWatchedFiles", new { changes }, cancel).ConfigureAwait(false);
     }
 
-    /// <summary>Takes the folders of compiled Kotlin classes, by module root.</summary>
-    internal async Task TakeKotlinClassesAsync(IReadOnlyDictionary<string, string> folders, CancellationToken cancel)
+    /// <summary>Takes the folders of compiled Kotlin classes, by module root. Answers whether every project has them: one
+    /// that could not be given them still reads the folder it had.</summary>
+    internal async Task<bool> TakeKotlinClassesAsync(IReadOnlyDictionary<string, string> folders, CancellationToken cancel)
     {
         kotlinClasses = folders;
-        await PublishModelAsync(cancel).ConfigureAwait(false);
+        return await PublishModelAsync(cancel).ConfigureAwait(false);
     }
 }

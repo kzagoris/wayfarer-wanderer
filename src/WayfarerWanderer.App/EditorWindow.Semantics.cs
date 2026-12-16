@@ -480,7 +480,11 @@ public sealed partial class EditorWindow
                     javaImportCarryOver.Clear();
                     // A project imported again while the server started: it was told of the one before.
                     if (Session?.Snapshot is { } latest && !ReferenceEquals(latest, client.Snapshot))
-                        UnawaitedWork.Observe(client.ReloadModelAsync(latest, lifetime));
+                    {
+                        // Started again for another Lombok, once this start is over: until then it answers for that one too.
+                        if (client.NeedsRestartFor(latest)) Shell.UiThread.Post(() => UnawaitedWork.Observe(RestartJavaAfterImportAsync(lifetime)));
+                        else UnawaitedWork.Observe(client.ReloadModelAsync(latest, lifetime));
+                    }
                 }
                 ClearMissingLanguageServer(language);
                 client.StatusChanged += () => Shell.UiThread.Post(() =>

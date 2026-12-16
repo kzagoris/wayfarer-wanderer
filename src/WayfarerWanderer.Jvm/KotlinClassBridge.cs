@@ -77,7 +77,8 @@ public sealed class KotlinClassBridge : IDisposable
             ? module.SourceSet("main")?.Outputs ?? []
             : [Path.Combine(module.Root, "target", "classes")];
 
-    /// <summary>Compiles the Kotlin modules when needed and gives their classes to JDT LS. Returns those modules' roots.</summary>
+    /// <summary>Compiles the Kotlin modules when needed and gives their classes to JDT LS. Returns those modules' roots, none
+    /// where the server could not take them: it then goes on with those it had (<see cref="JvmLanguageClient.JavaImportProblems"/>).</summary>
     public async Task<IReadOnlyList<string>> RefreshAsync(JvmLanguageClient java, WorkspaceSnapshot snapshot,
         Action<ProcessOutput>? output = null, CancellationToken cancel = default, bool forceCompile = false)
     {
@@ -139,7 +140,8 @@ public sealed class KotlinClassBridge : IDisposable
 
             // The folders go with the projects (JdtWorkspaceModel), which the server has once it is ready.
             await java.WaitUntilReadyAsync(cancel).ConfigureAwait(false);
-            await java.TakeKotlinClassesAsync(arguments.Chunk(2).ToDictionary(pair => pair[0], pair => pair[1], PathNames.Comparer), cancel).ConfigureAwait(false);
+            if (!await java.TakeKotlinClassesAsync(arguments.Chunk(2).ToDictionary(pair => pair[0], pair => pair[1], PathNames.Comparer), cancel).ConfigureAwait(false))
+                return [];
             IReadOnlyList<string> attached = [.. arguments.Where((_, index) => index % 2 == 0)];
 
             foreach (string old in Directory.EnumerateDirectories(state).Where(path => !PathNames.Same(path, folder)))

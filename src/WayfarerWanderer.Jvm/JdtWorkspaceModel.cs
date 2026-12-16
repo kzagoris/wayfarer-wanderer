@@ -238,7 +238,9 @@ internal static partial class JdtWorkspaceModels
         }
         string[] files = [.. path.Where(file => JdtlsLombok.VersionOf(file) is null && IsArchive(file) && File.Exists(file)).Distinct(PathNames.Comparer)];
         string[] found = [.. files.SelectMany(file => Jars.Read(file).Processors).Distinct(StringComparer.Ordinal)];
-        string[] run = compiler.Processors.Count == 0 ? found : [.. compiler.Processors.Where(name => found.Contains(name, StringComparer.Ordinal))];
+        // One the build names needs no service entry, as javac loads it by its name.
+        string[] run = compiler.Processors.Count == 0 ? found
+            : [.. compiler.Processors.Where(name => found.Contains(name, StringComparer.Ordinal) || files.Any(file => Jars.Holds(file, name)))];
         return run.Length == 0 ? null : new JdtProcessing(files, compiler.Processors.Count == 0 ? [] : run, compiler.ProcessorOptions);
     }
 
@@ -304,6 +306,20 @@ internal static class Jars
     {
         FileInfo file = new(path);
         return file.Exists ? Known.GetOrAdd((path, file.LastWriteTimeUtc.Ticks, file.Length), key => Open(key.Path)) : Nothing;
+    }
+
+    /// <summary>Whether a jar has the class of this binary name.</summary>
+    public static bool Holds(string path, string type)
+    {
+        try
+        {
+            using ZipEntries jar = ZipEntries.Open(path);
+            return jar.Entry(type.Replace('.', '/') + ".class") is not null;
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     private static Said Open(string path)
