@@ -261,6 +261,21 @@ except files the set also has in its own sources and files that a later compile 
 The window's file watcher has the model made again when a generated file comes or goes, so a
 run, a test or a build in a terminal counts as Wayfarer's own Build does.
 
+**What a set is compiled with.** Each source set has its own JDK where the build gives it one
+(a multi-release jar's `main22`), and the module path of its compile: the build's own
+`--module-path`, else its build tool's rule. A set compiled with preview features is read at
+the server's newest level over its own JDK, as Eclipse's compiler has them there alone;
+syntax newer than the set's Java passes in such a set.
+
+**When a module fails.** On Maven the modules whose POMs stand are imported. On Gradle the
+project whose script failed is left unconfigured and the rest is evaluated again, ten such
+projects at most. The module carries its problem, and the JDK it lacks where that is why, and
+keeps the model of the last import. The settings or the root project failing fails the import.
+
+**How far Build goes.** Maven runs to `process-classes`, to `test-compile` where a module uses
+another's test jar, and to `package -DskipTests` where one uses any other file of another
+(`MavenBuildPlan`).
+
 **Memory.** The server's heap is 1 GB up to 200 source sets and 5 MB more for each one
 past them, at most three fifths of what `HelperWatchdog` lets a helper hold
 (`JavaServerHeap`). The server ends at its first `OutOfMemoryError`, where it would go on
@@ -315,13 +330,15 @@ guava's 24 are code javac takes and Eclipse's compiler does not; its build of th
 classes alone stops at guava-gwt, which asks for a packaged test jar, before and now.
 dubbo's 538 are types its build generates. Nothing of the server's was left in any of the trees.
 
-## Kotlin classes for Java
+## Classes of other languages for Java
 
-JDT LS compiles no Kotlin. `KotlinClassBridge` compiles the Kotlin modules with the
-project's wrapper and copies only classes carrying `kotlin.Metadata` into a folder
-Wayfarer owns, which the model then puts on the classpath of the module's main
-source set and of each set that uses it. The editor refreshes when the Java server
-starts and after each Kotlin save, coalescing saves made during a refresh. Each
+JDT LS compiles Java alone. `LanguageClassBridge` has the project's wrapper compile the main
+source sets that hold Kotlin, AspectJ, Groovy or Scala, and copies the classes that were not
+compiled of Java (the class's `SourceFile` says) into a folder Wayfarer owns for each set,
+which the model then puts on the classpath of that set and of each set that uses it. Test sets
+give the classes that a build has left. A set that fails to compile keeps back its own classes
+alone. The editor refreshes when the Java server
+starts and after each save of such a source, coalescing saves made during a refresh. Each
 refresh uses a new folder, so JDT LS reindexes it. Java sees saved Kotlin
 changes after the wrapper compile, not unsaved edits. `KotlinClassBridgeTests`
 (`WAYFARER_LANGUAGE_ACCEPTANCE=1`) proves Java completes a Kotlin function on Maven

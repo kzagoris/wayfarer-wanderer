@@ -120,7 +120,9 @@ in the toolbar shows how the last reload went, and clicking it opens the Build o
 ### Problems and quick fixes
 
 Errors and warnings from JDT LS and `kotlin-lsp` are underlined in the editor, marked on the error stripe, and
-repeated at the end of their line. The Problems tool window lists them for the whole project, and the status bar
+repeated at the end of their line. When errors come from sources the build generates and has not written yet, a notice says
+so, and **Generate Sources** has your build write them. A module whose build file is broken is named as the problem, while
+the rest of the project stays open and readable. The Problems tool window lists them for the whole project, and the status bar
 shows the open file's error and warning counts. Hover over a problem to see the server's preferred fix, or press
 <kbd>Alt</kbd>+<kbd>Enter</kbd> for every fix at the caret. A fix within the file is applied as one undo step. A fix
 that changes another file, creates a class, or runs a server command first shows a preview listing each file it will
@@ -308,7 +310,8 @@ with a partial directory if creation fails.
 Project Structure follows IntelliJ's layout: each page lists its items beside the chosen one's details, with a
 count of problems on each page. Give a module its own JDK, change a dependency's scope in its row, mark folders
 in the Sources tab, and add libraries from Maven Central or from disk. A project with a `.sdkmanrc`, `.tool-versions` or
-`.java-version` is imported, built, tested and run on the Java it names, unless you choose another. In the IntelliJ keymap, <kbd>F4</kbd> on a
+`.java-version` is imported, built, tested and run on the Java it names, unless you choose another. A Maven project's
+profiles are on the Project page: tick one to bring its modules in. In the IntelliJ keymap, <kbd>F4</kbd> on a
 module in the project tree opens it here.
 
 <p align="center">
