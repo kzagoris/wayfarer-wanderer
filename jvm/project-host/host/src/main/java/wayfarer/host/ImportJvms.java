@@ -191,7 +191,7 @@ final class ImportJvms {
         List<Protocol.SourceSet> settled = new ArrayList<>();
         for (Protocol.SourceSet s : sets) {
             settled.add(s.jdk() == null || s.jdk().required() == null ? s : new Protocol.SourceSet(s.id(), s.name(), s.test(), s.sources(),
-                    s.outputs(), s.dependencyModules(), s.compiler(), settle(s.jdk(), params)));
+                    s.outputs(), s.dependencyModules(), s.compiler(), settle(s.jdk(), params), s.languages()));
         }
         return settled;
     }

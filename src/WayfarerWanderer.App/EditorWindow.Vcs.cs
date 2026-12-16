@@ -11,6 +11,7 @@ using WayfarerWanderer.App.Shell.Docking;
 using WayfarerWanderer.App.Shell.ToolWindows;
 using WayfarerWanderer.App.Shell.Vcs;
 using WayfarerWanderer.App.Shell.Workspace;
+using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App;
 
@@ -415,7 +416,7 @@ public sealed partial class EditorWindow
             try
             {
                 WriteDocument(open);
-                if (Language(path) == "kotlin")
+                if (LanguageClassBridge.Compiles(path))
                 {
                     savedKotlin = true;
                 }
@@ -427,7 +428,7 @@ public sealed partial class EditorWindow
         }
         if (savedKotlin)
         {
-            RefreshKotlinClasses(forceCompile: true);
+            RefreshLanguageClasses(forceCompile: true);
         }
         return null;
     }

@@ -301,7 +301,7 @@ public sealed class JavaModelTests
         Directory.CreateDirectory(work);
         await File.WriteAllTextAsync(Path.Combine(work, "Twin.java"), "package a;\n\npublic class Twin {\n    public void kotlins() { }\n}\n", cancel);
         await ToolAsync("javac", ["--release", "17", "-d", kotlin, "Twin.java"], work);
-        Dictionary<string, string> folders = new(PathNames.Comparer);
+        Dictionary<string, string> folders = [];
         foreach ((string module, string[] languages) in new[] { ("javas", new[] { "java", "kotlin" }), ("kotlins", ["kotlin", "java"]) })
         {
             made.Write($"{module}/src/main/java/a/Twin.java", "package a;\n\npublic class Twin {\n    public void javas() { }\n}\n");
@@ -317,10 +317,10 @@ public sealed class JavaModelTests
                 })],
             });
             // Only the classes of the bridge are there to be seen, and they are the same for both.
-            folders[Path.GetFullPath(whole.Root)] = kotlin;
+            folders[module + ":main"] = kotlin;
         }
         await using JvmLanguageClient java = await made.StartAsync();
-        Assert.True(await java.TakeKotlinClassesAsync(folders, cancel));
+        Assert.True(await java.TakeLanguageClassesAsync(folders, cancel));
         await Has(java, "TwinTest.java: The method javas() is undefined", "TwinTest.java: The method kotlins() is undefined");
         string At(string method) => java.Diagnostics.Single(file => file.Value.Any(problem => problem.Message.Contains($"method {method}()", StringComparison.Ordinal))).Key;
         Assert.Contains("javas" + Path.DirectorySeparatorChar, At("kotlins"), StringComparison.Ordinal);

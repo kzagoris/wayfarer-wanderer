@@ -58,8 +58,8 @@ public sealed class RealRepositoryTests(ITestOutputHelper said)
                 catch (TimeoutException) when (clock.Elapsed < TimeSpan.FromMinutes(45)) { }
             }
             report["readySeconds"] = Seconds(clock);
-            using KotlinClassBridge bridge = new(cacheRoot: state);
-            if (KotlinClassBridge.Applies(snapshot))
+            using LanguageClassBridge bridge = new(cacheRoot: state);
+            if (LanguageClassBridge.Applies(snapshot))
             {
                 // Its failure is measured too: the Java errors it leaves count as any other.
                 try { await bridge.RefreshAsync(java, snapshot, cancel: cancel); }

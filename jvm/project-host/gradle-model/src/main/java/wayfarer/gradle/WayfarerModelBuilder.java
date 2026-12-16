@@ -212,7 +212,40 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
         result.put("dependencyModules", modules);
         result.put("compiler", compiler(project, set, problems));
         result.put("jdk", jdk(project, set));
+        result.put("languages", languages(project, set));
         return result;
+    }
+
+    /** The set's sources in languages whose plugins add their folders and a compile task of their own to each set. */
+    private static List<Object> languages(Project project, SourceSet set) {
+        List<Object> languages = new ArrayList<>();
+        for (String language : Arrays.asList("groovy", "scala", "aspectj")) {
+            Object sources = set.getExtensions().findByName(language);
+            Task task = sources instanceof SourceDirectorySet ? project.getTasks().findByName(set.getCompileTaskName(language)) : null;
+            if (task == null) {
+                continue;
+            }
+            List<File> folders = new ArrayList<>();
+            for (File folder : ((SourceDirectorySet) sources).getSrcDirs()) {
+                if (folder.isDirectory()) {
+                    folders.add(folder.getAbsoluteFile());
+                }
+            }
+            if (!folders.isEmpty()) {
+                Map<String, Object> one = new LinkedHashMap<>();
+                one.put("language", language);
+                one.put("folders", paths(folders));
+                one.put("task", taskPath(project, task));
+                languages.add(one);
+            }
+        }
+        return languages;
+    }
+
+    /** A task's path from the root of the build tree, where an included build's project has that build's name before it. */
+    private static String taskPath(Project project, Task task) {
+        String module = id(project);
+        return ":" + (".".equals(module) ? "" : module + ":") + task.getName();
     }
 
     /**

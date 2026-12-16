@@ -121,7 +121,11 @@ public sealed record HostSourceSet(
     IReadOnlyList<string>? Outputs,
     IReadOnlyDictionary<string, IReadOnlyList<HostDependencyModule>>? DependencyModules,
     HostCompiler? Compiler = null,
-    HostJvmEnvironment? Jdk = null);
+    HostJvmEnvironment? Jdk = null,
+    IReadOnlyList<HostLanguageSources>? Languages = null);
+
+/// <summary>A set's sources in a JVM language other than Java and Kotlin, and the Gradle task that compiles them.</summary>
+public sealed record HostLanguageSources(string Language, IReadOnlyList<string> Folders, string? Task);
 
 /// <summary>How a source set's Java is compiled, as the build has it; <see cref="JvmCompilerSettings.From"/> reads it.</summary>
 public sealed record HostCompiler(
@@ -223,6 +227,7 @@ public static class HostModel
         {
             Compiler = set.Compiler is { } compiler ? JvmCompilerSettings.From(compiler) : null,
             Jdk = set.Jdk is { } jdk ? Toolchain(jdk) : null,
+            Languages = [.. (set.Languages ?? []).Select(language => new JvmLanguageSources(language.Language, language.Folders, language.Task))],
         };
     }
 

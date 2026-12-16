@@ -37,15 +37,92 @@ public sealed class KotlinClassBridgeTests
             }
             WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, "settings.gradle.kts", NoJdk, [gui, nested, empty, plain]);
 
-            Assert.True(KotlinClassBridge.Applies(snapshot));
-            JvmModule[] modules = KotlinClassBridge.ModulesToCompile(snapshot);
-            Assert.Equal([gui, nested], modules);
-            JvmBuildRequest request = KotlinClassBridge.CompileRequest(snapshot, modules);
+            Assert.True(LanguageClassBridge.Applies(snapshot));
+            LanguageClassBridge.Part[] parts = LanguageClassBridge.Parts(snapshot);
+            Assert.Equal([gui, nested], parts.Select(part => part.Module));
+            JvmBuildRequest request = LanguageClassBridge.CompileRequest(snapshot, parts)!;
             Assert.Equal((".", ":gui:compileKotlin"), (request.Module, request.Task));
-            Assert.Equal([":plugins:script:compileKotlin"], request.AdditionalArguments);
+            Assert.Equal([":plugins:script:compileKotlin", "--continue"], request.AdditionalArguments);
         }
         finally
         {
+            TestFolders.Delete(root);
+        }
+    }
+
+    /// <summary>What a class was compiled of, as the class itself says.</summary>
+    [Fact]
+    public async Task AClassSaysWhichLanguageItIsOf()
+    {
+        string folder = TestFolders.Create("wayfarer-class-source-");
+        string source = Path.Combine(folder, "Shape.java");
+        // With constants of two places, and attributes before the one that is looked for.
+        await File.WriteAllTextAsync(source, "@Deprecated public class Shape<T> { static final long A = 1L << 40; static final double B = 1.5; T of(T t) { return t; } }", TestContext.Current.CancellationToken);
+        async Task<byte[]> Compile(params string[] options)
+        {
+            string home = JdkEnvironment.Current.FindTooling().Home;
+            ProcessResult ran = await new ChildProcessRunner().RunAsync(ChildProcesses.Command(Path.Combine(home, "bin", OperatingSystem.IsWindows() ? "javac.exe" : "javac"), [.. options, "-d", folder, source], folder));
+            Assert.Equal(0, ran.ExitCode);
+            return await File.ReadAllBytesAsync(Path.Combine(folder, "Shape.class"), TestContext.Current.CancellationToken);
+        }
+        byte[] java = await Compile();
+        Assert.Equal("Shape.java", ClassFiles.SourceFile(java));
+        Assert.False(LanguageClassBridge.IsOther(java));
+        byte[] scala = System.Text.Encoding.Latin1.GetBytes(System.Text.Encoding.Latin1.GetString(java).Replace("Shape.java", "Shap.scala", StringComparison.Ordinal));
+        Assert.Equal("Shap.scala", ClassFiles.SourceFile(scala));
+        Assert.True(LanguageClassBridge.IsOther(scala));
+        Assert.Null(ClassFiles.SourceFile(await Compile("-g:none")));
+        Assert.Null(ClassFiles.SourceFile(java.AsSpan(0, java.Length / 2)));
+        Assert.Null(ClassFiles.SourceFile("no class"u8));
+    }
+
+    /// <summary>Java sees Groovy's classes as it does Kotlin's, of its own source set and of others it uses; a module that does
+    /// not compile keeps back its own alone, and says so.</summary>
+    [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = "JDT LS is not installed (VS Code redhat.java or WAYFARER_JDTLS_HOME).")]
+    public async Task JavaSeesGroovysClassesThoughAnotherModuleFails()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string root = WorkspaceImportTests.Copy("gradle");
+        foreach (string module in new[] { "library", "app", "service" }) Directory.Delete(Path.Combine(root, module), recursive: true);
+        string Write(string path, string text)
+        {
+            string full = Path.Combine(root, path);
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            File.WriteAllText(full, text);
+            return full;
+        }
+        Write("settings.gradle.kts", "include(\"good\", \"bad\", \"uses\")\n");
+        const string Groovy = "plugins { id 'groovy'; id 'java-library' }\ndependencies { implementation localGroovy() }\n";
+        // Java after Groovy, so that a module's Java may use its own.
+        Write("good/build.gradle", Groovy + "tasks.named('compileGroovy') { classpath = sourceSets.main.compileClasspath }\ntasks.named('compileJava') { classpath += files(sourceSets.main.groovy.classesDirectory) }\n");
+        Write("good/src/main/groovy/good/Good.groovy", "package good\n\nclass Good { String hello() { 'hi' } }\n");
+        string own = Write("good/src/main/java/good/Own.java", "package good;\n\nclass Own {\n    String s = new Good().hello();\n    int wrong = \"\";\n}\n");
+        Write("bad/build.gradle", Groovy);
+        Write("bad/src/main/groovy/bad/Bad.groovy", "package bad\n\nclass Bad { !! }\n");
+        Write("uses/build.gradle", "plugins { id 'java' }\ndependencies { implementation project(':good'); implementation project(':bad') }\n");
+        string uses = Write("uses/src/main/java/uses/Uses.java", "package uses;\n\nclass Uses {\n    String s = new good.Good().hello();\n    bad.Bad bad;\n}\n");
+        WorkspaceTrust.Trust(root);
+        try
+        {
+            WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(root, 1, cancel);
+            Assert.Equal((string[])[":bad:compileGroovy", ":good:compileGroovy"], LanguageClassBridge.Parts(snapshot).SelectMany(part => part.Set.Languages).Select(language => language.Task!).Order(StringComparer.Ordinal));
+            using LanguageClassBridge bridge = new();
+            await using JvmLanguageClient java = await JvmLanguageClient.StartAsync(root, "java", cancel, snapshot);
+            Assert.Null(java.BundleProblem);
+            InvalidOperationException failed = await Assert.ThrowsAsync<InvalidOperationException>(() => bridge.RefreshAsync(java, snapshot, cancel: cancel));
+            Assert.Contains("the wrapper build failed", failed.Message, StringComparison.Ordinal);
+            await Wait.UntilAsync(() => Errors(java, own) is [var only] && only.Contains("cannot convert", StringComparison.Ordinal)
+                    && Errors(java, uses) is [var one] && one.Contains("bad", StringComparison.Ordinal),
+                "only the failed module's class to be missing", () => string.Join("\n", Errors(java, own).Concat(Errors(java, uses))), TimeSpan.FromMinutes(2), cancel: cancel);
+
+            Write("bad/src/main/groovy/bad/Bad.groovy", "package bad\n\nclass Bad { }\n");
+            Assert.Equal(2, (await bridge.RefreshAsync(java, snapshot, cancel: cancel)).Count);
+            await Wait.UntilAsync(() => Errors(java, uses).Length == 0, "the module put right to be seen", () => string.Join("\n", Errors(java, uses)), TimeSpan.FromMinutes(1), cancel: cancel);
+        }
+        finally
+        {
+            await ProjectHosts.ReleaseAsync(root);
+            WorkspaceTrust.TakeBack(root);
             TestFolders.Delete(root);
         }
     }
@@ -68,7 +145,7 @@ public sealed class KotlinClassBridgeTests
             WorkspaceTrust.Trust(root);
             WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(root, 1, cancel);
 
-            using var bridge = new KotlinClassBridge();
+            using var bridge = new LanguageClassBridge();
             await using JvmLanguageClient java = await JvmLanguageClient.StartAsync(root, "java", cancel, snapshot);
             Assert.Null(java.BundleProblem);
             await java.WaitUntilReadyAsync(cancel);
@@ -184,12 +261,12 @@ public sealed class KotlinClassBridgeTests
             JvmFixtures.Copy("maven", root);
             WorkspaceTrust.Trust(root);
             WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(root, 1, cancel);
-            Assert.True(KotlinClassBridge.Applies(snapshot));
+            Assert.True(LanguageClassBridge.Applies(snapshot));
             string service = Path.Combine(root, "service/src/main/java/example/Service.java");
             string greeting = Path.Combine(root, "library/src/main/kotlin/example/Greeting.kt");
 
             string cache = TestFolders.Create("wayfarer-kotlin-cache-");
-            using var bridge = new KotlinClassBridge(cacheRoot: cache);
+            using var bridge = new LanguageClassBridge(cacheRoot: cache);
             await using JvmLanguageClient java = await JvmLanguageClient.StartAsync(root, "java", cancel, snapshot);
             Assert.Null(java.BundleProblem);
             IReadOnlyList<string> attached = await bridge.RefreshAsync(java, snapshot, cancel: cancel);

@@ -90,7 +90,7 @@ public sealed partial class EditorWindow
     private void SaveDocument(OpenDocument source)
     {
         WriteDocument(source);
-        if (Language(source.Path) == "kotlin") RefreshKotlinClasses(forceCompile: true);
+        if (LanguageClassBridge.Compiles(source.Path)) RefreshLanguageClasses(forceCompile: true);
     }
 
     /// <summary>Writes a document's text over its file through the one path explicit Save and autosave share,

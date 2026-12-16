@@ -5,6 +5,7 @@ using Passenger.Text;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Editors;
 using WayfarerWanderer.App.Shell.Workspace;
+using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App;
 
@@ -163,9 +164,9 @@ public sealed partial class EditorWindow
             doc.Text.MarkSaved();
             doc.OnSaved(written);
             NotifyDocumentSaved(doc.Path, text);
-            if (Language(doc.Path) == "kotlin")
+            if (LanguageClassBridge.Compiles(doc.Path))
             {
-                RefreshKotlinClasses(forceCompile: true);
+                RefreshLanguageClasses(forceCompile: true);
             }
             return null;
         }

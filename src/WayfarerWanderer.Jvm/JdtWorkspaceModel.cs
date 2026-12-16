@@ -55,9 +55,9 @@ internal sealed record JdtProcessing(IReadOnlyList<string> Path, IReadOnlyList<s
 /// <summary>Makes a <see cref="JdtWorkspaceModel"/> of a snapshot and what a build has left on disk since.</summary>
 internal static partial class JdtWorkspaceModels
 {
-    /// <summary>The projects for <paramref name="snapshot"/>. <paramref name="kotlin"/> has the folder of compiled Kotlin
-    /// classes for a module's main sources, by module root (<see cref="KotlinClassBridge"/>).</summary>
-    public static IReadOnlyList<JdtProject> Projects(WorkspaceSnapshot snapshot, IReadOnlyDictionary<string, string>? kotlin = null)
+    /// <summary>The projects for <paramref name="snapshot"/>. <paramref name="compiled"/> has the folder of the
+    /// classes compiled of a set's other languages, by the set's id (<see cref="LanguageClassBridge"/>).</summary>
+    public static IReadOnlyList<JdtProject> Projects(WorkspaceSnapshot snapshot, IReadOnlyDictionary<string, string>? compiled = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         List<Part> parts = [];
@@ -69,7 +69,7 @@ internal static partial class JdtWorkspaceModels
             {
                 Part part = new(module, set, NameOf(module, set, names), Processing(module, set), snapshot.BuildSystem == JvmBuildSystem.Maven);
                 part.Roots = Roots(snapshot, module, set, part.Processing is not null);
-                if (set.Name == "main") part.Kotlin = kotlin?.GetValueOrDefault(Path.GetFullPath(module.Root));
+                part.Compiled = compiled?.GetValueOrDefault(set.Id);
                 parts.Add(part);
                 byId.TryAdd(set.Id, part);
                 foreach (string output in set.Outputs) byOutput.TryAdd(Path.GetFullPath(output), part);
@@ -89,7 +89,7 @@ internal static partial class JdtWorkspaceModels
         public string Name { get; } = name;
         public JdtProcessing? Processing { get; } = processing;
         public List<JdtRoot> Roots { get; set; } = [];
-        public string? Kotlin { get; set; }
+        public string? Compiled { get; set; }
         public bool Modular { get; set; }
     }
 
@@ -123,7 +123,7 @@ internal static partial class JdtWorkspaceModels
         List<JdtEntry> entries = [];
         HashSet<string> taken = new(PathNames.Comparer);
         Func<string, bool> onModulePath = part.Modular ? OnModulePath(part) : _ => false;
-        if (part.Kotlin is { } own) Add(new JdtEntry(null, own));
+        if (part.Compiled is { } own) Add(new JdtEntry(null, own));
         foreach (JvmClasspathEntry entry in part.Set.CompileClasspath) Take(entry, closed: false);
         foreach (JvmClasspathEntry entry in part.Set.RuntimeClasspath) Take(entry, closed: true);
         return entries;
@@ -136,14 +136,14 @@ internal static partial class JdtWorkspaceModels
             {
                 if (ReferenceEquals(used, part)) return;
                 // Of a Java and a Kotlin class of one name (Spring Boot's examples), the one the build finds first.
-                if (KotlinFirst(used)) AddKotlin();
+                if (OthersFirst(used)) AddCompiled();
                 if (used.Roots.Count > 0) Add(new JdtEntry(used.Name, null, Closed: closed, Module: part.Modular && used.Modular));
-                AddKotlin();
+                AddCompiled();
                 return;
 
-                void AddKotlin()
+                void AddCompiled()
                 {
-                    if (used.Kotlin is { } classes) Add(new JdtEntry(null, classes, Closed: closed));
+                    if (used.Compiled is { } classes) Add(new JdtEntry(null, classes, Closed: closed));
                 }
             }
             string path = Path.GetFullPath(entry.Path);
@@ -193,10 +193,10 @@ internal static partial class JdtWorkspaceModels
     [GeneratedRegex(@"/\*.*?\*/|//[^\r\n]*", RegexOptions.Singleline)]
     private static partial Regex Comments();
 
-    /// <summary>Whether a set's Kotlin classes stand before its Java ones on a classpath, as its outputs do: Gradle keeps each
-    /// language's in a folder of its own (<c>classes/kotlin/main</c>), Java's first; Maven's share one.</summary>
-    private static bool KotlinFirst(Part part) =>
-        part.Set.Outputs.Count > 1 && Path.GetFileName(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(part.Set.Outputs[0])))) == "kotlin";
+    /// <summary>Whether the classes of a set's other languages stand before its Java ones on a classpath, as its outputs do:
+    /// Gradle keeps each language's in a folder of its own (<c>classes/kotlin/main</c>), Java's mostly first; Maven's share one.</summary>
+    private static bool OthersFirst(Part part) =>
+        part.Set.Outputs.Count > 1 && Path.GetFileName(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(part.Set.Outputs[0])))) is "kotlin" or "groovy" or "scala" or "aspectj";
 
     private static bool IsArchive(string path) => Path.GetExtension(path).ToLowerInvariant() is ".jar" or ".zip";
 

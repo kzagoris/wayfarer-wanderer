@@ -168,6 +168,9 @@ public sealed class ProjectHostTests
         Assert.Equal(new JdkRequirement(null, 11, "temurin", JdkRequirement.GradleToolchain), snapshot.Modules[0].RuntimeToolchain.Requirement);
         Assert.Null(app.CompileToolchain.Requirement);
         Assert.Null(app.SourceSet("main")!.Jdk);
+        Assert.Empty(app.SourceSet("main")!.Languages);
+        JvmLanguageSources aspects = Assert.Single(snapshot.Modules[0].SourceSet("main")!.Languages);
+        Assert.Equal(("aspectj", ":core:compileAspectj", "/work/layouts/core/src/main/java"), (aspects.Language, aspects.Task, Assert.Single(aspects.Folders)));
         Assert.Equal(new JdkRequirement(null, 22, "temurin", JdkRequirement.GradleToolchain), snapshot.Modules[0].SourceSet("main")!.Jdk!.Requirement);
         Assert.Contains(new MissingJdk(snapshot.Modules[0].Name, new JdkRequirement(null, 22, "temurin", JdkRequirement.GradleToolchain)), JdkEnvironment.Current.Missing(snapshot));
         Assert.False(snapshot.Modules[0].ImportToolchain.Missing);

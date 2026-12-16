@@ -525,7 +525,7 @@ public sealed partial class JvmBuild
     }
 
     /// <summary>Each Maven project's turn, by its folder, for every <see cref="JvmBuild"/> of the process: its runs write the
-    /// same <c>target</c> folders with no lock of Maven's own, and the Kotlin compile that <see cref="KotlinClassBridge"/>
+    /// same <c>target</c> folders with no lock of Maven's own, and the Kotlin compile that <see cref="LanguageClassBridge"/>
     /// runs unasked may come beside a build the person asked for.
     /// A Gradle build locks its own outputs, and one of its runs may have to go beside another (Compose Hot Reload's).</summary>
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> MavenTurns = new(PathNames.Comparer);

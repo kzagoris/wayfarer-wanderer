@@ -16,7 +16,7 @@ public sealed class JvmLanguageSession : IAsyncDisposable
     private readonly Func<string, JvmLanguageClient?> runningFor;
     private readonly Func<string, (int Version, string Text)?> sentTextFor;
     private readonly Lock bridgeGate = new();
-    private KotlinClassBridge? bridge;
+    private LanguageClassBridge? bridge;
     private Task bridgeRefresh = Task.CompletedTask;
     private bool bridgeQueued;
     private bool bridgeForceCompile;
@@ -395,9 +395,9 @@ public sealed class JvmLanguageSession : IAsyncDisposable
 
     /// <summary>Refreshes the Kotlin classes the Java server sees, coalescing saves into one more refresh.
     /// <paramref name="report"/> hears a failure that is not cancellation.</summary>
-    public void RefreshKotlinClasses(WorkspaceSnapshot? snapshot, JvmLanguageClient? java, bool forceCompile, CancellationToken token, Action<Exception>? report = null)
+    public void RefreshLanguageClasses(WorkspaceSnapshot? snapshot, JvmLanguageClient? java, bool forceCompile, CancellationToken token, Action<Exception>? report = null)
     {
-        if (snapshot is null || java is null || !KotlinClassBridge.Applies(snapshot)) return;
+        if (snapshot is null || java is null || !LanguageClassBridge.Applies(snapshot)) return;
         TaskCompletionSource start = new(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (bridgeGate)
         {
@@ -409,7 +409,7 @@ public sealed class JvmLanguageSession : IAsyncDisposable
         }
         start.SetResult();
 
-        async Task RunAsync(Task previous, Task ready, KotlinClassBridge refreshing)
+        async Task RunAsync(Task previous, Task ready, LanguageClassBridge refreshing)
         {
             await ready.ConfigureAwait(false);
             try { await previous.ConfigureAwait(false); } catch (Exception) { /* reported by the earlier refresh */ }
@@ -455,7 +455,7 @@ public sealed class JvmLanguageSession : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        KotlinClassBridge? active;
+        LanguageClassBridge? active;
         Task pending;
         lock (bridgeGate)
         {

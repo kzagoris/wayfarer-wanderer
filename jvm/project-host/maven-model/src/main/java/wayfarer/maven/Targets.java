@@ -88,10 +88,12 @@ final class Targets {
             SourceSet main = main(project, kotlin, dependencies, compiles.roots(false));
             main.compiler = compiler;
             main.jdk = environment(compiles.jdk(false));
+            main.languages = languages(project, false);
             target.sourceSets.add(main);
             SourceSet test = test(project, kotlin, dependencies, compiles.roots(true));
             test.compiler = compiles.of(true, processors);
             test.jdk = environment(compiles.jdk(true));
+            test.languages = languages(project, true);
             target.sourceSets.add(test);
             for (Compiles.Extra extra : compiles.extras(processors)) {
                 SourceSet set = new SourceSet(target.id + ":" + extra.name(), extra.name(), false,
@@ -110,6 +112,22 @@ final class Targets {
         }
         target.problem = problems.isEmpty() ? null : String.join("; ", new LinkedHashSet<>(problems));
         return target;
+    }
+
+    /** The folders the Groovy, Scala and AspectJ plugins look in, where the module has them; AspectJ's also among the Java. */
+    private static List<LanguageSources> languages(MavenProject project, boolean test) {
+        List<LanguageSources> languages = new ArrayList<>();
+        Path source = project.getBasedir().toPath().resolve("src").resolve(test ? "test" : "main");
+        for (String language : List.of("groovy", "scala", "aspectj")) {
+            List<String> names = !language.equals("aspectj") ? List.of(language)
+                    : project.getBuildPlugins().stream().anyMatch(plugin -> "aspectj-maven-plugin".equals(plugin.getArtifactId()))
+                            ? List.of("aspect", "aspectj", "java") : List.of("aspect", "aspectj");
+            List<String> folders = names.stream().map(source::resolve).filter(java.nio.file.Files::isDirectory).map(Path::toString).toList();
+            if (!folders.isEmpty()) {
+                languages.add(new LanguageSources(language, folders, null));
+            }
+        }
+        return languages;
     }
 
     private SourceSet main(MavenProject project, boolean kotlin, List<Dependency> dependencies, List<String> named) {
@@ -413,6 +431,7 @@ final class Targets {
         final Map<String, List<DependencyModule>> dependencyModules = new LinkedHashMap<>();
         Compiles.Compiler compiler;
         Environment jdk;
+        List<LanguageSources> languages = List.of();
 
         SourceSet(String id, String name, boolean test, List<SourceItem> sources, List<String> outputs) {
             this.id = id;
@@ -421,6 +440,9 @@ final class Targets {
             this.sources = sources;
             this.outputs = outputs;
         }
+    }
+
+    record LanguageSources(String language, List<String> folders, String task) {
     }
 
     record SourceItem(String uri, String kind, boolean generated) {

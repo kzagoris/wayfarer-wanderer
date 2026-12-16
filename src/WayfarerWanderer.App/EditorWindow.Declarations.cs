@@ -195,7 +195,7 @@ public sealed partial class EditorWindow
     /// (<see cref="KotlinDeclarationAsync"/>); null for any other, or where which declaration it is stays in doubt.</summary>
     private async Task<(string Path, int Line, int Column)?> KotlinSourceAsync(string path, TextPosition at, string address, CancellationToken cancel)
     {
-        if (KotlinClassOf(address) is not { } compiled || Session?.Snapshot is not { } model || !KotlinClassBridge.Applies(model)
+        if (KotlinClassOf(address) is not { } compiled || Session?.Snapshot is not { } model || !LanguageClassBridge.Applies(model)
             || RunningServerFor(path) is not { } server)
         {
             return null;

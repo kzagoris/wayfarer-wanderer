@@ -54,7 +54,7 @@ public sealed partial class EditorWindow
 
     /// <summary>The running server of <paramref name="language"/>, started where it is not, once it has read the folder:
     /// waits for the folder (<see cref="AgentSessionAsync"/>), the server's own import, and on Maven for the Kotlin classes
-    /// Java sees (<see cref="RefreshKotlinClasses"/>). Throws saying why none can answer: those of
+    /// Java sees (<see cref="RefreshLanguageClasses"/>). Throws saying why none can answer: those of
     /// <see cref="AgentSessionAsync"/>, a server not installed.</summary>
     internal async Task<JvmLanguageClient> AgentServerAsync(string language, Action<string?> say, CancellationToken cancel)
     {
@@ -407,9 +407,9 @@ public sealed partial class EditorWindow
             source.Text.MarkSaved();
             source.OnSaved(written);
             NotifyDocumentSaved(source.Path, text);
-            if (Language(source.Path) == "kotlin")
+            if (LanguageClassBridge.Compiles(source.Path))
             {
-                RefreshKotlinClasses(forceCompile: true);
+                RefreshLanguageClasses(forceCompile: true);
             }
             return (null, converted);
         }
@@ -444,7 +444,7 @@ public sealed partial class EditorWindow
                 open.Text.MarkSaved();
                 open.OnSaved(written);
                 NotifyDocumentSaved(open.Path, text);
-                if (Language(open.Path) == "kotlin")
+                if (LanguageClassBridge.Compiles(open.Path))
                 {
                     savedKotlin = true;
                 }
@@ -457,7 +457,7 @@ public sealed partial class EditorWindow
         }
         if (savedKotlin)
         {
-            RefreshKotlinClasses(forceCompile: true);
+            RefreshLanguageClasses(forceCompile: true);
         }
         return (modified.Count, failed);
     }

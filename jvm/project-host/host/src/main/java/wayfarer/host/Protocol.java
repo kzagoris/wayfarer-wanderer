@@ -149,7 +149,15 @@ public final class Protocol {
             List<String> outputs,
             Map<String, List<DependencyModule>> dependencyModules,
             Compiler compiler,
-            JvmEnvironment jdk) {
+            JvmEnvironment jdk,
+            List<LanguageSources> languages) {
+    }
+
+    /**
+     * A set's sources in a JVM language other than Java and Kotlin (groovy, scala, aspectj), whose classes its Java may use:
+     * the folders they are among, and the task that compiles them (Gradle's path of it; null where a phase does).
+     */
+    public record LanguageSources(String language, List<String> folders, String task) {
     }
 
     /**

@@ -94,7 +94,14 @@ public sealed record JvmSourceSet(
     /// <summary>The JDK the set's own compile runs on, where the build may give it another than its module's
     /// (Elasticsearch's <c>main22</c>); null for the module's.</summary>
     public JvmToolchain? Jdk { get; init; }
+
+    /// <summary>The set's sources in languages other than Java and Kotlin, whose classes its Java may use.</summary>
+    public IReadOnlyList<JvmLanguageSources> Languages { get; init; } = [];
 }
+
+/// <summary>Sources in a JVM language other than Java and Kotlin (<c>groovy</c>, <c>scala</c>, <c>aspectj</c>): the folders they
+/// are among, and the Gradle task that compiles them (<c>:core:compileAspectj</c>); null on Maven.</summary>
+public sealed record JvmLanguageSources(string Language, IReadOnlyList<string> Folders, string? Task);
 
 /// <summary>A file a build evaluation read, stamped as it was read: last write in milliseconds since the epoch and
 /// length, -1 for one that was absent.</summary>

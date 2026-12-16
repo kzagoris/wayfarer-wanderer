@@ -159,7 +159,7 @@ public sealed partial class EditorWindow
                 UnawaitedWork.Observe(client.ReloadModelAsync(snapshot, token));
         if (freshJava)
             UnawaitedWork.Observe(RestartJavaAfterImportAsync(token));
-        RefreshKotlinClasses(forceCompile: true);
+        RefreshLanguageClasses(forceCompile: true);
         StartLanguageServers();
     }
 
@@ -504,7 +504,7 @@ public sealed partial class EditorWindow
                 });
                 FollowHints(client);
                 FollowDiagnostics(client);
-                if (language == "java") RefreshKotlinClasses();
+                if (language == "java") RefreshLanguageClasses();
                 return client;
             }
             catch (KotlinLanguageServerExpiredException expired)
@@ -551,14 +551,14 @@ public sealed partial class EditorWindow
 
     /// <summary>On Maven and Gradle, ensures Kotlin classes are compiled and handed to the Java server, so Java sees Kotlin
     /// declarations. Saves during a refresh coalesce into one more refresh.</summary>
-    private void RefreshKotlinClasses(bool forceCompile = false)
+    private void RefreshLanguageClasses(bool forceCompile = false)
     {
         if (Session is not { IsTrusted: true, Snapshot: { } snapshot })
             return;
         CancellationToken lifetime = semanticLifetime.Token;
         // The session reports from its refresh's continuation, off the UI thread; the build output is the UI's, and a
         // workspace closed meanwhile has no refresh left to report.
-        LanguageSession.RefreshKotlinClasses(snapshot, languageClients.GetValueOrDefault("java"), forceCompile,
+        LanguageSession.RefreshLanguageClasses(snapshot, languageClients.GetValueOrDefault("java"), forceCompile,
             lifetime, error => Shell.UiThread.Post(() =>
             {
                 if (!lifetime.IsCancellationRequested) BuildTool.AppendError(error.Message);

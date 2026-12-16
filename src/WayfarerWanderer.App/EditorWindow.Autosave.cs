@@ -11,6 +11,7 @@ using Passenger.Core;
 using Passenger.Text;
 using WayfarerWanderer.App.Shell.Settings;
 using WayfarerWanderer.App.Shell.Workspace;
+using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App;
 
@@ -125,14 +126,14 @@ public sealed partial class EditorWindow
                 failed ??= $"{document.Name} could not be autosaved: {error.Message}";
                 continue;
             }
-            if (Language(document.Path) == "kotlin" && !document.IsModified)
+            if (LanguageClassBridge.Compiles(document.Path) && !document.IsModified)
             {
                 savedKotlin = true;
             }
         }
         if (savedKotlin)
         {
-            RefreshKotlinClasses(forceCompile: true);
+            RefreshLanguageClasses(forceCompile: true);
         }
         if (failed is not null)
         {

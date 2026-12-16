@@ -28,7 +28,7 @@ public sealed partial class JvmLanguageClient
     private readonly TaskCompletionSource serving = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly string modelSession = Guid.NewGuid().ToString("N");
     private long modelRevision;
-    private IReadOnlyDictionary<string, string> kotlinClasses = new Dictionary<string, string>(PathNames.Comparer);
+    private IReadOnlyDictionary<string, string> languageClasses = new Dictionary<string, string>(PathNames.Comparer);
     private IReadOnlyList<JavaImportProblem> modelProblems = [];
     private string? lombok;
     private string[] linkedRoots = [];
@@ -81,14 +81,14 @@ public sealed partial class JvmLanguageClient
                 return false;
             }
             string file = Path.Combine(state, ModelFile);
-            IReadOnlyDictionary<string, string> kotlin = kotlinClasses;
+            IReadOnlyDictionary<string, string> compiled = languageClasses;
             long next = ++modelRevision;
             Dictionary<string, bool> there = new(PathNames.Comparer);
             IReadOnlyList<JdtProject> projects = await Task.Run(() =>
             {
                 foreach (JvmSourceRoot root in current.Modules.SelectMany(module => module.SourceRoots).Where(root => root.Kind is JvmSourceKind.MainJava or JvmSourceKind.TestJava))
                     there[Path.GetFullPath(root.Path)] = Directory.Exists(root.Path);
-                IReadOnlyList<JdtProject> made = JdtWorkspaceModels.Projects(current, kotlin);
+                IReadOnlyList<JdtProject> made = JdtWorkspaceModels.Projects(current, compiled);
                 string staged = file + ".tmp";
                 using (FileStream stream = File.Create(staged))
                     JsonSerializer.Serialize(stream, new JdtWorkspaceModel(next, modelSession, made), ModelJson);
@@ -234,11 +234,11 @@ public sealed partial class JvmLanguageClient
         else if (changes.Count > 0) await NotifyAsync("workspace/didChangeWatchedFiles", new { changes }, cancel).ConfigureAwait(false);
     }
 
-    /// <summary>Takes the folders of compiled Kotlin classes, by module root. Answers whether every project has them: one
+    /// <summary>Takes the folders of classes compiled of other languages than Java, by the id of their source set. Answers whether every project has them: one
     /// that could not be given them still reads the folder it had.</summary>
-    internal async Task<bool> TakeKotlinClassesAsync(IReadOnlyDictionary<string, string> folders, CancellationToken cancel)
+    internal async Task<bool> TakeLanguageClassesAsync(IReadOnlyDictionary<string, string> folders, CancellationToken cancel)
     {
-        kotlinClasses = folders;
+        languageClasses = folders;
         return await PublishModelAsync(cancel).ConfigureAwait(false);
     }
 }
