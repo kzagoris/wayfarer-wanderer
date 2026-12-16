@@ -41,6 +41,7 @@ final class Targets {
     private final List<MavenProject> projects;
     private final MavenModel.Request request;
     private final Map<String, List<String>> processorPaths = new LinkedHashMap<>();
+    private final Map<String, Map<String, String>> generatorPhases = new LinkedHashMap<>();
 
     Targets(Path root, List<MavenProject> projects, MavenModel.Request request) {
         this.root = root;
@@ -83,17 +84,21 @@ final class Targets {
         }
         target.mainClasses = configuredMains(project);
         target.sourceSets = new ArrayList<>();
+        target.siblings = siblings(project);
+        Generators generators = new Generators(projects, session, generatorPhases);
         if (!"pom".equals(project.getPackaging())) {
             List<Dependency> dependencies = resolved == null ? List.of() : resolved.getDependencies();
             SourceSet main = main(project, kotlin, dependencies, compiles.roots(false));
             main.compiler = compiler;
             main.jdk = environment(compiles.jdk(false));
             main.languages = languages(project, false);
+            main.generators = generators.of(project, false);
             target.sourceSets.add(main);
             SourceSet test = test(project, kotlin, dependencies, compiles.roots(true));
             test.compiler = compiles.of(true, processors);
             test.jdk = environment(compiles.jdk(true));
             test.languages = languages(project, true);
+            test.generators = generators.of(project, true);
             target.sourceSets.add(test);
             for (Compiles.Extra extra : compiles.extras(processors)) {
                 SourceSet set = new SourceSet(target.id + ":" + extra.name(), extra.name(), false,
@@ -128,6 +133,34 @@ final class Targets {
             }
         }
         return languages;
+    }
+
+    /** What the module depends on of the build's other modules, as its model declares it, and what it unpacks of them. */
+    private List<Sibling> siblings(MavenProject project) {
+        Set<Sibling> siblings = new LinkedHashSet<>();
+        for (org.apache.maven.model.Dependency dependency : project.getDependencies()) {
+            add(siblings, project, dependency.getGroupId(), dependency.getArtifactId(), dependency.getType(), dependency.getClassifier(), dependency.getScope());
+        }
+        for (Plugin plugin : project.getBuildPlugins()) {
+            for (PluginExecution execution : plugin.getExecutions()) {
+                // maven-dependency-plugin's unpack and copy.
+                Xpp3Dom items = execution.getConfiguration() instanceof Xpp3Dom configuration ? configuration.getChild("artifactItems") : null;
+                for (Xpp3Dom item : items == null || "none".equals(execution.getPhase()) ? new Xpp3Dom[0] : items.getChildren()) {
+                    add(siblings, project, text(item.getChild("groupId")), text(item.getChild("artifactId")), text(item.getChild("type")),
+                            text(item.getChild("classifier")), "compile");
+                }
+            }
+        }
+        return new ArrayList<>(siblings);
+    }
+
+    private void add(Set<Sibling> siblings, MavenProject project, String group, String artifact, String type, String classifier, String scope) {
+        for (MavenProject other : projects) {
+            if (other != project && other.getGroupId().equals(group) && other.getArtifactId().equals(artifact)) {
+                siblings.add(new Sibling(MavenModel.relative(root, other.getBasedir().toPath()), type == null ? "jar" : type,
+                        classifier == null ? "" : classifier, scope == null ? "compile" : scope));
+            }
+        }
     }
 
     private SourceSet main(MavenProject project, boolean kotlin, List<Dependency> dependencies, List<String> named) {
@@ -414,6 +447,7 @@ final class Targets {
         List<String> activeProfiles;
         List<String> absentLibraries = List.of();
         String problem;
+        List<Sibling> siblings = List.of();
     }
 
     record Environment(String javaHome, Integer javaVersion, String vendor, Requirement required) {
@@ -432,6 +466,7 @@ final class Targets {
         Compiles.Compiler compiler;
         Environment jdk;
         List<LanguageSources> languages = List.of();
+        List<Generator> generators = List.of();
 
         SourceSet(String id, String name, boolean test, List<SourceItem> sources, List<String> outputs) {
             this.id = id;
@@ -443,6 +478,12 @@ final class Targets {
     }
 
     record LanguageSources(String language, List<String> folders, String task) {
+    }
+
+    record Generator(String path, List<String> producers) {
+    }
+
+    record Sibling(String module, String type, String classifier, String scope) {
     }
 
     record SourceItem(String uri, String kind, boolean generated) {

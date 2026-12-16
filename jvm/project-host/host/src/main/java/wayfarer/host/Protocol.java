@@ -120,7 +120,15 @@ public final class Protocol {
             List<MainClass> mainClasses,
             List<String> activeProfiles,
             List<String> absentLibraries,
-            String problem) {
+            String problem,
+            List<Sibling> siblings) {
+    }
+
+    /**
+     * What a Maven module depends on of another module of its build, by type and classifier ("" for none): its classes, its
+     * test jar or another file it packages, each there from another phase.
+     */
+    public record Sibling(String module, String type, String classifier, String scope) {
     }
 
     /**
@@ -150,7 +158,15 @@ public final class Protocol {
             Map<String, List<DependencyModule>> dependencyModules,
             Compiler compiler,
             JvmEnvironment jdk,
-            List<LanguageSources> languages) {
+            List<LanguageSources> languages,
+            List<Generator> generators) {
+    }
+
+    /**
+     * A folder of sources the build writes, there yet or not, and what writes them: Gradle's tasks by path, or Maven's plugin
+     * goals ({@code protobuf-maven-plugin:compile}), whose own folders under {@code path} only they know.
+     */
+    public record Generator(String path, List<String> producers) {
     }
 
     /**

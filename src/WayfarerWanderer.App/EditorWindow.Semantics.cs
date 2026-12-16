@@ -113,6 +113,7 @@ public sealed partial class EditorWindow
         CloseQuickDoc();
         ClearDiagnostics();
         ClearMissingLanguageServers();
+        ForgetGeneratedSources();
         ClearHierarchy();
         Task[] starting = [.. startingClients.Values.Where(task => !task.IsCompleted)];
         startingClients.Clear();
@@ -504,6 +505,7 @@ public sealed partial class EditorWindow
                 });
                 FollowHints(client);
                 FollowDiagnostics(client);
+                if (language == "java") FollowGeneratedSources(client);
                 if (language == "java") RefreshLanguageClasses();
                 return client;
             }

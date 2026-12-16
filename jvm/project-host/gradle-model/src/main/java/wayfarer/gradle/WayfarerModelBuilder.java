@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -213,7 +214,55 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
         result.put("compiler", compiler(project, set, problems));
         result.put("jdk", jdk(project, set));
         result.put("languages", languages(project, set));
+        result.put("generators", generators(project, set, buildDir));
         return result;
+    }
+
+    /** The set's Java folders that tasks write, with the tasks: those the build has run before it compiles the set. */
+    private static List<Object> generators(Project project, SourceSet set, File buildDir) {
+        List<Object> generators = new ArrayList<>();
+        Map<Task, Set<File>> writes = null;
+        for (File dir : set.getJava().getSrcDirs()) {
+            Path root = dir.getAbsoluteFile().toPath();
+            if (!root.startsWith(buildDir.getAbsoluteFile().toPath())) {
+                continue;
+            }
+            if (writes == null) {
+                writes = new LinkedHashMap<>();
+                try {
+                    for (Task task : set.getJava().getBuildDependencies().getDependencies(null)) {
+                        writes.put(task, outputs(task));
+                    }
+                } catch (RuntimeException unready) {
+                    // A dependency that only its task's run settles: the folder is known without what writes it.
+                }
+            }
+            List<String> producers = new ArrayList<>();
+            writes.forEach((task, outputs) -> {
+                if (outputs.stream().map(File::toPath).anyMatch(output -> output.startsWith(root) || root.startsWith(output))) {
+                    producers.add(taskPath(task.getProject(), task));
+                }
+            });
+            if (producers.isEmpty()) {
+                writes.keySet().forEach(task -> producers.add(taskPath(task.getProject(), task)));
+            }
+            if (!producers.isEmpty()) {
+                Collections.sort(producers);
+                Map<String, Object> generator = new LinkedHashMap<>();
+                generator.put("path", root.toString());
+                generator.put("producers", producers);
+                generators.add(generator);
+            }
+        }
+        return generators;
+    }
+
+    private static Set<File> outputs(Task task) {
+        try {
+            return task.getOutputs().getFiles().getFiles();
+        } catch (RuntimeException unready) {
+            return Collections.emptySet();
+        }
     }
 
     /** The set's sources in languages whose plugins add their folders and a compile task of their own to each set. */

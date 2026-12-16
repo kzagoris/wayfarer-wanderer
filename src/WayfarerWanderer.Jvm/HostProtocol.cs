@@ -89,7 +89,8 @@ public sealed record HostBuildTarget(
     IReadOnlyList<HostMainClass>? MainClasses,
     IReadOnlyList<string>? ActiveProfiles,
     IReadOnlyList<string>? AbsentLibraries,
-    string? Problem);
+    string? Problem,
+    IReadOnlyList<HostSibling>? Siblings = null);
 
 /// <summary>A JDK a module compiles or runs with; <see cref="Required"/> is what it asks for, and a null
 /// <see cref="JavaHome"/> with one means no JDK in the table meets it.</summary>
@@ -122,7 +123,14 @@ public sealed record HostSourceSet(
     IReadOnlyDictionary<string, IReadOnlyList<HostDependencyModule>>? DependencyModules,
     HostCompiler? Compiler = null,
     HostJvmEnvironment? Jdk = null,
-    IReadOnlyList<HostLanguageSources>? Languages = null);
+    IReadOnlyList<HostLanguageSources>? Languages = null,
+    IReadOnlyList<HostGenerator>? Generators = null);
+
+/// <summary>A folder of sources the build writes, there yet or not, and the Gradle tasks or Maven goals that write them.</summary>
+public sealed record HostGenerator(string Path, IReadOnlyList<string> Producers);
+
+/// <summary>What a Maven module depends on of another module of its build: its classes, test jar or another file.</summary>
+public sealed record HostSibling(string Module, string Type, string Classifier, string Scope);
 
 /// <summary>A set's sources in a JVM language other than Java and Kotlin, and the Gradle task that compiles them.</summary>
 public sealed record HostLanguageSources(string Language, IReadOnlyList<string> Folders, string? Task);
@@ -208,6 +216,7 @@ public static class HostModel
             Problem = target.Problem,
             ActiveProfiles = target.ActiveProfiles ?? [],
             AbsentLibraries = target.AbsentLibraries ?? [],
+            Siblings = [.. (target.Siblings ?? []).Select(sibling => new JvmSibling(sibling.Module, sibling.Type, sibling.Classifier, sibling.Scope))],
         };
     }
 
@@ -228,6 +237,7 @@ public static class HostModel
             Compiler = set.Compiler is { } compiler ? JvmCompilerSettings.From(compiler) : null,
             Jdk = set.Jdk is { } jdk ? Toolchain(jdk) : null,
             Languages = [.. (set.Languages ?? []).Select(language => new JvmLanguageSources(language.Language, language.Folders, language.Task))],
+            Generators = [.. (set.Generators ?? []).Select(generator => new JvmGenerator(Path.GetFullPath(generator.Path), generator.Producers))],
         };
     }
 

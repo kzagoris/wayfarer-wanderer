@@ -383,7 +383,7 @@ public sealed class WrapperJvmLaunchAdapter : IJvmLaunchAdapter
             : Passenger.Core.PathNames.Same(module.Root, snapshot.Root) ? "." : module.Id;
         JvmBuildRequest request = new(snapshot.Root, selectedModule, task, arguments);
         ProcessStartInfo start = snapshot.BuildSystem == JvmBuildSystem.Maven
-            ? new MavenJvmBuildAdapter().Command(request)
+            ? new MavenJvmBuildAdapter().Command(snapshot, request)
             : new GradleJvmBuildAdapter().Command(request);
         foreach (KeyValuePair<string, string> variable in configuration.Environment)
         {

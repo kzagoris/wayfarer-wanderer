@@ -31,14 +31,16 @@
           },
           "compiler": { "source": null, "target": null, "release": "17", "preview": false, "parameters": false, "encoding": "UTF-8", "includes": [], "excludes": ["module-info.java"], "arguments": ["-parameters", "--add-exports", "java.base/sun.nio.ch=ALL-UNNAMED"], "proc": null, "processorPath": ["/m2/org/mapstruct/mapstruct-processor/1.6.3/mapstruct-processor-1.6.3.jar"], "processors": [], "generated": "/work/layouts/app/build/generated/sources/annotationProcessor/java/main" },
           "jdk": null,
-          "languages": []
+          "languages": [],
+          "generators": []
         }
       ],
       "tasks": ["build", "classes", "run", "test"],
       "mainClasses": [{ "className": "example.app.App", "sourcePath": "/work/layouts/app/src/main/java/example/app/App.java", "origin": "configured", "sourceSet": "main" }],
       "activeProfiles": [],
       "absentLibraries": [],
-      "problem": null
+      "problem": null,
+      "siblings": []
     }
   }
 }

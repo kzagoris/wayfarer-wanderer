@@ -152,17 +152,17 @@ final class IdeaEvaluator {
             Map<String, List<Protocol.DependencyModule>> mainModules = new LinkedHashMap<>();
             mainModules.put("compile", mainCompile);
             mainModules.put("runtime", mainRuntime);
-            sets.add(new Protocol.SourceSet(module.name + ":main", "main", false, module.main, List.of(module.classes), mainModules, compiler, null, List.of()));
+            sets.add(new Protocol.SourceSet(module.name + ":main", "main", false, module.main, List.of(module.classes), mainModules, compiler, null, List.of(), List.of()));
             if (!module.test.isEmpty()) {
                 Map<String, List<Protocol.DependencyModule>> testModules = new LinkedHashMap<>();
                 testModules.put("compile", testCompile);
                 testModules.put("runtime", testRuntime);
-                sets.add(new Protocol.SourceSet(module.name + ":test", "test", true, module.test, List.of(module.testClasses), testModules, compiler, null, List.of()));
+                sets.add(new Protocol.SourceSet(module.name + ":test", "test", true, module.test, List.of(module.testClasses), testModules, compiler, null, List.of(), List.of()));
             }
             List<String> languages = module.kotlin ? List.of("java", "kotlin") : List.of("java");
             String problem = module.problems.isEmpty() ? null : String.join("; ", module.problems);
             targets.add(MainScan.withDiscovered(new Protocol.BuildTarget(module.name, module.name, module.dir.toString(), languages, module.jvm, module.jvm,
-                    sets, List.of("classes"), List.of(), List.of(), module.absent, problem)));
+                    sets, List.of("classes"), List.of(), List.of(), module.absent, problem, List.of())));
             if (importJvm == null) {
                 importJvm = new Protocol.Jvm(module.home, module.level == null ? null : String.valueOf(module.level), module.level, module.jdkName);
             }

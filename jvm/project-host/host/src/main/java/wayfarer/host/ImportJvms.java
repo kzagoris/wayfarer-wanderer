@@ -177,7 +177,7 @@ final class ImportJvms {
         for (Protocol.BuildTarget t : result.targets()) {
             targets.add(new Protocol.BuildTarget(t.id(), t.displayName(), t.baseDirectory(), t.languageIds(),
                     settle(t.jvmBuildTarget(), params), settle(t.runEnvironment(), params), settleSets(t.sourceSets(), params), t.tasks(),
-                    t.mainClasses(), t.activeProfiles(), t.absentLibraries(), t.problem()));
+                    t.mainClasses(), t.activeProfiles(), t.absentLibraries(), t.problem(), t.siblings()));
         }
         return new Protocol.WorkspaceResult(result.generation(), result.root(), result.buildSystem(), result.buildFile(),
                 result.importJvm(), targets, result.buildInputs(), result.outputRoot());
@@ -191,7 +191,7 @@ final class ImportJvms {
         List<Protocol.SourceSet> settled = new ArrayList<>();
         for (Protocol.SourceSet s : sets) {
             settled.add(s.jdk() == null || s.jdk().required() == null ? s : new Protocol.SourceSet(s.id(), s.name(), s.test(), s.sources(),
-                    s.outputs(), s.dependencyModules(), s.compiler(), settle(s.jdk(), params), s.languages()));
+                    s.outputs(), s.dependencyModules(), s.compiler(), settle(s.jdk(), params), s.languages(), s.generators()));
         }
         return settled;
     }

@@ -62,7 +62,7 @@ public final class MainScan {
         List<Protocol.MainClass> merged = new ArrayList<>(mains.values());
         return new Protocol.BuildTarget(target.id(), target.displayName(), target.baseDirectory(), target.languageIds(),
                 target.jvmBuildTarget(), target.runEnvironment(), target.sourceSets(), target.tasks(), merged,
-                target.activeProfiles(), target.absentLibraries(), target.problem());
+                target.activeProfiles(), target.absentLibraries(), target.problem(), target.siblings());
     }
 
     private static void scan(Path root, String sourceSet, Map<String, Protocol.MainClass> mains) {

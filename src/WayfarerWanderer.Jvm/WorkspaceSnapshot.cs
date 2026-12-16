@@ -97,7 +97,19 @@ public sealed record JvmSourceSet(
 
     /// <summary>The set's sources in languages other than Java and Kotlin, whose classes its Java may use.</summary>
     public IReadOnlyList<JvmLanguageSources> Languages { get; init; } = [];
+
+    /// <summary>The folders the build writes sources of the set to, and what writes them; <see cref="GeneratedSources"/> says
+    /// which are there.</summary>
+    public IReadOnlyList<JvmGenerator> Generators { get; init; } = [];
 }
+
+/// <summary>A folder of generated sources and its producers: Gradle's tasks by path, or Maven's goals
+/// (<c>protobuf-maven-plugin:compile</c>), whose own folders below it only they know.</summary>
+public sealed record JvmGenerator(string Path, IReadOnlyList<string> Producers);
+
+/// <summary>What a Maven module depends on of another module of its build (<see cref="JvmModule.Id"/>), by type and
+/// classifier, empty for none.</summary>
+public sealed record JvmSibling(string Module, string Type, string Classifier, string Scope);
 
 /// <summary>Sources in a JVM language other than Java and Kotlin (<c>groovy</c>, <c>scala</c>, <c>aspectj</c>): the folders they
 /// are among, and the Gradle task that compiles them (<c>:core:compileAspectj</c>); null on Maven.</summary>
@@ -129,6 +141,9 @@ public sealed record JvmModule(
     /// <summary>Why part of the module could not be evaluated (a dependency that does not resolve, a missing toolchain)
     /// while the rest of it stands; null when it evaluated whole.</summary>
     public string? Problem { get; init; }
+
+    /// <summary>What a Maven module depends on of the build's other modules (<see cref="MavenBuildPlan"/>).</summary>
+    public IReadOnlyList<JvmSibling> Siblings { get; init; } = [];
 
     /// <summary>The Maven profiles active for the module.</summary>
     public IReadOnlyList<string> ActiveProfiles { get; init; } = [];

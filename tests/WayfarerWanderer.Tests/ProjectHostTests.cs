@@ -169,6 +169,8 @@ public sealed class ProjectHostTests
         Assert.Null(app.CompileToolchain.Requirement);
         Assert.Null(app.SourceSet("main")!.Jdk);
         Assert.Empty(app.SourceSet("main")!.Languages);
+        Assert.Equal([":core:generateVersion"], Assert.Single(snapshot.Modules[0].SourceSet("main")!.Generators).Producers);
+        Assert.Equal([new JvmSibling("app", "test-jar", "tests", "test")], snapshot.Modules[0].Siblings);
         JvmLanguageSources aspects = Assert.Single(snapshot.Modules[0].SourceSet("main")!.Languages);
         Assert.Equal(("aspectj", ":core:compileAspectj", "/work/layouts/core/src/main/java"), (aspects.Language, aspects.Task, Assert.Single(aspects.Folders)));
         Assert.Equal(new JdkRequirement(null, 22, "temurin", JdkRequirement.GradleToolchain), snapshot.Modules[0].SourceSet("main")!.Jdk!.Requirement);

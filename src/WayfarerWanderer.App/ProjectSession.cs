@@ -199,6 +199,14 @@ public sealed partial class ProjectSession : IAsyncDisposable
         return await BuildAsync(snapshot, JvmBuild.SavedTaskRequest(Root, task, arguments), heading, cancellationToken);
     }
 
+    /// <summary>Has the build write the generated sources that are missing (<see cref="GeneratedSources"/>), its output in the
+    /// Build tool window.</summary>
+    public async Task<ProcessResult> GenerateSourcesAsync(IReadOnlyList<GeneratedSourceRoot> roots, CancellationToken cancellationToken = default)
+    {
+        WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(cancellationToken);
+        return await BuildAsync(snapshot, GeneratedSources.Request(snapshot, roots), "Generating sources…", cancellationToken);
+    }
+
     /// <summary>Runs a build task on a module, or on the whole project for <c>"."</c>, its output in the Build tool window
     /// under <paramref name="heading"/> (Building core…, by default).</summary>
     public async Task<ProcessResult> BuildAsync(

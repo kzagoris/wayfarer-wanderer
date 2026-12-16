@@ -161,7 +161,7 @@ class MainScanTest {
         Files.writeString(jmh.resolve("Bench.java"), "package demo; class Bench { public static void main(String[] a) { } }");
         Protocol.BuildTarget target = new Protocol.BuildTarget("app", "app", root.toString(), List.of("java"), null, null,
                 List.of(set("main", root.resolve("src/main/java")), set("jmh", root.resolve("src/jmh/java"))),
-                List.of(), List.of(new Protocol.MainClass("demo.App", null, "configured")), List.of(), List.of(), null);
+                List.of(), List.of(new Protocol.MainClass("demo.App", null, "configured")), List.of(), List.of(), null, null);
 
         List<Protocol.MainClass> mains = MainScan.withDiscovered(target).mainClasses();
 
@@ -173,7 +173,7 @@ class MainScanTest {
 
     private static Protocol.SourceSet set(String name, Path java) {
         return new Protocol.SourceSet("app:" + name, name, false,
-                List.of(new Protocol.SourceItem(java.toString(), "java", false)), List.of(), Map.of(), null, null, null);
+                List.of(new Protocol.SourceItem(java.toString(), "java", false)), List.of(), Map.of(), null, null, null, null);
     }
 
     private String main(String name, String text) throws IOException {

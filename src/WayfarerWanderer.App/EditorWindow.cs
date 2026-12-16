@@ -129,6 +129,7 @@ public sealed partial class EditorWindow : Window
         AddHelperMemoryNotices();
         Notices.Add(MissingLanguageServerBanner());
         Notices.Add(JavaAdviceNotice());
+        Notices.Add(GeneratedSourcesNotice());
         frame = new DockPanel { Children = { bar, TrustBanner, asking, StatusLine(), new Panel { Children = { ToolDock, Notices } } } };
         Content = new Panel { Children = { frame, searchLayer } };
         // A chord's second keystroke completing a window action (Ctrl+K, Ctrl+Right: Next Split in VS Code's keymap), which

@@ -161,7 +161,7 @@ final class GradleEvaluator {
         Protocol.JvmEnvironment compile = fill(target.jvmBuildTarget(), importJvm);
         Protocol.JvmEnvironment run = fill(target.runEnvironment(), importJvm);
         return new Protocol.BuildTarget(target.id(), target.displayName(), target.baseDirectory(), target.languageIds(), compile, run,
-                target.sourceSets(), target.tasks(), target.mainClasses(), target.activeProfiles(), target.absentLibraries(), target.problem());
+                target.sourceSets(), target.tasks(), target.mainClasses(), target.activeProfiles(), target.absentLibraries(), target.problem(), target.siblings());
     }
 
     private static Protocol.JvmEnvironment fill(Protocol.JvmEnvironment environment, Protocol.Jvm importJvm) {

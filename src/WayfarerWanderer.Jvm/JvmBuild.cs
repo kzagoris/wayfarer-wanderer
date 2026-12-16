@@ -41,7 +41,10 @@ public abstract class JvmBuildAdapter : IJvmBuildAdapter
 
     public bool CanBuild(string workspaceRoot) => File.Exists(WrapperPath(workspaceRoot));
 
-    public ProcessStartInfo Command(WorkspaceSnapshot snapshot, JvmBuildRequest request) => Command(request);
+    public ProcessStartInfo Command(WorkspaceSnapshot snapshot, JvmBuildRequest request) => Command(Planned(snapshot, request));
+
+    /// <summary>The request as the project's modules need it run.</summary>
+    protected virtual JvmBuildRequest Planned(WorkspaceSnapshot snapshot, JvmBuildRequest request) => request;
 
     public virtual async Task<ProcessResult> RunAsync(IChildProcessRunner runner, JvmBuildInvocation invocation,
         Action<ProcessOutput>? output, CancellationToken cancellationToken)
@@ -95,10 +98,21 @@ public sealed class MavenJvmBuildAdapter : JvmBuildAdapter
 {
     public override JvmBuildSystem BuildSystem => JvmBuildSystem.Maven;
 
-    /// <summary>The phase that leaves a module's classes as another uses them, as Gradle's <c>classes</c> does: the one
-    /// after <c>compile</c>, where plugins work on what was compiled (a Maven plugin's descriptor, without which a module
-    /// that runs that plugin in the same build fails; bytecode enhancement).</summary>
-    internal const string Classes = "process-classes";
+    internal const string Classes = MavenBuildPlan.Classes;
+
+    /// <summary>A request for classes goes as far as the modules it takes in need of each other.</summary>
+    protected override JvmBuildRequest Planned(WorkspaceSnapshot snapshot, JvmBuildRequest request)
+    {
+        bool task = request.Task is "classes" or Classes;
+        if (!task && !request.AdditionalArguments.Contains(Classes)) return request;
+        MavenBuildPlan plan = MavenBuildPlan.For(snapshot, request.Module.Split(','));
+        return request with
+        {
+            Task = task ? plan.Phase : request.Task,
+            AdditionalArguments = [.. request.AdditionalArguments.Select(argument => argument == Classes ? plan.Phase : argument),
+                .. plan.Arguments.Except(request.AdditionalArguments, StringComparer.Ordinal)],
+        };
+    }
 
     protected override string WrapperName => "mvnw";
 
