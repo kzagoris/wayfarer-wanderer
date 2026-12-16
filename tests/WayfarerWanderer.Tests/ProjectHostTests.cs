@@ -128,13 +128,17 @@ public sealed class ProjectHostTests
     public void GoldenExamplesReadIntoTheClientRecords()
     {
         HostReady ready = Value("ready.json", "result").Deserialize<HostReady>(HostProtocol.Json)!;
-        Assert.Equal(1, ready.Protocol);
+        Assert.Equal(HostProtocol.Version, ready.Protocol);
         Assert.Equal(24, ready.Java.Feature);
 
         HostTargetEvaluated partial = Value("partial-target.json", "partial").Deserialize<HostTargetEvaluated>(HostProtocol.Json)!;
         JvmModule app = HostModel.ToModule(partial.Target, new JvmToolchain("/jdks/temurin-24", 24, null));
         Assert.Equal("app", app.Id);
         Assert.Equal(22, app.CompileToolchain.LanguageVersion);
+        JvmCompilerSettings compiler = app.SourceSet("main")!.Compiler!;
+        Assert.Equal((17, true, JvmProcessing.On), (compiler.Release, compiler.Parameters, compiler.Processing));
+        Assert.Equal(["module-info.java"], compiler.Excludes);
+        Assert.Equal(["java.base/sun.nio.ch=ALL-UNNAMED"], compiler.AddExports);
         Assert.Equal(["/work/layouts/core/build/classes/java/main", "/m2/org/apache/commons/commons-lang3/3.17.0/commons-lang3-3.17.0.jar"], app.Classpath.Compile);
         Assert.Equal("core:main", app.SourceSet("main")!.CompileClasspath[0].ModuleRef);
         Assert.Equal("org.apache.commons:commons-lang3:3.17.0", app.SourceSet("main")!.CompileClasspath[1].Coordinates);

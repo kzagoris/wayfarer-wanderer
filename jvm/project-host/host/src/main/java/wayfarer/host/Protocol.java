@@ -12,7 +12,7 @@ import java.util.Map;
  * environments. The golden examples under {@code protocol/} are read by the tests on both sides.
  */
 public final class Protocol {
-    public static final int VERSION = 1;
+    public static final int VERSION = 2;
 
     public static final String IMPORT = "import";
     public static final String CANCEL = "cancel";
@@ -136,7 +136,30 @@ public final class Protocol {
             boolean test,
             List<SourceItem> sources,
             List<String> outputs,
-            Map<String, List<DependencyModule>> dependencyModules) {
+            Map<String, List<DependencyModule>> dependencyModules,
+            Compiler compiler) {
+    }
+
+    /**
+     * How the build compiles a source set's Java: the configuration of the one compile that makes its outputs, as the build
+     * has it. {@code arguments} are the compiler's raw ones and may say more of what the other fields do (--release,
+     * -proc:none). {@code proc} is the processing the build names, null where it leaves it to javac; {@code processorPath}
+     * null where processors come from the compile classpath; {@code generated} the folder their sources go to.
+     */
+    public record Compiler(
+            String source,
+            String target,
+            String release,
+            boolean preview,
+            boolean parameters,
+            String encoding,
+            List<String> includes,
+            List<String> excludes,
+            List<String> arguments,
+            String proc,
+            List<String> processorPath,
+            List<String> processors,
+            String generated) {
     }
 
     /** A source or resource root; {@code kind} is java, kotlin or resources. */

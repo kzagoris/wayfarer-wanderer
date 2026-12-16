@@ -13,6 +13,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Supplier;
 import org.gradle.api.JavaVersion;
 import org.gradle.api.Project;
 import org.gradle.api.Task;
@@ -23,6 +24,7 @@ import org.gradle.api.artifacts.component.ModuleComponentIdentifier;
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier;
 import org.gradle.api.artifacts.result.ResolvedArtifactResult;
 import org.gradle.api.capabilities.Capability;
+import org.gradle.api.file.Directory;
 import org.gradle.api.file.FileCollection;
 import org.gradle.api.file.SourceDirectorySet;
 import org.gradle.api.plugins.JavaApplication;
@@ -30,6 +32,7 @@ import org.gradle.api.plugins.JavaPluginExtension;
 import org.gradle.api.provider.Property;
 import org.gradle.api.tasks.SourceSet;
 import org.gradle.api.tasks.SourceSetContainer;
+import org.gradle.api.tasks.compile.CompileOptions;
 import org.gradle.api.tasks.compile.JavaCompile;
 import org.gradle.api.tasks.testing.Test;
 import org.gradle.jvm.toolchain.JavaToolchainService;
@@ -193,7 +196,86 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
         modules.put("compile", classpath(project, set.getCompileClasspath(), set.getCompileClasspathConfigurationName(), false, set, problems));
         modules.put("runtime", classpath(project, set.getRuntimeClasspath(), set.getRuntimeClasspathConfigurationName(), true, set, problems));
         result.put("dependencyModules", modules);
+        result.put("compiler", compiler(project, set, problems));
         return result;
+    }
+
+    /** How the set's own JavaCompile task compiles it; null where it has none. */
+    private static Map<String, Object> compiler(Project project, SourceSet set, List<String> problems) {
+        Task task = project.getTasks().findByName(set.getCompileJavaTaskName());
+        if (!(task instanceof JavaCompile)) {
+            return null;
+        }
+        JavaCompile compile = (JavaCompile) task;
+        CompileOptions options = compile.getOptions();
+        Map<String, Object> result = new LinkedHashMap<>();
+        Integer release = options.getRelease().getOrNull();
+        result.put("source", release != null ? null : level(compile::getSourceCompatibility));
+        result.put("target", release != null ? null : level(compile::getTargetCompatibility));
+        result.put("release", release == null ? null : String.valueOf(release));
+        result.put("preview", false);
+        result.put("parameters", false);
+        result.put("encoding", options.getEncoding());
+        Set<String> includes = new LinkedHashSet<>(set.getJava().getIncludes());
+        if (includes.isEmpty()) {
+            includes.addAll(compile.getIncludes());
+        } else if (!compile.getIncludes().isEmpty()) {
+            // The task takes from what the source set has taken, which no one list of patterns says: the files themselves do.
+            includes = files(compile, set);
+        }
+        Set<String> excludes = new LinkedHashSet<>(set.getJava().getExcludes());
+        excludes.addAll(compile.getExcludes());
+        result.put("includes", new ArrayList<>(includes));
+        result.put("excludes", new ArrayList<>(excludes));
+        List<String> arguments = new ArrayList<>();
+        try {
+            for (Object argument : options.getAllCompilerArgs()) {
+                arguments.add(String.valueOf(argument));
+            }
+        } catch (RuntimeException unready) {
+            // An argument provider that answers only as its task runs: the build's own arguments stand.
+            arguments.clear();
+            for (Object argument : options.getCompilerArgs()) {
+                arguments.add(String.valueOf(argument));
+            }
+        }
+        result.put("arguments", arguments);
+        result.put("proc", null);
+        // Gradle never takes processors from the compile classpath, so an empty path means none.
+        List<File> path = new ArrayList<>();
+        FileCollection processors = options.getAnnotationProcessorPath();
+        if (processors != null) {
+            try {
+                path.addAll(processors.getFiles());
+            } catch (RuntimeException unresolved) {
+                problems.add(firstLine(unresolved));
+            }
+        }
+        result.put("processorPath", paths(path));
+        result.put("processors", Collections.emptyList());
+        Directory generated = options.getGeneratedSourceOutputDirectory().getOrNull();
+        result.put("generated", generated == null ? null : generated.getAsFile().getAbsolutePath());
+        return result;
+    }
+
+    private static Set<String> files(JavaCompile compile, SourceSet set) {
+        Set<String> files = new LinkedHashSet<>();
+        for (File file : compile.getSource().getFiles()) {
+            for (File root : set.getJava().getSrcDirs()) {
+                if (file.toPath().startsWith(root.toPath())) {
+                    files.add(root.toPath().relativize(file.toPath()).toString().replace(File.separatorChar, '/'));
+                }
+            }
+        }
+        return files;
+    }
+
+    private static String level(Supplier<String> task) {
+        try {
+            return task.get();
+        } catch (RuntimeException unset) {
+            return null;
+        }
     }
 
     private static void addRoot(List<Object> sources, Set<File> seen, File dir, String kind, File buildDir) {

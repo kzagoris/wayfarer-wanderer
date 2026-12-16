@@ -38,6 +38,7 @@ import org.codehaus.plexus.DefaultPlexusContainer;
 import org.codehaus.plexus.PlexusConstants;
 import org.codehaus.plexus.classworlds.ClassWorld;
 import org.eclipse.aether.DefaultRepositorySystemSession;
+import org.eclipse.aether.RepositorySystem;
 import org.eclipse.aether.RepositorySystemSession;
 
 /**
@@ -163,6 +164,7 @@ public final class MavenModel implements Function<Object[], String> {
             session.setWorkspaceReader(new Reactor(projects));
 
             ProjectDependenciesResolver resolver = plexus.lookup(ProjectDependenciesResolver.class);
+            RepositorySystem repositories = plexus.lookup(RepositorySystem.class);
             Targets targets = new Targets(root.toPath(), projects, request);
             for (MavenProject project : projects) {
                 if (cancelled.getAsBoolean()) {
@@ -176,7 +178,7 @@ public final class MavenModel implements Function<Object[], String> {
                     resolved = failure.getResult();
                     problem = Problems.of(failure);
                 }
-                partial.accept(targets.of(project, resolved, problem));
+                partial.accept(targets.of(project, resolved, problem, repositories, session));
             }
             Answer answer = new Answer();
             answer.buildFile = pom.getPath();

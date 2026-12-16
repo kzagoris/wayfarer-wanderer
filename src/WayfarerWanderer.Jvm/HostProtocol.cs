@@ -11,7 +11,7 @@ namespace WayfarerWanderer.Jvm;
 /// </summary>
 public static class HostProtocol
 {
-    public const int Version = 1;
+    public const int Version = 2;
 
     public const string Import = "import";
     public const string Cancel = "cancel";
@@ -110,7 +110,24 @@ public sealed record HostSourceSet(
     bool Test,
     IReadOnlyList<HostSourceItem>? Sources,
     IReadOnlyList<string>? Outputs,
-    IReadOnlyDictionary<string, IReadOnlyList<HostDependencyModule>>? DependencyModules);
+    IReadOnlyDictionary<string, IReadOnlyList<HostDependencyModule>>? DependencyModules,
+    HostCompiler? Compiler = null);
+
+/// <summary>How a source set's Java is compiled, as the build has it; <see cref="JvmCompilerSettings.From"/> reads it.</summary>
+public sealed record HostCompiler(
+    string? Source = null,
+    string? Target = null,
+    string? Release = null,
+    bool Preview = false,
+    bool Parameters = false,
+    string? Encoding = null,
+    IReadOnlyList<string>? Includes = null,
+    IReadOnlyList<string>? Excludes = null,
+    IReadOnlyList<string>? Arguments = null,
+    string? Proc = null,
+    IReadOnlyList<string>? ProcessorPath = null,
+    IReadOnlyList<string>? Processors = null,
+    string? Generated = null);
 
 public sealed record HostSourceItem(string Uri, string Kind, bool Generated);
 
@@ -192,7 +209,10 @@ public static class HostModel
             [.. (set.Sources ?? []).Select(source => new JvmSourceRoot(source.Uri, Kind(source, test)))],
             set.Outputs ?? [],
             Entries(modules, "compile"),
-            Entries(modules, "runtime"));
+            Entries(modules, "runtime"))
+        {
+            Compiler = set.Compiler is { } compiler ? JvmCompilerSettings.From(compiler) : null,
+        };
     }
 
     private static IReadOnlyList<JvmClasspathEntry> Entries(IReadOnlyDictionary<string, IReadOnlyList<HostDependencyModule>> modules, string scope) =>

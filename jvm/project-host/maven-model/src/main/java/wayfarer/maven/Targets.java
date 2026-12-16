@@ -19,6 +19,8 @@ import org.apache.maven.model.Resource;
 import org.apache.maven.project.DependencyResolutionResult;
 import org.apache.maven.project.MavenProject;
 import org.codehaus.plexus.util.xml.Xpp3Dom;
+import org.eclipse.aether.RepositorySystem;
+import org.eclipse.aether.RepositorySystemSession;
 import org.eclipse.aether.artifact.Artifact;
 import org.eclipse.aether.graph.Dependency;
 
@@ -31,7 +33,6 @@ import org.eclipse.aether.graph.Dependency;
 final class Targets {
     private static final String BUILD_HELPER = "org.codehaus.mojo:build-helper-maven-plugin";
     private static final String KOTLIN = "org.jetbrains.kotlin:kotlin-maven-plugin";
-    private static final String COMPILER = "org.apache.maven.plugins:maven-compiler-plugin";
     private static final String TOOLCHAINS = "org.apache.maven.plugins:maven-toolchains-plugin";
     private static final String BOOT = "org.springframework.boot:spring-boot-maven-plugin";
     private static final String EXEC = "org.codehaus.mojo:exec-maven-plugin";
@@ -39,6 +40,7 @@ final class Targets {
     private final Path root;
     private final List<MavenProject> projects;
     private final MavenModel.Request request;
+    private final Map<String, List<String>> processorPaths = new LinkedHashMap<>();
 
     Targets(Path root, List<MavenProject> projects, MavenModel.Request request) {
         this.root = root;
@@ -46,15 +48,22 @@ final class Targets {
         this.request = request;
     }
 
-    Target of(MavenProject project, DependencyResolutionResult resolved, String problem) {
+    Target of(MavenProject project, DependencyResolutionResult resolved, String problem, RepositorySystem repositories, RepositorySystemSession session) {
         Target target = new Target();
+        List<String> problems = new ArrayList<>();
+        if (problem != null) {
+            problems.add(problem);
+        }
+        Compiles compiles = new Compiles(project, request.userProperties);
+        Compiles.Processors processors = new Compiles.Processors(repositories, session, processorPaths, problems::add);
+        Compiles.Compiler compiler = compiles.of(false, processors);
         Path base = project.getBasedir().toPath();
         target.id = MavenModel.relative(root, base);
         target.displayName = project.getArtifactId();
         target.baseDirectory = base.toString();
         boolean kotlin = plugin(project, KOTLIN) != null;
         target.languageIds = kotlin ? List.of("java", "kotlin") : List.of("java");
-        Integer release = release(project);
+        Integer release = compiles.namesLevel() ? release(compiler) : null;
         Requirement required = toolchain(project);
         // A release is a language level the import JDK compiles for; only a toolchains requirement asks for another JDK,
         // which the host then looks for in the IDE's table.
@@ -62,7 +71,6 @@ final class Targets {
                 release != null ? release : required != null ? required.feature() : feature(request.javaVersion), null, required);
         target.jvmBuildTarget = jvm;
         target.runEnvironment = jvm;
-        target.problem = problem;
         target.activeProfiles = new ArrayList<>();
         for (Profile profile : project.getActiveProfiles()) {
             if ("pom".equals(profile.getSource()) || profile.getSource() == null || profile.getSource().contains(":")) {
@@ -77,14 +85,32 @@ final class Targets {
         target.sourceSets = new ArrayList<>();
         if (!"pom".equals(project.getPackaging())) {
             List<Dependency> dependencies = resolved == null ? List.of() : resolved.getDependencies();
-            target.sourceSets.add(main(project, kotlin, dependencies));
-            target.sourceSets.add(test(project, kotlin, dependencies));
+            SourceSet main = main(project, kotlin, dependencies, compiles.roots(false));
+            main.compiler = compiler;
+            target.sourceSets.add(main);
+            SourceSet test = test(project, kotlin, dependencies, compiles.roots(true));
+            test.compiler = compiles.of(true, processors);
+            target.sourceSets.add(test);
+            for (Compiles.Extra extra : compiles.extras(processors)) {
+                SourceSet set = new SourceSet(target.id + ":" + extra.name(), extra.name(), false,
+                        dedupe(extra.roots().stream().map(path -> new SourceItem(path, "java", false)).toList()), List.of(extra.output()));
+                // Compiled over the main classes, which it stands in for on a newer Java.
+                List<DependencyModule> compile = new ArrayList<>(List.of(self(project, main.id, false)));
+                compile.addAll(main.dependencyModules.get("compile"));
+                set.dependencyModules.put("compile", compile);
+                List<DependencyModule> runtime = new ArrayList<>(List.of(new DependencyModule(extra.output(), null, set.id)));
+                runtime.addAll(main.dependencyModules.get("runtime"));
+                set.dependencyModules.put("runtime", runtime);
+                set.compiler = extra.settings();
+                target.sourceSets.add(set);
+            }
         }
+        target.problem = problems.isEmpty() ? null : String.join("; ", new LinkedHashSet<>(problems));
         return target;
     }
 
-    private SourceSet main(MavenProject project, boolean kotlin, List<Dependency> dependencies) {
-        Set<String> java = new LinkedHashSet<>(project.getCompileSourceRoots());
+    private SourceSet main(MavenProject project, boolean kotlin, List<Dependency> dependencies, List<String> named) {
+        Set<String> java = new LinkedHashSet<>(named != null ? named : project.getCompileSourceRoots());
         java.addAll(helperRoots(project, "add-source"));
         List<SourceItem> sources = new ArrayList<>();
         java.forEach(path -> sources.add(new SourceItem(path, "java", false)));
@@ -104,8 +130,8 @@ final class Targets {
         return set;
     }
 
-    private SourceSet test(MavenProject project, boolean kotlin, List<Dependency> dependencies) {
-        Set<String> java = new LinkedHashSet<>(project.getTestCompileSourceRoots());
+    private SourceSet test(MavenProject project, boolean kotlin, List<Dependency> dependencies, List<String> named) {
+        Set<String> java = new LinkedHashSet<>(named != null ? named : project.getTestCompileSourceRoots());
         java.addAll(helperRoots(project, "add-test-source"));
         List<SourceItem> sources = new ArrayList<>();
         java.forEach(path -> sources.add(new SourceItem(path, "java", false)));
@@ -249,15 +275,9 @@ final class Targets {
         }
     }
 
-    /** The release the compiler plugin compiles for: its release, else its target, else its source. */
-    private static Integer release(MavenProject project) {
-        Plugin compiler = plugin(project, COMPILER);
-        Xpp3Dom configuration = compiler != null && compiler.getConfiguration() instanceof Xpp3Dom dom ? dom : null;
-        for (String name : List.of("release", "target", "source")) {
-            String value = configuration == null ? null : text(configuration.getChild(name));
-            if (value == null) {
-                value = project.getProperties().getProperty("maven.compiler." + name);
-            }
+    /** The Java the main sources are compiled for, as the build says it: its release, else its target, else its source. */
+    private static Integer release(Compiles.Compiler compiler) {
+        for (String value : new String[] {compiler.release, compiler.target, compiler.source}) {
             Integer feature = feature(value);
             if (feature != null) {
                 return feature;
@@ -331,7 +351,7 @@ final class Targets {
         return element == null ? null : element.getValue();
     }
 
-    private static String absolute(MavenProject project, String path) {
+    static String absolute(MavenProject project, String path) {
         File file = new File(path);
         return (file.isAbsolute() ? file : new File(project.getBasedir(), path)).toPath().normalize().toString();
     }
@@ -373,6 +393,7 @@ final class Targets {
         final List<SourceItem> sources;
         final List<String> outputs;
         final Map<String, List<DependencyModule>> dependencyModules = new LinkedHashMap<>();
+        Compiles.Compiler compiler;
 
         SourceSet(String id, String name, boolean test, List<SourceItem> sources, List<String> outputs) {
             this.id = id;

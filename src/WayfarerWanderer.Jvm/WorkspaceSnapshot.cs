@@ -86,7 +86,11 @@ public sealed record JvmSourceSet(
     IReadOnlyList<JvmSourceRoot> Roots,
     IReadOnlyList<string> Outputs,
     IReadOnlyList<JvmClasspathEntry> CompileClasspath,
-    IReadOnlyList<JvmClasspathEntry> RuntimeClasspath);
+    IReadOnlyList<JvmClasspathEntry> RuntimeClasspath)
+{
+    /// <summary>How the build compiles the set's Java; null where it compiles none.</summary>
+    public JvmCompilerSettings? Compiler { get; init; }
+}
 
 /// <summary>A file a build evaluation read, stamped as it was read: last write in milliseconds since the epoch and
 /// length, -1 for one that was absent.</summary>

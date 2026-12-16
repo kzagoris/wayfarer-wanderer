@@ -145,16 +145,19 @@ final class IdeaEvaluator {
                     }
                 }
             }
+            // As IdeaJvmBuildAdapter runs javac: for the module's level, in UTF-8, with no processor but those on its classpath.
+            String level = module.level == null ? null : String.valueOf(module.level);
+            Protocol.Compiler compiler = new Protocol.Compiler(null, null, level, false, false, "UTF-8", List.of(), List.of(), List.of(), null, null, List.of(), null);
             List<Protocol.SourceSet> sets = new ArrayList<>();
             Map<String, List<Protocol.DependencyModule>> mainModules = new LinkedHashMap<>();
             mainModules.put("compile", mainCompile);
             mainModules.put("runtime", mainRuntime);
-            sets.add(new Protocol.SourceSet(module.name + ":main", "main", false, module.main, List.of(module.classes), mainModules));
+            sets.add(new Protocol.SourceSet(module.name + ":main", "main", false, module.main, List.of(module.classes), mainModules, compiler));
             if (!module.test.isEmpty()) {
                 Map<String, List<Protocol.DependencyModule>> testModules = new LinkedHashMap<>();
                 testModules.put("compile", testCompile);
                 testModules.put("runtime", testRuntime);
-                sets.add(new Protocol.SourceSet(module.name + ":test", "test", true, module.test, List.of(module.testClasses), testModules));
+                sets.add(new Protocol.SourceSet(module.name + ":test", "test", true, module.test, List.of(module.testClasses), testModules, compiler));
             }
             List<String> languages = module.kotlin ? List.of("java", "kotlin") : List.of("java");
             String problem = module.problems.isEmpty() ? null : String.join("; ", module.problems);
