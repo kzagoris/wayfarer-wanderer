@@ -44,6 +44,10 @@ public sealed record JvmCompilerSettings
 
     public IReadOnlyList<string> AddModules { get; init; } = [];
 
+    /// <summary>The module path the build gives the compile itself (<c>--module-path</c>): files as it names them. Null where
+    /// it leaves the split to the build tool.</summary>
+    public IReadOnlyList<string>? ModulePath { get; init; }
+
     public JvmProcessing Processing { get; init; }
 
     /// <summary>Where processors are looked for; null for the compile classpath.</summary>
@@ -80,7 +84,7 @@ public sealed record JvmCompilerSettings
         };
         // Named and empty, as Gradle's is where a module has no processors: javac is given -proc:none.
         if (said.ProcessorPath is { Count: 0 } && processing == JvmProcessing.Default) processing = JvmProcessing.Off;
-        IReadOnlyList<string>? path = said.ProcessorPath;
+        IReadOnlyList<string>? path = said.ProcessorPath, modulePath = null;
         List<string> processors = [.. said.Processors ?? []], exports = [], reads = [], modules = [];
         Dictionary<string, string> options = new(StringComparer.Ordinal);
 
@@ -115,9 +119,10 @@ public sealed record JvmCompilerSettings
                     path = Value().Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
                     if (processing == JvmProcessing.Default) processing = JvmProcessing.On;
                     break;
+                case "-p" or "--module-path": modulePath = [.. Value().Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)]; break;
                 case "-s": sourceOutput = Value() is { Length: > 0 } written ? written : sourceOutput; break;
                 // Each takes a value of its own that is no option.
-                case "-d" or "-h" or "-cp" or "-classpath" or "--class-path" or "-sourcepath" or "--source-path" or "-p" or "--module-path"
+                case "-d" or "-h" or "-cp" or "-classpath" or "--class-path" or "-sourcepath" or "--source-path"
                     or "--module-source-path" or "--patch-module" or "--limit-modules" or "--system" or "--module" or "-m" or "--module-version"
                     or "-Xmaxerrs" or "-Xmaxwarns" or "-bootclasspath" or "-extdirs" or "-endorseddirs":
                     _ = Value(); break;
@@ -135,7 +140,7 @@ public sealed record JvmCompilerSettings
         {
             Source = release is null ? source : null, Target = release is null ? target : null, Release = release, Preview = preview,
             Parameters = parameters, Encoding = encoding, Includes = said.Includes ?? [], Excludes = said.Excludes ?? [],
-            AddExports = exports, AddReads = reads, AddModules = modules, Processing = processing, ProcessorPath = path,
+            AddExports = exports, AddReads = reads, AddModules = modules, ModulePath = modulePath, Processing = processing, ProcessorPath = path,
             Processors = processors, ProcessorOptions = options, GeneratedSources = said.Generated, SourceOutput = sourceOutput,
         };
     }

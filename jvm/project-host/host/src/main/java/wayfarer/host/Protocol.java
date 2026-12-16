@@ -137,6 +137,10 @@ public final class Protocol {
     public record Requirement(String name, Integer feature, String vendor, String source) {
     }
 
+    /**
+     * {@code jdk} is the JDK the set's own compile runs on, where that may be another than its module's (a multi-release
+     * jar's {@code main22}); null for the module's.
+     */
     public record SourceSet(
             String id,
             String name,
@@ -144,7 +148,8 @@ public final class Protocol {
             List<SourceItem> sources,
             List<String> outputs,
             Map<String, List<DependencyModule>> dependencyModules,
-            Compiler compiler) {
+            Compiler compiler,
+            JvmEnvironment jdk) {
     }
 
     /**

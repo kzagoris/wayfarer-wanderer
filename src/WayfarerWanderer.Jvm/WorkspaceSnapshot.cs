@@ -90,6 +90,10 @@ public sealed record JvmSourceSet(
 {
     /// <summary>How the build compiles the set's Java; null where it compiles none.</summary>
     public JvmCompilerSettings? Compiler { get; init; }
+
+    /// <summary>The JDK the set's own compile runs on, where the build may give it another than its module's
+    /// (Elasticsearch's <c>main22</c>); null for the module's.</summary>
+    public JvmToolchain? Jdk { get; init; }
 }
 
 /// <summary>A file a build evaluation read, stamped as it was read: last write in milliseconds since the epoch and

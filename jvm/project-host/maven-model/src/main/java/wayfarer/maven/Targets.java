@@ -87,9 +87,11 @@ final class Targets {
             List<Dependency> dependencies = resolved == null ? List.of() : resolved.getDependencies();
             SourceSet main = main(project, kotlin, dependencies, compiles.roots(false));
             main.compiler = compiler;
+            main.jdk = environment(compiles.jdk(false));
             target.sourceSets.add(main);
             SourceSet test = test(project, kotlin, dependencies, compiles.roots(true));
             test.compiler = compiles.of(true, processors);
+            test.jdk = environment(compiles.jdk(true));
             target.sourceSets.add(test);
             for (Compiles.Extra extra : compiles.extras(processors)) {
                 SourceSet set = new SourceSet(target.id + ":" + extra.name(), extra.name(), false,
@@ -102,6 +104,7 @@ final class Targets {
                 runtime.addAll(main.dependencyModules.get("runtime"));
                 set.dependencyModules.put("runtime", runtime);
                 set.compiler = extra.settings();
+                set.jdk = environment(extra.jdk());
                 target.sourceSets.add(set);
             }
         }
@@ -297,16 +300,31 @@ final class Targets {
         toolchains.getExecutions().forEach(execution -> configurations.add(execution.getConfiguration()));
         for (Object configuration : configurations) {
             if (configuration instanceof Xpp3Dom dom && dom.getChild("toolchains") != null && dom.getChild("toolchains").getChild("jdk") != null) {
-                Xpp3Dom jdk = dom.getChild("toolchains").getChild("jdk");
-                String version = text(jdk.getChild("version"));
-                Integer feature = feature(version == null ? null : version.strip().replaceFirst("^[\\[(]", ""));
-                if (feature != null) {
-                    String vendor = text(jdk.getChild("vendor"));
-                    return new Requirement(null, feature, vendor == null || vendor.isBlank() || vendor.contains("${") ? null : vendor.strip(), "maven-release");
+                Requirement required = requirement(dom.getChild("toolchains").getChild("jdk"));
+                if (required != null) {
+                    return required;
                 }
             }
         }
         return null;
+    }
+
+    /** What a JDK toolchain's version and vendor ask for; null for none, and for one that names no release. */
+    static Requirement requirement(Xpp3Dom jdk) {
+        if (jdk == null) {
+            return null;
+        }
+        String version = text(jdk.getChild("version"));
+        Integer feature = feature(version == null ? null : version.strip().replaceFirst("^[\\[(]", ""));
+        if (feature == null) {
+            return null;
+        }
+        String vendor = text(jdk.getChild("vendor"));
+        return new Requirement(null, feature, vendor == null || vendor.isBlank() || vendor.contains("${") ? null : vendor.strip(), "maven-release");
+    }
+
+    private static Environment environment(Requirement required) {
+        return required == null ? null : new Environment(null, required.feature(), null, required);
     }
 
     static Integer feature(String version) {
@@ -394,6 +412,7 @@ final class Targets {
         final List<String> outputs;
         final Map<String, List<DependencyModule>> dependencyModules = new LinkedHashMap<>();
         Compiles.Compiler compiler;
+        Environment jdk;
 
         SourceSet(String id, String name, boolean test, List<SourceItem> sources, List<String> outputs) {
             this.id = id;

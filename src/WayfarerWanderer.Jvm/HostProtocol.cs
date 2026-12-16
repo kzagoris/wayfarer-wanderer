@@ -120,7 +120,8 @@ public sealed record HostSourceSet(
     IReadOnlyList<HostSourceItem>? Sources,
     IReadOnlyList<string>? Outputs,
     IReadOnlyDictionary<string, IReadOnlyList<HostDependencyModule>>? DependencyModules,
-    HostCompiler? Compiler = null);
+    HostCompiler? Compiler = null,
+    HostJvmEnvironment? Jdk = null);
 
 /// <summary>How a source set's Java is compiled, as the build has it; <see cref="JvmCompilerSettings.From"/> reads it.</summary>
 public sealed record HostCompiler(
@@ -221,6 +222,7 @@ public static class HostModel
             Entries(modules, "runtime"))
         {
             Compiler = set.Compiler is { } compiler ? JvmCompilerSettings.From(compiler) : null,
+            Jdk = set.Jdk is { } jdk ? Toolchain(jdk) : null,
         };
     }
 

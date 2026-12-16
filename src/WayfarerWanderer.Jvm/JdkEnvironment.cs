@@ -172,8 +172,8 @@ public sealed class JdkEnvironment
         return jdk.Home;
     }
 
-    /// <summary>Each module's first missing requirement (compile, then runtime), in the snapshot's order, with the
-    /// project's requirement once; none for no snapshot.</summary>
+    /// <summary>Each module's first missing requirement (compile, then runtime), then those its source sets have of their own,
+    /// in the snapshot's order, with the project's requirement once; none for no snapshot.</summary>
     public IReadOnlyList<MissingJdk> Missing(WorkspaceSnapshot? snapshot)
     {
         List<MissingJdk> missing = [];
@@ -182,14 +182,14 @@ public sealed class JdkEnvironment
             JvmToolchain? toolchain = module.CompileToolchain.Missing ? module.CompileToolchain
                 : module.RuntimeToolchain.Missing ? module.RuntimeToolchain
                 : null;
-            if (toolchain?.Requirement is not { } requirement)
+            foreach (JdkRequirement requirement in module.SourceSets.Where(set => set.Jdk is { Missing: true }).Select(set => set.Jdk!.Requirement)
+                .Prepend(toolchain?.Requirement).OfType<JdkRequirement>())
             {
-                continue;
-            }
-            MissingJdk entry = requirement.Source == JdkRequirement.Project ? new MissingJdk(null, requirement) : new MissingJdk(module.Name, requirement);
-            if (!missing.Contains(entry))
-            {
-                missing.Add(entry);
+                MissingJdk entry = requirement.Source == JdkRequirement.Project ? new MissingJdk(null, requirement) : new MissingJdk(module.Name, requirement);
+                if (!missing.Contains(entry))
+                {
+                    missing.Add(entry);
+                }
             }
         }
         return missing;

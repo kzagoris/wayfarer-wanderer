@@ -42,7 +42,7 @@ final class Compiles {
     }
 
     /** A compile beside the module's main one, of folders of its own: a multi-release jar's {@code src/main/java9}. */
-    record Extra(String name, List<String> roots, String output, Compiler settings) {
+    record Extra(String name, List<String> roots, String output, Compiler settings, Targets.Requirement jdk) {
     }
 
     /** The folders the main or test compile is given in place of the project's own; null where it names none. */
@@ -77,7 +77,7 @@ final class Compiles {
                 }
             }
             if (!roots.isEmpty()) {
-                extras.add(new Extra(execution.getId(), roots, output(execution), settings(execution, false, processors)));
+                extras.add(new Extra(execution.getId(), roots, output(execution), settings(execution, false, processors), jdk(execution)));
             }
         }
         return extras;
@@ -155,6 +155,15 @@ final class Compiles {
                     Boolean.parseBoolean(text(child(execution, "annotationProcessorPathsUseDepMgmt"))));
         }
         return settings;
+    }
+
+    /** What the main or test compile's own {@code jdkToolchain} asks for; null where it has none, and the module's JDK compiles. */
+    Targets.Requirement jdk(boolean test) {
+        return jdk(main(test));
+    }
+
+    private static Targets.Requirement jdk(PluginExecution execution) {
+        return Targets.requirement(child(execution, "jdkToolchain"));
     }
 
     private static List<String> arguments(PluginExecution execution, boolean test) {

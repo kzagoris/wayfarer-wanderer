@@ -202,6 +202,38 @@ public sealed class JavaModelTests
         await Has(java, "Other.java: Type mismatch");
     }
 
+    /// <summary>A jar that names no module is one all the same on the module path, named by its file: where the build puts it
+    /// there itself (Elasticsearch), and where Maven finds it required. Each set is compiled on its own JDK.</summary>
+    [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = NoServer)]
+    public async Task ASetHasTheModulePathAndTheJdkItsBuildGivesIt()
+    {
+        await using Made made = new();
+        string jar = Path.Combine(made.State, "plain-lib-1.2.jar");
+        File.Copy(await JarAsync(made, "plain", "package lib;\n\npublic class Plain { }\n", sources: false), jar);
+        Jdk other = JdkEnvironment.Current.All().OrderByDescending(jdk => jdk.Feature).First();
+        foreach (string module in new[] { "required", "given", "left" })
+        {
+            made.Write($"{module}/src/main/java/module-info.java", $"module {module} {{\n    // requires not.this;\n    requires transitive plain.lib;\n}}\n");
+            made.Write($"{module}/src/main/java/a/Uses.java", "package a;\n\nclass Uses {\n    lib.Plain plain;\n}\n");
+        }
+        made.Module("required", [jar]);
+        made.Module("given", [jar], compiler: JvmCompilerSettings.From(new HostCompiler(Release: "17", Arguments: ["--module-path", jar])));
+        // The build's own list without it: javac does not find the module either.
+        made.Module("left", [jar], compiler: JvmCompilerSettings.From(new HostCompiler(Release: "17", Arguments: ["-p", "elsewhere.jar"])));
+        JvmModule given = made.Modules.Single(module => module.Id == "given");
+        made.Modules.Remove(given);
+        made.Modules.Add(given with { SourceSets = [.. given.SourceSets.Select(set => set with { Jdk = new JvmToolchain(other.Home, other.Feature, null) })] });
+
+        await using JvmLanguageClient java = await made.StartAsync();
+        Assert.Empty(java.JavaImportProblems);
+        Assert.Equal(other.Home, java.ModelApplied!.Projects.Single(project => project.Name == "given.main").Jdk, PathNames.Comparer);
+        Assert.NotEqual(other.Home, java.ModelApplied.Projects.Single(project => project.Name == "left.main").Jdk, PathNames.Comparer);
+        await Wait.UntilAsync(() => Errors(java).Length > 0, "the errors", () => "none", TimeSpan.FromMinutes(1));
+        await Wait.UntilAsync(() => java.Diagnostics.Where(file => file.Value.Any(problem => problem.Severity == JvmDiagnosticSeverity.Error))
+                .All(file => file.Key.Contains(Path.DirectorySeparatorChar + "left" + Path.DirectorySeparatorChar, StringComparison.Ordinal)),
+            "only the one without it to have errors", () => string.Join("\n", java.Diagnostics.Select(file => file.Key + ": " + string.Join("|", file.Value.Select(p => p.Message)))), TimeSpan.FromMinutes(1));
+    }
+
     /// <summary>A package opened by an argument is opened in the module that has it: another project's, a library's or the JDK's.</summary>
     [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = NoServer)]
     public async Task AnAddedExportIsGivenToTheModuleThatHasThePackage()

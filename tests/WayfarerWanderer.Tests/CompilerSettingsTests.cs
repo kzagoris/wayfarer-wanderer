@@ -86,7 +86,8 @@ public sealed class CompilerSettingsTests
             + "</executions></plugin></plugins></build>"));
         await Write("newer/pom.xml", Module("newer", "<properties><maven.compiler.release>8</maven.compiler.release><maven.compiler.testRelease>17</maven.compiler.testRelease></properties>"
             + Compiler + "<executions><execution><id>java11</id><goals><goal>compile</goal></goals><configuration><release>11</release>"
-            + "<compileSourceRoots><compileSourceRoot>${project.basedir}/src/main/java11</compileSourceRoot></compileSourceRoots></configuration></execution></executions></plugin></plugins></build>"));
+            + "<compileSourceRoots><compileSourceRoot>${project.basedir}/src/main/java11</compileSourceRoot></compileSourceRoots>"
+            + "<jdkToolchain><version>[11,12)</version><vendor>temurin</vendor></jdkToolchain></configuration></execution></executions></plugin></plugins></build>"));
         await Write("newer/src/main/java11/example/Newer.java", "package example; class Newer { }");
         await Write("raw/pom.xml", Module("raw", Compiler + "<configuration><release>17</release><compilerArgs><compilerArg>-proc:none</compilerArg><compilerArg>-parameters</compilerArg></compilerArgs>"
             + "<excludes><exclude>**/Left.java</exclude></excludes></configuration><executions><execution><id>gen</id><goals><goal>compile</goal></goals><phase>process-resources</phase>"
@@ -112,6 +113,8 @@ public sealed class CompilerSettingsTests
             JvmSourceSet newer = snapshot.Module("newer")!.SourceSet("java11")!;
             Assert.Equal(Path.Combine(root, "newer", "src", "main", "java11"), Assert.Single(newer.Roots).Path, PathNames.Comparer);
             Assert.Equal("newer:main", newer.CompileClasspath[0].ModuleRef);
+            Assert.Equal(new JdkRequirement(null, 11, "temurin", JdkRequirement.MavenRelease), newer.Jdk!.Requirement);
+            Assert.Null(snapshot.Module("newer")!.SourceSet("main")!.Jdk);
 
             Assert.Equal(JvmProcessing.Off, Of("raw").Processing);
             Assert.True(Of("raw").Parameters);
@@ -135,6 +138,54 @@ public sealed class CompilerSettingsTests
         {
             await ProjectHosts.ReleaseAsync(root);
             WorkspaceTrust.TakeBack(root);
+            TestFolders.Delete(root);
+        }
+    }
+
+    /// <summary>Elasticsearch compiles each folder of its multi-release jars with that release's JDK, and gives its modules a
+    /// module path of its own: both are the set's, and one that asks for a JDK no one has leaves the others theirs.</summary>
+    [Fact]
+    public async Task GradlesJdkAndModulePathAreEachSourceSetsOwn()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        Jdk[] jdks = [.. JdkEnvironment.Current.All().Where(jdk => jdk.Feature >= 17).DistinctBy(jdk => jdk.Feature).OrderBy(jdk => jdk.Feature)];
+        Assert.SkipUnless(jdks.Length > 1, "One JDK alone is here.");
+        Jdk other = jdks.First(jdk => jdk.Feature != JdkEnvironment.Current.FindTooling().Feature);
+        string root = WorkspaceImportTests.Copy("gradle-layouts");
+        File.Delete(Path.Combine(root, "gradle", "gradle-daemon-jvm.properties"));
+        await File.WriteAllTextAsync(Path.Combine(root, "settings.gradle.kts"), "include(\"app\")\n", cancel);
+        await File.WriteAllTextAsync(Path.Combine(root, "app", "build.gradle.kts"), $$"""
+            plugins { java }
+            val named by sourceSets.creating
+            val absent by sourceSets.creating
+            fun compiler(version: Int) = javaToolchains.compilerFor { languageVersion = JavaLanguageVersion.of(version) }
+            tasks.named<JavaCompile>("compileNamedJava") {
+                javaCompiler = compiler({{other.Feature}})
+                modularity.inferModulePath = false
+                options.compilerArgs.addAll(listOf("--module-path=" + file("libs/a.jar") + File.pathSeparator + file("libs/b.jar")))
+            }
+            tasks.named<JavaCompile>("compileAbsentJava") { javaCompiler = compiler(99) }
+            """, cancel);
+        WorkspaceTrust.Trust(root);
+        try
+        {
+            JvmModule app = (await new ProjectHostImporter().ImportAsync(root, 1, cancel)).Module("app")!;
+            // Its classpath cannot be resolved without the JDK either, which is said; the others stand.
+            Assert.All(app.Problem!.Split("; "), problem => Assert.Contains("absent", problem, StringComparison.Ordinal));
+            JvmSourceSet named = app.SourceSet("named")!;
+            Assert.Equal(other.Feature, named.Jdk!.LanguageVersion);
+            Assert.Equal(other.Feature, JdkRelease.FeatureAt(named.Jdk.Home!));
+            Assert.Equal(["a.jar", "b.jar"], named.Compiler!.ModulePath!.Select(Path.GetFileName));
+            Assert.Null(app.SourceSet("main")!.Compiler!.ModulePath);
+            Assert.Equal(PathNames.Canonical(app.ImportToolchain.Home!), PathNames.Canonical(app.SourceSet("main")!.Jdk!.Home!), PathNames.Comparer);
+            JvmToolchain absent = app.SourceSet("absent")!.Jdk!;
+            Assert.True(absent.Missing);
+            Assert.Equal(new JdkRequirement(null, 99, null, JdkRequirement.GradleToolchain), absent.Requirement);
+        }
+        finally
+        {
+            await ProjectHosts.ReleaseAsync(root);
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
             TestFolders.Delete(root);
         }
     }

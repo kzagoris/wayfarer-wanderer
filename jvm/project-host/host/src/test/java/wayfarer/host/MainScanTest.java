@@ -173,7 +173,7 @@ class MainScanTest {
 
     private static Protocol.SourceSet set(String name, Path java) {
         return new Protocol.SourceSet("app:" + name, name, false,
-                List.of(new Protocol.SourceItem(java.toString(), "java", false)), List.of(), Map.of(), null);
+                List.of(new Protocol.SourceItem(java.toString(), "java", false)), List.of(), Map.of(), null, null);
     }
 
     private String main(String name, String text) throws IOException {

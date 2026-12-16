@@ -67,7 +67,7 @@ internal static partial class JdtWorkspaceModels
         {
             foreach (JvmSourceSet set in module.SourceSets)
             {
-                Part part = new(module, set, NameOf(module, set, names), Processing(module, set));
+                Part part = new(module, set, NameOf(module, set, names), Processing(module, set), snapshot.BuildSystem == JvmBuildSystem.Maven);
                 part.Roots = Roots(snapshot, module, set, part.Processing is not null);
                 if (set.Name == "main") part.Kotlin = kotlin?.GetValueOrDefault(Path.GetFullPath(module.Root));
                 parts.Add(part);
@@ -81,8 +81,9 @@ internal static partial class JdtWorkspaceModels
     }
 
     /// <summary>A source set on its way to a project; one with no Java on disk gets none.</summary>
-    private sealed class Part(JvmModule module, JvmSourceSet set, string name, JdtProcessing? processing)
+    private sealed class Part(JvmModule module, JvmSourceSet set, string name, JdtProcessing? processing, bool maven)
     {
+        public bool Maven { get; } = maven;
         public JvmModule Module { get; } = module;
         public JvmSourceSet Set { get; } = set;
         public string Name { get; } = name;
@@ -95,7 +96,7 @@ internal static partial class JdtWorkspaceModels
     private static JdtProject Project(Part part, Dictionary<string, Part> byId, Dictionary<string, Part> byOutput)
     {
         JvmCompilerSettings? compiler = part.Set.Compiler;
-        string? jdk = new[] { part.Module.CompileToolchain.Home, part.Module.ImportToolchain.Home }.FirstOrDefault(home => home is { Length: > 0 } && Directory.Exists(home));
+        string? jdk = JdkOf(part.Module, part.Set);
         return new JdtProject(part.Name, part.Set.Id, part.Module.Id, Path.GetFullPath(part.Module.Root), part.Set.IsTest)
         {
             Roots = part.Roots,
@@ -113,10 +114,15 @@ internal static partial class JdtWorkspaceModels
         };
     }
 
+    /// <summary>The JDK that compiles a set: its own, its module's, else the one the import ran on.</summary>
+    private static string? JdkOf(JvmModule module, JvmSourceSet set) =>
+        new[] { set.Jdk?.Home, module.CompileToolchain.Home, module.ImportToolchain.Home }.FirstOrDefault(home => home is { Length: > 0 } && Directory.Exists(home));
+
     private static List<JdtEntry> Entries(Part part, Dictionary<string, Part> byId, Dictionary<string, Part> byOutput)
     {
         List<JdtEntry> entries = [];
         HashSet<string> taken = new(PathNames.Comparer);
+        Func<string, bool> onModulePath = part.Modular ? OnModulePath(part) : _ => false;
         if (part.Kotlin is { } own) Add(new JdtEntry(null, own));
         foreach (JvmClasspathEntry entry in part.Set.CompileClasspath) Take(entry, closed: false);
         foreach (JvmClasspathEntry entry in part.Set.RuntimeClasspath) Take(entry, closed: true);
@@ -142,7 +148,7 @@ internal static partial class JdtWorkspaceModels
             }
             string path = Path.GetFullPath(entry.Path);
             if (Directory.Exists(path) || IsArchive(path) && File.Exists(path))
-                Add(new JdtEntry(null, path, Sources(path), closed, part.Modular && Jars.Read(path).Named));
+                Add(new JdtEntry(null, path, Sources(path), closed, onModulePath(path)));
         }
 
         void Add(JdtEntry entry)
@@ -150,6 +156,42 @@ internal static partial class JdtWorkspaceModels
             if (taken.Add(entry.Project is { } project ? "project:" + project : entry.Path!)) entries.Add(entry);
         }
     }
+
+    /// <summary>Which libraries a module's compile has on its module path. The build's own list where it gives one
+    /// (Elasticsearch turns Gradle's inference off, and jars named by their file alone are modules there: hppc, jopt-simple),
+    /// else as its build tool splits them: both take a jar that names itself, and Maven also one that the module requires by
+    /// the name its file gives it.</summary>
+    private static Func<string, bool> OnModulePath(Part part)
+    {
+        if (part.Set.Compiler?.ModulePath is { } given)
+        {
+            HashSet<string> files = new(given.Select(path => Path.GetFullPath(path, Path.GetFullPath(part.Module.Root))), PathNames.Comparer);
+            return files.Contains;
+        }
+        HashSet<string> required = part.Maven ? Required(part.Roots) : [];
+        return path => Jars.Read(path).Named || required.Contains(AutomaticModules.NameOf(path));
+    }
+
+    /// <summary>The modules a set's module-info.java requires.</summary>
+    private static HashSet<string> Required(IReadOnlyList<JdtRoot> roots)
+    {
+        foreach (string file in roots.Select(root => Path.Combine(root.Path, "module-info.java")))
+        {
+            try
+            {
+                if (File.Exists(file))
+                    return new(Requires().Matches(Comments().Replace(File.ReadAllText(file), " ")).Select(match => match.Groups[1].Value), StringComparer.Ordinal);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
+        return [];
+    }
+
+    [GeneratedRegex(@"\brequires\s+(?:(?:transitive|static)\s+)*([\w.]+)\s*;")]
+    private static partial Regex Requires();
+
+    [GeneratedRegex(@"/\*.*?\*/|//[^\r\n]*", RegexOptions.Singleline)]
+    private static partial Regex Comments();
 
     /// <summary>Whether a set's Kotlin classes stand before its Java ones on a classpath, as its outputs do: Gradle keeps each
     /// language's in a folder of its own (<c>classes/kotlin/main</c>), Java's first; Maven's share one.</summary>
@@ -259,7 +301,7 @@ internal static partial class JdtWorkspaceModels
         if (compiler.ProcessorPath is { } named) path = named;
         else
         {
-            int? jdk = (module.CompileToolchain.Home ?? module.ImportToolchain.Home) is { } home ? JdkRelease.FeatureAt(home) : null;
+            int? jdk = JdkOf(module, set) is { } home ? JdkRelease.FeatureAt(home) : null;
             if (compiler.Processing == JvmProcessing.Default && jdk >= 23) return null;
             path = set.CompileClasspath.Where(entry => entry.ModuleRef is null).Select(entry => entry.Path);
         }
@@ -318,6 +360,27 @@ internal static class AntPatterns
         }
         return new Regex(regex.Append('$').ToString(), RegexOptions.CultureInvariant);
     }
+}
+
+/// <summary>The module name Java gives a jar that names none, from its file (<c>ModuleFinder.of</c>): the version off, and what
+/// is no letter or digit made a dot.</summary>
+internal static partial class AutomaticModules
+{
+    public static string NameOf(string jar)
+    {
+        string name = Path.GetFileNameWithoutExtension(jar);
+        if (Version().Match(name) is { Success: true } version) name = name[..version.Index];
+        return Dots().Replace(Other().Replace(name, "."), ".").Trim('.');
+    }
+
+    [GeneratedRegex(@"-(\d+(\.|$))")]
+    private static partial Regex Version();
+
+    [GeneratedRegex("[^A-Za-z0-9]")]
+    private static partial Regex Other();
+
+    [GeneratedRegex(@"\.{2,}")]
+    private static partial Regex Dots();
 }
 
 /// <summary>What a jar says of itself, read once while it stands as it was: the annotation processors it offers, and

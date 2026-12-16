@@ -167,6 +167,9 @@ public sealed class ProjectHostTests
         Assert.True(snapshot.Modules[0].RuntimeToolchain.Missing);
         Assert.Equal(new JdkRequirement(null, 11, "temurin", JdkRequirement.GradleToolchain), snapshot.Modules[0].RuntimeToolchain.Requirement);
         Assert.Null(app.CompileToolchain.Requirement);
+        Assert.Null(app.SourceSet("main")!.Jdk);
+        Assert.Equal(new JdkRequirement(null, 22, "temurin", JdkRequirement.GradleToolchain), snapshot.Modules[0].SourceSet("main")!.Jdk!.Requirement);
+        Assert.Contains(new MissingJdk(snapshot.Modules[0].Name, new JdkRequirement(null, 22, "temurin", JdkRequirement.GradleToolchain)), JdkEnvironment.Current.Missing(snapshot));
         Assert.False(snapshot.Modules[0].ImportToolchain.Missing);
         Assert.Contains(snapshot.Modules[0].SourceRoots, root => root.Kind == JvmSourceKind.Generated);
         Assert.Equal(3, snapshot.BuildInputs.Count);

@@ -176,11 +176,24 @@ final class ImportJvms {
         List<Protocol.BuildTarget> targets = new ArrayList<>();
         for (Protocol.BuildTarget t : result.targets()) {
             targets.add(new Protocol.BuildTarget(t.id(), t.displayName(), t.baseDirectory(), t.languageIds(),
-                    settle(t.jvmBuildTarget(), params), settle(t.runEnvironment(), params), t.sourceSets(), t.tasks(),
+                    settle(t.jvmBuildTarget(), params), settle(t.runEnvironment(), params), settleSets(t.sourceSets(), params), t.tasks(),
                     t.mainClasses(), t.activeProfiles(), t.absentLibraries(), t.problem()));
         }
         return new Protocol.WorkspaceResult(result.generation(), result.root(), result.buildSystem(), result.buildFile(),
                 result.importJvm(), targets, result.buildInputs(), result.outputRoot());
+    }
+
+    /** Each set whose compile asks for a JDK the build tool did not find given one of the table, where one meets it. */
+    private static List<Protocol.SourceSet> settleSets(List<Protocol.SourceSet> sets, Protocol.ImportParams params) {
+        if (sets == null) {
+            return null;
+        }
+        List<Protocol.SourceSet> settled = new ArrayList<>();
+        for (Protocol.SourceSet s : sets) {
+            settled.add(s.jdk() == null || s.jdk().required() == null ? s : new Protocol.SourceSet(s.id(), s.name(), s.test(), s.sources(),
+                    s.outputs(), s.dependencyModules(), s.compiler(), settle(s.jdk(), params)));
+        }
+        return settled;
     }
 
     /** The table's JDKs whose homes still hold a JDK. */

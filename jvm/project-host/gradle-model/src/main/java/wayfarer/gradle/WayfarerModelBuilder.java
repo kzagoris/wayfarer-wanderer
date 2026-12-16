@@ -1,7 +1,10 @@
 package wayfarer.gradle;
 
 import java.io.File;
+import java.io.IOException;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -14,6 +17,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Supplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.gradle.api.JavaVersion;
 import org.gradle.api.Project;
 import org.gradle.api.Task;
@@ -36,6 +41,7 @@ import org.gradle.api.tasks.SourceSetContainer;
 import org.gradle.api.tasks.compile.CompileOptions;
 import org.gradle.api.tasks.compile.JavaCompile;
 import org.gradle.api.tasks.testing.Test;
+import org.gradle.jvm.toolchain.JavaCompiler;
 import org.gradle.jvm.toolchain.JavaToolchainService;
 import org.gradle.jvm.toolchain.JavaToolchainSpec;
 import org.gradle.tooling.provider.model.ToolingModelBuilder;
@@ -205,7 +211,125 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
         modules.put("runtime", classpath(project, set.getRuntimeClasspath(), set.getRuntimeClasspathConfigurationName(), true, set, problems));
         result.put("dependencyModules", modules);
         result.put("compiler", compiler(project, set, problems));
+        result.put("jdk", jdk(project, set));
         return result;
+    }
+
+    /**
+     * The JDK the set's own compile runs on, which its task may be given apart from the project's toolchain; null where it
+     * cannot be told without more than that. One this machine lacks is never downloaded to answer: it is what the set
+     * requires, and the host looks for it in the IDE's table.
+     */
+    private static Map<String, Object> jdk(Project project, SourceSet set) {
+        Task task = project.getTasks().findByName(set.getCompileJavaTaskName());
+        if (!(task instanceof JavaCompile)) {
+            return null;
+        }
+        JavaCompile compile = (JavaCompile) task;
+        Map<String, Object> jdk = new LinkedHashMap<>();
+        jdk.put("javaHome", null);
+        jdk.put("javaVersion", null);
+        jdk.put("vendor", null);
+        jdk.put("required", null);
+        CompileOptions options = compile.getOptions();
+        if (options.isFork() && options.getForkOptions().getJavaHome() != null) {
+            jdk.put("javaHome", options.getForkOptions().getJavaHome().getAbsolutePath());
+            return jdk;
+        }
+        if (!atHand(project, options)) {
+            return null;
+        }
+        try {
+            JavaCompiler compiler = compile.getJavaCompiler().getOrNull();
+            if (compiler == null) {
+                return null;
+            }
+            jdk.put("javaHome", compiler.getMetadata().getInstallationPath().getAsFile().getAbsolutePath());
+            jdk.put("javaVersion", compiler.getMetadata().getLanguageVersion().asInt());
+            jdk.put("vendor", compiler.getMetadata().getVendor());
+            return jdk;
+        } catch (RuntimeException missing) {
+            Map<String, Object> required = required(missing);
+            if (required == null) {
+                return null;
+            }
+            jdk.put("javaVersion", required.get("feature"));
+            jdk.put("required", required);
+            return jdk;
+        }
+    }
+
+    private static final Pattern ASKED = Pattern.compile("languageVersion=(\\d+)(?:, vendor=([^,}]+))?");
+
+    /** The toolchain a failed search says it was for: "matching: {languageVersion=22, vendor=any vendor, …}". */
+    private static Map<String, Object> required(Throwable failure) {
+        for (Throwable cause = failure; cause != null && cause != cause.getCause(); cause = cause.getCause()) {
+            Matcher asked = ASKED.matcher(String.valueOf(cause.getMessage()));
+            if (asked.find()) {
+                Map<String, Object> required = new LinkedHashMap<>();
+                required.put("name", null);
+                required.put("feature", Integer.valueOf(asked.group(1)));
+                String vendor = asked.group(2);
+                required.put("vendor", vendor == null || vendor.contains("any") ? null : vendor.trim());
+                required.put("source", "gradle-toolchain");
+                return required;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Whether the task's compiler can be asked for with nothing downloaded for it. Resolving the set's classpath has looked
+     * for it already, except where a release says what that is for; there the JDK of that release must be among those Gradle
+     * was told of (the IDE's table), or the project's own be new enough to be the one.
+     */
+    private static boolean atHand(Project project, CompileOptions options) {
+        Integer release = options.getRelease().getOrNull();
+        if (release == null || !downloads(project)) {
+            return true;
+        }
+        JavaPluginExtension java = project.getExtensions().findByType(JavaPluginExtension.class);
+        int own = java != null && java.getToolchain().getLanguageVersion().isPresent() ? java.getToolchain().getLanguageVersion().get().asInt()
+                : Integer.parseInt(JavaVersion.current().getMajorVersion());
+        if (release <= own) {
+            return true;
+        }
+        String told = project.getProviders().gradleProperty("org.gradle.java.installations.paths").getOrElse("");
+        for (String home : told.split(",")) {
+            if (release.equals(feature(new File(home.trim(), "release")))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Integer feature(File file) {
+        if (!file.isFile()) {
+            return null;
+        }
+        try {
+            Matcher version = VERSION.matcher(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
+            return version.find() ? Integer.valueOf(version.group(1)) : null;
+        } catch (IOException unreadable) {
+            return null;
+        }
+    }
+
+    private static final Pattern VERSION = Pattern.compile("JAVA_VERSION=\"(?:1\\.)?(\\d+)");
+
+    /** Whether Gradle downloads a toolchain it does not find, which only its internals say; yes where they do not. */
+    private static boolean downloads(Project project) {
+        try {
+            ClassLoader gradle = Project.class.getClassLoader();
+            Class<?> type = Class.forName("org.gradle.jvm.toolchain.internal.ToolchainConfiguration", false, gradle);
+            // Through the interfaces: what implements them is not public.
+            Object services = Class.forName("org.gradle.api.internal.project.ProjectInternal", false, gradle).getMethod("getServices").invoke(project);
+            Object configuration = Class.forName("org.gradle.internal.service.ServiceRegistry", false, gradle).getMethod("get", Class.class)
+                    .invoke(services, type);
+            return (Boolean) type.getMethod("isDownloadEnabled").invoke(configuration);
+        } catch (ReflectiveOperationException | LinkageError | RuntimeException other) {
+            return true;
+        }
     }
 
     /** How the set's own JavaCompile task compiles it; null where it has none. */

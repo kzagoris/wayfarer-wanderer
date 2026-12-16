@@ -152,12 +152,12 @@ final class IdeaEvaluator {
             Map<String, List<Protocol.DependencyModule>> mainModules = new LinkedHashMap<>();
             mainModules.put("compile", mainCompile);
             mainModules.put("runtime", mainRuntime);
-            sets.add(new Protocol.SourceSet(module.name + ":main", "main", false, module.main, List.of(module.classes), mainModules, compiler));
+            sets.add(new Protocol.SourceSet(module.name + ":main", "main", false, module.main, List.of(module.classes), mainModules, compiler, null));
             if (!module.test.isEmpty()) {
                 Map<String, List<Protocol.DependencyModule>> testModules = new LinkedHashMap<>();
                 testModules.put("compile", testCompile);
                 testModules.put("runtime", testRuntime);
-                sets.add(new Protocol.SourceSet(module.name + ":test", "test", true, module.test, List.of(module.testClasses), testModules, compiler));
+                sets.add(new Protocol.SourceSet(module.name + ":test", "test", true, module.test, List.of(module.testClasses), testModules, compiler, null));
             }
             List<String> languages = module.kotlin ? List.of("java", "kotlin") : List.of("java");
             String problem = module.problems.isEmpty() ? null : String.join("; ", module.problems);
