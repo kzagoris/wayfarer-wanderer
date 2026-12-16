@@ -554,14 +554,16 @@ public sealed class NewSettingsTests
             Assert.Equal(JvmLanguageConfiguration.FormatterText(), File.ReadAllText(new Uri(url).LocalPath));
             Assert.Equal("Wayfarer IntelliJ IDEA", intellij.Section("java.format.settings.profile"));
 
-            // Eclipse's built-in style: no file and no profile, the server's own default.
+            // Eclipse's built-in style: no file and no profile, the server's own default. Both are named as null, since JDT LS
+            // keeps what it had of a setting a document leaves out.
             var eclipse = new JvmLanguageConfiguration(null, "java", cache, formatterChoice: new(JavaFormatterChoice.Eclipse, null, null));
             Assert.Null(eclipse.Section("java.format.settings.url"));
             Assert.Null(eclipse.Section("java.format.settings.profile"));
             JsonElement format = JsonSerializer.SerializeToElement(eclipse.Document())
                 .GetProperty("java").GetProperty("format");
             Assert.True(format.GetProperty("enabled").GetBoolean());
-            Assert.False(format.TryGetProperty("settings", out _));
+            Assert.Equal(JsonValueKind.Null, format.GetProperty("settings").GetProperty("url").ValueKind);
+            Assert.Equal(JsonValueKind.Null, format.GetProperty("settings").GetProperty("profile").ValueKind);
 
             // A picked file: its own address, and the profile named in it.
             string file = Path.Combine(folder, "formatter.xml");

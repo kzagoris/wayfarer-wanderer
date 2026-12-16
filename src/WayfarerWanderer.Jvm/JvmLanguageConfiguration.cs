@@ -18,8 +18,8 @@ public sealed class JvmLanguageConfiguration
     private const string FormatterResource = "Formatter/intellij-java.xml";
     private const string FormatterProfile = "Wayfarer IntelliJ IDEA";
 
-    /// <summary>JDT LS's inlay hints, part of every settings document sent it (it takes each document whole, so one
-    /// without them would turn them back to its defaults): parameter names before literal arguments, its own default,
+    /// <summary>JDT LS's inlay hints, part of every settings document sent it, so each says all it is to have
+    /// (JDT LS 1.63 keeps what it had of a setting a document leaves out): parameter names before literal arguments, its own default,
     /// and the types of <c>var</c> names and lambda parameters, which it leaves off unless asked. Both kinds are always
     /// asked for; the editor draws those Settings show. Its signature help is turned on with them, off by default: a
     /// parameter name hint's hover card is the signature of the call at its argument.</summary>
@@ -201,9 +201,9 @@ public sealed class JvmLanguageConfiguration
         java["inlayHints"] = InlayHints;
         java["signatureHelp"] = SignatureHelp;
         (string? url, string? profile, _) = FormatterNow();
-        java["format"] = url is not null
-            ? new { enabled = true, settings = new { url, profile } }
-            : new { enabled = true };
+        // Named even where there is none: JDT LS lays a document over the settings it has and changes only those named, so
+        // one leaving these out keeps the profile sent before.
+        java["format"] = new { enabled = true, settings = new { url, profile } };
         return java;
     }
 
