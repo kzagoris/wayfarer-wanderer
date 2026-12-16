@@ -5,10 +5,13 @@ using Passenger.Core;
 
 namespace WayfarerWanderer.Jvm;
 
-/// <summary>Builds the small JDT LS extension in <c>Jdtls/</c> against the user's installed server, so no Eclipse
-/// binary is redistributed. The jar is cached per server build and source revision.</summary>
+/// <summary>Builds the small JDT LS extension in <c>Jdtls/</c>, which makes the server's projects, against the user's
+/// installed server, so no Eclipse binary is redistributed. The jar is cached per server build and source revision.</summary>
 internal static class JdtlsKotlinBundle
 {
+    /// <summary>The Java the extension is compiled for, as its manifest says.</summary>
+    private const int Release = 21;
+
     private static readonly SemaphoreSlim Gate = new(1);
 
     public static string Cache =>
@@ -36,22 +39,12 @@ internal static class JdtlsKotlinBundle
         {
             if (File.Exists(jar)) return jar;
             string classes = Path.Combine(work, "classes");
-            // Maven's own classes, which m2e's name, are jars inside its runtime bundle, where javac does not look.
-            string maven = Directory.CreateDirectory(Path.Combine(work, "maven")).FullName;
-            using (ZipArchive runtime = ZipFile.OpenRead(Directory.GetFiles(plugins, "org.eclipse.m2e.maven.runtime_*.jar").Single()))
-            {
-                foreach (ZipArchiveEntry inner in runtime.Entries.Where(entry => entry.Name.StartsWith("maven-", StringComparison.Ordinal)
-                    && entry.Name.EndsWith(".jar", StringComparison.Ordinal)))
-                {
-                    inner.ExtractToFile(Path.Combine(maven, inner.Name));
-                }
-            }
-            string javac = Javac();
+            string javac = Javac(jdtHome);
             ProcessResult compiled = await new ChildProcessRunner().RunAsync(ChildProcesses.Command(javac,
-                ["--release", "21", "-nowarn", "-d", classes, "-cp", Path.Combine(plugins, "*") + Path.PathSeparator + Path.Combine(maven, "*"),
+                ["--release", Release.ToString(System.Globalization.CultureInfo.InvariantCulture), "-nowarn", "-d", classes, "-cp", Path.Combine(plugins, "*"),
                  .. inputs.Where(path => path.EndsWith(".java", StringComparison.Ordinal))], work), cancellationToken: cancel).ConfigureAwait(false);
             if (compiled.ExitCode != 0)
-                throw new InvalidOperationException("Could not build the JDT LS Kotlin class extension: " +
+                throw new InvalidOperationException("Could not build Wayfarer's JDT LS extension: " +
                     string.Join(Environment.NewLine, compiled.Output.TakeLast(8).Select(line => line.Line)));
 
             string staged = Path.Combine(work, "wayfarer-kotlin.jar");
@@ -75,11 +68,27 @@ internal static class JdtlsKotlinBundle
         }
     }
 
-    private static string Javac()
+    /// <summary>The compiler of a JDK Wayfarer knows: one new enough to run the server, whose plugins are its classpath, else
+    /// any that compiles the extension (the server may run on a JRE of its own, newer than every JDK here).</summary>
+    private static string Javac(string jdtHome)
     {
         string name = OperatingSystem.IsWindows() ? "javac.exe" : "javac";
-        if (Environment.GetEnvironmentVariable("JAVA_HOME") is { Length: > 0 } home && File.Exists(Path.Combine(home, "bin", name)))
-            return Path.Combine(home, "bin", name);
-        return name;
+        JdkEnvironment jdks = JdkEnvironment.Current;
+        int needed = Math.Max(Release, JdtlsInstall.Read(jdtHome, JdtlsSource.Folder).RequiredJava);
+        foreach (int least in new[] { needed, Release })
+        {
+            try
+            {
+                string javac = Path.Combine(jdks.FindTooling(least).Home, "bin", name);
+                if (File.Exists(javac)) return javac;
+            }
+            catch (ToolingJvmMissingException)
+            {
+                // A JRE may be all that is new enough: the next, or any in the table, may have a compiler.
+            }
+        }
+        return jdks.ToolingJvms().Where(jvm => jvm.Feature >= Release).OrderByDescending(jvm => jvm.Feature)
+            .Select(jvm => Path.Combine(jvm.Home, "bin", name)).FirstOrDefault(File.Exists)
+            ?? throw new InvalidOperationException($"Building it needs a JDK {Release} or newer with javac. Add one in File › Project Structure › JDKs.");
     }
 }

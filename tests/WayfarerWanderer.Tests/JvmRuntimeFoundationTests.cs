@@ -289,12 +289,7 @@ public sealed class JvmRuntimeFoundationTests
             Assert.Equal(output, module.Classpath.Runtime[0]);
             Assert.Empty(module.Classpath.Compile);
             Assert.Equal(Path.Combine(root, "out"), snapshot.OutputRoot);
-            JvmLanguageConfiguration configuration = new(snapshot, "java", Path.Combine(root, "formatter"));
-            Assert.Equal(["src"], (string[])configuration.Section("java.project.sourcePaths")!);
-            // Blank: the Java server compiles into its own workspace, never over the build's classes.
-            Assert.Equal("", configuration.Section("java.project.outputPath"));
-            Assert.Empty((string[])configuration.Section("java.project.referencedLibraries")!);
-            Assert.Null(configuration.Section("java.other"));
+            Assert.Null(new JvmLanguageConfiguration(snapshot, "java", Path.Combine(root, "formatter")).Section("java.other"));
 
             WorkspaceSnapshot ready = WithJdk(snapshot);
             ProcessStartInfo compile = new IdeaJvmBuildAdapter().Command(ready, new JvmBuildRequest(root, "Course", "classes", []));
@@ -303,10 +298,10 @@ public sealed class JvmRuntimeFoundationTests
             Assert.Equal(
                 ["--release", "25", "-encoding", "UTF-8", "-g", "-d", output, Path.Combine(sources, "Helper.java"), Path.Combine(sources, "Main.java")],
                 compile.ArgumentList);
-            string json = System.Text.Json.JsonSerializer.Serialize(
-                new JvmLanguageConfiguration(ready, "java", Path.Combine(root, "formatter")).Section("java.configuration.runtimes"));
-            Assert.Contains("JavaSE-25", json, StringComparison.Ordinal);
-            Assert.Contains(System.Text.Json.JsonSerializer.Serialize(ready.Modules[0].CompileToolchain.Home), json, StringComparison.Ordinal);
+            JdtProject java = Assert.Single(JdtWorkspaceModels.Projects(ready));
+            Assert.Equal([sources], java.Roots.Select(source => source.Path));
+            Assert.Empty(java.Entries);
+            Assert.Equal((25, ready.Modules[0].CompileToolchain.Home), (java.Level, java.Jdk));
 
             InvalidDataException tests = await Assert.ThrowsAsync<InvalidDataException>(() =>
                 new JvmBuild(new RecordingRunner()).RunAsync(ready, new JvmBuildRequest(root, "Course", "test", []), cancellationToken: TestContext.Current.CancellationToken));

@@ -159,42 +159,26 @@ public sealed class LiftedLimitationsTests
     }
 
     [Fact]
-    public void JvmLanguageConfigurationAttachesSiblingSourcesAndUsesJavaSe18ForJava8()
+    public void ALibrarysSourcesAreFoundBesideItAndInGradlesCache()
     {
         string root = TestFolders.Create("wayfarer-idea-sources-");
         try
         {
-            string jar = Path.Combine(root, "demo-1.0.jar");
-            string sources = Path.Combine(root, "demo-1.0-sources.jar");
-            File.WriteAllText(jar, "");
-            File.WriteAllText(sources, "");
-
-            WorkspaceSnapshot snapshot = new(
-                1,
-                root,
-                JvmBuildSystem.Idea,
-                Path.Combine(root, "app.iml"),
-                new JvmToolchain(root, 21, "temurin"),
-                [
-                    new JvmModule(
-                        Id: "app",
-                        Name: "app",
-                        Root: root,
-                        SourceRoots: [new JvmSourceRoot(Path.Combine(root, "src"), JvmSourceKind.MainJava)],
-                        Classpath: new JvmClasspath([jar], [], [Path.Combine(root, "out")]),
-                        ImportToolchain: new JvmToolchain(root, 21, "temurin"),
-                        CompileToolchain: new JvmToolchain(root, 8, "temurin"),
-                        RuntimeToolchain: new JvmToolchain(root, 8, "temurin"),
-                        Tasks: ["classes"],
-                        MainClasses: []),
-                ]);
-
-            JvmLanguageConfiguration configuration = new(snapshot, "java", Path.Combine(root, "formatter"));
-            string libsJson = JsonSerializer.Serialize(configuration.Section("java.project.referencedLibraries"));
-            Assert.Contains("demo-1.0-sources.jar", libsJson, StringComparison.Ordinal);
-
-            string runtimesJson = JsonSerializer.Serialize(configuration.Section("java.configuration.runtimes"));
-            Assert.Contains("JavaSE-1.8", runtimesJson, StringComparison.Ordinal);
+            string Made(params string[] path)
+            {
+                string file = Path.Combine([root, .. path]);
+                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                File.WriteAllText(file, "");
+                return file;
+            }
+            string jar = Made("lib", "demo-1.0.jar"), sources = Made("lib", "demo-1.0-sources.jar");
+            Assert.Equal(sources, JdtWorkspaceModels.Sources(jar));
+            Assert.Null(JdtWorkspaceModels.Sources(Made("lib", "bare-1.0.jar")));
+            // Gradle keeps each file in a folder named by its hash.
+            string cached = Made("files-2.1", "example", "demo", "1.0", "aa", "demo-1.0.jar");
+            Assert.Null(JdtWorkspaceModels.Sources(cached));
+            string cachedSources = Made("files-2.1", "example", "demo", "1.0", "bb", "demo-1.0-sources.jar");
+            Assert.Equal(cachedSources, JdtWorkspaceModels.Sources(cached));
         }
         finally
         {

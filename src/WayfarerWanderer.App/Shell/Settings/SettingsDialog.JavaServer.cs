@@ -63,7 +63,7 @@ public sealed partial class SettingsDialog
         StackPanel wayfarer = new() { Orientation = Orientation.Horizontal, Spacing = Gaps.Normal };
         wayfarer.Children.Add(Said(own is not null
             ? $"{own.Description}, downloaded"
-            : $"JDT LS {LanguageServerCatalogue.JdtlsVersion}, not downloaded · imports Java up to {JdtlsJavaSupport.NewestJava(JavaImportAdvice.WayfarerServer)}"));
+            : $"JDT LS {LanguageServerCatalogue.JdtlsVersion}, not downloaded · knows Java up to {JavaImportAdvice.WayfarerServerJava}"));
         if (own is null && facts?.Download is { } download)
         {
             JavaDownloadButton = new Button { Content = "Download", VerticalAlignment = VerticalAlignment.Center };

@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Globalization;
 using System.Text.Json;
 using Passenger.Core;
 
@@ -17,10 +19,6 @@ public sealed partial class JvmLanguageClient
     private const string ModelCommand = "wayfarer.applyWorkspaceModel";
     private const string ModelFile = "wayfarer-model.json";
 
-    /// <summary>Whether Java's projects come of the snapshot and not of m2e's and Buildship's own import. Off until every
-    /// build tool's acceptance tests pass on it.</summary>
-    internal static bool OwnImport { get; set; } = Environment.GetEnvironmentVariable("WAYFARER_OWN_JAVA_IMPORT") == "1";
-
     private static readonly JsonSerializerOptions ModelJson = new(JsonSerializerDefaults.Web);
 
     /// <summary>One model at a time, and each with a revision of its own: a Kotlin compile or a build changes what a snapshot
@@ -34,8 +32,9 @@ public sealed partial class JvmLanguageClient
     private string? lombok;
     private string[] linkedRoots = [];
 
-    /// <summary>Whether this server's projects are made from the snapshot.</summary>
-    private bool OwnsModel { get; init; }
+    /// <summary>The errors the server has of its projects themselves (a build path it finds incomplete), by project name.</summary>
+    private readonly ConcurrentDictionary<string, string[]> projectProblems = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, JdtProject> madeProjects = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The model the server last took; null before one.</summary>
     internal JavaModelApplied? ModelApplied { get; private set; }
@@ -43,10 +42,13 @@ public sealed partial class JvmLanguageClient
     /// <summary>The snapshot this server was last told of.</summary>
     public WorkspaceSnapshot? Snapshot => snapshot;
 
+    /// <summary>The newest Java the server's compiler knows, as it said with the last model; null before one.</summary>
+    public int? NewestJava => ModelApplied is { } applied && int.TryParse(applied.NewestJava, NumberStyles.None, CultureInfo.InvariantCulture, out int newest) ? newest : null;
+
     /// <summary>Whether a server started for <paramref name="next"/> would run with another Lombok than this one, which takes
     /// it only as it starts.</summary>
     public bool NeedsRestartFor(WorkspaceSnapshot next) =>
-        OwnsModel && !PathNames.Comparer.Equals(JdtlsLombok.Jar(next, JdtlsLombok.Bundled()) ?? "", lombok ?? "");
+        language == "java" && !PathNames.Comparer.Equals(JdtlsLombok.Jar(next, JdtlsLombok.Bundled()) ?? "", lombok ?? "");
 
     /// <summary>Waits for the server to be up and gives it its projects, before any file is opened in it: one opened sooner
     /// is in no project. A server that cannot take them still answers for a file by itself, its import said to have failed.</summary>
@@ -88,8 +90,10 @@ public sealed partial class JvmLanguageClient
                 TimeSpan.FromMinutes(30)).ConfigureAwait(false);
             JavaModelApplied applied = answer.Deserialize<JavaModelApplied>(ModelJson) ?? throw new InvalidDataException("The Java server took the model without a word.");
             ModelApplied = applied;
+            madeProjects = projects.ToDictionary(project => project.Name, StringComparer.OrdinalIgnoreCase);
+            foreach (string gone in projectProblems.Keys.Where(name => !madeProjects.ContainsKey(name))) projectProblems.TryRemove(gone, out _);
             linkedRoots = [.. projects.SelectMany(project => project.Roots).Select(root => root.Path).Distinct(PathNames.Comparer)];
-            modelProblems = Problems(current, projects, applied);
+            modelProblems = Problems(current, projects, applied, NewestJava);
         }
         catch (Exception error) when (error is InvalidOperationException or IOException or InvalidDataException or JsonException or UnauthorizedAccessException
             || error is TimeoutException && !cancel.IsCancellationRequested)
@@ -101,16 +105,72 @@ public sealed partial class JvmLanguageClient
         StatusChanged?.Invoke();
     }
 
-    /// <summary>Each module's problems, as the server had them of its source sets.</summary>
-    private static JavaImportProblem[] Problems(WorkspaceSnapshot snapshot, IReadOnlyList<JdtProject> made, JavaModelApplied applied)
+    /// <summary>Each module's problems, as the server had them of its source sets, and where the build's Java is newer than
+    /// its compiler, which then reads the code as its own newest.</summary>
+    internal static JavaImportProblem[] Problems(WorkspaceSnapshot snapshot, IReadOnlyList<JdtProject> made, JavaModelApplied applied, int? newest)
     {
-        Dictionary<string, JdtProject> projects = made.ToDictionary(project => project.Name, StringComparer.Ordinal);
-        return [.. applied.Projects.Where(project => project.Problems.Count > 0 && projects.ContainsKey(project.Name))
-            .GroupBy(project => projects[project.Name].ModuleRoot, PathNames.Comparer)
-            .Select(module => new JavaImportProblem(module.Key,
-                $"The Java language server: {snapshot.Modules.First(m => PathNames.Same(Path.GetFullPath(m.Root), module.Key)).Name}: {module.First().Problems[0]}",
-                string.Join(Environment.NewLine, module.SelectMany(project => project.Problems.Select(problem => $"{project.Name}: {problem}")))))];
+        ILookup<string, string> said = applied.Projects.SelectMany(project => project.Problems.Select(problem => (project.Name, problem)))
+            .ToLookup(pair => pair.Name, pair => pair.problem, StringComparer.Ordinal);
+        List<JavaImportProblem> problems = [];
+        foreach (IGrouping<string, JdtProject> module in made.GroupBy(project => project.ModuleRoot, PathNames.Comparer))
+        {
+            string name = NameOf(snapshot, module.Key);
+            string[] own = [.. module.SelectMany(project => said[project.Name].Select(problem => $"{project.Name}: {problem}"))];
+            if (own.Length > 0)
+                problems.Add(new(module.Key, $"The Java language server has {name} only in part: {said[module.First(project => said[project.Name].Any()).Name].First()}",
+                    string.Join(Environment.NewLine, own)));
+            else if (module.Max(project => project.Level) is int level && newest is int known && level > known)
+            {
+                string summary = $"{name} is compiled as Java {level}, and the Java language server knows Java up to {known}.";
+                problems.Add(new(module.Key, summary, summary, new ServerTooOldForJava(level, known)));
+            }
+        }
+        return [.. problems];
     }
+
+    private static string NameOf(WorkspaceSnapshot snapshot, string moduleRoot) =>
+        snapshot.Modules.FirstOrDefault(module => PathNames.Same(Path.GetFullPath(module.Root), moduleRoot))?.Name ?? Path.GetFileName(moduleRoot);
+
+    /// <summary>Takes what the server says of a project itself, which it says of the project's folder: that lies in the
+    /// server's own workspace, and no editor shows it. Its errors are the module's import problems. Answers whether
+    /// <paramref name="path"/> was such a folder.</summary>
+    private bool TakeProjectProblems(string path, IReadOnlyList<JvmDiagnostic> problems)
+    {
+        if (language != "java" || state is null
+            || !PathNames.Same(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(path)) ?? "", PathNames.Canonical(Path.Combine(state, "workspace")))) return false;
+        string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
+        string[] errors = [.. problems.Where(problem => problem.Severity == JvmDiagnosticSeverity.Error).Select(problem => problem.Message).Distinct(StringComparer.Ordinal)];
+        string[] before = projectProblems.GetValueOrDefault(name) ?? [];
+        if (errors.Length == 0) projectProblems.TryRemove(name, out _);
+        else projectProblems[name] = errors;
+        if (!errors.SequenceEqual(before, StringComparer.Ordinal)) StatusChanged?.Invoke();
+        return true;
+    }
+
+    /// <summary>What the server could not take of the project: as it answered the model, then as it has said since.</summary>
+    public IReadOnlyList<JavaImportProblem> JavaImportProblems
+    {
+        get
+        {
+            if (projectProblems.IsEmpty || snapshot is not { } current) return modelProblems;
+            Dictionary<string, JdtProject> made = madeProjects;
+            return [.. modelProblems, .. projectProblems.OrderBy(project => project.Key, StringComparer.Ordinal).Where(project => made.ContainsKey(project.Key))
+                .GroupBy(project => made[project.Key].ModuleRoot, PathNames.Comparer)
+                .Where(module => !modelProblems.Any(problem => problem.ModuleRoot is { } root && PathNames.Same(root, module.Key)))
+                .Select(module => new JavaImportProblem(module.Key, $"The Java language server could not build {NameOf(current, module.Key)}: {module.First().Value[0]}",
+                    string.Join(Environment.NewLine, module.SelectMany(project => project.Value.Select(problem => $"{project.Key}: {problem}")))))];
+        }
+    }
+
+    /// <summary>The problem that bears on a file, or null.</summary>
+    public JavaImportProblem? JavaImportProblemFor(string path) =>
+        snapshot is { } current ? JavaImportProblem.For(current, JavaImportProblems, path) : null;
+
+    /// <summary>The JDT LS this client started, read when it started; null for another language's server.</summary>
+    public JdtlsInstall? JdtlsInstall { get; private set; }
+
+    /// <summary>JDT LS's own log, which holds every entry it forwarded and those it did not; null for another server.</summary>
+    public string? ServerLogPath => language == "java" && state is { } workspace ? Path.Combine(workspace, "workspace", ".metadata", ".log") : null;
 
     /// <summary>The most files a change is told one by one; a branch switched or a build is more, and everything is read again.</summary>
     private const int MostToldApart = 200;
@@ -120,7 +180,7 @@ public sealed partial class JvmLanguageClient
     /// server was sent: one deleted under its editor stays the editor's.</summary>
     public async Task FilesChangedAsync(IReadOnlyList<string>? paths, Func<string, bool> isOpen, CancellationToken cancel)
     {
-        if (!OwnsModel || !IsReady || HasExited || snapshot is not { } current) return;
+        if (language != "java" || !IsReady || HasExited || snapshot is not { } current) return;
         List<object> changes = [];
         bool all = paths is null;
         foreach (string path in paths ?? [])
@@ -146,11 +206,10 @@ public sealed partial class JvmLanguageClient
         else if (changes.Count > 0) await NotifyAsync("workspace/didChangeWatchedFiles", new { changes }, cancel).ConfigureAwait(false);
     }
 
-    /// <summary>Takes the folders of compiled Kotlin classes, by module root, and answers the modules that have one.</summary>
-    internal async Task<IReadOnlyList<string>> TakeKotlinClassesAsync(IReadOnlyDictionary<string, string> folders, CancellationToken cancel)
+    /// <summary>Takes the folders of compiled Kotlin classes, by module root.</summary>
+    internal async Task TakeKotlinClassesAsync(IReadOnlyDictionary<string, string> folders, CancellationToken cancel)
     {
         kotlinClasses = folders;
         await PublishModelAsync(cancel).ConfigureAwait(false);
-        return [.. folders.Keys];
     }
 }

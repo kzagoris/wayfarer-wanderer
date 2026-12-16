@@ -89,37 +89,6 @@ public sealed class BuildJdksTests : IDisposable
         Assert.Equal(["build", "--console=plain"], new GradleJvmBuildAdapter { Registry = empty }.Command(request).ArgumentList);
     }
 
-    [Fact]
-    public void JdtLsSeesTheTableAndARuntimeForAJdkAModuleAsksFor()
-    {
-        string seventeen = FakeJdk("c17", "17.0.12", "Amazon.com Inc.");
-        Jdk[] table = [Jdk("corretto-17", seventeen, "17.0.12", "Amazon.com Inc.")];
-        JdkRequirement wanted = new(null, 17, null, JdkRequirement.GradleToolchain);
-        JvmToolchain missing = new(null, 17, null) { Requirement = wanted };
-        JvmToolchain import = new(null, null, null);
-        JvmModule module = new("app", "app", root, [], new JvmClasspath([], [], []), import, missing, missing, [], []);
-        WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, "settings.gradle.kts", import, [module]);
-
-        string cache = TestFolders.Create("wayfarer-config-");
-        try
-        {
-            JvmLanguageConfiguration configuration = new(snapshot, "java", cache);
-            Assert.Equal("-Porg.gradle.java.installations.paths=" + seventeen, configuration.Section("java.import.gradle.arguments", table));
-            object runtime = Assert.Single((object[])configuration.Section("java.configuration.runtimes", table)!);
-            Assert.Contains("JavaSE-17", runtime.ToString(), StringComparison.Ordinal);
-            Assert.Contains(seventeen, runtime.ToString(), StringComparison.Ordinal);
-            Assert.Empty((object[])configuration.Section("java.configuration.runtimes", [])!);
-
-            // A build of the other tool in some folder is not this project.
-            Assert.Equal(true, configuration.Section("java.import.gradle.enabled", table));
-            Assert.Equal(false, configuration.Section("java.import.maven.enabled", table));
-        }
-        finally
-        {
-            TestFolders.Delete(cache);
-        }
-    }
-
     private static Jdk Jdk(string name, string home, string version, string vendor) =>
         new(name, home, version, JdkRelease.Feature(version), vendor, JdkOrigin.Added);
 

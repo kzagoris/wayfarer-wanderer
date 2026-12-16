@@ -206,7 +206,7 @@ open file alone still applies at once, with no preview.
 ## Maven library sources in Wayfarer's editor
 
 **Status:** wired for local `-sources.jar` and `jdt://` declarations (2026-11-29). `IdeaPlatform.ReadLibraries` reads
-`SOURCES` and `JAVADOC` roots, `JvmLanguageConfiguration` attaches sibling `-sources.jar` files to JDT LS,
+`SOURCES` and `JAVADOC` roots, `JdtWorkspaceModel` attaches `-sources.jar` files beside a jar or in Gradle's cache,
 and Go to Declaration resolves `jdt://` URIs via `java/classFileContents`.
 
 Remaining nice-to-have:

@@ -7,8 +7,8 @@ using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App;
 
-/// <summary>The notice that tells why the Java editor cannot see the build's libraries (<see cref="JavaImportAdvice"/>):
-/// what failed and why where Wayfarer can tell, with Use JDT LS n where Wayfarer's own copy imports the build, Ask an Agent
+/// <summary>The notice that tells why the Java editor does not read the project as its build does (<see cref="JavaImportAdvice"/>):
+/// what failed and why where Wayfarer can tell, with Use JDT LS n where Wayfarer's own copy knows the build's Java, Ask an Agent
 /// (a prompt on the clipboard for the person's own agent, pointing it at the java_import_status tool), and Details. Closed,
 /// it stays closed until the cause changes.</summary>
 public sealed partial class EditorWindow
@@ -33,7 +33,7 @@ public sealed partial class EditorWindow
     /// <summary>The window's running Java language server, or null with none.</summary>
     public JvmLanguageClient? JavaLanguageClient => languageClients.GetValueOrDefault("java");
 
-    /// <summary>The advice the window gives now, or null where Java's import is well or not known to fail.</summary>
+    /// <summary>The advice the window gives now, or null where the Java server took all of the project.</summary>
     public JavaImportAdvice? JavaAdvice { get; private set; }
 
     private Border JavaAdviceNotice()
@@ -103,7 +103,7 @@ public sealed partial class EditorWindow
         if (JavaAdvice is not { } advice) return;
         BuildTool.AppendError($"{advice.Title}. {advice.Explanation}");
         if (advice.Install is { } install) BuildTool.Append($"Java language server: {install.Description} at {install.Home}");
-        if (advice.Problem is { } problem && problem.Details != problem.Summary) BuildTool.Append(problem.Details);
+        if (advice.Problem.Details != advice.Problem.Summary) BuildTool.Append(advice.Problem.Details);
         if (languageClients.GetValueOrDefault("java")?.ServerLogPath is { } log && File.Exists(log)) BuildTool.Append($"Server log: {log}");
         ToolDock.Activate(ToolWindowIds.Build);
     }

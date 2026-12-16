@@ -93,86 +93,53 @@ public sealed class LanguageServerModelTests
             "dependencies { implementation(project(\":library\")); implementation(\"org.apache.commons:commons-text:1.12.0\") }",
             StringComparison.Ordinal);
 
-    /// <summary>Waits for JDT LS to settle on the snapshot's model of <paramref name="module"/>, failing with both sides.</summary>
+    /// <summary>Waits for JDT LS to settle on the snapshot's model of <paramref name="module"/>'s main code, failing with both sides.</summary>
     private static async Task AgreesAsync(JvmLanguageClient java, WorkspaceSnapshot snapshot, string module, CancellationToken cancel)
     {
-        JvmModule expected = snapshot.Module(module)!;
-        ModuleView wanted = FromSnapshot(snapshot, expected);
-        ModuleView seen = await FromJdtAsync(java, snapshot, expected, cancel);
+        JvmSourceSet set = snapshot.Module(module)!.SourceSet("main")!;
+        SetView wanted = FromSnapshot(snapshot, set), seen = await FromJdtAsync(java, module, cancel);
         Stopwatch clock = Stopwatch.StartNew();
-        while (!wanted.Equals(seen) && clock.Elapsed < TimeSpan.FromMinutes(3))
+        while (!wanted.Equals(seen) && clock.Elapsed < TimeSpan.FromMinutes(1))
         {
             await Wait.ForAsync(TimeSpan.FromMilliseconds(1000), "between asks of the language server", cancel);
-            seen = await FromJdtAsync(java, snapshot, expected, cancel);
+            seen = await FromJdtAsync(java, module, cancel);
         }
         Assert.True(wanted.Equals(seen), $"JDT LS and the snapshot differ on {module}:\n{wanted.Difference(seen)}");
     }
 
-    /// <summary>JDT LS keeps one classpath per project for compiling and running alike, so it is compared with the union
-    /// of the snapshot's compile and runtime classpaths: Gradle's compile-only API jars (annotations a library compiles
-    /// against) are on the first and rightly not the second.</summary>
-    private static ModuleView FromSnapshot(WorkspaceSnapshot snapshot, JvmModule module) => new(
-        Jars([.. module.Classpath.Compile, .. module.Classpath.Runtime]),
-        Jars([.. module.Classpath.Compile, .. module.Classpath.Runtime, .. module.Classpath.Test,
-            .. module.SourceSet("test") is { } test ? test.CompileClasspath.Select(entry => entry.Path) : []]),
-        Modules(snapshot.Root, module, module.Classpath.Runtime),
-        [.. module.SourceRoots.Select(root => root.Path).Where(Directory.Exists).Select(Path.GetFullPath).Order(StringComparer.OrdinalIgnoreCase)],
-        module.CompileToolchain.LanguageVersion);
-
-    private static async Task<ModuleView> FromJdtAsync(JvmLanguageClient java, WorkspaceSnapshot snapshot, JvmModule module, CancellationToken cancel)
+    /// <summary>JDT LS keeps one classpath for compiling and running alike, so it is compared with the union of the set's
+    /// two: Gradle's compile-only API jars (annotations a library compiles against) are on the first and not the second.</summary>
+    private static SetView FromSnapshot(WorkspaceSnapshot snapshot, JvmSourceSet set)
     {
-        string uri = new Uri(module.Root).AbsoluteUri;
-        List<string> runtime = await ClasspathAsync(java, uri, "runtime", cancel);
-        List<string> test = await ClasspathAsync(java, uri, "test", cancel);
-        JsonElement sources = await java.RequestAsync("workspace/executeCommand",
-            new { command = "java.project.listSourcePaths", arguments = Array.Empty<object>() }, cancel);
-        List<string> roots = [.. sources.GetProperty("data").EnumerateArray()
-            .Where(entry => entry.GetProperty("projectName").GetString() == module.Name)
-            .Select(entry => entry.GetProperty("path").GetString()!)
-            .Where(Directory.Exists).Select(Path.GetFullPath).Order(StringComparer.OrdinalIgnoreCase)];
+        JvmClasspathEntry[] entries = [.. set.CompileClasspath, .. set.RuntimeClasspath];
+        // A set of Kotlin alone has no project: its classes are the bridge's to give.
+        string[] java = [.. snapshot.Modules.SelectMany(module => module.SourceSets).Where(HasJava).Select(other => other.Id)];
+        return new(Sorted(entries.Where(entry => entry.ModuleRef is null && entry.Path.EndsWith(".jar", StringComparison.OrdinalIgnoreCase)).Select(entry => entry.Path)),
+            Sorted(entries.Select(entry => entry.ModuleRef).OfType<string>().Where(id => id != set.Id && java.Contains(id)).Select(id => id.Trim(':').Split(':')[0])),
+            Sorted(set.Roots.Where(root => root.Kind == JvmSourceKind.MainJava && Directory.Exists(root.Path)).Select(root => root.Path)), set.Compiler!.Level);
+    }
+
+    private static bool HasJava(JvmSourceSet set) =>
+        set.Roots.Any(root => root.Kind is JvmSourceKind.MainJava or JvmSourceKind.TestJava && Directory.Exists(root.Path));
+
+    private static async Task<SetView> FromJdtAsync(JvmLanguageClient java, string module, CancellationToken cancel)
+    {
+        const string Entries = "org.eclipse.jdt.ls.core.classpathEntries", Compliance = "org.eclipse.jdt.core.compiler.compliance";
+        string project = java.ModelApplied!.Projects.Single(state => state.Name == module + ".main").Location!;
         JsonElement settings = await java.RequestAsync("workspace/executeCommand", new
         {
             command = "java.project.getSettings",
-            arguments = new object[] { uri, new[] { "org.eclipse.jdt.core.compiler.compliance" } },
+            arguments = new object[] { new Uri(project).AbsoluteUri, new[] { Entries, Compliance } },
         }, cancel);
-        int? level = settings.TryGetProperty("org.eclipse.jdt.core.compiler.compliance", out JsonElement compliance)
-            && int.TryParse(compliance.GetString(), NumberStyles.None, CultureInfo.InvariantCulture, out int value) ? value : null;
-        return new(Jars(runtime), Jars(test), Modules(snapshot.Root, module, runtime), [.. roots], level);
+        // Eclipse's IClasspathEntry kinds.
+        const int Library = 1, Project = 2, Source = 3;
+        ILookup<int, string> paths = settings.GetProperty(Entries).EnumerateArray()
+            .ToLookup(entry => entry.GetProperty("kind").GetInt32(), entry => entry.GetProperty("path").GetString()!);
+        return new(Sorted(paths[Library]), Sorted(paths[Project].Select(path => Path.GetFileName(path).Split('.')[0])), Sorted(paths[Source]),
+            int.TryParse(settings.GetProperty(Compliance).GetString(), NumberStyles.None, CultureInfo.InvariantCulture, out int level) ? level : null);
     }
 
-    private static async Task<List<string>> ClasspathAsync(JvmLanguageClient java, string uri, string scope, CancellationToken cancel)
-    {
-        try
-        {
-            JsonElement result = await java.RequestAsync("workspace/executeCommand", new
-            {
-                command = "java.project.getClasspaths",
-                arguments = new object[] { uri, JsonSerializer.Serialize(new { scope }) },
-            }, cancel);
-            return [.. result.GetProperty("classpaths").EnumerateArray().Select(entry => entry.GetString()!)];
-        }
-        catch (InvalidOperationException)
-        {
-            // The project is being reimported and has no classpath for the moment.
-            return [];
-        }
-    }
-
-    /// <summary>The library jars, as full paths: the same file wherever it sits in the order.</summary>
-    private static string[] Jars(IEnumerable<string> entries) =>
-        [.. entries.Where(path => path.EndsWith(".jar", StringComparison.OrdinalIgnoreCase)).Select(Path.GetFullPath)
-            .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)];
-
-    /// <summary>The other modules whose output is on the classpath, by folder: JDT LS writes them as its own output
-    /// folders (<c>bin/main</c> under Buildship, or project-relative paths), the snapshot as the build's.</summary>
-    private static string[] Modules(string root, JvmModule module, IEnumerable<string> entries) =>
-        [.. entries.Where(path => !path.EndsWith(".jar", StringComparison.OrdinalIgnoreCase))
-            .Select(path => path.StartsWith('\\') || path.StartsWith('/') && !Path.IsPathFullyQualified(path)
-                ? path.TrimStart('\\', '/').Split('\\', '/')[0]
-                : PathNames.IsUnder(Path.GetFullPath(path), root) ? Path.GetRelativePath(root, path).Split('\\', '/')[0] : null)
-            .OfType<string>()
-            .Where(name => name != Path.GetFileName(module.Root) && name != "..")
-            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+    private static string[] Sorted(IEnumerable<string> names) => [.. names.Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)];
 
     private static async Task KotlinResolvesAsync(JvmLanguageClient kotlin, string source, bool expected, CancellationToken cancel)
     {
@@ -197,20 +164,18 @@ public sealed class LanguageServerModelTests
             : "The Kotlin server still resolved org.apache.commons.text.WordUtils after the dependency was removed.");
     }
 
-    private sealed record ModuleView(string[] Runtime, string[] Test, string[] Modules, string[] Roots, int? Level)
+    private sealed record SetView(string[] Jars, string[] Modules, string[] Roots, int? Level)
     {
-        public bool Equals(ModuleView? other) => other is not null && Runtime.SequenceEqual(other.Runtime, StringComparer.OrdinalIgnoreCase)
-            && Test.SequenceEqual(other.Test, StringComparer.OrdinalIgnoreCase) && Modules.SequenceEqual(other.Modules)
-            && Roots.SequenceEqual(other.Roots, StringComparer.OrdinalIgnoreCase) && Level == other.Level;
+        public bool Equals(SetView? other) => other is not null && Jars.SequenceEqual(other.Jars, StringComparer.OrdinalIgnoreCase)
+            && Modules.SequenceEqual(other.Modules) && Roots.SequenceEqual(other.Roots, StringComparer.OrdinalIgnoreCase) && Level == other.Level;
 
         public override int GetHashCode() => Level.GetHashCode();
 
-        public string Difference(ModuleView seen) => string.Join("\n",
-            Side("runtime jars", Runtime, seen.Runtime), Side("test jars", Test, seen.Test), Side("modules", Modules, seen.Modules),
+        public string Difference(SetView seen) => string.Join("\n", Side("jars", Jars, seen.Jars), Side("modules", Modules, seen.Modules),
             Side("source roots", Roots, seen.Roots), $"language level: snapshot {Level}, JDT LS {seen.Level}");
 
         private static string Side(string what, string[] snapshot, string[] jdt) =>
-            $"{what}: only in the snapshot [{string.Join(", ", snapshot.Except(jdt, StringComparer.OrdinalIgnoreCase).Select(Path.GetFileName))}], " +
-            $"only in JDT LS [{string.Join(", ", jdt.Except(snapshot, StringComparer.OrdinalIgnoreCase).Select(Path.GetFileName))}]";
+            $"{what}: only in the snapshot [{string.Join(", ", snapshot.Except(jdt, StringComparer.OrdinalIgnoreCase))}], " +
+            $"only in JDT LS [{string.Join(", ", jdt.Except(snapshot, StringComparer.OrdinalIgnoreCase))}]";
     }
 }

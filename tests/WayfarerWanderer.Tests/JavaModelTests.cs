@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using System.Text.Json;
 using Passenger.Core;
 using WayfarerWanderer.Jvm;
 
@@ -82,7 +82,6 @@ public sealed class JavaModelTests
     [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = NoServer)]
     public async Task EachSourceSetSeesWhatItsBuildGivesItAndTheTreeIsLeftAlone()
     {
-        Assert.SkipUnless(JvmLanguageClient.OwnImport, "The old import is in use.");
         await using Made made = new();
         // A checkout that has Eclipse's own files: the server would take them for its own, and write over them.
         made.Write("core/.project", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<projectDescription><name>theirs</name><buildSpec><buildCommand><name>org.eclipse.jdt.core.javabuilder</name></buildCommand></buildSpec><natures><nature>org.eclipse.jdt.core.javanature</nature></natures></projectDescription>\n");
@@ -142,7 +141,6 @@ public sealed class JavaModelTests
     [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = NoServer)]
     public async Task TheJdkAndModulesAreJavacs()
     {
-        Assert.SkipUnless(JvmLanguageClient.OwnImport, "The old import is in use.");
         await using Made made = new();
         // javac --release 8 takes the JDK's HTTP server and hides Unsafe; without a release it has both.
         made.Write("released/src/main/java/a/Served.java", "package a;\n\nclass Served {\n    com.sun.net.httpserver.HttpServer server;\n    sun.misc.Unsafe memory;\n}\n");
@@ -177,7 +175,6 @@ public sealed class JavaModelTests
     [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = NoServer)]
     public async Task AProcessorsTypesComeFromOnePlaceAndReachTheSetsThatUseThem()
     {
-        Assert.SkipUnless(JvmLanguageClient.OwnImport, "The old import is in use.");
         await using Made made = new();
         string jar = await ProcessorAsync(made);
         const string Uses = "package a;\n\n@make.Make\npublic class Base {\n    BaseMade made;\n}\n";
@@ -213,7 +210,6 @@ public sealed class JavaModelTests
         Skip = "Set WAYFARER_LANGUAGE_ACCEPTANCE=1 and install JDT LS, with Lombok 1.18.38 in Maven's repository.")]
     public async Task LombokFindsItsConfigurationAboveTheSource()
     {
-        Assert.SkipUnless(JvmLanguageClient.OwnImport, "The old import is in use.");
         string lombok = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".m2", "repository", "org", "projectlombok", "lombok", "1.18.38", "lombok-1.18.38.jar");
         Assert.SkipUnless(File.Exists(lombok), $"{lombok} is not there.");
         await using Made made = new();
@@ -239,7 +235,6 @@ public sealed class JavaModelTests
     [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = NoServer)]
     public async Task ChangesOutsideTheEditorReachTheServer()
     {
-        Assert.SkipUnless(JvmLanguageClient.OwnImport, "The old import is in use.");
         CancellationToken cancel = TestContext.Current.CancellationToken;
         await using Made made = new();
         string one = made.Write("app/src/main/java/a/One.java", "package a;\n\nclass One {\n    Two two;\n}\n");
@@ -276,7 +271,6 @@ public sealed class JavaModelTests
     [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = NoServer)]
     public async Task WithoutItsExtensionTheServerImportsNothingAndSaysSo()
     {
-        Assert.SkipUnless(JvmLanguageClient.OwnImport, "The old import is in use.");
         await using Made made = new();
         made.Write("app/.project", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<projectDescription><name>theirs</name><buildSpec><buildCommand><name>org.eclipse.jdt.core.javabuilder</name></buildCommand></buildSpec><natures><nature>org.eclipse.jdt.core.javanature</nature></natures></projectDescription>\n");
         made.Write("app/.classpath", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<classpath><classpathentry kind=\"src\" path=\"src/main/java\"/><classpathentry kind=\"con\" path=\"org.eclipse.jdt.launching.JRE_CONTAINER\"/><classpathentry kind=\"output\" path=\"target/classes\"/></classpath>\n");
@@ -296,10 +290,132 @@ public sealed class JavaModelTests
         finally { JdtlsKotlinBundle.Broken = null; }
     }
 
+    /// <summary>A module compiled as a Java the server does not know is read as its newest, its libraries all there, and said
+    /// so; what the server finds wrong with a project itself is its module's problem, and no file's.</summary>
+    [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = NoServer)]
+    public async Task WhatTheServerCannotTakeIsItsModulesProblem()
+    {
+        await using Made made = new();
+        made.Write("base/src/main/java/a/Base.java", "package a;\n\npublic class Base { }\n");
+        made.Module("base", []);
+        string ahead = made.Write("ahead/src/main/java/b/Ahead.java", "package b;\n\nclass Ahead {\n    a.Base base;\n    int wrong = \"\";\n}\n");
+        made.Module("ahead", ["base:main"], compiler: new() { Release = 99 });
+        string torn = made.Write("lib/torn.jar", "no archive");
+        string user = made.Write("uses/src/main/java/c/Uses.java", "package c;\n\nclass Uses { }\n");
+        made.Module("uses", [torn]);
+
+        await using JvmLanguageClient java = await made.StartAsync();
+        await Wait.UntilAsync(() => java.JavaImportProblems.Count == 2, "both problems",
+            () => string.Join("\n", java.JavaImportProblems.Select(problem => problem.Details).Concat(Errors(java))), TimeSpan.FromMinutes(1));
+        int newest = java.NewestJava!.Value;
+        if (java.JdtlsInstall!.Version == JavaImportAdvice.WayfarerServer) Assert.Equal(JavaImportAdvice.WayfarerServerJava, newest);
+        Assert.Equal(new ServerTooOldForJava(99, newest), java.JavaImportProblemFor(ahead)!.Cause);
+        Assert.Contains("torn.jar", java.JavaImportProblemFor(user)!.Details, StringComparison.Ordinal);
+        Assert.Null(java.JavaImportProblemFor(Path.Combine(made.Root, "base", "src", "main", "java", "a", "Base.java")));
+        await Has(java, "Ahead.java: Type mismatch");
+        Assert.All(java.Diagnostics.Keys, path => Assert.True(PathNames.Within(path, PathNames.Canonical(made.Root)), path));
+
+        // Put right, it is gone with the next model.
+        made.Module("uses", []);
+        made.Module("ahead", ["base:main"]);
+        await java.ReloadModelAsync(made.Snapshot(2), TestContext.Current.CancellationToken);
+        await Wait.UntilAsync(() => java.JavaImportProblems.Count == 0, "no problem left",
+            () => string.Join("\n", java.JavaImportProblems.Select(problem => problem.Details)), TimeSpan.FromMinutes(1));
+    }
+
+    /// <summary>A library's class opens as the source beside its jar, before and after the model is made again; one without
+    /// opens all the same, decompiled.</summary>
+    [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = NoServer)]
+    public async Task ALibrarysSourcesOpenBeforeAndAfterAReload()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        await using Made made = new();
+        string with = await JarAsync(made, "with", "package lib;\n\npublic class With {\n    // Said only in the source.\n}\n", sources: true);
+        string without = await JarAsync(made, "without", "package lib;\n\npublic class Without {\n    // Said only in the source.\n}\n", sources: false);
+        string user = made.Write("app/src/main/java/a/User.java", "package a;\n\nclass User {\n    lib.With with;\n    lib.Without without;\n}\n");
+        made.Module("app", [with, without]);
+        await using JvmLanguageClient java = await made.StartAsync();
+        await OpensAsync();
+        await java.ReloadModelAsync(made.Snapshot(2), cancel);
+        await OpensAsync();
+
+        async Task OpensAsync()
+        {
+            Assert.Empty(java.JavaImportProblems);
+            string source = await TextAsync(3), decompiled = await TextAsync(4);
+            Assert.Contains("Said only in the source.", source, StringComparison.Ordinal);
+            Assert.Contains("class Without", decompiled, StringComparison.Ordinal);
+            Assert.DoesNotContain("Said only in the source.", decompiled, StringComparison.Ordinal);
+        }
+
+        async Task<string> TextAsync(int line)
+        {
+            JsonElement found = await java.RequestAsync("textDocument/definition",
+                new { textDocument = new { uri = new Uri(user).AbsoluteUri }, position = new { line, character = 9 } }, cancel);
+            Assert.True(found.ValueKind == JsonValueKind.Array && found.GetArrayLength() == 1, $"Line {line}: {found}");
+            string uri = found[0].GetProperty("uri").GetString()!;
+            return (await java.RequestAsync("java/classFileContents", new { uri }, cancel)).GetString()!;
+        }
+    }
+
+    /// <summary>A Maven module's tests that depend on another's test jar see its test classes, with nothing packaged.</summary>
+    [Fact(SkipUnless = nameof(KotlinClassBridgeTests.RunLanguageAcceptance), SkipType = typeof(KotlinClassBridgeTests),
+        Skip = "Set WAYFARER_LANGUAGE_ACCEPTANCE=1 and install JDT LS to run the Maven wrapper and the Java server.")]
+    public async Task TestsSeeASiblingsTestJarThatWasNeverPackaged()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        await using Made made = new();
+        JvmFixtures.Copy("maven", made.Root);
+        static string Pom(string body) => "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion>" + body + "</project>";
+        const string Parent = "<parent><groupId>example</groupId><artifactId>tested</artifactId><version>1</version></parent>";
+        made.Write("pom.xml", Pom("<groupId>example</groupId><artifactId>tested</artifactId><version>1</version><packaging>pom</packaging>"
+            + "<modules><module>core</module><module>gui</module></modules><properties><maven.compiler.release>17</maven.compiler.release></properties>"));
+        made.Write("core/pom.xml", Pom(Parent + "<artifactId>core</artifactId><build><plugins><plugin><artifactId>maven-jar-plugin</artifactId>"
+            + "<executions><execution><goals><goal>test-jar</goal></goals></execution></executions></plugin></plugins></build>"));
+        made.Write("core/src/main/java/core/Core.java", "package core;\n\npublic class Core { }\n");
+        made.Write("core/src/test/java/core/CoreFixture.java", "package core;\n\npublic class CoreFixture { }\n");
+        made.Write("gui/pom.xml", Pom(Parent + "<artifactId>gui</artifactId><dependencies>"
+            + "<dependency><groupId>example</groupId><artifactId>core</artifactId><version>1</version></dependency>"
+            + "<dependency><groupId>example</groupId><artifactId>core</artifactId><version>1</version><type>test-jar</type><scope>test</scope></dependency></dependencies>"));
+        made.Write("gui/src/main/java/gui/Gui.java", "package gui;\n\nclass Gui {\n    core.Core core;\n    core.CoreFixture fixture;\n}\n");
+        made.Write("gui/src/test/java/gui/GuiTest.java", "package gui;\n\nclass GuiTest {\n    core.CoreFixture fixture;\n    core.Core core;\n}\n");
+        WorkspaceTrust.Trust(made.Root);
+        try
+        {
+            WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(made.Root, 1, cancel);
+            await using JvmLanguageClient java = await JvmLanguageClient.StartAsync(made.Root, "java", cancel, snapshot, made.State);
+            Assert.Empty(java.JavaImportProblems);
+            await Has(java, "Gui.java: core.CoreFixture cannot be resolved");
+        }
+        finally { await ProjectHosts.ReleaseAsync(made.Root); }
+    }
+
+    /// <summary>A jar of one class of the package <c>lib</c>, with its source in another beside it where asked.</summary>
+    private static async Task<string> JarAsync(Made made, string name, string text, bool sources)
+    {
+        string work = Path.Combine(made.State, "jar-" + name), classes = Path.Combine(work, "classes"), source = Path.Combine(work, "src", "lib");
+        Directory.CreateDirectory(classes);
+        Directory.CreateDirectory(source);
+        string file = Path.Combine(source, char.ToUpperInvariant(name[0]) + name[1..] + ".java");
+        await File.WriteAllTextAsync(file, text);
+        string jar = Path.Combine(work, name + ".jar");
+        await ToolAsync("javac", ["--release", "17", "-d", classes, file], work);
+        await ToolAsync("jar", ["--create", "--file", jar, "-C", classes, "."], work);
+        if (sources) await ToolAsync("jar", ["--create", "--file", Path.Combine(work, name + "-sources.jar"), "-C", Path.Combine(work, "src"), "."], work);
+        return jar;
+    }
+
+    private static async Task ToolAsync(string tool, string[] arguments, string work)
+    {
+        string home = JdkEnvironment.Current.FindTooling().Home;
+        ProcessResult ran = await new ChildProcessRunner().RunAsync(ChildProcesses.Command(Path.Combine(home, "bin", OperatingSystem.IsWindows() ? tool + ".exe" : tool), arguments, work));
+        Assert.True(ran.ExitCode == 0, string.Join("\n", ran.Output.Select(line => line.Line)));
+    }
+
     /// <summary>A jar of an annotation and the processor that makes a class for each use of it.</summary>
     private static async Task<string> ProcessorAsync(Made made)
     {
-        string home = JdkEnvironment.Current.FindTooling().Home, work = Path.Combine(made.State, "processor"), classes = Path.Combine(work, "classes");
+        string work = Path.Combine(made.State, "processor"), classes = Path.Combine(work, "classes");
         Directory.CreateDirectory(Path.Combine(classes, "META-INF", "services"));
         await File.WriteAllTextAsync(Path.Combine(work, "Make.java"), "package make;\n\npublic @interface Make { }\n");
         await File.WriteAllTextAsync(Path.Combine(work, "Maker.java"), """
@@ -331,12 +447,8 @@ public sealed class JavaModelTests
             """);
         await File.WriteAllTextAsync(Path.Combine(classes, "META-INF", "services", "javax.annotation.processing.Processor"), "make.Maker\n");
         string jar = Path.Combine(work, "make.jar");
-        foreach ((string tool, string[] arguments) in new (string, string[])[]
-            { ("javac", ["-proc:none", "--release", "17", "-d", classes, "Make.java", "Maker.java"]), ("jar", ["--create", "--file", jar, "-C", classes, "."]) })
-        {
-            ProcessResult ran = await new ChildProcessRunner().RunAsync(ChildProcesses.Command(Path.Combine(home, "bin", OperatingSystem.IsWindows() ? tool + ".exe" : tool), arguments, work));
-            Assert.True(ran.ExitCode == 0, string.Join("\n", ran.Output.Select(line => line.Line)));
-        }
+        await ToolAsync("javac", ["-proc:none", "--release", "17", "-d", classes, "Make.java", "Maker.java"], work);
+        await ToolAsync("jar", ["--create", "--file", jar, "-C", classes, "."], work);
         return jar;
     }
 }

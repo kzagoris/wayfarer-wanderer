@@ -258,10 +258,4 @@ public sealed class JdkEnvironment
 
     /// <summary>The Maven profiles the project asks for beyond Maven's own activation.</summary>
     public IReadOnlyList<string> MavenProfiles(string projectRoot) => ProjectJdk.MavenProfiles(projectRoot);
-
-    /// <summary>JDT LS settings for the snapshot, with this environment's JDK table.</summary>
-    public object BuildSettings(WorkspaceSnapshot snapshot) => new JvmLanguageConfiguration(snapshot, "java").Document(registry.All());
-
-    /// <summary>One JDT LS setting's value, with this environment's JDK table.</summary>
-    public object? BuildSetting(WorkspaceSnapshot snapshot, string? section) => new JvmLanguageConfiguration(snapshot, "java").Section(section, registry.All());
 }

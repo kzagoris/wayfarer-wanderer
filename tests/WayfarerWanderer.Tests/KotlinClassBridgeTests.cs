@@ -86,8 +86,7 @@ public sealed class KotlinClassBridgeTests
         }
     }
 
-    /// <summary>Gradle's Eclipse model leaves out a project a module only compiles against; Java resolves its classes all the
-    /// same, after the model is reloaded too.</summary>
+    /// <summary>Java resolves the classes of a project a module only compiles against, after the model is reloaded too.</summary>
     [Fact(SkipUnless = nameof(RunLanguageAcceptance), Skip = "Set WAYFARER_LANGUAGE_ACCEPTANCE=1 and install JDT LS to run the Gradle wrapper and the Java server.")]
     public async Task JavaResolvesAGradleProjectThatIsOnlyCompiledAgainst()
     {
@@ -105,8 +104,6 @@ public sealed class KotlinClassBridgeTests
             await File.WriteAllTextAsync(user, "package addon;\n\nfinal class Addon {\n    example.Greeting greeting;\n    int wrong = \"\";\n}\n", cancel);
             WorkspaceTrust.Trust(root);
             WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(root, 1, cancel);
-            Assert.Equal([Path.Combine(root, "addon"), Path.Combine(root, "library"), "main"],
-                JdtModuleReferences.Arguments(snapshot with { Modules = [snapshot.Module("addon")!, snapshot.Module("library")!] }));
 
             await using JvmLanguageClient java = await JvmLanguageClient.StartAsync(root, "java", cancel, snapshot);
             Assert.Null(java.BundleProblem);
@@ -114,7 +111,6 @@ public sealed class KotlinClassBridgeTests
             // The deliberate error shows the file was compiled; Greeting is not among them.
             await OnlyTheTypeErrorAsync();
             await java.ReloadModelAsync(snapshot with { Generation = 2 }, cancel);
-            await Wait.ForAsync(TimeSpan.FromSeconds(15), "for the Java server to read the build again", cancel);
             await OnlyTheTypeErrorAsync();
 
             async Task OnlyTheTypeErrorAsync() =>
@@ -157,8 +153,6 @@ public sealed class KotlinClassBridgeTests
                 "package gui;\n\nclass GuiTest extends core.CoreTestBase {\n    core.Core same = core;\n    int wrong = \"\";\n}\n");
             WorkspaceTrust.Trust(root);
             WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(root, 1, cancel);
-            string gui = Path.Combine(root, "gui"), core = Path.Combine(root, "core");
-            Assert.Equal([gui, core, "main", gui, core, "test"], JdtModuleReferences.Arguments(snapshot with { Modules = [snapshot.Module("gui")!, snapshot.Module("core")!] }));
 
             await using JvmLanguageClient java = await JvmLanguageClient.StartAsync(root, "java", cancel, snapshot);
             Assert.Null(java.BundleProblem);
@@ -195,7 +189,7 @@ public sealed class KotlinClassBridgeTests
             string greeting = Path.Combine(root, "library/src/main/kotlin/example/Greeting.kt");
 
             using var bridge = new KotlinClassBridge();
-            await using JvmLanguageClient java = await JvmLanguageClient.StartAsync(root, "java", cancel);
+            await using JvmLanguageClient java = await JvmLanguageClient.StartAsync(root, "java", cancel, snapshot);
             Assert.Null(java.BundleProblem);
             IReadOnlyList<string> attached = await bridge.RefreshAsync(java, snapshot, cancel: cancel);
             Assert.Equal([Path.GetFullPath(Path.Combine(root, "library"))], attached);

@@ -40,6 +40,7 @@ import org.eclipse.jdt.core.IJavaElement;
 import org.eclipse.jdt.core.IJavaProject;
 import org.eclipse.jdt.core.JavaCore;
 import org.eclipse.jdt.launching.IVMInstall;
+import org.eclipse.jdt.launching.IVMInstall2;
 import org.eclipse.jdt.launching.IVMInstallType;
 import org.eclipse.jdt.launching.JavaRuntime;
 import org.eclipse.jdt.launching.VMStandin;
@@ -136,8 +137,8 @@ public final class WorkspaceModel implements IDelegateCommandHandler {
         Set<String> wanted = new HashSet<>(model.projects().stream().map(Project::name).toList());
         int removed = 0;
         for (IProject old : root.getProjects()) {
-            if (!wanted.contains(old.getName()) && (!old.isOpen() || old.hasNature(WayfarerNature.ID))) {
-                old.delete(true, true, monitor);
+            if (!wanted.contains(old.getName()) && (!old.isOpen() || old.hasNature(WayfarerNature.ID) || !ownsFolder(old))) {
+                drop(old, monitor);
                 removed++;
             }
         }
@@ -170,7 +171,7 @@ public final class WorkspaceModel implements IDelegateCommandHandler {
             if (project.hasNature(WayfarerNature.ID) && project.hasNature(JavaCore.NATURE_ID)) {
                 return false;
             }
-            project.delete(true, true, monitor);
+            drop(project, monitor);
         }
         IProjectDescription description = project.getWorkspace().newProjectDescription(project.getName());
         description.setNatureIds(new String[] {JavaCore.NATURE_ID, WayfarerNature.ID});
@@ -180,6 +181,17 @@ public final class WorkspaceModel implements IDelegateCommandHandler {
         project.create(description, monitor);
         project.open(monitor);
         return true;
+    }
+
+    /** Takes a project out, and its folder only where the server made it: one another importer left here lies in the user's
+     * tree, with the sources it is of. */
+    private static void drop(IProject project, IProgressMonitor monitor) throws CoreException {
+        project.delete(ownsFolder(project), true, monitor);
+    }
+
+    private static boolean ownsFolder(IProject project) {
+        IPath location = project.getLocation();
+        return location != null && project.getWorkspace().getRoot().getLocation().isPrefixOf(location);
     }
 
     private static boolean configure(IJavaProject java, Project model, IVMInstall jdk, Map<String, List<String>> problems, IProgressMonitor monitor)
@@ -210,7 +222,7 @@ public final class WorkspaceModel implements IDelegateCommandHandler {
         }
         classpath.add(jre(model, jdk));
 
-        boolean changed = options(java, model, problems);
+        boolean changed = options(java, model, jdk);
         changed |= encoding(project, model, problems, monitor);
         changed |= processing(java, model, classpath);
         IClasspathEntry[] entries = classpath.toArray(IClasspathEntry[]::new);
@@ -283,17 +295,17 @@ public final class WorkspaceModel implements IDelegateCommandHandler {
         return JavaCore.newContainerEntry(path, OPEN, attributes.toArray(IClasspathAttribute[]::new), false);
     }
 
-    private static boolean options(IJavaProject java, Project model, Map<String, List<String>> problems) {
+    private static boolean options(IJavaProject java, Project model, IVMInstall jdk) {
         Map<String, String> wanted = new LinkedHashMap<>();
         int newest = feature(JavaCore.latestSupportedJavaVersion());
-        int level = model.level() == null ? newest : model.level();
-        if (level > newest) {
-            say(problems, model.name(), "Java " + level + " is newer than this server compiles (Java " + newest + ")");
-            level = newest;
-        }
+        // Wayfarer says it where the build's Java is newer than this server's, from the answer's newestJava.
+        int level = model.level() == null ? newest : Math.min(model.level(), newest);
         String version = level <= 8 ? JavaCore.VERSION_1_8 : String.valueOf(level);
         JavaCore.setComplianceOptions(version, wanted);
-        wanted.put(JavaCore.COMPILER_RELEASE, model.release() ? JavaCore.ENABLED : JavaCore.DISABLED);
+        // A JDK older than the release has no record of it, and the project would then not be compiled at all, nor anything
+        // said in its files: its own classes serve until the build's JDK is there.
+        boolean known = jdk instanceof IVMInstall2 vm && vm.getJavaVersion() != null && feature(vm.getJavaVersion()) >= level;
+        wanted.put(JavaCore.COMPILER_RELEASE, model.release() && known ? JavaCore.ENABLED : JavaCore.DISABLED);
         boolean preview = model.preview() && level == newest;
         wanted.put(JavaCore.COMPILER_PB_ENABLE_PREVIEW_FEATURES, preview ? JavaCore.ENABLED : JavaCore.DISABLED);
         wanted.put(JavaCore.COMPILER_PB_REPORT_PREVIEW_FEATURES, preview ? JavaCore.IGNORE : JavaCore.WARNING);
@@ -379,11 +391,8 @@ public final class WorkspaceModel implements IDelegateCommandHandler {
         boolean added = false;
         for (Project project : model.projects()) {
             String home = project.jdk();
-            if (home == null) {
-                say(problems, project.name(), "no JDK on this machine compiles it");
-                continue;
-            }
-            if (found.containsKey(home)) {
+            // With none on this machine the server's own serves; the window says which JDK is missing.
+            if (home == null || found.containsKey(home)) {
                 continue;
             }
             File folder = new File(home);
@@ -440,8 +449,10 @@ public final class WorkspaceModel implements IDelegateCommandHandler {
         problems.computeIfAbsent(project, name -> new ArrayList<>()).add(problem);
     }
 
+    /** The Java a version names: 8 for 1.8 and 1.8.0_402, 25 for 25, 25.0.1 and 25-ea. */
     private static int feature(String version) {
-        return version.startsWith("1.") ? Integer.parseInt(version.substring(2)) : Integer.parseInt(version);
+        String[] parts = (version.startsWith("1.") ? version.substring(2) : version).split("\\D", 2);
+        return parts[0].isEmpty() ? 0 : Integer.parseInt(parts[0]);
     }
 
     private static IPath[] patterns(List<String> patterns) {

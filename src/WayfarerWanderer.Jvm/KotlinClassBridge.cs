@@ -6,18 +6,14 @@ using Passenger.Core;
 namespace WayfarerWanderer.Jvm;
 
 /// <summary>
-/// Maven modules reach JDT LS through m2e and Gradle ones through Buildship, and neither compiles Kotlin, so Java cannot
-/// see Kotlin declarations: not at all on Maven, and on Gradle not until a build has run (a fresh clone has none).
-/// The bridge compiles the Kotlin modules with the project's wrapper when sources or build files changed, copies
-/// only the Kotlin classes into a folder it owns, and attaches that folder to each module through the JDT LS
-/// extension. Each recompile uses a new folder, so JDT LS reindexes it; when nothing changed since the last build,
-/// the existing classes are reused without re-running the build. The project tree gains nothing beyond the wrapper's
-/// normal output.
+/// JDT LS compiles no Kotlin, so Java cannot see Kotlin declarations until something has compiled them. The bridge
+/// compiles the Kotlin modules with the project's wrapper when sources or build files changed, copies only the Kotlin
+/// classes into a folder it owns, and gives that folder to each module's project in JDT LS. Each recompile uses a new
+/// folder, so JDT LS reindexes it; when nothing changed since the last build, the existing classes are reused without
+/// re-running the build. The project tree gains nothing beyond the wrapper's normal output.
 /// </summary>
 public sealed class KotlinClassBridge : IDisposable
 {
-    public const string Command = "wayfarer.kotlinClassFolders";
-
     private static readonly byte[] KotlinMetadata = Encoding.ASCII.GetBytes("Lkotlin/Metadata;");
     private readonly JvmBuild build;
     private readonly string state;
@@ -81,12 +77,12 @@ public sealed class KotlinClassBridge : IDisposable
             ? module.SourceSet("main")?.Outputs ?? []
             : [Path.Combine(module.Root, "target", "classes")];
 
-    /// <summary>Compiles the Kotlin modules when needed and attaches their classes to JDT LS. Returns the attached module roots.</summary>
+    /// <summary>Compiles the Kotlin modules when needed and gives their classes to JDT LS. Returns those modules' roots.</summary>
     public async Task<IReadOnlyList<string>> RefreshAsync(JvmLanguageClient java, WorkspaceSnapshot snapshot,
         Action<ProcessOutput>? output = null, CancellationToken cancel = default, bool forceCompile = false)
     {
         if (!Applies(snapshot)) return [];
-        if (java.BundleProblem is { } problem) throw new InvalidOperationException(problem);
+        if (java.BundleProblem is { } problem) throw new InvalidOperationException("Java cannot see Kotlin classes: " + problem);
         await gate.WaitAsync(cancel).ConfigureAwait(false);
         try
         {
@@ -141,19 +137,10 @@ public sealed class KotlinClassBridge : IDisposable
                 WriteStamp(stampPath, fingerprint, folder);
             }
 
-            // JDT LS may still be importing; wait until every module project exists.
+            // The folders go with the projects (JdtWorkspaceModel), which the server has once it is ready.
             await java.WaitUntilReadyAsync(cancel).ConfigureAwait(false);
-            IReadOnlyList<string> attached = JvmLanguageClient.OwnImport
-                ? await java.TakeKotlinClassesAsync(arguments.Chunk(2).ToDictionary(pair => pair[0], pair => pair[1], PathNames.Comparer), cancel).ConfigureAwait(false) : [];
-            for (int attempt = 0; !JvmLanguageClient.OwnImport && attempt < 30; attempt++)
-            {
-                var reply = await java.RequestAsync("workspace/executeCommand", new { command = Command, arguments }, cancel).ConfigureAwait(false);
-                attached = [.. reply.EnumerateArray().Select(root => root.GetString()!)];
-                if (attached.Count == modules.Length) break;
-                await Task.Delay(TimeSpan.FromSeconds(1), cancel).ConfigureAwait(false);
-            }
-            if (attached.Count != modules.Length)
-                throw new InvalidOperationException($"JDT LS imported {attached.Count} of {modules.Length} Kotlin modules; Java may not see Kotlin declarations.");
+            await java.TakeKotlinClassesAsync(arguments.Chunk(2).ToDictionary(pair => pair[0], pair => pair[1], PathNames.Comparer), cancel).ConfigureAwait(false);
+            IReadOnlyList<string> attached = [.. arguments.Where((_, index) => index % 2 == 0)];
 
             foreach (string old in Directory.EnumerateDirectories(state).Where(path => !PathNames.Same(path, folder)))
                 try { Directory.Delete(old, true); } catch (IOException) { }

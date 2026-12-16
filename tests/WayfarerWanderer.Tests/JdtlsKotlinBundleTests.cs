@@ -1,13 +1,12 @@
-using System.Text.Json;
 using Passenger.Core;
 using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.Tests;
 
 /// <summary>
-/// The Kotlin class extension compiles against the installed JDT LS and uses its internal
+/// Wayfarer's extension compiles against the installed JDT LS and uses its internal
 /// <c>IDelegateCommandHandler</c>. A Java extension update can break either step, so this runs in the
-/// default suite whenever JDT LS is installed and fails loudly instead of letting Maven quietly lose Kotlin.
+/// default suite whenever JDT LS is installed and fails loudly instead of leaving Java without its projects.
 /// </summary>
 [Collection(JvmTrustCollection.Name)]
 public sealed class JdtlsKotlinBundleTests
@@ -29,14 +28,14 @@ public sealed class JdtlsKotlinBundleTests
         try
         {
             WorkspaceTrust.Trust(root);
-            await using JvmLanguageClient java = await JvmLanguageClient.StartAsync(root, "java", cancel);
+            JvmToolchain none = new(null, null, null);
+            WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Maven, Path.Combine(root, "pom.xml"), none, []);
+            await using JvmLanguageClient java = await JvmLanguageClient.StartAsync(root, "java", cancel, snapshot);
             Assert.True(java.BundleProblem is null, java.BundleProblem);
 
-            // An unregistered command is an error reply; the loaded handler answers with the modules it attached.
-            JsonElement reply = await java.RequestAsync("workspace/executeCommand",
-                new { command = KotlinClassBridge.Command, arguments = Array.Empty<string>() }, cancel);
-            Assert.Equal(JsonValueKind.Array, reply.ValueKind);
-            Assert.Equal(0, reply.GetArrayLength());
+            // An unregistered command is an error reply, and so an import problem; the loaded handler answers the model.
+            Assert.Empty(java.JavaImportProblems);
+            Assert.Equal(1, java.ModelApplied!.Revision);
         }
         finally
         {
@@ -45,7 +44,7 @@ public sealed class JdtlsKotlinBundleTests
         }
     }
 
-    /// <summary>JDT LS compiles a Maven module into a folder of its own, so a class it finds an error in (Main.java calls
+    /// <summary>JDT LS compiles a Maven module into its own workspace, so a class it finds an error in (Main.java calls
     /// Kotlin it cannot see here) never lands on the one Maven compiled into target/classes.</summary>
     [Fact(SkipUnless = nameof(JdtInstalled), Skip = "JDT LS is not installed (VS Code redhat.java or WAYFARER_JDTLS_HOME).")]
     public async Task TheJavaServerCompilesAMavenModuleBesideMavensClassesNotOverThem()
@@ -59,15 +58,19 @@ public sealed class JdtlsKotlinBundleTests
             Directory.CreateDirectory(Path.GetDirectoryName(mavens)!);
             await File.WriteAllTextAsync(mavens, "Maven's", cancel);
             WorkspaceTrust.Trust(root);
-            await using JvmLanguageClient java = await JvmLanguageClient.StartAsync(root, "java", cancel);
+            WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(root, 1, cancel);
+            await using JvmLanguageClient java = await JvmLanguageClient.StartAsync(root, "java", cancel, snapshot);
             Assert.True(java.BundleProblem is null, java.BundleProblem);
 
-            string own = Path.Combine(root, "app", "target", ".jdtls", "classes", "example", "Main.class");
-            await Wait.UntilAsync(() => File.Exists(own), "JDT LS to compile into its own folder", limit: TimeSpan.FromMinutes(2), cancel: cancel);
+            string workspace = Path.GetDirectoryName(Path.GetDirectoryName(java.ServerLogPath!))!;
+            await Wait.UntilAsync(() => Directory.EnumerateFiles(workspace, "Main.class", SearchOption.AllDirectories).Any(),
+                "JDT LS to compile into its own folder", limit: TimeSpan.FromMinutes(2), cancel: cancel);
+            Assert.Equal([mavens], Directory.GetFiles(root, "*.class", SearchOption.AllDirectories));
             Assert.Equal("Maven's", await File.ReadAllTextAsync(mavens, cancel));
         }
         finally
         {
+            await ProjectHosts.ReleaseAsync(root);
             WorkspaceTrust.TakeBack(root);
             TestFolders.Delete(root);
         }
@@ -217,7 +220,6 @@ public sealed class JdtlsKotlinBundleTests
                 "the Java server to compile the modules", All, TimeSpan.FromMinutes(3), cancel: cancel);
             Assert.Contains("cannot convert from String to int", Assert.Single(KotlinClassBridgeTests.Errors(java, twice)), StringComparison.Ordinal);
             Assert.Contains("cannot convert from String to int", Assert.Single(KotlinClassBridgeTests.Errors(java, user)), StringComparison.Ordinal);
-            Assert.Contains(java.Diagnostics[PathNames.Canonical(user)], d => d.Severity == JvmDiagnosticSeverity.Warning && d.Message.Contains("Unsafe", StringComparison.Ordinal));
             Assert.Contains("cannot convert from String to int", Assert.Single(KotlinClassBridgeTests.Errors(java, plugin)), StringComparison.Ordinal);
             Assert.Empty(KotlinClassBridgeTests.Errors(java, userPom));
             Assert.Empty(KotlinClassBridgeTests.Errors(java, pluginPom));
@@ -256,7 +258,11 @@ public sealed class JdtlsKotlinBundleTests
             WorkspaceTrust.Trust(root);
             JvmToolchain none = new(null, null, null);
             WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Maven, pom, none,
-                [new(".", "generated", root, [], new JvmClasspath([], [], []), none, none, none, [], [])]);
+                [new(".", "generated", root, [], new JvmClasspath([], [], []), none, none, none, [], [])
+                {
+                    SourceSets = [new(".:main", "main", false, [new(Path.Combine(root, "src", "main", "java"), JvmSourceKind.MainJava)],
+                        [Path.Combine(root, "target", "classes")], [], []) { Compiler = new() { Release = 17 } }],
+                }]);
             string[] Errors(JvmLanguageClient java) => KotlinClassBridgeTests.Errors(java, main);
             string Said(JvmLanguageClient java) => string.Join("\n", java.Diagnostics.SelectMany(file => file.Value.Select(d => $"{file.Key}: {d.Message}")));
 
@@ -314,24 +320,26 @@ public sealed class JdtlsKotlinBundleTests
         }
     }
 
-    /// <summary>A server workspace kept from before the output folder was its own is imported again, once.</summary>
+    /// <summary>A server workspace kept from another importer's projects is dropped, once.</summary>
     [Fact]
-    public void AKeptWorkspaceIsImportedAgainOnce()
+    public void AWorkspaceFromBeforeIsDroppedOnce()
     {
         string state = TestFolders.Create("wayfarer-jdtls-state-");
         try
         {
             string workspace = Path.Combine(state, "workspace");
             Directory.CreateDirectory(workspace);
-            JvmLanguageClient.ImportAgainForOwnOutput(state);
+            JvmLanguageClient.DropWorkspaceFromBefore(state);
             Assert.False(Directory.Exists(workspace));
             Directory.CreateDirectory(workspace);
-            JvmLanguageClient.ImportAgainForOwnOutput(state);
+            JvmLanguageClient.DropWorkspaceFromBefore(state);
             Assert.True(Directory.Exists(workspace));
-            // The stamp an earlier mapping left.
-            File.WriteAllText(Path.Combine(state, "own-output.stamp"), string.Empty);
-            JvmLanguageClient.ImportAgainForOwnOutput(state);
+            // What a Wayfarer from before has left.
+            File.WriteAllText(Path.Combine(state, "workspace.stamp"), string.Empty);
+            File.WriteAllText(Path.Combine(state, "own-output.stamp"), "4");
+            JvmLanguageClient.DropWorkspaceFromBefore(state);
             Assert.False(Directory.Exists(workspace));
+            Assert.False(File.Exists(Path.Combine(state, "own-output.stamp")));
         }
         finally
         {

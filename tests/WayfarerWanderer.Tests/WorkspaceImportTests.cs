@@ -226,9 +226,9 @@ public sealed class WorkspaceImportTests
             Assert.Equal([coreClasses], app.Classpath.Compile);
             Assert.Contains(coreClasses, app.Classpath.Runtime);
             Assert.Equal(["core", "app"], IdeaJvmBuildAdapter.CompileOrder(snapshot, app).Select(module => module.Id));
-            JvmLanguageConfiguration configuration = new(snapshot, "java", Path.Combine(root, "formatter"));
-            Assert.Empty((string[])configuration.Section("java.project.referencedLibraries")!);
-            Assert.Equal(["app/src", "core/src"], (string[])configuration.Section("java.project.sourcePaths")!);
+            IReadOnlyList<JdtProject> java = JdtWorkspaceModels.Projects(snapshot);
+            Assert.Equal([Path.Combine(root, "app", "src"), Path.Combine(root, "core", "src")], java.SelectMany(project => project.Roots).Select(source => source.Path));
+            Assert.Equal([java.Single(project => project.Module == "core").Name], java.Single(project => project.Module == "app").Entries.Select(entry => entry.Project));
             Assert.NotNull(app.CompileToolchain.Home);
 
             ProcessResult built = await new JvmBuild().RunAsync(snapshot, new JvmBuildRequest(root, "app", "classes", []), cancellationToken: TestContext.Current.CancellationToken);

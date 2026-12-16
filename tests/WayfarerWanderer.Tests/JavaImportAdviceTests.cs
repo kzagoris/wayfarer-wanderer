@@ -1,91 +1,12 @@
-using System.Text.Json;
 using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.Tests;
 
-/// <summary>Telling why the Java editor cannot see a build's libraries: the rules over JDT LS's log and classpath, the table
-/// of the Java each JDT LS imports, which JDT LS Automatic starts, and the advice and prompt made from them.</summary>
+/// <summary>Telling why the Java editor does not read a project as its build does: which JDT LS Automatic starts, what an
+/// install says of itself, and the advice and prompt made of what the server could not take.</summary>
 public sealed class JavaImportAdviceTests
 {
     private readonly string root = Path.Combine(Path.GetTempPath(), "untitled2");
-
-    /// <summary>JDT LS 1.57's forwarded log entry for a Java 27 Gradle build, its time in Greek as on the machine it came from.</summary>
-    private const string TooOldEntry =
-        "6 Δεκ 2026, 10:56:14\u202fπ.μ. Project configurator 'org.eclipse.buildship.configurators.base' failed to configure project 'untitled2'\n"
-        + "java.lang.IllegalArgumentException: Cannot convert string value 'VERSION_27' to an enum value of type 'org.gradle.api.JavaVersion' "
-        + "(valid case insensitive values: VERSION_1_1, VERSION_1_8, VERSION_1_10, VERSION_11, VERSION_25, VERSION_26, VERSION_HIGHER)\r\n"
-        + "\tat org.gradle.tooling.internal.adapter.ProtocolToModelAdapter.toEnum(ProtocolToModelAdapter.java:290)";
-
-    [Fact]
-    public void BuildshipFailingOnAJavaVersionNamesTheServerTooOld()
-    {
-        JdtImportHealth health = new(Snapshot(27));
-        Assert.True(health.Observe("window/logMessage", Note(TooOldEntry)));
-        JavaImportProblem problem = Assert.Single(health.Problems);
-        Assert.Equal(new ServerTooOldForJava(27, 26), problem.Cause);
-        Assert.Equal("The Java language server can't read untitled2's Java 27 build. It reads Java up to 26.", problem.Summary);
-        Assert.DoesNotContain("Δεκ", problem.Summary);
-        Assert.NotNull(health.ProblemFor(Path.Combine(root, "src", "main", "java", "Application.java")));
-    }
-
-    [Fact]
-    public void AnyOtherBuildshipConfiguratorFailureSaysItsException()
-    {
-        JdtImportHealth health = new(Snapshot(21));
-        Assert.True(health.Observe("window/logMessage", Note(
-            "Dec 6, 2026, 10:56:14 AM Project configurator 'org.eclipse.buildship.configurators.base' failed to configure project 'untitled2'\n"
-            + "java.lang.NullPointerException: Cannot invoke \"String.length()\" because \"name\" is null\n\tat a.b.C.d(C.java:1)")));
-        JavaImportProblem problem = Assert.Single(health.Problems);
-        Assert.Null(problem.Cause);
-        Assert.Equal("Buildship couldn't configure untitled2. Cannot invoke \"String.length()\" because \"name\" is null", problem.Summary);
-    }
-
-    [Fact]
-    public void AClasspathWithoutMostLibrariesIsAProblemALogCauseStandsOver()
-    {
-        WorkspaceSnapshot snapshot = Snapshot(27);
-        JvmModule module = snapshot.Modules[0];
-
-        JdtImportHealth healthy = new(snapshot);
-        Assert.False(healthy.ObserveClasspath(module, 30, 40));
-        Assert.False(healthy.ObserveClasspath(module, 0, 0));
-        Assert.Empty(healthy.Problems);
-
-        JdtImportHealth silent = new(snapshot);
-        Assert.True(silent.ObserveClasspath(module, 0, 47));
-        JavaImportProblem missing = Assert.Single(silent.Problems);
-        Assert.Equal(new LibrariesMissing(0, 47), missing.Cause);
-        Assert.Contains("none of untitled2's 47 libraries", missing.Summary);
-
-        JdtImportHealth logged = new(snapshot);
-        logged.Observe("window/logMessage", Note(TooOldEntry));
-        Assert.True(logged.Covers(module.Root));
-        Assert.False(logged.ObserveClasspath(module, 0, 47));
-        Assert.IsType<ServerTooOldForJava>(Assert.Single(logged.Problems).Cause);
-    }
-
-    [Theory]
-    [InlineData("1.57.0", 26, true, false)]
-    [InlineData("1.61.0", 26, true, false)]
-    [InlineData("1.62.0", 27, false, true)]
-    [InlineData("1.63.0", 27, false, true)]
-    [InlineData("2.0.0", 27, false, true)]
-    public void TheTableKnowsWhichJavaEachJdtlsImports(string version, int newest, bool tooOldFor27, bool imports27)
-    {
-        Version jdtls = Version.Parse(version);
-        Assert.Equal(newest, JdtlsJavaSupport.NewestJava(jdtls));
-        Assert.Equal(tooOldFor27, JdtlsJavaSupport.KnownTooOld(jdtls, 27));
-        Assert.Equal(imports27, JdtlsJavaSupport.KnownToImport(jdtls, 27));
-        // Past the table's newest row nothing is known too old: a newer Java may well import.
-        Assert.False(JdtlsJavaSupport.KnownTooOld(jdtls, 25));
-    }
-
-    [Fact]
-    public void ReleasesBeforeTheTableAreUnknown()
-    {
-        Assert.Null(JdtlsJavaSupport.NewestJava(new Version(1, 40, 0)));
-        Assert.False(JdtlsJavaSupport.KnownTooOld(new Version(1, 40, 0), 27));
-    }
 
     [Fact]
     public void AnInstallReadsItsVersionsFromItsPluginJarsAndExtensionFolder()
@@ -97,9 +18,7 @@ public sealed class JavaImportAdviceTests
             JdtlsInstall install = JdtlsInstall.Read(home, JdtlsSource.VsCode);
             Assert.Equal(new Version(1, 57, 0), install.Version);
             Assert.Equal("1.53.0", install.ExtensionVersion);
-            Assert.Equal(new Version(8, 9, 0), install.ToolingApi);
             Assert.Equal("JDT LS 1.57.0 from VS Code's redhat.java 1.53.0", install.Description);
-            Assert.Equal(26, install.KnownNewestJava);
         }
         finally { TestFolders.Delete(folder); }
     }
@@ -129,49 +48,48 @@ public sealed class JavaImportAdviceTests
         finally { TestFolders.Delete(folder); }
     }
 
-    [Fact]
-    public void AServerTheTableKnowsTooOldIsToldBeforeItFails()
-    {
-        JdtlsInstall old = new(@"C:\code\server", JdtlsSource.VsCode, new(1, 57, 0), "1.53.0", new(8, 9, 0));
-        JavaImportAdvice advice = Assert.IsType<JavaImportAdvice>(JavaImportAdvice.For(Snapshot(27), [], old));
-        Assert.Null(advice.Problem);
-        Assert.True(advice.OfferWayfarerServer);
-        Assert.Equal("JDT LS 1.57.0 from VS Code's redhat.java 1.53.0 can't import Java 27 builds", advice.Title);
-        Assert.Contains($"Wayfarer's JDT LS {JavaImportAdvice.WayfarerServer} can import it.", advice.Explanation);
+    private JavaImportProblem TooOld(int java, int newest) =>
+        new(root, $"untitled2 is compiled as Java {java}, and the Java language server knows Java up to {newest}.", "", new ServerTooOldForJava(java, newest));
 
-        Assert.Null(JavaImportAdvice.For(Snapshot(21), [], old));
-        Assert.Null(JavaImportAdvice.For(Snapshot(27), [], old with { Version = JavaImportAdvice.WayfarerServer, Source = JdtlsSource.Wayfarer }));
+    [Fact]
+    public void AnOlderServerGetsWhatItKnowsAndTheFixWhereWayfarersCopyHelps()
+    {
+        JdtlsInstall old = new(@"C:\code\server", JdtlsSource.VsCode, new(1, 57, 0), "1.53.0");
+        Assert.Null(JavaImportAdvice.For(Snapshot(27), [], old));
+        JavaImportAdvice advice = JavaImportAdvice.For(Snapshot(27), [TooOld(27, 25)], old)!;
+        Assert.Equal("The editor reads untitled2 as Java 25", advice.Title);
+        Assert.Equal("The build asks for Java 27, and JDT LS 1.57.0 from VS Code's redhat.java 1.53.0 knows Java up to 25, so newer syntax is an error in the "
+            + $"editor and not in the build. Wayfarer's JDT LS {JavaImportAdvice.WayfarerServer} knows Java 27.", advice.Explanation);
+        Assert.True(advice.OfferWayfarerServer);
+
+        JavaImportAdvice newer = JavaImportAdvice.For(Snapshot(99), [TooOld(99, 25)], old)!;
+        Assert.False(newer.OfferWayfarerServer);
+        Assert.EndsWith("Lower the build's Java version, or use a newer JDT LS.", newer.Explanation, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void AFailureGetsTheEditorsWordsAndTheFixWhereWayfarersCopyHelps()
+    public void AServerThatTookNothingIsToldBeforeAModulesOwnProblem()
     {
-        JdtlsInstall old = new(@"C:\code\server", JdtlsSource.VsCode, new(1, 57, 0), "1.53.0", new(8, 9, 0));
-        JavaImportProblem tooOld = new(root, "The Java language server can't read untitled2's Java 27 build.", TooOldEntry, true, new ServerTooOldForJava(27, 26));
-        JavaImportAdvice advice = JavaImportAdvice.For(Snapshot(27), [tooOld], old)!;
+        JdtlsInstall current = new(@"C:\own\1.63.0", JdtlsSource.Wayfarer, new(1, 63, 0), null);
+        JavaImportProblem all = new(null, "The Java language server could not load Wayfarer's extension, so it has no projects.", "why");
+        JavaImportProblem one = new(root, "The Java language server could not build untitled2: a jar is torn.", "why");
+        JavaImportAdvice advice = JavaImportAdvice.For(Snapshot(21), [TooOld(27, 25), one, all], current)!;
         Assert.Equal("The editor can't see untitled2's libraries", advice.Title);
-        Assert.StartsWith("The Java language server couldn't import this Java 27 build: JDT LS 1.57.0 from VS Code's redhat.java 1.53.0 reads Java up to 26.",
-            advice.Explanation);
-        Assert.True(advice.OfferWayfarerServer);
-
-        JavaImportProblem unknown = new(root, "The Java language server sees none of untitled2's 47 libraries.", "", false, new LibrariesMissing(0, 47));
-        JdtlsInstall current = old with { Version = new(1, 63, 0), Source = JdtlsSource.Wayfarer };
-        JavaImportAdvice other = JavaImportAdvice.For(Snapshot(21), [unknown], current)!;
-        Assert.False(other.OfferWayfarerServer);
-        Assert.Contains("the cause is in the Java language server", other.Explanation);
-        Assert.NotEqual(advice.Key, other.Key);
+        Assert.False(advice.OfferWayfarerServer);
+        Assert.Contains("the cause is in the Java language server", advice.Explanation, StringComparison.Ordinal);
+        JavaImportAdvice module = JavaImportAdvice.For(Snapshot(21), [one], current)!;
+        Assert.Equal("The editor may misread some of untitled2", module.Title);
+        Assert.NotEqual(advice.Key, module.Key);
     }
 
     [Fact]
     public void AFailureLeftByAReplacedServerOffersARetryNotTheSwitch()
     {
-        JavaImportProblem tooOld = new(root, "The Java language server can't read untitled2's Java 27 build.", TooOldEntry, true, new ServerTooOldForJava(27, 26));
-        JdtlsInstall current = new(@"C:\own\1.63.0", JdtlsSource.Wayfarer, new(1, 63, 0), null, new(9, 4, 0));
-        JavaImportAdvice advice = JavaImportAdvice.For(Snapshot(27), [tooOld], current)!;
+        JdtlsInstall current = new(@"C:\own\1.63.0", JdtlsSource.Wayfarer, new(1, 63, 0), null);
+        JavaImportAdvice advice = JavaImportAdvice.For(Snapshot(27), [TooOld(27, 25)], current)!;
         Assert.False(advice.OfferWayfarerServer);
         Assert.True(advice.RetryHelps);
-        Assert.Equal("The Java language server couldn't import this Java 27 build: it read Java up to 26. "
-            + "Wayfarer's JDT LS 1.63.0 imports Java 27: Retry Java Import to use it.", advice.Explanation);
+        Assert.EndsWith("Wayfarer's JDT LS 1.63.0 knows Java 27: Retry Java Import to use it.", advice.Explanation, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -201,13 +119,12 @@ public sealed class JavaImportAdviceTests
     [Fact]
     public void ThePromptCarriesTheFactsAndPointsAtTheTool()
     {
-        JdtlsInstall old = new(@"C:\code\server", JdtlsSource.VsCode, new(1, 57, 0), "1.53.0", new(8, 9, 0));
-        JavaImportProblem tooOld = new(root, "The Java language server can't read untitled2's Java 27 build.", TooOldEntry, true, new ServerTooOldForJava(27, 26));
-        string prompt = JavaImportAdvice.For(Snapshot(27), [tooOld], old)!.AgentPrompt(root, @"C:\state\workspace\.metadata\.log");
+        JdtlsInstall old = new(@"C:\code\server", JdtlsSource.VsCode, new(1, 57, 0), "1.53.0");
+        string prompt = JavaImportAdvice.For(Snapshot(27), [TooOld(27, 25) with { Details = "ahead.main: what the server said" }], old)!.AgentPrompt(root, @"C:\state\workspace\.metadata\.log");
         Assert.Contains("java_import_status", prompt);
         Assert.Contains("Don't change build files until I agree.", prompt);
-        Assert.Contains("bundled Gradle Tooling API 8.9.0", prompt);
-        Assert.Contains("VERSION_27", prompt);
+        Assert.Contains(@"JDT LS 1.57.0 from VS Code's redhat.java 1.53.0 at C:\code\server.", prompt);
+        Assert.Contains("what the server said", prompt);
         Assert.Contains(@"C:\state\workspace\.metadata\.log", prompt);
     }
 
@@ -238,11 +155,8 @@ public sealed class JavaImportAdviceTests
         Directory.CreateDirectory(plugins);
         File.WriteAllText(Path.Combine(plugins, "org.eclipse.equinox.launcher_1.7.100.v20251111-0406.jar"), "");
         File.WriteAllText(Path.Combine(plugins, $"org.eclipse.jdt.ls.core_{coreVersion}.jar"), "");
-        File.WriteAllText(Path.Combine(plugins, "org.gradle.toolingapi_8.9.0.v20250827-0209-s.jar"), "");
         return home;
     }
-
-    private static JsonElement Note(string message) => JsonSerializer.SerializeToElement(new { type = 1, message });
 
     private WorkspaceSnapshot Snapshot(int java)
     {

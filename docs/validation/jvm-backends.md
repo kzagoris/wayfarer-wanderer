@@ -149,31 +149,24 @@ fixtures, starts a server on the snapshot, adds
 Gradle `app`), reimports, tells the server through
 `JvmLanguageClient.ReloadModelAsync`, compares, removes the dependency, and
 compares again. The Java module `service` sees the library through the Kotlin
-module. JDT LS is compared on its own model: `java.project.getClasspaths`
-(runtime and test scope), `java.project.listSourcePaths` and the compiler
-compliance from `java.project.getSettings`.
+module. JDT LS is compared on its own model of the module's main source set: the
+libraries, projects and source roots of its Eclipse project's classpath and its
+compiler compliance, from `java.project.getSettings`.
 
-| Compared | Maven, JDT LS 1.53.0 (m2e) | Gradle, JDT LS 1.53.0 (Buildship) |
-| --- | --- | --- |
-| Library jars, before, added, removed | Same set as the snapshot's runtime classpath | Same set as the snapshot's compile ∪ runtime classpath |
-| Order of library jars | Same | Two jars swap places (`spring-boot-webmvc`, `spring-boot-http-converter`); not asserted |
-| Compile-only jars | None in the fixture | JDT LS keeps one classpath per project, so Gradle's compile-only API jars (bnd, error_prone, OSGi annotations) appear there; the snapshot keeps them on the compile classpath only, as Gradle does |
-| Modules on the classpath | `library` | `app`, `library` |
-| Module outputs | `target/classes`, the same folders | Buildship's own `bin/main`; the snapshot has Gradle's `build/classes/...` (by design, so a launch runs what Gradle built) |
-| Existing source roots | Same | Same |
-| Language level | 17, both | 24, both, once JDT LS is given the import JDK (below) |
-| Generated roots | JDT LS lists `target/generated-sources/annotations` before it exists; compared only once on disk | None |
-| Kotlin server 271.2085.0, `WordUtils` from the added library | Not resolved before, resolved after the reload, gone after the removal | Same |
+Until 2026-12-16 JDT LS imported the build itself, with m2e and Buildship, and the
+two imports were compared after the fact. They disagreed on real projects (jadx
+showed 51 errors its build did not have). JDT LS now imports nothing: see "One
+importer for Java" below.
 
-Before this change JDT LS reported Java 21 on Gradle while the snapshot said 24:
-Buildship ran Gradle on JDT LS's bundled JRE 21, and a build without a toolchain
-takes its language level from the daemon's JVM. `JvmLanguageConfiguration` now passes
-`java.import.gradle.java.home` (the import JDK) and `java.configuration.runtimes`
-(each module JDK whose `release` file matches its level) in the initialization
-options and in `workspace/configuration`. After a reimport the editor sends the
-new settings, the changed build files as watched-file changes and, to JDT LS,
-`java/projectConfigurationsUpdate`. A failed import sends nothing, so both
-servers stay on the last good model.
+| Compared | Maven and Gradle, JDT LS 1.63.0 |
+| --- | --- |
+| Library jars, before, added, removed | The union of the set's compile and runtime classpaths. What the set only runs with is there and closed to its code, since Eclipse's compiler asks for types javac does not |
+| Projects on the classpath | The source sets the snapshot names, where they hold Java; a set of Kotlin alone has no project, and its classes come from the Kotlin bridge |
+| Existing source roots | Same |
+| Language level | Same, 17 on Maven and 24 on Gradle |
+| Kotlin server 271.2085.0, `WordUtils` from the added library | Not resolved before, resolved after the reload, gone after the removal |
+
+A failed import sends nothing, so both servers stay on the last good model.
 
 The Kotlin server has no model query, so it is compared by what it resolves: a
 completion after `org.apache.commons.text.` in a Kotlin file of the module that
@@ -229,50 +222,58 @@ within 3%; the table gives the last.
 The cold Gradle import is mostly the daemon starting and configuring the build;
 a Maven import in a new host pays for loading Maven into a fresh class loader.
 
-## Kotlin classes for Java on Maven
+## One importer for Java
 
-Buildship puts Kotlin's class output on JDT LS's classpath for Gradle. m2e has
-no equivalent, so on Maven JDT LS could not see any Kotlin declaration.
-`KotlinClassBridge` closes the gap. It compiles the Kotlin modules with the
-project's wrapper and copies only classes carrying `kotlin.Metadata` into a
-folder Wayfarer owns. It then calls the `wayfarer.kotlinClassFolders` command,
-which attaches that folder to each Kotlin module as an exported library, so the
-module and its dependents both see it. The editor refreshes when the Java server
-starts and after each Kotlin save, coalescing saves made during a refresh. Each
-refresh uses a new folder, so JDT LS reindexes it. Java sees saved Kotlin
-changes after the wrapper compile, not unsaved edits.
+JDT LS builds its projects from Wayfarer's own `WorkspaceSnapshot`
+(`JdtWorkspaceModel.cs`). The client sends `skipProjectConfiguration`, so m2e,
+Buildship and Eclipse's own importer take nothing, not even a committed
+`.project`. Each source set that holds Java is one Eclipse project in JDT LS's
+own workspace, its source roots linked folders. JDT LS's metadata, classes and
+annotation processor output are all there, and none is in the user's tree.
+
+The model is a file beside the JDT LS workspace, and the command
+`wayfarer.applyWorkspaceModel` applies it: after a start (once the server says
+`ServiceReady`, and before any file is opened), a reimport, a Kotlin compile and
+a build, which may have generated sources. The server answers with the newest Java
+its compiler knows and each project's problems. Those, and the errors JDT LS
+reports against a project itself, are the module's import problems
+(`JavaImportProblems`), which the status bar, the notice and the MCP tool
+`java_import_status` show.
 
 The command lives in a small JDT LS extension under `src/WayfarerWanderer.Jvm/Jdtls/`.
-It is compiled with `javac` against the installed server's plugins and cached
-under `~/.local/share/wayfarer/jdtls-bundles/`, so no Eclipse binary is
-redistributed. It implements JDT LS's internal `IDelegateCommandHandler`, the
-same mechanism fwcd/vscode-java-kotlin uses. A Java extension update can change
-that interface. `JdtlsKotlinBundleTests` runs in the default suite whenever JDT
-LS is installed. It builds and loads the extension and calls its command, and it
-was checked to fail when the command is not registered. In the product, a broken
-extension appears in the Build tool window instead of failing silently.
-`KotlinClassBridgeTests` (`WAYFARER_LANGUAGE_ACCEPTANCE=1`) proves Java
-completes a Kotlin function on Maven and sees a newly added one after a refresh.
+It is compiled with the `javac` of a JDK Wayfarer knows against the installed
+server's plugins and cached under `~/.local/share/wayfarer/jdtls-bundles/`, so no
+Eclipse binary is redistributed. It implements JDT LS's internal
+`IDelegateCommandHandler` and `IBuildSupport`, which a Java extension update can
+change. `JdtlsKotlinBundleTests` runs in the default suite whenever JDT LS is
+installed, builds and loads the extension and calls its command. With an extension
+that does not load, the server has no projects and the window says so; nothing
+falls back to another importer.
 
-The same extension gives JDT LS an output folder of its own on Maven
-(`Jdtls/OwnOutput.java`, an m2e project configurator). m2e has JDT LS compile
-into `target/classes`, where Maven compiles too. A class JDT LS found an error in,
-such as a call to Kotlin before the bridge attached it, replaced the one Maven
-had just written with one that throws "Unresolved compilation problem". Being
-newer than its source, Maven then kept it. JDT LS now writes to
-`target/.jdtls/classes` and `target/.jdtls/test-classes`. A server workspace kept
-from before is imported again once.
+`JavaModelTests` covers what a source set sees, the JDK and modules as javac has
+them, annotation processors, Lombok's configuration, changes outside the editor,
+library sources and a server without its extension.
 
-An IntelliJ project needs no extension: `java.project.outputPath` is sent blank, and
-JDT LS compiles into a folder in its own workspace. It was once sent the module's
-`out/production/<module>`, where a class JDT LS compiled after a save could replace
-the one the form compiler had just instrumented, leaving every bound field null at run
-time. JDT LS applies the setting at each start, so a workspace kept from before moves
-by itself.
+**Lombok's configuration.** Lombok looks for `lombok.config` upward from the source
+file, and asks Eclipse's workspace where that is. It runs with the classes of the
+compiler's bundle (`org.eclipse.jdt.core.compiler.batch`), which can see neither
+`org.eclipse.core.resources` nor `org.eclipse.core.runtime.IPath`. On the first
+`NoClassDefFoundError` it stops asking for good, and takes
+`/project/folder/File.java` for a path on disk. `Jdtls/LombokWorkspace.java` gives
+that bundle both packages as the extension starts. Without it java-design-patterns,
+whose root configuration renames every log field, had 1,058 errors.
 
-JDT LS now starts with `-Djava.import.generatesMetadataFilesAtProjectRoot=false`.
-Before, it wrote `.project`, `.classpath` and `.settings` into every module of the
-user's tree; the bridge test asserts none appear.
+## Kotlin classes for Java
+
+JDT LS compiles no Kotlin. `KotlinClassBridge` compiles the Kotlin modules with the
+project's wrapper and copies only classes carrying `kotlin.Metadata` into a folder
+Wayfarer owns, which the model then puts on the classpath of the module's main
+source set and of each set that uses it. The editor refreshes when the Java server
+starts and after each Kotlin save, coalescing saves made during a refresh. Each
+refresh uses a new folder, so JDT LS reindexes it. Java sees saved Kotlin
+changes after the wrapper compile, not unsaved edits. `KotlinClassBridgeTests`
+(`WAYFARER_LANGUAGE_ACCEPTANCE=1`) proves Java completes a Kotlin function on Maven
+and sees a newly added one after a refresh.
 
 The JetBrains IntelliJ server can serve Java and Kotlin from one model. The
 installed, unlicensed 271.2085.0 build did not complete Java on Maven within five

@@ -150,7 +150,8 @@ public sealed partial class EditorWindow
         CancellationToken token = semanticLifetime.Token;
         bool reloadJava = !retryingJavaImport && !restartJava;
         languageClients.TryGetValue("java", out var java);
-        bool freshJava = restartJava || reloadJava && java is not null && (java.JavaImportProblems.Count > 0 || java.NeedsRestartFor(snapshot));
+        bool freshJava = restartJava || reloadJava && java is not null
+            && (java.JavaImportProblems.Any(problem => problem.ModuleRoot is null) || java.NeedsRestartFor(snapshot));
         foreach (var (language, client) in languageClients)
             if (!client.HasExited && (language != "java" || reloadJava && !freshJava))
                 UnawaitedWork.Observe(client.ReloadModelAsync(snapshot, token));
@@ -451,10 +452,10 @@ public sealed partial class EditorWindow
             StatusText = message;
             try
             {
-                // Recovery uses a fresh JDT workspace so cached classpaths from an earlier import cannot clear a failure.
+                // A server that could not take the project at all is followed by one with a fresh workspace.
                 JvmLanguageClient client = await JvmLanguageClient.StartAsync(Session!.Root, language, lifetime, Session.Snapshot,
                     language == "java" ? javaImportCarryOver.CacheRoot(WorkspaceCacheRoot(), restart) : WorkspaceCacheRoot(),
-                    javaImportCarryOver.Problems, language == "java" ? formatterAtStart : null);
+                    language == "java" ? formatterAtStart : null);
                 if (lifetime.IsCancellationRequested)
                 {
                     await client.DisposeAsync();

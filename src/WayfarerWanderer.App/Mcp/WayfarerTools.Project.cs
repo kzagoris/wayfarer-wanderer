@@ -197,12 +197,12 @@ public sealed partial class WayfarerTools
         return new JdksAnswer(toolingName, automaticTooling, projectJdk, installed, missingKept, workspaceMissing);
     });
 
-    [McpServerTool(Name = McpTools.JavaImportStatus, Title = "Why the Java editor cannot see libraries", ReadOnly = true), Description(
-        "Tells why Wayfarer's Java editor may not resolve the open project's libraries though Wayfarer's own Gradle/Maven import works. " +
+    [McpServerTool(Name = McpTools.JavaImportStatus, Title = "Why the Java editor and the build disagree", ReadOnly = true), Description(
+        "Tells what of the open project Wayfarer's Java editor could not take though Wayfarer's own import of the build works. " +
         "Returns the Eclipse JDT LS in use (version, where it came from: WAYFARER_JDTLS_HOME, Wayfarer's own copy, VS Code's redhat.java or a " +
-        "folder; its bundled Gradle Tooling API), the copies installed, the Settings choice, the Java version each module asks for, the import " +
-        "problems the server's log and classpath gave (each with its details), Wayfarer's advice and whether its own JDT LS would import the " +
-        "build, the server's log path and its error entries for this run. A null advice means nothing is wrong or known to go wrong.")]
+        "folder; the newest Java its compiler knows, once it runs), the copies installed, the Settings choice, the Java version each module asks " +
+        "for, what the server could not take (each with its details), Wayfarer's advice and whether its own JDT LS knows the build's Java, the " +
+        "server's log path and its error entries for this run. A null advice means nothing is wrong.")]
     public Task<JavaImportStatusAnswer> JavaImportStatus(
         [Description("Most error entries of the server's log to return, newest last (default 5, 0 for none)")] int logEntries = 5,
         CancellationToken cancel = default) => OnUi(cancel, async () =>
@@ -215,11 +215,11 @@ public sealed partial class WayfarerTools
         JavaImportAdvice? advice = window.JavaAdvice;
         var (own, code) = JdtlsInstalls.Candidates();
         string? log = client?.ServerLogPath;
-        JavaServerAnswer? Server(JdtlsInstall? install) => install is null ? null
-            : new(install.Description, install.Home, install.Source.ToString(), install.Version?.ToString(), install.ToolingApi?.ToString(), install.KnownNewestJava);
+        JavaServerAnswer? Server(JdtlsInstall? install, int? newestJava = null) => install is null ? null
+            : new(install.Description, install.Home, install.Source.ToString(), install.Version?.ToString(), newestJava);
         IReadOnlyList<JavaImportProblem> problems = client?.JavaImportProblems ?? [];
         return new JavaImportStatusAnswer(
-            Server(client?.JdtlsInstall ?? JdtlsInstalls.Find()), client is not null, Server(own), Server(code),
+            Server(client?.JdtlsInstall ?? JdtlsInstalls.Find(), client?.NewestJava), client is not null, Server(own), Server(code),
             window.SettingsKept.Value.JavaLanguageServer.ToString(), Environment.GetEnvironmentVariable(JdtlsInstalls.Variable),
             session.Snapshot is { } model ? [.. model.Modules.Select(m => new JavaModuleLevel(m.Name, m.CompileToolchain.LanguageVersion))] : [],
             [.. problems.Select(p => new JavaImportProblemAnswer(p.ModuleRoot is null ? null : Relative(p.ModuleRoot), p.Summary, p.Details, p.Cause?.ToString()))],
@@ -598,7 +598,7 @@ public sealed record JavaImportStatusAnswer(
     string? LogPath,
     IReadOnlyList<string> LogErrors);
 
-public sealed record JavaServerAnswer(string Description, string Home, string Source, string? Version, string? GradleToolingApi, int? KnownNewestJava);
+public sealed record JavaServerAnswer(string Description, string Home, string Source, string? Version, int? NewestJava);
 
 public sealed record JavaModuleLevel(string Module, int? JavaVersion);
 

@@ -90,7 +90,7 @@ from `gradle-daemon-jvm.properties`. Maven picks toolchains from `~/.m2/toolchai
 | Per-module JDKs | `JvmEnvironment` carries `required {name, feature, vendor, source}`. The host settles each module against the table in the shared order (`protocol/jdk-resolution.json`). An unmet requirement leaves `Home` null (`JvmToolchain.Missing`). | None. |
 | Missing-JDK banner | Names the first missing requirement and how many more. **Choose…** picks from the table or adds from disk; **Download…** opens the Download JDK dialog for the requirement. Either reimports. | None. |
 | JDKs for Gradle and Maven | Step 3: `BuildJdks` passes the table to the wrappers (`-Porg.gradle.java.installations.paths`, `--global-toolchains`) and the host passes it to the Tooling API (`GradleJdks.java`). | None. |
-| JDKs for language servers | `java.configuration.runtimes` lists module homes, plus the table's JDK for a feature a module asks for. `java.import.gradle.arguments` carries the same installation paths. | m2e in JDT LS reads no toolchains file (§3.3). |
+| JDKs for language servers | Each source set's project in JDT LS has the JDK its module compiles with, by its home (`JdtWorkspaceModel`). | None. |
 | Download | Step 4: `JdkCatalogue` (foojay) and `JdkDownloader` in `JdkDownloads.cs`, the Download JDK dialog, tooling-JVM recovery. The fixtures still turn Gradle's own foojay download off. | No vendor signature checks yet; no proxy or catalogue setting in Settings (§3.4). |
 | IntelliJ modules | Step 5: `IdeaEvaluator` reads every module `.idea/modules.xml` lists (or the folder's one `.iml`): scopes, `module` dependencies with exports, project, global and module libraries, jar directories, macros and path variables, repository libraries (downloaded with Maven Resolver) and Kotlin's bundled runtime. IntelliJ modules compile in dependency order. Step 6: `IdeaProjectWriter` writes libraries, order entries and the project JDK. | No module or module-dependency editing yet (add a module, add a module dependency). |
 | UI | New Project registers the chosen JDK and writes schema 2. The IntelliJ template writes the registry name as `project-jdk-name`. Step 6: **Project Structure** (File menu, the toolbar's icon beside Settings, Ctrl+Alt+Shift+S, ⌘; on macOS, and the missing-JDK banner) with Project, Modules, Libraries, JDKs and Problems pages. | Settings has no JDK page; the JDK list lives in Project Structure, as IntelliJ's SDKs page does. |
@@ -208,18 +208,10 @@ Built in step 3 (`BuildJdks.cs` in the app, `GradleJdks.java` in the host):
   `id` the registry name) the file holds one per feature (`17`, `1.8` for Java 8) pointing at that feature's newest
   JDK. The installation's file is found through the wrapper's `~/.m2/wrapper/dists` folder, else `MAVEN_HOME`. The
   file is `toolchains.xml` beside `jdks.json`.
-- **Language servers:** JDT LS runs its own Gradle (Buildship) and Maven (m2e) import, apart from the host. Give it
-  the same view, or the two imports disagree:
-  - `java.import.gradle.arguments` gets the same `installations.paths`, and `java.import.gradle.java.home` stays the
-    import toolchain, as it is today.
-  - `java.configuration.maven.globalSettings` doesn't cover toolchains, and JDT LS has no toolchains setting. m2e
-    sets each module's JRE from its execution environment (`JavaSE-17`), which `java.configuration.runtimes` answers,
-    so Maven toolchain modules resolve in the editor without a toolchains file. Wayfarer doesn't write
-    `~/.m2/toolchains.xml`.
-  - `java.configuration.runtimes` today lists only module homes in the snapshot. Add one runtime per registry JDK of
-    a feature some module asks for, so a module whose JDK was just chosen compiles in the editor before reimport
-    finishes. A missing module gives no runtime, and its files show the banner's message instead of a wall of
-    errors.
+- **Language servers:** *As built (2026-12-16):* JDT LS imports no build of its own. Its projects are made from the
+  host's import (`JdtWorkspaceModel`), each with the JDK its module compiles with, so a toolchain the host settled needs
+  no setting of JDT LS's, and Wayfarer doesn't write `~/.m2/toolchains.xml`. Until then Buildship and m2e were handed the
+  table through `java.import.gradle.arguments` and `java.configuration.runtimes`.
 
 ### 3.4 Download JDKs
 
@@ -406,8 +398,8 @@ is still the owner's to change; where the build answered one, the item says how.
   keeps its own format for plain projects. *Built: in place (`IdeaProjectWriter`).*
 - **Maven toolchains for JDT LS:** if m2e can't take a toolchains file through settings, may Wayfarer write to the
   person's `~/.m2/toolchains.xml` (with consent, keeping their entries), or do Maven toolchain modules stay
-  unresolved in the editor? *Built: neither is needed. m2e takes each module's JRE from its execution environment,
-  which the runtimes Wayfarer sends answer (§3.3). Wayfarer doesn't write `~/.m2`.*
+  unresolved in the editor? *Built: neither is needed. JDT LS is given each module's JDK with its projects (§3.3).
+  Wayfarer doesn't write `~/.m2`.*
 - **Choose… for an IntelliJ name that already exists:** ask and replace (proposed), or always register under a new
   name and record a per-project choice instead. *Not changed from step 2: the chosen JDK is kept under its own name
   when the asked name is taken, without asking, and the name resolves by its release.*

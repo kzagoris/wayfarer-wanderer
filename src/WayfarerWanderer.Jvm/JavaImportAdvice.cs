@@ -2,69 +2,49 @@ using System.Text;
 
 namespace WayfarerWanderer.Jvm;
 
-/// <summary>What Wayfarer tells a person whose Java editor cannot see the build's libraries, made from the evidence: the
-/// problems the server's log and classpath gave (<see cref="JdtImportHealth"/>), the JDT LS in use, and which Java the
-/// build asks for, against <see cref="JdtlsJavaSupport"/>. A server the table knows is too old is told before it fails.</summary>
+/// <summary>What Wayfarer tells a person whose Java editor cannot read the project as its build does, made from what the
+/// Java language server could not take (<see cref="JvmLanguageClient.JavaImportProblems"/>) and the JDT LS in use.</summary>
 /// <param name="Key">Stays the same while the cause does, so a closed notice stays closed until something changes.</param>
-/// <param name="OfferWayfarerServer">Whether Wayfarer's pinned JDT LS imports the build where the one in use cannot.</param>
+/// <param name="OfferWayfarerServer">Whether Wayfarer's pinned JDT LS knows the build's Java where the one in use does not.</param>
 public sealed record JavaImportAdvice(string Key, string Title, string Explanation, bool OfferWayfarerServer, int? Java,
-    JavaImportProblem? Problem, JdtlsInstall? Install)
+    JavaImportProblem Problem, JdtlsInstall? Install)
 {
-    /// <summary>Whether trying the import again should help: the failure came from a server since replaced by one that imports
-    /// the build.</summary>
+    /// <summary>Whether trying again should help: the failure came from a server since replaced by one that knows the
+    /// build's Java.</summary>
     public bool RetryHelps { get; init; }
 
     /// <summary>The JDT LS Wayfarer downloads into its own folder.</summary>
     public static Version WayfarerServer { get; } = Version.Parse(LanguageServerCatalogue.JdtlsVersion);
 
-    /// <summary>The advice for a workspace, or null where nothing is wrong or known to go wrong.</summary>
+    /// <summary>The newest Java <see cref="WayfarerServer"/>'s compiler knows, as it answers itself once it runs.</summary>
+    public const int WayfarerServerJava = 27;
+
+    /// <summary>The advice for a workspace, or null where nothing is wrong.</summary>
     public static JavaImportAdvice? For(WorkspaceSnapshot snapshot, IReadOnlyList<JavaImportProblem> problems, JdtlsInstall? install)
     {
+        JavaImportProblem? problem = problems.FirstOrDefault(p => p.ModuleRoot is null)
+            ?? problems.FirstOrDefault(p => p.Cause is ServerTooOldForJava) ?? problems.FirstOrDefault();
+        if (problem is null) return null;
         string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(snapshot.Root));
-        int? needed = snapshot.Modules.Select(module => module.CompileToolchain.LanguageVersion).Max();
-        JavaImportProblem? problem = problems.FirstOrDefault(p => p.Cause is ServerTooOldForJava) ?? problems.FirstOrDefault();
-
-        int? java = null;
-        int? newest = install?.KnownNewestJava;
-        if (problem?.Cause is ServerTooOldForJava stated)
+        string server = install?.Description ?? "the Java language server";
+        string key = $":{problem.ModuleRoot}:{install?.Home}";
+        if (problem.Cause is not ServerTooOldForJava tooOld)
         {
-            java = stated.Java;
-            newest = stated.ServerNewestJava ?? newest;
+            return new((problem.ModuleRoot is null ? "workspace" : "module") + key,
+                problem.ModuleRoot is null ? $"The editor can't see {name}'s libraries" : $"The editor may misread some of {name}",
+                $"{problem.Summary} Wayfarer's own import of the build worked, so the cause is in the Java language server ({server}).",
+                false, null, problem, install);
         }
-        else if (install?.Version is { } version && needed is int level && JdtlsJavaSupport.KnownTooOld(version, level))
-        {
-            java = level;
-        }
-        if (problem is null && java is null) return null;
-
-        bool inUseIsCurrent = install?.Version is { } used && used >= WayfarerServer;
-        bool offer = java is int asked && !inUseIsCurrent && JdtlsJavaSupport.KnownToImport(WayfarerServer, asked);
-        string server = install?.Description ?? "The Java language server";
-        string fix = offer ? $" Wayfarer's JDT LS {WayfarerServer} can import it." : java is null ? "" : " Lower the build's Java version, or use a newer JDT LS.";
-        string reads = newest is int n ? $" reads Java up to {n}" : " can't read it";
-
-        if (problem is null)
-        {
-            return new($"predicted:{java}:{install?.Home}", $"{server} can't import Java {java} builds",
-                $"{name} asks for Java {java}, and {server}{reads}, so the editor would not see the build's libraries.{fix}",
-                offer, java, null, install);
-        }
-        // The problem may be the last server's, left from before a switch to one that imports this Java.
-        bool installImports = java is int wanted && install?.Version is { } now && JdtlsJavaSupport.KnownToImport(now, wanted);
-        string explanation = java is null
-            ? $"{problem.Summary} Wayfarer's own import of the build worked, so the cause is in the Java language server ({server})."
-            : installImports
-                ? $"The Java language server couldn't import this Java {java} build:{(newest is int last ? $" it read Java up to {last}." : " it couldn't read it.")} "
-                    + $"{server} imports Java {java}: Retry Java Import to use it."
-                : $"The Java language server couldn't import this Java {java} build: {server}{reads}. Wayfarer's own import of the build worked.{fix}";
-        string cause = problem.Cause switch
-        {
-            ServerTooOldForJava => "too-old",
-            LibrariesMissing => "libraries",
-            _ => "log",
-        };
-        return new($"problem:{cause}:{java}:{problem.ModuleRoot}:{install?.Home}", $"The editor can't see {name}'s libraries", explanation,
-            offer, java, problem, install) { RetryHelps = installImports };
+        bool knows = tooOld.Java <= WayfarerServerJava;
+        // The problem may be the last server's, left from before a switch to a newer one.
+        bool replaced = knows && install?.Version is { } used && used >= WayfarerServer;
+        string fix = replaced ? $" {install!.Description} knows Java {tooOld.Java}: Retry Java Import to use it."
+            : knows ? $" Wayfarer's JDT LS {WayfarerServer} knows Java {tooOld.Java}."
+            : " Lower the build's Java version, or use a newer JDT LS.";
+        return new($"too-old:{tooOld.Java}" + key, $"The editor reads {name} as Java {tooOld.ServerNewestJava}",
+            $"The build asks for Java {tooOld.Java}, and {(replaced ? "the last Java language server" : server)} knows Java up to {tooOld.ServerNewestJava}, "
+                + $"so newer syntax is an error in the editor and not in the build.{fix}",
+            knows && !replaced, tooOld.Java, problem, install) { RetryHelps = replaced };
     }
 
     /// <summary>A prompt for the person's own agent: what is known, where to look (the MCP tool, the log), and to explain
@@ -73,7 +53,7 @@ public sealed record JavaImportAdvice(string Key, string Title, string Explanati
     {
         string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(root));
         StringBuilder prompt = new();
-        prompt.AppendLine($"Wayfarer's Java editor can't resolve the libraries of {name} ({root}). Wayfarer's own Gradle/Maven import of it works.");
+        prompt.AppendLine($"Wayfarer's Java editor does not read {name} ({root}) as its build does. Wayfarer's own import of the build works.");
         prompt.AppendLine();
         prompt.AppendLine("If you have Wayfarer's MCP tools, call java_import_status for the language server's import errors and the evidence. "
             + "Then explain the cause and the smallest fix. Don't change build files until I agree.");
@@ -81,12 +61,11 @@ public sealed record JavaImportAdvice(string Key, string Title, string Explanati
         prompt.AppendLine("Known so far:");
         prompt.AppendLine($"- {Explanation}");
         if (Install is { } install)
-            prompt.AppendLine($"- Language server: {install.Description} at {install.Home}"
-                + (install.ToolingApi is { } api ? $" (bundled Gradle Tooling API {api})." : "."));
-        if (Problem is { } problem && problem.Details != problem.Summary)
+            prompt.AppendLine($"- Language server: {install.Description} at {install.Home}.");
+        if (Problem.Details != Problem.Summary)
         {
-            string first = string.Join('\n', problem.Details.Split('\n').Take(3)).Trim();
-            prompt.AppendLine($"- Server log: {first}");
+            string first = string.Join('\n', Problem.Details.Split('\n').Take(3)).Trim();
+            prompt.AppendLine($"- Details: {first}");
         }
         if (logPath is not null)
             prompt.AppendLine($"- Full server log: {logPath}");

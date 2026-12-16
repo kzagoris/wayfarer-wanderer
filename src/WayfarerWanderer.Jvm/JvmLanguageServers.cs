@@ -236,9 +236,9 @@ public enum JdtlsSource
     Folder,
 }
 
-/// <summary>A JDT LS install: its folder, where it came from, and the versions its plugin jars name: JDT LS itself, the VS
-/// Code extension holding it, and the Gradle Tooling API Buildship reads builds with.</summary>
-public sealed record JdtlsInstall(string Home, JdtlsSource Source, Version? Version, string? ExtensionVersion, Version? ToolingApi)
+/// <summary>A JDT LS install: its folder, where it came from, and the versions of JDT LS itself and of the VS Code
+/// extension holding it.</summary>
+public sealed record JdtlsInstall(string Home, JdtlsSource Source, Version? Version, string? ExtensionVersion)
 {
     public static JdtlsInstall Read(string home, JdtlsSource source)
     {
@@ -254,7 +254,7 @@ public sealed record JdtlsInstall(string Home, JdtlsSource Source, Version? Vers
         if (source == JdtlsSource.VsCode && Path.GetFileName(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(home))) is { } folder
             && folder.StartsWith("redhat.java-", StringComparison.Ordinal))
             extension = JarVersion(folder["redhat.java-".Length..])?.ToString();
-        return new(home, source, PluginVersion("org.eclipse.jdt.ls.core"), extension, PluginVersion("org.gradle.toolingapi"));
+        return new(home, source, PluginVersion("org.eclipse.jdt.ls.core"), extension);
     }
 
     /// <summary>The leading <c>major.minor.patch</c> of a plugin's or extension's version: <c>1.57.0.202602250925</c> as 1.57.0.</summary>
@@ -285,9 +285,6 @@ public sealed record JdtlsInstall(string Home, JdtlsSource Source, Version? Vers
             };
         }
     }
-
-    /// <summary>The newest Java version this install is known to import, from <see cref="JdtlsJavaSupport"/>; null when unknown.</summary>
-    public int? KnownNewestJava => Version is { } version ? JdtlsJavaSupport.NewestJava(version) : null;
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> RequiredJavas = new(PathNames.Comparer);
 
@@ -326,32 +323,6 @@ internal static partial class JdtlsRuntime
 
     [System.Text.RegularExpressions.GeneratedRegex(@"osgi\.ee=JavaSE\)\(version=(?<java>[0-9]+)|\bJavaSE-(?<java>[0-9]+)\b", System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
     private static partial System.Text.RegularExpressions.Regex JavaSe();
-}
-
-/// <summary>Which Java versions a JDT LS release imports. Buildship reads a Gradle build's Java level through the Gradle
-/// Tooling API bundled in JDT LS, which fails on a level newer than its <c>JavaVersion</c> enum knows
-/// (eclipse-jdtls/eclipse.jdt.ls#3889, #3926): JDT LS 1.57 knows up to 26, 1.62 added 27. A release past the newest row
-/// imports at least that row's Java and is not known to fail on a newer one.</summary>
-public static class JdtlsJavaSupport
-{
-    /// <summary>From each release on, the newest Java it imports, oldest first.</summary>
-    internal static readonly (Version From, int NewestJava)[] Rows =
-    [
-        (new(1, 57, 0), 26),
-        (new(1, 62, 0), 27),
-    ];
-
-    /// <summary>The newest Java <paramref name="jdtls"/> imports; null for a release before the table.</summary>
-    public static int? NewestJava(Version jdtls) =>
-        Rows.LastOrDefault(row => jdtls >= row.From) is { From: not null } row ? row.NewestJava : null;
-
-    /// <summary>Whether the table says <paramref name="jdtls"/> cannot import Java <paramref name="feature"/>: only a release
-    /// before the table's newest row can be known too old.</summary>
-    public static bool KnownTooOld(Version jdtls, int feature) =>
-        jdtls < Rows[^1].From && NewestJava(jdtls) is int newest && feature > newest;
-
-    /// <summary>Whether the table says <paramref name="jdtls"/> imports Java <paramref name="feature"/>.</summary>
-    public static bool KnownToImport(Version jdtls, int feature) => NewestJava(jdtls) is int newest && feature <= newest;
 }
 
 /// <summary>Kotlin servers the user unpacked into Wayfarer's own folder, one per version:

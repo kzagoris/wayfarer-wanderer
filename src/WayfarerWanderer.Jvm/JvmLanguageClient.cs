@@ -30,7 +30,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     private string[] bundles = [];
 
     private JvmLanguageClient(ILanguageTransport transport, string? state, bool ownsState, FileStream? stateLock, string root, string language,
-        WorkspaceSnapshot? snapshot, IReadOnlyList<JavaImportProblem>? previousJavaProblems, JavaFormatterSelection? formatterChoice = null)
+        WorkspaceSnapshot? snapshot, JavaFormatterSelection? formatterChoice = null)
     {
         this.transport = transport;
         this.language = language;
@@ -44,7 +44,6 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         configuration = new(snapshot, language, formatterChoice: this.formatterChoice);
         (string? sentUrl, string? sentProfile, _) = configuration.FormatterNow();
         sentFormatter = (sentUrl, sentProfile);
-        javaImport = language == "java" && snapshot is not null ? new(snapshot, previousJavaProblems, ownsState) : null;
         folders = [new { uri = new Uri(root).AbsoluteUri, name = Path.GetFileName(root) }];
         // Servers that never wait for readiness must not leave its failure unobserved.
         ready.Task.ContinueWith(task => _ = task.Exception, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
@@ -60,7 +59,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         IEnumerable<string>? commands = null, bool hasSignatureHelp = true, bool hasCodeActions = true,
         JavaFormatterSelection? formatterChoice = null)
     {
-        JvmLanguageClient client = new(transport, null, false, null, root, language, snapshot, null, formatterChoice)
+        JvmLanguageClient client = new(transport, null, false, null, root, language, snapshot, formatterChoice)
         {
             HasHover = true, HasReferences = true, HasImplementation = true, HasTypeHierarchy = true, HasCallHierarchy = true, HasFoldingRanges = true,
             HasDocumentHighlights = true, HasSelectionRange = true,
@@ -73,8 +72,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     }
 
     public static async Task<JvmLanguageClient> StartAsync(string root, string language, CancellationToken cancel,
-        WorkspaceSnapshot? snapshot = null, string? cacheRoot = null, IReadOnlyList<JavaImportProblem>? previousJavaProblems = null,
-        JavaFormatterSelection? formatterChoice = null)
+        WorkspaceSnapshot? snapshot = null, string? cacheRoot = null, JavaFormatterSelection? formatterChoice = null)
     {
         WorkspaceTrust.Check(root);
         cancel.ThrowIfCancellationRequested();
@@ -86,11 +84,11 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             if (!ownsState && language == "java")
             {
                 PrepareJdtCache(state);
+                DropWorkspaceFromBefore(state);
             }
             ProcessStartInfo start = JvmLanguageServers.Command(language, root, state, snapshot: snapshot);
             if (language == "kotlin") kotlinHome = Directory.GetParent(start.FileName)!.Parent!.FullName;
-            // JDT LS loads Wayfarer's extension for Kotlin class folders and an output folder of its own on Maven. Without it
-            // Java still works; Kotlin stays invisible on Maven, and JDT LS compiles into target/classes beside Maven.
+            // JDT LS loads Wayfarer's extension, which makes its projects. Without it a Java file is still read by itself.
             string[] bundles = [];
             string? bundleProblem = null;
             if (language == "java")
@@ -98,20 +96,16 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
                 try { bundles = [await JdtlsKotlinBundle.EnsureAsync(JvmLanguageServers.JdtHome(), cancel).ConfigureAwait(false)]; }
                 catch (Exception error) when (error is not OperationCanceledException)
                 {
-                    bundleProblem = "Java cannot see Kotlin classes: " + error.Message;
-                }
-                if (!ownsState && bundles.Length > 0 && !OwnImport && snapshot is null or { BuildSystem: JvmBuildSystem.Maven })
-                {
-                    ImportAgainForOwnOutput(state);
+                    bundleProblem = error.Message;
                 }
             }
             start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
             Process process = await ChildProcesses.StartAsync(start).ConfigureAwait(false);
             ChildProcesses.HoldFamily(process);
             ProcessLanguageTransport transport = new(process, language == "kotlin" ? "Kotlin language server" : "Java language server");
-            client = new(transport, state, ownsState, stateLock, root, language, snapshot, previousJavaProblems, formatterChoice)
+            client = new(transport, state, ownsState, stateLock, root, language, snapshot, formatterChoice)
             {
-                BundleProblem = bundleProblem, bundles = bundles, OwnsModel = OwnImport && language == "java",
+                BundleProblem = bundleProblem, bundles = bundles,
                 lombok = language == "java" ? JdtlsLombok.Jar(snapshot, JdtlsLombok.Bundled()) : null,
                 JdtlsInstall = language == "java" ? JdtlsInstalls.Find() : null,
             };
@@ -179,8 +173,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             client.ResolvesInlayHints = hints.ValueKind == JsonValueKind.Object
                 && hints.TryGetProperty("resolveProvider", out JsonElement resolves) && resolves.ValueKind == JsonValueKind.True;
             await client.NotifyAsync("initialized", new { }, cancel).ConfigureAwait(false);
-            if (client.OwnsModel) await client.StartModelAsync(cancel).ConfigureAwait(false);
-            else client.ReferModules();
+            if (language == "java") await client.StartModelAsync(cancel).ConfigureAwait(false);
             return client;
         }
         catch (Exception error)
@@ -249,20 +242,18 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         }
     }
 
-    /// <summary>What <c>Jdtls/lifecycle-mapping-metadata.xml</c> has JDT LS do with a Maven module, counted up at each change
-    /// to it: 1 gave it an output folder of its own (<c>Jdtls/OwnOutput.java</c>), 2 left Spotless to Maven, 3 put right
-    /// multi-release sources and JDK-internal classes, and left a failed copy or unpack of dependencies to Maven, 4 left it
-    /// a Maven plugin's descriptor too and took the sources a build had generated.</summary>
-    private const string MavenMapping = "4";
+    /// <summary>Counted up at each change to how the Java server's projects are made that those kept do not take by being made
+    /// again: 1 is the first made of Wayfarer's own import, before which they were m2e's, Buildship's and Eclipse's.</summary>
+    private const string WorkspaceVersion = "1";
 
-    /// <summary>Drops, once per <see cref="MavenMapping"/>, the workspace kept from an earlier one: JDT LS configures a Maven
-    /// module only as it imports it, so one kept would go on as before (compiling into <c>target/classes</c>, say).</summary>
-    internal static void ImportAgainForOwnOutput(string state)
+    /// <summary>Drops, once per <see cref="WorkspaceVersion"/>, the workspace kept from an earlier one, whose projects lie in
+    /// the user's own folders and would claim the same files.</summary>
+    internal static void DropWorkspaceFromBefore(string state)
     {
         try
         {
-            string stampFile = Path.Combine(state, "own-output.stamp");
-            if (File.Exists(stampFile) && File.ReadAllText(stampFile) == MavenMapping)
+            string stampFile = Path.Combine(state, "workspace.stamp");
+            if (File.Exists(stampFile) && File.ReadAllText(stampFile) == WorkspaceVersion)
             {
                 return;
             }
@@ -271,7 +262,8 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             {
                 Directory.Delete(workspace, true);
             }
-            File.WriteAllText(stampFile, MavenMapping);
+            File.Delete(Path.Combine(state, "own-output.stamp"));
+            File.WriteAllText(stampFile, WorkspaceVersion);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -385,7 +377,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     /// (<c>signatureHelpProvider.retriggerCharacters</c>).</summary>
     public IReadOnlyList<string> SignatureHelpRetriggerCharacters { get; private set; } = [];
 
-    /// <summary>Why the JDT LS Kotlin class extension is unavailable, or null.</summary>
+    /// <summary>Why Wayfarer's JDT LS extension is unavailable, or null.</summary>
     public string? BundleProblem { get; private init; }
 
     /// <summary>Completes when the server reports that its import finished.</summary>
@@ -416,107 +408,41 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         && notification.TryGetProperty("params", out JsonElement said) && said.ValueKind == JsonValueKind.Object
         && (Flag(said, "succeeded") || Flag(said, "failed"));
 
+    private static string? Text(JsonElement owner, string name) =>
+        owner.ValueKind == JsonValueKind.Object && owner.TryGetProperty(name, out JsonElement text) && text.ValueKind == JsonValueKind.String ? text.GetString() : null;
+
     private static bool Flag(JsonElement owner, string name) => owner.TryGetProperty(name, out JsonElement flag) && flag.ValueKind == JsonValueKind.True;
 
     /// <summary>
-    /// Tells the server the build model changed after a reimport: the settings the snapshot decides (JDKs, or an IntelliJ
-    /// module's roots and libraries), then each build file the evaluation read as changed. JDT LS reimports the projects
-    /// of the build files named (<c>java/projectConfigurationsUpdate</c>). The Kotlin server watches no build file
-    /// itself: it imports again on <c>intellij/reloadWorkspace</c>, as JetBrains' own editor extension asks when a build
-    /// file is saved, and the request ends once the new workspace is loaded.
+    /// Tells the server the build model changed after a reimport. The Java server's projects are made of it again. The Kotlin
+    /// server watches no build file itself: it imports again on <c>intellij/reloadWorkspace</c>, as JetBrains' own editor
+    /// extension asks when a build file is saved, and the request ends once the new workspace is loaded.
     /// </summary>
     public async Task ReloadModelAsync(WorkspaceSnapshot next, CancellationToken cancel)
     {
         snapshot = next;
-        if (OwnsModel)
-        {
-            await PublishModelAsync(cancel).ConfigureAwait(false);
-            return;
-        }
+        // Nothing of it is the Java server's to be told again: a formatter file that now resolves otherwise goes with the
+        // next reformat (RefreshFormatterAsync).
         configuration = new(next, language, formatterChoice: formatterChoice);
-        (string? sentUrl, string? sentProfile, _) = configuration.FormatterNow();
-        javaImport?.BeginAttempt(next);
-        if (language == "kotlin")
-        {
-            await RequestAsync("intellij/reloadWorkspace", new { initializationOptions = configuration.Init(bundles) }, cancel).ConfigureAwait(false);
-            sentFormatter = (sentUrl, sentProfile);
-            return;
-        }
-        await NotifyAsync("workspace/didChangeConfiguration", new { settings = configuration.Document() }, cancel).ConfigureAwait(false);
-        sentFormatter = (sentUrl, sentProfile);
-        object[] changes = [.. BuildFiles(next).Select(path => new { uri = new Uri(path).AbsoluteUri, type = 2 })];
-        if (changes.Length == 0)
-        {
-            return;
-        }
-        await NotifyAsync("workspace/didChangeWatchedFiles", new { changes }, cancel).ConfigureAwait(false);
-        if (language == "java" && configuration.ImportsBuildFiles)
-        {
-            object[] identifiers = [.. BuildFiles(next).Select(path => new { uri = new Uri(path).AbsoluteUri })];
-            await NotifyAsync("java/projectConfigurationsUpdate", new { identifiers }, cancel).ConfigureAwait(false);
-        }
-        ReferModules();
+        if (language == "java") await PublishModelAsync(cancel).ConfigureAwait(false);
+        else await RequestAsync("intellij/reloadWorkspace", new { initializationOptions = configuration.Init(bundles) }, cancel).ConfigureAwait(false);
     }
 
-    /// <summary>Has JDT LS add, once it has imported, the modules a Gradle module compiles against that its own import
-    /// left out. Where that fails Java goes on as it was imported.</summary>
-    private void ReferModules()
-    {
-        if (language != "java" || bundles.Length == 0 || snapshot is not { } current) return;
-        string[] arguments = JdtModuleReferences.Arguments(current);
-        // None is told too: what an earlier snapshot asked for goes.
-        if (current.BuildSystem == JvmBuildSystem.Gradle) UnawaitedWork.Observe(ReferAsync(lifetime.Token));
-
-        async Task ReferAsync(CancellationToken cancel)
-        {
-            try
-            {
-                await WaitUntilReadyAsync(cancel).ConfigureAwait(false);
-                // Its import can go on past ready; a module with no project yet is asked for again, until the next snapshot.
-                for (int attempt = 0; attempt < 30 && ReferenceEquals(snapshot, current); attempt++)
-                {
-                    JsonElement missing = await RequestAsync("workspace/executeCommand",
-                        new { command = JdtModuleReferences.Command, arguments }, cancel).ConfigureAwait(false);
-                    if (missing.ValueKind != JsonValueKind.Array || missing.GetArrayLength() == 0) return;
-                    await Task.Delay(TimeSpan.FromSeconds(1), cancel).ConfigureAwait(false);
-                }
-            }
-            catch (Exception error) when (error is OperationCanceledException or TimeoutException or IOException or InvalidOperationException)
-            {
-            }
-        }
-    }
-
-    /// <summary>Has JDT LS take the sources a Maven build has just generated and compiled, in folders only the plugin that
-    /// wrote them names (<c>Jdtls/GeneratedSources.java</c>). Where that fails Java goes on without them.</summary>
+    /// <summary>Has the Java server take the sources a build has just generated and compiled, in folders only the plugin that
+    /// wrote them names (<see cref="GeneratedRoots"/>). Where that fails Java goes on without them.</summary>
     public async Task TakeGeneratedSourcesAsync(CancellationToken cancel = default)
     {
-        if (language != "java" || !OwnsModel && (bundles.Length == 0 || snapshot is not { BuildSystem: JvmBuildSystem.Maven })) return;
+        if (language != "java") return;
         try
         {
             using CancellationTokenSource either = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancel);
             await WaitUntilReadyAsync(either.Token).ConfigureAwait(false);
-            if (OwnsModel)
-            {
-                await PublishModelAsync(either.Token).ConfigureAwait(false);
-                return;
-            }
-            await RequestAsync("workspace/executeCommand",
-                new { command = "wayfarer.generatedSources", arguments = Array.Empty<string>() }, either.Token).ConfigureAwait(false);
+            await PublishModelAsync(either.Token).ConfigureAwait(false);
         }
         catch (Exception error) when (error is OperationCanceledException or TimeoutException or IOException or InvalidOperationException or ObjectDisposedException)
         {
         }
     }
-
-    /// <summary>The build files among what the evaluation read that exist: poms and Gradle scripts, the wrapper and
-    /// property files left out, since neither server imports from them.</summary>
-    private static IEnumerable<string> BuildFiles(WorkspaceSnapshot snapshot) =>
-        snapshot.BuildInputs.Select(input => input.Path)
-            .Where(path => Path.GetFileName(path) is "pom.xml" || path.EndsWith(".gradle", StringComparison.OrdinalIgnoreCase)
-                || path.EndsWith(".gradle.kts", StringComparison.OrdinalIgnoreCase))
-            .Where(File.Exists)
-            .Distinct(PathNames.Comparer);
 
     /// <summary>The Java formatter choice this client was started or last pushed with.</summary>
     internal JavaFormatterSelection FormatterChoice => formatterChoice;
@@ -776,40 +702,22 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
                 if (message.TryGetProperty("method", out var notice))
                 {
                     string? name = notice.GetString();
-                    if (javaImport is not null && message.TryGetProperty("params", out JsonElement importParams)
-                        && javaImport.Observe(name, importParams, starting: !IsReady))
-                        StatusChanged?.Invoke();
                     if (name == "language/status" && message.TryGetProperty("params", out var said))
                     {
-                        string? status = JdtImportHealth.String(said, "type");
-                        if (JdtImportHealth.String(said, "message") is { Length: > 0 } text)
+                        if (Text(said, "message") is { Length: > 0 } text)
                             Status = text;
                         // Started comes before JDT LS has removed the Java nature of projects with no classpath yet.
-                        if (OwnsModel)
-                        {
-                            if (status is "ServiceReady") serving.TrySetResult();
-                        }
-                        else if (status is "ServiceReady" or "Started")
-                        {
-                            ready.TrySetResult();
-                            CheckJavaImportRecovery();
-                        }
+                        if (Text(said, "type") is "ServiceReady") serving.TrySetResult();
                         StatusChanged?.Invoke();
                     }
                     else if (name == "textDocument/publishDiagnostics" && message.TryGetProperty("params", out var diagParams)
                         && JvmDiagnostic.ParseNotification(diagParams) is { } published)
                     {
+                        if (TakeProjectProblems(published.Path, published.Diagnostics)) return;
                         if (published.Diagnostics.Count == 0)
                             diagnostics.TryRemove(published.Path, out _);
                         else
                             diagnostics[published.Path] = published.Diagnostics;
-                        if (javaImport is not null)
-                        {
-                            bool changed = false;
-                            foreach (JvmDiagnostic problem in published.Diagnostics)
-                                changed |= javaImport.Observe(problem);
-                            if (changed) StatusChanged?.Invoke();
-                        }
                         DiagnosticsChanged?.Invoke(published.Path, published.Version, published.Diagnostics);
                     }
                 }

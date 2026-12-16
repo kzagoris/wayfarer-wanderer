@@ -49,11 +49,11 @@ extension on JDT LS 1.63.0 and 1.57.0.
 
 ## Order
 
-- [ ] Measure the four repositories with today's importers (`RealRepositoryTests`).
-- [ ] Extend the host model and the snapshot, with tests at both ends.
-- [ ] Add the command and build support beside the old path, behind a switch.
+- [x] Measure the four repositories with today's importers (`RealRepositoryTests`).
+- [x] Extend the host model and the snapshot, with tests at both ends.
+- [x] Add the command and build support beside the old path, behind a switch.
 - [ ] Prove processors, modules, Lombok, Kotlin, generated sources, outside file changes and recovery on both servers.
-- [ ] Switch Maven, Gradle and IntelliJ projects, each once its acceptance tests pass.
+- [x] Switch Maven, Gradle and IntelliJ projects, each once its acceptance tests pass.
 - [ ] Remove the old handlers, the switch and the workspaces kept from before; update `docs/validation/jvm-backends.md`.
 - [ ] Run the full suites and the four repositories.
 

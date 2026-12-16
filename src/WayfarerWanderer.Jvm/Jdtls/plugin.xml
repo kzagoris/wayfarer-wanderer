@@ -5,15 +5,6 @@
       <delegateCommandHandler class="wayfarer.jdtls.WorkspaceModel">
          <command id="wayfarer.applyWorkspaceModel"/>
       </delegateCommandHandler>
-      <delegateCommandHandler class="wayfarer.jdtls.KotlinClassFolders">
-         <command id="wayfarer.kotlinClassFolders"/>
-      </delegateCommandHandler>
-      <delegateCommandHandler class="wayfarer.jdtls.ModuleReferences">
-         <command id="wayfarer.moduleReferences"/>
-      </delegateCommandHandler>
-      <delegateCommandHandler class="wayfarer.jdtls.GeneratedSources">
-         <command id="wayfarer.generatedSources"/>
-      </delegateCommandHandler>
    </extension>
    <extension point="org.eclipse.jdt.ls.core.buildSupport">
       <buildSupport id="wayfarerBuildSupport" order="100" class="wayfarer.jdtls.WayfarerBuildSupport"/>
@@ -23,16 +14,4 @@
          <run class="wayfarer.jdtls.WayfarerNature"/>
       </runtime>
    </extension>
-   <extension point="org.eclipse.m2e.core.projectConfigurators">
-      <configurator
-            class="wayfarer.jdtls.OwnOutput"
-            id="wayfarer.jdtls.ownOutput"
-            name="Wayfarer output folders"
-            secondaryTo="org.eclipse.m2e.jdt.javaConfigurator"/>
-      <configurator
-            class="wayfarer.jdtls.DependencyFiles"
-            id="wayfarer.jdtls.dependencyFiles"
-            name="Wayfarer dependency files"/>
-   </extension>
-   <extension point="org.eclipse.m2e.core.lifecycleMappingMetadataSource"/>
 </plugin>
