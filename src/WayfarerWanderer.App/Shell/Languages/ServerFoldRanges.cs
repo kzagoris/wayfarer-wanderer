@@ -1,5 +1,6 @@
 // From Passenger 72f86ac4 src/Passenger.Languages/ServerFoldRanges.cs, MIT (notices/Passenger/LICENSE): a server's
 // ranges as this shell defines them (ServerFoldingRange, from Wayfarer's Jvm client), its lines the editor's own.
+using System.Text.RegularExpressions;
 using Passenger.Editor;
 using Passenger.Text;
 
@@ -13,7 +14,7 @@ public sealed record ServerFoldingRange(int StartLine, int? StartCharacter, int 
 /// Java blocks and imports, kotlin-lsp's; <see cref="ServerFolds"/>): each from the end of its first line, a block's closer
 /// in its placeholder, whether the server ends it at a place past its closer or with a whole line, the line before the
 /// closer's or the closer's own; an element taking in its end tag.</summary>
-public static class ServerFoldRanges
+public static partial class ServerFoldRanges
 {
     /// <summary>A server's ranges as regions of the text they answer, in order, each laid as its kind and end say, one
     /// holding no line after its first once laid passed over, as is a comment range on a run of line comments
@@ -52,9 +53,10 @@ public static class ServerFoldRanges
         int start = text.GetLine(first).End;
         FoldKind kind = range.Kind switch
         {
+            // The Kotlin server calls every block of code a region, and a region a comment: the first line says which it is.
+            "comment" or "region" when RegionMark().IsMatch(text.GetLineText(first)) => FoldKind.Region,
             "comment" => FoldKind.Comment,
             "imports" => FoldKind.Imports,
-            "region" => FoldKind.Region,
             "implementation" => FoldKind.Body,
             _ => FoldKind.Code,
         };
@@ -91,6 +93,10 @@ public static class ServerFoldRanges
         }
         return new FoldRegion(start, lineEnd, FoldPlaceholder.Hidden, Kind: kind);
     }
+
+    /// <summary>A comment that begins a region: <c>//region</c>, <c>// #region</c> or <c>// &lt;editor-fold&gt;</c>.</summary>
+    [GeneratedRegex(@"^\s*//\s*(?:#?region\b|<editor-fold\b)")]
+    private static partial Regex RegionMark();
 
     /// <summary>The offset of a server's line and column in the editor's lines, the column clamped to the line's content.</summary>
     private static int OffsetOf(TextSnapshot text, int line, int character)

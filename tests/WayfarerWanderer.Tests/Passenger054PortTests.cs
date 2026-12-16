@@ -119,6 +119,29 @@ public sealed class Passenger054PortTests
     }
 
     [Fact]
+    public void AKotlinBlockIsCodeThoughItsServerCallsItARegion()
+    {
+        TextDocument document = new("class A {\n    //region Mine\n    fun run() {\n        println()\n    }\n    //endregion\n}\n");
+        // As the Kotlin server 271.3588 answered: each block a region, the region a comment.
+        ServerFoldingRange[] ranges = [new(0, 8, 6, 1, "region"), new(1, 4, 5, 15, "comment"), new(2, 14, 4, 5, "region")];
+        FoldList laid = ServerFoldRanges.Laid(document.Snapshot, ranges, "//");
+        // Only the region folds as its file opens.
+        Assert.Equal([FoldKind.Code, FoldKind.Region, FoldKind.Code], laid.Select(r => r.Kind));
+        Assert.Equal("…}", laid[2].Placeholder);
+    }
+
+    [Theory]
+    [InlineData("// #region Mine")]
+    [InlineData("//region")]
+    [InlineData("// <editor-fold desc=\"Mine\">")]
+    public void ARegionsCommentBeginsARegion(string mark)
+    {
+        TextDocument document = new($"{mark}\nint a;\n// end\n");
+        // As JDT LS answers: whole lines, its kind a region.
+        Assert.Equal(FoldKind.Region, Assert.Single(ServerFoldRanges.Laid(document.Snapshot, [new(0, null, 2, null, "region")], "//")).Kind);
+    }
+
+    [Fact]
     public void FoldingRangeParsingReadsEndsAndKindsWhereGiven()
     {
         using JsonDocument parsed = JsonDocument.Parse(
