@@ -70,6 +70,53 @@ public sealed class WorkspaceImportTests
         }
     }
 
+    /// <summary>The build's own code is the project's too: buildSrc, and each included build once, however many include it.</summary>
+    [Fact]
+    public async Task BuildSrcAndEachIncludedBuildAreImportedOnce()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string root = Copy("gradle");
+        foreach (string module in new[] { "library", "app", "service" }) Directory.Delete(Path.Combine(root, module), recursive: true);
+        void Write(string path, string text)
+        {
+            string full = Path.Combine(root, path);
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            File.WriteAllText(full, text);
+        }
+        Write("settings.gradle.kts", "pluginManagement { includeBuild(\"logic\") }\nrootProject.name = \"outer\"\nincludeBuild(\"lib\")\n");
+        Write("build.gradle", "plugins { id 'java' }\ntasks.register('made', Made)\n");
+        Write("src/main/java/Outer.java", "class Outer { }\n");
+        Write("buildSrc/src/main/java/Made.java", "public class Made extends org.gradle.api.DefaultTask { }\n");
+        Write("logic/settings.gradle", "rootProject.name = 'logic'\n");
+        Write("logic/build.gradle", "plugins { id 'java-gradle-plugin' }\n");
+        Write("logic/src/main/java/Logic.java", "class Logic { }\n");
+        Write("lib/settings.gradle", "includeBuild('../logic')\n");
+        Write("lib/build.gradle", "plugins { id 'java' }\n");
+        Write("lib/buildSrc/src/main/java/LibMade.java", "public class LibMade extends org.gradle.api.DefaultTask { }\n");
+        Write("lib/src/main/java/Lib.java", "class Lib { }\n");
+        WorkspaceTrust.Trust(root);
+        try
+        {
+            WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(root, 1, cancel);
+            Assert.Equal(["", "buildSrc", "lib", "lib/buildSrc", "logic"], snapshot.Modules.Select(module => Path.GetRelativePath(PathNames.Canonical(root), PathNames.Canonical(module.Root)).TrimStart('.').Replace('\\', '/')).Order(StringComparer.Ordinal));
+            Assert.Equal(snapshot.Modules.Count, snapshot.Modules.Select(module => module.Id).Distinct(StringComparer.Ordinal).Count());
+            Assert.All(snapshot.Modules, module => Assert.Null(module.Problem));
+            JvmModule source = snapshot.Module("buildSrc")!;
+            Assert.Contains(source.SourceSet("main")!.CompileClasspath, entry => Path.GetFileName(entry.Path).StartsWith("gradle-api", StringComparison.Ordinal));
+            foreach (string module in new[] { source.Id, "lib:buildSrc" })
+            {
+                ProcessResult built = await new JvmBuild().RunAsync(snapshot, new JvmBuildRequest(root, module, "classes", []), cancellationToken: cancel);
+                Assert.True(built.ExitCode == 0, string.Join("\n", built.Output.Select(line => line.Line)));
+            }
+        }
+        finally
+        {
+            await ProjectHosts.ReleaseAsync(root);
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
+            TestFolders.Delete(root);
+        }
+    }
+
     /// <summary>Elasticsearch takes Gradle's warnings as errors: what Wayfarer tells Gradle must give it none, and reach a
     /// Gradle the build starts itself (Spring Framework).</summary>
     [Fact]

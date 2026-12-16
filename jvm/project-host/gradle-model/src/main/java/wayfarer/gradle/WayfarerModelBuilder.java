@@ -27,6 +27,7 @@ import org.gradle.api.capabilities.Capability;
 import org.gradle.api.file.Directory;
 import org.gradle.api.file.FileCollection;
 import org.gradle.api.file.SourceDirectorySet;
+import org.gradle.api.invocation.Gradle;
 import org.gradle.api.plugins.JavaApplication;
 import org.gradle.api.plugins.JavaPluginExtension;
 import org.gradle.api.provider.Property;
@@ -92,9 +93,16 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
         return target;
     }
 
-    /** The module id: the project's path without its leading colon, "." for the root, and an included build's name before it. */
+    /**
+     * The module id: the project's path without its leading colon, "." for the root, and an included build's name before
+     * it. Each build may have a buildSrc: an included build's has that build's name before it too.
+     */
     static String id(Project project) {
-        String prefix = project.getGradle().getParent() != null ? project.getRootProject().getName() : "";
+        Gradle build = project.getGradle(), parent = build.getParent();
+        String prefix = parent != null ? project.getRootProject().getName() : "";
+        if (prefix.equals("buildSrc") && parent.getParent() != null) {
+            prefix = parent.getRootProject().getName() + ":" + prefix;
+        }
         return id(prefix, project.getPath());
     }
 

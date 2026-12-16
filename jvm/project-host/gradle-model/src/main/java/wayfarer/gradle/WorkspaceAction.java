@@ -1,17 +1,19 @@
 package wayfarer.gradle;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import org.gradle.tooling.BuildAction;
 import org.gradle.tooling.BuildController;
+import org.gradle.tooling.model.UnsupportedMethodException;
 import org.gradle.tooling.model.gradle.BasicGradleProject;
 import org.gradle.tooling.model.gradle.GradleBuild;
 
 /**
- * Runs in the daemon: asks Wayfarer's builder for every project of the build and of the builds it includes, and
- * returns their models as JSON, in the build's own order.
+ * Runs in the daemon: asks Wayfarer's builder for every project of the build, of the builds it includes and of their
+ * buildSrc, and returns their models as JSON, in the build's own order.
  */
 public final class WorkspaceAction implements BuildAction<List<String>> {
     private static final long serialVersionUID = 1L;
@@ -35,6 +37,18 @@ public final class WorkspaceAction implements BuildAction<List<String>> {
         }
         for (GradleBuild included : build.getIncludedBuilds()) {
             visit(included, controller, models, seen);
+        }
+        for (GradleBuild editable : editable(build)) {
+            visit(editable, controller, models, seen);
+        }
+    }
+
+    /** Every build of the composite whose files are the project's: the included ones, however deep, and each buildSrc. */
+    private static Iterable<? extends GradleBuild> editable(GradleBuild build) {
+        try {
+            return build.getEditableBuilds();
+        } catch (UnsupportedMethodException older) {
+            return Collections.emptyList();
         }
     }
 }
