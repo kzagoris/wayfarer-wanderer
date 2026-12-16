@@ -62,16 +62,16 @@ final class GradleEvaluator {
             }
             Protocol.Jvm importJvm = Jvms.at(environment.getJava().getJavaHome().toPath());
             List<String> arguments = new ArrayList<>(List.of("--init-script", initScript().toString()));
-            // The IDE's JDKs, so a toolchain resolves to one Gradle's own detection would miss.
-            String jdkPaths = GradleJdks.argument(root, params.jdks());
-            if (jdkPaths != null) {
-                arguments.add(jdkPaths);
-            }
             BuildActionExecuter<List<String>> action = connection.action(new WorkspaceAction())
                     .withArguments(arguments)
                     .withCancellationToken(cancel.token())
                     .setStandardOutput(output)
                     .setStandardError(output);
+            // The IDE's JDKs, so a toolchain resolves to one Gradle's own detection would miss.
+            Map<String, String> jdkPaths = GradleJdks.environment(root, params.jdks());
+            if (jdkPaths != null) {
+                action.setEnvironmentVariables(jdkPaths);
+            }
             if (daemonJvm != null) {
                 action.setJavaHome(Path.of(daemonJvm.home()).toFile());
             }

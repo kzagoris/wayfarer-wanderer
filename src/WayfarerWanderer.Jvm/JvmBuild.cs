@@ -67,16 +67,16 @@ public abstract class JvmBuildAdapter : IJvmBuildAdapter
             throw new FileNotFoundException($"The {BuildSystem} wrapper is missing. Configure an explicit build tool before running.", wrapper);
         }
         ProcessStartInfo start = ChildProcesses.Command(wrapper, [.. JdkArguments(request.WorkspaceRoot, Registry), .. Arguments(request)], request.WorkspaceRoot);
-        Configure(start);
+        Configure(start, request.WorkspaceRoot);
         return start;
     }
 
     protected abstract IReadOnlyList<string> Arguments(JvmBuildRequest request);
 
     /// <summary>The arguments that tell the build about the JDK table, ahead of the request's own.</summary>
-    protected abstract IReadOnlyList<string> JdkArguments(string workspaceRoot, JdkRegistry registry);
+    protected virtual IReadOnlyList<string> JdkArguments(string workspaceRoot, JdkRegistry registry) => [];
 
-    protected virtual void Configure(ProcessStartInfo start)
+    protected virtual void Configure(ProcessStartInfo start, string workspaceRoot)
     {
     }
 
@@ -109,7 +109,7 @@ public sealed class MavenJvmBuildAdapter : JvmBuildAdapter
             ? ["--global-toolchains", toolchains]
             : [];
 
-    protected override void Configure(ProcessStartInfo start)
+    protected override void Configure(ProcessStartInfo start, string workspaceRoot)
     {
         // Windows mvnw.cmd mis-splits non-standard MAVEN_ARGS/MAVEN_OPTS; remove them to keep wrapper runs reliable.
         start.Environment.Remove("MAVEN_ARGS");
@@ -143,7 +143,15 @@ public sealed class GradleJvmBuildAdapter : JvmBuildAdapter
     protected override string WindowsWrapperName => "gradlew.bat";
 
     protected override IReadOnlyList<string> JdkArguments(string workspaceRoot, JdkRegistry registry) =>
-        BuildJdks.GradleArgument(workspaceRoot, registry.All()) is { } paths ? [paths] : [];
+        !OperatingSystem.IsWindows() && BuildJdks.GradlePaths(workspaceRoot, registry.All()) is { } paths ? [BuildJdks.GradleArgument(paths)] : [];
+
+    protected override void Configure(ProcessStartInfo start, string workspaceRoot)
+    {
+        if (BuildJdks.GradlePaths(workspaceRoot, Registry.All()) is { } paths)
+        {
+            start.Environment[BuildJdks.GradleVariable] = paths;
+        }
+    }
 
     protected override IReadOnlyList<string> Arguments(JvmBuildRequest request)
     {

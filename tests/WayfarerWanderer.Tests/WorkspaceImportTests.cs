@@ -70,6 +70,54 @@ public sealed class WorkspaceImportTests
         }
     }
 
+    /// <summary>Elasticsearch takes Gradle's warnings as errors: what Wayfarer tells Gradle must give it none, and reach a
+    /// Gradle the build starts itself (Spring Framework).</summary>
+    [Fact]
+    public async Task TheJdksReachAGradleThatFailsOnWarningsAndOneItStarts()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string root = Copy("gradle");
+        foreach (string module in new[] { "library", "app", "service" }) Directory.Delete(Path.Combine(root, module), recursive: true);
+        File.WriteAllText(Path.Combine(root, "gradle.properties"), "org.gradle.warning.mode=fail\n");
+        File.WriteAllText(Path.Combine(root, "settings.gradle.kts"), "rootProject.name = \"strict\"\n");
+        string sources = Path.Combine(root, "src", "main", "java");
+        Directory.CreateDirectory(sources);
+        File.WriteAllText(Path.Combine(sources, "Strict.java"), "class Strict { }\n");
+        // Gradle reads the paths, and warns of how it was told them, only where a toolchain is asked for.
+        File.WriteAllText(Path.Combine(root, "build.gradle"), $$"""
+            plugins { id 'java' }
+            java { toolchain { languageVersion = JavaLanguageVersion.of({{JdkEnvironment.Current.FindTooling().Feature}}) } }
+            def windows = System.getProperty('os.name').startsWith('Windows')
+            def inner = tasks.register('inner', Exec) {
+                workingDir = file('inner')
+                commandLine(windows ? ['cmd', '/c', file('gradlew.bat').path, '-q', 'paths'] : ['bash', file('gradlew').path, '-q', 'paths'])
+            }
+            tasks.named('classes') { dependsOn inner }
+            """);
+        Directory.CreateDirectory(Path.Combine(root, "inner"));
+        File.WriteAllText(Path.Combine(root, "inner", "settings.gradle"), "rootProject.name = 'inner'\n");
+        File.WriteAllText(Path.Combine(root, "inner", "build.gradle"), """
+            def said = providers.gradleProperty('org.gradle.java.installations.paths')
+            tasks.register('paths') { doLast { println "inner sees ${said.orNull}" } }
+            """);
+        WorkspaceTrust.Trust(root);
+        try
+        {
+            WorkspaceSnapshot snapshot = await new ProjectHostImporter().ImportAsync(root, 1, cancel);
+            Assert.Null(Assert.Single(snapshot.Modules).Problem);
+            ProcessResult built = await new JvmBuild().RunAsync(snapshot, new JvmBuildRequest(root, ".", "classes", []), cancellationToken: cancel);
+            string output = string.Join("\n", built.Output.Select(line => line.Line));
+            Assert.True(built.ExitCode == 0, output);
+            Assert.All(JdkEnvironment.Current.All(), jdk => Assert.Contains(jdk.Home, output, StringComparison.Ordinal));
+        }
+        finally
+        {
+            await ProjectHosts.ReleaseAsync(root);
+            WorkspaceTrust.TakeBack(WorkspaceTrust.FolderToTrust(root));
+            TestFolders.Delete(root);
+        }
+    }
+
     [Theory]
     [InlineData("maven", JvmBuildSystem.Maven, "example.Main")]
     [InlineData("gradle", JvmBuildSystem.Gradle, "example.Service")]

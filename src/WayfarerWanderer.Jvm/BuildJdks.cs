@@ -10,9 +10,11 @@ namespace WayfarerWanderer.Jvm;
 /// Hands Wayfarer's JDK table to Gradle and Maven, so a toolchain the build asks for resolves to a JDK the IDE shows
 /// even where the build tool's own detection would not find it.
 /// <list type="bullet">
-/// <item>Gradle gets <c>-Porg.gradle.java.installations.paths</c>. A command-line <c>-P</c> replaces the value in the
-/// person's <c>gradle.properties</c> and the project's, so theirs come first and the table's homes after. Auto-detection
-/// and auto-download stay as the project sets them.</item>
+/// <item>Gradle gets <c>org.gradle.java.installations.paths</c> as a project property, through the environment
+/// (<see cref="GradleVariable"/>), which a Gradle the build starts itself inherits. A <c>-P</c> for it is deprecated from
+/// Gradle 9, which fails a build that takes warnings as errors (Elasticsearch), and Gradle 8 ignores a plain <c>-D</c>.
+/// The variable replaces the value in the person's <c>gradle.properties</c> and the project's, so theirs come first and the
+/// table's homes after. Auto-detection and auto-download stay as the project sets them.</item>
 /// <item>Maven gets <c>--global-toolchains</c>, a <c>toolchains.xml</c> written under Wayfarer's state: the Maven
 /// installation's own <c>conf/toolchains.xml</c> entries (which that option replaces) first, then one JDK toolchain per
 /// table JDK. The person's <c>~/.m2/toolchains.xml</c> still applies on top.</item>
@@ -23,9 +25,13 @@ public static class BuildJdks
 {
     public const string GradlePathsProperty = "org.gradle.java.installations.paths";
 
-    /// <summary>The JDK homes Gradle is told about for <paramref name="root"/>: the person's
-    /// <c>gradle.properties</c> paths, the project's, then the table's homes, each once; empty when the table is.</summary>
-    public static IReadOnlyList<string> GradleInstallationPaths(string root, IEnumerable<Jdk> jdks, string? gradleUserHome = null)
+    /// <summary>The environment variable Gradle reads <see cref="GradlePathsProperty"/> from.</summary>
+    public const string GradleVariable = "ORG_GRADLE_PROJECT_" + GradlePathsProperty;
+
+    /// <summary>The JDK homes Gradle is told about for <paramref name="root"/>: the paths <paramref name="inherited"/> holds
+    /// (what <see cref="GradleVariable"/> was), the person's <c>gradle.properties</c> paths, the project's, then the table's
+    /// homes, each once; empty when the table is.</summary>
+    public static IReadOnlyList<string> GradleInstallationPaths(string root, IEnumerable<Jdk> jdks, string? gradleUserHome = null, string? inherited = null)
     {
         ArgumentNullException.ThrowIfNull(jdks);
         List<string> homes = [.. jdks.Select(jdk => jdk.Home)];
@@ -42,6 +48,10 @@ public static class BuildJdks
                 paths.Add(trimmed);
             }
         }
+        foreach (string path in (inherited ?? "").Split(','))
+        {
+            Offer(path);
+        }
         foreach (string file in new[] { Path.Combine(gradleUserHome ?? GradleUserHome(), "gradle.properties"), Path.Combine(root, "gradle.properties") })
         {
             if (Property(file, GradlePathsProperty) is { } theirs)
@@ -56,11 +66,15 @@ public static class BuildJdks
         return paths;
     }
 
-    /// <summary>The <c>-P</c> argument that tells Gradle about the table's JDKs; null when the table is empty.</summary>
-    public static string? GradleArgument(string root, IEnumerable<Jdk> jdks, string? gradleUserHome = null) =>
-        GradleInstallationPaths(root, jdks, gradleUserHome) is { Count: > 0 } paths
-            ? $"-P{GradlePathsProperty}={string.Join(',', paths)}"
-            : null;
+    /// <summary>The value of <see cref="GradleVariable"/> that tells Gradle about the table's JDKs, after what Wayfarer's own
+    /// environment has there; null when the table is empty.</summary>
+    public static string? GradlePaths(string root, IEnumerable<Jdk> jdks) =>
+        GradleInstallationPaths(root, jdks, inherited: Environment.GetEnvironmentVariable(GradleVariable)) is { Count: > 0 } paths ? string.Join(',', paths) : null;
+
+    /// <summary>The same as an argument, for a wrapper a shell runs (everywhere but Windows): dash, Debian's and Ubuntu's
+    /// <c>sh</c>, hands on no variable with a dot in its name. Of the forms an argument has, the one that Gradle 8 reads and
+    /// Gradle 9 does not warn of.</summary>
+    public static string GradleArgument(string paths) => $"-Dorg.gradle.project.{GradlePathsProperty}={paths}";
 
     /// <summary>Gradle's user home: <c>GRADLE_USER_HOME</c>, else <c>~/.gradle</c>.</summary>
     public static string GradleUserHome() =>

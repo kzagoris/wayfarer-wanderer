@@ -22,8 +22,9 @@ public sealed class BuildJdksTests : IDisposable
         Jdk[] table = [Jdk("temurin-21", "/opt/shared", "21.0.5", "Eclipse Adoptium"), Jdk("corretto-17", "/opt/corretto", "17.0.12", "Amazon.com Inc.")];
 
         Assert.Equal(["/opt/mine", "/opt/shared", "/opt/project", "/opt/corretto"], BuildJdks.GradleInstallationPaths(project, table, user));
-        Assert.Equal("-Porg.gradle.java.installations.paths=/opt/mine,/opt/shared,/opt/project,/opt/corretto", BuildJdks.GradleArgument(project, table, user));
-        Assert.Null(BuildJdks.GradleArgument(project, [], user));
+        Assert.Equal(["/opt/inherited", "/opt/mine", "/opt/shared", "/opt/project", "/opt/corretto"],
+            BuildJdks.GradleInstallationPaths(project, table, user, "/opt/inherited,/opt/mine"));
+        Assert.Empty(BuildJdks.GradleInstallationPaths(project, [], user, "/opt/inherited"));
     }
 
     [Fact]
@@ -76,7 +77,10 @@ public sealed class BuildJdksTests : IDisposable
         JvmBuildRequest request = new(project, ".", "build", []);
 
         ProcessStartInfo gradle = new GradleJvmBuildAdapter { Registry = registry }.Command(request);
-        Assert.Equal("-Porg.gradle.java.installations.paths=" + home, gradle.ArgumentList[0]);
+        // Gradle 9 deprecates -P for it, which fails a build that takes warnings as errors.
+        Assert.EndsWith(home, gradle.Environment["ORG_GRADLE_PROJECT_org.gradle.java.installations.paths"], StringComparison.Ordinal);
+        Assert.DoesNotContain(gradle.ArgumentList, argument => argument.StartsWith("-P", StringComparison.Ordinal));
+        Assert.Equal(!OperatingSystem.IsWindows(), gradle.ArgumentList.Any(argument => argument.StartsWith("-Dorg.gradle.project.org.gradle.java.installations.paths=", StringComparison.Ordinal)));
         Assert.Contains("build", gradle.ArgumentList);
 
         ProcessStartInfo maven = new MavenJvmBuildAdapter { Registry = registry }.Command(request);

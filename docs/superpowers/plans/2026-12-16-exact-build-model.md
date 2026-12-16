@@ -75,8 +75,10 @@ elasticsearch on Linux, not built, by the Java server's heap (the 6 GB run also 
 ## Phase 1: small, high-value fixes
 
 - [x] **1.1** JDK before the jars in `WorkspaceModel.configure`. Modular projects still resolve. *Proven.*
-- [ ] **1.2** JDK homes to Gradle through `ORG_GRADLE_PROJECT_org.gradle.java.installations.paths`, with the inherited
-  environment kept for the Tooling API. Check nested builds (spring-framework). *Proven on 8.9 and 9.9.4.*
+- [x] **1.2** JDK homes to Gradle through `ORG_GRADLE_PROJECT_org.gradle.java.installations.paths`, with the inherited
+  environment kept for the Tooling API. A Gradle the build starts itself sees them too. On Linux
+  and macOS the wrapper also gets `-Dorg.gradle.project.…`, as dash drops a variable with a dot in its name. *Proven on 8.9 and
+  9.9.4.*
 - [ ] **1.3** Java server memory. *Proven: with 6 GB the out-of-memory errors stop.*
   - [ ] Heap from the number of source sets and the machine's memory; small projects keep 1 GB; the whole process well under
     `HelperWatchdog.Bound`, whose comment is updated.

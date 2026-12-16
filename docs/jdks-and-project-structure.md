@@ -89,7 +89,7 @@ from `gradle-daemon-jvm.properties`. Maven picks toolchains from `~/.m2/toolchai
 | Tooling JVM | A registry **name** (`JdkRegistry.ToolingName`, kept in `jdks.json`), then `JAVA_HOME`, `PATH`, then the newest Java 21 or later in the registry (`ToolingJvm.cs`). An older path setting is registered and replaced by its name. When none is found, a banner offers **Download Temurin 21…** and **Choose…**. Project Structure's JDKs page sets it (**Wayfarer runs on**). | None. |
 | Per-module JDKs | `JvmEnvironment` carries `required {name, feature, vendor, source}`. The host settles each module against the table in the shared order (`protocol/jdk-resolution.json`). An unmet requirement leaves `Home` null (`JvmToolchain.Missing`). | None. |
 | Missing-JDK banner | Names the first missing requirement and how many more. **Choose…** picks from the table or adds from disk; **Download…** opens the Download JDK dialog for the requirement. Either reimports. | None. |
-| JDKs for Gradle and Maven | Step 3: `BuildJdks` passes the table to the wrappers (`-Porg.gradle.java.installations.paths`, `--global-toolchains`) and the host passes it to the Tooling API (`GradleJdks.java`). | None. |
+| JDKs for Gradle and Maven | Step 3: `BuildJdks` passes the table to the wrappers (`org.gradle.java.installations.paths` through the environment, `--global-toolchains`) and the host passes it to the Tooling API (`GradleJdks.java`). | None. |
 | JDKs for language servers | Each source set's project in JDT LS has the JDK its module compiles with, by its home (`JdtWorkspaceModel`). | None. |
 | Download | Step 4: `JdkCatalogue` (foojay) and `JdkDownloader` in `JdkDownloads.cs`, the Download JDK dialog, tooling-JVM recovery. The fixtures still turn Gradle's own foojay download off. | No vendor signature checks yet; no proxy or catalogue setting in Settings (§3.4). |
 | IntelliJ modules | Step 5: `IdeaEvaluator` reads every module `.idea/modules.xml` lists (or the folder's one `.iml`): scopes, `module` dependencies with exports, project, global and module libraries, jar directories, macros and path variables, repository libraries (downloaded with Maven Resolver) and Kotlin's bundled runtime. IntelliJ modules compile in dependency order. Step 6: `IdeaProjectWriter` writes libraries, order entries and the project JDK. | No module or module-dependency editing yet (add a module, add a module dependency). |
@@ -193,10 +193,13 @@ the requirement and match the feature exactly when it is set.
 Gradle and Maven should see the same JDKs the IDE shows, so a toolchain request doesn't fail with a JDK on disk.
 Built in step 3 (`BuildJdks.cs` in the app, `GradleJdks.java` in the host):
 
-- **Gradle:** pass `-Porg.gradle.java.installations.paths=<registry homes>` (Tooling API arguments and the wrapper
-  command line) and keep `org.gradle.java.installations.auto-download` as the project sets it. Gradle-run toolchains
-  then resolve to the registry. A command-line `-P` **replaces** the value in `~/.gradle/gradle.properties` and the
-  project's `gradle.properties`, so read those first and pass the union (theirs first, then the registry homes).
+- **Gradle:** set `ORG_GRADLE_PROJECT_org.gradle.java.installations.paths=<registry homes>` in the environment of the
+  Tooling API and the wrapper, and keep `org.gradle.java.installations.auto-download` as the project sets it. Gradle-run
+  toolchains then resolve to the registry, as do those of a Gradle the build starts itself. Not `-P`: Gradle 9 deprecates
+  it, which fails a build that takes warnings as errors. Not a plain `-D`: Gradle 8 ignores it. Where a shell runs the
+  wrapper, `-Dorg.gradle.project.…` says it too, since dash drops a variable with a dot in its name. The variable
+  **replaces** the value in `~/.gradle/gradle.properties` and the project's `gradle.properties`, so read those first and
+  pass the union (theirs first, then the registry homes).
   Leave `auto-detect` alone: Gradle's own detection still adds what it finds.
 - **Maven:** write a generated `toolchains.xml` under Wayfarer's state, one `<toolchain type="jdk">` per registry JDK
   (`version` as the full version, `vendor` as the distribution, `id` as the registry name). `--global-toolchains`

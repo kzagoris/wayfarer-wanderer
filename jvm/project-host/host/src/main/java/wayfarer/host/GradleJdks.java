@@ -2,33 +2,47 @@ package wayfarer.host;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
- * The JDK homes Gradle is told about ({@code -Porg.gradle.java.installations.paths}), so a toolchain resolves to a JDK of
- * the IDE's table even where Gradle's own detection would not find it. A command-line {@code -P} replaces the value in
- * the person's and the project's gradle.properties, so theirs come first, then the table's homes. Auto-detection and
- * auto-download stay as the project sets them. The app merges the same way for the wrapper (BuildJdks.cs).
+ * The JDK homes Gradle is told about ({@code org.gradle.java.installations.paths}), so a toolchain resolves to a JDK of
+ * the IDE's table even where Gradle's own detection would not find it. They go through the environment, which a Gradle the
+ * build starts itself inherits: {@code -P} for them is deprecated from Gradle 9, which fails a build that takes warnings as
+ * errors, and Gradle 8 ignores {@code -D}. The variable replaces the value in the person's and the project's
+ * gradle.properties, so theirs come first, then the table's homes. Auto-detection and auto-download stay as the project
+ * sets them. The app merges the same way for the wrapper (BuildJdks.cs).
  */
 final class GradleJdks {
     static final String PROPERTY = "org.gradle.java.installations.paths";
 
+    static final String VARIABLE = "ORG_GRADLE_PROJECT_" + PROPERTY;
+
     private GradleJdks() {
     }
 
-    /** The {@code -P} argument for {@code root}; null when the table holds no usable JDK. */
-    static String argument(Path root, List<Protocol.Jdk> jdks, Path gradleUserHome) {
-        List<String> paths = paths(root, jdks, gradleUserHome);
-        return paths.isEmpty() ? null : "-P" + PROPERTY + "=" + String.join(",", paths);
+    /**
+     * The whole environment for a Gradle that evaluates {@code root}: {@code inherited}, which the Tooling API would
+     * otherwise drop, and the paths; null, for the inherited one as it is, when the table holds no usable JDK.
+     */
+    static Map<String, String> environment(Path root, List<Protocol.Jdk> jdks, Path gradleUserHome, Map<String, String> inherited) {
+        List<String> paths = paths(root, jdks, gradleUserHome, inherited.get(VARIABLE));
+        if (paths.isEmpty()) {
+            return null;
+        }
+        Map<String, String> environment = new HashMap<>(inherited);
+        environment.put(VARIABLE, String.join(",", paths));
+        return environment;
     }
 
-    static String argument(Path root, List<Protocol.Jdk> jdks) {
-        return argument(root, jdks, gradleUserHome());
+    static Map<String, String> environment(Path root, List<Protocol.Jdk> jdks) {
+        return environment(root, jdks, gradleUserHome(), System.getenv());
     }
 
-    /** The person's paths, the project's, then the table's homes, each once; empty when the table is. */
-    static List<String> paths(Path root, List<Protocol.Jdk> jdks, Path gradleUserHome) {
+    /** The inherited paths, the person's, the project's, then the table's homes, each once; empty when the table is. */
+    static List<String> paths(Path root, List<Protocol.Jdk> jdks, Path gradleUserHome, String inherited) {
         List<String> homes = new ArrayList<>();
         if (jdks != null) {
             for (Protocol.Jdk jdk : jdks) {
@@ -40,6 +54,11 @@ final class GradleJdks {
         List<String> paths = new ArrayList<>();
         if (homes.isEmpty()) {
             return paths;
+        }
+        if (inherited != null) {
+            for (String path : inherited.split(",")) {
+                offer(paths, path);
+            }
         }
         for (Path file : List.of(gradleUserHome.resolve("gradle.properties"), root.resolve("gradle.properties"))) {
             String theirs = GradleEvaluator.properties(file).getProperty(PROPERTY);
