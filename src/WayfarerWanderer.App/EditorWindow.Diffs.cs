@@ -60,7 +60,7 @@ public sealed partial class EditorWindow
         inlineDiffView = null;
         inlineDiffHost.Children.Clear();
         inlineDiffHost.IsVisible = false;
-        Editor.IsVisible = SourcePath is not null || Editor.Document.Snapshot.Length > 0;
+        Editor.IsVisible = ShownFile is { IsReleaseNotes: false } || (SourcePath is null && Editor.Document.Snapshot.Length > 0);
         return hold;
     }
 

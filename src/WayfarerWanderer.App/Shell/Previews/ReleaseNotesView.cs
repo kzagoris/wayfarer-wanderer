@@ -1,6 +1,6 @@
 // From Passenger 914d39e52 src/Passenger.App/Editors/ReleaseNotesView.cs, MIT (notices/Passenger/LICENSE): English alone
 // (no language put in force to follow), Wayfarer's mark, and notes the build does not carry given as fetched from
-// Wayfarer's GitHub releases; shown in a window of its own (EditorWindow.WhatsNew.cs) rather than an editor tab.
+// Wayfarer's GitHub releases, rendered in an editor tab of their own (EditorWindow.WhatsNew.cs).
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
@@ -11,6 +11,7 @@ using Avalonia.Platform;
 using Passenger.Core;
 using Passenger.Editor;
 using WayfarerWanderer.App.Updates;
+using EditorKeys = Passenger.Editor.EditorActions;
 
 namespace WayfarerWanderer.App.Shell.Previews;
 
@@ -75,6 +76,35 @@ public sealed class ReleaseNotesView : ScrollViewer
 
     /// <summary>The notes' blocks of words, as drawn, in order.</summary>
     public IEnumerable<MarkdownText> Blocks => page.GetLogicalDescendants().OfType<MarkdownText>();
+
+    /// <summary>Moves through the page by an editor's move, whichever keys the keymap gives it: a line start or the
+    /// text's to its top, an end to its bottom, a page or a line up or down. True once taken.</summary>
+    public bool Move(string action)
+    {
+        switch (action)
+        {
+            case EditorKeys.LineStart or EditorKeys.TextStart:
+                ScrollToHome();
+                return true;
+            case EditorKeys.LineEnd or EditorKeys.TextEnd:
+                ScrollToEnd();
+                return true;
+            case EditorKeys.PageUp:
+                PageUp();
+                return true;
+            case EditorKeys.PageDown:
+                PageDown();
+                return true;
+            case EditorKeys.Up or EditorKeys.ScrollUp:
+                LineUp();
+                return true;
+            case EditorKeys.Down or EditorKeys.ScrollDown:
+                LineDown();
+                return true;
+            default:
+                return false;
+        }
+    }
 
     /// <summary>What the page says under its heading, a block a line.</summary>
     public string Text => string.Join('\n', Blocks.Select(b => b.Shown));

@@ -45,7 +45,7 @@ public sealed partial class EditorWindow
         Actions.Registry.Add(new IdeAction(AppActions.Exit, OperatingSystem.IsMacOS() ? "Quit Wayfarer Wanderer" : "Exit", WayfarerGroup, _ => Exit()));
         Actions.Registry.Add(new IdeAction(AppActions.FindAction, "Find Action…", WayfarerGroup, _ => OpenFindAction()));
         Actions.Registry.Add(new IdeAction(AppActions.CheckForUpdates, "Check for Updates…", "Help", _ => IdeErrors.Observe(CheckUpdatesAsync(automatic: false))));
-        Actions.Registry.Add(new IdeAction(AppActions.About, "About", "Help", _ => IdeErrors.Observe(new AboutDialog().ShowDialog(this))));
+        Actions.Registry.Add(new IdeAction(AppActions.About, "About", "Help", _ => IdeErrors.Observe(new AboutDialog(() => IdeErrors.Observe(ShowWhatsNewAsync())).ShowDialog(this))));
         Actions.Registry.Add(new IdeAction(AppActions.RestartToUpdate, "Restart to Update", "Help", _ => IdeErrors.Observe(RestartToUpdateAsync()))
         {
             WhyNot = _ => WhyNotRestart(),
@@ -384,10 +384,7 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        if (Editor.IsVisible)
-        {
-            Editor.Focus();
-        }
+        FocusEditor();
     }
 
     /// <summary>A title clicked opens its menu, or closes it when that menu was open as the press came: the press closed

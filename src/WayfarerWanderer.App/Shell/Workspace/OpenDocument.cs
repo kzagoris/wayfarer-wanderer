@@ -60,10 +60,13 @@ public sealed partial class OpenDocument(string path, TextDocument text, FileTex
 
     public LineSeparator Separator => File.CrBreaks ? LineSeparator.CR : Text.LineEnding == "\r\n" ? LineSeparator.CRLF : LineSeparator.LF;
 
-    /// <summary>Whether it has text for Git to compare: every file the window opens does; a binary one is never opened.</summary>
-    public bool HoldsText => true;
+    /// <summary>Whether this is release notes the app carries (or fetched for What's New), shown rendered and read-only in its tab.</summary>
+    public bool IsReleaseNotes => Updates.ReleaseNotes.VersionOf(Path) is not null;
 
-    public bool IsModified => Text.IsModified;
+    /// <summary>Whether it has text for Git to compare and editors to edit: release notes' Markdown is shown rendered.</summary>
+    public bool HoldsText => !IsReleaseNotes;
+
+    public bool IsModified => !IsReleaseNotes && Text.IsModified;
 
     /// <summary>Raised once the file is written.</summary>
     public event EventHandler? Saved;

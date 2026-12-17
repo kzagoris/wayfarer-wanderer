@@ -76,8 +76,8 @@ public sealed partial class EditorWindow
         string? root = Session?.Root;
         filesUsed.Keep(d => documents.TryGetValue(d.Path, out OpenDocument? open) && open == d);
         List<OpenDocument> open = [.. documents.Values.Where(HasTab).OrderBy(d => RankIn(recentFiles, d))];
-        List<SwitcherRow> rows = [.. filesUsed.Of(open).Select(d => new SwitcherRow(Path.GetFileName(d.Path),
-            Path.GetDirectoryName(FileIndex.Shown(d.Path, root)) ?? string.Empty, d.Path, null))];
+        List<SwitcherRow> rows = [.. filesUsed.Of(open).Select(d => new SwitcherRow(d.Title,
+            d.IsReleaseNotes ? string.Empty : Path.GetDirectoryName(FileIndex.Shown(d.Path, root)) ?? string.Empty, d.Path, null))];
         rows.AddRange(SwitchableWindows().OrderBy(w => w.Title, StringComparer.CurrentCultureIgnoreCase)
             .Select(w => new SwitcherRow(w.Title, Actions.Registry.Shortcut(w.Action!) ?? string.Empty, null, w)));
         return rows;
@@ -115,7 +115,7 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        int shown = rows[0].Path is { } first && Editor.IsVisible && SourcePath is { } path && PathNames.Same(first, path)
+        int shown = rows[0].Path is { } first && (Editor.IsVisible || WhatsNewShown is not null) && SourcePath is { } path && PathNames.Same(first, path)
             && context.ToolWindow is null ? 0 : -1;
         int chosen = step > 0 ? (shown + 1) % rows.Count : rows.Count - 1;
         KeyModifiers modifiers = (pressedWith ?? KeyModifiers.None) & ~KeyModifiers.Shift;

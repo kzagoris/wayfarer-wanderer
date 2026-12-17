@@ -12,6 +12,7 @@ using Avalonia.Threading;
 using Passenger.Editor;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Editors;
+using WayfarerWanderer.App.Shell.Previews;
 using WayfarerWanderer.App.Shell.Vcs;
 using WayfarerWanderer.App.Shell.Workspace;
 using A = WayfarerWanderer.App.Shell.AppActions;
@@ -51,7 +52,7 @@ public sealed partial class EditorWindow
         {
             WorkIn(group);
             OpenSource(document.Path);
-            Editor.Focus();
+            FocusEditor();
         };
         tabs.CloseRequested += (_, document) => CloseTab(group, document);
         tabs.HiddenTabsAsked += (_, _) => ShowHiddenTabs(group);
@@ -62,18 +63,21 @@ public sealed partial class EditorWindow
         // menu): its menu then works in the group, made active there first.
         group.Body.AddHandler(PointerPressedEvent, (_, e) =>
         {
-            if (group.Resting is null || group == splits.Active
+            if ((group.Resting is null && group.RestingPreview is null) || group == splits.Active
                 || e.Properties.PointerUpdateKind == PointerUpdateKind.RightButtonPressed)
             {
                 return;
             }
-            e.Handled = true;
+            if (group.Resting is not null)
+            {
+                e.Handled = true;
+            }
             Dispatcher.UIThread.Post(() =>
             {
                 if (splits.Groups.Contains(group))
                 {
                     WorkIn(group);
-                    Editor.Focus();
+                    FocusEditor();
                 }
             });
         }, RoutingStrategies.Tunnel);
@@ -130,7 +134,7 @@ public sealed partial class EditorWindow
         created.Tabs.Show(document);
         splits.Split(beside, created, orientation);
         WorkIn(created);
-        Editor.Focus();
+        FocusEditor();
     }
 
     /// <summary>Next Split (1) or Previous Split (-1): the group that many places on from the one worked in, round at the
@@ -140,7 +144,7 @@ public sealed partial class EditorWindow
         if (splits.Step(step) is { } next)
         {
             WorkIn(next);
-            Editor.Focus();
+            FocusEditor();
         }
     }
 
@@ -175,7 +179,7 @@ public sealed partial class EditorWindow
         splits.Join(group, all);
         if (group.Tabs.Active is not null)
         {
-            Editor.Focus();
+            FocusEditor();
         }
     }
 
@@ -197,7 +201,7 @@ public sealed partial class EditorWindow
         WorkIn(target);
         OpenSource(document.Path);
         CloseTab(group, document, remembered: false);
-        Editor.Focus();
+        FocusEditor();
     }
 
     /// <summary>Works in a group: the window's editor, its bars, designers and the tab strip's tools move there and show
@@ -214,8 +218,8 @@ public sealed partial class EditorWindow
         if (group.Resting is { } resting)
         {
             group.Tabs.Keep(resting);
-            Retire(group);
         }
+        Retire(group);
         Unfurnish(was);
         foreach (Control tool in was.Tabs.Tools.Children.ToList())
         {
@@ -258,13 +262,18 @@ public sealed partial class EditorWindow
         group.Body.Children.Remove(editorCenter);
     }
 
-    /// <summary>A group left shows its file in a resting editor of its own, over the same text, decorations and colours, at
-    /// the carets and scroll it was left at, with the file's breakpoints, blame and change bars; it never takes the keys,
-    /// as a press on it works in its group.</summary>
+    /// <summary>A group left shows its file in a resting editor of its own (or a rendered release notes view), over the
+    /// same text, decorations and colours, at the carets and scroll it was left at, with the file's breakpoints, blame and
+    /// change bars; it never takes the keys, as a press on it works in its group.</summary>
     private void Rest(EditorGroup group)
     {
-        if (group.Tabs.Active is not { } document || group.Resting is not null)
+        if (group.Tabs.Active is not { } document || group.Resting is not null || group.RestingPreview is not null)
         {
+            return;
+        }
+        if (document.IsReleaseNotes)
+        {
+            ShowResting(group, document);
             return;
         }
         CodeEditor resting = new() { Focusable = false, IsTabStop = false, Keymap = keys };
@@ -284,9 +293,30 @@ public sealed partial class EditorWindow
         ShowResting(group, document);
     }
 
-    /// <summary>A resting group's editor shows one of its files at the carets and scroll its tab keeps.</summary>
+    /// <summary>A resting group's editor (or rendered release notes view) shows one of its files at the carets and scroll
+    /// its tab keeps.</summary>
     private void ShowResting(EditorGroup group, OpenDocument document)
     {
+        if (document.IsReleaseNotes)
+        {
+            if (group.Resting is { } old)
+            {
+                group.Tabs.Keep(old);
+            }
+            Retire(group);
+            group.Tabs.Show(document);
+            ReleaseNotesView view = CreateReleaseNotesView(document);
+            group.RestingPreview = view;
+            group.Body.Children.Add(view);
+            return;
+        }
+        if (group.RestingPreview is not null)
+        {
+            Retire(group);
+            group.Tabs.Show(document);
+            Rest(group);
+            return;
+        }
         if (group.Resting is not { } resting)
         {
             return;
@@ -351,9 +381,14 @@ public sealed partial class EditorWindow
         }
     }
 
-    /// <summary>Lets go of a group's resting editor, which then holds nothing it showed.</summary>
+    /// <summary>Lets go of a group's resting editor or preview, which then holds nothing it showed.</summary>
     private void Retire(EditorGroup group)
     {
+        if (group.RestingPreview is { } preview)
+        {
+            group.RestingPreview = null;
+            group.Body.Children.Remove(preview);
+        }
         if (group.Resting is not { } resting)
         {
             return;
@@ -384,7 +419,7 @@ public sealed partial class EditorWindow
             List<EditorGroup> all = [.. splits.Groups];
             int at = all.IndexOf(group);
             WorkIn(all[at > 0 ? at - 1 : at + 1]);
-            Editor.Focus();
+            FocusEditor();
         }
         Retire(group);
         splits.Remove(group);

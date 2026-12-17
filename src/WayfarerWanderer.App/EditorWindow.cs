@@ -138,10 +138,21 @@ public sealed partial class EditorWindow : Window
         // Undo and Redo by their keys in the editor reach the last multi-file command first, asked.
         AddHandler(KeyDownEvent, HearUndoKeys, RoutingStrategies.Tunnel);
         // An editing action's keys (the clipboard's, Undo) are the editor's or a text box's where one has them; elsewhere
-        // they run nothing, as a menu item for them would run them in the editor.
-        KeyDown += (_, e) => e.Handled = FirstStart is null && keys.ActionFor(new Shortcut(Keystroke.From(e))) is { } pressed
-            && Actions.Registry[pressed] is { InEditor: false } && Actions.TryExecute(pressed);
-        Opened += (_, _) => Editor.Focus();
+        // they run nothing, as a menu item for them would run them in the editor. Release notes scroll on the editor's moves.
+        KeyDown += (_, e) =>
+        {
+            if (FirstStart is not null || keys.ActionFor(new Shortcut(Keystroke.From(e))) is not { } pressed)
+            {
+                return;
+            }
+            if (WhatsNewShown is { IsKeyboardFocusWithin: true } notesView && notesView.Move(pressed))
+            {
+                e.Handled = true;
+                return;
+            }
+            e.Handled = Actions.Registry[pressed] is { InEditor: false } && Actions.TryExecute(pressed);
+        };
+        Opened += (_, _) => FocusEditor();
         Closing += (_, _) => KeepPlacement();
         Closing += CloseSession;
         foldCapture.Tick += (_, _) => CapturePendingFolds();
@@ -305,7 +316,7 @@ public sealed partial class EditorWindow : Window
         Breakpoints.Reset();
         jdkExceptions = null;
         ForgetPlaces();
-        ResetOpenDocuments();
+        ResetOpenDocuments(keepReleaseNotes: previous is null);
         FxmlPreviews.Restart();
         ComposePreviewer.Restart();
         findTool?.Reset();

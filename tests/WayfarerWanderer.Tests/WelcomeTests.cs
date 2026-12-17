@@ -253,23 +253,34 @@ public class WelcomeTests
             window.Actions.Registry.Run(AppActions.About);
             AboutDialog shown = Assert.Single(window.OwnedWindows.OfType<AboutDialog>());
             Assert.Equal("About Wayfarer Wanderer", shown.Title);
-            shown.Close();
+            // Clicking "What's new" in About closes About and opens the What's New editor tab (not GitHub).
+            shown.WhatsNewLink.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Assert.Empty(window.OwnedWindows.OfType<AboutDialog>());
+            Assert.NotNull(window.WhatsNewShown);
+            Assert.Equal($"What's New in {OwnVersion.Shown}", window.EditorTabs.Active?.Title);
+            Assert.False(window.Editor.IsVisible);
+            Assert.False(window.Welcome.IsVisible);
+            Assert.True(window.CloseTab(window.EditorTabs.Active!));
+            Assert.Null(window.WhatsNewShown);
+            Assert.True(window.Welcome.IsVisible);
 
-            AboutDialog about = new();
+            bool whatsNewOpened = false;
+            AboutDialog about = new(() => whatsNewOpened = true);
             List<Uri> opened = [];
             about.Opening = opened.Add;
             about.Show(window);
-            foreach (Button link in new[] { about.WebsiteLink, about.RepositoryLink, about.WhatsNewLink, about.LicenseLink })
+            foreach (Button link in new[] { about.WebsiteLink, about.RepositoryLink, about.LicenseLink })
             {
                 link.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             }
             Assert.Equal([new Uri("https://wayfarer-wanderer-ide.net/"), new Uri("https://github.com/kzagoris/wayfarer-wanderer"),
-                new Uri($"https://github.com/kzagoris/wayfarer-wanderer/blob/main/docs/releases/{OwnVersion.Shown}.md"),
                 new Uri("https://github.com/kzagoris/wayfarer-wanderer/blob/main/LICENSE")], opened);
             Assert.True(Directory.Exists(AboutDialog.Notices));
             Assert.Contains(Product.Runtime, about.Facts.Text);
             Assert.StartsWith($"Wayfarer Wanderer {OwnVersion.Shown}\nCommit: ", AboutDialog.Details);
             Assert.Equal(AboutDialog.Details, about.CopyDetails.Text);
+            about.WhatsNewLink.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Assert.True(whatsNewOpened);
             about.Close();
         }
         finally

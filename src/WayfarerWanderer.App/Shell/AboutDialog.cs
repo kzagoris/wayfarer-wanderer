@@ -9,10 +9,10 @@ using Passenger.Core;
 
 namespace WayfarerWanderer.App.Shell;
 
-/// <summary>Help › About: Wayfarer's mark and name centred over its version (What's new beside it, the release's notes),
-/// what it is, the website's and the GitHub repository's tiles side by side, the commit it was built from and the .NET it
-/// runs on, and the open-source software it carries and its licence. Copy details puts the version, commit, runtime and
-/// system on the clipboard for a bug report; Close, Enter or Escape closes it.</summary>
+/// <summary>Help › About: Wayfarer's mark and name centred over its version (What's new beside it, closing the dialog to
+/// open the release's notes in a tab), what it is, the website's and the GitHub repository's tiles side by side, the commit
+/// it was built from and the .NET it runs on, and the open-source software it carries and its licence. Copy details puts
+/// the version, commit, runtime and system on the clipboard for a bug report; Close, Enter or Escape closes it.</summary>
 public sealed class AboutDialog : IdeWindow
 {
     // Wayfarer's own icons (Theme/Icons.axaml), which Passenger's IconKeys does not name.
@@ -24,13 +24,10 @@ public sealed class AboutDialog : IdeWindow
     public static readonly Uri Repository = new("https://github.com/kzagoris/wayfarer-wanderer");
     public static readonly Uri License = new("https://github.com/kzagoris/wayfarer-wanderer/blob/main/LICENSE");
 
-    /// <summary>The notes of a release, as the release's tag links them (docs/releases/0.2.1.md).</summary>
-    public static Uri ReleaseNotes(string version) => new($"https://github.com/kzagoris/wayfarer-wanderer/blob/main/docs/releases/{version}.md");
-
     /// <summary>The notices of what Wayfarer carries, with their licences, which its build copies beside it.</summary>
     public static string Notices => Path.Combine(AppContext.BaseDirectory, "notices");
 
-    public AboutDialog()
+    public AboutDialog(Action? openWhatsNew = null)
     {
         Title = $"About {Product.Name}";
         Width = DialogWidths.Question;
@@ -42,7 +39,13 @@ public sealed class AboutDialog : IdeWindow
         RenderOptions.SetBitmapInterpolationMode(mark, BitmapInterpolationMode.HighQuality);
         TextBlock name = new() { Classes = { ShellClasses.AboutName }, Text = Product.Name };
 
-        WhatsNewLink = Link("What's new", ReleaseNotes(OwnVersion.Shown));
+        WhatsNewLink = Link("What's new", null);
+        ToolTip.SetTip(WhatsNewLink, "What's New");
+        WhatsNewLink.Click += (_, _) =>
+        {
+            Close();
+            openWhatsNew?.Invoke();
+        };
         StackPanel version = new()
         {
             Orientation = Orientation.Horizontal,

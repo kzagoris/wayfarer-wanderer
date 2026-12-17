@@ -55,7 +55,7 @@ public sealed class HiddenTabsPopup : SearchPopup<HiddenTab>
 /// <summary>A hidden tab's row: its document, named as its tab is, and its file's folder in the open one.</summary>
 public sealed record HiddenTab(OpenDocument Document, string Folder)
 {
-    public string Name => Document.Name;
+    public string Name => Document.Title;
     public Geometry Icon => FileIcons.ForFile(Document.Path);
     public string IconTint => FileIcons.TintForFile(Document.Path);
 }

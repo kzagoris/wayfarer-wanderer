@@ -31,6 +31,9 @@ public sealed class EditorGroup
     /// <summary>The editor showing the group's file while another group is worked in; null in the group worked in.</summary>
     public CodeEditor? Resting { get; set; }
 
+    /// <summary>A read-only preview (release notes) showing the group's tab while another group is worked in; null otherwise.</summary>
+    public Control? RestingPreview { get; set; }
+
     /// <summary>A still copy of the navigation bar over <see cref="Resting"/>, where the bar would show for its file, so
     /// the code stands where it does as the bar moves to the group worked in; null otherwise.</summary>
     public Control? RestingBar { get; set; }

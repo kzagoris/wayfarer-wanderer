@@ -402,7 +402,7 @@ public sealed class PreviewsAndExplorerTests : IDisposable
     }
 
     [AvaloniaFact]
-    public async Task WhatsNewShowsTheCarriedNotesWithTheMinorVersionsEarlierOnesOrReadsThemFromTheRelease()
+    public async Task WhatsNewShowsTheCarriedNotesInAnEditorTabOrReadsThemFromTheRelease()
     {
         string notes = Directory.CreateDirectory(Path.Combine(state, "notes")).FullName;
         Write(notes, "0.4.1.md", "Fixes for [the editor](https://example.com/editor).\n\n## Fixed\n\n- Undo\n");
@@ -411,19 +411,39 @@ public sealed class PreviewsAndExplorerTests : IDisposable
         EditorWindow window = await OpenAsync();
         try
         {
+            List<Uri> browsed = [];
+            window.ReleaseNotesBrowse = browsed.Add;
             window.Notes = new ReleaseNotes(notes, "0.4.1");
             Assert.Null(await window.ShowWhatsNewAsync());
-            ReleaseNotesView shown = Assert.IsType<WhatsNewWindow>(window.WhatsNewShown).Notes;
+            ReleaseNotesView shown = Assert.IsType<ReleaseNotesView>(window.WhatsNewShown);
+            Assert.False(window.Editor.IsVisible);
+            Assert.False(window.PreviewLayouts.IsVisible);
+            Assert.Equal("What's New in 0.4.1", window.EditorTabs.Active?.Title);
+            Assert.True(window.EditorTabs.Active is { IsReleaseNotes: true, IsReadOnly: true, HoldsText: false });
             Assert.Equal("What's New in Wayfarer Wanderer 0.4.1", shown.Title);
             Assert.Equal(["0.4.1", "0.4.0"], shown.Versions);
             Assert.Contains("Fixes for the editor.", shown.Text, StringComparison.Ordinal);
             Assert.Contains("What's New in Wayfarer Wanderer 0.4.0", shown.Text, StringComparison.Ordinal);
             Assert.DoesNotContain("Older.", shown.Text, StringComparison.Ordinal);
-            Assert.Equal(new Uri("https://example.com/editor"), shown.Blocks.SelectMany(b => b.Links).Single().Target);
-            window.WhatsNewShown!.Close();
+            MarkdownText linked = shown.Blocks.Single(b => b.Links.Any());
+            Assert.Equal(new Uri("https://example.com/editor"), linked.Links.Single().Target);
+            linked.Open(linked.Links.Single().Target);
+            Assert.Equal([new Uri("https://example.com/editor")], browsed);
+
+            // Switching to a source file shows the editor; switching back shows the rendered notes tab again.
+            window.OpenSource(main);
+            Assert.True(window.Editor.IsVisible);
+            Assert.Null(window.WhatsNewShown);
+            Assert.Null(await window.ShowWhatsNewAsync());
+            Assert.False(window.Editor.IsVisible);
+            Assert.NotNull(window.WhatsNewShown);
+            Assert.Equal(2, window.EditorTabs.Tabs.Count);
+            Assert.True(window.CloseTab(window.EditorTabs.Active!));
+            Assert.Null(window.WhatsNewShown);
+            Assert.True(window.Editor.IsVisible);
             Assert.Equal([new MenuPlace("Help", 1, 2)], window.Actions.Registry[AppActions.WhatsNew]!.Menus);
 
-            // A version the build carries no notes of: its release's, read once however often it is asked meanwhile.
+            // A version the build carries no notes of: its release's, read once however often it is asked meanwhile, in a tab.
             window.Notes = new ReleaseNotes(notes, "0.6.0");
             TaskCompletionSource<(string?, string?)> reading = new();
             int reads = 0;
@@ -439,9 +459,10 @@ public sealed class PreviewsAndExplorerTests : IDisposable
             Assert.Null(await first);
             Assert.Null(await second);
             Assert.Equal(1, reads);
-            Assert.Single(window.OwnedWindows.OfType<WhatsNewWindow>());
-            Assert.Contains("Released notes of 0.6.0.", window.WhatsNewShown!.Notes.Text, StringComparison.Ordinal);
-            window.WhatsNewShown.Close();
+            Assert.NotNull(window.WhatsNewShown);
+            Assert.Equal("What's New in 0.6.0", window.EditorTabs.Active?.Title);
+            Assert.Contains("Released notes of 0.6.0.", window.WhatsNewShown!.Text, StringComparison.Ordinal);
+            Assert.True(window.CloseTab(window.EditorTabs.Active!));
 
             // Neither carried nor released: said.
             window.Notes = new ReleaseNotes(notes, "0.7.0");
@@ -451,6 +472,125 @@ public sealed class PreviewsAndExplorerTests : IDisposable
         finally
         {
             window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task WhatsNewShowsOnceInAnEditorTabAfterAnUpdateAndStaysInFrontOfTheOpenedFolder()
+    {
+        string notes = Directory.CreateDirectory(Path.Combine(state, "once-notes")).FullName;
+        Write(notes, "0.6.1.md", "New **release** features.\n\n## Highlights\n\n- Editor tab for What's New.\n");
+        Write(notes, "0.6.0.md", "Earlier minor notes.\n");
+
+        // 1. Fresh state: records this version and shows no What's New tab (Welcome greets a first start).
+        string freshRoot = TestFolders.Create("wayfarer-whatsnew-fresh-");
+        try
+        {
+            StateStore freshState = StateStore.Open(freshRoot);
+            EditorWindow fresh = EditorApplication.CreateWindow(null);
+            try
+            {
+                fresh.Notes = new ReleaseNotes(notes, "0.6.1");
+                fresh.Show();
+                fresh.ShowWhatsNewOnce(freshState);
+                Assert.Null(fresh.WhatsNewShown);
+                Assert.True(fresh.Welcome.IsVisible);
+                Assert.Equal("0.6.1", freshState.Updates.Value.NotesShown);
+            }
+            finally
+            {
+                fresh.Close();
+                freshState.Release();
+            }
+        }
+        finally
+        {
+            TestFolders.Delete(freshRoot);
+        }
+
+        // 2. Updated state (older notesShown): opens What's New tab in front, survives OpenWorkspaceAsync, and does not show again.
+        string updatedRoot = TestFolders.Create("wayfarer-whatsnew-updated-");
+        try
+        {
+            File.WriteAllText(Path.Combine(updatedRoot, StateStore.UpdatesFile), """{ "version": 1, "notesShown": "0.6.0" }""");
+            StateStore updatedState = StateStore.Open(updatedRoot);
+            EditorWindow first = EditorApplication.CreateWindow(null);
+            try
+            {
+                first.Notes = new ReleaseNotes(notes, "0.6.1");
+                first.Show();
+                first.ShowWhatsNewOnce(updatedState);
+                Assert.NotNull(first.WhatsNewShown);
+                Assert.False(first.Welcome.IsVisible);
+                Assert.Equal("What's New in 0.6.1", first.EditorTabs.Active?.Title);
+
+                // Reopening the folder at startup keeps the What's New tab open and in front.
+                await first.OpenWorkspaceAsync(root, TestContext.Current.CancellationToken);
+                Assert.NotNull(first.WhatsNewShown);
+                Assert.Equal("What's New in 0.6.1", first.EditorTabs.Active?.Title);
+                Assert.Equal(["0.6.1", "0.6.0"], first.WhatsNewShown!.Versions);
+                Assert.Equal("0.6.1", updatedState.Updates.Value.NotesShown);
+
+                // Splitting with What's New open shows a resting preview cleanly when moving focus.
+                first.OpenSource(main);
+                first.SplitGroup(first.Splits.Active, first.EditorTabs.Tabs.First(t => t.Document.IsReleaseNotes).Document, Avalonia.Layout.Orientation.Horizontal);
+                Assert.NotNull(first.WhatsNewShown);
+                first.StepSplit(-1);
+                Assert.True(first.Editor.IsVisible);
+                Assert.Contains(first.Splits.Groups, g => g.RestingPreview is ReleaseNotesView);
+            }
+            finally
+            {
+                first.Close();
+                updatedState.Release();
+            }
+
+            // Next start on the same version shows no What's New tab.
+            StateStore nextState = StateStore.Open(updatedRoot);
+            EditorWindow next = EditorApplication.CreateWindow(null);
+            try
+            {
+                next.Notes = new ReleaseNotes(notes, "0.6.1");
+                next.Show();
+                next.ShowWhatsNewOnce(nextState);
+                Assert.Null(next.WhatsNewShown);
+            }
+            finally
+            {
+                next.Close();
+                nextState.Release();
+            }
+        }
+        finally
+        {
+            TestFolders.Delete(updatedRoot);
+        }
+
+        // 3. Older state with no notesShown record (UsedBefore == true): counts as an update and shows What's New once.
+        string olderRoot = TestFolders.Create("wayfarer-whatsnew-older-");
+        try
+        {
+            File.WriteAllText(Path.Combine(olderRoot, StateStore.SettingsFile), """{ "version": 1 }""");
+            StateStore olderState = StateStore.Open(olderRoot);
+            EditorWindow older = EditorApplication.CreateWindow(null);
+            try
+            {
+                older.Notes = new ReleaseNotes(notes, "0.6.1");
+                older.Show();
+                older.ShowWhatsNewOnce(olderState);
+                Assert.NotNull(older.WhatsNewShown);
+                Assert.Equal("What's New in 0.6.1", older.EditorTabs.Active?.Title);
+                Assert.Equal("0.6.1", olderState.Updates.Value.NotesShown);
+            }
+            finally
+            {
+                older.Close();
+                olderState.Release();
+            }
+        }
+        finally
+        {
+            TestFolders.Delete(olderRoot);
         }
     }
 

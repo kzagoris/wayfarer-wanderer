@@ -22,11 +22,33 @@ public sealed record ReleaseNotes(string Folder, string Version)
     /// <summary>This build's: the notes of the version it is.</summary>
     public static ReleaseNotes Carried { get; } = new(CarriedFolder, OwnVersion.Shown);
 
+    private static readonly Lazy<string> Canonical = new(() => PathNames.Canonical(CarriedFolder));
+
+    /// <summary>The folders a window was given notes from in place of the carried one (a test's), canonical, kept for the
+    /// process as the carried one is.</summary>
+    private static volatile string[] given = [];
+
+    private static readonly Lock Giving = new();
+
     /// <summary>The version's file.</summary>
     public string File => Path.Combine(Folder, Version + ".md");
 
     /// <summary>Whether the build carries notes of this version.</summary>
     public bool Exists => System.IO.File.Exists(File);
+
+    /// <summary>Takes a folder a window shows notes from in place of the carried one (a test's), whose files are then notes
+    /// as the carried ones are (<see cref="VersionOf"/>).</summary>
+    public static void Give(string folder)
+    {
+        string canonical = PathNames.Canonical(folder);
+        lock (Giving)
+        {
+            if (!PathNames.Same(canonical, Canonical.Value) && !given.Contains(canonical, PathNames.Comparer))
+            {
+                given = [.. given, canonical];
+            }
+        }
+    }
 
     /// <summary>The notes the folder carries of this version's minor version before it, newest first: those a patch release's
     /// What's New shows beneath its own (0.4.0's under 0.4.1's), none for a minor release's.</summary>
@@ -77,6 +99,34 @@ public sealed record ReleaseNotes(string Folder, string Version)
         return Markdown.Plain(Markdown.Inlines(said.Split('\n')[0].Trim())).TrimEnd().TrimEnd('.');
     }
 
+    /// <summary>What the notes of a version are called on their tab.</summary>
+    public static string TitleOf(string version) => $"What's New in {version}";
+
     /// <summary>The heading a version's notes are shown under, at the page's head and above each earlier version's beneath.</summary>
     public static string HeadingOf(string version) => $"What's New in {Product.Name} {version}";
+
+    /// <summary>The version whose notes a file (by its canonical path) is, when it is notes the app carries or a window was
+    /// given (<see cref="Give"/>); null for any other file.</summary>
+    public static string? VersionOf(string path) =>
+        Path.GetExtension(path.AsSpan()).Equals(".md", StringComparison.OrdinalIgnoreCase)
+        && Path.GetDirectoryName(path) is { } folder && Holds(PathNames.Canonical(folder))
+            ? Path.GetFileNameWithoutExtension(path)
+            : null;
+
+    /// <summary>Whether a folder (canonical) is the carried notes' or one a window was given.</summary>
+    private static bool Holds(string folder)
+    {
+        if (PathNames.Same(folder, Canonical.Value))
+        {
+            return true;
+        }
+        foreach (string other in given)
+        {
+            if (PathNames.Same(folder, other))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 }

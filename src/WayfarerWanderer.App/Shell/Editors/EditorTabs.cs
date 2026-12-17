@@ -456,7 +456,7 @@ public sealed class EditorTabs
         void Paint(EditorTab tab)
         {
             OpenDocument document = tab.Document;
-            name.Text = document.Name;
+            name.Text = document.Title;
             icon.Data = FileIcons.ForFile(document.Path);
             icon.ForegroundKey = FileIcons.TintForFile(document.Path);
             ToolTip.SetTip(border, document.Path);

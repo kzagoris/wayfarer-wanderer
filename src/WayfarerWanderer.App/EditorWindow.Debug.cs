@@ -27,7 +27,8 @@ public sealed partial class EditorWindow
 
     private string? sourcePath;
     public IReadOnlyCollection<string> OpenSourcePaths =>
-        documents.Keys.Where(path => languageSessionInjected || Session is { } session && PathNames.IsUnder(path, session.Root)).ToArray();
+        documents.Where(d => d.Value.HoldsText && (languageSessionInjected || Session is { } session && PathNames.IsUnder(d.Key, session.Root)))
+            .Select(d => d.Key).ToArray();
 
     public TextDocument? FindOpenDocument(string absolutePath) =>
         documents.TryGetValue(absolutePath, out var source) ? source.Document : null;
@@ -49,32 +50,57 @@ public sealed partial class EditorWindow
             Leaving(path);
             documents[path] = source = new OpenDocument(path, new TextDocument(file.Text), file);
             FileOpened(source);
-            ShowDocument(path, source.Document);
-            source.Decorations = Decorated(source.Document);
-            ApplyKnownDiagnostics(source);
-            DocumentOpened(source);
+            if (!source.IsReleaseNotes)
+            {
+                ShowDocument(path, source.Document);
+                source.Decorations = Decorated(source.Document);
+                ApplyKnownDiagnostics(source);
+                DocumentOpened(source);
+            }
         }
         else
         {
             Leaving(path);
-            (SelectionSet selections, Avalonia.Vector scroll) = EditorTabs.ViewOf(source!);
-            ShowDocument(path, source!.Document, selections, scroll);
+            if (!source!.IsReleaseNotes)
+            {
+                (SelectionSet selections, Avalonia.Vector scroll) = EditorTabs.ViewOf(source);
+                ShowDocument(path, source.Document, selections, scroll);
+            }
         }
-        Editor.IsVisible = true;
+        if (source!.IsReleaseNotes)
+        {
+            ShowReleaseNotes(source);
+        }
+        else
+        {
+            HideReleaseNotes();
+            Editor.IsVisible = true;
+        }
         EditorTabs.Show(source);
         SourcePath = path;
-        // What folds in it as its server answers, bound to this path and document now both stand.
-        if (shown.GetValueOrDefault(source.Document)?.Finder is Shell.Languages.ServerFolds folds)
+        if (!source.IsReleaseNotes)
         {
-            Shell.IdeErrors.Observe(AskServerFoldsAsync(path, source.Document, source.Document.Version, folds));
+            // What folds in it as its server answers, bound to this path and document now both stand.
+            if (shown.GetValueOrDefault(source.Document)?.Finder is Shell.Languages.ServerFolds folds)
+            {
+                Shell.IdeErrors.Observe(AskServerFoldsAsync(path, source.Document, source.Document.Version, folds));
+            }
+            FollowInExplorer();
+            ShowBlameOf(source);
+            Breakpoints.Select(path);
+            EnsureLanguageServerStarted(path);
         }
-        FollowInExplorer();
-        ShowBlameOf(source);
-        Breakpoints.Select(path);
+        else
+        {
+            ShowBlameOf(null);
+        }
         SwitcherFollowsFile(source);
-        Title = $"Wayfarer Wanderer - {path}";
-        Visited(path, source.Document, opened);
-        EnsureLanguageServerStarted(path);
+        Title = source.IsReleaseNotes ? $"Wayfarer Wanderer - {source.Title}" : $"Wayfarer Wanderer - {path}";
+        if (!source.IsReleaseNotes)
+        {
+            Visited(path, source.Document, opened);
+        }
+        ShowWelcomeWhenEmpty();
     }
 
     private void SaveSource()
@@ -89,6 +115,7 @@ public sealed partial class EditorWindow
 
     private void SaveDocument(OpenDocument source)
     {
+        if (!source.HoldsText) return;
         WriteDocument(source);
         if (LanguageClassBridge.Compiles(source.Path)) RefreshLanguageClasses(forceCompile: true);
     }
@@ -235,7 +262,7 @@ public sealed partial class EditorWindow
             () => UnawaitedWork.Observe(PickWorkspaceAsync())) { KeepsMenuOrder = true, Words = ["Open Folder", "Open Project"] });
         Actions.Add(new EditorAction(EditorActions.OpenSource, "Open File…", () => true,
             () => UnawaitedWork.Observe(PickSourceAsync())) { KeepsMenuOrder = true });
-        Actions.Add(new EditorAction(EditorActions.SaveSource, "Save", () => SourcePath != null || inlineDiff?.File is not null,
+        Actions.Add(new EditorAction(EditorActions.SaveSource, "Save", () => ShownFile is { HoldsText: true } || inlineDiff?.File is not null,
             () => UnawaitedWork.Observe(SaveExplicitlyAsync(all: false))));
         Actions.Registry.Add(new Shell.IdeAction(Shell.AppActions.SaveAll, "Save All", "File", _ =>
             UnawaitedWork.Observe(SaveExplicitlyAsync(all: true)))

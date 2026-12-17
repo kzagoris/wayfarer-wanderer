@@ -71,8 +71,8 @@ public sealed partial class EditorWindow
         };
     }
 
-    /// <summary>The Welcome screen shows while no folder and no file is open.</summary>
-    private void ShowWelcomeWhenEmpty() => Welcome.IsVisible = Session is null && !Editor.IsVisible;
+    /// <summary>The Welcome screen shows while no folder and no tab (file or release notes) is open.</summary>
+    private void ShowWelcomeWhenEmpty() => Welcome.IsVisible = Session is null && !Editor.IsVisible && WhatsNewShown is null;
 
     /// <summary>Opens a recent folder, as the Welcome screen and File, Recent Folders do: null once it is opening, else why
     /// not (it is gone), which the Welcome screen says.</summary>
@@ -240,9 +240,9 @@ public sealed partial class EditorWindow
         // Kept as answered, even when nothing changed, so the next start does not ask again.
         store.Update(settings => settings);
         IdeErrors.Write($"First start: {store.Value.Look?.Shown ?? Themes.OwnName}, {store.Value.Theme}, {store.Value.Keymap}");
-        if (Editor.IsVisible)
+        if (WhatsNewShown is not null || Editor.IsVisible)
         {
-            Editor.Focus();
+            FocusEditor();
         }
         else if (Welcome.IsVisible)
         {

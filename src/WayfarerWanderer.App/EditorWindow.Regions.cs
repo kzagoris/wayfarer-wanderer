@@ -169,7 +169,7 @@ public sealed partial class EditorWindow
         {
             return true;
         }
-        if (Editor.IsVisible && Editor.Focus(NavigationMethod.Tab))
+        if (FocusEditor(NavigationMethod.Tab))
         {
             return true;
         }

@@ -194,7 +194,7 @@ public sealed partial class EditorWindow
                     // Why it did not, in the installer's own words where it kept them (Velopack's log on Windows).
                     string? why = expected == OwnVersion.Shown || installer is not { } updater ? null
                         : await Task.Run(() => updater.WhyNotInstalled(expected), cancel);
-                    string said = expected == OwnVersion.Shown ? $"Updated to version {expected}. Help › What's New shows what changed."
+                    string said = expected == OwnVersion.Shown ? $"Wayfarer Wanderer was updated to {expected}."
                         : $"Update to {expected} did not finish{(why is null ? string.Empty : $": {why}")}. Running version {OwnVersion.Shown}.";
                     Watcher.StatusText = said;
                     IdeErrors.Write(said);

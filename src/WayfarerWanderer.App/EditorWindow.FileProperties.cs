@@ -24,7 +24,7 @@ public sealed partial class EditorWindow
         Actions.Registry.Add(new IdeAction(A.FileEncoding, "File Encoding", FileGroup, _ => ShowEncodingMenu()) { WhyNot = Unchangeable });
         Actions.Registry.Add(new IdeAction(A.FileIndentation, "File Indentation", FileGroup, _ => ShowIndentMenu())
         {
-            WhyNot = _ => ShownFile is null ? Refusals.NoFile : null,
+            WhyNot = _ => ShownFile is not { HoldsText: true } ? Refusals.NoFile : null,
             Words = ["Indent Using Tabs", "Indent Using Spaces", "Tab Size"],
         });
         foreach ((string id, bool tabs) in (ReadOnlySpan<(string, bool)>)[(A.ConvertIndentationToTabs, true), (A.ConvertIndentationToSpaces, false)])
@@ -69,7 +69,7 @@ public sealed partial class EditorWindow
 
     /// <summary>Why the file's line separator and encoding cannot change: none is open, or it is read-only.</summary>
     private string? Unchangeable(ActionContext _) =>
-        ShownFile is not { } file ? Refusals.NoFile : file.ReadOnlyWhy;
+        ShownFile is not { HoldsText: true } file ? Refusals.NoFile : file.ReadOnlyWhy;
 
     /// <summary>A menu over a status bar widget, opening upward from its right edge.</summary>
     private static void ShowOver(Control widget, IEnumerable<Control> items)

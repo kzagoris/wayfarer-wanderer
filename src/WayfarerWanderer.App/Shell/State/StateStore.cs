@@ -52,7 +52,8 @@ public sealed class StateStore
         Previews = new(Path.Combine(root, PreviewsFile));
         Updates = new(Path.Combine(root, UpdatesFile));
         // Before this process writes any: a change is written a moment after it is made, and only through this store.
-        UsedBefore = File.Exists(Path.Combine(root, SettingsFile)) || File.Exists(Recent.Path) || Directory.Exists(Path.Combine(root, "workspaces"));
+        UsedBefore = new[] { Path.Combine(root, SettingsFile), Layout.Path, Recent.Path, Updates.Path }.Any(File.Exists)
+            || Directory.Exists(Path.Combine(root, "workspaces"));
     }
 
     /// <summary>Whether an earlier run left state here: a new state folder's first start asks the look first.</summary>

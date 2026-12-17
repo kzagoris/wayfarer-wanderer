@@ -135,7 +135,7 @@ public sealed partial class EditorWindow
         if (EditorTabs.Cycle(step) is { } next)
         {
             OpenSource(next.Path);
-            Editor.Focus();
+            FocusEditor();
         }
     }
 
@@ -324,10 +324,13 @@ public sealed partial class EditorWindow
                     EditorTabs.Add(opened, closed.Index, closed.Pinned);
                     EditorTabs.Remember(opened, SelectionSet.Single(OffsetOf(opened.Text.Snapshot, closed.Caret)), closed.Scroll);
                     OpenSource(closed.Path);
-                    opened.Decorations = Decorated(opened.Document);
-                    DocumentOpened(opened);
+                    if (!opened.IsReleaseNotes)
+                    {
+                        opened.Decorations = Decorated(opened.Document);
+                        DocumentOpened(opened);
+                    }
                 }
-                Editor.Focus();
+                FocusEditor();
                 return null;
             }
             catch (Exception error) when (error is InvalidDataException or IOException or UnauthorizedAccessException)
@@ -344,6 +347,7 @@ public sealed partial class EditorWindow
     /// <summary>Leaves the editor empty once its last tab closes or its folder closes.</summary>
     private void ClearEditor()
     {
+        HideReleaseNotes();
         Editor.Document = new TextDocument();
         Editor.Highlighter = null;
         Editor.IsVisible = false;
@@ -358,12 +362,19 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>Closes every open document and clears the tab strips, the splits joined (switching workspace or closing the
-    /// project).</summary>
-    private void ResetOpenDocuments()
+    /// project). When opening the first folder at startup (<paramref name="keepReleaseNotes"/>), an open What's New tab
+    /// stays open and in front.</summary>
+    private void ResetOpenDocuments(bool keepReleaseNotes = false)
     {
+        List<OpenDocument> keptNotes = keepReleaseNotes ? [.. documents.Values.Where(d => d.IsReleaseNotes)] : [];
+        OpenDocument? keptShown = keepReleaseNotes && ShownFile is { IsReleaseNotes: true } shownNotes ? shownNotes : null;
         JoinSplitsEmptied();
         foreach (OpenDocument open in documents.Values.ToList())
         {
+            if (keptNotes.Contains(open))
+            {
+                continue;
+            }
             if (shown.TryGetValue(open.Document, out Shown? held))
             {
                 RememberFolds(held);
@@ -377,7 +388,18 @@ public sealed partial class EditorWindow
         ClearOutlines();
         EditorTabs.Clear();
         closedTabs.Clear();
-        if (SourcePath is not null)
+        foreach (OpenDocument note in keptNotes)
+        {
+            documents[note.Path] = note;
+            EditorTabs.Add(note);
+        }
+        if (keptShown is not null)
+        {
+            EditorTabs.Show(keptShown);
+            ShowReleaseNotes(keptShown);
+            SourcePath = keptShown.Path;
+        }
+        else if (SourcePath is not null)
         {
             ClearEditor();
         }
@@ -401,7 +423,7 @@ public sealed partial class EditorWindow
             {
                 WorkIn(group);
                 OpenSource(chosen.Document.Path);
-                Editor.Focus();
+                FocusEditor();
             }
         }, under);
     }
@@ -410,6 +432,7 @@ public sealed partial class EditorWindow
     /// open it in, or no file on disk for it to open.</summary>
     private string? WhyNotOpenInNewWindow(OpenDocument? document) =>
         document is null ? "No file is open"
+        : document.IsReleaseNotes ? "Release notes stay in this window"
         : Session is null ? "No folder is open"
         : File.Exists(document.Path) ? null : $"{document.Name} is not on disk yet";
 

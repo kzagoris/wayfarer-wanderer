@@ -111,7 +111,15 @@ public partial class EditorApplication : Application
             // The theme asked first on a new state folder, over the folder the command line names; without one, the folder
             // open as Wayfarer last quit opens again, unless the start asked for a window with nothing open.
             bool firstStart = window.ShowFirstStartOnce();
-            window.ShowWhatsNewOnce();
+            // The notes of a version updated to, once; one an agent started to work in leaves them to the person's next start.
+            if (Mcp.McpProxy.StartedForAgent)
+            {
+                IdeErrors.Write("What's New: started for an agent, so no notes are shown");
+            }
+            else
+            {
+                window.ShowWhatsNewOnce();
+            }
             if (Launch.Folder is { } folder)
             {
                 if (Directory.Exists(folder))

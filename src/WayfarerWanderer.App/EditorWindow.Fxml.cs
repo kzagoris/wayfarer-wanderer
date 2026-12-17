@@ -118,6 +118,8 @@ public sealed partial class EditorWindow
         AddFilePreviews();
         Grid.SetColumnSpan(inlineDiffHost, 3);
         designerLayout.EditorArea.Children.Add(inlineDiffHost);
+        Grid.SetColumn(releaseNotesHost, 2);
+        designerLayout.Area.Children.Add(releaseNotesHost);
         return designerLayout.Area;
     }
 
