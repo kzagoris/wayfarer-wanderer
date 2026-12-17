@@ -35,7 +35,8 @@ public sealed partial class TextMateHighlighter
             return null;
         }
         int which = "([{)]}".IndexOf(text[offset], StringComparison.Ordinal);
-        if (which < 0 || KindAt(text, offset) != TokenKind.Text)
+        int line = text.GetLineFromOffset(offset);
+        if (which < 0 || TooLong(text, line) || KindAt(text, offset) != TokenKind.Text)
         {
             return null;
         }
@@ -44,10 +45,13 @@ public sealed partial class TextMateHighlighter
         char close = ")]}"[which % 3];
         int step = opener ? 1 : -1;
         int depth = 0;
-        int line = text.GetLineFromOffset(offset);
         int reach = far ? FarthestLines : NearLines;
         for (int at = line; at >= 0 && at < table!.Count && Math.Abs(at - line) < reach; at += step)
         {
+            if (TooLong(text, at))
+            {
+                return null;
+            }
             ReadOnlySpan<char> chars = LineChars(text, at, out int lineStart);
             GrammarSpan[] spans = table[at].Spans;
             for (int column = at == line ? offset - lineStart : opener ? 0 : chars.Length - 1; column >= 0 && column < chars.Length; column += step)
@@ -73,6 +77,10 @@ public sealed partial class TextMateHighlighter
             return null;
         }
         int line = text.GetLineFromOffset(caret);
+        if (TooLong(text, line))
+        {
+            return null;
+        }
         ReadOnlySpan<char> chars = LineChars(text, line, out int lineStart);
         int column = caret - lineStart;
         int start = column;
@@ -232,6 +240,10 @@ public sealed partial class TextMateHighlighter
         int last = forward ? Math.Min(farthest, lines.Count - 1) : Math.Max(farthest, 0);
         for (int at = line; forward ? at <= last : at >= last; at += step)
         {
+            if (TooLong(text, at))
+            {
+                return null;
+            }
             ReadOnlySpan<char> chars = LineChars(text, at, out int lineStart);
             GrammarSpan[] spans = lines[at].Spans;
             int column = at == line ? Math.Min(from - lineStart, chars.Length - (forward ? 0 : 1)) : forward ? 0 : chars.Length - 1;
@@ -261,6 +273,10 @@ public sealed partial class TextMateHighlighter
 
     /// <summary>Whether the colours are those of <paramref name="text"/>, every line's read from the line above's.</summary>
     private bool Settled(TextSnapshot text) => table is { Complete: true } && since.Count == 0 && ReferenceEquals(tableText, text);
+
+    /// <summary>Whether a line is past <see cref="LongestLine"/>: it keeps no colours to tell its code from its strings,
+    /// so nothing on it pairs, and a search that comes to it stops rather than read it whole at each caret move.</summary>
+    private static bool TooLong(TextSnapshot text, int line) => text.GetLine(line).Length > LongestLine;
 
     private TokenKind KindAt(TextSnapshot text, int offset)
     {

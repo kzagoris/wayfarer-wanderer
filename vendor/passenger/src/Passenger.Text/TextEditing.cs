@@ -689,8 +689,11 @@ public static class TextEditing
         {
             return null;
         }
+        // With a suffix, a line is commented only where the first suffix after the prefix ends it: one holding two
+        // comments and code between them ("<!-- a --> <b/> <!-- b -->") is not.
         bool commented = filled.All(x => x.Content.AsSpan(x.Indent).StartsWith(prefix, StringComparison.Ordinal)
-            && (suffix is null || x.Content.AsSpan(x.Indent + prefix.Length).TrimEnd().EndsWith(suffix, StringComparison.Ordinal)));
+            && (suffix is null || x.Content.IndexOf(suffix, x.Indent + prefix.Length, StringComparison.Ordinal) is var ends
+                && ends >= 0 && ends + suffix.Length == x.Content.AsSpan().TrimEnd().Length));
         if (add == commented)
         {
             return null;
@@ -719,10 +722,11 @@ public static class TextEditing
             int column = filled.Min(x => x.Indent);
             foreach ((LineSpan line, string content, _) in filled)
             {
-                edits.Add(new TextEdit(line.Start + column, 0, suffix is null ? prefix + " " : prefix));
+                // A space inside each mark, as uncommenting takes one off each, so the two go back and forth.
+                edits.Add(new TextEdit(line.Start + column, 0, prefix + " "));
                 if (suffix is not null)
                 {
-                    edits.Add(new TextEdit(line.Start + content.AsSpan().TrimEnd().Length, 0, suffix));
+                    edits.Add(new TextEdit(line.Start + content.AsSpan().TrimEnd().Length, 0, " " + suffix));
                 }
             }
         }
@@ -797,7 +801,7 @@ public static class TextEditing
     private static bool Meet(TextEdit made, TextEdit edit) => made.Start <= edit.Start ? edit.Start < made.End : made.Start < edit.End;
 
     /// <summary>The block comment a selection is, or lies in: the nearest start at or before it with no end between, and
-    /// the first end at or after it.</summary>
+    /// the first end after that start, which must be at or after the selection's end.</summary>
     private static TextRange? Enclosing(string text, Selection s, string start, string end)
     {
         if (text.Length == 0)
@@ -812,13 +816,9 @@ public static class TextEditing
         {
             return null;
         }
+        // The comment ends at the first end after its start: one running from a comment to another is in neither.
         int ended = text.IndexOf(end, opened + start.Length, StringComparison.Ordinal);
-        if (ended < 0 || ended + end.Length <= from)
-        {
-            return null;
-        }
-        int closed = text.IndexOf(end, Math.Max(opened + start.Length, to - end.Length), StringComparison.Ordinal);
-        return closed < 0 || closed + end.Length < to ? null : TextRange.FromBounds(opened, closed + end.Length);
+        return ended < 0 || ended + end.Length <= from || ended + end.Length < to ? null : TextRange.FromBounds(opened, ended + end.Length);
     }
 
     /// <summary>What Copy puts on the clipboard: the selections' text, or with nothing selected the

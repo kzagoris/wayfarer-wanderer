@@ -4,10 +4,13 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
 using Passenger.Editor;
+using Passenger.Core;
 using Passenger.Text;
+using Passenger.Vcs;
 using SkiaSharp;
 using WayfarerWanderer.App;
 using WayfarerWanderer.App.Shell.Languages;
+using WayfarerWanderer.App.Shell.Vcs;
 
 namespace WayfarerWanderer.Tests;
 
@@ -96,8 +99,11 @@ public sealed class SyntaxColourTests
     [InlineData("theme.scss", "$gap: 4px; // note", "// note", TokenKind.Comment)]
     [InlineData("theme.scss", "/// @param {Number} $n\n@mixin pad($n) { padding: $n; }", "/// @param", TokenKind.Comment)]
     [InlineData("theme.scss", "@import 'base';", "@import", TokenKind.Keyword)]
+    [InlineData("theme.scss", "@import 'base';", "'base'", TokenKind.String)]
     [InlineData("theme.less", "@gap: 4px; // note", "@gap", TokenKind.Field)]
     [InlineData("theme.less", "@gap: 4px; // note", "// note", TokenKind.Comment)]
+    [InlineData("theme.less", "@import 'base';", "@import", TokenKind.Keyword)]
+    [InlineData("theme.less", "@import 'base';", "'base'", TokenKind.String)]
     [InlineData("app.js", "const name = 'demo'; // note", "const", TokenKind.Keyword)]
     [InlineData("app.js", "const name = 'demo'; // note", "'demo'", TokenKind.String)]
     [InlineData("app.js", "const name = 'demo'; // note", "// note", TokenKind.Comment)]
@@ -120,12 +126,13 @@ public sealed class SyntaxColourTests
         Assert.Contains(spans, span => span.Kind == kind && span.Start <= start && span.End >= start + needle.Length);
     }
 
-    /// <summary>HTML's style and script in CSS's and JavaScript's colours, and Markdown's fences and HTML in theirs.</summary>
+    /// <summary>HTML's style and script in CSS's and JavaScript's colours, an event attribute's script too (a style
+    /// attribute's value stays a value, as upstream's grammar leaves it), and Markdown's fences and HTML in theirs.</summary>
     [Theory]
     [InlineData("index.html", "<style>\np { color: red; }\n</style>\n<script>\nconst n = 'x'; // note\n</script>\n<p>done</p>",
         new[] { "color", "const", "'x'", "// note", "p>done" }, new[] { TokenKind.Keyword, TokenKind.Keyword, TokenKind.String, TokenKind.Comment, TokenKind.Tag })]
     [InlineData("index.html", "<div style=\"color: red\" onclick=\"go(1)\"><script type=\"module\">\nimport x from 'y';\n</script></div>",
-        new[] { "import", "'y'", "div" }, new[] { TokenKind.Keyword, TokenKind.String, TokenKind.Tag })]
+        new[] { "color", "go", "1", "import", "'y'", "div" }, new[] { TokenKind.AttributeValue, TokenKind.Method, TokenKind.Number, TokenKind.Keyword, TokenKind.String, TokenKind.Tag })]
     [InlineData("README.md", "```sql\nSELECT 1 -- one\n```\n\n```js\nconst a = 'x';\n```\n\n```css\np { color: red }\n```\n\n```dockerfile\nFROM alpine\n```\n\nSome <b>bold</b> words.",
         new[] { "SELECT", "-- one", "const", "'x'", "color", "FROM", "b>bold" }, new[] { TokenKind.Keyword, TokenKind.Comment, TokenKind.Keyword, TokenKind.String, TokenKind.Keyword, TokenKind.Keyword, TokenKind.Tag })]
     [InlineData("README.md", "```html\n<p class=\"x\"><script>let y = 2;</script></p>\n```\n\n```ts\nlet t: number = 1;\n```",
@@ -178,10 +185,144 @@ public sealed class SyntaxColourTests
     [InlineData("tsx", "typescriptreact")]
     [InlineData("sql", "sql")]
     [InlineData("scss", "scss")]
-    [InlineData("docker", "dockerfile")]
     [InlineData("dockerfile", "dockerfile")]
     [InlineData("xhtml", "xml")]
     public void FencesAndCardsNameTheseLanguages(string info, string id) => Assert.Equal(id, QuickDocSyntax.LanguageOf(info)?.Id);
+
+    /// <summary>A fence's word colours its block in the Markdown editor exactly where it does in the preview and the
+    /// documentation cards.</summary>
+    [Theory]
+    [InlineData("javascript", "const a = 1;", "const")]
+    [InlineData("node", "const a = 1;", "const")]
+    [InlineData("typescript", "let t = 1;", "let")]
+    [InlineData("dockerfile", "FROM alpine", "FROM")]
+    [InlineData("docker", "FROM alpine", "FROM")]
+    [InlineData("containerfile", "FROM alpine", "FROM")]
+    public async Task MarkdownSourceColoursAFenceAsThePreviewDoes(string info, string code, string keyword)
+    {
+        string text = $"Text\n\n```{info}\n{code}\n```\n";
+        TextDocument document = new(text);
+        using var highlighter = Assert.IsType<TextMateHighlighter>(Highlighters.ForPath("README.md", document));
+        await WaitForColours(highlighter, document.Snapshot);
+        int start = text.IndexOf(keyword, StringComparison.Ordinal);
+        bool coloured = highlighter.GetSpans(document.Snapshot, 0, text.Length)
+            .Any(span => span.Kind == TokenKind.Keyword && span.Start <= start && span.End >= start + keyword.Length);
+        Assert.Equal(QuickDocSyntax.LanguageOf(info) is not null, coloured);
+        Assert.Equal(QuickDocSyntax.LanguageOf(info) is not null, QuickDocSyntax.Tokenize(code, QuickDocSyntax.LanguageOf(info))
+            .Any(span => span.Kind == TokenKind.Keyword && span.Start == code.IndexOf(keyword, StringComparison.Ordinal)));
+    }
+
+    /// <summary>Block Comment takes off the comment a selection is or lies in, its own ends and no others: a selection
+    /// running from one comment to another is wrapped whole, and a caret in the first takes off only the first.</summary>
+    [Theory]
+    [InlineData("Main.java", "/* first */ int x; /* last */")]
+    [InlineData("V1__init.sql", "/* first */ DELETE FROM users; /* last */")]
+    [InlineData("styles.css", "/* first */ p { color: red; } /* last */")]
+    [InlineData("index.html", "<!-- first --> <b/> <!-- last -->")]
+    public void BlockCommentTakesOffItsOwnEnds(string path, string text)
+    {
+        (string start, string end) = Assert.NotNull(Language.ForPath(path).BlockComment);
+        Assert.Equal(start + text + end, Applied(text, TextEditing.ToggleBlockComment(new TextDocument(text).Snapshot,
+            SelectionSet.Single(new Selection(0, text.Length)), start, end)));
+        int first = text.IndexOf("first", StringComparison.Ordinal);
+        Assert.Equal("first" + text[(text.IndexOf(end, StringComparison.Ordinal) + end.Length)..],
+            Applied(text, TextEditing.ToggleBlockComment(new TextDocument(text).Snapshot, SelectionSet.Single(first + 2), start, end)));
+    }
+
+    /// <summary>Line Comment with a block comment's marks (CSS's, HTML's) takes off just what it put on, whatever each
+    /// line's indent.</summary>
+    [Theory]
+    [InlineData("styles.css", "p {\n  color:red;\n    margin: 0;\n}")]
+    [InlineData("styles.css", "  p {\n\tcolor:red;\n  }")]
+    [InlineData("index.html", "<div>\n  <p>text</p>\n</div>")]
+    public void LineCommentWithBlockMarksGoesBothWays(string path, string text)
+    {
+        (string start, string end) = Assert.NotNull(Language.ForPath(path).BlockComment);
+        TextDocument document = new(text);
+        SelectionSet all = SelectionSet.Single(new Selection(0, text.Length));
+        EditPlan commented = TextEditing.ToggleLineComment(document.Snapshot, all, start, end) ?? throw new InvalidOperationException("Nothing commented");
+        document.Edit(commented.Edits, all, commented.Selections);
+        Assert.All(document.Snapshot.ToString().Split('\n'), line =>
+        {
+            Assert.StartsWith(start + " ", line.TrimStart(), StringComparison.Ordinal);
+            Assert.EndsWith(" " + end, line, StringComparison.Ordinal);
+        });
+        EditPlan uncommented = TextEditing.ToggleLineComment(document.Snapshot, commented.Selections, start, end) ?? throw new InvalidOperationException("Nothing uncommented");
+        document.Edit(uncommented.Edits, commented.Selections, uncommented.Selections);
+        Assert.Equal(text, document.Snapshot.ToString());
+    }
+
+    /// <summary>A line opening with one comment and closing with another is not one comment: Line Comment comments it,
+    /// rather than baring the code between the two.</summary>
+    [Theory]
+    [InlineData("index.html", "<!-- a --> <b/> <!-- b -->")]
+    [InlineData("styles.css", "  /* a */ p { color: red; } /* b */")]
+    public void LineCommentCommentsALineBetweenTwoComments(string path, string text)
+    {
+        (string start, string end) = Assert.NotNull(Language.ForPath(path).BlockComment);
+        int indent = text.Length - text.TrimStart().Length;
+        Assert.Equal(text[..indent] + start + " " + text[indent..] + " " + end,
+            Applied(text, TextEditing.ToggleLineComment(new TextDocument(text).Snapshot, SelectionSet.Single(indent + 1), start, end)));
+    }
+
+    private static string Applied(string text, EditPlan? plan)
+    {
+        TextDocument document = new(text);
+        EditPlan made = plan ?? throw new InvalidOperationException("No edit");
+        document.Edit(made.Edits, SelectionSet.Single(0), made.Selections);
+        return document.Snapshot.ToString();
+    }
+
+    /// <summary>The panes of a diff and of a merge comment with their file's marks, none where its language has none.</summary>
+    [AvaloniaTheory]
+    [InlineData("V1__init.sql", "--", "/*", "*/")]
+    [InlineData("index.html", null, "<!--", "-->")]
+    [InlineData("Dockerfile", "#", null, null)]
+    [InlineData("Main.java", "//", "/*", "*/")]
+    public void DiffAndMergePanesCommentWithTheirLanguagesMarks(string path, string? line, string? start, string? end)
+    {
+        DiffPanes panes = new(() => DiffHighlighting.Words, _ => { }, _ => { }, () => false);
+        TextDocument mine = new("one\ntwo\n");
+        DiffView diff = panes.ForFile(path, FileDiff.Compare("one\n", mine.Snapshot), mine, null, ("Left", "Right"), path, path);
+        ConflictSides sides = new(Words.Verbatim("Merging"), null, null, Words.Verbatim("Left"), Words.Verbatim("Right"), false);
+        MergeView merge = panes.ForMerge(new MergeTexts(path, "one\n", "one\ntwo\n", "one\nthree\n", sides), path);
+        (string, string)? block = start is null ? null : (start, end!);
+        Assert.All((CodeEditor[])[diff.Left, diff.Right, merge.Left, merge.Result, merge.Right], pane =>
+        {
+            Assert.Equal(line, pane.LineCommentPrefix);
+            Assert.Equal(block, pane.BlockComment);
+        });
+    }
+
+    /// <summary>A line too long to colour has no colours to tell its code from its strings, so a bracket or a tag on it
+    /// pairs with nothing, and a search for another's pair stops there rather than reading it.</summary>
+    [Fact]
+    public async Task BracketsAndTagsOnLinesTooLongToColourPairWithNothing()
+    {
+        string minified = "f(\"(\"," + new string('x', 30_000) + ")";
+        string script = "go(\n" + minified + "\n)";
+        TextDocument js = new(script);
+        using (var highlighter = Assert.IsType<TextMateHighlighter>(Highlighters.ForPath("app.js", js)))
+        {
+            await WaitForColours(highlighter, js.Snapshot);
+            int longStart = js.Snapshot.GetLineStart(1);
+            Assert.Null(highlighter.PairAt(js.Snapshot, longStart + 1));
+            Assert.Null(highlighter.PairAt(js.Snapshot, longStart + 3, far: true));
+            Assert.Null(highlighter.PairAt(js.Snapshot, script.Length - 1, far: true));
+            long read = highlighter.LinesPaired;
+            Assert.Null(highlighter.PairAt(js.Snapshot, 2, far: true));
+            Assert.True(highlighter.LinesPaired - read <= 1, $"{highlighter.LinesPaired - read} lines read");
+        }
+
+        string page = "<div>\n<p>" + new string('x', 30_000) + "</p>\n</div>";
+        TextDocument html = new(page);
+        using var tags = Assert.IsType<TextMateHighlighter>(Highlighters.ForPath("index.html", html));
+        await WaitForColours(tags, html.Snapshot);
+        Assert.Null(tags.TagPairAt(html.Snapshot, html.Snapshot.GetLineStart(1) + 1, far: true));
+        long before = tags.LinesPaired;
+        Assert.Null(tags.TagPairAt(html.Snapshot, 1, far: true));
+        Assert.True(tags.LinesPaired - before <= 1, $"{tags.LinesPaired - before} lines read");
+    }
 
     [Theory]
     [InlineData("Demo.java")]

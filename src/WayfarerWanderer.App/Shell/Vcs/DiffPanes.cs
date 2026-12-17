@@ -83,6 +83,9 @@ public sealed class DiffPanes(Func<DiffHighlighting> chosen, Action<DiffHighligh
     {
         Languages.Language language = Languages.Language.ForPath(open?.Path ?? path);
         ThemeLanguages.Follow(pane, language.Id);
+        // Its comment marks too, null where it has none, not the editor's C-style ones.
+        pane.LineCommentPrefix = language.LineComment;
+        pane.BlockComment = language.BlockComment;
         if (Languages.Highlighters.For(language, pane.Document) is { } colours)
         {
             pane.Highlighter = colours;

@@ -29,9 +29,9 @@ public static class QuickDocSyntax
             "kotlin" or "kt" or "kts" => "code.kt",
             "groovy" or "gradle" => "code.groovy",
             "xml" or "xhtml" or "svg" or "pom" => "code.xml",
-            "javascript" or "node" => "code.js",
+            // Only words Markdown's own grammar takes for these, so a fence is coloured in the editor as in a preview.
+            "javascript" => "code.js",
             "typescript" => "code.ts",
-            "docker" or "containerfile" => "code.dockerfile",
             "json" or "jsonc" => "code.json",
             "yaml" or "yml" => "code.yaml",
             "properties" or "ini" => "code.properties",
