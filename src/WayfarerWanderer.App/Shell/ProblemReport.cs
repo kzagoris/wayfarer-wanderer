@@ -112,7 +112,7 @@ public sealed record ReportFacts(string Version, string System, string Processor
         static string Named(Architecture architecture) => architecture.ToString().ToLowerInvariant();
     }
 
-    /// <summary>The facts with nothing private in them (<see cref="ReportPrivacy.Masked"/>): a theme's name from a person's
+    /// <summary>The facts with nothing private in them (<see cref="ReportPrivacy.Masked(string)"/>): a theme's name from a person's
     /// folder, the log's path in their home.</summary>
     public ReportFacts Masked(ReportPrivacy privacy) => new(privacy.Masked(Version), privacy.Masked(System), privacy.Masked(Processor),
         privacy.Masked(Runtime), privacy.Masked(Theme), privacy.Masked(Log));
