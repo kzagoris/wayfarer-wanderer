@@ -472,6 +472,7 @@ public sealed partial class SettingsDialog : IdeWindow
         Add(Declared.ParameterHints);
         Add(Declared.TypeHints);
         Add(Declared.ShowUsageCounts);
+        Add(Declared.MarkFixes);
         Add(Declared.DiagnosticsDelay);
         Add(Declared.ProblemsHeldUntil);
         Add(Declared.EditedLineDiagnosticsDelay);

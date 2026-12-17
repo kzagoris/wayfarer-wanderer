@@ -32,6 +32,9 @@ public sealed partial class EditorWindow
     /// <summary>The editor's change bars, at the gutter's right.</summary>
     private ChangeColumn? changeBars;
 
+    /// <summary>The editor's bookmarks column, whose strip the light bulb stands over.</summary>
+    private Shell.Navigation.BookmarkColumn? bookmarksColumn;
+
     /// <summary>The Conflicts dialog while it is open.</summary>
     public ConflictsDialog? ConflictsWindow => conflictsDialog;
 
@@ -96,7 +99,8 @@ public sealed partial class EditorWindow
                 IdeErrors.Observe(ShowBlamedCommitAsync(document, line));
             }
         };
-        Editor.SetGutterColumns([Blame, new Shell.Navigation.BookmarkColumn(Editor), Breakpoints, RunMarks], [changeBars]);
+        bookmarksColumn = new Shell.Navigation.BookmarkColumn(Editor);
+        Editor.SetGutterColumns([Blame, bookmarksColumn, Breakpoints, RunMarks], [changeBars]);
     }
 
     /// <summary>The open file the editor shows, if any.</summary>

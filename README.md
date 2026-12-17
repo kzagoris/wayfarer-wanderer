@@ -125,7 +125,10 @@ so, and **Generate Sources** has your build write them. A module whose build fil
 the rest of the project stays open and readable. The Problems tool window groups them by file (worst severity first) with
 Expand All, Collapse All, and a filter that opens matching files, and the status bar
 shows the open file's error and warning counts. Hover over a problem to see the server's preferred fix, or press
-<kbd>Alt</kbd>+<kbd>Enter</kbd> for every fix at the caret. A fix within the file is applied as one undo step. A fix
+<kbd>Alt</kbd>+<kbd>Enter</kbd> for every fix at the caret. A light bulb stands in the gutter beside the caret's line where
+one is offered — lit where it fixes a problem there, a quiet outline where there are refactorings alone — and clicking
+it opens that same list; **Settings › Editor › Analysis and Hints › Show a light bulb beside the caret's line** leaves
+it lit for fixes only, or never shows it. A fix within the file is applied as one undo step. A fix
 that changes another file, creates a class, or runs a server command first shows a preview listing each file it will
 touch (modified, created, renamed or deleted); **Apply** writes them all as one undoable change, and Undo takes the
 whole set back. The previewed files are checked again before anything is written — a file changed while the preview

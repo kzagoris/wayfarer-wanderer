@@ -221,9 +221,53 @@ public sealed partial class EditorWindow
         {
             return;
         }
+        DropLightBulbForList();
         CloseCompletion();
         CloseHintCard();
         CloseQuickDoc();
+        if (QuickFixAsk() is not { } ask)
+        {
+            LightBulbListEnded();
+            return;
+        }
+        (TextDocument document, TextRange range, IReadOnlyList<Marker> problems, int caret) = (ask.Document, ask.Range, ask.Problems, ask.Caret);
+        IReadOnlyList<QuickFix> fixes;
+        try
+        {
+            fixes = await QuickFixesAsync(path, document, range, problems, startServer: true, semanticLifetime.Token);
+        }
+        catch (Exception error) when (error is OperationCanceledException or IOException or InvalidOperationException or JsonException or TimeoutException)
+        {
+            StatusText = "No context actions: " + error.Message;
+            LightBulbListEnded();
+            return;
+        }
+        if (SourcePath != path || !ReferenceEquals(Editor.Document, document) || Editor.Selections.Primary.Caret != caret)
+        {
+            LightBulbListEnded();
+            return;
+        }
+        if (fixes.Count == 0)
+        {
+            StatusText = AssistFor(path) is null && Language(path) is not null && !SemanticAvailable()
+                ? "Context actions are available once the folder is trusted and its project read"
+                : "No context actions here";
+            ForgetLightBulbAsk();
+            LightBulbListEnded();
+            return;
+        }
+        ShowQuickFixList(fixes, caret);
+    }
+
+    /// <summary>What Show Context Actions asks for: the file shown and, over the caret's selection, the problems at the
+    /// caret or, where it is on none, those of its line, worst first: the one place that decides them, the light bulb
+    /// asking it as the list does.</summary>
+    private (string Path, TextDocument Document, TextRange Range, IReadOnlyList<Marker> Problems, int Caret)? QuickFixAsk()
+    {
+        if (SourcePath is not { } path || !Editor.IsVisible)
+        {
+            return null;
+        }
         TextDocument document = Editor.Document;
         Selection selection = Editor.Selections.Primary;
         int caret = selection.Caret;
@@ -234,33 +278,13 @@ public sealed partial class EditorWindow
             problems = Worst(Editor.Markers.Where(m => m.Range.Start <= line.End && m.Range.End >= line.Start));
         }
         TextRange range = TextRange.FromBounds(Math.Min(selection.Anchor, selection.Caret), Math.Max(selection.Anchor, selection.Caret));
-        IReadOnlyList<QuickFix> fixes;
-        try
-        {
-            fixes = await QuickFixesAsync(path, document, range, problems, startServer: true, semanticLifetime.Token);
-        }
-        catch (Exception error) when (error is OperationCanceledException or IOException or InvalidOperationException or JsonException or TimeoutException)
-        {
-            StatusText = "No context actions: " + error.Message;
-            return;
-        }
-        if (SourcePath != path || !ReferenceEquals(Editor.Document, document) || Editor.Selections.Primary.Caret != caret)
-        {
-            return;
-        }
-        if (fixes.Count == 0)
-        {
-            StatusText = AssistFor(path) is null && Language(path) is not null && !SemanticAvailable()
-                ? "Context actions are available once the folder is trusted and its project read"
-                : "No context actions here";
-            return;
-        }
-        ShowQuickFixList(fixes, caret);
+        return (path, document, range, problems, caret);
     }
 
     /// <summary>The fixes listed under the line of <paramref name="at"/>, the one chosen applied.</summary>
     private void ShowQuickFixList(IReadOnlyList<QuickFix> fixes, int at)
     {
+        DropLightBulbForList();
         CloseQuickDoc();
         Point point = Editor.PointOf(Math.Min(at, Editor.Document.Snapshot.Length));
         Point? under = Editor.TranslatePoint(new Point(point.X, point.Y + Editor.LineHeight + 2), this);
@@ -275,6 +299,7 @@ public sealed partial class EditorWindow
             {
                 Editor.Focus();
             }
+            LightBulbListEnded();
         }, under);
     }
 

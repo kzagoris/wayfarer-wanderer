@@ -151,6 +151,10 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     /// language server is already running, and a count is kept until the file changes.</summary>
     public bool ShowUsageCounts { get; init; } = true;
 
+    /// <summary>The light bulb in the gutter beside the caret's line where Show Context Actions lists something: wherever
+    /// it does, at first; only where it lists a fix; or never.</summary>
+    public FixesMarked MarkFixes { get; init; }
+
     /// <summary>How long typing pauses, in milliseconds, before new errors and warnings from the language server show in the
     /// file typed in; those it no longer finds clear at once. 0 shows them as they come.</summary>
     public int DiagnosticsDelay { get; init; } = DefaultDiagnosticsDelay;
@@ -789,6 +793,14 @@ public enum MiddleClick
 {
     Gesture,
     Autoscroll,
+}
+
+/// <summary>The lines the light bulb stands beside, in the order Settings lists them.</summary>
+public enum FixesMarked
+{
+    FixesAndRefactorings,
+    Fixes,
+    Never,
 }
 
 /// <summary>When the sound cues play, in the order Settings lists them.</summary>

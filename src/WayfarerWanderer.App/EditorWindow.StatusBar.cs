@@ -253,6 +253,7 @@ public sealed partial class EditorWindow
         UsagesFollowFile();
         SelectionFollowFile();
         SignpostsFollowFile();
+        LightBulbFollowFile();
         DiagnosticsFollowFile();
         RunMarksFollowFile();
     }
@@ -372,6 +373,7 @@ public sealed partial class EditorWindow
         HintsWhenServerChanged();
         UsagesWhenServerChanged();
         SignpostsWhenServerChanged();
+        LightBulbWhenServerChanged();
     }
 
     /// <summary>The read-only lock clicked: asked, the file made writable and editable.</summary>

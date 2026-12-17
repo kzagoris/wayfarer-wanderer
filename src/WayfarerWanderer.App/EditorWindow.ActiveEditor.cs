@@ -130,6 +130,7 @@ public sealed partial class EditorWindow
             AskHintsNow();
         }
         FollowUsageCounts(next);
+        FollowLightBulb(next);
         if (before is not null)
         {
             FollowViewSettings(before, next);

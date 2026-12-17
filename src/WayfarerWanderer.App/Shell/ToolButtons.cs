@@ -36,6 +36,17 @@ public static class ToolButtons
         return Clicks(Tip(button, tip), run);
     }
 
+    /// <summary>A glyph's button that asks for one of the window's actions, its tip naming the action's keys, the keys left
+    /// where they are: the gutter's mark of fixes at the caret's line, whose icon says which it has.</summary>
+    public static Button Small(string action, RowIcon icon, string tip, Action<string> request)
+    {
+        Button button = new() { Classes = { StyleClasses.Small }, Content = icon, Focusable = false };
+        button.Name = action;
+        ActionTips.Set(button, action, tip);
+        ActionButtons.Mark(button, action);
+        return Clicks(button, () => request(action));
+    }
+
     /// <summary>Makes a button declared elsewhere (a window's XAML, one of a kind of its own that opens its menu) a
     /// toolbar's icon button, <paramref name="mark"/> a class its icon takes (the title bar's Run in its own colour).
     /// <paramref name="keys"/> keeps it where Tab reaches it, as a bar the keys go through has its buttons (the title

@@ -242,6 +242,12 @@ public static class Declared
             + "or a method that can be implemented or overridden, how many implementations it has. Only declarations near what is on screen are "
             + "counted, only while the file's language server is already running, and a count is kept until the file changes. Clicking a count lists its usages or implementations."));
 
+    public static readonly ChoiceSetting<FixesMarked> MarkFixes = new(s => s.MarkFixes, (s, v) => s with { MarkFixes = v },
+        [(FixesMarked.FixesAndRefactorings, "For fixes and refactorings"), (FixesMarked.Fixes, "For fixes only"), (FixesMarked.Never, "Never")],
+        new(D.AnalysisPage, "Show a light bulb beside the caret's line", "light bulb bulb gutter caret line fixes refactorings context actions quick fix intention lightbulb java kotlin",
+            "A bulb in the gutter beside the caret's line where Show Context Actions lists something: lit where one fixes a problem there, "
+            + "a quiet outline where there are refactorings alone, or only where it lists a fix, or never. Clicking it opens that list."));
+
     public static readonly NumberSetting DiagnosticsDelay = new(s => s.DiagnosticsDelay, (s, v) => s with { DiagnosticsDelay = (int)Math.Round(v) }, 0, 5000, 100,
         new(D.AnalysisPage, "Error highlighting delay", "errors warnings diagnostics problems squiggles underline red wavy highlighting typing pause delay wait debounce autoreparse java kotlin",
             "How long typing must pause before new errors and warnings are underlined in the file you are typing in. "

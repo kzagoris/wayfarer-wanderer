@@ -72,6 +72,7 @@ public sealed class SettingsPreview : IDisposable
         PostfixCompletion = Shown(from.PostfixCompletion, to.PostfixCompletion, saved.PostfixCompletion),
         PostfixInCompletion = Shown(from.PostfixInCompletion, to.PostfixInCompletion, saved.PostfixInCompletion),
         TypeHints = Shown(from.TypeHints, to.TypeHints, saved.TypeHints),
+        MarkFixes = Shown(from.MarkFixes, to.MarkFixes, saved.MarkFixes),
         ProblemsAtLineEnd = Shown(from.ProblemsAtLineEnd, to.ProblemsAtLineEnd, saved.ProblemsAtLineEnd),
         ProblemsAtLineEndOpacity = Shown(from.ProblemsAtLineEndOpacity, to.ProblemsAtLineEndOpacity, saved.ProblemsAtLineEndOpacity),
         SoftWrap = Shown(from.SoftWrap, to.SoftWrap, saved.SoftWrap),

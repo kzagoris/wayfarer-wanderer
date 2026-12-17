@@ -105,6 +105,7 @@ public sealed partial class EditorWindow : Window
         AddProblemNavigation();
         AddEditedLineHold();
         AddQuickFixes();
+        AddLightBulb();
         AddRefactorings();
         AddReformat();
         AddCodeStructure();

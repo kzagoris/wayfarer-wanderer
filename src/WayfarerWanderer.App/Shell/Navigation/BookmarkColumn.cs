@@ -8,11 +8,12 @@ namespace WayfarerWanderer.App.Shell.Navigation;
 
 /// <summary>The gutter's bookmarks, left of the line numbers: a ribbon on each line the editor's decorations bookmark, a
 /// numbered one's digit in its place, read for the lines on screen. A press on it is the gutter's. A resting split's editor
-/// has one of its own, reading the same decorations, which every editor of a file shares.</summary>
+/// has one of its own, reading the same decorations, which every editor of a file shares. The light bulb of fixes at the
+/// caret's line stands over its strip.</summary>
 public sealed class BookmarkColumn(CodeEditor editor) : IGutterColumn
 {
     /// <summary>Its strip, the numbers' margin.</summary>
-    private const double StripWidth = 14;
+    public const double StripWidth = 14;
 
     /// <summary>Never raised: its width stays, and the editor draws its decorations again as they are set.</summary>
     public event EventHandler? Changed

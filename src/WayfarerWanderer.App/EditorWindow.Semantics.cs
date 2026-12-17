@@ -715,6 +715,7 @@ public sealed partial class EditorWindow
         }
         CloseQuickDoc();
         Completion.Show(shown, Editor.PointOf(session.WordStart), Editor.LineHeight, snapshot.GetText(session.WordStart, caret - session.WordStart));
+        LightBulbCompleting(true);
     }
 
     /// <summary>Keeps the open list under its word as the view scrolls or rows come above it (a declaration's usages), and
@@ -732,6 +733,7 @@ public sealed partial class EditorWindow
         completionAsk?.Cancel();
         completing = null;
         completionPopup?.Close();
+        LightBulbCompleting(false);
     }
 
     /// <summary>Takes a suggestion into the text: resolved first when the server holds back its extra edits (JDT LS adds a
