@@ -119,7 +119,8 @@ public static class CompletionModel
     }
 
     /// <summary>The choices that match what was typed of the word, best first: the word's start in its own case, then
-    /// in any case, then its humps (<c>sout</c>, <c>gS</c> for <c>getSize</c>), then anywhere; the server's order breaks ties.</summary>
+    /// in any case, then its humps (<c>sout</c>, <c>gS</c> for <c>getSize</c>), then anywhere; the server's order breaks
+    /// ties, and a shorter name breaks a tie of equal server rank.</summary>
     public static IReadOnlyList<CompletionChoice> Narrow(IReadOnlyList<CompletionChoice> choices, string typed)
     {
         if (typed.Length == 0)
@@ -131,6 +132,7 @@ public static class CompletionModel
             .Where(pair => pair.rank >= 0)
             .OrderBy(pair => pair.rank)
             .ThenBy(pair => pair.choice.Sort, StringComparer.Ordinal)
+            .ThenBy(pair => pair.choice.Filter.Length)
             .ThenBy(pair => pair.choice.Index)
             .Select(pair => pair.choice)];
     }

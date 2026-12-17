@@ -101,6 +101,13 @@ public sealed class CompletionTests
         Assert.Equal("toString", CompletionModel.Narrow(choices, "tS")[0].Label);
         Assert.Empty(CompletionModel.Narrow(choices, "xyz"));
         Assert.Equal(6, CompletionModel.Narrow(choices, "").Count);
+
+        // When the server gives equal sortText (e.g. JDT LS ordering java.awt before java.lang), the shorter name wins.
+        var tied = CompletionModel.Parse(Json("""
+            [ { "label": "SystemColor - java.awt", "sortText": "999999180", "filterText": "SystemColor" },
+              { "label": "System - java.lang", "sortText": "999999180", "filterText": "System" } ]
+            """), out _);
+        Assert.Equal(["System - java.lang", "SystemColor - java.awt"], CompletionModel.Narrow(tied, "Sys").Select(c => c.Label));
     }
 
     [Fact]
@@ -245,7 +252,7 @@ public sealed class CompletionTests
             // A word typed opens the list by itself, and Enter takes the first match.
             window.KeyTextInput("Sys");
             await UntilAsync(() => window.Completion.Shown.Any(c => c.Label.StartsWith("System ", StringComparison.Ordinal)), "System was never suggested.");
-            Assert.StartsWith("System", window.Completion.Selected!.Label, StringComparison.Ordinal);
+            Assert.StartsWith("System ", window.Completion.Selected!.Label, StringComparison.Ordinal);
             // The list opens under the word, its names starting where the word starts.
             Avalonia.Point word = window.Editor.PointOf(window.Editor.Selections.Primary.Caret - 3);
             Avalonia.Rect place = window.Completion.Place!.Value;
