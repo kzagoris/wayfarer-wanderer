@@ -15,6 +15,9 @@ namespace WayfarerWanderer.App;
 /// question alone.</summary>
 public sealed partial class EditorWindow
 {
+    /// <summary>Optional per-window override for <see cref="Mcp.WayfarerTools.ServerLimit"/> (used by tests).</summary>
+    internal TimeSpan? AgentServerLimit { get; set; }
+
     /// <summary>Java's or Kotlin's for a file's extension, else null.</summary>
     internal static string? AgentLanguageOf(string path) => Language(path);
 
@@ -73,7 +76,33 @@ public sealed partial class EditorWindow
         {
             throw new InvalidOperationException(missing.Message);
         }
-        await client.WaitUntilReadyAsync(cancel);
+        if (!client.IsReady)
+        {
+            string name = language == "kotlin" ? "Kotlin" : "Java";
+            int done = 0;
+            void SayImporting()
+            {
+                if (Volatile.Read(ref done) == 0 && !client.IsReady)
+                {
+                    say(StillImporting(name, client.Status));
+                }
+            }
+            SayImporting();
+            client.StatusChanged += SayImporting;
+            try
+            {
+                await client.WaitUntilReadyAsync(cancel);
+            }
+            catch (TimeoutException) when (!client.IsReady)
+            {
+                throw new InvalidOperationException($"{StillImporting(name, client.Status)}: ask again in a while");
+            }
+            finally
+            {
+                Volatile.Write(ref done, 1);
+                client.StatusChanged -= SayImporting;
+            }
+        }
         if (language == "java")
         {
             // The Kotlin classes Java resolves Kotlin by, compiled and handed to JDT LS: one refresh may queue another.
@@ -157,13 +186,17 @@ public sealed partial class EditorWindow
         return [.. saved, .. mains];
     }
 
+    internal static string StillImporting(string languageName, string? status) =>
+        status is { Length: > 0 } ? $"{languageName} is still importing ({status})" : $"{languageName} is still importing";
+
     /// <summary>Each language server's state as the language widget words it: ready, starting, importing, stopped, not
     /// installed, or not running.</summary>
     internal IReadOnlyList<string> LanguageServerStates() => [.. new[] { "java", "kotlin" }.Select(language =>
     {
         string name = language == "java" ? "Java (JDT LS)" : "Kotlin (kotlin-lsp)";
         (string? state, string _) = ServerState(language, name);
-        return $"{name}: {state ?? (languageClients.TryGetValue(language, out JvmLanguageClient? client) && !client.HasExited ? "ready" : "not running")}";
+        JvmLanguageClient? client = languageClients.GetValueOrDefault(language) ?? LanguageSession.Running(language);
+        return $"{name}: {state ?? (client is { HasExited: false } ? "ready" : "not running")}";
     })];
 
     /// <summary>The caret of the file shown, from 1, else null.</summary>

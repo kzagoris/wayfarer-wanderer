@@ -105,13 +105,13 @@ public sealed class AgentCall : IAsyncDisposable
     }
 
     /// <summary>Says what the call this flow serves does now, told at its next beat; null goes back to the tool's title.</summary>
-    public static void Say(string? doing)
+    public static void Say(string? doing) => Serving.Value?.SayDoing(doing);
+
+    /// <summary>Says what this call does now, from any thread, told at its next beat; null goes back to the tool's title.</summary>
+    internal void SayDoing(string? doing)
     {
-        if (Serving.Value is { } call)
-        {
-            call.said = doing;
-            call.stage = null;
-        }
+        said = doing;
+        stage = null;
     }
 
     /// <summary>The call this flow serves follows the window's work under <paramref name="actions"/> (Build, Run, Debug,

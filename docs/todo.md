@@ -2,6 +2,32 @@
 
 Work left for later, each with what it needs.
 
+## Kotlin server: give it Wayfarer's model (2026-12-17)
+
+**Status:** decided, not started; after 0.6.2. Wayfarer imports a build, then kotlin-lsp imports it again. Its `json` build
+tool reads a `workspace.json` instead, named by `initializationOptions.projects: [{"type": "json", "path": "file:///<folder>"}]`,
+so the file can lie in Wayfarer's state folder and Gradle does not run again.
+
+Tried with kotlin-lsp 271.3588.0 on Linux, one run each, with a model the server had exported itself (`exportWorkspace`).
+Seconds until Go to Declaration answered, the server's own import / `workspace.json`: spring-boot 136 / 22 on a first open and
+17 / 26 on a reopen; jadx 17 / 24 and 19 / 22. The gain is a large project's first open, and no second Gradle import after.
+
+- **No fallback to the server's own import.** JetBrains calls the format temporary but likely to stay for a while, and to
+  support multiplatform as Gradle import does (Kotlin/kotlin-lsp issue 153). A model the server refuses is said as a problem.
+  An expired server is replaced by JetBrains' latest (`LatestKotlinAsync`), so each new release is to be tried with the format.
+- **Kotlin compiler settings in the model:** language and API version, JVM target, opt-ins, other arguments, compiler plugins
+  and their options, and whose `internal` a set sees. IntelliJ's `KotlinGradleModelBuilder` reads them in its one Gradle sync.
+  Maven's come from the Kotlin plugin's configuration.
+- **Multiplatform and Android modules.** Wayfarer's import knows `org.jetbrains.kotlin.jvm` alone, so these have to be in its model
+  before the switch: with no fallback they would lose the Kotlin support they have from the server's import.
+- **Check:** the server's exported `workspace.json` against Wayfarer's for the same project, then errors and navigation in both.
+
+## Kotlin server: its index cache grows (2026-12-17)
+
+kotlin-lsp keeps its indexes in `~/.cache/JetBrains/IntelliJServer/workspaces` whatever `--system-path` says: 22 GB for 67 folders
+on one machine, and nothing of Wayfarer's removes them. `initializationOptions.indexDir` would put them in Wayfarer's own state,
+where those of folders gone or long unused can be cleared.
+
 ## Passenger changes through d97d75a0f (2026-12-11)
 
 The .NET profiler, Aspire, MAUI Hot Reload, mobile simulators, C# class diagrams and expanded C# hover

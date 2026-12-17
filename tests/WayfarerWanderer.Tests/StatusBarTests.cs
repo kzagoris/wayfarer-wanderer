@@ -217,12 +217,26 @@ public sealed class StatusBarTests : IDisposable
             await Wait.UntilAsync(() => window.LanguageShown == "Kotlin", "Kotlin status should clear after import ends",
                 () => window.LanguageShown ?? "<null>", TimeSpan.FromSeconds(5));
 
-            // A folder that emits no importLog still clears Importing… on its first useful semantic answer.
+            // A syntactic documentSymbol outline must not mark Kotlin ready while its import is still running;
+            // a folder that emits no importLog still clears Importing… on its first semantic answer (e.g. definition).
             TestLanguageSession.Install(window, root, language: "kotlin", ready: false,
-                responder: TestLanguageSession.For("textDocument/definition", _ => TestLanguageSession.Locations((kt, 0, 4, 0, 8))));
+                responder: TestLanguageSession.For(new Dictionary<string, Func<System.Text.Json.JsonElement, System.Text.Json.JsonElement?>>
+                {
+                    ["textDocument/documentSymbol"] = _ => TestLanguageSession.Json("""
+                        [{"name":"main","kind":12,"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":13}},"selectionRange":{"start":{"line":0,"character":4},"end":{"line":0,"character":8}}}]
+                        """),
+                    ["textDocument/definition"] = _ => TestLanguageSession.Locations((kt, 0, 4, 0, 8)),
+                }));
             window.LanguageServerChanged();
             Assert.Equal("Kotlin · Importing…", window.LanguageShown);
-            await window.LanguageSession.Running("kotlin")!.DefinitionLocationsAsync(kt, 0, 4, TestContext.Current.CancellationToken);
+            WayfarerWanderer.Jvm.JvmLanguageClient kotlin = window.LanguageSession.Running("kotlin")!;
+            System.Text.Json.JsonElement symbols = await kotlin.RequestAsync("textDocument/documentSymbol",
+                new { textDocument = new { uri = new Uri(kt).AbsoluteUri } }, TestContext.Current.CancellationToken);
+            Assert.Equal(1, symbols.GetArrayLength());
+            Assert.False(kotlin.IsReady);
+            Assert.Equal("Kotlin · Importing…", window.LanguageShown);
+
+            await kotlin.DefinitionLocationsAsync(kt, 0, 4, TestContext.Current.CancellationToken);
             await Wait.UntilAsync(() => window.LanguageShown == "Kotlin", "Kotlin status should clear after a useful answer",
                 () => window.LanguageShown ?? "<null>", TimeSpan.FromSeconds(5));
         }

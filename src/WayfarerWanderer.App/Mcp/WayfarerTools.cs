@@ -494,14 +494,15 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
     /// refusal saying what it still waited on.</summary>
     private async Task<T> WithServerAsync<T>(Func<Action<string?>, CancellationToken, Task<T>> work, CancellationToken cancel)
     {
-        TimeSpan limit = ServerLimit;
+        TimeSpan limit = window.AgentServerLimit ?? ServerLimit;
         using CancellationTokenSource within = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         within.CancelAfter(limit);
+        AgentCall? call = AgentCall.Current;
         string? waiting = null;
         void Say(string? doing)
         {
-            waiting = doing ?? waiting;
-            AgentCall.Say(doing);
+            Volatile.Write(ref waiting, doing);
+            call?.SayDoing(doing);
         }
         try
         {
@@ -509,12 +510,18 @@ public sealed partial class WayfarerTools(EditorWindow window, AgentConnection? 
         }
         catch (OperationCanceledException) when (!cancel.IsCancellationRequested && within.IsCancellationRequested)
         {
-            throw new TimeoutException($"{waiting ?? "The language server"} took longer than {Durations.Said(limit)}: ask again in a while " +
+            string? doing = Volatile.Read(ref waiting);
+            if (doing is not null && doing.Contains(" is still importing", StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException($"{doing} after {Durations.Said(limit)}: ask again in a while " +
+                    $"({ServerLimitVariable} gives a longer wait in milliseconds)");
+            }
+            throw new TimeoutException($"{doing ?? "The language server"} took longer than {Durations.Said(limit)}: ask again in a while " +
                 $"({ServerLimitVariable} gives a longer wait in milliseconds)");
         }
         finally
         {
-            AgentCall.Say(null);
+            call?.SayDoing(null);
         }
     }
 

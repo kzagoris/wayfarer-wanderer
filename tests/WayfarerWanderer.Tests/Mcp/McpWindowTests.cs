@@ -420,6 +420,58 @@ public class McpWindowTests
         }
     }
 
+    [AvaloniaFact]
+    public async Task AnAgentIsToldKotlinIsStillImportingWhenItsImportOutlastsTheWaitLimit()
+    {
+        string folder = Folder();
+        string kt = Path.Combine(folder, "Main.kt");
+        File.WriteAllText(kt, "fun main() {}\n");
+        Passenger.Core.WorkspaceTrust.Trust(folder);
+        EditorWindow window = await OpenedAsync(folder, unattended: true);
+        window.AgentServerLimit = TimeSpan.FromMilliseconds(200);
+        try
+        {
+            WayfarerWanderer.Jvm.InMemoryLanguageTransport transport = TestLanguageSession.Install(window, folder, language: "kotlin", ready: false,
+                responder: TestLanguageSession.For(new Dictionary<string, Func<JsonElement, JsonElement?>>
+                {
+                    ["textDocument/documentSymbol"] = _ => TestLanguageSession.Json("""
+                        [{"name":"main","kind":12,"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":13}},"selectionRange":{"start":{"line":0,"character":4},"end":{"line":0,"character":8}}}]
+                        """),
+                }));
+            window.OpenSource(kt);
+
+            // Opening the file asks for its outline (documentSymbol); that syntactic answer must not mark Kotlin ready.
+            WayfarerWanderer.Jvm.JvmLanguageClient kotlin = window.LanguageSession.Running("kotlin")!;
+            JsonElement symbols = await kotlin.RequestAsync("textDocument/documentSymbol",
+                new { textDocument = new { uri = new Uri(kt).AbsoluteUri } }, Cancel);
+            Assert.Equal(1, symbols.GetArrayLength());
+            Assert.False(kotlin.IsReady);
+
+            transport.Raise(TestLanguageSession.Json("""
+                {"jsonrpc":"2.0","method":"intellij/importLog","params":{"message":"Importing with Gradle","failed":false,"succeeded":false,"started":true}}
+                """));
+
+            await using McpClient agent = await ConnectAsync(window);
+            CallToolResult importing = await Refused(agent, McpTools.Outline, new() { ["path"] = "Main.kt" });
+            string message = Text(importing);
+            Assert.Contains("Kotlin is still importing", message, StringComparison.Ordinal);
+            Assert.Contains("Importing with Gradle", message, StringComparison.Ordinal);
+            Assert.DoesNotContain("took longer than", message, StringComparison.Ordinal);
+
+            transport.Raise(TestLanguageSession.Json("""
+                {"jsonrpc":"2.0","method":"intellij/importLog","params":{"message":"Workspace imported successfully","failed":false,"succeeded":true,"started":false}}
+                """));
+            CallToolResult outline = await CallAsync(agent, McpTools.Outline, new() { ["path"] = "Main.kt" });
+            Assert.Contains("main", Text(outline), StringComparison.Ordinal);
+        }
+        finally
+        {
+            window.Close();
+            Passenger.Core.WorkspaceTrust.TakeBack(folder);
+            TestFolders.Delete(folder);
+        }
+    }
+
     /// <summary>Runs git in <paramref name="folder"/>, as a test's own author, and fails where it fails.</summary>
     internal static void Git(string folder, params string[] arguments)
     {

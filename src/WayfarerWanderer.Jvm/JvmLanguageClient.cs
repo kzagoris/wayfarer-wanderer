@@ -783,14 +783,15 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     }
 
     /// <summary>Whether an LSP response from the Kotlin server carries semantic data (meaning its workspace model is
-    /// loaded even in folders that emit no <c>intellij/importLog</c>).</summary>
+    /// loaded even in folders that emit no <c>intellij/importLog</c>). <c>textDocument/documentSymbol</c> is excluded
+    /// because kotlin-lsp answers it from syntax alone while its Gradle or Maven import is still running.</summary>
     private static bool UsefulKotlinAnswer(string method, JsonElement result) => method switch
     {
         "textDocument/completion" => result.ValueKind == JsonValueKind.Array && result.GetArrayLength() > 0
             || result.ValueKind == JsonValueKind.Object && result.TryGetProperty("items", out JsonElement items)
                 && items.ValueKind == JsonValueKind.Array && items.GetArrayLength() > 0,
         "textDocument/definition" or "textDocument/references" or "textDocument/implementation"
-            or "textDocument/documentSymbol" or "workspace/symbol" =>
+            or "workspace/symbol" =>
             result.ValueKind == JsonValueKind.Array && result.GetArrayLength() > 0 || result.ValueKind == JsonValueKind.Object,
         "textDocument/hover" => result.ValueKind == JsonValueKind.Object && result.TryGetProperty("contents", out _),
         _ => false,
