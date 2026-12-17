@@ -6,6 +6,8 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -23,6 +25,7 @@ import org.eclipse.aether.RepositorySystem;
 import org.eclipse.aether.RepositorySystemSession;
 import org.eclipse.aether.artifact.Artifact;
 import org.eclipse.aether.graph.Dependency;
+import org.eclipse.aether.graph.DependencyNode;
 
 /**
  * One Maven module as a build target: the roots its effective model and its well-known source plugins name
@@ -88,7 +91,7 @@ final class Targets {
         target.siblings = siblings(project);
         Generators generators = new Generators(projects, session, generatorPhases);
         if (!"pom".equals(project.getPackaging())) {
-            List<Dependency> dependencies = resolved == null ? List.of() : resolved.getDependencies();
+            List<Dependency> dependencies = orderedDependencies(resolved);
             SourceSet main = main(project, kotlin, dependencies, compiles.roots(false));
             main.compiler = compiler;
             main.jdk = environment(compiles.jdk(false));
@@ -506,6 +509,45 @@ final class Targets {
             this.test = test;
             this.sources = sources;
             this.outputs = outputs;
+        }
+    }
+
+    /**
+     * Dependencies in Maven's pre-order classpath order: Maven 3.10's Resolver 2.0 returns
+     * {@code getDependencies()} breadth-first, while Maven's own classpath walks the graph depth-first.
+     */
+    private static List<Dependency> orderedDependencies(DependencyResolutionResult resolved) {
+        if (resolved == null) {
+            return List.of();
+        }
+        List<Dependency> flat = resolved.getDependencies();
+        DependencyNode graph = resolved.getDependencyGraph();
+        if (graph == null || flat.isEmpty()) {
+            return flat;
+        }
+        Set<Dependency> allowed = Collections.newSetFromMap(new IdentityHashMap<>());
+        allowed.addAll(flat);
+        List<Dependency> ordered = new ArrayList<>(flat.size());
+        Set<DependencyNode> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        walk(graph, allowed, ordered, seen);
+        for (Dependency leftover : flat) {
+            if (allowed.remove(leftover)) {
+                ordered.add(leftover);
+            }
+        }
+        return ordered;
+    }
+
+    private static void walk(DependencyNode node, Set<Dependency> allowed, List<Dependency> ordered, Set<DependencyNode> seen) {
+        if (!seen.add(node)) {
+            return;
+        }
+        Dependency dependency = node.getDependency();
+        if (dependency != null && allowed.remove(dependency)) {
+            ordered.add(dependency);
+        }
+        for (DependencyNode child : node.getChildren()) {
+            walk(child, allowed, ordered, seen);
         }
     }
 

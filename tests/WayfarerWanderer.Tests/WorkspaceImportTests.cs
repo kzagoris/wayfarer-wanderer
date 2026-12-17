@@ -47,7 +47,10 @@ public sealed class WorkspaceImportTests
     {
         string root = Copy(fixture);
         string wrapper = Path.Combine(root, ".mvn", "wrapper", "maven-wrapper.properties");
-        File.WriteAllText(wrapper, File.ReadAllText(wrapper).Replace("3.9.11", maven, StringComparison.Ordinal));
+        string[] lines = [.. File.ReadAllLines(wrapper)
+            .Where(line => maven == "3.9.11" || !line.StartsWith("distributionSha256Sum=", StringComparison.Ordinal))
+            .Select(line => line.Replace("3.9.11", maven, StringComparison.Ordinal))];
+        File.WriteAllLines(wrapper, lines);
         WorkspaceTrust.Trust(root);
         try
         {
