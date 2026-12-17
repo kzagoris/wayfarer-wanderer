@@ -1,4 +1,4 @@
-// From Passenger 018932bc src/Passenger.App/ProblemReport.cs, MIT (notices/Passenger/LICENSE): Help's report alone, for
+// From Passenger ebfb2ddc src/Passenger.App/ProblemReport.cs, MIT (notices/Passenger/LICENSE): Help's report alone, for
 // Wayfarer's own repository. Left out: an error's report (IDE Internal Errors' Report…, a crash's title, its stack cut to
 // fit the address), the language fact (Wayfarer is in English), and upstream's one secrets rule (ContainerSecrets):
 // a report's secrets are the URL passwords, lone tokens and query values Wayfarer masks wherever it shows a URL.
@@ -135,30 +135,38 @@ public sealed record ReportPrivacy(string Home, string User, string Computer, IR
 
     /// <summary>Words with what is private in them masked: secrets first, then the open folders' paths (the longest first,
     /// so a folder inside another is masked whole), the home folder's, and the names.</summary>
-    public string Masked(string said)
+    public string Masked(string said) => Masked(said, OperatingSystem.IsMacOS(), PathNames.Canonical);
+
+    /// <summary><see cref="Masked(string)"/> for macOS asked or not, its canonical paths asked of <paramref name="canonical"/>:
+    /// macOS asked on any system, so its spellings are held here and not only where Wayfarer runs on it.</summary>
+    internal string Masked(string said, bool onMacOS, Func<string, string> canonical)
     {
         string masked = VcsController.UrlsShownIn(said);
-        foreach (string folder in Folders.SelectMany(Spellings).Distinct(StringComparer.Ordinal).OrderByDescending(f => f.Length))
+        foreach (string folder in LongestFirst(Folders.SelectMany(folder => Spellings(folder, onMacOS, canonical))))
         {
             masked = PathMasked(masked, folder, FolderShown);
         }
-        foreach (string home in Spellings(Home))
+        foreach (string home in LongestFirst(Spellings(Home, onMacOS, canonical)))
         {
             masked = PathMasked(masked, home, "~");
         }
         return NameMasked(NameMasked(masked, Computer, ComputerShown), User, UserShown);
+
+        // A spelling that ends another (/tmp/shop of /private/tmp/shop) would leave what stands before it.
+        static IEnumerable<string> LongestFirst(IEnumerable<string> spellings) => spellings.Distinct(StringComparer.Ordinal).OrderByDescending(s => s.Length);
     }
 
-    /// <summary>The ways words may write a folder: as given and by its canonical path, its separators either way on
-    /// Windows; none for a disk's root, which every path starts with.</summary>
-    private static IEnumerable<string> Spellings(string folder)
+    /// <summary>The ways words may write a folder: as given, by its canonical path and as macOS's own link to it
+    /// (<see cref="Linked"/>), its separators either way on Windows; none for a disk's root, which every path starts with.</summary>
+    private static IEnumerable<string> Spellings(string folder, bool onMacOS, Func<string, string> canonical)
     {
         string given = folder.TrimEnd('/', '\\');
         if (given.Length == 0 || Path.GetPathRoot(folder) is { } root && root.TrimEnd('/', '\\') == given)
         {
             yield break;
         }
-        foreach (string spelled in (string[])[given, PathNames.Canonical(given).TrimEnd('/', '\\')])
+        string canonicalized = canonical(given).TrimEnd('/', '\\');
+        foreach (string spelled in (string[])[given, canonicalized, Linked(canonicalized, onMacOS, canonical)])
         {
             yield return spelled;
             if (OperatingSystem.IsWindows())
@@ -167,6 +175,14 @@ public sealed record ReportPrivacy(string Home, string User, string Computer, IR
             }
         }
     }
+
+    /// <summary>A folder under /private as macOS's links to it name it (/tmp/shop of /private/tmp/shop, /var's too), which
+    /// many programs write; any other as it is.</summary>
+    private static string Linked(string canonicalized, bool onMacOS, Func<string, string> canonical) =>
+        onMacOS && canonicalized.StartsWith(MacPrivate + "/", StringComparison.Ordinal)
+            && canonicalized[MacPrivate.Length..] is var linked && PathNames.Same(canonical(linked), canonicalized) ? linked : canonicalized;
+
+    private const string MacPrivate = "/private";
 
     /// <summary>Each place a path is written, in any letter case, as <paramref name="shown"/>, with what follows it: a path
     /// whose name only begins the same (<c>/home/ann</c> of <c>/home/anna</c>) is another's, left as it is.</summary>
