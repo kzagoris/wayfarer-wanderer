@@ -1,6 +1,6 @@
 // From Passenger beae68c2 src/Passenger.App/MainWindow.Autosave.cs, MIT (notices/Passenger/LICENSE): saving when
 // leaving and when idle, its timer restarted by typing; Wayfarer's own saves (its documents, its trust and its
-// final line break) stand in for upstream's Editors, and closing over unsaved files is not taken here.
+// final line break) stand in for upstream's Editors; closing over unsaved files asks (EditorWindow.Leaving.cs).
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -38,6 +38,10 @@ public sealed partial class EditorWindow
     /// <summary>Autosaves held while the unsaved-changes question stands over files it asks about: no autosave
     /// saves while the person is choosing whether those files are saved at all.</summary>
     private int autosaveHeld;
+
+    /// <summary>Whether autosave waits: while that question stands, and while its answer does, the files it left unsaved
+    /// not closed yet.</summary>
+    private bool AutosaveHeld => autosaveHeld > 0 || approvedModified is { Count: > 0 };
 
     private void AddAutosave()
     {
@@ -103,7 +107,7 @@ public sealed partial class EditorWindow
     /// file modified, and does not stop the others.</summary>
     internal void Autosave()
     {
-        if (!Autosaves || closing || autosaveHeld > 0)
+        if (!Autosaves || closing || AutosaveHeld)
         {
             return;
         }
@@ -112,7 +116,7 @@ public sealed partial class EditorWindow
         ProjectSession? session = Session;
         foreach (OpenDocument document in documents.Values.Where(d => d.IsModified).ToList())
         {
-            if (!Autosaves || closing || autosaveHeld > 0 || Session != session
+            if (!Autosaves || closing || AutosaveHeld || Session != session
                 || !CanAutosave(document, session) || !documents.Values.Contains(document))
             {
                 continue;

@@ -110,6 +110,8 @@ public sealed class SavingAndOpeningTests : IDisposable
     private static void Close(EditorWindow window)
     {
         window.SettingsKept.Update(_ => new AppSettings());
+        // The window's close asks about unsaved files too: the test's answer was for its own question.
+        window.UnsavedChangesPromptRunner = null;
         window.Close();
     }
 

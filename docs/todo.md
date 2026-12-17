@@ -341,25 +341,26 @@ Left to do, roughly in order of use:
 - **Next and Previous Region tell no screen reader which region was entered.** Upstream announces it; Wayfarer
   has no announcer yet, so the keys move silently, as they did before the actions existed.
 
-## Saving and opening: unsaved changes still discarded or overwritten without asking (2026-12-12)
+## Saving and closing: unsaved changes still discarded or overwritten without asking (2026-12-12)
 
-- **Close Project discards unsaved changes without asking** (`EditorWindow.MainMenu.cs:184`, `ResetOpenDocuments`):
-  the folder's files close unsaved, with no Save All / Don't Save / Cancel question.
-- **Closing the window discards unsaved changes without asking** (`EditorWindow.Debug.cs:721`, `CloseSession`):
-  the window closes over modified files without saving or asking (Confirm before closing asks about the close
-  itself where that setting is on, never about saving).
+- **A merge's unsaved result goes with its window** (`Shell/Vcs/MergeWindow.cs`): the merge window asks only when it is
+  closed itself. Wayfarer quitting or restarting to update over it drops what was merged so far, as the question before
+  closing covers open files alone; the conflict stays in Git, to be merged again.
+- **The system's shutdown asks nothing about unsaved files** (`SaveForShutdown`): it waits for no answer. What autosave
+  may write is saved, and a file it may not (read-only, changed or gone on disk, in an untrusted folder) is lost, named
+  in the log.
 - **Closing a modified tab saves it without asking** (`EditorWindow.Tabs.cs:186`, `CloseTab`): it does not discard
   the changes — it saves through the normal save path and keeps the tab open if that fails — but offers no
   Save / Don't Save / Cancel choice.
 - **Explicit Save overwrites a file changed on disk meanwhile** (`EditorWindow.Debug.cs:98`, `WriteDocument`):
   no changed-on-disk check stands between Save and the replace.
 - **Save All overwrites files changed on disk meanwhile** (`EditorWindow.Vcs.cs:406`, `SaveAllModified`): the
-  same, for every modified file it saves.
+  same, for every modified file it saves. Only the Save All answered before files are left checks (`SaveAllToLeave`).
 - **On Windows, a save another program briefly holds up is followed to its end only for Save, Save All and
   autosave** (`EditorWindow.Debug.cs`, `WriteDocument`), and waited for only before another folder opens in the
-  window. An agent's save and edits, a command's undo and redo, and changing a file's encoding or line breaks
-  still take such a save as written, as does closing a tab or the window straight after one. Renaming, moving or
-  deleting a file in that moment can bring the old file back when the save lands. Not seen happening; it needs
+  window, the project closes or the window does. An agent's save and edits, a command's undo and redo, and
+  changing a file's encoding or line breaks still take such a save as written, as does closing a tab straight
+  after one. Renaming, moving or deleting a file in that moment can bring the old file back when the save lands. Not seen happening; it needs
   the file held by another program at that instant.
 - **`McpBuildTests.BuildRunOutputAndProgressWorkThroughProjectSession` fails since before Item 7.** Its debug run
   ends in "Unresolved compilation problem: GreetingKt cannot be resolved", which is the Eclipse compiler's

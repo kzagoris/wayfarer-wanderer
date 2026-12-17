@@ -196,6 +196,12 @@ Opening the folder already open, and opening a folder while standalone files are
 question before anything closes. Changing a file while the question stands asks again about the files as they then
 stand, autosave waits while the question is up, and only one folder opening runs in a window at a time.
 
+**Close Project**, closing the window, **Exit** (or the system's Quit), and **Restart to Update** ask the same question.
+With several windows open, each is asked about its own files before the first closes, and one **Cancel** keeps them all
+open. **Save All** never overwrites a file another program changed or deleted meanwhile: everything stays open, and the
+status bar names the file, for you to save over it yourself or leave with **Don't Save**. When the system shuts down
+there is no time to ask, so Wayfarer saves what autosave may and names the rest in its log.
+
 ### Moving round the window, and between related files
 
 **Next Region** and **Previous Region** take the keys round the window in one order (the toolbar, the open tool

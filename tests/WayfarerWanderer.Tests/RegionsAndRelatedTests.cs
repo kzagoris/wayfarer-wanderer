@@ -943,7 +943,7 @@ public sealed class RegionsAndRelatedTests : IDisposable
             frame!.Save(Path.Combine(output, "wayfarer-open-project-dialog.png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
         }
         open.Close();
-        UnsavedChangesDialog unsaved = new(["Main.java", "Login.java"], "other-project");
+        UnsavedChangesDialog unsaved = new(["Main.java", "Login.java"], "before opening other-project");
         unsaved.Show();
         unsaved.UpdateLayout();
         Pump();

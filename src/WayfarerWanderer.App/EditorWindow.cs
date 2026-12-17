@@ -69,6 +69,7 @@ public sealed partial class EditorWindow : Window
         Width = 860;
         Height = 540;
         Opened += (_, _) => placementOpened = true;
+        AddLeaving();
         RestorePlacement();
         Editor.Keymap = keys;
         if (document != null)
@@ -311,8 +312,7 @@ public sealed partial class EditorWindow : Window
         {
             throw new InvalidOperationException("Files changed while the folder was opening: nothing was closed");
         }
-        approvedModified = null;
-        approvedSession = null;
+        ForgetLeave();
         ResetSemanticSession();
         Breakpoints.Reset();
         jdkExceptions = null;

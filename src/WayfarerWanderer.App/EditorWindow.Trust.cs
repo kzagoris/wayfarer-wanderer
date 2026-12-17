@@ -32,11 +32,6 @@ public sealed partial class EditorWindow
     /// two opens can never resume against one another's session.</summary>
     private bool interactiveOpenRunning;
 
-    /// <summary>The modified files and versions a person's unsaved-changes answer approved, in the session it
-    /// asked about: checked again with no await between the check and the reset that acts on it.</summary>
-    private List<(OpenDocument Document, int Version)>? approvedModified;
-    private ProjectSession? approvedSession;
-
     /// <summary>The active trust prompt while shown, else null (useful for inspection and tests).</summary>
     public ProjectTrustDialog? AskingTrust { get; private set; }
 
@@ -49,13 +44,6 @@ public sealed partial class EditorWindow
     /// <summary>Optional hook replacing the modal dialog when asking where a folder opens (for headless tests);
     /// its answer, and the dialog's Don't ask again as it stands when it returns, are kept.</summary>
     public Func<OpenProjectDialog, Task<OpenProjectWhere?>>? OpenProjectPromptRunner { get; set; }
-
-    /// <summary>The unsaved changes question while it asks, else null (useful for inspection and tests).</summary>
-    public UnsavedChangesDialog? AskingUnsaved { get; private set; }
-
-    /// <summary>Optional hook replacing the modal dialog when asking about unsaved files before a folder is left
-    /// (for headless tests).</summary>
-    public Func<UnsavedChangesDialog, Task<UnsavedChoice>>? UnsavedChangesPromptRunner { get; set; }
 
     public Button TrustWorkspaceButton { get; } = new()
     {
@@ -174,6 +162,12 @@ public sealed partial class EditorWindow
             StatusText = "A folder is already opening in this window; this open was not started";
             return false;
         }
+        if (closingProject)
+        {
+            AskingUnsaved?.Activate();
+            StatusText = "The project is closing in this window; this open was not started";
+            return false;
+        }
         interactiveOpenRunning = true;
         try
         {
@@ -262,33 +256,17 @@ public sealed partial class EditorWindow
         // stands then. Cancel (or a failed Save All) leaves everything open untouched and opens nothing.
         if (opener is null)
         {
-            while (true)
+            string named = Path.GetFileName(Path.TrimEndingDirectorySeparator(canonical));
+            do
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (Session != sessionAtStart)
-                {
-                    StatusText = $"{Path.GetFileName(Path.TrimEndingDirectorySeparator(canonical))} was not opened: the folder open changed while it was opening";
-                    return false;
-                }
-                if (!await AskAboutUnsavedAsync(canonical, cancellationToken, sessionAtStart))
+                if (!await LeaveAskedAsync(new UnsavedLeave($"before opening {named}", $"{named} was not opened"), sessionAtStart, cancellationToken))
                 {
                     return false;
-                }
-                await SettleLandingsAsync(cancellationToken);
-                // Checked again with no await between here and the reset the open commits synchronously
-                // (OpenWorkspaceCoreAsync): cancelled, a changed session, or files changed since the answer
-                // ask again as they then stand (the loop), never discarding unanswered edits.
-                cancellationToken.ThrowIfCancellationRequested();
-                if (Session != sessionAtStart)
-                {
-                    StatusText = $"{Path.GetFileName(Path.TrimEndingDirectorySeparator(canonical))} was not opened: the folder open changed while it was opening";
-                    return false;
-                }
-                if (UnsavedStillAsApproved())
-                {
-                    break;
                 }
             }
+            // Checked again with no await between here and the reset the open commits synchronously
+            // (OpenWorkspaceCoreAsync): files changed since the answer ask again, never discarding unanswered edits.
+            while (!UnsavedStillAsApproved());
         }
         else
         {
@@ -296,7 +274,16 @@ public sealed partial class EditorWindow
             await SettleLandingsAsync(cancellationToken);
         }
 
-        await OpenWorkspaceAsync(root, cancellationToken, opener);
+        try
+        {
+            await OpenWorkspaceAsync(root, cancellationToken, opener);
+        }
+        catch
+        {
+            // Given up before the files were let go of: the answer was for this opening alone.
+            ForgetLeave();
+            throw;
+        }
         return true;
     }
 
@@ -354,122 +341,6 @@ public sealed partial class EditorWindow
             if (AskingOpenProject == dialog)
             {
                 AskingOpenProject = null;
-            }
-        }
-    }
-
-    /// <summary>The modified files as they stand now, each with its text's version: what an answer about them
-    /// is an answer about, checked again before the reset acts on it.</summary>
-    private List<(OpenDocument Document, int Version)> ModifiedSnapshot() =>
-        [.. documents.Values.Where(d => d.IsModified).Select(d => (d, d.Text.Version))];
-
-    /// <summary>Whether the files being left stand as <paramref name="captured"/> left them: same files, same
-    /// versions, in the session they were captured in.</summary>
-    private bool StillAsCaptured(List<(OpenDocument Document, int Version)> captured, ProjectSession? session) =>
-        Session == session && ModifiedSnapshot().SequenceEqual(captured);
-
-    /// <summary>Whether the modified files still stand as the person's last unsaved-changes answer approved them.</summary>
-    private bool UnsavedStillAsApproved() =>
-        approvedModified is { } approved && StillAsCaptured(approved, approvedSession);
-
-    /// <summary>Whether what is open may go, its modified files asked about as they stand now, in
-    /// <paramref name="session"/> as captured when the open began: Save All saves them all through the normal
-    /// save path and a refused save cancels the opening, saying why; Don't Save goes on and discards them as
-    /// leaving always did; Cancel leaves everything untouched. Autosave is held while the question stands, so
-    /// no idle write saves a file the person is choosing not to save; a file changed while the question stood
-    /// (its version moved, or another file newly modified) is asked about again, never discarded on an answer
-    /// given about another set. No modified file asks nothing. A window keeping no state (a headless one's)
-    /// asks nothing and goes on, as it always did.</summary>
-    private async Task<bool> AskAboutUnsavedAsync(string opening, CancellationToken cancel, ProjectSession? session)
-    {
-        string openingName = Path.GetFileName(Path.TrimEndingDirectorySeparator(opening));
-        while (true)
-        {
-            approvedModified = null;
-            approvedSession = null;
-            if (Session != session)
-            {
-                return false;
-            }
-            List<(OpenDocument Document, int Version)> captured = ModifiedSnapshot();
-            if (captured.Count == 0)
-            {
-                approvedModified = captured;
-                approvedSession = session;
-                return true;
-            }
-            List<string> unsaved = [.. captured.Select(c => c.Document.Name)];
-            UnsavedChangesDialog dialog = new(unsaved, openingName);
-            AskingUnsaved = dialog;
-            autosaveHeld++;
-            UnsavedChoice choice;
-            try
-            {
-                using CancellationTokenRegistration takenAway = cancel.Register(() => UiThread.Post(() =>
-                {
-                    if (dialog.IsVisible)
-                    {
-                        dialog.Close();
-                    }
-                }));
-                if (UnsavedChangesPromptRunner is { } runner)
-                {
-                    try
-                    {
-                        choice = await runner(dialog).WaitAsync(cancel);
-                    }
-                    catch (OperationCanceledException) when (cancel.IsCancellationRequested)
-                    {
-                        return false;
-                    }
-                }
-                else if (EditorApplication.State is null || !IsVisible)
-                {
-                    approvedModified = captured;
-                    approvedSession = session;
-                    return true;
-                }
-                else
-                {
-                    await dialog.ShowDialog(this);
-                    choice = dialog.Chosen ?? UnsavedChoice.Cancel;
-                }
-            }
-            finally
-            {
-                autosaveHeld--;
-                if (AskingUnsaved == dialog)
-                {
-                    AskingUnsaved = null;
-                }
-            }
-            switch (choice)
-            {
-                case UnsavedChoice.Cancel:
-                    return false;
-                case UnsavedChoice.DontSave:
-                    if (!StillAsCaptured(captured, session))
-                    {
-                        continue;
-                    }
-                    // Don't Save writes nothing: the approval is of the captured set as it stands, discarded
-                    // by the reset that follows with no autosave (held above) able to save it meanwhile.
-                    approvedModified = captured;
-                    approvedSession = session;
-                    return true;
-                default:
-                    if (!StillAsCaptured(captured, session))
-                    {
-                        continue;
-                    }
-                    if (SaveAllModified() is { } refused)
-                    {
-                        StatusText = $"{refused}; {openingName} was not opened";
-                        return false;
-                    }
-                    approvedModified = ModifiedSnapshot();
-                    approvedSession = session;
-                    return true;
             }
         }
     }

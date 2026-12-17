@@ -167,10 +167,10 @@ public sealed partial class EditorWindow
         : "No file is open";
 
     /// <summary>File, Exit: every Wayfarer window closes, each ending its folder's session as its own close does, asking
-    /// first where Confirm before closing says (<see cref="QuitAskedAsync"/>).</summary>
+    /// first where Confirm before closing says, and about unsaved files (<see cref="QuitAskedAsync"/>).</summary>
     private void Exit()
     {
-        if (ConfirmsQuit)
+        if (ConfirmsQuit || AnyLeaveWaits)
         {
             IdeErrors.Observe(QuitAskedAsync(this));
             return;
@@ -180,13 +180,39 @@ public sealed partial class EditorWindow
 
     /// <summary>File, Close Project: the folder's session ended, its files, tree, Git and banners let go of, and the Welcome
     /// screen in the editor's place; the folder stays among the recent ones, no longer open, so a start does not open it
-    /// again.</summary>
+    /// again. Unsaved files are asked about first (<see cref="LeaveAskedAsync"/>), Cancel leaving the project as it
+    /// stands; asked to close again meanwhile, it does not.</summary>
     public async Task CloseProjectAsync()
     {
         if (Session is not { } session)
         {
             return;
         }
+        if (closingProject)
+        {
+            AskingUnsaved?.Activate();
+            StatusText = "The project is already closing; this close was not started";
+            return;
+        }
+        closingProject = true;
+        try
+        {
+            string named = Path.GetFileName(Path.TrimEndingDirectorySeparator(session.Root));
+            do
+            {
+                if (!await LeaveAskedAsync(new UnsavedLeave($"before closing {named}", $"{named} was not closed"), session))
+                {
+                    return;
+                }
+            }
+            // No await stands between this check and ResetOpenDocuments below.
+            while (!UnsavedStillAsApproved());
+        }
+        finally
+        {
+            closingProject = false;
+        }
+        ForgetLeave();
         ++workspaceRequest;
         ResetSemanticSession();
         ForgetConsoleLinks();

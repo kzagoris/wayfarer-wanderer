@@ -1,0 +1,376 @@
+using Avalonia.Controls;
+using Passenger.Core;
+using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.App.Shell.Workspace;
+
+namespace WayfarerWanderer.App;
+
+/// <summary>What leaves the open files, as the unsaved changes question and the status bar say it.</summary>
+/// <param name="Before">What the question says is about to happen: "before closing this window".</param>
+/// <param name="NotDone">What the status bar says did not happen, after why: "the window was not closed".</param>
+internal sealed record UnsavedLeave(string Before, string NotDone);
+
+/// <summary>Unsaved changes before a project or a window is left: opening another folder, Close Project, a window's close,
+/// Exit, the system's Quit and Restart to Update all ask Save All, Don't Save or Cancel here, before anything is let go
+/// of. Only the system's shutdown, which waits for no answer, asks nothing (<see cref="SaveForShutdown"/>).</summary>
+public sealed partial class EditorWindow
+{
+    /// <summary>The modified files and versions a person's unsaved-changes answer approved, in the session it
+    /// asked about: checked again with no await between the check and the reset that acts on it. Autosave is held while
+    /// any stand, so a file the person chose not to save is not written while another window is still asked.</summary>
+    private List<(OpenDocument Document, int Version)>? approvedModified;
+    private ProjectSession? approvedSession;
+
+    /// <summary>Whether a leave is being asked about in this window: another is refused, as one's answer is not the
+    /// other's.</summary>
+    private bool leaveAsked;
+
+    /// <summary>Whether Close Project's question stands.</summary>
+    private bool closingProject;
+
+    /// <summary>Whether the window has closed, the system's shutdown closing it over a question too.</summary>
+    private bool closed;
+
+    /// <summary>Whether the window lets its files go as they stand, its unsaved ones answered about: a diff that closes with
+    /// it saves nothing more.</summary>
+    private bool leavesUnsaved;
+
+    /// <summary>The unsaved changes question while it asks, else null (useful for inspection and tests).</summary>
+    public UnsavedChangesDialog? AskingUnsaved { get; private set; }
+
+    /// <summary>Optional hook replacing the modal dialog when asking about unsaved files before a folder or a window is left
+    /// (for headless tests).</summary>
+    public Func<UnsavedChangesDialog, Task<UnsavedChoice>>? UnsavedChangesPromptRunner { get; set; }
+
+    /// <summary>Whether someone is at the window to answer: a headless one, which keeps no settings, is asked nothing.</summary>
+    private bool AnswersUnsaved => UnsavedChangesPromptRunner is not null || (EditorApplication.State is not null && IsVisible);
+
+    /// <summary>Whether the window cannot close yet: a save is still landing, or files are unsaved that the person has not
+    /// answered about as they stand now.</summary>
+    private bool LeaveWaits => !closing && !closed
+        && (documents.Values.Any(d => !d.Landing.IsCompleted)
+            || (AnswersUnsaved && documents.Values.Any(d => d.IsModified) && !UnsavedStillAsApproved()));
+
+    private void AddLeaving()
+    {
+        Closed += (_, _) => closed = true;
+        // While the session ends the window still shows, its files let go of already: what was typed then would be lost.
+        AddHandler(KeyDownEvent, SwallowWhileClosing, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        AddHandler(TextInputEvent, SwallowWhileClosing, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        AddHandler(PointerPressedEvent, SwallowWhileClosing, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+    }
+
+    private void SwallowWhileClosing(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => e.Handled |= closing;
+
+    /// <summary>The modified files as they stand now, each with its text's version: what an answer about them
+    /// is an answer about, checked again before the reset acts on it.</summary>
+    private List<(OpenDocument Document, int Version)> ModifiedSnapshot() =>
+        [.. documents.Values.Where(d => d.IsModified).Select(d => (d, d.Text.Version))];
+
+    /// <summary>Whether the files being left stand as <paramref name="captured"/> left them: same files, same
+    /// versions, in the session they were captured in.</summary>
+    private bool StillAsCaptured(List<(OpenDocument Document, int Version)> captured, ProjectSession? session) =>
+        Session == session && ModifiedSnapshot().SequenceEqual(captured);
+
+    /// <summary>Whether the modified files still stand as the person's last unsaved-changes answer approved them.</summary>
+    private bool UnsavedStillAsApproved() =>
+        approvedModified is { } approved && StillAsCaptured(approved, approvedSession);
+
+    /// <summary>The last answer forgotten: the leave it was given for is done, or was given up.</summary>
+    private void ForgetLeave()
+    {
+        approvedModified = null;
+        approvedSession = null;
+    }
+
+    /// <summary>Whether what is open in <paramref name="session"/> may go for <paramref name="leave"/>: asked about
+    /// (<see cref="AskAboutUnsavedAsync"/>), then every save still landing waited for, and asked again where a file changed
+    /// meanwhile or a save never landed. False leaves everything open, with nothing approved. The caller checks
+    /// <see cref="UnsavedStillAsApproved"/> once more with no await before it lets the files go.</summary>
+    private async Task<bool> LeaveAskedAsync(UnsavedLeave leave, ProjectSession? session, CancellationToken cancel = default)
+    {
+        if (leaveAsked)
+        {
+            AskingUnsaved?.Activate();
+            StatusText = $"This window already asks about its unsaved files; {leave.NotDone}";
+            return false;
+        }
+        leaveAsked = true;
+        bool may = false;
+        try
+        {
+            while (true)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if (!StillOpenIn(session, leave) || !await AskAboutUnsavedAsync(leave, session, cancel))
+                {
+                    return false;
+                }
+                await SettleLandingsAsync(cancel);
+                cancel.ThrowIfCancellationRequested();
+                if (!StillOpenIn(session, leave))
+                {
+                    return false;
+                }
+                if (UnsavedStillAsApproved())
+                {
+                    return may = true;
+                }
+            }
+        }
+        finally
+        {
+            leaveAsked = false;
+            if (!may)
+            {
+                ForgetLeave();
+            }
+        }
+    }
+
+    /// <summary>Whether the window is open on <paramref name="session"/> still, said where another folder took its
+    /// place.</summary>
+    private bool StillOpenIn(ProjectSession? session, UnsavedLeave leave)
+    {
+        if (closing || closed)
+        {
+            return false;
+        }
+        if (Session != session)
+        {
+            StatusText = $"{leave.NotDone}: the folder open changed meanwhile";
+            return false;
+        }
+        return true;
+    }
+
+    /// <summary>Whether what is open may go, its modified files asked about as they stand now, in
+    /// <paramref name="session"/> as captured when the leave began: Save All saves them all through the normal
+    /// save path, and a refused save, or a file another program changed on disk, which is never written over here, cancels
+    /// the leave, saying why; Don't Save goes on and discards them as
+    /// leaving always did; Cancel leaves everything untouched. Autosave is held while the question stands, so
+    /// no idle write saves a file the person is choosing not to save; a file changed while the question stood
+    /// (its version moved, or another file newly modified) is asked about again, never discarded on an answer
+    /// given about another set. No modified file asks nothing. A window keeping no state (a headless one's)
+    /// asks nothing and goes on, as it always did.</summary>
+    private async Task<bool> AskAboutUnsavedAsync(UnsavedLeave leave, ProjectSession? session, CancellationToken cancel)
+    {
+        while (true)
+        {
+            ForgetLeave();
+            if (closing || closed || Session != session)
+            {
+                return false;
+            }
+            List<(OpenDocument Document, int Version)> captured = ModifiedSnapshot();
+            if (captured.Count == 0 || !AnswersUnsaved)
+            {
+                approvedModified = captured;
+                approvedSession = session;
+                return true;
+            }
+            UnsavedChangesDialog dialog = new([.. captured.Select(c => c.Document.Name)], leave.Before);
+            AskingUnsaved = dialog;
+            autosaveHeld++;
+            UnsavedChoice choice;
+            try
+            {
+                using CancellationTokenRegistration takenAway = cancel.Register(() => UiThread.Post(() =>
+                {
+                    if (dialog.IsVisible)
+                    {
+                        dialog.Close();
+                    }
+                }));
+                if (UnsavedChangesPromptRunner is { } runner)
+                {
+                    try
+                    {
+                        choice = await runner(dialog).WaitAsync(cancel);
+                    }
+                    catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+                    {
+                        return false;
+                    }
+                }
+                else
+                {
+                    await dialog.ShowDialog(this);
+                    choice = dialog.Chosen ?? UnsavedChoice.Cancel;
+                }
+            }
+            finally
+            {
+                autosaveHeld--;
+                if (AskingUnsaved == dialog)
+                {
+                    AskingUnsaved = null;
+                }
+            }
+            if (choice == UnsavedChoice.Cancel || closing || closed)
+            {
+                return false;
+            }
+            if (!StillAsCaptured(captured, session))
+            {
+                continue;
+            }
+            if (choice == UnsavedChoice.SaveAll && SaveAllToLeave() is { } refused)
+            {
+                StatusText = $"{refused}; {leave.NotDone}";
+                return false;
+            }
+            // Don't Save writes nothing: the approval is of the captured set as it stands, discarded
+            // by the reset that follows with no autosave (held by the approval) able to save it meanwhile.
+            approvedModified = ModifiedSnapshot();
+            approvedSession = session;
+            return true;
+        }
+    }
+
+    /// <summary>Save All before a leave: the reason a file could not be saved, else null. Nothing is written where another
+    /// program changed one of them on disk: the person saves that one over it themselves, or leaves it unsaved.</summary>
+    private string? SaveAllToLeave()
+    {
+        List<string> changed = [.. documents.Values.Where(d => d.IsModified && ChangedOnDisk(d)).Select(d => d.Name)];
+        return changed.Count == 0 ? SaveAllModified()
+            : $"{string.Join(", ", changed)} changed on disk since {(changed.Count == 1 ? "it was" : "they were")} read here, and Save All would overwrite that";
+    }
+
+    /// <summary>A file only a diff has open is saved as the diff closes, so it is saved before a window's close asks: one that
+    /// cannot be, or that another program changed, is asked about with the rest. The diff itself stays, as the person may
+    /// cancel; one they answered about already, asked again only as another file changed, is not saved against that
+    /// answer.</summary>
+    private void SaveFilesOfDiffsAlone()
+    {
+        foreach (OpenDocument file in heldFiles.Keys.Where(d => d.IsModified && !HasTab(d) && documents.ContainsValue(d)).ToList())
+        {
+            if (approvedModified?.Any(a => a.Document == file) != true && !ChangedOnDisk(file))
+            {
+                TrySaveDocument(file);
+            }
+        }
+    }
+
+    /// <summary>Whether this window may close for <paramref name="leave"/>, its unsaved files answered about.</summary>
+    private Task<bool> MayCloseAsync(UnsavedLeave leave)
+    {
+        if (AnswersUnsaved && !leaveAsked)
+        {
+            SaveFilesOfDiffsAlone();
+        }
+        return LeaveAskedAsync(leave, Session);
+    }
+
+    /// <summary>The window was closed over unsaved files, or a save still landing: it closes once they are answered about and
+    /// landed, else stays open.</summary>
+    private async Task CloseOnceLeftAsync()
+    {
+        bool left = false;
+        try
+        {
+            do
+            {
+                if (!await MayCloseAsync(new UnsavedLeave("before closing this window", "the window was not closed")))
+                {
+                    return;
+                }
+                // Once the close in hand is over, which an answer given at once would run into.
+                await Task.Yield();
+            }
+            while (LeaveWaits);
+            CloseAsAnswered();
+            left = true;
+        }
+        finally
+        {
+            if (!left || (IsVisible && !closing))
+            {
+                StaysOpen();
+            }
+        }
+    }
+
+    /// <summary>The close given up: the next one asks anew.</summary>
+    private void StaysOpen()
+    {
+        closeAnswered = false;
+        ForgetLeave();
+    }
+
+    /// <summary>Whether every window may close for <paramref name="leave"/>, each asked about its own unsaved files over
+    /// itself, before any closes: one Cancel, or one save refused, keeps them all open. Asked again of a window whose files
+    /// changed while another was asked; the caller checks <see cref="AnyLeaveWaits"/> with no await before it closes
+    /// them.</summary>
+    private static async Task<bool> EveryWindowMayCloseAsync(UnsavedLeave leave)
+    {
+        bool may = false;
+        try
+        {
+            while (Windows.FirstOrDefault(w => w.LeaveWaits) is { } next)
+            {
+                if (next.AnswersUnsaved)
+                {
+                    next.Activate();
+                }
+                if (!await next.MayCloseAsync(leave))
+                {
+                    return false;
+                }
+            }
+            return may = true;
+        }
+        finally
+        {
+            if (!may)
+            {
+                EveryWindowStaysOpen();
+            }
+        }
+    }
+
+    /// <summary>A quit given up: an answer given for it holds for no later close of any window.</summary>
+    private static void EveryWindowStaysOpen()
+    {
+        foreach (EditorWindow window in Windows.Where(w => w.IsVisible && !w.leaveAsked && !w.closing))
+        {
+            window.StaysOpen();
+        }
+    }
+
+    private static bool AnyLeaveWaits => Windows.Any(w => w.LeaveWaits);
+
+    /// <summary>The system is shutting down and waits for no answer: what may be autosaved is saved, whether or not Autosave
+    /// is on, and the rest named in the log. What the person already chose not to save stays unsaved.</summary>
+    private void SaveForShutdown()
+    {
+        if (UnsavedStillAsApproved())
+        {
+            return;
+        }
+        ProjectSession? session = Session;
+        foreach (OpenDocument document in documents.Values.Where(d => d.IsModified).ToList())
+        {
+            string? why = null;
+            if (!CanAutosave(document, session))
+            {
+                why = "it is read-only, gone or changed on disk, or in a folder that is not trusted";
+            }
+            else
+            {
+                try
+                {
+                    WriteDocument(document);
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    why = error.Message;
+                }
+            }
+            if (why is not null)
+            {
+                IdeErrors.Write($"{document.Path} was left unsaved as the system shut down: {why}");
+            }
+        }
+    }
+}

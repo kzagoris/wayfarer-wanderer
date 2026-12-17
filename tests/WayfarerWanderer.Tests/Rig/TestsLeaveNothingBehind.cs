@@ -91,6 +91,11 @@ public sealed class TestsLeaveNothingBehindAttribute : BeforeAfterTestAttribute
         // A close already under way goes on; a window the test left open starts closing.
         foreach (Window window in Open.ToList())
         {
+            if (window is WayfarerWanderer.App.EditorWindow ide)
+            {
+                // Its test's answer about unsaved files may be Cancel, which would keep it open.
+                ide.UnsavedChangesPromptRunner = null;
+            }
             window.Close();
         }
         if (!Pumped(() => Open.Count == 0, LongestClose))

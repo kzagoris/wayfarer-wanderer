@@ -192,7 +192,19 @@ public sealed partial class EditorWindow
 
     /// <summary>Why an agent may not open <paramref name="opening"/> in place of the folder open now, or null: a file open
     /// here has unsaved changes, which leaving the folder closes unsaved. The person saves them, or opens it themselves.</summary>
-    internal string? UnsavedForAgent(string opening)
+    internal string? UnsavedForAgent(string opening) => UnsavedForAgent($"opening {opening}", "open again");
+
+    /// <summary>Why an agent may not run <paramref name="action"/>, or null: it closes the project or every window, and a file
+    /// open there has unsaved changes. The question about them is the person's, who was not the one to leave.</summary>
+    internal string? UnsavedLeftBy(string action) => action switch
+    {
+        AppActions.CloseSolution => UnsavedForAgent("closing the project", "close it again"),
+        AppActions.Exit or AppActions.RestartToUpdate => Windows.Where(w => !w.closed).Prepend(this)
+            .Select(w => w.UnsavedForAgent("quitting Wayfarer", "quit again")).FirstOrDefault(why => why is not null),
+        _ => null,
+    };
+
+    private string? UnsavedForAgent(string leaving, string again)
     {
         List<string> unsaved = [.. documents.Values.Where(d => d.IsModified).Select(d => Path.GetFileName(d.Path))];
         if (unsaved.Count == 0)
@@ -201,7 +213,7 @@ public sealed partial class EditorWindow
         }
         string where = Folder is { } folder ? $"open in {folder}" : "open here";
         return $"{Plural.Of(unsaved.Count, "file")} {where} {(unsaved.Count == 1 ? "has" : "have")} unsaved changes ({string.Join(", ", unsaved.Take(5))}{(unsaved.Count > 5 ? ", …" : string.Empty)}), "
-            + $"which opening {opening} would close unsaved: ask the person to save them, then open again";
+            + $"which {leaving} would close unsaved: ask the person to save them, then {again}";
     }
 
     /// <summary>Asks the person whether an agent may work in the window, its calls waiting: Allow, with Always for this

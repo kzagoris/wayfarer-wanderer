@@ -926,6 +926,10 @@ public sealed partial class WayfarerTools
         {
             await window.Vcs.RefreshAsync();
         }
+        if (window.UnsavedLeftBy(canonicalId) is { } unsaved)
+        {
+            throw new InvalidOperationException(unsaved);
+        }
         AgentCall.Follow(registry.Work, named.WorkId);
         Hearing heard = ActionWork.Hear();
         List<string> unanswered = [];

@@ -349,7 +349,8 @@ public sealed partial class EditorWindow
     /// <summary>Quits Wayfarer, every window closing, to install the update and start it, as the person chose, answered at
     /// once: the notice greyed and turning in every window and the stage said here, drawn before any of the close's work
     /// (the look for other programs running from the install, off the window's thread, comes after the frame). Another
-    /// Wayfarer running from the install holds it back, said. A window whose close waits (its session ending) is said; one
+    /// Wayfarer running from the install holds it back, said. Every window's unsaved files are asked about before the first
+    /// closes, and one Cancel gives the restart up. A window whose close waits (its session ending) is said; one
     /// kept open puts the notice back, saying why, and the update installs as Wayfarer next ends, starting nothing.</summary>
     private async Task RestartToUpdateAsync()
     {
@@ -362,7 +363,8 @@ public sealed partial class EditorWindow
             if (installer?.Ready != version) return;
             restartingTo = version;
             RefreshUpdateButtons();
-            StatusText = $"Saving and closing to install version {version}…";
+            string stage = $"Saving and closing to install version {version}…";
+            StatusText = stage;
             // The notice and the stage drawn before anything holds the window's thread.
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             Updater updater = installer!;
@@ -372,7 +374,23 @@ public sealed partial class EditorWindow
                 StatusText = $"Version {version} waits for the other Wayfarer processes running from its install to close ({string.Join(", ", others)}).";
                 return;
             }
-            if (installer?.Ready != version) return;
+            // Every window's unsaved files asked about while all still stand: past here a window left visible is taken as
+            // one that refused.
+            do
+            {
+                if (!await EveryWindowMayCloseAsync(new UnsavedLeave($"before installing version {version}", $"version {version} was not installed")))
+                {
+                    // A save refused is said already, in its own window.
+                    if (StatusText == stage) StatusText = $"Did not restart to update to version {version}.";
+                    return;
+                }
+            }
+            while (AnyLeaveWaits);
+            if (installer?.Ready != version)
+            {
+                EveryWindowStaysOpen();
+                return;
+            }
             restart = true;
             updater.HoldRelays();
             underWay = true;

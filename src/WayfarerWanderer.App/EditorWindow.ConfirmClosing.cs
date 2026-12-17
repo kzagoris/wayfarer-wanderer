@@ -12,7 +12,8 @@ namespace WayfarerWanderer.App;
 
 /// <summary>Confirm before closing (Settings, System Settings): as chosen, the person is asked before Wayfarer quits (Exit,
 /// the system's Quit, the last window's close), once however many windows the quit closes, or before any window closes;
-/// Cancel keeps it open, and Don't ask again sets the setting to Never. Nothing is asked in a quit already under way, at the
+/// Cancel keeps it open, and Don't ask again sets the setting to Never. Unsaved files are asked about after it, whatever the
+/// setting (EditorWindow.Leaving.cs). Nothing is asked in a quit already under way, at the
 /// system's shutdown, or in a window that keeps no settings (a headless one's).</summary>
 public sealed partial class EditorWindow
 {
@@ -51,14 +52,15 @@ public sealed partial class EditorWindow
     /// Quit asks once for every window, the last window's close as a quit, any other's as Every window says.</summary>
     private Task? ConfirmFirst(WindowClosingEventArgs e)
     {
-        if (closeAnswered || e.CloseReason == WindowCloseReason.OSShutdown)
+        if (closeAnswered)
         {
             return null;
         }
         if (e.CloseReason == WindowCloseReason.ApplicationShutdown)
         {
-            // The system's Quit, never Wayfarer's own shutdown of its lifetime.
-            return !e.IsProgrammatic && ConfirmsQuit ? QuitAskedAsync(this) : null;
+            // The system's Quit, never Wayfarer's own shutdown of its lifetime. It closes one window after another, so
+            // every window's unsaved files are asked about before the first goes.
+            return (!e.IsProgrammatic && ConfirmsQuit) || askingQuit is not null || AnyLeaveWaits ? QuitAskedAsync(this) : null;
         }
         bool last = IsLastWindow;
         return (last ? ConfirmsQuit : Confirms(ConfirmClosing.EveryWindow)) ? CloseConfirmedAsync(quits: last) : null;
@@ -66,46 +68,86 @@ public sealed partial class EditorWindow
 
     protected override void OnClosing(WindowClosingEventArgs e)
     {
-        if (ConfirmFirst(e) is { } asking)
+        if (closing)
+        {
+            base.OnClosing(e);
+            return;
+        }
+        bool shutdown = e.CloseReason == WindowCloseReason.OSShutdown;
+        if (shutdown)
+        {
+            SaveForShutdown();
+        }
+        else if (AskFirst(e) is { } asking)
         {
             e.Cancel = true;
             IdeErrors.Observe(asking);
             return;
         }
+        // Nothing has been let go of until here.
+        leavesUnsaved = shutdown || AnswersUnsaved;
         base.OnClosing(e);
+        leavesUnsaved &= closing || !e.Cancel;
     }
 
-    /// <summary>File, Exit, or the system's Quit where Confirm before closing asks: every window closes once the person
-    /// agrees, asked once over the window they were in.</summary>
+    /// <summary>What is asked before this close goes on, or null for nothing: Confirm before closing's question, then the
+    /// unsaved files'. A close asked for again while the latter stands brings it forward.</summary>
+    private Task? AskFirst(WindowClosingEventArgs e)
+    {
+        if (leaveAsked)
+        {
+            AskingUnsaved?.Activate();
+            return Task.CompletedTask;
+        }
+        return ConfirmFirst(e) ?? (LeaveWaits ? CloseOnceLeftAsync() : null);
+    }
+
+    /// <summary>File, Exit, or the system's Quit where there is something to ask: every window closes once the person
+    /// agrees, asked once over the window they were in where Confirm before closing says, then of each window's unsaved
+    /// files over it.</summary>
     private static async Task QuitAskedAsync(EditorWindow from)
     {
         if (confirmingRestart) return;
         if (askingQuit is { } asking)
         {
-            asking.OwnedWindows.OfType<ConfirmDialog>().LastOrDefault()?.Activate();
+            (Windows.Select(w => w.AskingUnsaved).FirstOrDefault(d => d is not null)
+                ?? (Window?)asking.OwnedWindows.OfType<ConfirmDialog>().LastOrDefault())?.Activate();
             return;
         }
         EditorWindow over = Windows.FirstOrDefault(w => w.IsActive) ?? from;
         askingQuit = over;
-        bool agreed;
         try
         {
             // Once the close in hand is over, as the system's Quit goes on to close each window, which waits on this.
             await Task.Yield();
-            over.Activate();
-            agreed = await over.ConfirmedAsync(quits: true);
+            if (over.ConfirmsQuit)
+            {
+                over.Activate();
+                if (!await over.ConfirmedAsync(quits: true))
+                {
+                    return;
+                }
+            }
+            string quits = OperatingSystem.IsMacOS() ? "quits" : "exits";
+            do
+            {
+                if (!await EveryWindowMayCloseAsync(new UnsavedLeave($"before Wayfarer {quits}", "Wayfarer stays open")))
+                {
+                    return;
+                }
+            }
+            while (AnyLeaveWaits);
+            Quit();
         }
         finally
         {
             askingQuit = null;
         }
-        if (agreed)
-        {
-            Quit();
-        }
     }
 
-    /// <summary>Every Wayfarer window closes, each ending its folder's session as its own close does, asking nothing more.</summary>
+    /// <summary>Every Wayfarer window closes, each ending its folder's session as its own close does, asking nothing more:
+    /// the caller has asked of every window's unsaved files (<see cref="EveryWindowMayCloseAsync"/>). One kept open all the
+    /// same asks anew of its next close.</summary>
     internal static void Quit()
     {
         foreach (EditorWindow window in Windows)
@@ -118,6 +160,7 @@ public sealed partial class EditorWindow
         {
             window.Close();
         }
+        EveryWindowStaysOpen();
     }
 
     /// <summary>The window was closed where Confirm before closing asks: it closes once the person agrees, else stays open.</summary>

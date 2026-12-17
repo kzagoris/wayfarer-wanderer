@@ -58,7 +58,8 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>A hold let go: the file's last, with no tab showing it, closes it as a closed tab's file is, saved first. One
-    /// that cannot be written stays open in a tab, its edits in it.</summary>
+    /// that cannot be written stays open in a tab, its edits in it. In a window closing as the person answered, what is
+    /// unsaved is what they chose to leave so.</summary>
     private void LetGo(OpenDocument document)
     {
         if (heldFiles.GetValueOrDefault(document) > 1)
@@ -72,7 +73,7 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        if (document.IsModified && TrySaveDocument(document) is { } unsaved)
+        if (document.IsModified && !leavesUnsaved && TrySaveDocument(document) is { } unsaved)
         {
             if (SourcePath is null)
             {

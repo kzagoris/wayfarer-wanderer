@@ -185,6 +185,11 @@ public sealed partial class EditorWindow
             source.File = source.Landed.File;
             source.Text.MarkSaved(source.Landed.Mark);
             StatusText = $"{source.Name} could not be saved: {refused.Message}";
+            if (closing)
+            {
+                // The system's shutdown alone closes over a save still landing: its window says nothing to anyone.
+                Shell.IdeErrors.Write($"{source.Path} could not be saved as the window closed: {refused.Message}");
+            }
         });
     }
 
@@ -785,7 +790,7 @@ public sealed partial class EditorWindow
         // against the folder this close lets go of, and must write nothing.
         Autosaves = false;
         idleSave.Stop();
-        // A file only a diff has open is saved as the diff closes, while its folder is still open.
+        // A file only a diff has open is saved as the diff closes, while its folder is still open, where nobody was asked.
         CloseDiffsOf(_ => true);
         // Its folds are kept in its session's folds, while the session is still this window's: once it is let go
         // of below, they would go to the window's in-memory folds and be lost.
@@ -795,12 +800,14 @@ public sealed partial class EditorWindow
         TellHistory();
         var session = Session;
         Task checks = IsLastWindow ? FinishUpdateCheck() : Task.CompletedTask;
-        if (session is null && stoppedLanguageClients.IsCompleted && checks.IsCompleted) return;
+        // Waited for before the close came this far, but for what the system's shutdown saved.
+        Task landings = Task.WhenAll(documents.Values.Select(d => d.Landing));
+        if (session is null && stoppedLanguageClients.IsCompleted && checks.IsCompleted && landings.IsCompleted) return;
         args.Cancel = true;
         closing = true;
         try
         {
-            await Task.WhenAll(session?.DisposeAsync().AsTask() ?? Task.CompletedTask, stoppedLanguageClients, checks);
+            await Task.WhenAll(session?.DisposeAsync().AsTask() ?? Task.CompletedTask, stoppedLanguageClients, checks, landings);
         }
         catch (Exception error) { Shell.IdeErrors.Report(error); }
         finally

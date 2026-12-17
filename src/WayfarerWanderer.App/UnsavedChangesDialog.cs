@@ -1,11 +1,11 @@
 // From Passenger fcbf2fbb7 src/Passenger.App/ConfirmDialog.cs, MIT (notices/Passenger/LICENSE): a question in
-// DialogFooter.Question's form, with the three answers leaving a folder with unsaved files needs.
+// DialogFooter.Question's form, with the three answers leaving a folder or a window with unsaved files needs.
 using Avalonia.Controls;
 using WayfarerWanderer.App.Shell;
 
 namespace WayfarerWanderer.App;
 
-/// <summary>What the person chose when asked about unsaved files before their folder was left.</summary>
+/// <summary>What the person chose when asked about unsaved files before their folder or window was left.</summary>
 public enum UnsavedChoice
 {
     SaveAll,
@@ -13,18 +13,18 @@ public enum UnsavedChoice
     Cancel,
 }
 
-/// <summary>Asks before a folder with modified files is left for another: Save All (the default), Don't Save, or
-/// Cancel, which leaves everything untouched. Escape cancels. Closing it without answering cancels.</summary>
+/// <summary>Asks before modified files are left (another folder opened, the project or the window closed, Wayfarer
+/// quitting or restarting to update): Save All (the default), Don't Save, or Cancel, which leaves everything untouched. Escape cancels. Closing it without answering cancels.</summary>
 public sealed class UnsavedChangesDialog : IdeWindow
 {
     /// <param name="files">The modified files' names, as the question lists them.</param>
-    /// <param name="opening">The folder about to be opened, named in the question.</param>
-    public UnsavedChangesDialog(IReadOnlyList<string> files, string opening)
+    /// <param name="before">What is about to happen, as the question ends: "before closing this window".</param>
+    public UnsavedChangesDialog(IReadOnlyList<string> files, string before)
     {
         string listed = string.Join(", ", files);
         Question = files.Count == 1
-            ? $"{listed} has unsaved changes. Save it before opening {opening}?"
-            : $"{files.Count} files ({listed}) have unsaved changes. Save them before opening {opening}?";
+            ? $"{listed} has unsaved changes. Save it {before}?"
+            : $"{files.Count} files ({listed}) have unsaved changes. Save them {before}?";
         SaveAllButton = DialogFooter.Default("Save All");
         DontSaveButton = new Button { Content = "Don't Save" };
         CancelButton = DialogFooter.Cancel(() => Choose(UnsavedChoice.Cancel));
