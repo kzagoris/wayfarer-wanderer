@@ -602,11 +602,35 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
             }
         }
         String name = setByCapability(component, artifact);
-        if (sets != null && sets.findByName(name) != null) {
-            return new Object[] {id(other) + ":" + name, outputs(sets.getByName(name), runtime)};
+        SourceSet matched = sets != null ? sets.findByName(name) : null;
+        if (matched != null && isPlainJar(other, matched, file)) {
+            return new Object[] {id(other) + ":" + name, outputs(matched, runtime)};
         }
         String prefix = sameBuild ? id(other) : id(buildName(component), component.getProjectPath());
         return new Object[] {prefix + ":" + name, Collections.singletonList(file)};
+    }
+
+    /** Whether {@code file} is the source set's plain jar (only its own classes), not a shaded or custom archive. */
+    private static boolean isPlainJar(Project project, SourceSet set, File file) {
+        File plain = archiveFile(project.getTasks().findByName(set.getJarTaskName()));
+        if (plain == null || !file.getAbsoluteFile().equals(plain.getAbsoluteFile())) {
+            return false;
+        }
+        File shadow = archiveFile(project.getTasks().findByName("shadowJar"));
+        return shadow == null || !file.getAbsoluteFile().equals(shadow.getAbsoluteFile());
+    }
+
+    private static File archiveFile(Task task) {
+        if (task == null) {
+            return null;
+        }
+        try {
+            Object provider = task.getClass().getMethod("getArchiveFile").invoke(task);
+            Object regularFile = provider.getClass().getMethod("get").invoke(provider);
+            return (File) regularFile.getClass().getMethod("getAsFile").invoke(regularFile);
+        } catch (ReflectiveOperationException | RuntimeException absent) {
+            return null;
+        }
     }
 
     private static String setByCapability(ProjectComponentIdentifier component, ResolvedArtifactResult artifact) {

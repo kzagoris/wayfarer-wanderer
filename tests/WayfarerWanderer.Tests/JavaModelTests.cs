@@ -292,6 +292,98 @@ public sealed class JavaModelTests
         await Has(java, "Direct.java: Access restriction: The type 'Map<String,String>'");
     }
 
+    /// <summary>A project that has Java of its own AND exports a packaged/shaded jar (not its plain classes) gives its
+    /// users both its Java and the libraries shaded in with it: the shaded jar itself once built (carrying its automatic
+    /// module name), and its project plus libraries open before a build.</summary>
+    [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = NoServer)]
+    public async Task AShadedProjectWithJavaGivesItsShadedLibraries()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        await using Made made = new();
+        string innerJar = await JarAsync(made, "inner", "package lib;\n\npublic class Inner { }\n", sources: false);
+
+        // Project with Java of its own AND a shaded library.
+        made.Write("shaded/src/main/java/p/Patch.java", "package p;\n\npublic class Patch { }\n");
+        made.Module("shaded", [innerJar]);
+
+        // Unbuilt consumer: depends on shaded:main via a shaded jar path that does not exist yet.
+        string missingJar = Path.Combine(made.Root, "shaded", "build", "distributions", "shaded-missing.jar");
+        made.Write("uses-unbuilt/src/main/java/u/Unbuilt.java", "package u;\n\nclass Unbuilt {\n    p.Patch patch;\n    lib.Inner inner;\n}\n");
+        made.Module("uses-unbuilt", []);
+        ReplaceMainClasspath(made, "uses-unbuilt", [new JvmClasspathEntry(missingJar, null, "shaded:main")]);
+
+        // Built modular consumer: depends on shaded:main via a built shaded jar containing Patch + Inner + Automatic-Module-Name.
+        string work = Path.Combine(made.State, "shaded-jar"), classes = Path.Combine(work, "classes");
+        Directory.CreateDirectory(classes);
+        await ToolAsync("jar", ["xf", innerJar], classes);
+        await ToolAsync("javac", ["--release", "17", "-d", classes, Path.Combine(made.Root, "shaded", "src", "main", "java", "p", "Patch.java")], work);
+        string manifest = Path.Combine(work, "MANIFEST.MF");
+        await File.WriteAllTextAsync(manifest, "Manifest-Version: 1.0\nAutomatic-Module-Name: shaded.lib\n\n", cancel);
+        string builtJar = Path.Combine(made.Root, "shaded", "build", "distributions", "shaded.jar");
+        Directory.CreateDirectory(Path.GetDirectoryName(builtJar)!);
+        await ToolAsync("jar", ["cfm", builtJar, manifest, "-C", classes, "."], work);
+
+        made.Write("uses-built/src/main/java/module-info.java", "module uses.built { requires shaded.lib; }\n");
+        made.Write("uses-built/src/main/java/b/Built.java", "package b;\n\nclass Built {\n    p.Patch patch;\n    lib.Inner inner;\n}\n");
+        made.Module("uses-built", []);
+        ReplaceMainClasspath(made, "uses-built", [new JvmClasspathEntry(builtJar, null, "shaded:main")]);
+
+        // Plain (non-shaded) consumer: depends on shaded:main's normal classes output -> Inner stays closed.
+        made.Write("uses-plain/src/main/java/c/Plain.java", "package c;\n\nclass Plain {\n    p.Patch patch;\n    lib.Inner inner;\n}\n");
+        made.Module("uses-plain", ["shaded:main"]);
+
+        await using JvmLanguageClient java = await made.StartAsync();
+        Assert.Empty(java.JavaImportProblems);
+        await Has(java, "Plain.java: Access restriction: The type 'Inner'");
+
+        static void ReplaceMainClasspath(Made made, string moduleId, JvmClasspathEntry[] entries)
+        {
+            int at = made.Modules.FindIndex(m => m.Id == moduleId);
+            JvmModule module = made.Modules[at];
+            JvmSourceSet main = module.SourceSet("main")!;
+            JvmSourceSet updated = main with { CompileClasspath = entries, RuntimeClasspath = entries };
+            made.Modules[at] = module with { SourceSets = [updated, .. module.SourceSets.Where(s => s.Id != main.Id)] };
+        }
+    }
+
+    [Fact]
+    public async Task ShadedJarOfProjectWithJavaCarriesItsLibrariesInModel()
+    {
+        await using Made made = new();
+        string innerJar = Path.Combine(made.State, "inner-1.0.jar");
+        File.WriteAllBytes(innerJar, []);
+        made.Write("shaded/src/main/java/p/Patch.java", "package p;\n\npublic class Patch { }\n");
+        made.Module("shaded", [innerJar]);
+
+        string missingJar = Path.Combine(made.Root, "shaded", "build", "distributions", "shaded-missing.jar");
+        made.Write("uses-unbuilt/src/main/java/u/Unbuilt.java", "package u;\n\nclass Unbuilt { }\n");
+        made.Module("uses-unbuilt", []);
+        ReplaceMainClasspath(made, "uses-unbuilt", [new JvmClasspathEntry(missingJar, null, "shaded:main")]);
+
+        string builtJar = Path.Combine(made.Root, "shaded", "build", "distributions", "shaded.jar");
+        Directory.CreateDirectory(Path.GetDirectoryName(builtJar)!);
+        File.WriteAllBytes(builtJar, []);
+        made.Write("uses-built/src/main/java/b/Built.java", "package b;\n\nclass Built { }\n");
+        made.Module("uses-built", []);
+        ReplaceMainClasspath(made, "uses-built", [new JvmClasspathEntry(builtJar, null, "shaded:main")]);
+
+        IReadOnlyList<JdtProject> projects = JdtWorkspaceModels.Projects(made.Snapshot());
+        JdtProject unbuilt = projects.Single(p => p.Name.Contains("uses-unbuilt", StringComparison.Ordinal));
+        JdtProject built = projects.Single(p => p.Name.Contains("uses-built", StringComparison.Ordinal));
+        Assert.Contains(unbuilt.Entries, e => e.Path == innerJar && !e.Closed);
+        Assert.Contains(built.Entries, e => e.Path == builtJar && !e.Closed);
+        Assert.DoesNotContain(built.Entries, e => e.Path == innerJar);
+
+        static void ReplaceMainClasspath(Made made, string moduleId, JvmClasspathEntry[] entries)
+        {
+            int at = made.Modules.FindIndex(m => m.Id == moduleId);
+            JvmModule module = made.Modules[at];
+            JvmSourceSet main = module.SourceSet("main")!;
+            JvmSourceSet updated = main with { CompileClasspath = entries, RuntimeClasspath = entries };
+            made.Modules[at] = module with { SourceSets = [updated, .. module.SourceSets.Where(s => s.Id != main.Id)] };
+        }
+    }
+
     /// <summary>A package opened by an argument is opened in the module that has it: another project's, a library's or the JDK's.</summary>
     [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = NoServer)]
     public async Task AnAddedExportIsGivenToTheModuleThatHasThePackage()

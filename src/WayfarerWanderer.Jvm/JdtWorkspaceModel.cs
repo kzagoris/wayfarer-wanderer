@@ -123,6 +123,7 @@ internal static partial class JdtWorkspaceModels
         List<JdtEntry> entries = [];
         HashSet<string> taken = new(PathNames.Comparer);
         HashSet<Part> through = [];
+        HashSet<Part> packagedUsed = [];
         Func<string, bool> onModulePath = part.Modular ? OnModulePath(part) : _ => false;
         if (part.Compiled is { } own) Add(new JdtEntry(null, own));
         foreach (JvmClasspathEntry entry in part.Set.CompileClasspath) Take(entry, closed: false);
@@ -133,7 +134,7 @@ internal static partial class JdtWorkspaceModels
         HashSet<string> libraries = [.. part.Set.CompileClasspath.Concat(part.Set.RuntimeClasspath).Select(LibraryOf).OfType<string>()];
         HashSet<string> seen = new(StringComparer.Ordinal);
         foreach (Part used in part.Set.CompileClasspath.Select(entry => entry.ModuleRef).OfType<string>().Distinct(StringComparer.Ordinal)
-            .Select(id => byId.GetValueOrDefault(id)).OfType<Part>().Where(used => !ReferenceEquals(used, part)))
+            .Select(id => byId.GetValueOrDefault(id)).OfType<Part>().Where(used => !ReferenceEquals(used, part) && !packagedUsed.Contains(used)))
         {
             // In a module each is where that set has it: the module that needs it finds it there.
             if (part.Modular) onModulePath = used.Modular ? OnModulePath(used) : _ => false;
@@ -149,9 +150,23 @@ internal static partial class JdtWorkspaceModels
             if (entry.ModuleRef is { } id && byId.TryGetValue(id, out Part? used) || entry.Coordinates is null && byOutput.TryGetValue(Path.GetFullPath(entry.Path), out used))
             {
                 if (ReferenceEquals(used, part)) return;
+                // A packaged/shaded jar (not the set's plain classes): once built, it carries both the project's own classes
+                // and everything shaded into it (with its own manifest/Automatic-Module-Name and any relocated packages);
+                // before a build, fall through to the project and its libraries open.
+                bool packaged = IsArchive(entry.Path) && SameBuild(part, used) && !used.Set.Outputs.Any(o => PathNames.Same(o, entry.Path));
+                if (packaged)
+                {
+                    string jar = Path.GetFullPath(entry.Path);
+                    if (File.Exists(jar))
+                    {
+                        packagedUsed.Add(used);
+                        Add(new JdtEntry(null, jar, Sources(jar), closed, onModulePath(jar)));
+                        return;
+                    }
+                }
                 // Of a Java and a Kotlin class of one name (Spring Boot's examples), the one the build finds first.
-                // One with no source is made of libraries alone, as a shaded jar is (Elasticsearch's opensaml): they are what it gives.
-                if (used.Roots.Count == 0 && used.Compiled is null && through.Add(used))
+                // One with no source (or an unbuilt shaded jar) is made of libraries too: they are what it gives.
+                if ((packaged || used.Roots.Count == 0 && used.Compiled is null) && through.Add(used))
                 {
                     Func<string, bool> before = onModulePath;
                     if (part.Modular && used.Modular) onModulePath = OnModulePath(used);
@@ -172,6 +187,10 @@ internal static partial class JdtWorkspaceModels
             if (Directory.Exists(path) || IsArchive(path) && File.Exists(path))
                 Add(new JdtEntry(null, path, Sources(path), closed, onModulePath(path)));
         }
+
+        static bool SameBuild(Part a, Part b) => BuildPrefix(a.Module.Id) == BuildPrefix(b.Module.Id);
+
+        static string BuildPrefix(string moduleId) => moduleId.IndexOf(':') is int at && at >= 0 ? moduleId[..at] : "";
 
         void Add(JdtEntry entry)
         {
