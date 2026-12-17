@@ -5,7 +5,8 @@ using System.Text;
 namespace Passenger.Core;
 
 /// <summary>The user's own temporary folder, whatever TMPDIR says: macOS's per-user one as the system names it, on the
-/// startup disk wherever the home folder is; Linux's XDG_RUNTIME_DIR, else /tmp; Windows' temporary folder. A state
+/// startup disk wherever the home folder is; Linux's XDG_RUNTIME_DIR, else the login's /run/user/UID, else /tmp; Windows'
+/// temporary folder. A state
 /// folder's own folders in it are named by a short hash of the user and the state folder (<see cref="Of"/>), so each
 /// state has its own whatever its path's length.</summary>
 public static partial class UserTemporary
@@ -19,9 +20,14 @@ public static partial class UserTemporary
         }
         if (OperatingSystem.IsLinux())
         {
-            return Environment.GetEnvironmentVariable(SocketFolders.RuntimeVariable) is { Length: > 0 } runtime && Path.IsPathFullyQualified(runtime) && Directory.Exists(runtime)
-                ? runtime
-                : "/tmp";
+            if (Environment.GetEnvironmentVariable(SocketFolders.RuntimeVariable) is { Length: > 0 } runtime && Path.IsPathFullyQualified(runtime) && Directory.Exists(runtime))
+            {
+                return runtime;
+            }
+            // An agent may start its servers without the variable (Claude Desktop does): the folder it names for a login, so
+            // they meet the person's windows there.
+            string login = string.Create(CultureInfo.InvariantCulture, $"/run/user/{Libc.EffectiveUserId()}");
+            return Directory.Exists(login) ? login : "/tmp";
         }
         return Path.GetTempPath();
     }

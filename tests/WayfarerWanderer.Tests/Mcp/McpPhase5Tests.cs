@@ -361,6 +361,47 @@ public class McpPhase5Tests
         }
     }
 
+    /// <summary>Claude Desktop starts its servers without XDG_RUNTIME_DIR: the relay still says it is one where the
+    /// person's window, which has it, looks, so it follows an update rather than holding it back for good.</summary>
+    [Fact]
+    public void RelayStartedWithoutTheRuntimeVariableDoesNotHoldBackAnUpdate()
+    {
+        string runtime = $"/run/user/{Libc.EffectiveUserId()}";
+        if (!OperatingSystem.IsLinux() || !Directory.Exists(runtime))
+        {
+            Assert.Skip("This login has no /run/user folder");
+            return;
+        }
+        string state = TestFolders.Create("wayfarer-relay-runtime-");
+        string? priorState = Environment.GetEnvironmentVariable("WAYFARER_SETTINGS");
+        string? priorRuntime = Environment.GetEnvironmentVariable(SocketFolders.RuntimeVariable);
+        Environment.SetEnvironmentVariable("WAYFARER_SETTINGS", state);
+        string? relaySockets = null;
+        string? windowSockets = null;
+        try
+        {
+            int pid = Environment.ProcessId;
+            Environment.SetEnvironmentVariable(SocketFolders.RuntimeVariable, null);
+            relaySockets = McpHost.OwnSocketFolder();
+            File.WriteAllText(McpProxy.RelayFile(relaySockets, pid), "/tmp/some-folder");
+
+            Environment.SetEnvironmentVariable(SocketFolders.RuntimeVariable, runtime);
+            windowSockets = McpHost.OwnSocketFolder();
+            Assert.Equal("/tmp/some-folder", McpProxy.RelayAt(pid));
+            Assert.Empty(new FakeUpdater([pid]).BlockingProcesses());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(SocketFolders.RuntimeVariable, priorRuntime);
+            Environment.SetEnvironmentVariable("WAYFARER_SETTINGS", priorState);
+            foreach (string sockets in new[] { relaySockets, windowSockets }.OfType<string>().Distinct())
+            {
+                Directory.Delete(sockets, recursive: true);
+            }
+            TestFolders.Delete(state);
+        }
+    }
+
     [Fact]
     public void AppTargetParserAndConsentClassifyBlankAndInvalidValuesSafely()
     {
