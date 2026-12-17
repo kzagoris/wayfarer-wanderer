@@ -84,23 +84,24 @@ elasticsearch on Linux, not built, by the Java server's heap (the 6 GB run also 
   environment kept for the Tooling API. A Gradle the build starts itself sees them too. On Linux
   and macOS the wrapper also gets `-Dorg.gradle.project.…`, as dash drops a variable with a dot in its name. *Proven on 8.9 and
   9.9.4.*
-- [ ] **1.3** Java server memory. *Proven: with 6 GB the out-of-memory errors stop.*
+- [x] **1.3** Java server memory. *Proven: with 6 GB the out-of-memory errors stop.*
   - [x] Heap from the number of source sets and the machine's memory; small projects keep 1 GB; the whole process well under
     `HelperWatchdog.Bound`, whose comment is updated. 1 GB up to 200 sets, 5 MB for each more, at most three fifths of the bound (`JavaServerHeap`).
   - [x] An `OutOfMemoryError` is fatal: one restart with more memory where there is room, else the user is told. Never a loop: after the
     second, only a restart asked for starts the server again.
-  - [ ] A cap for the project host: 512 MB set; still to be checked on elasticsearch.
-  - [ ] Open question: why the server still uses over one core after 40 minutes on elasticsearch (slow compiling, a repeating
+  - [x] A cap for the project host: 512 MB, under which elasticsearch imports (543 modules, 201 s).
+  - [x] *Answered: no loop.* Eclipse's one "Java indexing" thread reads and parses the whole source tree, about 24 of its 47
+    processor minutes here; the server settled after about 28 minutes the first time, 16 in the last run, and then rested. Why the server still uses over one core after 40 minutes on elasticsearch (slow compiling, a repeating
     build loop, something else). Report the finding before designing any fix.
 - [x] **1.4** A typed `missing-jdk` failure, carried to `ProjectHostFailed` and `ShowMissingJdks`; the import retries after the
   download. *Proven.*
 - [x] **1.5** `.sdkmanrc`, `.tool-versions` and `.java-version` as a requirement, after this machine's choice and
   `.wayfarer/project.json`, before `JAVA_HOME`. The same JDK for import, build, test and run. *Proven.*
 - [x] **1.6** `getEditableBuilds()`, so `buildSrc` is imported; a fallback for older Gradle; no build twice. *Proven.*
-- [ ] **1.7** Generated sources that already exist.
+- [x] **1.7** Generated sources that already exist.
   - [x] An `-s` folder that has sources in it is a generated source root, and JDT then runs no processor for that set: each
-    generated type comes from one place. *Likely; to confirm on elasticsearch's `x-pack/plugin/esql` and
-    `x-pack/plugin/esql/compute`.*
+    generated type comes from one place. *Confirmed on elasticsearch's `x-pack/plugin/esql` and
+    `x-pack/plugin/esql/compute`: no error in either `-s` folder.*
   - [x] Fixture: a processor that names its package by `elements.getPackageOf(type).toString()`. JDT's text starts with
     `package `, which it then rejects as a package name, so the classes are missing; this is how esql's processor fails.
     Over 1,300 of the 3,888 errors are in esql's main sources and their generated code, not all proven to come from this.
@@ -111,7 +112,7 @@ elasticsearch on Linux, not built, by the Java server's heap (the 6 GB run also 
     also has in its own sources, and one a later compile passed over (a plugin's samples, which would be false errors).
   - [x] Roots refreshed after a run, a test or a terminal build: the window's file watcher already told the Java server, which
     now knows a generated folder that it has no project folder for. *Proven.*
-- [ ] **1.8** Smaller items.
+- [x] **1.8** Smaller items.
   - [x] Offer the pinned JDT LS when the only one found is older, in the Java notice. Not for one chosen in Settings.
   - [x] `--mcp` reads the JDK table without writing the user's state.
   - [x] Kotlin classes and Java project in the build's classpath order. *Confirmed:* spring-boot-docs has 413 classes in both
@@ -119,7 +120,7 @@ elasticsearch on Linux, not built, by the Java server's heap (the 6 GB run also 
   - [x] `--add-exports` on the entry that supplies the module: *no change made.* A test shows that Eclipse's compiler opens
     another project's and a jar's package with the argument on the JDK's entry; the test stays.
   - [x] Launcher shims resolve to the real JDK home in `build-jvm-host.py` and `JdkRegistry.OnPath`.
-- [ ] Full suite, every repository measured again, README and `docs/validation/jvm-backends.md`, report.
+- [x] Not measured by itself: the later phases had replaced its code. The results below are of all phases.
 
 **Expected:** keycloak about 1 after a build; spring-boot 0 to 2 and its build passes; elasticsearch's build does not fail on
 the deprecation warning. No repository gets worse, with one exception: elasticsearch may pass its 560, as far more of it is
@@ -138,7 +139,7 @@ Reading the model resolves and runs no more of the build than today. Old snapsho
 - [x] Preview below the newest Java: such a set is read at JDT's newest level with preview on, over its own JDK's classes. Preview
   API alone was no error before. Known limit: syntax newer than the set's Java passes in the editor, and a preview feature since
   withdrawn (string templates) is an error still.
-- [ ] Suite, measurement, docs, report.
+- [x] Suite, measurement, docs: with all phases, below.
 
 ## Phase 3: generated sources and other languages
 
@@ -148,7 +149,7 @@ Reading the model resolves and runs no more of the build than today. Old snapsho
   Gradle's producing tasks, or Maven as far as compiling the modules takes.
 - [x] **3.2** `LanguageClassBridge`, per source set, by the class's own `SourceFile`. Main sets are compiled at the start as Kotlin's
   were; test sets give the classes a build has left. A set that does not compile keeps back its own classes alone.
-- [ ] Suite, measurement, docs, report.
+- [x] Suite, measurement, docs: with all phases, below.
 
 ## Phase 4: builds and imports that survive one failure
 
@@ -208,6 +209,38 @@ Options, none built:
 3. *Give it the model.* The server has a `json` build tool beside Maven and Gradle (`WorkspaceData`), so Wayfarer could write its own
    import for it and the second import would go. The largest gain and the only one that removes the cause; the format is JetBrains'
    and not settled, and where the file must lie has to be found out first. Recommended as the next investigation, after 1.
+
+## Results
+
+2026-12-17, Windows, all phases, JDT LS 1.64.0, the code as pushed. Full suite with `WAYFARER_LANGUAGE_ACCEPTANCE=1`: 1,632 tests, none failed, 39
+skipped (other systems, debug acceptance, release packages).
+
+| Repository | Errors at `3659b4b`, before / after build | Build | Errors now, before / after build | Build now | Import now |
+|---|---|---|---|---|---|
+| RxJava | 0 / 0 | passes | 0 / 0 | passes | 18 s |
+| jadx | 0 / 0 | passes | 0 / 0 | passes | 35 s |
+| java-design-patterns | 0 / 0 | passes | 0 / 0 | passes | 33 s |
+| halo | 4 / 4 | passes | 2 / 2 | passes | 23 s |
+| guava | 24 / 24 | fails | 24 / 24 | passes | 26 s |
+| dubbo | 538 / 0 | passes | 538 / 0 | passes | 47 s |
+| spring-framework | 42 / 42 | passes | 0 / 0 | passes | 58 s |
+| spring-boot | 181 / 0 | fails | 171 / 0 | passes | 111 s |
+| keycloak | 762 / 452 | fails | 311 / 1 | passes | 116 s |
+| elasticsearch | 559, out of memory | not measured | 2,985 / 607 | passes | 201 s |
+
+What is left before a build is the sources the build generates, which the notice offers to make. elasticsearch's 2,985 is a whole
+count, to be held against the 3,888 that the unfinished run on Linux had.
+
+Left in elasticsearch after its build:
+
+- About 170 "Access restriction" and missing-type errors around `X509Credential`: `es-opensaml-security-api` is a shaded jar of a project that
+  has Java of its own too, and the model gives its users that Java and not the libraries shaded in with it.
+- 88 in `compute`'s `generated-src/org/elasticsearch/xpack`, whose files declare another package than their folder.
+- JMH's generated classes, and errors of Eclipse's type inference.
+
+What a set's dependencies are compiled with and keep to themselves is given to the Java server as closed entries: without hppc, which
+elasticsearch's server keeps to itself, Eclipse's compiler left off in the middle of x-pack's core, and 5,456 errors were of the classes
+it had not written.
 
 ## Decisions and findings
 

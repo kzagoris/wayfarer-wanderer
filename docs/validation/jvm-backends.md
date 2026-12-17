@@ -326,9 +326,24 @@ earlier ones on a machine doing other work; "before" is the import by m2e and Bu
 | guava (Maven, 6) | 24 | 24 | 25 s | 11 s | 1,200 MiB | 1,014 MiB |
 | dubbo (Maven, 117) | 538, 0 once built | 538, 0 once built | 234 s | 41 s | 1,469 MiB | 1,025 MiB |
 
-guava's 24 are code javac takes and Eclipse's compiler does not; its build of the
-classes alone stops at guava-gwt, which asks for a packaged test jar, before and now.
+guava's 24 are code javac takes and Eclipse's compiler does not.
 dubbo's 538 are types its build generates. Nothing of the server's was left in any of the trees.
+
+Ten repositories, 2026-12-17, on Windows with JDT LS 1.64.0, after the work in
+`docs/superpowers/plans/2026-12-16-exact-build-model.md`, which has the numbers from before it:
+
+| | Errors before / after its build | Build | Import | Server's peak memory |
+| --- | --- | --- | --- | --- |
+| RxJava (Gradle) | 0 / 0 | passes | 18 s | 1,276 MiB |
+| jadx (Gradle) | 0 / 0 | passes | 35 s | 1,147 MiB |
+| java-design-patterns (Maven) | 0 / 0 | passes | 33 s | 1,145 MiB |
+| halo (Gradle) | 2 / 2 | passes | 23 s | 1,137 MiB |
+| guava (Maven) | 24 / 24 | passes | 26 s | 1,079 MiB |
+| dubbo (Maven) | 538 / 0 | passes | 47 s | 1,144 MiB |
+| spring-framework (Gradle) | 0 / 0 | passes | 58 s | 1,526 MiB |
+| spring-boot (Gradle) | 171 / 0 | passes | 111 s | 2,731 MiB |
+| keycloak (Maven) | 311 / 1 | passes | 116 s | 1,539 MiB |
+| elasticsearch (Gradle) | 2,985 / 607 | passes | 201 s | 5,305 MiB |
 
 ## Classes of other languages for Java
 
