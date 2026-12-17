@@ -1,6 +1,6 @@
 # Lost edits, and the next Passenger gaps
 
-**Status:** Item 1 is implemented (2026-12-17); Items 2–4 are planned, not started.
+**Status:** Items 1 and 2 are implemented (2026-12-17); Items 3–4 are planned, not started.
 
 Items 0–7 of `2026-12-11-passenger-gaps.md` are done but for what `docs/todo.md` records. This plan takes four of the things
 a recheck on 2026-12-17 put first: one loss of work, then three features whose code is largely in the repository already.

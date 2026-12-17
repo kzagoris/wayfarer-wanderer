@@ -332,6 +332,14 @@ module in the project tree opens it here.
 
 Wayfarer colours GraphQL operations and schemas in `.graphql`, `.gql` and `.graphqls` files and opens `.graphqlrc` as YAML.
 
+### SQL, web files and Dockerfiles
+
+The files next to a JVM project's code open coloured: Flyway and Liquibase `.sql` migrations, HTML templates with their
+`<style>` and `<script>`, CSS, SCSS and Less stylesheets, JavaScript and TypeScript (JSX and TSX too), and Dockerfiles and
+Containerfiles. **Comment with Line Comment** and **Comment with Block Comment** use each language's own marks, and Markdown's
+fenced blocks in these languages are coloured as well. This is colouring only: no language server reads these files, so there
+is no completion, navigation or error checking in them, and they do not fold.
+
 ### Git files
 
 `.gitignore` files get completion for untracked paths, a card explaining what each line ignores, and warnings

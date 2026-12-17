@@ -28,6 +28,25 @@ kotlin-lsp keeps its indexes in `~/.cache/JetBrains/IntelliJServer/workspaces` w
 on one machine, and nothing of Wayfarer's removes them. `initializationOptions.indexDir` would put them in Wayfarer's own state,
 where those of folders gone or long unused can be cleared.
 
+## SQL, web files and Dockerfiles: what colouring them left out (2026-12-17)
+
+SQL, HTML, CSS, SCSS, Less, JavaScript, TypeScript and Dockerfiles are coloured and commented, and nothing more.
+
+- **No folds.** No server reads them, and `FoldScan.Xml` does not fit HTML (void elements, `<script>` and `<style>` bodies).
+  HTML would want a tag scan like upstream's; CSS, JS and TS a brace scan that skips strings, comments, regexps and templates.
+- **No language servers:** completion, navigation and errors need the web languages' servers (and Node), and Wayfarer is for
+  the JVM. A SQL server would need the project's data source.
+- **No HTML editing help.** Enter's indentation and tag closing are XML's alone (`MarkupOf`); HTML would need its own kind,
+  with void elements and names compared ignoring case.
+- **No rainbow braces** (`Grammar.CodeBrackets`) in them: their depth is carried line to line, so one bracket left open in a
+  large bundled script would have every line after it read again on each key.
+- **SCSS's SassDoc** (`source.sassdoc`) is not carried, as upstream does not carry it: `///` comments are coloured as comments.
+- **Typing in large and minified scripts.** Measured headless in a Debug build, a key and its frame, median: 12–13 ms on a
+  7.3 MB one-line script before (plain text), 19–22 ms after, as each pass copies the line and reads it twice within
+  `LongLineTime` only to run out of time; on a 9 MB, 201k-line script, 16–18 ms before and 25–57 ms after while a `(` typed
+  has the rest of the file read again off the UI thread (about 3 s). Both are upstream's bounds. Keeping the long line's
+  buffer between passes, or not reading the state a last line ends in, would cut the first.
+
 ## Passenger changes through d97d75a0f (2026-12-11)
 
 The .NET profiler, Aspire, MAUI Hot Reload, mobile simulators, C# class diagrams and expanded C# hover

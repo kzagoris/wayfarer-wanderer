@@ -8,7 +8,7 @@ using Tint;
 namespace WayfarerWanderer.App.Shell.Languages;
 
 /// <summary>Colours a file by its language's TextMate grammar (Java, Kotlin, Groovy, XML, JSON, YAML, properties,
-/// Markdown, shell), off the UI thread. Each line keeps the state the grammar ended it in, so a key reads its
+/// Markdown, shell, SQL, HTML, CSS, JavaScript, TypeScript, Dockerfiles), off the UI thread. Each line keeps the state the grammar ended it in, so a key reads its
 /// line again and goes on only while a line ends in another state than before (a comment opened, a fence closed); until a
 /// pass lands, its colours are carried through the edits since. A long pass shows what it has read as it goes, and a
 /// newer key ends it a little way on, the next pass going on from there.</summary>

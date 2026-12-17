@@ -2,6 +2,7 @@
 
 Wayfarer Wanderer colours files with TextMate grammars, read by the `Tint` package. This file names what that uses
 and under what terms. The licence texts it refers to are beside it: `MIT.txt`, `Apache-2.0.txt` and `EPL-2.0.txt`.
+Docker's NOTICE, which the Apache License asks to be passed on with its grammar, is at the end.
 
 ## Packages
 
@@ -42,6 +43,28 @@ project its header names:
   textmate/markdown.tmbundle, under the TextMate bundle licence below.
 - `shell-unix-bash.tmLanguage.json` (VS Code 1.144.0, `extensions/shellscript`): from jeff-hykin/better-shell-syntax
   (https://github.com/jeff-hykin/better-shell-syntax), MIT, Copyright (c) 2019 Jeff Hykin.
+- `html.tmLanguage.json` (VS Code 1.148.0, `extensions/html`): converted from textmate/html.tmbundle
+  (https://github.com/textmate/html.tmbundle), under the TextMate bundle licence below.
+- `css.tmLanguage.json` (VS Code 1.148.0, `extensions/css`): from microsoft/vscode-css
+  (https://github.com/microsoft/vscode-css), MIT, Copyright (c) Microsoft Corporation, derived from atom/language-css
+  and the TextMate bundle textmate/css.tmbundle, under the TextMate bundle licence below.
+- `scss.tmLanguage.json` (VS Code 1.148.0, `extensions/scss`): from atom/language-sass
+  (https://github.com/atom/language-sass), MIT, Copyright (c) 2014 GitHub Inc., derived from the TextMate bundle
+  alexsancho/Sass.tmbundle (https://github.com/alexsancho/Sass.tmbundle), MIT, Copyright (c) 2012 Alex Sancho, as
+  atom/language-sass's `LICENSE.md` says.
+- `less.tmLanguage.json` (VS Code 1.148.0, `extensions/less`): from radium-v/Better-Less
+  (https://github.com/radium-v/Better-Less), MIT, Copyright (c) 2017 John Kreitlow.
+- `JavaScript.tmLanguage.json` (VS Code 1.148.0, `extensions/javascript`), and `TypeScript.tmLanguage.json` and
+  `TypeScriptReact.tmLanguage.json` (VS Code 1.148.0, `extensions/typescript-basics`): from
+  microsoft/TypeScript-TmLanguage (https://github.com/microsoft/TypeScript-TmLanguage), MIT, Copyright (c) Microsoft
+  Corporation; VS Code names textmate/javascript.tmbundle, under the TextMate bundle licence below, among the JavaScript
+  grammar's sources too.
+- `sql.tmLanguage.json` (VS Code 1.144.0, `extensions/sql`): converted from microsoft/vscode-mssql's
+  `extensions/mssql/syntaxes/SQL.plist` (https://github.com/microsoft/vscode-mssql) at commit 684648ee, MIT,
+  Copyright (c) Microsoft Corporation.
+- `docker.tmLanguage.json` (VS Code 1.148.0, `extensions/docker`): from moby/moby's
+  `contrib/syntax/textmate/Docker.tmbundle` (https://github.com/moby/moby), under the Apache License 2.0, whose text is
+  `Apache-2.0.txt`, with Docker's NOTICE below.
 
 And one that colours Kotlin's .kt and .kts files, Gradle's Kotlin builds among them: `Kotlin.tmLanguage.json`, the
 file `dist/Kotlin.JSON-tmLanguage` of nishtahir/language-kotlin (https://github.com/nishtahir/language-kotlin,
@@ -51,7 +74,9 @@ Apache-2.0, Copyright 2018 Nish Tahir) at commit a4c6c660, unchanged but for its
 When it reads them, Wayfarer leaves out what VS Code's reader passes over (a capture that is not a rule) and lets a rule
 that begins with no end never end, as VS Code does. It takes YAML's typed scalars (booleans, numbers, null) out of a
 block or flow mapping's keys, so a key such as `on` is read as a key, and it ends a shell heredoc only at a line that is
-its delimiter alone, as bash does. The grammar files themselves are unchanged.
+its delimiter alone, as bash does. Where Markdown embeds JSON with comments or JSON Lines, or HTML inside its text, it
+reads them by the JSON and HTML grammars here. SCSS's grammar names SassDoc's for its `///` comments, which is not
+carried, so those stay comments. The grammar files themselves are unchanged.
 
 The MIT licence, for Tint, GregsEx and the grammars above under it:
 
@@ -62,13 +87,17 @@ Copyright (c) 2014 GitHub Inc.
 Copyright (c) 2015 simonzack, zertosh, benvie
 Copyright 2024 RedCMD
 Copyright (c) Microsoft 2018
+Copyright (c) Microsoft Corporation
+Copyright (c) 2012 Alex Sancho, http://alexsancho.name/
+Copyright (c) 2017 John Kreitlow
 Copyright (c) 2019 Jeff Hykin
 ```
 
 with the terms in `MIT.txt`.
 
-The TextMate bundles textmate/xml.tmbundle, textmate/markdown.tmbundle, textmate/ini.tmbundle and
-textmate/groovy.tmbundle, each in its README:
+The TextMate bundles textmate/xml.tmbundle, textmate/markdown.tmbundle, textmate/ini.tmbundle,
+textmate/groovy.tmbundle, textmate/html.tmbundle, textmate/css.tmbundle and textmate/javascript.tmbundle, each in its
+README:
 
 ```
 If not otherwise specified (see below), files in this repository fall under the following license:
@@ -81,4 +110,13 @@ If not otherwise specified (see below), files in this repository fall under the 
 An exception is made for files in readable text which contain their own license information, or files where an
 accompanying file exists (in the same directory) with a "-license" suffix added to the base-name name of the original
 file, and an extension of txt, html, or similar. For example "tidy" is accompanied by "tidy-license.txt".
+```
+
+moby/moby's NOTICE, for `docker.tmLanguage.json`:
+
+```
+Docker
+Copyright 2012-2017 Docker, Inc.
+
+This product includes software developed at Docker, Inc. (https://www.docker.com).
 ```

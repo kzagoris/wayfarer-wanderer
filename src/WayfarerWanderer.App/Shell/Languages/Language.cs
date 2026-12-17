@@ -24,8 +24,7 @@ public sealed record FilePattern(string Glob)
 
 /// <summary>The languages Wayfarer colours before any language server answers: its id (VS Code's, as
 /// <see cref="LanguageIds"/> lists them), the name the IDE says, the file names it claims, its comments, the TextMate
-/// grammar that colours it and the scan that finds its folds (<see cref="FoldScan"/>, XML's and JSON's). A file is in the first language whose pattern its name matches, so names (<c>gradlew</c>)
-/// come before extensions; one matching none is plain text. A new language is one entry here, its grammar embedded by
+/// grammar that colours it and the scan that finds its folds (<see cref="FoldScan"/>, XML's and JSON's). A file is in the first language whose pattern its name matches; one matching none is plain text. A new language is one entry here, its grammar embedded by
 /// the project file and its notice under <c>Shell/Languages/NOTICES.md</c>.</summary>
 public sealed class Language
 {
@@ -33,9 +32,9 @@ public sealed class Language
     private static readonly List<Language> All = [];
 
     /// <summary>Scopes the grammars here embed under another name than their own grammar's: JSON with comments and JSON
-    /// Lines, in a Markdown fence, are read by JSON's grammar.</summary>
+    /// Lines, in a Markdown fence, are read by JSON's grammar, and HTML inside Markdown's text by HTML's.</summary>
     private static readonly (string Scope, string Carried)[] EmbeddedAs =
-        [("source.json.comments", "source.json"), ("source.json.lines", "source.json")];
+        [("source.json.comments", "source.json"), ("source.json.lines", "source.json"), ("text.html.derivative", "text.html.basic")];
 
     /// <summary>Grammars carried only for another's includes: a grammar for each version of YAML and one for YAML embedded
     /// in another document, which YAML's own grammar reads by.</summary>
@@ -78,7 +77,8 @@ public sealed class Language
 
     public static readonly Language PlainText = new("plaintext", "Text", ["*.txt", "*.text", "*.log"]);
 
-    public static readonly Language Ignore = new("ignore", "Ignore", [".*ignore", "*.gitignore"], line: "#");
+    /// <summary>Ignore files, a Dockerfile's own (<c>Dockerfile.dockerignore</c>) among them, so before Dockerfile.</summary>
+    public static readonly Language Ignore = new("ignore", "Ignore", [".*ignore", "*.gitignore", "*.dockerignore"], line: "#");
 
     /// <summary>Git's attributes files, coloured by Passenger's own grammar: a pattern, then its attributes.</summary>
     public static readonly Language GitAttributes = new("gitattributes", "Git Attributes", [".gitattributes"], line: "#",
@@ -122,6 +122,45 @@ public sealed class Language
     /// <summary>Shell scripts, the Gradle and Maven wrappers' among them.</summary>
     public static readonly Language Shell = new("shellscript", "Shell", ["*.sh", "*.bash", "*.zsh", "gradlew", "mvnw"], line: "#",
         grammar: new("source.shell", "shell-unix-bash.tmLanguage.json"));
+
+    // SQL, the web's languages and Dockerfiles are coloured and commented alone: no server reads them here, and nothing
+    // finds their folds (docs/todo.md).
+
+    /// <summary>SQL, a Flyway migration's among it, coloured by the one SQL grammar VS Code carries.</summary>
+    public static readonly Language Sql = new("sql", "SQL", ["*.sql"], line: "--", block: ("/*", "*/"),
+        grammar: new("source.sql", "sql.tmLanguage.json"));
+
+    /// <summary>HTML, a Thymeleaf template too, its style's CSS and its script's JavaScript in their own colours.</summary>
+    public static readonly Language Html = new("html", "HTML", ["*.html", "*.htm"], block: ("<!--", "-->"),
+        grammar: new("text.html.basic", "html.tmLanguage.json", Tags.Html));
+
+    public static readonly Language Css = new("css", "CSS", ["*.css"], block: ("/*", "*/"),
+        grammar: new("source.css", "css.tmLanguage.json"));
+
+    /// <summary>SCSS, whose grammar includes SassDoc's (its <c>///</c> comments' tags), which is not carried, so those stay
+    /// comments.</summary>
+    public static readonly Language Scss = new("scss", "SCSS", ["*.scss"], line: "//", block: ("/*", "*/"),
+        grammar: new("source.css.scss", "scss.tmLanguage.json"));
+
+    public static readonly Language Less = new("less", "Less", ["*.less"], line: "//", block: ("/*", "*/"),
+        grammar: new("source.css.less", "less.tmLanguage.json"));
+
+    public static readonly Language JavaScript = new("javascript", "JavaScript", ["*.js", "*.mjs", "*.cjs", "*.jsx"],
+        line: "//", block: ("/*", "*/"), grammar: new("source.js", "JavaScript.tmLanguage.json"));
+
+    public static readonly Language TypeScript = new("typescript", "TypeScript", ["*.ts", "*.mts", "*.cts"],
+        line: "//", block: ("/*", "*/"), grammar: new("source.ts", "TypeScript.tmLanguage.json"));
+
+    /// <summary>TypeScript with JSX (a .tsx file), coloured by a grammar that reads its elements as markup, and named
+    /// TypeScript.</summary>
+    public static readonly Language TypeScriptReact = new("typescriptreact", "TypeScript", ["*.tsx"],
+        line: "//", block: ("/*", "*/"), grammar: new("source.tsx", "TypeScriptReact.tmLanguage.json"));
+
+    /// <summary>Dockerfiles, Quarkus's <c>Dockerfile.jvm</c> too; the last declared, as a class named Dockerfile
+    /// (<c>Dockerfile.java</c>) is in its extension's language.</summary>
+    public static readonly Language Dockerfile = new("dockerfile", "Dockerfile",
+        ["Dockerfile", "Dockerfile.*", "Containerfile", "Containerfile.*", "*.dockerfile"], line: "#",
+        grammar: new("source.dockerfile", "docker.tmLanguage.json"));
 
     /// <summary>VS Code's id for the language, as a theme names a language it colours.</summary>
     public string Id { get; }

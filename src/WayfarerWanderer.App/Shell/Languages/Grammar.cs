@@ -219,9 +219,10 @@ internal sealed class Grammar
 /// <summary>A grammar carried here: the scope it names, its file under <c>TextMate/Grammars</c>, and how its tags pair.</summary>
 internal sealed record GrammarFile(string Scope, string File, Tags Tags = Tags.None);
 
-/// <summary>Whether a language's tags pair: XML's do.</summary>
+/// <summary>Whether a language's tags pair, and how: HTML's void elements (<c>br</c>, <c>img</c>) never close.</summary>
 internal enum Tags
 {
     None,
     Xml,
+    Html,
 }

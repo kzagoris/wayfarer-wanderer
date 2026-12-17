@@ -34,13 +34,29 @@ internal static class ScopeColours
         ("meta.object-literal.key", TokenKind.Field),
         ("invalid", TokenKind.Text),
 
-        // XML: the whole tag in the tag's colour (its brackets, its =), its attributes' names and values in theirs.
+        // JavaScript and TypeScript: a template's expressions are code; a regular expression is a string throughout.
+        ("meta.template.expression", TokenKind.Text),
+        ("keyword.operator.quantifier.regexp", TokenKind.String),
+        ("keyword.operator.or.regexp", TokenKind.String),
+        ("keyword.control.anchor.regexp", TokenKind.String),
+        ("keyword.other.back-reference.regexp", TokenKind.String),
+        ("constant.other.character-class", TokenKind.String),
+        ("constant.character.character-class.regexp", TokenKind.String),
+
+        // JSX: an element's text and the code in its braces are code, though the element's tag scope holds them.
+        ("meta.jsx.children", TokenKind.Text),
+        ("meta.embedded.expression", TokenKind.Text),
+
+        // XML and HTML: the whole tag in the tag's colour (its brackets, its =), its attributes' names and values in theirs.
         ("meta.tag", TokenKind.Tag),
         ("entity.name.tag", TokenKind.Tag),
         ("punctuation.definition.tag", TokenKind.Tag),
         ("entity.other.attribute-name", TokenKind.AttributeName),
         ("string.quoted.double.xml", TokenKind.AttributeValue),
         ("string.quoted.single.xml", TokenKind.AttributeValue),
+        ("string.quoted.double.html", TokenKind.AttributeValue),
+        ("string.quoted.single.html", TokenKind.AttributeValue),
+        ("string.unquoted.html", TokenKind.AttributeValue),
         ("constant.character.entity", TokenKind.Entity),
         ("string.unquoted.cdata", TokenKind.Text),
 
@@ -105,12 +121,50 @@ internal static class ScopeColours
         ("constant.character.escape.markdown", TokenKind.Text),
 
         // A fenced block in a language with a grammar here is that language from plain text up; another stays code.
+        ("meta.embedded.block.css", TokenKind.Text),
+        ("meta.embedded.block.dockerfile", TokenKind.Text),
+        ("meta.embedded.block.html", TokenKind.Text),
+        ("meta.embedded.block.javascript", TokenKind.Text),
         ("meta.embedded.block.json", TokenKind.Text),
         ("meta.embedded.block.jsonc", TokenKind.Text),
         ("meta.embedded.block.jsonl", TokenKind.Text),
+        ("meta.embedded.block.less", TokenKind.Text),
+        ("meta.embedded.block.scss", TokenKind.Text),
         ("meta.embedded.block.shellscript", TokenKind.Text),
+        ("meta.embedded.block.sql", TokenKind.Text),
+        ("meta.embedded.block.typescript", TokenKind.Text),
+        ("meta.embedded.block.typescriptreact", TokenKind.Text),
         ("meta.embedded.block.xml", TokenKind.Text),
         ("meta.embedded.block.yaml", TokenKind.Text),
+
+        // CSS: selectors in the tag's colour, property names in the keyword's, values plain, units with their numbers.
+        ("entity.other.attribute-name.class.css", TokenKind.Tag),
+        ("entity.other.attribute-name.id.css", TokenKind.Tag),
+        ("entity.other.attribute-name.pseudo-class.css", TokenKind.Tag),
+        ("entity.other.attribute-name.pseudo-element.css", TokenKind.Tag),
+        ("support.type.property-name.css", TokenKind.Keyword),
+        ("support.constant.property-value", TokenKind.Text),
+        ("keyword.other.unit", TokenKind.Number),
+        ("constant.other.color", TokenKind.Number),
+        ("variable.css", TokenKind.Text),
+        ("variable.argument.css", TokenKind.Text),
+
+        // SCSS and Less as CSS, variables as fields; Less's bare words and keyframe offsets plain, its escapes strings.
+        ("variable.scss", TokenKind.Field),
+        ("entity.other.attribute-name.placeholder.css", TokenKind.Tag),
+        ("entity.other.attribute-name.parent-selector-suffix.css", TokenKind.Tag),
+        ("entity.other.attribute-name.scss", TokenKind.Text),
+        ("variable.other.readwrite.less", TokenKind.Field),
+        ("entity.other.attribute-name.class.less", TokenKind.Tag),
+        ("entity.other.attribute-name.id.less", TokenKind.Tag),
+        ("entity.other.attribute-name.parent.less", TokenKind.Tag),
+        ("entity.other.attribute-name.pseudo-class.less", TokenKind.Tag),
+        ("entity.other.attribute-name.pseudo-element.less", TokenKind.Tag),
+        ("punctuation.definition.entity.less", TokenKind.Tag),
+        ("support.type.property-name.less", TokenKind.Keyword),
+        ("keyword.other.keyframe-selector.less", TokenKind.Text),
+        ("string.unquoted.less", TokenKind.Text),
+        ("markup.raw.inline.less", TokenKind.String),
 
         // GraphQL: types as classes, fields and keys as fields, arguments as parameters, a fragment as an operation.
         ("support.type.graphql", TokenKind.Class),

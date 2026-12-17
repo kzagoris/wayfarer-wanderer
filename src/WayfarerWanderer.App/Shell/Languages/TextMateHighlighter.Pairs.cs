@@ -6,7 +6,7 @@ using Passenger.Text;
 namespace WayfarerWanderer.App.Shell.Languages;
 
 /// <summary>Brackets and tags in pairs, read from the colours of the text as it stands once a pass has caught up with it:
-/// a bracket of the code (plain text, not in a string or a comment) pairs with the one that closes it, and an XML
+/// a bracket of the code (plain text, not in a string or a comment) pairs with the one that closes it, and an XML or HTML
 /// tag's name with its start or end tag's.</summary>
 public sealed partial class TextMateHighlighter
 {
@@ -119,7 +119,7 @@ public sealed partial class TextMateHighlighter
     private TextRange? EndTagOf(TextSnapshot text, int afterName, int line, string name, int reach)
     {
         int farthest = line + reach;
-        if (TagEnd(text, afterName, line, farthest) is not { } own || own.SelfClosing)
+        if (TagEnd(text, afterName, line, farthest) is not { } own || own.SelfClosing || Void(name))
         {
             return null;
         }
@@ -145,7 +145,7 @@ public sealed partial class TextMateHighlighter
             {
                 return null;
             }
-            if (!end.SelfClosing)
+            if (!end.SelfClosing && !Void(text, tag))
             {
                 depth++;
             }
@@ -174,7 +174,7 @@ public sealed partial class TextMateHighlighter
                 continue;
             }
             // A start tag before the end tag ends before it too.
-            if (TagEnd(text, tag.Start + tag.Length, tag.Line, line) is not { } end || end.SelfClosing)
+            if (TagEnd(text, tag.Start + tag.Length, tag.Line, line) is not { } end || end.SelfClosing || Void(text, tag))
             {
                 continue;
             }
@@ -253,7 +253,11 @@ public sealed partial class TextMateHighlighter
         return null;
     }
 
-    private static bool SameName(ReadOnlySpan<char> a, string b) => a.Equals(b, StringComparison.Ordinal);
+    private bool Void(ReadOnlySpan<char> name) => grammar.Tags == Tags.Html && MarkupNames.IsVoid(name);
+
+    private bool Void(TextSnapshot text, (int Start, int Length, int Line, bool Closing) tag) => grammar.Tags == Tags.Html && MarkupNames.IsVoid(NameOf(text, tag));
+
+    private bool SameName(ReadOnlySpan<char> a, string b) => a.Equals(b, grammar.Tags == Tags.Html ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     /// <summary>Whether the colours are those of <paramref name="text"/>, every line's read from the line above's.</summary>
     private bool Settled(TextSnapshot text) => table is { Complete: true } && since.Count == 0 && ReferenceEquals(tableText, text);
