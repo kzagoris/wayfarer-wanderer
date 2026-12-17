@@ -366,8 +366,8 @@ public class McpPhase5Tests
     [Fact]
     public void RelayStartedWithoutTheRuntimeVariableDoesNotHoldBackAnUpdate()
     {
-        string runtime = $"/run/user/{Libc.EffectiveUserId()}";
-        if (!OperatingSystem.IsLinux() || !Directory.Exists(runtime))
+        string? runtime = OperatingSystem.IsLinux() ? $"/run/user/{Libc.EffectiveUserId()}" : null;
+        if (!Directory.Exists(runtime))
         {
             Assert.Skip("This login has no /run/user folder");
             return;
