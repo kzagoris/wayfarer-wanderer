@@ -16,6 +16,7 @@ namespace WayfarerWanderer.Tests;
 /// the Git window's Stashes tab; interactive rebase planned and run; Group By › Directory over a commit's and a branch's
 /// files; Update Submodules' refusals; Get from Branch; the commit message history; and a checkout's returning stashes kept
 /// across windows.</summary>
+[Collection(TrashCollection.Name)]
 public sealed class GitCompletenessTests : IDisposable
 {
     private readonly string root = TestFolders.Create("wayfarer-git-");

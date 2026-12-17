@@ -18,6 +18,7 @@ using E = Passenger.Editor.EditorActions;
 namespace WayfarerWanderer.Tests;
 
 /// <summary>The Explorer's row menu, its keys, its file operations and its drags, in a window as the person has it.</summary>
+[Collection(TrashCollection.Name)]
 public sealed class ExplorerActionsTests : IDisposable
 {
     private readonly string root = TestFolders.Create("wayfarer-explorer-actions-");

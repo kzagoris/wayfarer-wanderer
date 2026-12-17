@@ -30,6 +30,7 @@ namespace WayfarerWanderer.Tests;
 /// Worktree… Delete with the keymap's Delete, bound buttons greying through ActionButtons.Follow, a line's usages listed
 /// once, a server's folding ranges, cards staying inside the editor as they grow, Settings' empty search, Find Action's
 /// order, and zips read held to their most.</summary>
+[Collection(TrashCollection.Name)]
 public sealed class Passenger054PortTests
 {
     [Fact]

@@ -15,14 +15,9 @@ namespace WayfarerWanderer.Tests;
 /// the person's. The names, records and passing-over are pure and asked on every system; the moves are on Linux
 /// against /dev/shm and skipped elsewhere.</summary>
 [SupportedOSPlatform("linux")]
-public sealed class LinuxTrashTests : IDisposable
+[Collection(TrashCollection.Name)]
+public sealed class LinuxTrashTests
 {
-    public void Dispose()
-    {
-        FreedesktopTrash.Home = null;
-        Trash.Folder = null;
-    }
-
     [Fact]
     public void OwnTrashNameSharedTrashAndKeptNamesAreWrittenAsTheSpecificationWritesThem()
     {
@@ -418,6 +413,15 @@ public sealed class LinuxTrashTests : IDisposable
             TestFolders.Delete(HomeParent);
         }
     }
+}
+
+/// <summary>The tests that put a Trash of their own in <see cref="Trash.Folder"/> or <see cref="FreedesktopTrash.Home"/>, which
+/// are the process's, run one after another: one ending beside another would send its files to the person's own
+/// Trash.</summary>
+[CollectionDefinition(Name)]
+public sealed class TrashCollection
+{
+    public const string Name = "Trash";
 }
 
 /// <summary>A second drive on Linux that needs no root: /dev/shm, a file system in memory of its own mount, whose top any user

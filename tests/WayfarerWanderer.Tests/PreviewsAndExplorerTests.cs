@@ -21,6 +21,7 @@ namespace WayfarerWanderer.Tests;
 /// an HTML file's preview following its text, each kind's layout (Editor, Split, Preview) kept and restored in another
 /// window; Add › Existing Item… copying or linking files in as one Undo step; Compare Files; Restart to Update answering at
 /// once, the watch handed to a window left open, a Mac copy that cannot update itself saying why; What's New's notes.</summary>
+[Collection(TrashCollection.Name)]
 public sealed class PreviewsAndExplorerTests : IDisposable
 {
     private readonly string root = TestFolders.Create("wayfarer-previews-");
