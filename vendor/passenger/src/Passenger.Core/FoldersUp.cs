@@ -79,6 +79,10 @@ public static class FoldersUp
         return path;
     }
 
+    /// <summary>Wayfarer: the user who owns what a path names on macOS and Linux, links followed (a test's other user where
+    /// <see cref="HeldByAnother"/> stands); null where it could not be read, and on Windows.</summary>
+    public static uint? OwnerOf(string path) => Others.ContainsKey(path) ? AnotherUser : UnixFileMetadata.HolderOf(path)?.Owner;
+
     /// <summary>A test's stand-in: a folder or file read as another user's until disposed, whoever owns it.</summary>
     public static IDisposable HeldByAnother(string path)
     {

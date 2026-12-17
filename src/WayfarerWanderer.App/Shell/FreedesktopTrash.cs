@@ -1,6 +1,7 @@
 // From Passenger ebfb2ddc src/Passenger.App/FreedesktopTrash.cs, MIT (notices/Passenger/LICENSE): with the Trash's names,
 // which upstream keeps in Passenger.Workspace's IgnoredFolders, and the one question whether a path is in a drive's Trash,
-// asked at a mount's top alone where upstream passes over the names wherever they are.
+// asked at a mount's top alone where upstream passes over the names wherever they are. An administrator's .Trash is taken
+// only where root or the person owns it, which upstream does not ask.
 using System.Globalization;
 using System.Runtime.Versioning;
 using Passenger.Core;
@@ -80,11 +81,12 @@ public static class FreedesktopTrash
     /// <summary>The person's own Trash's name for a user id, as the Trash Specification writes it.</summary>
     internal static string OwnName(uint uid) => string.Create(CultureInfo.InvariantCulture, $".Trash-{uid}");
 
-    /// <summary>Whether a folder of a mount's top is taken as the administrator's Trash: one there, no link, with its
-    /// sticky bit, which keeps each user to their own folder in it. Asked of a folder made at the top; the folder of
-    /// the person's own within it is asked of <see cref="Persons"/>.</summary>
-    internal static bool SharedTaken(bool isLink, UnixFileMode mode) =>
-        !isLink && mode.HasFlag(UnixFileMode.StickyBit);
+    /// <summary>Whether a folder of a mount's top is taken as the administrator's Trash: no link, with its sticky bit, which
+    /// keeps each user to their own folder in it, and root's or the person's. The sticky bit does not hold its owner, so
+    /// another user who made it could put a folder of theirs in place of the person's and read what goes there; an owner
+    /// that could not be read (null) is taken for one.</summary>
+    internal static bool SharedTaken(bool isLink, UnixFileMode mode, uint? owner, uint person) =>
+        !isLink && mode.HasFlag(UnixFileMode.StickyBit) && (owner == 0 || owner == person);
 
     /// <summary>The top folder of the mount a folder lies on: the deepest mounted over it. A rename is refused between two
     /// mounts even of one disk (a Btrfs subvolume, a folder bound elsewhere), so the disk alone would not tell.</summary>
@@ -142,15 +144,15 @@ public static class FreedesktopTrash
     private static string Escaped(string where) => string.Join('/', where.Split('/').Select(Uri.EscapeDataString));
 
     /// <summary>The person's Trash at the top of a mount, made if need be; null where there can be none: the administrator's
-    /// .Trash taken only as a folder, no link, whose sticky bit keeps each user to their own, and either only where nobody
-    /// else could have made the folder in it.</summary>
+    /// .Trash only as <see cref="SharedTaken"/> says, and either only where nobody else could have made the folder in it.</summary>
     [SupportedOSPlatform("linux")]
     private static string? OwnOf(string top)
     {
         string shared = Path.Join(top, SharedTrash);
+        uint person = Libc.EffectiveUserId();
         DirectoryInfo made = new(shared);
-        if (made.Exists && SharedTaken(made.LinkTarget is not null, made.UnixFileMode)
-            && Persons(shared, Libc.EffectiveUserId().ToString(CultureInfo.InvariantCulture)) is { } within)
+        if (made.Exists && SharedTaken(made.LinkTarget is not null, made.UnixFileMode, FoldersUp.OwnerOf(shared), person)
+            && Persons(shared, person.ToString(CultureInfo.InvariantCulture)) is { } within)
         {
             return within;
         }

@@ -93,15 +93,18 @@ public sealed class LinuxTrashTests : IDisposable
     }
 
     [Fact]
-    public void AnAdministratorsTrashIsTakenOnlyAsAFolderNoLinkWithItsStickyBit()
+    public void AnAdministratorsTrashIsTakenOnlyAsRootsOrThePersonsFolderNoLinkWithItsStickyBit()
     {
         const UnixFileMode Everyones = (UnixFileMode)0x1FF;
-        Assert.True(FreedesktopTrash.SharedTaken(isLink: false, Everyones | UnixFileMode.StickyBit));
-        Assert.True(FreedesktopTrash.SharedTaken(isLink: false, UnixFileMode.StickyBit));
-        Assert.False(FreedesktopTrash.SharedTaken(isLink: false, Everyones));
-        Assert.False(FreedesktopTrash.SharedTaken(isLink: false, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute));
-        Assert.False(FreedesktopTrash.SharedTaken(isLink: true, Everyones | UnixFileMode.StickyBit));
-        Assert.False(FreedesktopTrash.SharedTaken(isLink: true, Everyones));
+        const UnixFileMode Sticky = Everyones | UnixFileMode.StickyBit;
+        Assert.True(FreedesktopTrash.SharedTaken(isLink: false, Sticky, owner: 0, person: 1000));
+        Assert.True(FreedesktopTrash.SharedTaken(isLink: false, Sticky, owner: 1000, person: 1000));
+        Assert.False(FreedesktopTrash.SharedTaken(isLink: false, Sticky, owner: 1001, person: 1000));
+        Assert.False(FreedesktopTrash.SharedTaken(isLink: false, Sticky, owner: 1001, person: 0));
+        Assert.False(FreedesktopTrash.SharedTaken(isLink: false, Sticky, owner: null, person: 1000));
+        Assert.False(FreedesktopTrash.SharedTaken(isLink: true, Sticky, owner: 0, person: 1000));
+        Assert.False(FreedesktopTrash.SharedTaken(isLink: false, Everyones, owner: 0, person: 1000));
+        Assert.False(FreedesktopTrash.SharedTaken(isLink: false, Everyones, owner: 1000, person: 1000));
     }
 
     [Fact]
@@ -179,7 +182,7 @@ public sealed class LinuxTrashTests : IDisposable
     }
 
     [Fact]
-    public void AnAdministratorsTrashIsTakenOnlyWithItsStickyBitAndNoLink()
+    public void AnAdministratorsTrashIsTakenOnlyWithItsStickyBitNoLinkAndNotAnotherUsers()
     {
         using Drive drive = new();
         string shared = Path.Combine(OtherDrive.Top, ".Trash");
@@ -192,6 +195,10 @@ public sealed class LinuxTrashTests : IDisposable
             File.SetUnixFileMode(shared, Everyones | UnixFileMode.StickyBit);
             string own = Path.Combine(shared, Libc.EffectiveUserId().ToString(CultureInfo.InvariantCulture));
             WentTo(own, "an administrator's .Trash with its sticky bit");
+            using (FoldersUp.HeldByAnother(shared))
+            {
+                WentTo(OtherDrive.Trash, "another user's .Trash, its sticky bit set, who could put a folder of theirs in place of the person's");
+            }
             File.SetUnixFileMode(shared, Everyones);
             WentTo(OtherDrive.Trash, "a .Trash with no sticky bit, where another user could delete or put back what is the person's");
             Directory.Delete(shared, recursive: true);
