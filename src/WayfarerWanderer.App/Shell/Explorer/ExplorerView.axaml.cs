@@ -371,8 +371,8 @@ public partial class ExplorerView : UserControl
         }
     }
 
-    /// <summary>A folder's files by their paths from it, version control's store and the build's output passed over, at most
-    /// <see cref="MostIndexed"/> of them.</summary>
+    /// <summary>A folder's files by their paths from it, version control's store, a drive's Trash at its top and the build's
+    /// output passed over, at most <see cref="MostIndexed"/> of them.</summary>
     public static IReadOnlyList<string> Index(string root, Func<string, bool> isOutput)
     {
         List<string> files = [];
@@ -386,7 +386,7 @@ public partial class ExplorerView : UserControl
                 {
                     if (entry is DirectoryInfo)
                     {
-                        if (entry.Name != ".git" && !isOutput(entry.FullName) && !entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                        if (entry.Name != ".git" && !FreedesktopTrash.IsDriveTrash(entry.FullName) && !isOutput(entry.FullName) && !entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
                         {
                             folders.Push(entry.FullName);
                         }
@@ -739,6 +739,11 @@ public partial class ExplorerView : UserControl
         string? held = Path.GetDirectoryName(e.FullPath);
         string? before = e is RenamedEventArgs renamed ? Path.GetDirectoryName(renamed.OldFullPath) : null;
         if (held is null || IsInGitStore(e.FullPath))
+        {
+            return;
+        }
+        // What goes on inside a drive's Trash is never listed; a file gone there or come back changes the folder outside it.
+        if (FreedesktopTrash.InDriveTrash(e.FullPath) && (e is not RenamedEventArgs moved || FreedesktopTrash.InDriveTrash(moved.OldFullPath)))
         {
             return;
         }

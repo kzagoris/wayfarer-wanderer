@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Passenger.Core;
 using Passenger.Text;
+using WayfarerWanderer.App.Shell;
 
 namespace WayfarerWanderer.App;
 
@@ -37,7 +38,7 @@ internal sealed class MixedMethodRename
         {
             foreach (var child in Directory.EnumerateDirectories(dir))
             {
-                if (Path.GetFileName(child) is ".git" or ".gradle" or ".idea") continue;
+                if (Path.GetFileName(child) is ".git" or ".gradle" or ".idea" || FreedesktopTrash.IsDriveTrash(child)) continue;
                 if (File.GetAttributes(child).HasFlag(FileAttributes.ReparsePoint))
                     throw new InvalidOperationException("Rename coverage is uncertain in a linked source tree.");
                 dirs.Push(child);

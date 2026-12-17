@@ -452,10 +452,11 @@ public sealed class ExplorerTree
         })];
     }
 
-    /// <summary>Whether a folder's listing shows an entry: all but Git's own folder, a save's temporary file and the system's
-    /// own files.</summary>
+    /// <summary>Whether a folder's listing shows an entry: all but Git's own folder, a drive's Trash at its top, a save's
+    /// temporary file and the system's own files.</summary>
     private static bool ShownEntry(FileSystemInfo entry) =>
-        entry.Name != GitStore && !(entry is FileInfo && (FileText.IsSaving(entry.Name) || PathNames.IsSystemFile(entry.Name)));
+        entry.Name != GitStore && !(entry is DirectoryInfo && FreedesktopTrash.IsDriveTrash(entry.FullName))
+        && !(entry is FileInfo && (FileText.IsSaving(entry.Name) || PathNames.IsSystemFile(entry.Name)));
 
     /// <summary>Whether a folder on disk holds an entry its listing shows, read up to the first (<see cref="ShownEntry"/>); one
     /// that cannot be read is taken to hold something, its chevron kept.</summary>

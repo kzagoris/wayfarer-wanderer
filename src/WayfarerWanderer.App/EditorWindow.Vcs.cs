@@ -329,11 +329,11 @@ public sealed partial class EditorWindow
     /// <summary>How long the folder's changes pause before Git reads it again: a build writes many files at once.</summary>
     private static readonly TimeSpan TreeQuiet = TimeSpan.FromMilliseconds(400);
 
-    /// <summary>A change in the open folder: one in its .git folder is the Git watcher's, the rest read Git again once they
-    /// pause.</summary>
+    /// <summary>A change in the open folder: one in its .git folder is the Git watcher's, one in a drive's Trash is nobody's,
+    /// the rest read Git again once they pause.</summary>
     private void TreeChanged(string path, string root)
     {
-        if (!PathNames.Within(path, Path.Join(root, ".git")))
+        if (!PathNames.Within(path, Path.Join(root, ".git")) && !FreedesktopTrash.InDriveTrash(path))
         {
             lock (treePaths)
             {

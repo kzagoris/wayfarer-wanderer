@@ -200,7 +200,7 @@ public sealed class EditorConfigAssist : IFileAssist
                         continue;
                     }
                     string name = Path.GetFileName(inner);
-                    if (PassedOver.Contains(name) && !Names(glob, name))
+                    if ((PassedOver.Contains(name) || FreedesktopTrash.IsDriveTrash(inner)) && !Names(glob, name))
                     {
                         passed.Add(Path.GetRelativePath(folder, inner).Replace('\\', '/') + "/");
                         continue;

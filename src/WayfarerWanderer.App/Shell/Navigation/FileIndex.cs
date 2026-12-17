@@ -6,7 +6,7 @@ namespace WayfarerWanderer.App.Shell.Navigation;
 /// <summary>Every file under the open folder, by its path from the folder, for Go to File and Search Everywhere, ranked as
 /// Passenger's index ranks them (<see cref="FuzzyMatch"/>: the highest score, then the shortest path, then by name). Read
 /// whole off the window's thread as a popup opens, so it is never stale: version control, build output, the IDE's and the
-/// build tools' own folders, and dependencies are left out, and a linked folder is never walked.</summary>
+/// build tools' own folders, dependencies and a drive's Trash at its top are left out, and a linked folder is never walked.</summary>
 public sealed class FileIndex
 {
     /// <summary>The most files read, so a folder that is really a disk does not hold the popup up.</summary>
@@ -85,7 +85,7 @@ public sealed class FileIndex
                 }
                 if (entry is DirectoryInfo)
                 {
-                    if (!AlwaysSkipped.Contains(entry.Name)
+                    if (!AlwaysSkipped.Contains(entry.Name) && !FreedesktopTrash.IsDriveTrash(entry.FullName)
                         && (!BuildOutputs.Contains(entry.Name) || IsUnderSourceTree(root, folder)))
                     {
                         under.Add(entry.FullName);

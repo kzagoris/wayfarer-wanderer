@@ -459,11 +459,11 @@ public sealed class LocalHistory
     /// <summary>The content hash Local History names bytes by.</summary>
     public static string Hash(ReadOnlySpan<byte> bytes) => FileNames.Hash(bytes, 32);
 
-    /// <summary>Whether the history keeps a path: a file under the folder, outside the folders it passes over and outside
-    /// the state store, and neither a save's temporary file nor the system's own.</summary>
+    /// <summary>Whether the history keeps a path: a file under the folder, outside the folders it passes over, a drive's
+    /// Trash at its top and the state store, and neither a save's temporary file nor the system's own.</summary>
     public bool Keeps(string path) =>
         PathNames.IsUnder(path, Folder) && !PathNames.Within(path, stateFolder) && !FileText.IsSaving(path)
-        && !PathNames.IsSystemFile(Path.GetFileName(path.AsSpan())) && !InPassedOver(path);
+        && !PathNames.IsSystemFile(Path.GetFileName(path.AsSpan())) && !InPassedOver(path) && !FreedesktopTrash.InDriveTrash(path);
 
     /// <summary>Whether a path lies in a folder the history passes over, from the open folder down.</summary>
     private bool InPassedOver(string path)
@@ -1446,7 +1446,10 @@ public sealed class LocalHistory
                 }
                 if (entry is DirectoryInfo)
                 {
-                    folders.Push(entry.FullName);
+                    if (!FreedesktopTrash.IsDriveTrash(entry.FullName))
+                    {
+                        folders.Push(entry.FullName);
+                    }
                 }
                 else if (Keeps(entry.FullName) && count++ < WalkLimit)
                 {

@@ -277,6 +277,53 @@ public sealed class ExplorerActionsTests : IDisposable
         }
     }
 
+    /// <summary>On Linux what the Explorer deletes on another drive than home's goes to that drive's own Trash, where Undo and
+    /// Redo find it (upstream #3120).</summary>
+    [AvaloniaFact]
+    public async Task OnLinuxADeleteOnAnotherDriveGoesToItsOwnTrashAndUndoAndRedoFindItThere()
+    {
+        OtherDrive.Needed();
+        string folder = OtherDrive.Create("explorer-");
+        string docs = Directory.CreateDirectory(Path.Combine(folder, "docs")).FullName;
+        string guide = Path.Combine(docs, "guide.md");
+        File.WriteAllText(guide, "# guide");
+        File.WriteAllText(Path.Combine(folder, "keep.md"), "# keep");
+        string went = Path.Combine(OtherDrive.Trash, "info");
+        Trash.Folder = null;
+        if (OperatingSystem.IsLinux())
+        {
+            FreedesktopTrash.Home = Path.Combine(trash, "Trash");
+        }
+        EditorWindow window = await OpenAsync(folder);
+        try
+        {
+            Assert.True(await window.DeleteAsync([docs]));
+            Assert.False(Directory.Exists(docs));
+            Assert.True(Kept());
+
+            Choose(window, "keep.md");
+            window.Explorer.FocusRows();
+            window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+            await Wait.UntilAsync(() => File.Exists(guide) && window.Explorer.Said?.StartsWith("Brought", StringComparison.Ordinal) == true, now: () => window.Explorer.Said ?? "nothing said");
+            Assert.False(Kept());
+
+            window.Explorer.FocusRows();
+            window.KeyPress(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
+            await Wait.UntilAsync(() => !Directory.Exists(docs) && window.Explorer.Said?.StartsWith("Deleted", StringComparison.Ordinal) == true, now: () => window.Explorer.Said ?? "nothing said");
+            Assert.True(Kept());
+            Assert.False(Path.Exists(Path.Combine(trash, "Trash")), "A delete on another drive touched the home Trash");
+        }
+        finally
+        {
+            window.Close();
+            FreedesktopTrash.Home = null;
+            OtherDrive.Forget(folder);
+        }
+
+        bool Kept() => Directory.Exists(went) && Directory.EnumerateFiles(went, "*.trashinfo")
+            .Any(r => File.ReadAllText(r).Contains($"\nPath={Path.GetFileName(folder)}/docs\n", StringComparison.Ordinal));
+    }
+
     [AvaloniaFact]
     public async Task APasteNeverReplacesTheFolderHoldingIt()
     {
@@ -373,13 +420,13 @@ public sealed class ExplorerActionsTests : IDisposable
         }
     }
 
-    private async Task<EditorWindow> OpenAsync()
+    private async Task<EditorWindow> OpenAsync(string? folder = null)
     {
         EditorWindow window = EditorApplication.CreateWindow(new TextDocument("class Scratch {}"));
         window.Width = 1000;
         window.Height = 700;
         window.Show();
-        await window.OpenWorkspaceAsync(root, TestContext.Current.CancellationToken);
+        await window.OpenWorkspaceAsync(folder ?? root, TestContext.Current.CancellationToken);
         window.ToolDock.Show(ToolWindowIds.Explorer);
         window.UpdateLayout();
         return window;

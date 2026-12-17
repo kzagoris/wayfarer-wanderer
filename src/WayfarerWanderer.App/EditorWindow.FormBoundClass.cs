@@ -704,7 +704,7 @@ public sealed partial class EditorWindow
             }
             foreach (string next in inner.OrderByDescending(d => d, StringComparer.Ordinal))
             {
-                if (!NotViewFolders.Contains(Path.GetFileName(next)) && !new DirectoryInfo(next).Attributes.HasFlag(FileAttributes.ReparsePoint))
+                if (!NotViewFolders.Contains(Path.GetFileName(next)) && !FreedesktopTrash.IsDriveTrash(next) && !new DirectoryInfo(next).Attributes.HasFlag(FileAttributes.ReparsePoint))
                 {
                     folders.Push(next);
                 }

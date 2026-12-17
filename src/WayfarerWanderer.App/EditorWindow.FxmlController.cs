@@ -552,7 +552,7 @@ public sealed partial class EditorWindow
                 foreach (string inner in Directory.EnumerateDirectories(folder).OrderByDescending(d => d, StringComparer.Ordinal))
                 {
                     // Links and junctions are not followed: they can lead out of the folder or round in a loop.
-                    if (!NotViewFolders.Contains(Path.GetFileName(inner)) && !new DirectoryInfo(inner).Attributes.HasFlag(FileAttributes.ReparsePoint))
+                    if (!NotViewFolders.Contains(Path.GetFileName(inner)) && !FreedesktopTrash.IsDriveTrash(inner) && !new DirectoryInfo(inner).Attributes.HasFlag(FileAttributes.ReparsePoint))
                     {
                         folders.Push(inner);
                     }

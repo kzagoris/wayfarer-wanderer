@@ -208,8 +208,8 @@ public sealed class VcsController : IDisposable
     /// <summary>What the last count was of, and what it found.</summary>
     private ((Git Tree, string? Branch, string Upstream, UInt128? Refs) Of, (int Ahead, int Behind)? Found)? counted;
 
-    /// <summary>The changed and new files, as the last status read them, but the unversioned files a test framework wrote
-    /// as its own output (<see cref="IgnoredFolders.InToolOutput"/>).</summary>
+    /// <summary>The changed and new files, as the last status read them, but the unversioned files in the Trash of the
+    /// drive the repository is the top of (<see cref="FreedesktopTrash.InDriveTrash(string)"/>).</summary>
     public IReadOnlyList<FileChange> Changes { get; private set; } = [];
 
     /// <summary>The submodules the repository declares, by their full paths, as the last status read them.</summary>
@@ -740,7 +740,7 @@ public sealed class VcsController : IDisposable
             Branch = status.Branch;
             Upstream = status.Upstream;
             Divergence = divergence;
-            Changes = status.Changes;
+            Changes = [.. status.Changes.Where(c => c.Kind is not ChangeKind.Unversioned || !FreedesktopTrash.InDriveTrash(c.Path))];
             Conflicts = status.Conflicts;
             ignored = new HashSet<string>(status.Ignored.Select(path => PathNames.Relative(path, repository.Root)).OfType<string>(), PathNames.Comparer);
             Submodules = submodules ?? [];
