@@ -1,3 +1,4 @@
+// From Passenger ebfb2ddc src/Passenger.App/CSharp/FixMarks.cs, MIT (notices/Passenger/LICENSE).
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
@@ -37,29 +38,26 @@ public sealed partial class EditorWindow
         Refactorings,
     }
 
-    /// <summary>What was last asked for, as it stands: a file's text (its very snapshot), the caret and its anchor in
-    /// it, and the problems the caret's line showed. Nothing is asked again for the same text, caret and problems.</summary>
-    private sealed class BulbAsk(string path, TextSnapshot text, int anchor, int caret,
-        (MarkerKind Kind, string? Code, string Message, int Start, int End)[] problems)
+    /// <summary>What the bulb is asked for: the server asked, a file's text (its very snapshot), the caret and its anchor
+    /// in it, and the problems the caret's line shows. Nothing is asked again while these are the same.</summary>
+    private sealed record BulbKey(JvmLanguageClient Client, string Path, TextSnapshot Text, int Anchor, int Caret,
+        (MarkerKind Kind, string? Code, string Message, int Start, int End)[] Problems)
     {
-        public bool Matches(BulbAsk other) =>
-            PathNames.Same(Path, other.Path) && ReferenceEquals(Text, other.Text) && Anchor == other.Anchor
-            && Caret == other.Caret && Problems.SequenceEqual(other.Problems);
+        public bool Matches(BulbKey other) =>
+            ReferenceEquals(Client, other.Client) && PathNames.Same(Path, other.Path) && ReferenceEquals(Text, other.Text)
+            && Anchor == other.Anchor && Caret == other.Caret && Problems.SequenceEqual(other.Problems);
+    }
 
-        public string Path { get; } = path;
-
-        public TextSnapshot Text { get; } = text;
-
-        public int Anchor { get; } = anchor;
-
-        public int Caret { get; } = caret;
-
-        public (MarkerKind Kind, string? Code, string Message, int Start, int End)[] Problems { get; } = problems;
+    /// <summary>The question out with the server, <see cref="AtOnce"/> where an outline it brings waits no longer
+    /// rest.</summary>
+    private sealed record BulbQuestion(BulbKey Key, CancellationTokenSource Cancel)
+    {
+        public bool AtOnce { get; set; }
     }
 
     private Debounce? bulbRest;
     private Debounce? bulbLonger;
-    private CancellationTokenSource? bulbAsking;
+    private BulbQuestion? bulbAsking;
     private RowIcon? bulbIcon;
     private Border? bulbMark;
     private Button? bulbButton;
@@ -77,19 +75,22 @@ public sealed partial class EditorWindow
 
     /// <summary>What was asked for and what it answered, newest first, a handful kept: the caret resting again on a
     /// place asked before asks nothing there.</summary>
-    private readonly List<(BulbAsk Key, BulbOutcome Outcome)> bulbAnswers = [];
+    private readonly List<(BulbKey Key, BulbOutcome Outcome)> bulbAnswers = [];
     private TextDocument? bulbText;
     private DocumentDecorations? bulbDecorations;
 
-    /// <summary>Whether the person has asked for the list itself, whose opening drops the bulb.</summary>
-    private bool bulbListing;
+    /// <summary>How many times the list itself is being asked for, its answer not yet come.</summary>
+    private int bulbListings;
 
-    /// <summary>Whether a completion list is open over the caret, where no bulb stands.</summary>
+    /// <summary>Whether a completion list was open when the bulb last heard of it.</summary>
     private bool bulbCompleting;
+
+    /// <summary>Whether the window has closed, after which nothing is waited for or asked.</summary>
+    private bool bulbGone;
 
     private FixesMarked bulbMarked = FixesMarked.FixesAndRefactorings;
 
-    /// <summary>The shown file's server, and whether it was ready, when its bulb was last asked for its sake.</summary>
+    /// <summary>The shown file's server, and whether it was ready, when the bulb last heard of it.</summary>
     private (JvmLanguageClient? Client, bool Ready) bulbHeard;
 
     private void AddLightBulb()
@@ -110,6 +111,9 @@ public sealed partial class EditorWindow
     /// tests.</summary>
     public (Control Mark, int Line, bool Lit)? LightBulbStanding =>
         bulbLine is { } at ? (bulbMark!, at, bulbIcon!.DataKey == IconKeys.Fix) : null;
+
+    /// <summary>Whether a rest before the bulb is asked for, or shown unlit, is under way; for tests.</summary>
+    internal bool LightBulbWaits => bulbRest?.IsWaiting == true || bulbLonger?.IsWaiting == true;
 
     /// <summary>Settings' light bulb taken in: where it changed, the bulb goes and is asked for again as it now
     /// stands.</summary>
@@ -156,13 +160,16 @@ public sealed partial class EditorWindow
         bulbToggled = false;
         bulbCame = (text?.Snapshot, text is null ? null : LightBulbBookmarkHere());
         bulbAskedProblems = [];
-        HideLightBulb();
-        bulbAsking?.Cancel();
-        bulbAsking = null;
-        AskLightBulbOnceRested();
+        LightBulbEdited();
     }
 
-    private void OnLightBulbTextChanged(object? sender, DocumentChangedEventArgs e) => LightBulbEdited();
+    /// <summary>The text changed: what was answered for the one before can never be asked for again, so it goes with
+    /// the bulb.</summary>
+    private void OnLightBulbTextChanged(object? sender, DocumentChangedEventArgs e)
+    {
+        ForgetOldLightBulbAnswers();
+        LightBulbEdited();
+    }
 
     private void OnLightBulbDecorationsChanged(object? sender, DecorationKind kind)
     {
@@ -224,66 +231,81 @@ public sealed partial class EditorWindow
         bulbToggled = here is not null;
         if (bulbToggled)
         {
-            HideLightBulb();
+            AskLightBulbOnceRested();
         }
-        else if (bulbLine is null && bulbMarked != FixesMarked.Never && !Editor.IsReadOnly)
+        else if (bulbLine is null)
         {
             IdeErrors.Observe(AskLightBulbAsync(atOnce: true));
         }
     }
 
-    /// <summary>A completion list opened over the caret, or closed, as it does at many a key with none open.</summary>
-    private void LightBulbCompleting(bool open)
+    /// <summary>The completion list was shown, narrowed or closed, as it is at many a key with none open: no bulb stands
+    /// beside an open one, and it is asked for again once one has closed.</summary>
+    private void LightBulbHearCompletion()
     {
-        if (bulbCompleting == open)
+        bool open = completionPopup is { IsOpen: true };
+        if (bulbCompleting != open)
         {
-            return;
-        }
-        bulbCompleting = open;
-        if (open)
-        {
-            LightBulbEdited();
-        }
-        else
-        {
+            bulbCompleting = open;
             AskLightBulbOnceRested();
         }
     }
 
-    /// <summary>The shown file's server came up or finished its import: asked for again, once for each. A casual caret
-    /// move never starts a server for it.</summary>
+    /// <summary>The shown file's server came up, finished its import, began another, or went: what the last one answered no
+    /// longer holds, and the bulb is asked for again, or goes with its server. None is started for it.</summary>
     private void LightBulbWhenServerChanged()
     {
-        if (SourcePath is not { } path || RunningServerFor(path) is not { } client
-            || bulbHeard == (client, client.IsReady))
+        JvmLanguageClient? client = SourcePath is { } path ? RunningServerFor(path) : null;
+        (JvmLanguageClient?, bool) now = (client, client is { IsReady: true });
+        if (bulbHeard == now)
         {
             return;
         }
-        bulbHeard = (client, client.IsReady);
-        if (client.IsReady)
-        {
-            AskLightBulbOnceRested();
-        }
+        bulbHeard = now;
+        bulbAnswers.Clear();
+        AskLightBulbOnceRested();
     }
 
-    /// <summary>Waits for the caret to rest, where a bulb may stand: Settings leaves it on, a file no language server
-    /// reads (plain text) starts no pause at all, and a server still starting is waited for rather than started.</summary>
+    /// <summary>The server the bulb asks, where one may stand: Settings leaves it on, the file takes changes and is one a
+    /// running, ready server offers actions in, no bookmark was just set on the line, and neither a completion list nor
+    /// the list itself is open or asked for.</summary>
+    private JvmLanguageClient? LightBulbServer() =>
+        !bulbGone && bulbMarked != FixesMarked.Never && !bulbToggled && bulbListings == 0 && QuickFixesShown is null
+        && completionPopup is not { IsOpen: true } && SourcePath is { } path && Editor.IsVisible && !Editor.IsReadOnly
+        && RunningServerFor(path) is { IsReady: true, HasCodeActions: true } client ? client : null;
+
+    /// <summary>Waits for the caret to rest, where a bulb may stand (<see cref="LightBulbServer"/>): elsewhere, in plain
+    /// text say, no pause starts and the bulb goes. A question out for what stands now is left to answer.</summary>
     private void AskLightBulbOnceRested()
     {
-        bulbAsking?.Cancel();
-        bulbAsking = null;
+        if (LightBulbServer() is null)
+        {
+            DropLightBulb();
+            return;
+        }
+        if (Editor.IsInSnippet)
+        {
+            HideLightBulb();
+        }
+        if (bulbAsking is { } asking && LightBulbKeyHere() is { } here && here.Matches(asking.Key))
+        {
+            return;
+        }
+        CancelLightBulbQuestion();
         bulbLonger?.Stop();
-        if (bulbListing || QuickFixesShown is not null || bulbCompleting || completionPopup?.IsOpen == true)
-        {
-            bulbRest?.Stop();
-            return;
-        }
-        if (bulbMarked != FixesMarked.Never && SourcePath is { } path && Editor.IsVisible && !Editor.IsReadOnly
-            && !bulbToggled && Language(path) is not null && RunningServerFor(path) is { IsReady: true })
-        {
-            (bulbRest ??= new Debounce(LightBulbDelay, () => AskLightBulbAsync(atOnce: false))).Restart();
-            return;
-        }
+        bulbRest?.Restart();
+    }
+
+    private void CancelLightBulbQuestion()
+    {
+        bulbAsking?.Cancel.Cancel();
+        bulbAsking = null;
+    }
+
+    /// <summary>The bulb gone, with its question and its rests.</summary>
+    private void DropLightBulb()
+    {
+        CancelLightBulbQuestion();
         bulbRest?.Stop();
         HideLightBulb();
     }
@@ -303,97 +325,82 @@ public sealed partial class EditorWindow
 
     /// <summary>Asks what Show Context Actions offers at the caret and shows the bulb as that says, an unlit one after
     /// its longer rest but where it comes <paramref name="atOnce"/>. Nothing is asked again for the same text, caret
-    /// and problems, and an answer for an older text, caret or file never shows.</summary>
+    /// and problems, the question before is cancelled, and an answer for an older text, caret or file never shows.</summary>
     private async Task AskLightBulbAsync(bool atOnce)
     {
         using IDisposable held = BackgroundWork.Scope();
-        if (!Editor.IsFocused || bulbToggled)
+        if (bulbGone || !Editor.IsFocused)
         {
             return;
         }
-        if (bulbListing || QuickFixesShown is not null)
+        if (Editor.IsInSnippet || QuickFixAsk() is not { } ask || LightBulbKeyOf(ask) is not { } key)
         {
-            HideLightBulb();
+            DropLightBulb();
             return;
         }
-        if (QuickFixAsk() is not { } ask)
+        bulbRest?.Stop();
+        bulbCame = (key.Text, LightBulbBookmarkHere());
+        bulbAskedProblems = key.Problems;
+        if (bulbAsking is { } before && before.Key.Matches(key))
         {
-            HideLightBulb();
+            before.AtOnce |= atOnce;
             return;
         }
-        (string path, TextDocument document, TextRange range, IReadOnlyList<Marker> problems, int caret) = ask;
-        if (!ReferenceEquals(Editor.Document, document) || Editor.IsInSnippet || bulbCompleting
-            || completionPopup?.IsOpen == true || RunningServerFor(path) is not { IsReady: true })
+        CancelLightBulbQuestion();
+        int known = bulbAnswers.FindIndex(answer => answer.Key.Matches(key));
+        if (known >= 0)
         {
-            HideLightBulb();
+            ApplyLightBulbOutcome(bulbAnswers[known].Outcome, atOnce);
             return;
         }
-        Selection selection = Editor.Selections.Primary;
-        int anchor = selection.Anchor;
-        TextSnapshot text = document.Snapshot;
-        (MarkerKind Kind, string? Code, string Message, int Start, int End)[] signature = LightBulbSignature(problems);
-        BulbAsk key = new(path, text, anchor, caret, signature);
-        bulbCame = (text, LightBulbBookmarkHere());
-        bulbAskedProblems = signature;
-        foreach ((BulbAsk askedKey, BulbOutcome cached) in bulbAnswers)
-        {
-            if (askedKey.Matches(key))
-            {
-                ApplyLightBulbOutcome(cached, atOnce);
-                return;
-            }
-        }
-        CancellationTokenSource asking = CancellationTokenSource.CreateLinkedTokenSource(semanticLifetime.Token);
-        bulbAsking = asking;
-        CancellationToken token = asking.Token;
+        using CancellationTokenSource cancel = CancellationTokenSource.CreateLinkedTokenSource(semanticLifetime.Token);
+        BulbQuestion question = new(key, cancel) { AtOnce = atOnce };
+        bulbAsking = question;
         IReadOnlyList<QuickFix>? fixes = null;
-        bool failed = false;
+        bool current;
         try
         {
-            fixes = await QuickFixesAsync(path, document, range, problems, startServer: false, token);
+            fixes = await AskQuickFixesAsync(ask.Path, ask.Document, ask.Range, ask.Problems, startServer: false, cancel.Token);
         }
         catch (Exception error) when (error is OperationCanceledException or IOException or InvalidOperationException or JsonException or TimeoutException)
         {
-            failed = true;
+            // The bulb shows nothing where the list would say why it has nothing.
         }
-        bool cancelled = token.IsCancellationRequested;
-        bool superseded = !ReferenceEquals(bulbAsking, asking);
-        if (!superseded)
+        finally
         {
-            bulbAsking = null;
+            current = ReferenceEquals(bulbAsking, question);
+            if (current)
+            {
+                bulbAsking = null;
+            }
         }
-        asking.Dispose();
-        if (failed || cancelled || superseded || fixes is null)
-        {
-            return;
-        }
-        if (bulbToggled || bulbListing || QuickFixesShown is not null)
+        if (!current)
         {
             return;
         }
-        if (SourcePath != path || !ReferenceEquals(Editor.Document, document) || !ReferenceEquals(document.Snapshot, text)
-            || Editor.Selections.Primary.Caret != caret || Editor.Selections.Primary.Anchor != anchor)
-        {
-            return;
-        }
-        if (Editor.IsInSnippet || bulbCompleting || completionPopup?.IsOpen == true)
+        if (fixes is null || Editor.IsInSnippet || LightBulbKeyHere() is not { } here || !here.Matches(key))
         {
             HideLightBulb();
             return;
         }
-        // Lit only where the caret's line shows a problem an offered action fixes, as the card's offered fix decides
-        // (<see cref="QuickFix.FixesProblem"/>): an action without a kind fixing nothing shown, a suppression and a
-        // source action alone leave it unlit.
-        bool isFix = problems.Count > 0 && fixes.Any(fix => fix.FixesProblem);
-        BulbOutcome outcome = fixes.Count == 0 ? BulbOutcome.None
-            : isFix ? BulbOutcome.Fixes : BulbOutcome.Refactorings;
-        bulbAnswers.RemoveAll(entry => entry.Key.Matches(key));
+        BulbOutcome outcome = LightBulbOutcomeOf(fixes, ask.Problems.Count > 0);
+        ForgetOldLightBulbAnswers();
         bulbAnswers.Insert(0, (key, outcome));
-        while (bulbAnswers.Count > 8)
+        if (bulbAnswers.Count > 8)
         {
-            bulbAnswers.RemoveAt(bulbAnswers.Count - 1);
+            bulbAnswers.RemoveAt(8);
         }
-        ApplyLightBulbOutcome(outcome, atOnce);
+        ApplyLightBulbOutcome(outcome, question.AtOnce);
+    }
+
+    /// <summary>What the list's actions make of the bulb: lit where the line shows a problem and one of them fixes it, an
+    /// outline where one reworks the code. Suppressions and source actions, which servers offer nearly everywhere, count
+    /// for neither.</summary>
+    private static BulbOutcome LightBulbOutcomeOf(IReadOnlyList<QuickFix> fixes, bool problems)
+    {
+        List<QuickFix> telling = [.. fixes.Where(fix => !fix.Suppresses && !fix.IsSource)];
+        return telling.Count == 0 ? BulbOutcome.None
+            : problems && telling.Any(fix => fix.FixesProblem) ? BulbOutcome.Fixes : BulbOutcome.Refactorings;
     }
 
     /// <summary>Shows an answer: lit at once, unlit after its longer rest (or at once where <paramref name="atOnce"/>),
@@ -421,18 +428,14 @@ public sealed partial class EditorWindow
             ShowLightBulb(fixes);
             return;
         }
-        (bulbLonger ??= new Debounce(LightBulbRefactoringDelay, () =>
-        {
-            ShowLightBulb(false);
-            return Task.CompletedTask;
-        })).Restart();
+        bulbLonger?.Restart();
     }
 
     /// <summary>The bulb beside the caret's line: lit in the gutter's gold (a tracepoint's), or an outline as quiet as
     /// a line number, over the gutter's own ground so nothing of a bookmark it stands over shows round it.</summary>
     private void ShowLightBulb(bool fixes)
     {
-        if (bulbMarked == FixesMarked.Never || bulbToggled || bulbListing || bookmarksColumn is null)
+        if (LightBulbServer() is null || bookmarksColumn is null)
         {
             return;
         }
@@ -443,7 +446,7 @@ public sealed partial class EditorWindow
         if (bulbMark is null)
         {
             bulbIcon = new RowIcon();
-            bulbButton = ToolButtons.Small(AppActions.QuickFix, bulbIcon, "Show Context Actions", _ => LightBulbClicked());
+            bulbButton = ToolButtons.Small(AppActions.QuickFix, bulbIcon, "Show Context Actions", _ => IdeErrors.Observe(ShowQuickFixesAsync()));
             // As far from the numbers as a bookmark's ribbon stands, its ground round it alone.
             bulbButton.Width = BookmarkColumn.StripWidth - Gaps.Hair;
             bulbButton.HorizontalAlignment = HorizontalAlignment.Left;
@@ -457,42 +460,34 @@ public sealed partial class EditorWindow
         Editor.Stand(bulbMark, bookmarksColumn, bulbLine);
     }
 
-    /// <summary>The bulb clicked: the list Alt+Enter opens, under that line, its tip away until that list has closed.</summary>
-    private void LightBulbClicked()
+    /// <summary>The person asked for the list itself, by its key or the bulb: the bulb goes at once with any question of
+    /// it, its tip away until that list has closed.</summary>
+    private void LightBulbListAsked()
     {
+        bulbListings++;
         if (bulbButton is not null)
         {
             ToolTip.SetIsOpen(bulbButton, false);
             ToolTip.SetServiceEnabled(bulbButton, false);
         }
-        HideLightBulb();
-        IdeErrors.Observe(LightBulbClickedAsync());
+        DropLightBulb();
     }
 
-    private async Task LightBulbClickedAsync()
+    /// <summary>The list asked for has opened, or had nothing to show.</summary>
+    private void LightBulbListAnswered()
     {
-        await ShowQuickFixesAsync();
-        if (QuickFixesShown is null)
-        {
-            LightBulbListEnded();
-        }
+        bulbListings--;
+        LightBulbListEnded();
     }
 
-    /// <summary>The person asked for the list itself: the bulb and any question of it go at once.</summary>
-    private void DropLightBulbForList()
-    {
-        bulbListing = true;
-        bulbAsking?.Cancel();
-        bulbAsking = null;
-        bulbRest?.Stop();
-        HideLightBulb();
-    }
-
-    /// <summary>The list asked for has closed, or found nothing to list: the bulb may be asked for again as the caret
-    /// rests (the same text, caret and problems ask nothing again).</summary>
+    /// <summary>No list is open or asked for any more, however it closed: the bulb may be asked for again as the caret
+    /// rests.</summary>
     private void LightBulbListEnded()
     {
-        bulbListing = false;
+        if (bulbListings > 0 || QuickFixesShown is not null)
+        {
+            return;
+        }
         if (bulbButton is not null)
         {
             ToolTip.SetServiceEnabled(bulbButton, true);
@@ -500,16 +495,15 @@ public sealed partial class EditorWindow
         AskLightBulbOnceRested();
     }
 
-    /// <summary>Lets go of what the bulb last asked for, so the next rest asks afresh: the list itself asked meanwhile
-    /// and found nothing, so what it showed must not stand.</summary>
-    private void ForgetLightBulbAsk() => bulbAnswers.Clear();
+    /// <summary>Lets go of the answers for texts no longer shown as they were: edited since, or closed.</summary>
+    private void ForgetOldLightBulbAnswers() =>
+        bulbAnswers.RemoveAll(answer => !ReferenceEquals(FindOpenDocument(answer.Key.Path)?.Snapshot, answer.Key.Text));
 
     private void DisposeLightBulb()
     {
-        bulbAsking?.Cancel();
-        bulbAsking = null;
-        bulbRest?.Stop();
-        bulbLonger?.Stop();
+        bulbGone = true;
+        DropLightBulb();
+        bulbAnswers.Clear();
         if (bulbText is not null)
         {
             bulbText.Changed -= OnLightBulbTextChanged;
@@ -520,7 +514,6 @@ public sealed partial class EditorWindow
         }
         bulbText = null;
         bulbDecorations = null;
-        bulbLine = null;
     }
 
     private bool StandsInBulbText(TextSnapshot? text) => text is not null && ReferenceEquals(text, Editor.Document.Snapshot);
@@ -535,6 +528,14 @@ public sealed partial class EditorWindow
             ? Editor.Decorations.BookmarkMnemonics.GetValueOrDefault(at, ' ')
             : null;
     }
+
+    /// <summary>What the bulb would be asked for now; null where none may stand.</summary>
+    private BulbKey? LightBulbKeyHere() => QuickFixAsk() is { } ask ? LightBulbKeyOf(ask) : null;
+
+    private BulbKey? LightBulbKeyOf((string Path, TextDocument Document, TextRange Range, IReadOnlyList<Marker> Problems, int Caret) ask) =>
+        LightBulbServer() is { } client
+            ? new BulbKey(client, ask.Path, ask.Document.Snapshot, Editor.Selections.Primary.Anchor, ask.Caret, LightBulbSignature(ask.Problems))
+            : null;
 
     /// <summary>The problems QuickFixAsk decides for the caret now, as they were asked for.</summary>
     private (MarkerKind Kind, string? Code, string Message, int Start, int End)[] LightBulbProblemsHere() =>

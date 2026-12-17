@@ -1,6 +1,9 @@
 using System.Text.Json;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -8,6 +11,7 @@ using Passenger.Editor;
 using Passenger.Text;
 using WayfarerWanderer.App;
 using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.App.Shell.Navigation;
 using WayfarerWanderer.App.Shell.Settings;
 using WayfarerWanderer.App.Shell.State;
 using WayfarerWanderer.Jvm;
@@ -62,11 +66,12 @@ public sealed class LightBulbTests
             await Wait.UntilAsync(() => window.LightBulbStanding is { Lit: false, Line: 0 });
             Assert.Equal(2, requests);
 
-            // A source action alone, on a line with a warning: still only the outline, never lit.
+            // A source action alone, which servers offer nearly everywhere: no bulb at all.
             actions = SourceAnswer();
             Place(window, 2, 4);
-            await Wait.UntilAsync(() => window.LightBulbStanding is { Lit: false, Line: 2 });
-            Assert.Equal(3, requests);
+            await Wait.UntilAsync(() => requests == 3);
+            await Wait.ForAsync(TimeSpan.FromMilliseconds(200), "an outline wrongly shown for a source action would stand by now");
+            Assert.Null(window.LightBulbStanding);
 
             // Nothing offered: no bulb.
             actions = JsonDocument.Parse("[]").RootElement.Clone();
@@ -115,6 +120,8 @@ public sealed class LightBulbTests
     public async Task AnEditDropsTheBulbAtOnceAndNothingIsAskedWhileTyping()
     {
         (TimeSpan fixes, TimeSpan refactorings) = ShortenPauses();
+        // Long enough that a slow machine's typing is still typing.
+        EditorWindow.LightBulbDelay = TimeSpan.FromSeconds(1);
         string root = TestFolders.Create("wayfarer-light-bulb-typing-");
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Show();
@@ -241,16 +248,18 @@ public sealed class LightBulbTests
             Dispatcher.UIThread.RunJobs();
             Assert.Null(window.LightBulbStanding);
             Place(window, 0, 6);
-            await Wait.UntilAsync(() => requests == 3);
+            await Wait.UntilAsync(() => requests >= 3);
             await Wait.ForAsync(TimeSpan.FromMilliseconds(150), "no bulb may stand in a file offering nothing");
             Assert.Null(window.LightBulbStanding);
+            // One more where opening it took longer than the short pause, before the caret was placed.
+            int askedThere = requests;
 
             // Back in the first file at the same caret: its bulb stands again, asking nothing.
             window.OpenSource(java);
             Dispatcher.UIThread.RunJobs();
             Place(window, 1, 4);
             await Wait.UntilAsync(() => window.LightBulbStanding is { Lit: true, Line: 1 });
-            Assert.Equal(3, requests);
+            Assert.Equal(askedThere, requests);
         }
         finally
         {
@@ -476,6 +485,385 @@ public sealed class LightBulbTests
         Assert.Contains("\"markFixes\": \"Fixes\"", stored);
         AppSettings unknown = JsonSerializer.Deserialize<AppSettings>("{\"markFixes\": \"Whenever\"}", StateFile.Options)!.Clamped();
         Assert.Equal(FixesMarked.FixesAndRefactorings, unknown.MarkFixes);
+    }
+
+    [AvaloniaFact]
+    public Task TheBulbComesBackHoweverItsListCloses() => WithWindowAsync("list", async (window, root, java) =>
+    {
+        int requests = 0;
+        TestLanguageSession.Install(window, root, responder: Counting(() => QuickFixAnswer(java), () => requests++));
+        Place(window, 1, 4);
+        await LitAsync(window, 1);
+
+        // A press on the bulb itself opens the list, the keys' editor never left.
+        Control mark = window.LightBulbStanding!.Value.Mark;
+        Button bulb = mark.GetVisualDescendants().OfType<Button>().Single();
+        Click(window, bulb.TranslatePoint(new Point(bulb.Bounds.Width / 2, bulb.Bounds.Height / 2), window)!.Value);
+        await Wait.UntilAsync(() => window.QuickFixesShown is not null);
+        Assert.Equal(1, window.Editor.CaretPosition.Line);
+        Assert.Null(window.LightBulbStanding);
+
+        // Given up by a press outside it, which answers nothing.
+        Click(window, window.Editor.TranslatePoint(window.Editor.PointOf(window.Editor.Document.Snapshot.GetOffset(new TextPosition(1, 6))), window)!.Value);
+        Assert.Null(window.QuickFixesShown);
+        Place(window, 1, 4);
+        await LitAsync(window, 1);
+        Assert.True(ToolTip.GetServiceEnabled(bulb));
+
+        // Replaced by another popup.
+        await window.ShowQuickFixesAsync();
+        Assert.NotNull(window.QuickFixesShown);
+        ActionPopup other = window.ShowFindAction();
+        Assert.Same(other, window.SearchShown);
+        other.GiveUp();
+        Dispatcher.UIThread.RunJobs();
+        Assert.Null(window.SearchShown);
+        Place(window, 1, 4);
+        await LitAsync(window, 1);
+        Assert.True(ToolTip.GetServiceEnabled(bulb));
+    });
+
+    [AvaloniaFact]
+    public Task TheBulbComesBackWhenTheListsQuestionBreaks() => WithWindowAsync("list-breaks", async (window, root, java) =>
+    {
+        bool breaks = false;
+        TestLanguageSession.Install(window, root,
+            responder: Counting(() => breaks ? throw new NotSupportedException("broken") : QuickFixAnswer(java), () => { }));
+        Place(window, 1, 4);
+        await LitAsync(window, 1);
+
+        breaks = true;
+        await Assert.ThrowsAsync<NotSupportedException>(window.ShowQuickFixesAsync);
+        breaks = false;
+        await LitAsync(window, 1);
+    });
+
+    [AvaloniaFact]
+    public Task NoneStandsWhileACompletionListIsOpenAndItComesBackAfterOneThatFoundNothing() => WithWindowAsync("completion", async (window, root, java) =>
+    {
+        int requests = 0;
+        bool empty = false;
+        TestLanguageSession.Install(window, root, responder: (method, _, _) =>
+        {
+            switch (method)
+            {
+                case "textDocument/codeAction":
+                    requests++;
+                    return Task.FromResult<JsonElement?>(QuickFixAnswer(java));
+                case "textDocument/completion":
+                    return Task.FromResult<JsonElement?>(TestLanguageSession.Json(empty
+                        ? """{ "isIncomplete": true, "items": [] }"""
+                        : """{ "isIncomplete": true, "items": [ { "label": "missing" } ] }"""));
+                default:
+                    return Task.FromResult<JsonElement?>(null);
+            }
+        });
+        Place(window, 1, 19);
+        await LitAsync(window, 1);
+        Assert.Equal(1, requests);
+
+        Assert.True(window.Actions.TryExecute(EditorWindow.CompleteAction));
+        await Wait.UntilAsync(() => window.Completion.IsOpen);
+        Assert.Null(window.LightBulbStanding);
+        await Wait.ForAsync(TimeSpan.FromMilliseconds(200), "a question beside an open completion list would have been asked by now");
+        Assert.Null(window.LightBulbStanding);
+        Assert.Equal(1, requests);
+
+        // A partial list nothing matches closes with its session kept: the bulb is not held back by it.
+        empty = true;
+        window.KeyTextInput("q");
+        await Wait.UntilAsync(() => !window.Completion.IsOpen);
+        await LitAsync(window, 1);
+        Assert.Equal(2, requests);
+    });
+
+    [AvaloniaFact]
+    public Task NoneStandsWhileATemplateIsFilledIn() => WithWindowAsync("template", async (window, root, java) =>
+    {
+        int requests = 0;
+        TestLanguageSession.Install(window, root, responder: Counting(() => QuickFixAnswer(java), () => requests++));
+        Place(window, 1, 4);
+        await LitAsync(window, 1);
+
+        TextSnapshot text = window.Editor.Document.Snapshot;
+        window.Editor.EditTogether([new TextRange(text.GetOffset(new TextPosition(1, 12)), 7)]);
+        Assert.True(window.Editor.IsInSnippet);
+        Assert.Null(window.LightBulbStanding);
+        await Wait.ForAsync(TimeSpan.FromMilliseconds(200), "a question within the template would have been asked by now");
+        Assert.Equal(1, requests);
+        Assert.Null(window.LightBulbStanding);
+
+        window.Editor.StopSnippet();
+        Place(window, 1, 4);
+        await LitAsync(window, 1);
+    });
+
+    [AvaloniaFact]
+    public Task OneQuestionIsOutAtATimeAndNeverTwiceForTheSamePlace() => WithWindowAsync("one-question", async (window, root, java) =>
+    {
+        TaskCompletionSource<JsonElement?> late = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        List<CancellationToken> asked = [];
+        TestLanguageSession.Install(window, root, responder: Gated(asked, () => late.Task));
+        window.Editor.Decorations.SetBookmarks([0]);
+        Place(window, 0, 6);
+        await Wait.UntilAsync(() => asked.Count == 1);
+
+        // The bookmark taken off asks at once, for what is being asked already; so does the editor taking the keys again.
+        window.Editor.Decorations.SetBookmarks([]);
+        FocusAgain(window);
+        await Wait.ForAsync(TimeSpan.FromMilliseconds(200), "a second question for the same place would have been asked by now");
+        Assert.Single(asked);
+        Assert.False(asked[0].IsCancellationRequested);
+        late.SetResult(RefactorAnswer(java));
+        await Wait.UntilAsync(() => window.LightBulbStanding is { Lit: false, Line: 0 });
+        Assert.Single(asked);
+
+        // Another place's question cancels the one out.
+        late = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Place(window, 1, 4);
+        await Wait.UntilAsync(() => asked.Count == 2);
+        Place(window, 1, 14);
+        Assert.True(asked[1].IsCancellationRequested);
+        await Wait.UntilAsync(() => asked.Count == 3);
+        Assert.False(asked[2].IsCancellationRequested);
+        late.SetResult(null);
+    });
+
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task AnAnswerThatComesAfterAnEditOrAFileSwitchNeverShows(bool edit) => WithWindowAsync("late", async (window, root, java) =>
+    {
+        TaskCompletionSource<JsonElement?> late = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<JsonElement?> answer = late.Task;
+        List<CancellationToken> asked = [];
+        TestLanguageSession.Install(window, root, responder: Gated(asked, () => answer));
+        string other = Path.Combine(root, "Other.java");
+        File.WriteAllText(other, Source);
+        Place(window, 1, 4);
+        await Wait.UntilAsync(() => asked.Count == 1);
+
+        answer = Task.FromResult<JsonElement?>(TestLanguageSession.Json("[]"));
+        if (edit)
+        {
+            Type(window, " ");
+        }
+        else
+        {
+            window.OpenSource(other);
+            window.Editor.Focus();
+            Dispatcher.UIThread.RunJobs();
+        }
+        Assert.True(asked[0].IsCancellationRequested);
+        late.SetResult(QuickFixAnswer(java));
+        await Wait.UntilAsync(() => asked.Count == 2);
+        await Wait.ForAsync(TimeSpan.FromMilliseconds(200), "the late answer would have lit the bulb by now");
+        Assert.Null(window.LightBulbStanding);
+        Assert.Equal(2, asked.Count);
+    });
+
+    [AvaloniaFact]
+    public Task AnotherServerIsAskedAnewAndNoneLeavesNoBulb() => WithWindowAsync("restart", async (window, root, java) =>
+    {
+        int requests = 0;
+        TestLanguageSession.Install(window, root, responder: Counting(() => QuickFixAnswer(java), () => requests++));
+        window.LanguageServerChanged();
+        Place(window, 1, 4);
+        await LitAsync(window, 1);
+        Assert.Equal(1, requests);
+
+        // Said again of the same server, nothing is asked again.
+        window.LanguageServerChanged();
+        await Wait.ForAsync(TimeSpan.FromMilliseconds(150), "a question for the same server would have been asked by now");
+        Assert.Equal(1, requests);
+
+        // Another in its place, the text, caret and problems as they were: asked, its own answer shown.
+        TestLanguageSession.Install(window, root, responder: Counting(() => RefactorAnswer(java), () => requests++));
+        window.LanguageServerChanged();
+        await Wait.UntilAsync(() => window.LightBulbStanding is { Lit: false, Line: 1 });
+        Assert.Equal(2, requests);
+
+        // Gone: the bulb goes with it, and none is started.
+        window.LanguageSession = null!;
+        window.LanguageServerChanged();
+        Assert.Null(window.LightBulbStanding);
+        Assert.Equal(2, requests);
+    });
+
+    [AvaloniaTheory]
+    [InlineData("Add @SuppressWarnings 'unused' to 'x'")]
+    [InlineData("Suppress 'UNUSED_VARIABLE' for property x")]
+    public Task ASuppressionAloneShowsNoBulb(string title) => WithWindowAsync("suppress", async (window, root, java) =>
+    {
+        int requests = 0;
+        TestLanguageSession.Install(window, root, responder: Counting(
+            () => TestLanguageSession.Json(QuickFixAnswer(java).GetRawText().Replace("Create field 'missing'", title, StringComparison.Ordinal)), () => requests++));
+        Place(window, 1, 4);
+        await Wait.UntilAsync(() => requests == 1);
+        await Wait.ForAsync(TimeSpan.FromMilliseconds(200), "a bulb for a suppression would stand by now");
+        Assert.Null(window.LightBulbStanding);
+
+        // The list offers it all the same.
+        await window.ShowQuickFixesAsync();
+        QuickFix listed = Assert.Single(window.QuickFixesShown!.Rows);
+        Assert.Equal((title, true, true), (listed.Title, listed.Suppresses, listed.FixesProblem));
+    });
+
+    [Theory]
+    [InlineData("Remove unnecessary @SuppressWarnings 'unused'")]
+    [InlineData("Remove 'x' and all assignments")]
+    [InlineData("Suppressed exceptions: add to the caught one")]
+    public void OtherFixesAreNoSuppressions(string title) =>
+        Assert.False(new QuickFix(title, "quickfix", false, "Main.java", TextSnapshot.From(""), []).Suppresses);
+
+    [AvaloniaFact]
+    public Task AQuestionThatFailsTakesTheOlderBulbAway() => WithWindowAsync("fails", async (window, root, java) =>
+    {
+        bool fails = false;
+        int requests = 0;
+        TestLanguageSession.Install(window, root,
+            responder: Counting(() => fails ? throw new IOException("gone") : QuickFixAnswer(java), () => requests++));
+        Place(window, 1, 4);
+        await LitAsync(window, 1);
+
+        fails = true;
+        Place(window, 1, 14);
+        Assert.NotNull(window.LightBulbStanding);
+        await Wait.UntilAsync(() => window.LightBulbStanding is null);
+        Assert.Equal(2, requests);
+
+        // Nothing was learned there, so it is asked once the caret is back.
+        fails = false;
+        Place(window, 0, 6);
+        Place(window, 1, 14);
+        await LitAsync(window, 1);
+    });
+
+    [AvaloniaFact]
+    public Task NothingWaitsOrAsksOnceTheWindowHasClosed() => WithWindowAsync("closed", async (window, root, java) =>
+    {
+        TaskCompletionSource<JsonElement?> late = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        List<CancellationToken> asked = [];
+        TestLanguageSession.Install(window, root, responder: Gated(asked, () => late.Task));
+        Place(window, 1, 4);
+        await Wait.UntilAsync(() => asked.Count == 1);
+        Assert.False(window.LightBulbWaits);
+        Place(window, 1, 14);
+        Assert.True(window.LightBulbWaits);
+
+        window.Close();
+        Assert.True(asked[0].IsCancellationRequested);
+        Assert.False(window.LightBulbWaits);
+
+        // What would start it in an open window: a server's news, the caret, an edit, the list's end.
+        TestLanguageSession.Install(window, root, responder: Gated(asked, () => late.Task));
+        window.LanguageServerChanged();
+        Type(window, "x");
+        Task listing = window.ShowQuickFixesAsync();
+        late.SetResult(null);
+        await listing;
+        Assert.False(window.LightBulbWaits);
+        Assert.Null(window.LightBulbStanding);
+    });
+
+    [AvaloniaFact]
+    public async Task TheSettingIsTakenInByEveryOpenWindow()
+    {
+        // One store, as the app's windows share its own.
+        SettingsStore kept = SettingsStore.Unkept();
+        await WithWindowAsync("two-a", (first, firstRoot, firstJava) =>
+            WithWindowAsync("two-b", async (second, secondRoot, secondJava) =>
+            {
+                TestLanguageSession.Install(second, secondRoot, responder: Counting(() => QuickFixAnswer(secondJava), () => { }));
+                Place(second, 1, 4);
+                await LitAsync(second, 1);
+                TestLanguageSession.Install(first, firstRoot, responder: Counting(() => QuickFixAnswer(firstJava), () => { }));
+                first.Activate();
+                Place(first, 1, 4);
+                await LitAsync(first, 1);
+                Assert.NotNull(second.LightBulbStanding);
+
+                kept.Update(settings => settings with { MarkFixes = FixesMarked.Never });
+                await Wait.UntilAsync(() => first.LightBulbStanding is null && second.LightBulbStanding is null);
+            }, kept), kept);
+    }
+
+    [AvaloniaFact]
+    public Task PicturesOfTheBulbLitAndUnlit() => WithWindowAsync("pictures", async (window, root, java) =>
+    {
+        JsonElement actions = QuickFixAnswer(java);
+        TestLanguageSession.Install(window, root, responder: Counting(() => actions, () => { }));
+        Place(window, 1, 4);
+        await LitAsync(window, 1);
+        Assert.True(window.LightBulbStanding!.Value.Mark.IsEffectivelyVisible);
+        Save(window, "bulb-lit.png");
+
+        actions = RefactorAnswer(java);
+        Place(window, 0, 6);
+        await Wait.UntilAsync(() => window.LightBulbStanding is { Lit: false, Line: 0 });
+        Assert.True(window.LightBulbStanding!.Value.Mark.IsEffectivelyVisible);
+        Save(window, "bulb-unlit.png");
+    });
+
+    /// <summary>A window on Main.java, its missing name underlined, with the pauses short.</summary>
+    private static async Task WithWindowAsync(string name, Func<EditorWindow, string, string, Task> test, SettingsStore? settings = null)
+    {
+        (TimeSpan fixes, TimeSpan refactorings) = ShortenPauses();
+        string root = TestFolders.Create($"wayfarer-light-bulb-{name}-");
+        EditorWindow window = settings is null ? EditorApplication.CreateWindow(null) : new EditorWindow(null, settings);
+        window.Show();
+        try
+        {
+            string java = Open(window, root);
+            window.ApplyDiagnostics(java, [Missing(java)]);
+            await test(window, root, java);
+        }
+        finally
+        {
+            RestorePauses(fixes, refactorings);
+            window.Close();
+            TestFolders.Delete(root);
+        }
+    }
+
+    private static Task LitAsync(EditorWindow window, int line) =>
+        Wait.UntilAsync(() => window.LightBulbStanding is { Lit: true } bulb && bulb.Line == line);
+
+    private static void Click(EditorWindow window, Point at)
+    {
+        window.MouseDown(at, MouseButton.Left);
+        window.MouseUp(at, MouseButton.Left);
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    private static void FocusAgain(EditorWindow window)
+    {
+        window.FocusManager!.Focus(null);
+        window.Editor.Focus();
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    /// <summary>A responder keeping each question's cancellation and answering it as <paramref name="answer"/> comes.</summary>
+    private static Func<string, JsonElement, CancellationToken, Task<JsonElement?>> Gated(
+        List<CancellationToken> asked, Func<Task<JsonElement?>> answer) =>
+        (method, _, cancel) =>
+        {
+            if (method != "textDocument/codeAction")
+            {
+                return Task.FromResult<JsonElement?>(null);
+            }
+            asked.Add(cancel);
+            return answer();
+        };
+
+    private static void Save(EditorWindow window, string name)
+    {
+        if (Environment.GetEnvironmentVariable("WAYFARER_TEST_OUTPUT") is { Length: > 0 } folder)
+        {
+            Directory.CreateDirectory(folder);
+            using var frame = window.CaptureRenderedFrame();
+            frame?.Save(Path.Combine(folder, name), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+        }
     }
 
     private static (TimeSpan Fixes, TimeSpan Refactorings) ShortenPauses()

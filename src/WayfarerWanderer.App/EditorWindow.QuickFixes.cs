@@ -103,26 +103,32 @@ public sealed partial class EditorWindow
     /// its text as it reads now; none when the text changes meanwhile, or when no server is running and
     /// <paramref name="startServer"/> is false.</summary>
     public async Task<IReadOnlyList<QuickFix>> QuickFixesAsync(string path, TextDocument document, TextRange range, IReadOnlyList<Marker> problems,
+        bool startServer, CancellationToken cancel) =>
+        await AskQuickFixesAsync(path, document, range, problems, startServer, cancel) ?? [];
+
+    /// <summary>The same, null where the server was not asked or the text changed meanwhile, so that says nothing of what
+    /// it offers.</summary>
+    private async Task<IReadOnlyList<QuickFix>?> AskQuickFixesAsync(string path, TextDocument document, TextRange range, IReadOnlyList<Marker> problems,
         bool startServer, CancellationToken cancel)
     {
         TextSnapshot text = document.Snapshot;
-        JsonElement answer;
         if (AssistFor(path) is not null || Language(path) is null || (startServer ? !SemanticAvailable() : RunningServerFor(path) is null))
         {
-            return [];
+            return null;
         }
-        await LanguageClientAsync(path, cancel);
+        JvmLanguageClient client = await LanguageClientAsync(path, cancel);
         if (LanguageSession.SentText(path) is not { } sent || sent.Text != text.ToString())
         {
-            return [];
+            return null;
         }
-        answer = await LanguageSession.CodeActionsAsync(path,
+        // Of that very client: asked by the path, one that went meanwhile would be started again.
+        JsonElement answer = await JvmLanguageSession.CodeActionsAsync(client, path,
             text.GetPosition(range.Start).Line, text.GetPosition(range.Start).Column,
             text.GetPosition(range.End).Line, text.GetPosition(range.End).Column,
             ServerDiagnostics(path, text, problems), null, cancel);
         cancel.ThrowIfCancellationRequested();
         return ReferenceEquals(document.Snapshot, text)
-            ? QuickFixes.Parse(answer, path, text, WorkspaceRootFor(path), LiveTextOf, LiveStoredOf, LiveVersionOf) : [];
+            ? QuickFixes.Parse(answer, path, text, WorkspaceRootFor(path), LiveTextOf, LiveStoredOf, LiveVersionOf) : null;
     }
 
     /// <summary>The problems as the server published them, where they are in <paramref name="text"/> now, with what the
@@ -221,16 +227,27 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        DropLightBulbForList();
+        LightBulbListAsked();
+        try
+        {
+            await ListQuickFixesAsync(path);
+        }
+        finally
+        {
+            LightBulbListAnswered();
+        }
+    }
+
+    private async Task ListQuickFixesAsync(string path)
+    {
         CloseCompletion();
         CloseHintCard();
         CloseQuickDoc();
         if (QuickFixAsk() is not { } ask)
         {
-            LightBulbListEnded();
             return;
         }
-        (TextDocument document, TextRange range, IReadOnlyList<Marker> problems, int caret) = (ask.Document, ask.Range, ask.Problems, ask.Caret);
+        (_, TextDocument document, TextRange range, IReadOnlyList<Marker> problems, int caret) = ask;
         IReadOnlyList<QuickFix> fixes;
         try
         {
@@ -239,12 +256,10 @@ public sealed partial class EditorWindow
         catch (Exception error) when (error is OperationCanceledException or IOException or InvalidOperationException or JsonException or TimeoutException)
         {
             StatusText = "No context actions: " + error.Message;
-            LightBulbListEnded();
             return;
         }
         if (SourcePath != path || !ReferenceEquals(Editor.Document, document) || Editor.Selections.Primary.Caret != caret)
         {
-            LightBulbListEnded();
             return;
         }
         if (fixes.Count == 0)
@@ -252,8 +267,8 @@ public sealed partial class EditorWindow
             StatusText = AssistFor(path) is null && Language(path) is not null && !SemanticAvailable()
                 ? "Context actions are available once the folder is trusted and its project read"
                 : "No context actions here";
-            ForgetLightBulbAsk();
-            LightBulbListEnded();
+            // A bulb that promised otherwise is asked for anew.
+            bulbAnswers.Clear();
             return;
         }
         ShowQuickFixList(fixes, caret);
@@ -284,7 +299,6 @@ public sealed partial class EditorWindow
     /// <summary>The fixes listed under the line of <paramref name="at"/>, the one chosen applied.</summary>
     private void ShowQuickFixList(IReadOnlyList<QuickFix> fixes, int at)
     {
-        DropLightBulbForList();
         CloseQuickDoc();
         Point point = Editor.PointOf(Math.Min(at, Editor.Document.Snapshot.Length));
         Point? under = Editor.TranslatePoint(new Point(point.X, point.Y + Editor.LineHeight + 2), this);
@@ -299,7 +313,6 @@ public sealed partial class EditorWindow
             {
                 Editor.Focus();
             }
-            LightBulbListEnded();
         }, under);
     }
 

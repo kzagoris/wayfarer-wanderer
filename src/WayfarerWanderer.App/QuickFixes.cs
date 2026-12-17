@@ -34,13 +34,21 @@ public sealed record QuickFix(string Title, string? Kind, bool Preferred, string
     /// <summary>Whether it fixes a problem, as the card offers, rather than reworks code that is fine.</summary>
     public bool FixesProblem => Kind is null || Kind == "quickfix" || Kind.StartsWith("quickfix.", StringComparison.Ordinal);
 
+    /// <summary>Whether it only silences a problem, as JDT LS's "Add @SuppressWarnings 'unused' to 'x'" and Kotlin's
+    /// "Suppress …" do, though servers give them the kind of a fix.</summary>
+    public bool Suppresses => Title.StartsWith("Add @SuppressWarnings", StringComparison.Ordinal) || Title.StartsWith("Suppress ", StringComparison.Ordinal);
+
+    /// <summary>Whether it is an action on the whole file (Organize imports, Generate constructors…), offered wherever the
+    /// caret is.</summary>
+    public bool IsSource => Kind?.StartsWith("source", StringComparison.Ordinal) == true;
+
     /// <summary>The kind in words, as the list of them shows it after its title.</summary>
     public string KindSaid => Kind switch
     {
         null => "Quick fix",
         _ when FixesProblem => "Quick fix",
         _ when Kind.StartsWith("refactor", StringComparison.Ordinal) => "Refactor",
-        _ when Kind.StartsWith("source", StringComparison.Ordinal) => "Source",
+        _ when IsSource => "Source",
         _ => Kind,
     };
 }

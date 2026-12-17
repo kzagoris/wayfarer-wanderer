@@ -175,6 +175,7 @@ public sealed partial class EditorWindow
         {
             return;
         }
+        bool listedFixes = QuickFixesShown is not null;
         // Kept until the next is shown, hidden, so what held it reads as gone.
         searchLayer.IsVisible = false;
         Action? closed = searchClosed;
@@ -184,6 +185,10 @@ public sealed partial class EditorWindow
             Editor.Focus();
         }
         closed?.Invoke();
+        if (listedFixes)
+        {
+            LightBulbListEnded();
+        }
     }
 
     /// <summary>A press outside the open popup gives it up, as a light dismiss does.</summary>

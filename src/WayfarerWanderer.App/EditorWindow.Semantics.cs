@@ -138,6 +138,7 @@ public sealed partial class EditorWindow
             UnawaitedWork.Observe(ending.DisposeAsync().AsTask());
             languageSession = null;
         }
+        LightBulbWhenServerChanged();
         lastRename = null;
     }
 
@@ -667,7 +668,7 @@ public sealed partial class EditorWindow
                 new { textDocument = DocumentId(path), position = Point(snapshot.GetPosition(caret)), context }, token);
             token.ThrowIfCancellationRequested();
             // The answer is for the word asked about; typing that grew the same word keeps it, anything else drops it.
-            if (SourcePath != path || !ReferenceEquals(Editor.Document, document) || languageClients.GetValueOrDefault(Language(path)!) != client ||
+            if (SourcePath != path || !ReferenceEquals(Editor.Document, document) || LanguageSession.Running(Language(path)!) != client ||
                 CompletionModel.WordStart(document.Snapshot, Editor.Selections.Primary.Caret) != wordStart)
                 return;
             var parsed = CompletionModel.Parse(result, out bool incomplete);
@@ -710,12 +711,16 @@ public sealed partial class EditorWindow
         {
             // A partial list may still have matches the server did not send; the next keystroke asks again.
             if (!session.Incomplete) CloseCompletion();
-            else completionPopup?.Close();
+            else
+            {
+                completionPopup?.Close();
+                LightBulbHearCompletion();
+            }
             return;
         }
         CloseQuickDoc();
         Completion.Show(shown, Editor.PointOf(session.WordStart), Editor.LineHeight, snapshot.GetText(session.WordStart, caret - session.WordStart));
-        LightBulbCompleting(true);
+        LightBulbHearCompletion();
     }
 
     /// <summary>Keeps the open list under its word as the view scrolls or rows come above it (a declaration's usages), and
@@ -733,7 +738,7 @@ public sealed partial class EditorWindow
         completionAsk?.Cancel();
         completing = null;
         completionPopup?.Close();
-        LightBulbCompleting(false);
+        LightBulbHearCompletion();
     }
 
     /// <summary>Takes a suggestion into the text: resolved first when the server holds back its extra edits (JDT LS adds a
