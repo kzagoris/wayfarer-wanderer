@@ -31,10 +31,15 @@ public static class ShellEnvironment
 
     private static long began;
 
+    // Wayfarer: whether the environment is being read, so a caller on the window's thread knows to wait elsewhere.
+    public static bool IsReading => readEnded is { IsSet: false };
+
     /// <summary>Starts reading it, unless the IDE was started from a terminal (whose environment is the shell's already);
     /// on Windows, where there is no login shell, the PATH takes in what the person's own Path has that it lacks
     /// (<see cref="Programs.TakeInPersonsPath"/>), for every program the IDE starts.</summary>
-    public static void Load()
+    /// <param name="keeps">Wayfarer: says of a variable the shell sets whether this process keeps its own in place of the
+    /// shell's, set or not; null takes every one.</param>
+    public static void Load(Func<string, bool>? keeps = null)
     {
         if (OperatingSystem.IsWindows())
         {
@@ -48,7 +53,7 @@ public static class ShellEnvironment
         began = Stopwatch.GetTimestamp();
         ManualResetEventSlim reading = readEnded = new();
         // Not held: what needs the environment waits on its gate.
-        UnawaitedWork.Observe(BackgroundWork.Unheld(() => ReadAsync(reading)));
+        UnawaitedWork.Observe(BackgroundWork.Unheld(() => ReadAsync(reading, keeps)));
     }
 
     /// <summary>Waits for the shell's environment, if it is being read, before a program is looked for or started: until the
@@ -72,7 +77,7 @@ public static class ShellEnvironment
             : macOS ? "/bin/zsh"
             : exists("/bin/bash") ? "/bin/bash" : "/bin/sh";
 
-    private static async Task ReadAsync(ManualResetEventSlim reading)
+    private static async Task ReadAsync(ManualResetEventSlim reading, Func<string, bool>? keeps)
     {
         string shell = LoginShell();
         string? file = null;
@@ -98,7 +103,8 @@ public static class ShellEnvironment
             foreach (string pair in (await File.ReadAllTextAsync(file)).Split('\0', StringSplitOptions.RemoveEmptyEntries))
             {
                 int equals = pair.IndexOf('=', StringComparison.Ordinal);
-                if (equals > 0 && !Own.Contains(pair[..equals]))
+                // Wayfarer: a variable the IDE cleared, or set for a moment as the shell started, must not come back from it.
+                if (equals > 0 && !Own.Contains(pair[..equals]) && keeps?.Invoke(pair[..equals]) != true)
                 {
                     Environment.SetEnvironmentVariable(pair[..equals], pair[(equals + 1)..]);
                 }

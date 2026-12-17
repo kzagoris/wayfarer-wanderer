@@ -228,6 +228,10 @@ public sealed class NewProjectDialog : IdeWindow
             e.Container.IsEnabled = e.Index >= jdkEntries.Count || jdkEntries[e.Index].Kind is not (JdkEntryKind.Header or JdkEntryKind.Separator);
         jdk.SelectionChanged += (_, _) => JdkSelected();
         FillJdks(jdkHome ?? Environment.GetEnvironmentVariable("JAVA_HOME"));
+        if (!ShellReady.Landed.IsCompleted)
+        {
+            IdeErrors.Observe(FillJdksAgainAsync(jdkHome));
+        }
         group.Text = DefaultGroup;
         advancedToggle.Content = new StackPanel
         {
@@ -1023,6 +1027,15 @@ public sealed class NewProjectDialog : IdeWindow
         setting = false;
 
         static JdkEntry Entry(Jdk j) => new(JdkEntryKind.Jdk, j.Name, j.Home, $"{j.Version}  {j.Home}");
+    }
+
+    /// <summary>Lists the JDKs again once the login shell's environment stands, whose JAVA_HOME is then chosen unless the
+    /// person chose a JDK meanwhile.</summary>
+    private async Task FillJdksAgainAsync(string? jdkHome)
+    {
+        JdkEntry? first = jdkChosen;
+        await ShellReady.Landed;
+        FillJdks(jdkChosen == first ? jdkHome ?? Environment.GetEnvironmentVariable("JAVA_HOME") : jdkChosen?.Home);
     }
 
     /// <summary>A row chosen: a JDK is kept; an action puts the JDK chosen back and runs, choosing the JDK it finds.</summary>

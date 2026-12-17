@@ -76,6 +76,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     {
         WorkspaceTrust.Check(root);
         cancel.ThrowIfCancellationRequested();
+        await ShellReady.Landed.WaitAsync(cancel).ConfigureAwait(false);
         (string state, bool ownsState, FileStream? stateLock) = AcquireState(cacheRoot, language);
         JvmLanguageClient? client = null;
         string? kotlinHome = null;

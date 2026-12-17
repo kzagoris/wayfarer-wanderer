@@ -207,6 +207,7 @@ public sealed partial class ProjectSession
         try
         {
             using CancellationTokenSource startup = CancellationTokenSource.CreateLinkedTokenSource(running.Token, start.StartupCancel);
+            await ShellReady.Landed.WaitAsync(startup.Token);
             WorkspaceSnapshot snapshot = Snapshot ?? await ImportAsync(running.Token);
             var initial = start.Breakpoints;
             if (initial == null)

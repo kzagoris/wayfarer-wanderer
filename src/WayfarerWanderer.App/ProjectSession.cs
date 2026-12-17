@@ -125,9 +125,11 @@ public sealed partial class ProjectSession : IAsyncDisposable
     }
 
     /// <summary>The model a build, test or run uses: once any import of this folder has ended, so the two never run side
-    /// by side; the window's Cancel ends the wait.</summary>
+    /// by side, and once the login shell's environment stands, which the commands made from it copy; the window's Cancel
+    /// ends the wait.</summary>
     private async Task<WorkspaceSnapshot> SnapshotForWorkAsync(CancellationToken cancellationToken)
     {
+        await ShellReady.Landed.WaitAsync(cancellationToken);
         await WaitForImportAsync(cancellationToken);
         return Snapshot ?? await ImportAsync(cancellationToken);
     }

@@ -131,6 +131,7 @@ public sealed partial class EditorWindow
     private Task<string[]>? jdkExceptions;
     internal async Task<IEnumerable<object>> ExceptionNamesAsync(string? query, CancellationToken cancel)
     {
+        await ShellReady.Landed.WaitAsync(cancel);
         string? home = Session?.Snapshot?.Modules.FirstOrDefault()?.RuntimeToolchain.Home ?? JdkScanner.OnPath();
         var names = await (jdkExceptions ??= Task.Run(() => ReadExceptions(home))).WaitAsync(cancel);
         IEnumerable<string> found = [];

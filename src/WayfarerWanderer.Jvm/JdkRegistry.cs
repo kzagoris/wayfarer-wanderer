@@ -540,6 +540,7 @@ public static class JdkScanner
     /// the table already, and an older setting's path is registered by the resolver that reads it.</summary>
     public static IEnumerable<string> Preferred()
     {
+        ShellReady.Await();
         if (Environment.GetEnvironmentVariable("JAVA_HOME") is { Length: > 0 } javaHome)
         {
             yield return javaHome;
@@ -597,6 +598,7 @@ public static class JdkScanner
     /// <summary>The folder JetBrains products keep their configuration folders in.</summary>
     public static string IntelliJConfig()
     {
+        ShellReady.Await();
         string user = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         if (OperatingSystem.IsWindows())
         {
@@ -614,6 +616,7 @@ public static class JdkScanner
     /// null for none.</summary>
     public static string? OnPath()
     {
+        ShellReady.Await();
         string name = OperatingSystem.IsWindows() ? "java.exe" : "java";
         foreach (string folder in (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
         {
@@ -642,6 +645,9 @@ public static class JdkScanner
         string resolved = PathNames.Canonical(launcher);
         return Path.GetDirectoryName(Path.GetDirectoryName(resolved)) is { } home && JdkRelease.At(home) is not null
             ? home
+            // The shim's answer depends on the shell's environment, and takes a JVM's start: none is asked for, nor kept,
+            // before it stands.
+            : !ShellReady.Landed.IsCompleted ? null
             : Said.GetOrAdd((launcher, File.GetLastWriteTimeUtc(launcher)), asked => Ask(asked.Launcher));
     }
 

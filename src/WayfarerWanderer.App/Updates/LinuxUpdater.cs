@@ -8,6 +8,7 @@ using Passenger.Core;
 
 namespace WayfarerWanderer.App.Updates;
 using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.Jvm;
 
 /// <summary>Stages the verified Linux archive beside the default per-user install and swaps directories at exit.</summary>
 [SupportedOSPlatform("linux")]
@@ -72,6 +73,8 @@ public sealed partial class LinuxUpdater : InPlaceUpdater
     /// each package database on the PATH for the app's path.</summary>
     internal static async Task<string?> PackageOfAsync(string executable, CancellationToken cancel)
     {
+        // The look on the PATH waits for the login shell's, on the window's thread where it was asked from there.
+        await ShellReady.Landed.WaitAsync(cancel).ConfigureAwait(false);
         (string Tool, string Manager, string[] Arguments)[] databases =
         [
             ("dpkg-query", "dpkg", ["-S", executable]),

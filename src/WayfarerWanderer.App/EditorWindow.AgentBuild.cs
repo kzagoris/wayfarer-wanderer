@@ -19,6 +19,7 @@ public sealed partial class EditorWindow
         string? configuration, string? arguments, bool forDebug, CancellationToken cancel)
     {
         UiThread.Check();
+        await ShellReady.Landed.WaitAsync(cancel);
         ProjectSession session = Session ?? throw new InvalidOperationException(Refusals.NoFolder);
         WorkspaceSnapshot snapshot = session.Snapshot ?? throw new InvalidOperationException($"{session.Name}'s project has not been imported yet");
         IReadOnlyList<string>? parsedArgs = arguments is null ? null : VmOptionsLine.Split(arguments);

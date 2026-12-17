@@ -91,6 +91,13 @@ public sealed record LaunchArguments(string? Folder, bool NewWindow)
     public static bool AsksForAttach(IReadOnlyList<string> arguments) =>
         arguments.Contains(McpAttachFlag, StringComparer.Ordinal) || arguments.Contains(McpFlag, StringComparer.Ordinal);
 
+    /// <summary>Whether this start reads the person's login shell's environment
+    /// (<see cref="Passenger.Core.ShellEnvironment"/>): a window, an agent's own <c>--mcp</c> and a <c>--headless</c> window,
+    /// which all look for a JDK and start programs. Not an agent's <c>--mcp-attach</c> relay, which answers at once, nor a
+    /// start a test made (<paramref name="madeByTest"/>: <c>WAYFARER_START=headless</c>, which every test that starts the app
+    /// for its work sets), which never runs the developer's shell files.</summary>
+    public bool LoadsShellEnvironment(bool madeByTest) => !McpAttach && !madeByTest;
+
     public static LaunchArguments Parse(IReadOnlyList<string> arguments)
     {
         string? folder = null;

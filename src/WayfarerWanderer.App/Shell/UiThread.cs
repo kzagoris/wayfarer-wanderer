@@ -83,6 +83,9 @@ public static class UiThread
     /// <inheritdoc cref="InvokeAsync{T}(Func{Task{T}})"/>
     public static Task<T> InvokeAsync<T>(Func<T> work) => (owner ?? Dispatcher.UIThread).InvokeAsync(work).GetTask();
 
+    /// <summary>Whether the calling thread is the UI thread.</summary>
+    public static bool OnUiThread => (owner ?? Dispatcher.UIThread).CheckAccess();
+
     /// <summary>Fails, in a Debug build, when called off the UI thread: the guard on what only the UI thread may touch.</summary>
     [System.Diagnostics.Conditional("DEBUG")]
     public static void Check() => (owner ?? Dispatcher.UIThread).VerifyAccess();

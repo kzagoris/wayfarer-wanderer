@@ -23,7 +23,11 @@ public sealed partial class EditorWindow
 
     private void AddLaunchJdkActions()
     {
-        PickRunJdk = configuration => new RunJdkDialog(configuration).ShowDialog<string?>(this);
+        PickRunJdk = async configuration =>
+        {
+            await ShellReady.Landed;
+            return await new RunJdkDialog(configuration).ShowDialog<string?>(this);
+        };
         AskVmOptions = configuration => new VmOptionsDialog(configuration).ShowDialog<string?>(this);
         Actions.Add(new EditorAction(EditorActions.EditVmOptions, "Edit VM Options…", () => Session is { IsTrusted: true } && SelectedGradleRun() is null && CurrentLaunch() is not null,
             () => UnawaitedWork.Observe(EditVmOptionsAsync())));

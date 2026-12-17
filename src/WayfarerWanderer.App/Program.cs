@@ -35,6 +35,8 @@ public partial class EditorApplication : Application
     public override void Initialize()
     {
         BackgroundWork.Install(work => Dispatcher.UIThread.Post(work));
+        // What the window's thread is, for the waits on the shell's environment in the JVM libraries: never on it.
+        WayfarerWanderer.Jvm.ShellReady.IsUiThread = () => Shell.UiThread.OnUiThread;
         AvaloniaXamlLoader.Load(this);
         // The shell's look as Passenger's App sets it up: the accent from the tokens, the fonts, the scale and the caret.
         Themes.TakeAccentFromTokens(this);
@@ -184,6 +186,18 @@ internal static class Program
 
     public const string ProgramName = "WayfarerWanderer.App";
 
+    /// <summary>Starts reading the login shell's environment where <see cref="LaunchArguments.LoadsShellEnvironment"/>
+    /// says this start does: after git's helpers, the installer hooks, an agent relay's leaving and every refusal
+    /// above, before anything here starts a program or looks for a JDK. The read runs in the background (on Windows
+    /// the person's own Path is taken in here); nothing waits on it in Main or on the window's first frame.</summary>
+    private static void LoadShell(LaunchArguments launch)
+    {
+        if (launch.LoadsShellEnvironment(Mcp.McpProxy.StartsHeadless))
+        {
+            WayfarerWanderer.Jvm.ShellReady.Load(ShellVariables.Keeps);
+        }
+    }
+
     [STAThread]
     private static int Main(string[] args)
     {
@@ -261,11 +275,13 @@ internal static class Program
         }
         if (launch.Mcp)
         {
+            LoadShell(launch);
             return Mcp.McpHost.RunStdio(launch);
         }
         // A window nobody is at, which an agent's --mcp-attach starts for the tests: no Velopack, and no state of the person's.
         if (launch.Headless)
         {
+            LoadShell(launch);
             return Mcp.McpHost.RunHeadless(launch);
         }
         // A worktree another window has open is not opened twice: that window comes forward, with the file named.
@@ -294,6 +310,7 @@ internal static class Program
             return 2;
         }
         EditorApplication.Launch = launch;
+        LoadShell(launch);
 
         // What the JVM project host says on its error stream goes to the IDE's log, as Passenger logs its host.
         WayfarerWanderer.Jvm.JvmProjectHost.ErrorLine += (process, line) =>

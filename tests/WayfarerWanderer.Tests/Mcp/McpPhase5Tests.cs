@@ -656,6 +656,7 @@ public class McpPhase5Tests
         start.ArgumentList.Add(folder);
         start.Environment["DOTNET_ROOT"] = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(typeof(object).Assembly.Location)!, "..", "..", ".."));
         start.Environment["WAYFARER_SETTINGS"] = state;
+        start.Environment[McpNames.StartVariable] = "headless";
         start.Environment.Remove("DISPLAY");
         start.Environment.Remove("WAYLAND_DISPLAY");
         if (env is not null)

@@ -39,6 +39,7 @@ public sealed class McpHardeningTests
         start.ArgumentList.Add(folder);
         start.Environment["DOTNET_ROOT"] = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(typeof(object).Assembly.Location)!, "..", "..", ".."));
         start.Environment["WAYFARER_SETTINGS"] = state;
+        start.Environment[McpNames.StartVariable] = "headless";
         start.Environment[McpNames.LanguageServerVariable] = "off";
         start.Environment["DOTNET_STARTUP_HOOKS"] = typeof(LoudStartupHook).Assembly.Location;
         start.Environment[LoudStartupHook.Variable] = written;

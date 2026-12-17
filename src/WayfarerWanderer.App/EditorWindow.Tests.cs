@@ -767,6 +767,11 @@ public sealed partial class EditorWindow
             return;
         }
         JvmLaunchConfiguration configuration = await MainConfigurationAsync(session, module, mainClass);
+        await ShellReady.Landed;
+        if (Session != session)
+        {
+            return;
+        }
         if (!LaunchJdkReady(session, configuration, out string? refused))
         {
             if (refused is not null)

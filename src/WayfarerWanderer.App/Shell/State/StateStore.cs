@@ -96,8 +96,11 @@ public sealed class StateStore
     public const string Variable = "WAYFARER_SETTINGS";
 
     /// <summary>The folder: WAYFARER_SETTINGS names it, else a portable copy's data folder (<see cref="ThisCopy.Data"/>),
-    /// else the user's local application data.</summary>
-    public static string DefaultRoot => Named ?? ThisCopy.Data ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Passenger.Core.Product.Name);
+    /// else the user's local application data, as the start found it: on Linux XDG_DATA_HOME moves that, and the login
+    /// shell's may come while Wayfarer runs.</summary>
+    public static string DefaultRoot => Named ?? ThisCopy.Data ?? (personsRoot ??= Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Passenger.Core.Product.Name));
+
+    private static string? personsRoot;
 
     /// <summary>The folder WAYFARER_SETTINGS names, or null where it names none or this portable copy's own data folder,
     /// which it gave the programs it starts (<see cref="NameWhole"/>).</summary>
@@ -109,6 +112,8 @@ public sealed class StateStore
     /// (a terminal's shell, another Wayfarer) then take the same folder.</summary>
     public static void NameWhole()
     {
+        // Settled here, before the login shell's environment is read.
+        _ = DefaultRoot;
         if (Named is { } named && !Path.IsPathFullyQualified(named))
         {
             OwnEnvironment.Set(Variable, Path.GetFullPath(named));

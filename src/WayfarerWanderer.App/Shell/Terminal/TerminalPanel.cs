@@ -9,6 +9,7 @@ using Avalonia.Layout;
 using Passenger.Core;
 using Passenger.Terminal;
 using WayfarerWanderer.App.Shell.ToolWindows;
+using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App.Shell.Terminal;
 
@@ -208,13 +209,28 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
                 throw new InvalidOperationException("the Shell path in Settings names no program to start");
             }
             string zsh = await BackgroundWork.Run(() => FirstOnPath.ZshFolder(Path.Combine(State.StateStore.DefaultRoot, "cache", "terminal")));
-            await session.StartAsync(startFolder, Shell?.App, Shell?.Arguments, marks: zsh);
+            await session.StartAsync(startFolder, Shell?.App, Shell?.Arguments, await GivenAsync(Shell), marks: zsh);
         }
         catch (Exception failed) when (failed is IOException or InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception)
         {
             session.Screen.Feed($"{Product.Name} could not start a shell: {failed.Message}\r\n");
         }
         return session;
+    }
+
+    /// <summary>The variables a shell named in Settings is given on macOS and Linux: the IDE's with the login shell's, waited
+    /// for, which the C library's copy a terminal starts from lacks. None for the login shell, which reads its files
+    /// itself and so waits for nothing.</summary>
+    private static async Task<IReadOnlyDictionary<string, string>?> GivenAsync((string App, string[] Arguments)? named)
+    {
+        if (named is null || OperatingSystem.IsWindows())
+        {
+            return null;
+        }
+        await ShellReady.Landed;
+        return Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
+            .Where(variable => variable.Value is string { Length: > 0 })
+            .ToDictionary(variable => (string)variable.Key, variable => (string)variable.Value!, StringComparer.Ordinal);
     }
 
     /// <summary>The shell agents' commands run in, at its first prompt, in the window's one tab of it: the one running or
@@ -264,7 +280,7 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
                     throw new InvalidOperationException("the Shell path in Settings names no program to start");
                 }
                 string zsh = await BackgroundWork.Run(() => FirstOnPath.ZshFolder(Path.Combine(State.StateStore.DefaultRoot, "cache", "terminal")));
-                await session.StartAsync(startFolder, given?.App, given?.Arguments, marks: zsh);
+                await session.StartAsync(startFolder, given?.App, given?.Arguments, await GivenAsync(given), marks: zsh);
             }
             catch (Exception failed) when (failed is IOException or InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception)
             {

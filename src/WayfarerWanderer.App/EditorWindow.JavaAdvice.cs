@@ -61,6 +61,8 @@ public sealed partial class EditorWindow
                 root.Kind is JvmSourceKind.MainJava or JvmSourceKind.TestJava)))
             return null;
         JvmLanguageClient? client = languageClients.GetValueOrDefault("java");
+        // Which install would serve is told by the login shell's environment; the server's start, after it, looks again.
+        if (client is null && !ShellReady.Landed.IsCompleted) return null;
         IReadOnlyList<JavaImportProblem> problems = client?.JavaImportProblems ?? javaImportCarryOver.Problems;
         JdtlsInstall? install = client?.JdtlsInstall ?? JdtlsInstalls.Find();
         return JavaImportAdvice.For(model, problems, install) ?? JavaImportAdvice.Older(install, JdtlsInstalls.Preference.Choice);

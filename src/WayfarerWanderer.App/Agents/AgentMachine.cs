@@ -1,6 +1,7 @@
 // From Passenger 914d39e52 src/Passenger.App/Agents/AgentMachine.cs, MIT (notices/Passenger/LICENSE): the stand-in home
 // named by WAYFARER_AGENTS_HOME.
 using Passenger.Core;
+using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App.Agents;
 
@@ -28,10 +29,14 @@ public sealed record AgentMachine(AgentSystem System, string Home, Func<string, 
         OperatingSystem.IsWindows() ? AgentSystem.Windows : OperatingSystem.IsMacOS() ? AgentSystem.MacOS : AgentSystem.Linux;
 
     /// <summary>This machine, or the stand-in home <see cref="HomeVariable"/> names.</summary>
-    public static AgentMachine Here() =>
-        Environment.GetEnvironmentVariable(HomeVariable) is { Length: > 0 } named ? StandIn(named)
-        : new(ThisSystem, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            name => Environment.GetEnvironmentVariable(name) is { Length: > 0 } set ? set : null, Programs.Command);
+    public static AgentMachine Here()
+    {
+        // The agents' folders and commands are named in the login shell's environment.
+        ShellReady.Await();
+        return Environment.GetEnvironmentVariable(HomeVariable) is { Length: > 0 } named ? StandIn(named)
+            : new(ThisSystem, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                name => Environment.GetEnvironmentVariable(name) is { Length: > 0 } set ? set : null, Programs.Command);
+    }
 
     /// <summary>A stand-in home's machine: no variable of the person's, its <c>bin</c> the only commands.</summary>
     public static AgentMachine StandIn(string home, AgentSystem? system = null)

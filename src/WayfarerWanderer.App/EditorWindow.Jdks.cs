@@ -63,8 +63,17 @@ public sealed partial class EditorWindow
 
     private void AddMissingJdkNotices()
     {
-        PickJdk = missing => new JdkPickerDialog(missing).ShowDialog<Jdk?>(this);
-        DownloadJdk = wanted => new JdkDownloadDialog(wanted).ShowDialog<Jdk?>(this);
+        // Each lists or adds to the JDK table, which stands once the login shell's environment does.
+        PickJdk = async missing =>
+        {
+            await ShellReady.Landed;
+            return await new JdkPickerDialog(missing).ShowDialog<Jdk?>(this);
+        };
+        DownloadJdk = async wanted =>
+        {
+            await ShellReady.Landed;
+            return await new JdkDownloadDialog(wanted).ShowDialog<Jdk?>(this);
+        };
         ChooseJdkButton.Click += (_, _) => UnawaitedWork.Observe(ChooseJdkAsync());
         DownloadJdkButton.Click += (_, _) => UnawaitedWork.Observe(DownloadMissingJdkAsync());
         ProjectStructureButton.Click += (_, _) => UnawaitedWork.Observe(ShowProjectStructureAsync(ProjectStructureDialog.ProblemsPage));
@@ -199,6 +208,11 @@ public sealed partial class EditorWindow
     public async Task ShowProjectStructureAsync(string? page = null, string? module = null)
     {
         if (Session is not { } session)
+        {
+            return;
+        }
+        await ShellReady.Landed;
+        if (Session != session)
         {
             return;
         }

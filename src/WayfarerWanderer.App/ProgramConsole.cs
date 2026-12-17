@@ -145,14 +145,16 @@ public sealed class ProgramConsole : DockPanel, IJvmProgramHost
         return program;
     }
 
-    /// <summary>The variables the program's start sets over the IDE's own, and those it takes away (empty).</summary>
-    private static Dictionary<string, string> Variables(ProcessStartInfo start)
+    /// <summary>The variables the program's start sets over the IDE's own, and those it takes away (empty). On macOS and
+    /// Linux all it has: a terminal's program starts from the C library's copy of the environment, which lacks what the login
+    /// shell's read set in .NET's.</summary>
+    internal static Dictionary<string, string> Variables(ProcessStartInfo start)
     {
         StringComparer names = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         Dictionary<string, string> given = new(names);
         foreach ((string name, string? value) in start.Environment)
         {
-            if (Environment.GetEnvironmentVariable(name) != value) given[name] = value ?? string.Empty;
+            if (Environment.GetEnvironmentVariable(name) != value || (!OperatingSystem.IsWindows() && value is { Length: > 0 })) given[name] = value ?? string.Empty;
         }
         foreach (System.Collections.DictionaryEntry inherited in Environment.GetEnvironmentVariables())
         {

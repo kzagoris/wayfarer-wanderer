@@ -540,6 +540,7 @@ public static class ProjectHosts
     public static async Task<JvmProjectHost> ForAsync(string folder, CancellationToken cancel = default)
     {
         WorkspaceTrust.Check(folder);
+        await ShellReady.Landed.WaitAsync(cancel).ConfigureAwait(false);
         ToolingJvm jvm;
         try
         {

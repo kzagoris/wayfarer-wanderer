@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Passenger.Vcs;
+using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App.Shell.Vcs;
 
@@ -132,6 +133,8 @@ public sealed class CommitSigningDialog : IdeWindow
     {
         int find = ++finding;
         SigningFormat format = Format;
+        // gpg, ssh-add and the agent's socket are the login shell's, and the look for them would hold this thread for it.
+        await ShellReady.Landed;
         IReadOnlyList<SigningKey> keys = await SigningKeys.FindAsync(format, repository);
         if (find != finding)
         {

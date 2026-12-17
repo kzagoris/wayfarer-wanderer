@@ -159,6 +159,7 @@ public sealed partial class WayfarerTools
     public Task<JdksAnswer> Jdks(CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
         await OpenedAsync(cancel);
+        await ShellReady.Landed.WaitAsync(cancel);
         string? root = window.Session?.Root;
         string? projectJdk = root is null ? null : CurrentProjectJdkName(root, window.Session?.Snapshot);
         string? toolingName = JdkEnvironment.Current.Registry.ToolingName;
@@ -208,6 +209,7 @@ public sealed partial class WayfarerTools
         CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
         await OpenedAsync(cancel);
+        await ShellReady.Landed.WaitAsync(cancel);
         ProjectSession session = window.Session ?? throw new InvalidOperationException($"{Refusals.NoFolder}: open opens one");
         if (session.IsTrusted && session.IsImporting) await session.WaitForImportAsync(cancel);
         EnsureCurrent(session, cancel);
@@ -254,6 +256,7 @@ public sealed partial class WayfarerTools
         CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
         await OpenedAsync(cancel);
+        await ShellReady.Landed.WaitAsync(cancel);
         ProjectSession session = window.Session ?? throw new InvalidOperationException($"{Refusals.NoFolder}: open opens one");
         if (session.IsTrusted && session.IsImporting)
         {

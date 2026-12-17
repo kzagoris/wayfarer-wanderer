@@ -146,7 +146,9 @@ public static class Programs
     /// behind it: that stub only asks to install the command line tools, on every status. Null when there is none.</summary>
     public static async Task<string?> GitAsync()
     {
-        string? git = Command("git");
+        // Wayfarer: Command waits for the login shell's environment, so while it is read the look is off the caller's
+        // thread: the window's asks git as its folder opens.
+        string? git = ShellEnvironment.IsReading ? await BackgroundWork.Unheld(() => Command("git")) : Command("git");
         if (OperatingSystem.IsMacOS() && git == "/usr/bin/git" && !File.Exists("/Library/Developer/CommandLineTools/usr/bin/git")
             && await DeveloperFolderAsync() is null)
         {
