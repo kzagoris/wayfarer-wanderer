@@ -29,15 +29,15 @@ IntelliJ IDEA and [OpenIDEA](https://openidea.sh/en) aim to cover dozens of lang
 | **JVM tooling** | Mixed Java+Kotlin Maven, `F4` Project Structure, JDK downloads, Spring Boot & JavaFX starters, FXML & Swing GUI designers, Compose previews | Full JVM & enterprise ecosystem | General LSP/DAP integration |
 | **Scope** | Edit, build, JUnit, debug, Git, terminal | Full suite + AI assistants + plugin ecosystem | Editor + DB client + HTTP client + WASM plugins |
 | **Licence** | MIT (no paid tier) | Free baseline + paid Ultimate tier | Apache-2.0 |
-| **Linux download** | `71 MiB` (`.tar.gz`) | `1.55 GiB` (`.tar.gz`) | `94 MiB` (`.deb`) · `161 MiB` (AppImage) |
-| **Installed on disk** | `158 MiB` | `4.6 GiB` | `261 MiB` (`.deb`) · `504 MiB` (AppImage) |
+| **Linux download** | `74 MiB` (AppImage) · `80 MiB` (`.tar.gz`) | `1.55 GiB` (`.tar.gz`) | `94 MiB` (`.deb`) · `161 MiB` (AppImage) |
+| **Installed on disk** | `74 MiB` (AppImage) · `180 MiB` (`.tar.gz`) | `4.6 GiB` | `261 MiB` (`.deb`) · `504 MiB` (AppImage) |
 | **Idle memory (PSS)** | `183 MiB` (1 process) | `2.05 GiB` (`2,098 MiB`) | `522 MiB` (3 processes incl. WebKitGTK) |
 | **Project window (warm)** | `0.9 s` | `8.2 s` | `1.1 s` |
 | **Ready, CPU settled** | `6.5 s` (JDT LS + cached Kotlin classes) | `35.1 s` | `16.4 s` (JDT LS + Kotlin bridge) |
 | **Project memory (PSS)** | `483 MiB` (IDE + JDT LS) | `2,799 MiB` | `1,524 MiB` (app + WebKitGTK + JDT LS + bridge) |
 | **Quit** | `0.1 s` (`65 ms` all processes) | `0.7 s` (`727 ms` main process) | `0.1 s` (`55 ms` main; Java helpers stay alive) |
 
-<sub>Measured on Arch Linux x64 (Intel Core i5-6600, Hyprland, full process-tree PSS from `/proc/*/smaps_rollup`, median of 3 runs): Wayfarer (ReadyToRun), OpenIDEA v0.1.56 (`.deb` native binary + WebKitGTK), and IntelliJ IDEA 2026.3.0.1. Project timings open `tests/fixtures/jvm/maven` (3-module mixed Java and Kotlin Maven reactor) with warm caches. Wayfarer runs Eclipse JDT LS (282 MiB) with persistent workspace caches and precompiled Kotlin classes on top of its 201 MiB IDE process (starting `kotlin-lsp` on demand when a Kotlin file opens); OpenIDEA runs JDT LS (660 MiB) and its Kotlin build-tools daemon (308 MiB) on top of 556 MiB for its app and WebKitGTK processes (without starting `kotlin-lsp` until a Kotlin file is opened).</sub>
+<sub>Measured on Arch Linux x64 (Intel Core i5-6600, Hyprland, full process-tree PSS from `/proc/*/smaps_rollup`, median of 3 runs): Wayfarer (AppImage and `.tar.gz`, ReadyToRun), OpenIDEA v0.1.56 (`.deb` native binary + WebKitGTK), and IntelliJ IDEA 2026.3.0.1. Project timings open `tests/fixtures/jvm/maven` (3-module mixed Java and Kotlin Maven reactor) with warm caches. Wayfarer runs Eclipse JDT LS (282 MiB) with persistent workspace caches and precompiled Kotlin classes on top of its 201 MiB IDE process (starting `kotlin-lsp` on demand when a Kotlin file opens); OpenIDEA runs JDT LS (660 MiB) and its Kotlin build-tools daemon (308 MiB) on top of 556 MiB for its app and WebKitGTK processes (without starting `kotlin-lsp` until a Kotlin file is opened).</sub>
 
 ## Features
 
@@ -392,7 +392,7 @@ the window.
 Open **Settings › Agents** to detect installed coding agents (Claude Code, Claude Desktop, Codex, Copilot, Antigravity,
 Grok Build, OpenCode, Pi, and T3 Code) and connect them in one click with previewed config edits, or open
 **Settings › MCP Server** for ready-to-copy configuration snippets pointing at your installed copy of Wayfarer (for
-example `wayfarer-wanderer` from the Linux archive installer, `./WayfarerWanderer-linux-x64.AppImage`, or
+example `./WayfarerWanderer-linux-x64.AppImage`, `wayfarer-wanderer` from the Linux archive installer, or
 `WayfarerWanderer.App`).
 
 ### Themes and accessibility

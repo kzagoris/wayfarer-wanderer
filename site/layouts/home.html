@@ -227,17 +227,17 @@
       </div>
       <div class="bp">
         <div class="bp-cell bp-lead">
-          <p class="bp-x"><span x-show="vs === 'ij'">30</span><span x-show="vs === 'oi'" x-cloak>1.7</span><sup>×</sup></p>
+          <p class="bp-x"><span x-show="vs === 'ij'">26</span><span x-show="vs === 'oi'" x-cloak>1.5</span><sup>×</sup></p>
           <div>
             <p class="bp-label">Installed on disk</p>
-            <p class="bp-raw"><span>158 MiB</span> vs <span x-show="vs === 'ij'">4.6 GiB</span><span x-show="vs === 'oi'" x-cloak>261 MiB</span></p>
+            <p class="bp-raw"><span>180 MiB</span> vs <span x-show="vs === 'ij'">4.6 GiB</span><span x-show="vs === 'oi'" x-cloak>261 MiB</span></p>
           </div>
         </div>
         <div class="bp-cell bp-side">
-          <p class="bp-x"><span x-show="vs === 'ij'">22</span><span x-show="vs === 'oi'" x-cloak>1.3</span><sup>×</sup></p>
+          <p class="bp-x"><span x-show="vs === 'ij'">21</span><span x-show="vs === 'oi'" x-cloak>1.3</span><sup>×</sup></p>
           <div>
             <p class="bp-label">Linux download</p>
-            <p class="bp-raw"><span>71 MiB</span> vs <span x-show="vs === 'ij'">1.55 GiB</span><span x-show="vs === 'oi'" x-cloak>94 MiB</span></p>
+            <p class="bp-raw"><span>74 MiB</span> vs <span x-show="vs === 'ij'">1.55 GiB</span><span x-show="vs === 'oi'" x-cloak>94 MiB</span></p>
           </div>
         </div>
         <div class="bp-cell bp-side">
@@ -290,7 +290,7 @@
 
     <p class="mt-6 text-xs leading-relaxed text-fog/85">
       <b class="font-semibold text-snow">Measured on Arch Linux x64</b> (Intel Core i5-6600, Hyprland, full process-tree PSS from <span class="font-mono text-snow/80">/proc/*/smaps_rollup</span>, median of 3 runs):
-      Wayfarer (<span class="font-mono text-snow/80">.tar.gz</span>, ReadyToRun), OpenIDEA v0.1.56 (<span class="font-mono text-snow/80">.deb</span> native binary + WebKitGTK; AppImage is 161 MiB download / 504 MiB unpacked), and IntelliJ IDEA 2026.3.0.1.
+      Wayfarer (AppImage <span class="font-mono text-snow/80">74 MiB</span> single file; <span class="font-mono text-snow/80">.tar.gz</span> is 80 MiB download / 180 MiB unpacked, ReadyToRun), OpenIDEA v0.1.56 (<span class="font-mono text-snow/80">.deb</span> native binary + WebKitGTK; AppImage is 161 MiB download / 504 MiB unpacked), and IntelliJ IDEA 2026.3.0.1.
       Project timings open <span class="font-mono text-snow/80">tests/fixtures/jvm/maven</span> (3-module mixed Java and Kotlin Maven reactor) with warm caches. Wayfarer runs Eclipse JDT LS (282 MiB) with persistent workspace caches and precompiled Kotlin classes on top of its 201 MiB native process (starting <span class="font-mono text-snow/80">kotlin-lsp</span> on demand when a Kotlin file opens) and exits all processes in 65 ms. OpenIDEA runs JDT LS (660 MiB) and its Kotlin build-tools daemon (308 MiB) on top of 556 MiB for its app and WebKitGTK processes (without starting <span class="font-mono text-snow/80">kotlin-lsp</span> until a Kotlin file is opened); <span class="font-mono text-snow/80">*</span>its main process exits in 55 ms while its Java helper processes remain running until killed.
     </p>
   </section>

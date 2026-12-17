@@ -13,7 +13,7 @@ python3 tools/acceptance.py --only new-projects --app /path/to/installed/Wayfare
 
 Release packaging is staged from a locked build and must be exercised from the
 installed location. Windows uses a per-user Velopack installer, macOS uses an
-application bundle in a DMG, and Linux uses a tar archive with an install
+application bundle in a DMG, and Linux ships a self-updating AppImage and a tar archive with an install
 script. Record signing status and verify signatures/notarization where
 credentials are available; credentials must never enter this runner.
 
@@ -48,7 +48,7 @@ matching targets before those targets can be marked supported.
 Run the Release workflow manually. Its default rehearsal builds Windows x64 only.
 Choose linux-x64, osx-arm64, or all to exercise other packages. Each platform
 job only builds and packages, running no tests; it has a 30-minute timeout and retains its downloads for two days. Windows
-ships Setup and its Velopack update feed. Linux ships the installable tarball.
+ships Setup and its Velopack update feed. Linux ships the self-updating AppImage and installable tarball.
 The Apple Silicon DMG uses ad hoc signing. The Windows installer is unsigned.
 
 `tools/package-release.py` also packages Windows and Linux off their own

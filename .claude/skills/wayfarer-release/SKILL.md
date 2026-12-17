@@ -74,7 +74,7 @@ python tools/package-release.py --rid linux-x64 --output artifacts/rel-linux/Way
 ```
 
 Collect the public files in one new folder: from `rel-win` the installer, `-portable.zip`, the `-full.nupkg` and
-`releases.win-x64.json`; from `rel-linux` the archive; and the macOS DMG and ZIP from
+`releases.win-x64.json`; from `rel-linux` the AppImage and archive; and the macOS DMG and ZIP from
 `gh run download "$run_id" -n package-osx-arm64 -D "$dir"`. Check that `releases.win-x64.json` names the nupkg with its
 SHA-256 and this version, write `sha256sum * > SHA256SUMS`, then publish:
 
@@ -105,7 +105,7 @@ gh release view "v$version" --json isDraft,isPrerelease,isLatest,url,body
 Done means the release is published as latest, not a draft or prerelease; every line of `SHA256SUMS` checks; the files
 are exactly the installer, portable and Velopack set that the assemble job lists
 (`WayfarerWanderer-windows-x64.exe`, `-windows-x64-portable.zip`, `-macos-arm64.dmg`, `-macos-arm64.zip`,
-`-linux-x64.tar.gz`, `WayfarerWanderer-X.Y.Z-win-x64-full.nupkg`, `releases.win-x64.json`, `SHA256SUMS`); and the
+`-linux-x64.AppImage`, `-linux-x64.tar.gz`, `WayfarerWanderer-X.Y.Z-win-x64-full.nupkg`, `releases.win-x64.json`, `SHA256SUMS`); and the
 body matches the notes file. The in-app updater reads these names (`src/WayfarerWanderer.App/Updates/Releases.cs`), so a
 missing one breaks updates for that platform. Report the release URL.
 
