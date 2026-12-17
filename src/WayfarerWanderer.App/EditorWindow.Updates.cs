@@ -388,7 +388,6 @@ public sealed partial class EditorWindow
             while (AnyLeaveWaits);
             if (installer?.Ready != version)
             {
-                EveryWindowStaysOpen();
                 return;
             }
             restart = true;
@@ -414,6 +413,7 @@ public sealed partial class EditorWindow
         finally
         {
             confirmingRestart = false;
+            QuitGivenUp();
             if (!underWay && restartingTo is not null)
             {
                 restartingTo = null;

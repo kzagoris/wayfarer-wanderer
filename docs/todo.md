@@ -356,6 +356,10 @@ Left to do, roughly in order of use:
   no changed-on-disk check stands between Save and the replace.
 - **Save All overwrites files changed on disk meanwhile** (`EditorWindow.Vcs.cs:406`, `SaveAllModified`): the
   same, for every modified file it saves. Only the Save All answered before files are left checks (`SaveAllToLeave`).
+- **On Windows, a save held up by another program does not look at the file again before it replaces it.** Save All before
+  files are left checks each file right before its write, but where the replacement is put off (`FileText.SaveOver`, then
+  `FileText.Landed`), a change that program makes meanwhile is overwritten as the save lands. The check would belong in the
+  vendored copy's `FileText`, in the replacement every ordinary save shares, so it was left out.
 - **On Windows, a save another program briefly holds up is followed to its end only for Save, Save All and
   autosave** (`EditorWindow.Debug.cs`, `WriteDocument`), and waited for only before another folder opens in the
   window, the project closes or the window does. An agent's save and edits, a command's undo and redo, and

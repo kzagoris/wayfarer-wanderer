@@ -407,12 +407,17 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>Every open file with changes written before Git, Build, Test, Run or Debug acts on the disk: the reason it
-    /// could not be, else null.</summary>
-    private string? SaveAllModified()
+    /// could not be, else null. <paramref name="refuse"/> gives why a file is not to be written, asked right before its
+    /// write.</summary>
+    private string? SaveAllModified(Func<OpenDocument, string?>? refuse = null)
     {
         bool savedKotlin = false;
         foreach ((string path, OpenDocument open) in documents.Where(d => d.Value.IsModified).ToList())
         {
+            if (refuse?.Invoke(open) is { } refused)
+            {
+                return refused;
+            }
             try
             {
                 WriteDocument(open);

@@ -25,6 +25,18 @@ public sealed partial class EditorWindow
     /// other's.</summary>
     private bool leaveAsked;
 
+    /// <summary>Whether a leave of this window is under way: from its first question until its files are let go of, or it is
+    /// given up.</summary>
+    private bool leaving;
+
+    /// <summary>The files whose last tab or diff closed during a leave, still open until it is done or given up: a save of
+    /// one may yet fail to land, and one left unsaved must not be saved as it closes.</summary>
+    private readonly HashSet<OpenDocument> keptForLeave = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>Whether a quit or a restart to update collects every window's answers: they are its own, so no window closes
+    /// on them by itself, where a later Cancel could not bring it back.</summary>
+    private static bool quitCollects;
+
     /// <summary>Whether Close Project's question stands.</summary>
     private bool closingProject;
 
@@ -76,11 +88,77 @@ public sealed partial class EditorWindow
     private bool UnsavedStillAsApproved() =>
         approvedModified is { } approved && StillAsCaptured(approved, approvedSession);
 
-    /// <summary>The last answer forgotten: the leave it was given for is done, or was given up.</summary>
-    private void ForgetLeave()
+    /// <summary>Whether the person answered that <paramref name="document"/> may go unsaved, in a leave not done yet.</summary>
+    private bool LeftUnsaved(OpenDocument document) => approvedModified?.Any(a => a.Document == document) == true;
+
+    private void ForgetAnswer()
     {
         approvedModified = null;
         approvedSession = null;
+    }
+
+    /// <summary>The last answer forgotten, its leave done: the files are let go of.</summary>
+    private void ForgetLeave()
+    {
+        ForgetAnswer();
+        leaving = false;
+        keptForLeave.Clear();
+    }
+
+    /// <summary>The leave given up: its answer forgotten, the files closed during it let go of, and the idle save's wait
+    /// begun again, as one that ran out meanwhile saved nothing.</summary>
+    private void GiveUpLeave()
+    {
+        ForgetAnswer();
+        if (closing || closed || leaveAsked)
+        {
+            return;
+        }
+        leaving = false;
+        LetGoOfKeptForLeave();
+        RestartIdleSave();
+    }
+
+    /// <summary>Whether a file whose last tab or diff closes stays open for a leave under way, noted as one to let go of
+    /// should the leave be given up.</summary>
+    private bool KeepForLeave(OpenDocument document)
+    {
+        if (!leaving && !quitCollects)
+        {
+            return false;
+        }
+        keptForLeave.Add(document);
+        return true;
+    }
+
+    /// <summary>The files closed during a leave given up: closed now, but for one unsaved or still landing, which is back in
+    /// a tab rather than saved, as the person may have left it so or another program changed it.</summary>
+    private void LetGoOfKeptForLeave()
+    {
+        if (quitCollects)
+        {
+            return;
+        }
+        List<OpenDocument> kept = [.. keptForLeave];
+        keptForLeave.Clear();
+        List<string> back = [];
+        foreach (OpenDocument document in kept.Where(d => !HasTab(d) && !heldFiles.ContainsKey(d) && documents.ContainsValue(d)))
+        {
+            if (!document.IsModified && document.Landing.IsCompleted)
+            {
+                CloseDocument(document);
+                continue;
+            }
+            BackInTab(document);
+            back.Add(document.Name);
+        }
+        if (back.Count == 0)
+        {
+            return;
+        }
+        string stays = $"{string.Join(", ", back)} {(back.Count == 1 ? "stays" : "stay")} open, not saved";
+        // After why the leave was given up, where that names one of them.
+        StatusText = StatusText is { } why && back.Any(name => why.Contains(name, StringComparison.Ordinal)) ? $"{why}; {stays}" : stays;
     }
 
     /// <summary>Whether what is open in <paramref name="session"/> may go for <paramref name="leave"/>: asked about
@@ -95,7 +173,7 @@ public sealed partial class EditorWindow
             StatusText = $"This window already asks about its unsaved files; {leave.NotDone}";
             return false;
         }
-        leaveAsked = true;
+        leaveAsked = leaving = true;
         bool may = false;
         try
         {
@@ -123,7 +201,7 @@ public sealed partial class EditorWindow
             leaveAsked = false;
             if (!may)
             {
-                ForgetLeave();
+                GiveUpLeave();
             }
         }
     }
@@ -157,7 +235,7 @@ public sealed partial class EditorWindow
     {
         while (true)
         {
-            ForgetLeave();
+            ForgetAnswer();
             if (closing || closed || Session != session)
             {
                 return false;
@@ -229,13 +307,16 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>Save All before a leave: the reason a file could not be saved, else null. Nothing is written where another
-    /// program changed one of them on disk: the person saves that one over it themselves, or leaves it unsaved.</summary>
+    /// program changed one of them on disk: the person saves that one over it themselves, or leaves it unsaved. Each is
+    /// looked at again right before its own write, as one may change while the others are written.</summary>
     private string? SaveAllToLeave()
     {
         List<string> changed = [.. documents.Values.Where(d => d.IsModified && ChangedOnDisk(d)).Select(d => d.Name)];
-        return changed.Count == 0 ? SaveAllModified()
-            : $"{string.Join(", ", changed)} changed on disk since {(changed.Count == 1 ? "it was" : "they were")} read here, and Save All would overwrite that";
+        return changed.Count == 0 ? SaveAllModified(refuse: d => ChangedOnDisk(d) ? WouldOverwrite([d.Name]) : null) : WouldOverwrite(changed);
     }
+
+    private static string WouldOverwrite(List<string> changed) =>
+        $"{string.Join(", ", changed)} changed on disk since {(changed.Count == 1 ? "it was" : "they were")} read here, and Save All would overwrite that";
 
     /// <summary>A file only a diff has open is saved as the diff closes, so it is saved before a window's close asks: one that
     /// cannot be, or that another program changed, is asked about with the rest. The diff itself stays, as the person may
@@ -245,7 +326,7 @@ public sealed partial class EditorWindow
     {
         foreach (OpenDocument file in heldFiles.Keys.Where(d => d.IsModified && !HasTab(d) && documents.ContainsValue(d)).ToList())
         {
-            if (approvedModified?.Any(a => a.Document == file) != true && !ChangedOnDisk(file))
+            if (!LeftUnsaved(file) && !ChangedOnDisk(file))
             {
                 TrySaveDocument(file);
             }
@@ -295,16 +376,18 @@ public sealed partial class EditorWindow
     private void StaysOpen()
     {
         closeAnswered = false;
-        ForgetLeave();
+        GiveUpLeave();
     }
 
     /// <summary>Whether every window may close for <paramref name="leave"/>, each asked about its own unsaved files over
     /// itself, before any closes: one Cancel, or one save refused, keeps them all open. Asked again of a window whose files
     /// changed while another was asked; the caller checks <see cref="AnyLeaveWaits"/> with no await before it closes
-    /// them.</summary>
+    /// them. Until it does (<see cref="Quit"/>) or gives up (<see cref="QuitGivenUp"/>), no window closes by
+    /// itself.</summary>
     private static async Task<bool> EveryWindowMayCloseAsync(UnsavedLeave leave)
     {
         bool may = false;
+        quitCollects = true;
         try
         {
             while (Windows.FirstOrDefault(w => w.LeaveWaits) is { } next)
@@ -324,15 +407,27 @@ public sealed partial class EditorWindow
         {
             if (!may)
             {
-                EveryWindowStaysOpen();
+                QuitGivenUp();
             }
+        }
+    }
+
+    /// <summary>A quit or restart that ended with no window closed, however it did: nothing where it went on to
+    /// <see cref="Quit"/>, or collected no answers.</summary>
+    private static void QuitGivenUp()
+    {
+        if (quitCollects)
+        {
+            EveryWindowStaysOpen();
         }
     }
 
     /// <summary>A quit given up: an answer given for it holds for no later close of any window.</summary>
     private static void EveryWindowStaysOpen()
     {
-        foreach (EditorWindow window in Windows.Where(w => w.IsVisible && !w.leaveAsked && !w.closing))
+        // First, so nothing that fails below leaves a window that cannot be closed.
+        quitCollects = false;
+        foreach (EditorWindow window in Windows.Where(w => w.IsVisible && !w.leaveAsked && !w.closing).ToList())
         {
             window.StaysOpen();
         }

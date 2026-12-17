@@ -281,7 +281,7 @@ public sealed partial class EditorWindow
         catch
         {
             // Given up before the files were let go of: the answer was for this opening alone.
-            ForgetLeave();
+            GiveUpLeave();
             throw;
         }
         return true;

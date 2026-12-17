@@ -170,7 +170,7 @@ public sealed partial class EditorWindow
     /// first where Confirm before closing says, and about unsaved files (<see cref="QuitAskedAsync"/>).</summary>
     private void Exit()
     {
-        if (ConfirmsQuit || AnyLeaveWaits)
+        if (ConfirmsQuit || AnyLeaveWaits || quitCollects)
         {
             IdeErrors.Observe(QuitAskedAsync(this));
             return;

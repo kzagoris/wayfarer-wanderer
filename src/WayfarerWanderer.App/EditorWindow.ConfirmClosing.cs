@@ -84,14 +84,16 @@ public sealed partial class EditorWindow
             IdeErrors.Observe(asking);
             return;
         }
-        // Nothing has been let go of until here.
+        // Nothing has been let go of until here: what closes with the window now is kept for no leave.
+        leaving = false;
         leavesUnsaved = shutdown || AnswersUnsaved;
         base.OnClosing(e);
         leavesUnsaved &= closing || !e.Cancel;
     }
 
     /// <summary>What is asked before this close goes on, or null for nothing: Confirm before closing's question, then the
-    /// unsaved files'. A close asked for again while the latter stands brings it forward.</summary>
+    /// unsaved files'. A close asked for again while the latter stands brings it forward, as does any window's while a quit
+    /// collects every window's answers.</summary>
     private Task? AskFirst(WindowClosingEventArgs e)
     {
         if (leaveAsked)
@@ -99,19 +101,29 @@ public sealed partial class EditorWindow
             AskingUnsaved?.Activate();
             return Task.CompletedTask;
         }
+        if (quitCollects)
+        {
+            closeAnswered = false;
+            StatusText = $"{Product.Name} asks about unsaved files in every window first; this window was not closed";
+            BringQuestionForward();
+            return Task.CompletedTask;
+        }
         return ConfirmFirst(e) ?? (LeaveWaits ? CloseOnceLeftAsync() : null);
     }
+
+    /// <summary>The question a quit stands at, the unsaved files' or Confirm before closing's, brought forward.</summary>
+    private static void BringQuestionForward() =>
+        (Windows.Select(w => w.AskingUnsaved).FirstOrDefault(d => d is not null)
+            ?? (Window?)askingQuit?.OwnedWindows.OfType<ConfirmDialog>().LastOrDefault())?.Activate();
 
     /// <summary>File, Exit, or the system's Quit where there is something to ask: every window closes once the person
     /// agrees, asked once over the window they were in where Confirm before closing says, then of each window's unsaved
     /// files over it.</summary>
     private static async Task QuitAskedAsync(EditorWindow from)
     {
-        if (confirmingRestart) return;
-        if (askingQuit is { } asking)
+        if (confirmingRestart || askingQuit is not null)
         {
-            (Windows.Select(w => w.AskingUnsaved).FirstOrDefault(d => d is not null)
-                ?? (Window?)asking.OwnedWindows.OfType<ConfirmDialog>().LastOrDefault())?.Activate();
+            BringQuestionForward();
             return;
         }
         EditorWindow over = Windows.FirstOrDefault(w => w.IsActive) ?? from;
@@ -142,6 +154,7 @@ public sealed partial class EditorWindow
         finally
         {
             askingQuit = null;
+            QuitGivenUp();
         }
     }
 
@@ -150,6 +163,7 @@ public sealed partial class EditorWindow
     /// same asks anew of its next close.</summary>
     internal static void Quit()
     {
+        quitCollects = false;
         foreach (EditorWindow window in Windows)
         {
             window.closeAnswered = true;

@@ -59,7 +59,7 @@ public sealed partial class EditorWindow
 
     /// <summary>A hold let go: the file's last, with no tab showing it, closes it as a closed tab's file is, saved first. One
     /// that cannot be written stays open in a tab, its edits in it. In a window closing as the person answered, what is
-    /// unsaved is what they chose to leave so.</summary>
+    /// unsaved is what they chose to leave so; during a leave not done yet the file stays open, unsaved as it is.</summary>
     private void LetGo(OpenDocument document)
     {
         if (heldFiles.GetValueOrDefault(document) > 1)
@@ -73,20 +73,30 @@ public sealed partial class EditorWindow
         {
             return;
         }
+        if (KeepForLeave(document))
+        {
+            return;
+        }
         if (document.IsModified && !leavesUnsaved && TrySaveDocument(document) is { } unsaved)
         {
-            if (SourcePath is null)
-            {
-                OpenSource(document.Path);
-            }
-            else
-            {
-                EditorTabs.Add(document);
-            }
+            BackInTab(document);
             StatusText = $"{document.Name} stays open, unsaved: {unsaved}";
             return;
         }
         CloseDocument(document);
+    }
+
+    /// <summary>An open file left with no tab given one, in front only where no other file is.</summary>
+    private void BackInTab(OpenDocument document)
+    {
+        if (SourcePath is null)
+        {
+            OpenSource(document.Path);
+        }
+        else
+        {
+            EditorTabs.Add(document);
+        }
     }
 
     /// <summary>An open file let go of, with no tab or diff left: its folds kept, its colours, its language server's copy and

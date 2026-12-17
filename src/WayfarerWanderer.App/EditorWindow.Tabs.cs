@@ -191,7 +191,8 @@ public sealed partial class EditorWindow
             return true;
         }
         bool elsewhere = splits.Groups.Any(other => other != group && other.Tabs.Has(document));
-        if (!elsewhere && document.IsModified && TrySaveDocument(document) is { } unsaved)
+        // One the person left unsaved, in a quit still asking another window, is not saved against that answer.
+        if (!elsewhere && document.IsModified && !LeftUnsaved(document) && TrySaveDocument(document) is { } unsaved)
         {
             StatusText = $"{document.Name} stays open, unsaved: {unsaved}";
             return false;
@@ -205,8 +206,8 @@ public sealed partial class EditorWindow
         bool wasShown = worked && SourcePath is not null && PathNames.Same(SourcePath, document.Path);
         bool restingShown = !worked && tabs.Active == document;
         OpenDocument? next = tabs.Remove(document);
-        // A diff editing it keeps it open, and closes it as the diff closes.
-        if (!elsewhere && !heldFiles.ContainsKey(document))
+        // A diff editing it keeps it open, and closes it as the diff closes; so does a leave under way.
+        if (!elsewhere && !heldFiles.ContainsKey(document) && !KeepForLeave(document))
         {
             CloseDocument(document);
         }

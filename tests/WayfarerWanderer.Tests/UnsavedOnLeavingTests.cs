@@ -33,6 +33,7 @@ public sealed class UnsavedOnLeavingTests : IDisposable
     private readonly string state = TestFolders.Create("wayfarer-leaving-state-");
     private readonly string folderA;
     private readonly string folderB;
+    private readonly List<TaskCompletionSource<UnsavedChoice>> unanswered = [];
     private StateStore? kept;
 
     public UnsavedOnLeavingTests()
@@ -49,6 +50,12 @@ public sealed class UnsavedOnLeavingTests : IDisposable
 
     public void Dispose()
     {
+        // A quit a failed test left asking would shut out every later test's.
+        foreach (TaskCompletionSource<UnsavedChoice> answer in unanswered)
+        {
+            answer.TrySetResult(UnsavedChoice.Cancel);
+        }
+        Dispatcher.UIThread.RunJobs();
         EditorWindow.WindowsInstead = null;
         EditorWindow.ForgetUpdates();
         KeepState(null);
@@ -364,6 +371,134 @@ public sealed class UnsavedOnLeavingTests : IDisposable
         Assert.Equal(Typed + "notes\n", Notes(folderA));
     }
 
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AFileClosedWhileItsSaveLandsIsAskedAboutWhereItNeverDoes(bool inADiff)
+    {
+        EditorWindow window = await OpenAsync(folderA);
+        TaskCompletionSource<Exception?> landing = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        window.LandingOverride = _ => landing.Task;
+        Action close = await EditAsync(window, folderA, inADiff);
+        if (!inADiff)
+        {
+            Assert.Null(window.Actions.Registry.Run(AppActions.Save));
+        }
+        List<string> asked = Answer(window, UnsavedChoice.Cancel);
+
+        window.Close();
+        await SettleAsync();
+        Assert.Empty(asked);
+        close();
+        await SettleAsync();
+        Assert.True(window.IsVisible);
+
+        landing.SetResult(new IOException("held"));
+        await Wait.UntilAsync(() => asked.Count == 1 || !window.IsVisible);
+        await SettleAsync();
+        Assert.Single(asked);
+        Assert.True(window.IsVisible);
+        // Cancelled, it is back in a tab with its edits.
+        Assert.Equal(Path.Combine(folderA, "Notes.txt"), window.ShownDocument?.Path);
+        Assert.True(window.ShownDocument!.IsModified);
+        Assert.Contains("Notes.txt stays open", window.StatusText, StringComparison.Ordinal);
+    }
+
+    [AvaloniaFact]
+    public async Task AFileClosedDuringALeaveGivenUpIsLetGoOfWhereNothingIsUnsaved()
+    {
+        EditorWindow window = await OpenAsync(folderA);
+        EditNotes(window, folderA);
+        window.OpenSource(Path.Combine(folderA, "Other.txt"));
+        OpenDocument other = window.ShownDocument!;
+        TaskCompletionSource<UnsavedChoice> answer = new();
+        window.UnsavedChangesPromptRunner = _ => answer.Task;
+        window.Close();
+        Assert.True(window.CloseTab(other));
+        answer.SetResult(UnsavedChoice.Cancel);
+        await SettleAsync();
+        Assert.True(window.IsVisible);
+        Assert.Null(window.FindOpenDocument(other.Path));
+    }
+
+    // Another program's change between the check of every file and a file's own write.
+
+    [AvaloniaTheory]
+    [InlineData(Way.Project)]
+    [InlineData(Way.Window)]
+    public async Task AFileChangedWhileSaveAllWritesTheOthersIsNotWrittenOver(Way way)
+    {
+        EditorWindow window = await OpenAsync(folderA);
+        OpenDocument notes = EditNotes(window, folderA);
+        string other = Path.Combine(folderA, "Other.txt");
+        window.OpenSource(other);
+        OpenDocument late = window.ShownDocument!;
+        Type(late, Typed);
+        window.LandingOverride = path =>
+        {
+            if (path == notes.Path)
+            {
+                File.WriteAllText(other, "theirs\n");
+            }
+            return null;
+        };
+        Answer(window, UnsavedChoice.SaveAll);
+        await LeaveAsync(window, way, goes: false);
+        Assert.Equal("theirs\n", File.ReadAllText(other));
+        Assert.True(late.IsModified);
+        Assert.NotNull(window.Session);
+        Assert.Contains("Other.txt changed on disk", window.StatusText, StringComparison.Ordinal);
+
+        // Save All itself, asked for directly, writes it as ever.
+        Assert.Null(window.Actions.Registry.Run(AppActions.SaveAll));
+        Assert.Equal(Typed + "other\n", File.ReadAllText(other));
+    }
+
+    // The idle autosave.
+
+    [AvaloniaTheory]
+    [InlineData(Way.Project, false)]
+    [InlineData(Way.Window, false)]
+    [InlineData(Way.Window, true)]
+    public async Task TheIdleSaveWaitsAgainOnceALeaveIsGivenUp(Way way, bool landing)
+    {
+        EditorWindow window = await OpenAsync(folderA);
+        window.SettingsKept.Update(s => s with { SaveWhenIdle = true });
+        window.Autosaves = true;
+        OpenDocument open = EditNotes(window, folderA);
+        // What the edit itself restarts the wait with comes first.
+        await SettleAsync();
+        Assert.True(window.IdleSaveRunning);
+        window.UnsavedChangesPromptRunner = _ =>
+        {
+            if (!landing)
+            {
+                window.OnIdleSaveElapsed();
+            }
+            return Task.FromResult(UnsavedChoice.Cancel);
+        };
+        if (landing)
+        {
+            TaskCompletionSource<Exception?> lands = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            window.LandingOverride = _ => lands.Task;
+            Assert.Null(window.Actions.Registry.Run(AppActions.Save));
+            window.Close();
+            await SettleAsync();
+            window.OnIdleSaveElapsed();
+            lands.SetResult(new IOException("held"));
+            await Wait.UntilAsync(() => open.IsModified);
+            await SettleAsync();
+        }
+        else
+        {
+            await LeaveAsync(window, way, goes: false);
+            Assert.Equal("notes\n", Notes(folderA));
+        }
+        Assert.True(window.IsVisible);
+        Assert.True(open.IsModified);
+        Assert.True(window.IdleSaveRunning);
+    }
+
     // Every window: Exit, the system's Quit, Restart to Update.
 
     [AvaloniaTheory]
@@ -423,6 +558,107 @@ public sealed class UnsavedOnLeavingTests : IDisposable
             Close(first, WindowCloseReason.ApplicationShutdown);
             Close(second, WindowCloseReason.ApplicationShutdown);
         }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(true, UnsavedChoice.DontSave)]
+    [InlineData(true, UnsavedChoice.Cancel)]
+    [InlineData(false, UnsavedChoice.DontSave)]
+    [InlineData(false, UnsavedChoice.Cancel)]
+    public async Task AFileLeftUnsavedIsNotSavedAsItIsClosedWhileAnotherWindowIsAsked(bool inADiff, UnsavedChoice second)
+    {
+        (EditorWindow first, EditorWindow other) = await TwoWindowsAsync();
+        Action close = await EditAsync(first, folderA, inADiff);
+        File.WriteAllText(Path.Combine(folderA, "Notes.txt"), "theirs\n");
+        EditNotes(other, folderB);
+        Answer(first, UnsavedChoice.DontSave);
+        TaskCompletionSource<UnsavedChoice> answer = AnswerLater(other);
+
+        Assert.Null(first.Actions.Registry.Run(AppActions.Exit));
+        await Wait.UntilAsync(() => other.AskingUnsaved is not null);
+        close();
+        await SettleAsync();
+        Assert.Equal("theirs\n", Notes(folderA));
+        answer.SetResult(second);
+
+        if (second == UnsavedChoice.DontSave)
+        {
+            await Wait.UntilAsync(() => !first.IsVisible && !other.IsVisible);
+        }
+        else
+        {
+            await SettleAsync();
+            Assert.True(first.IsVisible && other.IsVisible);
+            Assert.Equal(Path.Combine(folderA, "Notes.txt"), first.ShownDocument?.Path);
+            Assert.True(first.ShownDocument!.IsModified);
+            Assert.Contains("Notes.txt stays open", first.StatusText, StringComparison.Ordinal);
+        }
+        Assert.Equal("theirs\n", Notes(folderA));
+    }
+
+    [AvaloniaTheory]
+    [InlineData(AppActions.Exit, UnsavedChoice.Cancel)]
+    [InlineData(AppActions.Exit, UnsavedChoice.SaveAll)]
+    [InlineData(AppActions.Exit, null)]
+    [InlineData(AppActions.RestartToUpdate, UnsavedChoice.Cancel)]
+    [ExpectsIdeError("a test's question that fails")]
+    public async Task AWindowIsNotClosedOnItsOwnWhileAQuitAsksAndCanBeOnceItIsGivenUp(string action, UnsavedChoice? second)
+    {
+        (EditorWindow first, EditorWindow other) = await TwoWindowsAsync();
+        if (action == AppActions.RestartToUpdate)
+        {
+            first.WatchUpdates(state, new ReadyUpdater("9.9.9"));
+            EditorWindow.Available = new LatestRelease("9.9.9", "v9.9.9", new Uri("https://example.com/v9.9.9"), null);
+        }
+        EditNotes(first, folderA);
+        OpenDocument open = EditNotes(other, folderB);
+        Answer(first, UnsavedChoice.DontSave);
+        TaskCompletionSource<UnsavedChoice> answer = AnswerLater(other);
+
+        Assert.Null(first.Actions.Registry.Run(action));
+        await Wait.UntilAsync(() => other.AskingUnsaved is not null);
+        await LeaveAsync(first, Way.Window, goes: false);
+        Assert.NotNull(first.Session);
+        Assert.Contains("this window was not closed", first.StatusText, StringComparison.Ordinal);
+
+        // Cancelled, a save refused, or the question itself failing.
+        switch (second)
+        {
+            case null:
+                answer.SetException(new InvalidOperationException("a test's question that fails"));
+                break;
+            case { } choice:
+                File.WriteAllText(open.Path, "theirs\n");
+                answer.SetResult(choice);
+                break;
+        }
+        await SettleAsync();
+        Assert.True(first.IsVisible && other.IsVisible);
+        foreach (EditorWindow window in new[] { first, other })
+        {
+            List<string> asked = Answer(window, UnsavedChoice.DontSave);
+            await LeaveAsync(window, Way.Window, goes: true);
+            Assert.Equal(["Notes.txt has unsaved changes. Save it before closing this window?"], asked);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task TheSystemsShutdownClosesEveryWindowWhileAQuitAsks()
+    {
+        (EditorWindow first, EditorWindow other) = await TwoWindowsAsync();
+        EditNotes(first, folderA);
+        EditNotes(other, folderB);
+        Answer(first, UnsavedChoice.DontSave);
+        TaskCompletionSource<UnsavedChoice> answer = AnswerLater(other);
+        Assert.Null(first.Actions.Registry.Run(AppActions.Exit));
+        await Wait.UntilAsync(() => other.AskingUnsaved is not null);
+
+        Close(first, WindowCloseReason.OSShutdown);
+        Close(other, WindowCloseReason.OSShutdown);
+        await Wait.UntilAsync(() => !first.IsVisible && !other.IsVisible);
+        answer.SetResult(UnsavedChoice.Cancel);
+        await SettleAsync();
+        Assert.Equal(["notes\n", Typed + "notes\n"], [Notes(folderA), Notes(folderB)]);
     }
 
     [AvaloniaFact]
@@ -583,6 +819,22 @@ public sealed class UnsavedOnLeavingTests : IDisposable
         await Wait.UntilAsync(() => window.Session is null);
     }
 
+    [AvaloniaFact]
+    public async Task AnAgentDoesNotQuitOverUnsavedFilesOfAnotherWindow()
+    {
+        (EditorWindow first, EditorWindow other) = await TwoWindowsAsync();
+        first.AgentsUnattended = true;
+        OpenDocument open = EditNotes(other, folderB);
+        await using McpClient agent = await McpWindowTests.ConnectAsync(first);
+        foreach (string action in new[] { AppActions.Exit, AppActions.RestartToUpdate })
+        {
+            CallToolResult refused = await McpWindowTests.Refused(agent, McpTools.IdeAction, new() { ["action"] = action });
+            Assert.Contains($"open in {folderB} has unsaved changes (Notes.txt)", McpWindowTests.Text(refused), StringComparison.Ordinal);
+        }
+        Assert.True(first.IsVisible && other.IsVisible);
+        Assert.True(open.IsModified);
+    }
+
     // What the tests share.
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
@@ -623,6 +875,20 @@ public sealed class UnsavedOnLeavingTests : IDisposable
         return open;
     }
 
+    /// <summary>Edits the folder's Notes.txt in a tab, or in a diff that alone has it open; what closes that.</summary>
+    private static async Task<Action> EditAsync(EditorWindow window, string folder, bool inADiff)
+    {
+        if (!inADiff)
+        {
+            OpenDocument open = EditNotes(window, folder);
+            return () => window.CloseTab(open);
+        }
+        window.SettingsKept.Update(s => s with { OpenDiffsIn = DiffPlace.Window });
+        DiffWindow diff = (await window.CompareFilesAsync(Path.Combine(folder, "Other.txt"), Path.Combine(folder, "Notes.txt")))!;
+        diff.View.Right.Document.Edit([new TextEdit(0, 0, Typed)], diff.View.Right.Selections, diff.View.Right.Selections);
+        return diff.Close;
+    }
+
     private static void Type(OpenDocument open, string text) =>
         open.Text.Edit([new TextEdit(0, 0, text)], SelectionSet.Single(0), SelectionSet.Single(0));
 
@@ -636,6 +902,15 @@ public sealed class UnsavedOnLeavingTests : IDisposable
             return Task.FromResult(choice);
         };
         return asked;
+    }
+
+    /// <summary>Holds the window's unsaved changes question open until the answer returned is given.</summary>
+    private TaskCompletionSource<UnsavedChoice> AnswerLater(EditorWindow window)
+    {
+        TaskCompletionSource<UnsavedChoice> answer = new();
+        unanswered.Add(answer);
+        window.UnsavedChangesPromptRunner = _ => answer.Task;
+        return answer;
     }
 
     private static async Task LeaveAsync(EditorWindow window, Way way, bool goes)
