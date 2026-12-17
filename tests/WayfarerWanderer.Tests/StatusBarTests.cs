@@ -195,6 +195,43 @@ public sealed class StatusBarTests : IDisposable
         }
     }
 
+    [AvaloniaFact]
+    public async Task TheStatusBarShowsKotlinIsImportingUntilItsImportEndsOrItAnswers()
+    {
+        string kt = Write("Main.kt", "fun main() {}\n");
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            WayfarerWanderer.Jvm.InMemoryLanguageTransport transport = TestLanguageSession.Install(window, root, language: "kotlin", ready: false);
+            window.OpenSource(kt);
+            Assert.Equal("Kotlin · Importing…", window.LanguageShown);
+
+            transport.Raise(TestLanguageSession.Json("""
+                {"jsonrpc":"2.0","method":"intellij/importLog","params":{"message":"Importing with Gradle","failed":false,"succeeded":false,"started":true}}
+                """));
+            Assert.Equal("Kotlin · Importing…", window.LanguageShown);
+
+            transport.Raise(TestLanguageSession.Json("""
+                {"jsonrpc":"2.0","method":"intellij/importLog","params":{"message":"Workspace imported successfully","failed":false,"succeeded":true,"started":false}}
+                """));
+            await Wait.UntilAsync(() => window.LanguageShown == "Kotlin", "Kotlin status should clear after import ends",
+                () => window.LanguageShown ?? "<null>", TimeSpan.FromSeconds(5));
+
+            // A folder that emits no importLog still clears Importing… on its first useful semantic answer.
+            TestLanguageSession.Install(window, root, language: "kotlin", ready: false,
+                responder: TestLanguageSession.For("textDocument/definition", _ => TestLanguageSession.Locations((kt, 0, 4, 0, 8))));
+            window.LanguageServerChanged();
+            Assert.Equal("Kotlin · Importing…", window.LanguageShown);
+            await window.LanguageSession.Running("kotlin")!.DefinitionLocationsAsync(kt, 0, 4, TestContext.Current.CancellationToken);
+            await Wait.UntilAsync(() => window.LanguageShown == "Kotlin", "Kotlin status should clear after a useful answer",
+                () => window.LanguageShown ?? "<null>", TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
     private async Task<EditorWindow> OpenAsync()
     {
         EditorWindow window = EditorApplication.CreateWindow(null);

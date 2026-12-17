@@ -338,7 +338,8 @@ public sealed partial class EditorWindow
         {
             return ("Starting…", $"{name}: the language server is starting");
         }
-        if (!languageClients.TryGetValue(language, out Jvm.JvmLanguageClient? client))
+        Jvm.JvmLanguageClient? client = languageClients.GetValueOrDefault(language) ?? LanguageSession.Running(language);
+        if (client is null)
         {
             if (language == "kotlin" && expiredKotlinServer is { } expired)
             {
@@ -355,8 +356,7 @@ public sealed partial class EditorWindow
             if (language == "java" && javaOutOfMemory is { } ran) return ("Out of memory", $"{name}: {ran.Message}");
             return ("Stopped", $"{name}: the language server stopped; the next completion or rename starts it again");
         }
-        // The Kotlin server says nothing of its import: it is ready once it answered.
-        if (language == "java" && !client.IsReady)
+        if (!client.IsReady)
         {
             return ("Importing…", $"{name}: {client.Status ?? "the language server is importing the project"}");
         }
@@ -365,7 +365,7 @@ public sealed partial class EditorWindow
 
     /// <summary>A language server started, said something of its state, or stopped: the language widget follows, and the
     /// path asks for the outline it may now have.</summary>
-    private void LanguageServerChanged()
+    internal void LanguageServerChanged()
     {
         ShowLanguage();
         OutlineWhenUnseen();

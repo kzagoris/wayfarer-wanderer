@@ -57,7 +57,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     /// the language-session tests' server, answering through <see cref="InMemoryLanguageTransport"/>.</summary>
     internal static JvmLanguageClient Attach(ILanguageTransport transport, string language, string root, WorkspaceSnapshot? snapshot = null,
         IEnumerable<string>? commands = null, bool hasSignatureHelp = true, bool hasCodeActions = true,
-        JavaFormatterSelection? formatterChoice = null)
+        JavaFormatterSelection? formatterChoice = null, bool ready = true)
     {
         JvmLanguageClient client = new(transport, null, false, null, root, language, snapshot, formatterChoice)
         {
@@ -67,7 +67,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             HasCodeActions = hasCodeActions,
             Commands = commands?.ToHashSet(StringComparer.Ordinal) ?? new HashSet<string>(StringComparer.Ordinal),
         };
-        client.ready.TrySetResult();
+        if (ready) client.ready.TrySetResult();
         return client;
     }
 
@@ -392,8 +392,8 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     /// <summary>Completes when the server reports that its import finished.</summary>
     public Task WaitUntilReadyAsync(CancellationToken cancel) => ready.Task.WaitAsync(TimeSpan.FromMinutes(5), cancel);
 
-    /// <summary>Whether the server has said its import finished. JDT LS says so; the Kotlin server never does, so its
-    /// readiness is that it answered <c>initialize</c>.</summary>
+    /// <summary>Whether the server has said its import finished: JDT LS after Wayfarer's model is applied, and the
+    /// Kotlin server after its <c>intellij/importLog</c> ends or its first useful answer.</summary>
     public bool IsReady => ready.Task.IsCompletedSuccessfully;
 
     /// <summary>What the server last said of its state (JDT LS's <c>language/status</c> message: "Importing Maven
@@ -434,7 +434,11 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         // next reformat (RefreshFormatterAsync).
         configuration = new(next, language, formatterChoice: formatterChoice);
         if (language == "java") await PublishModelAsync(cancel).ConfigureAwait(false);
-        else await RequestAsync("intellij/reloadWorkspace", new { initializationOptions = configuration.Init(bundles) }, cancel).ConfigureAwait(false);
+        else
+        {
+            await RequestAsync("intellij/reloadWorkspace", new { initializationOptions = configuration.Init(bundles) }, cancel).ConfigureAwait(false);
+            MarkKotlinReady();
+        }
     }
 
     /// <summary>Has the Java server take the sources a build has just generated, in folders only the plugin that
@@ -547,7 +551,9 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
         {
             if (HasExited) throw new IOException("Language server exited. " + lastError);
             await SendAsync(new { jsonrpc = "2.0", id, method, @params = parameters }, cancel).ConfigureAwait(false);
-            return await answer.Task.WaitAsync(limit, cancel).ConfigureAwait(false);
+            JsonElement result = await answer.Task.WaitAsync(limit, cancel).ConfigureAwait(false);
+            if (language == "kotlin" && !IsReady && UsefulKotlinAnswer(method, result)) MarkKotlinReady();
+            return result;
         }
         finally { pending.TryRemove(id, out _); }
     }
@@ -715,11 +721,22 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             if (!message.TryGetProperty("id", out var id))
             {
                 if (ImportEnded(message))
+                {
+                    if (language == "kotlin") MarkKotlinReady();
                     HintsChanged?.Invoke();
+                }
                 if (message.TryGetProperty("method", out var notice))
                 {
                     string? name = notice.GetString();
-                    if (name == "language/status" && message.TryGetProperty("params", out var said))
+                    if (name == "intellij/importLog" && language == "kotlin" && !IsReady && message.TryGetProperty("params", out var importLog))
+                    {
+                        if (Text(importLog, "message") is { Length: > 0 } text)
+                        {
+                            Status = text;
+                            StatusChanged?.Invoke();
+                        }
+                    }
+                    else if (name == "language/status" && message.TryGetProperty("params", out var said))
                     {
                         if (Text(said, "message") is { Length: > 0 } text)
                             Status = text;
@@ -755,6 +772,29 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             Fail(new IOException("Language server connection ended. " + lastError, error));
         }
     }
+
+    private void MarkKotlinReady()
+    {
+        if (ready.TrySetResult())
+        {
+            Status = null;
+            StatusChanged?.Invoke();
+        }
+    }
+
+    /// <summary>Whether an LSP response from the Kotlin server carries semantic data (meaning its workspace model is
+    /// loaded even in folders that emit no <c>intellij/importLog</c>).</summary>
+    private static bool UsefulKotlinAnswer(string method, JsonElement result) => method switch
+    {
+        "textDocument/completion" => result.ValueKind == JsonValueKind.Array && result.GetArrayLength() > 0
+            || result.ValueKind == JsonValueKind.Object && result.TryGetProperty("items", out JsonElement items)
+                && items.ValueKind == JsonValueKind.Array && items.GetArrayLength() > 0,
+        "textDocument/definition" or "textDocument/references" or "textDocument/implementation"
+            or "textDocument/documentSymbol" or "workspace/symbol" =>
+            result.ValueKind == JsonValueKind.Array && result.GetArrayLength() > 0 || result.ValueKind == JsonValueKind.Object,
+        "textDocument/hover" => result.ValueKind == JsonValueKind.Object && result.TryGetProperty("contents", out _),
+        _ => false,
+    };
 
     private async Task RespondAsync(JsonElement id, string? method, JsonElement message)
     {

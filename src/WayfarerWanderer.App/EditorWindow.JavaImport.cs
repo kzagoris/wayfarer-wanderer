@@ -23,8 +23,8 @@ public sealed partial class EditorWindow
     {
         if (client.JavaImportProblemFor(path) is { } problem)
             return javaImportCompletionMessage = $"Java import failed. {problem.Summary}";
-        if (Language(path) == "java" && !client.IsReady)
-            return "Java is still importing the project.";
+        if (!client.IsReady)
+            return $"{(Language(path) == "kotlin" ? "Kotlin" : "Java")} is still importing the project.";
         return "No suggestions here.";
     }
 
