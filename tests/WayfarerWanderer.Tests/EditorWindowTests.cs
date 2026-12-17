@@ -398,8 +398,11 @@ public class EditorWindowTests
             TextDocument document = window.Editor.Document;
             document.Edit([new TextEdit(0, document.Snapshot.Length, initial)], SelectionSet.Single(0), SelectionSet.Single(0));
             Assert.True(window.Actions.TryExecute(WayfarerWanderer.App.EditorActions.Run));
+            Assert.True(window.ToolDock.IsShown(WayfarerWanderer.App.Shell.ToolWindowIds.Build));
             await Until(() => window.RunTool.Console.Text.Contains("FIRST:6", StringComparison.Ordinal) && !session.IsRunning, "initial run");
             Assert.True(window.ToolDock.IsShown(WayfarerWanderer.App.Shell.ToolWindowIds.Run));
+            Assert.Contains(window.BuildTool.Output, line => line.StartsWith("Building ", StringComparison.Ordinal));
+            Assert.Contains(window.BuildTool.Output, line => line.StartsWith("Build succeeded in ", StringComparison.Ordinal));
 
             string broken = initial.Replace("grades[1] = 5;", "grades[1] = 5.0;", StringComparison.Ordinal);
             document.Edit([new TextEdit(0, document.Snapshot.Length, broken)], SelectionSet.Single(0), SelectionSet.Single(0));
@@ -412,6 +415,7 @@ public class EditorWindowTests
             Assert.False(document.IsModified);
             Assert.Equal(broken, await File.ReadAllTextAsync(module.Source, cancel));
             Assert.True(window.ToolDock.IsShown(WayfarerWanderer.App.Shell.ToolWindowIds.Build));
+            Assert.Contains(window.BuildTool.Output, line => line.StartsWith("Building ", StringComparison.Ordinal));
             Assert.Contains(window.BuildTool.Output, line => line.Contains("error:", StringComparison.Ordinal));
             Assert.Contains(window.BuildTool.Output, line => line.StartsWith("Build failed (exit code ", StringComparison.Ordinal));
             Assert.Equal(1, CountOccurrences(window.RunTool.Console.Text, "FIRST:6"));
@@ -423,6 +427,7 @@ public class EditorWindowTests
             await Until(() => window.RunTool.Console.Text.Contains("SECOND:6", StringComparison.Ordinal) && !session.IsRunning, "rerun after fix");
             Assert.False(document.IsModified);
             Assert.True(window.ToolDock.IsShown(WayfarerWanderer.App.Shell.ToolWindowIds.Run));
+            Assert.Contains(window.BuildTool.Output, line => line.StartsWith("Build succeeded in ", StringComparison.Ordinal));
 
             // Pre-launch build error when no Java sources exist is reported in the Build tool window.
             File.Delete(module.Source);
@@ -449,6 +454,54 @@ public class EditorWindowTests
             for (int index = 0; (index = text.IndexOf(value, index, StringComparison.Ordinal)) >= 0; index += value.Length)
                 count++;
             return count;
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task RunOnGradleProjectShowsRunWindowWithoutBlankingBuildOutput()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string root = WorkspaceImportTests.Copy("gradle");
+        if (JdkEnvironment.Current.All()
+            .Where(jdk => jdk.Feature is >= 17 and <= 26)
+            .OrderByDescending(jdk => jdk.Feature)
+            .FirstOrDefault() is { } compatible)
+        {
+            string daemon = Path.Combine(root, "gradle", "gradle-daemon-jvm.properties");
+            Directory.CreateDirectory(Path.GetDirectoryName(daemon)!);
+            File.WriteAllText(daemon, $"toolchainVersion={compatible.Feature}\n");
+        }
+        string trust = WorkspaceTrust.FolderToTrust(root) ?? root;
+        WorkspaceTrust.Trust(root);
+        var window = EditorApplication.CreateWindow(null);
+        window.Show();
+        try
+        {
+            await window.OpenWorkspaceAsync(root, cancel);
+            Assert.True(window.Session?.Snapshot is not null,
+                $"No snapshot. Build:\n{string.Join("\n", window.BuildTool.Output)}\nImport: {window.ImportBannerTitle.Text} / {window.ImportBannerText.Text}");
+            window.BuildTool.Reset();
+            window.BuildTool.Append("Previous build output");
+            foreach (var tool in window.ToolDock.Windows)
+            {
+                window.ToolDock.Hide(tool.Id);
+            }
+
+            Assert.True(window.Actions.TryExecute(WayfarerWanderer.App.EditorActions.Run));
+            Assert.True(window.ToolDock.IsShown(WayfarerWanderer.App.Shell.ToolWindowIds.Run));
+            Assert.False(window.ToolDock.IsShown(WayfarerWanderer.App.Shell.ToolWindowIds.Build));
+
+            await window.Session.CancelAsync();
+            await Wait.UntilAsync(() => !window.Session.IsRunning, cancel: cancel);
+            Assert.Contains("Previous build output", window.BuildTool.Output);
+        }
+        finally
+        {
+            if (window.Session != null) await window.Session.CancelAsync();
+            window.Close();
+            await ProjectHosts.ReleaseAsync(root);
+            WorkspaceTrust.TakeBack(trust);
+            TestFolders.Delete(root);
         }
     }
 

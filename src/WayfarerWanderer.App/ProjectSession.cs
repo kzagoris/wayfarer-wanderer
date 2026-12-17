@@ -311,9 +311,23 @@ public sealed partial class ProjectSession : IAsyncDisposable
         CancellationTokenSource running = BeginOperation(cancellationToken);
         System.Diagnostics.Stopwatch elapsed = System.Diagnostics.Stopwatch.StartNew();
         JvmUiInspector? inspector = null;
+        bool buildsFirst = JvmLaunch.BuildsBeforeLaunch(snapshot, configuration);
+        bool usesBuildWindow = RunWindow is null || buildsFirst;
+        bool buildFinished = false;
         try
         {
-            OnUi(() => BuildWindow.Reset());
+            if (usesBuildWindow)
+            {
+                string target = configuration.Module == "."
+                    ? Name
+                    : snapshot.Module(configuration.Module)?.Name ?? configuration.Module;
+                string heading = buildsFirst ? $"Building {target}…" : $"Running {target}…";
+                OnUi(() =>
+                {
+                    BuildWindow.Reset();
+                    BuildWindow.Append(heading);
+                });
+            }
             JvmLaunchConfiguration effective = configuration;
             if (configuration.BuildTask.Length == 0
                 && await PrepareUiInspectorAsync(snapshot, configuration, running.Token) is { } preparedInspector)
@@ -346,6 +360,16 @@ public sealed partial class ProjectSession : IAsyncDisposable
                 });
                 return failed;
             }
+            buildFinished = true;
+            if (buildsFirst)
+            {
+                elapsed.Stop();
+                OnUi(() =>
+                {
+                    BuildWindow.Append($"Build succeeded in {FormatElapsed(elapsed.Elapsed)}.");
+                    BuildEnded?.Invoke(true);
+                });
+            }
             System.Diagnostics.Stopwatch time = System.Diagnostics.Stopwatch.StartNew();
             await using IJvmProgram program = await RunWindow.Console.StartAsync(start, running.Token);
             int exitCode = await program.Exited.WaitAsync(running.Token);
@@ -353,6 +377,10 @@ public sealed partial class ProjectSession : IAsyncDisposable
         }
         catch (OperationCanceledException)
         {
+            if (usesBuildWindow && !buildFinished)
+            {
+                OnUi(() => BuildWindow.Append("Build cancelled."));
+            }
             throw;
         }
         catch (UntrustedFolderException)
@@ -364,6 +392,10 @@ public sealed partial class ProjectSession : IAsyncDisposable
             elapsed.Stop();
             OnUi(() =>
             {
+                if (!usesBuildWindow)
+                {
+                    BuildWindow.Reset();
+                }
                 BuildWindow.Append($"Build failed: {error.Message}");
                 BuildEnded?.Invoke(false);
             });

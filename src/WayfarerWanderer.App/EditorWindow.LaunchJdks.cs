@@ -31,6 +31,13 @@ public sealed partial class EditorWindow
             () => UnawaitedWork.Observe(ChooseRunJdkAsync())));
     }
 
+    /// <summary>The tool window shown as a run begins: Build when the launch compiles before starting the program,
+    /// Run when the build tool's own run task compiles and runs in the console directly.</summary>
+    private static string RunStartWindow(ProjectSession session, JvmLaunchConfiguration configuration) =>
+        session.Snapshot is { } snapshot && !JvmLaunch.BuildsBeforeLaunch(snapshot, configuration)
+            ? ToolWindowIds.Run
+            : ToolWindowIds.Build;
+
     /// <summary>Run: saves modified files, then runs the current main class on its saved configuration's JDK, or shows the
     /// banner when that JDK is missing.</summary>
     public async Task RunCurrentAsync()
@@ -43,6 +50,7 @@ public sealed partial class EditorWindow
         {
             if (refused is not null)
             {
+                ToolDock.ShowBehind(ToolWindowIds.Build);
                 BuildTool.Reset();
                 BuildTool.AppendError(refused);
             }
@@ -55,8 +63,18 @@ public sealed partial class EditorWindow
             BuildTool.AppendError(unsaved);
             return;
         }
-        ToolDock.ShowBehind(ToolWindowIds.Build);
-        await session.RunAsync(configuration);
+        await RunLaunchAsync(session, configuration);
+    }
+
+    private async Task RunLaunchAsync(ProjectSession session, JvmLaunchConfiguration configuration)
+    {
+        string startWindow = RunStartWindow(session, configuration);
+        ToolDock.ShowBehind(startWindow);
+        ProcessResult result = await session.RunAsync(configuration);
+        if (startWindow != ToolWindowIds.Build && result.ExitCode != 0 && result.Output.Count > 0)
+        {
+            ToolDock.ShowBehind(ToolWindowIds.Build);
+        }
     }
 
     private async Task DebugAsync(ProjectSession session, JvmLaunchConfiguration configuration)

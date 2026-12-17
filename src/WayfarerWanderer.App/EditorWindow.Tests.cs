@@ -761,6 +761,7 @@ public sealed partial class EditorWindow
             ?? snapshot.Modules.FirstOrDefault(candidate => candidate.MainClasses.Any(main => main.ClassName == mainClass));
         if (module is null)
         {
+            ToolDock.ShowBehind(ToolWindowIds.Build);
             BuildTool.Reset();
             BuildTool.AppendError($"No module holds {mainClass}.");
             return;
@@ -770,6 +771,7 @@ public sealed partial class EditorWindow
         {
             if (refused is not null)
             {
+                ToolDock.ShowBehind(ToolWindowIds.Build);
                 BuildTool.Reset();
                 BuildTool.AppendError(refused);
             }
@@ -785,8 +787,7 @@ public sealed partial class EditorWindow
         else
         {
             lastLaunchDebugs = false;
-            ToolDock.ShowBehind(ToolWindowIds.Build);
-            await session.RunAsync(configuration);
+            await RunLaunchAsync(session, configuration);
         }
     }
 

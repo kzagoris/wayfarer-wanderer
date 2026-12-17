@@ -712,12 +712,19 @@ public sealed partial class EditorWindow : Window
             RunBuild(session => RunGradleConfigurationAsync(session, configuration));
             return;
         }
-        // The build's output goes to Build; the program's to the Run window's console, shown as it starts.
-        ToolDock.ShowBehind(ToolWindowIds.Build);
-        if (CurrentLaunch() is not null)
+        if (Session is not { } session)
         {
-            lastLaunchDebugs = false;
-            UnawaitedWork.Observe(RunCurrentAsync());
+            return;
         }
+        if (CurrentLaunch() is not { } launch)
+        {
+            StatusText = "No main class was found in this workspace.";
+            return;
+        }
+        // A launch that compiles first shows Build until the program starts; a build tool's own run (Gradle's
+        // wayfarerRun) compiles and runs in the Run window's console directly.
+        ToolDock.ShowBehind(RunStartWindow(session, launch));
+        lastLaunchDebugs = false;
+        UnawaitedWork.Observe(RunCurrentAsync());
     }
 }

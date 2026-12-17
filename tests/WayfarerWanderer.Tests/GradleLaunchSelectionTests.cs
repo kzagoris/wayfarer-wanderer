@@ -36,6 +36,7 @@ public sealed class GradleLaunchSelectionTests : IDisposable
         JvmLaunchConfiguration config = new() { Name = "Current", Module = "gui", MainClass = "io.github.kzagoris.proxenos.gui.MainKt" };
 
         Assert.False(WrapperJvmLaunchAdapter.LaunchesDirectly(snapshot, config));
+        Assert.False(JvmLaunch.BuildsBeforeLaunch(snapshot, config));
         ProcessStartInfo start = new WrapperJvmLaunchAdapter().Command(snapshot, config);
 
         Assert.Contains(":gui:wayfarerRun", start.ArgumentList);
@@ -206,7 +207,12 @@ public sealed class GradleLaunchSelectionTests : IDisposable
             ["classes", "run"], [new JvmMainClass("demo.Launcher", string.Empty) { Configured = true }]);
         WorkspaceSnapshot snapshot = new(1, root, JvmBuildSystem.Gradle, "settings.gradle.kts", toolchain, [ui]);
 
-        Assert.True(WrapperJvmLaunchAdapter.LaunchesDirectly(snapshot, new JvmLaunchConfiguration { Module = "ui", MainClass = "demo.Launcher" }));
+        JvmLaunchConfiguration fxConfig = new() { Module = "ui", MainClass = "demo.Launcher" };
+        Assert.True(WrapperJvmLaunchAdapter.LaunchesDirectly(snapshot, fxConfig));
+        Assert.True(JvmLaunch.BuildsBeforeLaunch(snapshot, fxConfig));
+
+        WorkspaceSnapshot idea = snapshot with { BuildSystem = JvmBuildSystem.Idea };
+        Assert.True(JvmLaunch.BuildsBeforeLaunch(idea, fxConfig));
     }
 
     [Fact]
@@ -231,6 +237,7 @@ public sealed class GradleLaunchSelectionTests : IDisposable
         JvmLaunchConfiguration tool = new() { Name = "Tool", Module = ".", MainClass = "example.Tool" };
 
         Assert.True(WrapperJvmLaunchAdapter.LaunchesDirectly(snapshot, tool));
+        Assert.True(JvmLaunch.BuildsBeforeLaunch(snapshot, tool));
         Assert.Throws<InvalidOperationException>(() => new WrapperJvmLaunchAdapter().Command(snapshot, tool));
 
         RecordingRunner runner = new();

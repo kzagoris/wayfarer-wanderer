@@ -481,6 +481,16 @@ public sealed class JvmLaunch
     public ProcessStartInfo Command(WorkspaceSnapshot snapshot, JvmLaunchConfiguration configuration) =>
         adapter.Command(snapshot, configuration);
 
+    /// <summary>Whether <see cref="PrepareAsync"/> compiles with the build before starting the program (whose output
+    /// goes to the Build tool window), as against starting a build tool's own run task directly in the Run console.</summary>
+    public static bool BuildsBeforeLaunch(WorkspaceSnapshot snapshot, JvmLaunchConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(configuration);
+        return snapshot.BuildSystem == JvmBuildSystem.Idea
+            || WrapperJvmLaunchAdapter.LaunchesDirectly(snapshot, configuration);
+    }
+
     public async Task<ProcessResult> RunAsync(
         WorkspaceSnapshot snapshot,
         JvmLaunchConfiguration configuration,

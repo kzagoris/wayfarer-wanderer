@@ -149,7 +149,7 @@ public sealed partial class EditorWindow
     internal Task<ProcessResult> StartMainRunForAgentAsync(ProjectSession session, JvmLaunchConfiguration configuration)
     {
         UiThread.Check();
-        ToolDock.ShowBehind(ToolWindowIds.Build);
+        ToolDock.ShowBehind(RunStartWindow(session, configuration));
         lastLaunchDebugs = false;
         RunTool.Console.Reset();
         Task<ProcessResult> running = session.RunAsync(configuration);
