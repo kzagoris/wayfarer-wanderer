@@ -156,8 +156,10 @@ final class Targets {
     /** What the module depends on of the build's other modules, as its model declares it, and what it unpacks of them. */
     private List<Sibling> siblings(MavenProject project) {
         Set<Sibling> siblings = new LinkedHashSet<>();
+        boolean files = takesFiles(project);
         for (org.apache.maven.model.Dependency dependency : project.getDependencies()) {
-            add(siblings, project, dependency.getGroupId(), dependency.getArtifactId(), dependency.getType(), dependency.getClassifier(), dependency.getScope());
+            add(siblings, project, dependency.getGroupId(), dependency.getArtifactId(), dependency.getType(), dependency.getClassifier(),
+                    files ? PACKAGED : dependency.getScope());
         }
         for (Plugin plugin : project.getBuildPlugins()) {
             for (PluginExecution execution : plugin.getExecutions()) {
@@ -165,11 +167,22 @@ final class Targets {
                 Xpp3Dom items = execution.getConfiguration() instanceof Xpp3Dom configuration ? configuration.getChild("artifactItems") : null;
                 for (Xpp3Dom item : items == null || "none".equals(execution.getPhase()) ? new Xpp3Dom[0] : items.getChildren()) {
                     add(siblings, project, text(item.getChild("groupId")), text(item.getChild("artifactId")), text(item.getChild("type")),
-                            text(item.getChild("classifier")), "compile");
+                            text(item.getChild("classifier")), PACKAGED);
                 }
             }
         }
         return new ArrayList<>(siblings);
+    }
+
+    /** The scope of a sibling whose packaged file is wanted, whatever it is of. */
+    private static final String PACKAGED = "packaged";
+
+    /** Whether maven-dependency-plugin unpacks or copies what the module depends on (guava-gwt), which takes files alone, its
+     * test dependencies' among them. */
+    private static boolean takesFiles(MavenProject project) {
+        Plugin dependency = plugin(project, "org.apache.maven.plugins:maven-dependency-plugin");
+        return dependency != null && dependency.getExecutions().stream().anyMatch(execution -> !"none".equals(execution.getPhase())
+                && (execution.getGoals().contains("unpack-dependencies") || execution.getGoals().contains("copy-dependencies")));
     }
 
     private void add(Set<Sibling> siblings, MavenProject project, String group, String artifact, String type, String classifier, String scope) {

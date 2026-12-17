@@ -2,8 +2,8 @@ namespace WayfarerWanderer.Jvm;
 
 /// <summary>How far Maven has to go for a module's classes: the lowest phase by which each module of the run has what the
 /// others declare they use of it. Maven gives a sibling's classes from <c>compile</c> on, its test jar's from
-/// <c>test-compile</c> (guava-gwt uses guava-testlib's), and any other file, a zip or a classified jar, only once the module
-/// packaged it (Keycloak's themes). No test is ever run for it.</summary>
+/// <c>test-compile</c>, and any other file, a zip or a classified jar, only once the module
+/// packaged it (Keycloak's themes; guava-gwt unpacks guava-testlib's test jar). No test is ever run for it.</summary>
 public sealed record MavenBuildPlan(string Phase, IReadOnlyList<string> Arguments)
 {
     /// <summary>The phase that leaves a module's classes as another uses them, as Gradle's <c>classes</c> does: the one
@@ -42,6 +42,8 @@ public sealed record MavenBuildPlan(string Phase, IReadOnlyList<string> Argument
 
     private static int Needs(JvmSibling sibling) => (sibling.Type, sibling.Classifier) switch
     {
+        // A plugin that unpacks or copies it has no use for a folder of classes.
+        _ when sibling.Scope == "packaged" => 2,
         ("test-jar", _) or ("jar", "tests") => 1,
         ("jar" or "maven-plugin" or "pom" or "ejb" or "bundle", "") => 0,
         _ => 2,

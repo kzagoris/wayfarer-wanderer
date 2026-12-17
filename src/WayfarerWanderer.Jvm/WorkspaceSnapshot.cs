@@ -108,7 +108,7 @@ public sealed record JvmSourceSet(
 public sealed record JvmGenerator(string Path, IReadOnlyList<string> Producers);
 
 /// <summary>What a Maven module depends on of another module of its build (<see cref="JvmModule.Id"/>), by type and
-/// classifier, empty for none.</summary>
+/// classifier, empty for none; its scope is Maven's, or <c>packaged</c> where a plugin takes the file itself.</summary>
 public sealed record JvmSibling(string Module, string Type, string Classifier, string Scope);
 
 /// <summary>Sources in a JVM language other than Java and Kotlin (<c>groovy</c>, <c>scala</c>, <c>aspectj</c>): the folders they

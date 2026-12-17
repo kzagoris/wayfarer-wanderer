@@ -122,6 +122,7 @@ internal static partial class JdtWorkspaceModels
     {
         List<JdtEntry> entries = [];
         HashSet<string> taken = new(PathNames.Comparer);
+        HashSet<Part> through = [];
         Func<string, bool> onModulePath = part.Modular ? OnModulePath(part) : _ => false;
         if (part.Compiled is { } own) Add(new JdtEntry(null, own));
         foreach (JvmClasspathEntry entry in part.Set.CompileClasspath) Take(entry, closed: false);
@@ -149,6 +150,14 @@ internal static partial class JdtWorkspaceModels
             {
                 if (ReferenceEquals(used, part)) return;
                 // Of a Java and a Kotlin class of one name (Spring Boot's examples), the one the build finds first.
+                // One with no source is made of libraries alone, as a shaded jar is (Elasticsearch's opensaml): they are what it gives.
+                if (used.Roots.Count == 0 && used.Compiled is null && through.Add(used))
+                {
+                    Func<string, bool> before = onModulePath;
+                    if (part.Modular && used.Modular) onModulePath = OnModulePath(used);
+                    foreach (JvmClasspathEntry library in used.Set.CompileClasspath.Concat(used.Set.RuntimeClasspath)) Take(library, closed);
+                    onModulePath = before;
+                }
                 if (OthersFirst(used)) AddCompiled();
                 if (used.Roots.Count > 0) Add(new JdtEntry(used.Name, null, Closed: closed, Module: part.Modular && used.Modular));
                 AddCompiled();

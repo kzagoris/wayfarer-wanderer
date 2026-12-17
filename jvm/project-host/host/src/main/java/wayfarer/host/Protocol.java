@@ -126,7 +126,8 @@ public final class Protocol {
 
     /**
      * What a Maven module depends on of another module of its build, by type and classifier ("" for none): its classes, its
-     * test jar or another file it packages, each there from another phase.
+     * test jar or another file it packages, each there from another phase. {@code scope} is Maven's, or {@code packaged} where
+     * a plugin takes the file itself.
      */
     public record Sibling(String module, String type, String classifier, String scope) {
     }

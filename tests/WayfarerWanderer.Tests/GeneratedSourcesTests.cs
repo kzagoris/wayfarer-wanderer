@@ -43,6 +43,7 @@ public sealed class GeneratedSourcesTests : IDisposable
             // Keycloak's server, which unpacks another module's zip.
             Uses("themes"),
             Uses("server", new JvmSibling("themes", "zip", "", "compile")),
+            Uses("unpacks", new JvmSibling("core", "jar", "tests", "packaged")),
             Uses("top", new JvmSibling("server", "jar", "", "compile")),
             // Its tests' need counts only where tests are compiled.
             Uses("tested", new JvmSibling("themes", "zip", "", "test")),
@@ -53,6 +54,7 @@ public sealed class GeneratedSourcesTests : IDisposable
         Assert.Equal("process-classes", Phase("plain"));
         Assert.Equal("test-compile", Phase("gwt"));
         Assert.Equal("package", Phase("server"));
+        Assert.Equal("package", Phase("unpacks"));
         Assert.Equal("package", Phase("top"));
         Assert.Equal("process-classes", Phase("tested"));
         Assert.Equal("package", Phase("both"));

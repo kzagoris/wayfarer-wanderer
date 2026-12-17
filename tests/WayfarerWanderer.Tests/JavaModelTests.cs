@@ -280,6 +280,10 @@ public sealed class JavaModelTests
             made.Write($"{kind}-uses/src/main/java/u/Uses.java", "package u;\n\nclass Uses {\n    c.Later later;\n}\n");
             made.Module($"{kind}-uses", [$"{kind}-core:main", $"{kind}-server:main"]);
         }
+        // A project of libraries alone, shaded into one jar, gives them to what uses it.
+        made.Module("shaded", [jar]);
+        made.Write("uses-shaded/src/main/java/h/Shade.java", "package h;\n\nclass Shade {\n    lib.Map<String, String> map;\n}\n");
+        made.Module("uses-shaded", ["shaded:main"]);
         made.Write("plain-direct/src/main/java/d/Direct.java", "package d;\n\nclass Direct {\n    lib.Map<String, String> map;\n}\n");
         made.Module("plain-direct", ["plain-server:main"]);
 
