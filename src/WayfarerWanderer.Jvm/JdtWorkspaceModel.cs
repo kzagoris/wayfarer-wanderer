@@ -126,6 +126,19 @@ internal static partial class JdtWorkspaceModels
         if (part.Compiled is { } own) Add(new JdtEntry(null, own));
         foreach (JvmClasspathEntry entry in part.Set.CompileClasspath) Take(entry, closed: false);
         foreach (JvmClasspathEntry entry in part.Set.RuntimeClasspath) Take(entry, closed: true);
+        // What the sets it uses were compiled with and keep to themselves: their classes name such types, which javac never
+        // looks up and Eclipse's compiler gives up for want of (Elasticsearch's server and hppc), the rest of the set with it.
+        // Of a library that is there already no other version comes.
+        HashSet<string> libraries = [.. part.Set.CompileClasspath.Concat(part.Set.RuntimeClasspath).Select(LibraryOf).OfType<string>()];
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        foreach (Part used in part.Set.CompileClasspath.Select(entry => entry.ModuleRef).OfType<string>().Distinct(StringComparer.Ordinal)
+            .Select(id => byId.GetValueOrDefault(id)).OfType<Part>().Where(used => !ReferenceEquals(used, part)))
+        {
+            // In a module each is where that set has it: the module that needs it finds it there.
+            if (part.Modular) onModulePath = used.Modular ? OnModulePath(used) : _ => false;
+            foreach (JvmClasspathEntry entry in used.Set.CompileClasspath)
+                if (seen.Add(entry.ModuleRef ?? entry.Path) && (LibraryOf(entry) is not { } library || libraries.Add(library))) Take(entry, closed: true);
+        }
         return entries;
 
         void Take(JvmClasspathEntry entry, bool closed)
@@ -197,6 +210,10 @@ internal static partial class JdtWorkspaceModels
     /// Gradle keeps each language's in a folder of its own (<c>classes/kotlin/main</c>), Java's mostly first; Maven's share one.</summary>
     private static bool OthersFirst(Part part) =>
         part.Set.Outputs.Count > 1 && Path.GetFileName(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(part.Set.Outputs[0])))) is "kotlin" or "groovy" or "scala" or "aspectj";
+
+    /// <summary>The library an entry is a version of (<c>group:artifact[:classifier]</c>); null for none.</summary>
+    private static string? LibraryOf(JvmClasspathEntry entry) =>
+        entry.Coordinates?.Split(':') is { Length: >= 3 } parts ? string.Join(':', parts.Where((_, index) => index != 2)) : null;
 
     private static bool IsArchive(string path) => Path.GetExtension(path).ToLowerInvariant() is ".jar" or ".zip";
 

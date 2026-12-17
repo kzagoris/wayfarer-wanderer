@@ -257,6 +257,37 @@ public sealed class JavaModelTests
         await Has(java, "Uses.java: Type mismatch", "Wrong.java: Type mismatch");
     }
 
+    /// <summary>Elasticsearch's server keeps hppc to itself and names its types in its own classes: javac compiles what uses the
+    /// server without it, and Eclipse's compiler has to have it, or it leaves off and the rest of the set has no classes. Used
+    /// directly it is an error, as it is to javac.</summary>
+    [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = NoServer)]
+    public async Task WhatAUsedSetKeepsToItselfIsThereForItsClassesAlone()
+    {
+        await using Made made = new();
+        string jar = Path.Combine(made.State, "inner-1.0.jar");
+        File.Copy(await JarAsync(made, "map", "package lib;\n\npublic class Map<K, V> {\n    public class Keys { }\n    public Keys keys() { return new Keys(); }\n    public V get(K key) { return null; }\n}\n", sources: false), jar);
+        foreach (string kind in new[] { "named", "plain" })
+        {
+            bool named = kind == "named";
+            if (named) made.Write("named-server/src/main/java/module-info.java", "module server { requires inner; exports s; }\n");
+            made.Write($"{kind}-server/src/main/java/s/Server.java", "package s;\n\npublic class Server {\n    public static class Built extends lib.Map<String, Integer> { }\n    public static Built built() { return new Built(); }\n"
+                + "    public static void of(lib.Map<String, Integer> map) { }\n    public static void of(String name) { }\n}\n");
+            made.Module($"{kind}-server", [jar]);
+            if (named) made.Write("named-core/src/main/java/module-info.java", "module core { requires server; exports c; }\n");
+            made.Write($"{kind}-core/src/main/java/c/Core.java", "package c;\n\npublic class Core {\n    public void use() { s.Server.of(\"\"); s.Server.built().keys(); }\n}\n");
+            made.Write($"{kind}-core/src/main/java/c/Later.java", "package c;\n\npublic class Later { }\n");
+            made.Module($"{kind}-core", [$"{kind}-server:main"]);
+            made.Write($"{kind}-uses/src/main/java/u/Uses.java", "package u;\n\nclass Uses {\n    c.Later later;\n}\n");
+            made.Module($"{kind}-uses", [$"{kind}-core:main", $"{kind}-server:main"]);
+        }
+        made.Write("plain-direct/src/main/java/d/Direct.java", "package d;\n\nclass Direct {\n    lib.Map<String, String> map;\n}\n");
+        made.Module("plain-direct", ["plain-server:main"]);
+
+        await using JvmLanguageClient java = await made.StartAsync();
+        Assert.Empty(java.JavaImportProblems);
+        await Has(java, "Direct.java: Access restriction: The type 'Map<String,String>'");
+    }
+
     /// <summary>A package opened by an argument is opened in the module that has it: another project's, a library's or the JDK's.</summary>
     [Fact(SkipUnless = nameof(JdtlsKotlinBundleTests.JdtInstalled), SkipType = typeof(JdtlsKotlinBundleTests), Skip = NoServer)]
     public async Task AnAddedExportIsGivenToTheModuleThatHasThePackage()

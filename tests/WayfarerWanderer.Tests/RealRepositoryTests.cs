@@ -165,7 +165,7 @@ public sealed class RealRepositoryTests(ITestOutputHelper said)
             if (name is ".project" or ".classpath" or ".settings" or ".factorypath") found.Add(path);
             // The import has Gradle build buildSrc, and the bridge the Kotlin classes, with what they use in Java and other
             // languages and the jars Gradle unpacks for them; every other class is the server's.
-            else if (name.EndsWith(".class", StringComparison.Ordinal) && !path.Split(Path.DirectorySeparatorChar).Any(part => part is "kotlin" or "aspectj" or "groovy" or "scala" or "buildSrc" or "build-logic")
+            else if (name.EndsWith(".class", StringComparison.Ordinal) && !path.Split(Path.DirectorySeparatorChar).Any(part => part is "kotlin" or "aspectj" or "groovy" or "groovy-dsl-plugins" or "scala" or "buildSrc" or "build-logic")
                 && !path.Contains(Path.Combine("build", "tmp") + Path.DirectorySeparatorChar, StringComparison.Ordinal)
                 && !IsGradles(path)) found.Add(path);
         }
