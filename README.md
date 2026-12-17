@@ -15,8 +15,8 @@
   <a href="#development">Development</a>
 </p>
 
-<p align="center"><sub>Latest release: <a href="https://github.com/kzagoris/wayfarer-wanderer/releases/tag/v0.6.0"><b>0.6.0</b></a>
-(<a href="docs/releases/0.6.0.md">what's new</a>) · Windows, macOS (alpha), and Linux · <a href="#download">Download</a></sub></p>
+<p align="center"><sub>Latest release: <a href="https://github.com/kzagoris/wayfarer-wanderer/releases/tag/v0.6.1"><b>0.6.1</b></a>
+(<a href="docs/releases/0.6.1.md">what's new</a>) · Windows, macOS (alpha), and Linux · <a href="#download">Download</a></sub></p>
 
 ## Why Wayfarer
 
@@ -122,7 +122,8 @@ in the toolbar shows how the last reload went, and clicking it opens the Build o
 Errors and warnings from JDT LS and `kotlin-lsp` are underlined in the editor, marked on the error stripe, and
 repeated at the end of their line. When errors come from sources the build generates and has not written yet, a notice says
 so, and **Generate Sources** has your build write them. A module whose build file is broken is named as the problem, while
-the rest of the project stays open and readable. The Problems tool window lists them for the whole project, and the status bar
+the rest of the project stays open and readable. The Problems tool window groups them by file (worst severity first) with
+Expand All, Collapse All, and a filter that opens matching files, and the status bar
 shows the open file's error and warning counts. Hover over a problem to see the server's preferred fix, or press
 <kbd>Alt</kbd>+<kbd>Enter</kbd> for every fix at the caret. A fix within the file is applied as one undo step. A fix
 that changes another file, creates a class, or runs a server command first shows a preview listing each file it will
@@ -423,7 +424,7 @@ Wayfarer focuses on the desktop IDE shell and delegates language intelligence an
 
 ### Download
 
-The current release is **0.6.0** ([release notes](docs/releases/0.6.0.md)). These links always fetch the latest
+The current release is **0.6.1** ([release notes](docs/releases/0.6.1.md)). These links always fetch the latest
 release.
 
 | | Linux x64 | Windows x64 | macOS Apple Silicon *(alpha)* |
