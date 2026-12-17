@@ -279,9 +279,10 @@ public class EditorWindowTests
             await File.WriteAllTextAsync(pom, text.Replace("</project>", "<broken>", StringComparison.Ordinal), TestContext.Current.CancellationToken);
             await reimported;
 
-            // The last good model stays, marked stale; a workspace rename would edit files from it, so it waits.
-            Assert.True(window.Session.IsStale);
-            Assert.Same(good, window.Session.Snapshot);
+            // The module stays as the last import had it, its problem said; a workspace rename would edit files from it, so it waits.
+            Assert.False(window.Session.IsWhole);
+            Assert.NotNull(window.Session.Snapshot!.Module("core")!.Problem);
+            Assert.Equal(good.Module("core")!.SourceSets.Count, window.Session.Snapshot.Module("core")!.SourceSets.Count);
             Assert.False(window.Actions["app.jvm.rename"].Available());
             Assert.True(window.Actions["app.jvm.complete"].Available());
             Assert.Equal(edited, window.Editor.Document.Snapshot.ToString());
@@ -290,7 +291,7 @@ public class EditorWindowTests
             reimported = SnapshotChangedAsync(window.Session);
             await File.WriteAllTextAsync(pom, text, TestContext.Current.CancellationToken);
             await reimported;
-            Assert.False(window.Session.IsStale);
+            Assert.True(window.Session.IsWhole);
             Assert.True(window.Actions["app.jvm.rename"].Available());
             Assert.Equal(edited, window.Editor.Document.Snapshot.ToString());
         }

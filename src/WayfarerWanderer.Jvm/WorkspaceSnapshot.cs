@@ -180,6 +180,10 @@ public sealed record WorkspaceSnapshot(
             .Concat(set.Generators.Select(generator => generator.Path)).Append(set.Compiler?.GeneratedSources).Append(JdtWorkspaceModels.SourceOutput(module, set.Compiler))
             .OfType<string>().Any(folder => Passenger.Core.PathNames.Within(path, Path.GetFullPath(folder)))));
 
+    /// <summary>Whether a module's part is an earlier import's, its build file being wrong now (<see cref="KeepingWhatFailed"/>):
+    /// what edits files all over the project waits, as it does for a stale model.</summary>
+    public bool IsPartlyOld { get; init; }
+
     /// <summary>This model with the modules that failed as <paramref name="last"/> had them, their problem said: a build file
     /// half edited does not take its module's code from the editor. So are those that could not be resolved for want of one.</summary>
     public WorkspaceSnapshot KeepingWhatFailed(WorkspaceSnapshot? last)
@@ -190,6 +194,7 @@ public sealed record WorkspaceSnapshot(
             .Any(entry => entry.ModuleRef is { } used && failed.Contains(used[..Math.Max(0, used.LastIndexOf(':'))])));
         return this with
         {
+            IsPartlyOld = true,
             Modules = [.. Modules.Select(module => module.Problem is { } problem && last.Module(module.Id) is { SourceSets.Count: > 0 } had
                 && (module.Failed || had.Problem is null && Uses(had)) ? had with { Problem = problem } : module)],
         };

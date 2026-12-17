@@ -93,6 +93,10 @@ public sealed partial class ProjectSession : IAsyncDisposable
     /// <summary>Whether the model shown is older than the build files: an import failed or is running.</summary>
     public bool IsStale => importer.State.IsStale;
 
+    /// <summary>Whether all of the model is of the last import that read the build files: what edits files all over the project
+    /// (a rename) waits until it is.</summary>
+    public bool IsWhole => !IsStale && Snapshot is not { IsPartlyOld: true };
+
     /// <summary>Opens the trusted folder with the model kept from the last run when it still stands, else imports it.</summary>
     public async Task<WorkspaceSnapshot?> OpenAsync(CancellationToken cancellationToken = default)
     {

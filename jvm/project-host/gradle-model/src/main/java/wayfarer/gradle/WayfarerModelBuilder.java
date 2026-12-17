@@ -275,7 +275,12 @@ public final class WayfarerModelBuilder implements ToolingModelBuilder {
                 continue;
             }
             List<File> folders = new ArrayList<>();
-            for (File folder : ((SourceDirectorySet) sources).getSrcDirs()) {
+            Set<File> named = new LinkedHashSet<>(((SourceDirectorySet) sources).getSrcDirs());
+            if (language.equals("aspectj")) {
+                // Its plugin compiles the set's Java with the aspects, which may lie there too (Spring's all do).
+                named.addAll(set.getJava().getSrcDirs());
+            }
+            for (File folder : named) {
                 if (folder.isDirectory()) {
                     folders.add(folder.getAbsoluteFile());
                 }

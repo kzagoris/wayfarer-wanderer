@@ -661,7 +661,7 @@ public sealed partial class EditorWindow
         string root = Session?.Root ?? Folder ?? throw new InvalidOperationException(Refusals.NoFolder);
         JsonElement result;
         ProjectSession session = await AgentSessionAsync(say, cancel);
-        if (session.IsStale)
+        if (!session.IsWhole)
         {
             throw new InvalidOperationException("The project model is stale: wait for or retry the import before renaming");
         }
