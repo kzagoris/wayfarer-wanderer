@@ -195,6 +195,7 @@ public sealed class CompilerSettingsTests
     {
         CancellationToken cancel = TestContext.Current.CancellationToken;
         string root = WorkspaceImportTests.Copy("gradle-layouts");
+        File.Delete(Path.Combine(root, "gradle", "gradle-daemon-jvm.properties"));
         string build = Path.Combine(root, "app", "build.gradle.kts");
         // A module of its own: the fixture's ask for JDKs this machine may not have.
         await File.WriteAllTextAsync(Path.Combine(root, "settings.gradle.kts"),
