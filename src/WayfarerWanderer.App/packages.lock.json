@@ -228,43 +228,43 @@
       "passenger.dap": {
         "type": "Project",
         "dependencies": {
-          "Passenger.Core": "[0.5.5, )"
+          "Passenger.Core": "[0.5.7, )"
         }
       },
       "passenger.editor": {
         "type": "Project",
         "dependencies": {
           "Avalonia": "[12.2.1, )",
-          "Passenger.Core": "[0.5.5, )",
-          "Passenger.Text": "[0.5.5, )"
+          "Passenger.Core": "[0.5.7, )",
+          "Passenger.Text": "[0.5.7, )"
         }
       },
       "passenger.terminal": {
         "type": "Project",
         "dependencies": {
           "Avalonia": "[12.2.1, )",
-          "Passenger.Editor": "[0.5.5, )",
+          "Passenger.Editor": "[0.5.7, )",
           "Porta.Pty": "[2.2.5, )"
         }
       },
       "passenger.text": {
         "type": "Project",
         "dependencies": {
-          "Passenger.Core": "[0.5.5, )"
+          "Passenger.Core": "[0.5.7, )"
         }
       },
       "passenger.vcs": {
         "type": "Project",
         "dependencies": {
-          "Passenger.Core": "[0.5.5, )",
-          "Passenger.Text": "[0.5.5, )"
+          "Passenger.Core": "[0.5.7, )",
+          "Passenger.Text": "[0.5.7, )"
         }
       },
       "wayfarerwanderer.jvm": {
         "type": "Project",
         "dependencies": {
-          "Passenger.Core": "[0.5.5, )",
-          "Passenger.Dap": "[0.5.5, )"
+          "Passenger.Core": "[0.5.7, )",
+          "Passenger.Dap": "[0.5.7, )"
         }
       },
       "Avalonia": {
