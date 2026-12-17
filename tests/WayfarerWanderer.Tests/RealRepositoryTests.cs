@@ -151,7 +151,7 @@ public sealed class RealRepositoryTests(ITestOutputHelper said)
             filesWithDiagnostics = java.Diagnostics.Count,
             byMessage = errors.GroupBy(problem => problem.Message, StringComparer.Ordinal).OrderByDescending(group => group.Count()).Take(15)
                 .ToDictionary(group => group.Key, group => group.Count()),
-            list = errors.Take(60).Select(problem => $"{Path.GetRelativePath(root, problem.Path)}:{problem.StartLine + 1}: {problem.Message}").ToArray(),
+            list = errors.Select(problem => $"{Path.GetRelativePath(root, problem.Path)}:{problem.StartLine + 1}: {problem.Message}").ToArray(),
         };
     }
 
