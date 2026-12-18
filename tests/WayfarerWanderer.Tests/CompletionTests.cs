@@ -171,6 +171,7 @@ public sealed class CompletionTests
         try
         {
             await window.OpenWorkspaceAsync(root, cancel);
+            Wait.Imported(window);
             window.OpenSource(Path.Combine(root, "app", "src", "main", "kotlin", "example", "Main.kt"));
             TextDocument document = window.Editor.Document;
             window.Editor.GoTo(new TextPosition(3, document.Snapshot.GetLineText(3).Length));
@@ -235,6 +236,7 @@ public sealed class CompletionTests
         try
         {
             await window.OpenWorkspaceAsync(root, cancel);
+            Wait.Imported(window);
             // On JDK 25 or newer the starter's App is a compact source file directly under src.
             string source = Path.Combine(root, "src", "App.java");
             if (!File.Exists(source))
@@ -329,6 +331,7 @@ public sealed class CompletionTests
         try
         {
             await window.OpenWorkspaceAsync(root, cancel);
+            Wait.Imported(window);
             window.OpenSource(source);
             TextDocument document = window.Editor.Document;
             int line = Enumerable.Range(0, document.Snapshot.LineCount).First(l => document.Snapshot.GetLineText(l).Contains("myScanner", StringComparison.Ordinal)) + 1;

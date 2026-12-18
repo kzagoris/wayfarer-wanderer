@@ -170,6 +170,7 @@ public sealed class SignpostRulesTests
         try
         {
             await window.OpenWorkspaceAsync(root, Cancel);
+            Wait.Imported(window);
             window.OpenSource(source);
             await Wait.UntilAsync(() => Rows(window).Contains("12: 1 usage"), "helper's one usage",
                 () => string.Join(" | ", Rows(window)), TimeSpan.FromMinutes(3));

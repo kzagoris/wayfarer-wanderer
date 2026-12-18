@@ -264,6 +264,7 @@ public sealed class InlayHintTests
         try
         {
             await window.OpenWorkspaceAsync(root, cancel);
+            Wait.Imported(window);
             window.OpenSource(file);
             CodeEditor editor = window.Editor;
             // Both kinds come with nothing typed: the Kotlin server's first answer, given while it still analyses, lacks the
@@ -333,6 +334,7 @@ public sealed class InlayHintTests
         try
         {
             await window.OpenWorkspaceAsync(root, cancel);
+            Wait.Imported(window);
             window.OpenSource(file);
             CodeEditor editor = window.Editor;
             await Until(() => Labels(editor).Contains("left:") && Labels(editor).Contains(": String"), () => "The hints never came: " + string.Join(", ", Labels(editor)));

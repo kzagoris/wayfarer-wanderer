@@ -96,7 +96,7 @@ internal static class TestFolders
 
     private static void DeleteWaiting(string path)
     {
-        TimeSpan limit = Longest * TestRun.TimeScale;
+        TimeSpan limit = Longest * TestRun.CleanupScale;
         long began = Stopwatch.GetTimestamp();
         Exception? refused;
         while (!TryDelete(path, out refused))

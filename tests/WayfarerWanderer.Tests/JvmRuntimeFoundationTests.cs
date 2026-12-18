@@ -6,7 +6,10 @@ using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.Tests;
 
+/// <summary>Its tests run one at a time, after every other: most start a JVM, a build tool or a language server. The trait is
+/// every one's, so <c>--filter "Category!=JVM"</c> runs the suite without them.</summary>
 [CollectionDefinition(Name, DisableParallelization = true)]
+[Trait("Category", "JVM")]
 public sealed class JvmTrustCollection
 {
     public const string Name = "JVM trust";

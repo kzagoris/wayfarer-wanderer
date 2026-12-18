@@ -13,8 +13,9 @@ internal static class TestRun
 {
     private const string Prefix = "wayfarer-run-";
 
-    /// <summary>Lengthens every limit a test waits to (<see cref="Wait"/>) on a slow machine: 2.5 for two and a half times as
-    /// long. It never lengthens how long a passing test takes.</summary>
+    /// <summary>Scales every limit a test waits to (<see cref="Wait"/>): 2.5 for two and a half times as long on a slow machine,
+    /// 0.2 for a fifth where tests are expected to fail, so each says so sooner. It never changes how long a passing test
+    /// takes.</summary>
     public const string TimeScaleVariable = "WAYFARER_TEST_TIME_SCALE";
 
     /// <summary>The run's folder, made the first time it is asked for: new, so never one that another user left under the
@@ -32,6 +33,10 @@ internal static class TestRun
     private static FileStream? held;
 
     public static double TimeScale { get; } = ReadTimeScale();
+
+    /// <summary>The scale of the limits on what a test leaves behind (its windows' close, its folders): never under 1, as a
+    /// run whose waits are cut short still has its windows and servers to stop.</summary>
+    public static double CleanupScale => Math.Max(1, TimeScale);
 
     /// <summary>Takes the run's folder for this process and the programs it starts, before anything reads the state's folder,
     /// whatever state folder the shell that began the run names. A Wayfarer a test started with this assembly as its startup
@@ -135,8 +140,8 @@ internal static class TestRun
         {
             return 1;
         }
-        return double.TryParse(given, NumberStyles.Float, CultureInfo.InvariantCulture, out double scale) && scale is >= 1 and <= 20
+        return double.TryParse(given, NumberStyles.Float, CultureInfo.InvariantCulture, out double scale) && scale is >= 0.1 and <= 20
             ? scale
-            : throw new InvalidOperationException($"{TimeScaleVariable} is \"{given}\": give a number from 1 to 20, such as 2.5");
+            : throw new InvalidOperationException($"{TimeScaleVariable} is \"{given}\": give a number from 0.1 to 20, such as 2.5");
     }
 }

@@ -126,7 +126,7 @@ public sealed class TestsLeaveNothingBehindAttribute : BeforeAfterTestAttribute
         {
             return true;
         }
-        limit *= TestRun.TimeScale;
+        limit *= TestRun.CleanupScale;
         Stopwatch waited = Stopwatch.StartNew();
         DispatcherFrame frame = new();
         DispatcherTimer polling = new(TimeSpan.FromMilliseconds(20), DispatcherPriority.Background, (_, _) =>

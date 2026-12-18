@@ -223,6 +223,7 @@ public sealed class QuickDocTests
         try
         {
             await window.OpenWorkspaceAsync(root, cancel);
+            Wait.Imported(window);
             window.OpenSource(file);
             int at = source.IndexOf("println", StringComparison.Ordinal) + 2;
             window.Editor.GoTo(window.Editor.Document.Snapshot.GetPosition(at));
@@ -275,6 +276,7 @@ public sealed class QuickDocTests
         try
         {
             await window.OpenWorkspaceAsync(root, cancel);
+            Wait.Imported(window);
             window.OpenSource(service);
             int call = window.Editor.Document.Snapshot.ToString().IndexOf("GreetingKt.message", StringComparison.Ordinal) + "GreetingKt.me".Length;
             window.Editor.GoTo(window.Editor.Document.Snapshot.GetPosition(call));

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Avalonia.Threading;
+using WayfarerWanderer.App;
 
 namespace WayfarerWanderer.Tests;
 
@@ -37,6 +38,12 @@ internal static class Wait
             each?.Invoke();
         }
     }
+
+    /// <summary>Fails at once where the folder a window opened was not imported, saying why: no language server will answer for
+    /// it, and a test that then asks one would wait its minutes out. Opening a folder waits for its import.</summary>
+    public static void Imported(EditorWindow window) =>
+        Assert.True(window.Session?.Snapshot is not null,
+            $"The folder was not imported: {window.ImportBannerTitle.Text} / {window.ImportBannerText.Text}\n{string.Join("\n", window.BuildTool.Output)}");
 
     /// <summary>Time that must pass for what the test checks over it (that nothing happens), never for something to happen.</summary>
     public static async Task ForAsync(TimeSpan time, string why, CancellationToken? cancel = null)
