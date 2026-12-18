@@ -139,7 +139,7 @@ public sealed partial class EditorWindow
     {
         UiThread.Check();
         ToolDock.ShowBehind(ToolWindowIds.Build);
-        lastLaunchDebugs = false;
+        lastLaunch = LaunchMode.Run;
         Task<ProcessResult> running = session.RunSavedGradleTaskAsync(configuration.Task, configuration.Arguments, $"Running {configuration.Name}…");
         UpdateToolbar();
         _ = running.ContinueWith(_ => UiThread.Post(UpdateToolbar), TaskScheduler.Default);
@@ -151,7 +151,7 @@ public sealed partial class EditorWindow
     {
         UiThread.Check();
         ToolDock.ShowBehind(RunStartWindow(session, configuration));
-        lastLaunchDebugs = false;
+        lastLaunch = LaunchMode.Run;
         RunTool.Console.Reset();
         Task<ProcessResult> running = session.RunAsync(configuration);
         UpdateToolbar();
@@ -164,7 +164,7 @@ public sealed partial class EditorWindow
     {
         UiThread.Check();
         ToolDock.ShowBehind(ToolWindowIds.Debug);
-        lastLaunchDebugs = true;
+        lastLaunch = LaunchMode.Debug;
         DebugTool.Console.Reset();
         Task running = session.DebugAsync(configuration, useGiven: true);
         UpdateToolbar();

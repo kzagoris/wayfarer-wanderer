@@ -778,7 +778,7 @@ public sealed partial class EditorWindow
             DebugTool.Status = unsaved;
             return;
         }
-        lastLaunchDebugs = true;
+        lastLaunch = LaunchMode.Debug;
         DebugTool.Console.Reset();
         UnawaitedWork.Observe(DebugAsync(session, configuration));
     }

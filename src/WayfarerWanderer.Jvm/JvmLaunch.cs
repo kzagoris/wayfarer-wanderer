@@ -419,9 +419,11 @@ public sealed class WrapperJvmLaunchAdapter : IJvmLaunchAdapter
     /// main class, source set, arguments, VM options (the Spring profile among them), environment and working folder
     /// handed to <c>run.gradle</c> as one Base64 property. The configuration cache is off for it: the task reads that
     /// property, and its standard input is the console's.</summary>
-    private static ProcessStartInfo GradleRun(WorkspaceSnapshot snapshot, JvmModule module, JvmLaunchConfiguration configuration)
+    /// <param name="ahead">JVM options of Wayfarer's own ahead of the configuration's (the profiler's recording).</param>
+    internal static ProcessStartInfo GradleRun(WorkspaceSnapshot snapshot, JvmModule module, JvmLaunchConfiguration configuration,
+        IReadOnlyList<string>? ahead = null)
     {
-        List<string> jvmArgs = [.. configuration.VmOptions];
+        List<string> jvmArgs = [.. ahead ?? [], .. configuration.VmOptions];
         if (configuration.Profile.Length > 0)
         {
             jvmArgs.Add("-Dspring.profiles.active=" + configuration.Profile);

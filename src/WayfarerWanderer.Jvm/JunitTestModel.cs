@@ -422,9 +422,16 @@ public sealed class TestInvocation
 
     /// <summary>The build request that runs this invocation's tests. With <paramref name="debugPort"/>, the test JVM
     /// starts suspended waiting for a debugger on that loopback port: Maven's surefire debug agent (one fork, so the
-    /// port is sure), or Gradle's test task debug options through <c>test-reports.gradle</c>.</summary>
-    public JvmBuildRequest BuildRequest(string task = "test", int? debugPort = null)
+    /// port is sure), or Gradle's test task debug options through <c>test-reports.gradle</c>. With
+    /// <paramref name="profiling"/>, the selected module's test task runs in one fork started with those JVM options too, beside the
+    /// build's own: Surefire adds <c>maven.surefire.debug</c> to the <c>argLine</c> it has, where setting
+    /// <c>argLine</c> here would replace the project's or be ignored for it.</summary>
+    public JvmBuildRequest BuildRequest(string task = "test", int? debugPort = null, IReadOnlyList<string>? profiling = null)
     {
+        if (debugPort is not null && profiling is not null)
+        {
+            throw new ArgumentException("Tests are debugged or profiled, not both at once.", nameof(profiling));
+        }
         List<string> arguments = [.. Selector.Arguments()];
         if (Selector.BuildSystem == JvmBuildSystem.Gradle)
         {
@@ -433,6 +440,13 @@ public sealed class TestInvocation
             if (debugPort is int gradlePort)
             {
                 arguments.Add("-Dwayfarer.testDebugPort=" + gradlePort);
+            }
+            if (profiling is not null)
+            {
+                arguments.Add("-Dwayfarer.testJvmArgs=" + System.Buffers.Text.Base64Url.EncodeToString(
+                    System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(profiling)));
+                // Never another test task that this one depends on.
+                arguments.Add("-Dwayfarer.testTask=" + GradleJvmBuildAdapter.TaskPath(Selector.Module is "" or "." ? ":" : Selector.Module, task));
             }
         }
         else
@@ -450,6 +464,12 @@ public sealed class TestInvocation
                 // Wayfarer attaches to; a fresh fork per class would suspend again with nobody to attach.
                 arguments.Add("-DreuseForks=true");
             }
+            if (profiling is not null)
+            {
+                arguments.Add("-Dmaven.surefire.debug=" + string.Join(' ', profiling.Select(SurefireQuoted)));
+                arguments.Add("-DforkCount=1");
+                arguments.Add("-DreuseForks=true");
+            }
         }
         return new JvmBuildRequest(
             WorkspaceRoot,
@@ -457,6 +477,12 @@ public sealed class TestInvocation
             task,
             arguments);
     }
+
+    /// <summary>A JVM option as Surefire splits a line of them: whole in the quotes it does not hold.</summary>
+    private static string SurefireQuoted(string option) =>
+        !option.Contains('\'') ? $"'{option}'"
+        : !option.Contains('"') ? $"\"{option}\""
+        : throw new Profiling.ProfilerFailure($"Maven cannot be given a JVM option that holds both kinds of quotes: {option}");
 
     public void Delete()
     {

@@ -92,6 +92,46 @@ public sealed class LaunchConfigurationStore : ILaunchConfigurationStore
         return configurations;
     }
 
+    private readonly Lock foundGate = new();
+    private (string Stamp, IReadOnlyList<JvmLaunchConfiguration> Saved) found = ("", []);
+
+    /// <summary>The configuration saved for a main class, as <see cref="ListAsync"/> would have it first, for what is asked
+    /// again and again of the window's thread: the files are read only where one changed, and one that does not read is
+    /// none.</summary>
+    public JvmLaunchConfiguration? Find(string module, string mainClass)
+    {
+        lock (foundGate)
+        {
+            try
+            {
+                FileInfo[] files = Directory.Exists(root)
+                    ? [.. new DirectoryInfo(root).EnumerateFiles("*.json").OrderBy(file => file.FullName, StringComparer.Ordinal)] : [];
+                string stamp = string.Join('\n', files.Select(file => $"{file.Name}/{file.LastWriteTimeUtc.Ticks}/{file.Length}"));
+                if (stamp != found.Stamp)
+                {
+                    found = (stamp, [.. files.Select(Read).OfType<JvmLaunchConfiguration>()]);
+                }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                // Being written: asked again soon.
+            }
+            return found.Saved.FirstOrDefault(item => item.MainClass == mainClass && item.Module == module);
+        }
+
+        static JvmLaunchConfiguration? Read(FileInfo file)
+        {
+            try
+            {
+                return JsonSerializer.Deserialize<JvmLaunchConfiguration>(File.ReadAllText(file.FullName), JsonOptions);
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
+        }
+    }
+
     public Task DeleteAsync(string id, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();

@@ -9,6 +9,8 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Passenger.Core;
 using WayfarerWanderer.App.Shell.ToolWindows;
 using WayfarerWanderer.Jvm.Profiling;
@@ -25,6 +27,22 @@ public enum ProfilerPage
     Gc,
     Events,
     Snapshots,
+}
+
+/// <summary>A recording under way as the profiler's bar shows it, and why each action on it is not to be had, or null.</summary>
+public sealed record LiveRecording(string Target, JvmProfilingPreset Preset, JvmRecordingOwnership Ownership, JvmRecordingState State,
+    bool IsReady, Func<TimeSpan> Elapsed, Func<JvmRecordingAction, string?> WhyNot)
+{
+    /// <summary>The recording as it stands; null once nothing is left to do with it: it ended, and no program it was of runs
+    /// that could be stopped here.</summary>
+    public static LiveRecording? Of(JvmProfilingSession? session)
+    {
+        if (session is null || session.State is var state && JvmRecordingLifecycle.IsTerminal(state) && session.WhyNot(JvmRecordingAction.StopProgram) is not null)
+        {
+            return null;
+        }
+        return new LiveRecording(session.Target, session.Preset, session.Ownership, state, session.IsReady, () => session.Elapsed, session.WhyNot);
+    }
 }
 
 /// <summary>The profiler: open a recording, pick a series, and read it as a call tree, hot spots, a flame graph,
@@ -47,6 +65,15 @@ public sealed class ProfilerView : DockPanel
     private readonly CheckBox libraries = new() { Content = "Hide library frames" };
     private readonly CheckBox recursion = new() { Content = "Fold recursion" };
     private readonly TextBlock status = new() { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, Classes = { StyleClasses.Muted } };
+    private readonly TextBlock liveState = new() { VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeight.SemiBold };
+    private readonly TextBlock liveTarget = new() { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly Button getSnapshot = new() { Content = "Get Snapshot" };
+    private readonly Button stopProfiling = new() { Content = "Stop Profiling" };
+    private readonly Button stopProgram = new() { Content = "Stop Program" };
+    private readonly Button detach = new() { Content = "Detach" };
+    private readonly Control liveBar;
+    private readonly DispatcherTimer liveTime = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    private LiveRecording? live;
     private readonly Timeline timeline = new();
     private readonly ToolTabs.Strip<ProfilerPage> tabs = new();
     private readonly TextBox callFilter = SearchBox.Finding("Filter call tree");
@@ -154,12 +181,27 @@ public sealed class ProfilerView : DockPanel
         }
         ToolFlow.SetFills(status, new ToolLayout.Fills(160));
         Control bar = ToolBars.Top(new ToolFlow { Spacing = Gaps.Normal, Margin = new Thickness(Gaps.Tight, Gaps.Hair), Children = { open, metric, libraries, recursion, status } });
+        liveBar = ToolBars.Top(new ToolFlow { Spacing = Gaps.Normal, Margin = new Thickness(Gaps.Tight, Gaps.Hair), Children = { liveState, getSnapshot, stopProfiling, stopProgram, detach, liveTarget } });
+        ToolFlow.SetFills(liveTarget, new ToolLayout.Fills(160));
+        AutomationProperties.SetName(liveState, "Recording state");
+        AutomationProperties.SetName(liveTarget, "Recorded program");
+        foreach ((Button button, JvmRecordingAction action) in LiveButtons)
+        {
+            ToolTip.SetShowOnDisabled(button, true);
+            button.Click += (_, _) => RecordingActionRequested?.Invoke(this, action);
+        }
+        liveTime.Tick += (_, _) => ShowLiveTime();
         SetDock(timeline, Dock.Top);
         Children.Add(bar);
+        Children.Add(liveBar);
         Children.Add(timeline);
         Children.Add(body);
+        ShowLive(null);
         Show(null);
     }
+
+    /// <summary>An action on the recording under way was asked for.</summary>
+    public event EventHandler<JvmRecordingAction>? RecordingActionRequested;
 
     public event EventHandler? OpenSnapshotRequested;
 
@@ -223,6 +265,57 @@ public sealed class ProfilerView : DockPanel
         Update();
     }
 
+    /// <summary>The recording under way, in a bar of its own over whatever snapshot is shown; none takes the bar away. Each
+    /// action shows as the recording's state allows it: Stop Program for a program started here, Detach for one attached to.</summary>
+    public void ShowLive(LiveRecording? recording)
+    {
+        live = recording;
+        liveBar.IsVisible = recording is not null;
+        FollowLiveTime();
+        if (recording is null)
+        {
+            return;
+        }
+        liveState.Text = recording.State switch
+        {
+            JvmRecordingState.Recording => recording.IsReady ? "Recording" : "Starting",
+            JvmRecordingState.Snapshotting => "Writing snapshot",
+            JvmRecordingState.StoppingProfiling => "Stopping recording",
+            JvmRecordingState.StoppingProgram => "Stopping program",
+            JvmRecordingState.Detaching => "Detaching",
+            _ => "Recording stopped",
+        };
+        foreach ((Button button, JvmRecordingAction action) in LiveButtons)
+        {
+            string? why = recording.WhyNot(action);
+            button.IsEnabled = why is null;
+            ToolTip.SetTip(button, why);
+        }
+        stopProgram.IsVisible = recording.Ownership == JvmRecordingOwnership.Launched;
+        detach.IsVisible = recording.Ownership == JvmRecordingOwnership.Attached;
+        ShowLiveTime();
+    }
+
+    internal LiveRecording? Live => live;
+
+    private (Button Button, JvmRecordingAction Action)[] LiveButtons =>
+        [(getSnapshot, JvmRecordingAction.GetSnapshot), (stopProfiling, JvmRecordingAction.StopProfiling), (stopProgram, JvmRecordingAction.StopProgram), (detach, JvmRecordingAction.Detach)];
+
+    private void ShowLiveTime()
+    {
+        if (live is { } recording)
+        {
+            TimeSpan time = recording.Elapsed();
+            string elapsed = time.TotalHours >= 1 ? time.ToString(@"h\:mm\:ss", CultureInfo.InvariantCulture) : time.ToString(@"m\:ss", CultureInfo.InvariantCulture);
+            liveTarget.Text = $"{elapsed}  ·  {recording.Target}  ·  {JvmProfilingPresets.Label(recording.Preset)}";
+            ToolTip.SetTip(liveTarget, liveTarget.Text);
+        }
+    }
+
+    /// <summary>The time is counted only while there is one to count and the window is seen.</summary>
+    private void FollowLiveTime() =>
+        liveTime.IsEnabled = live is { } recording && !JvmRecordingLifecycle.IsTerminal(recording.State) && this.IsAttachedToVisualTree();
+
     /// <summary>Says why no recording is shown, in the place of one.</summary>
     public void ShowMessage(string message)
     {
@@ -264,6 +357,7 @@ public sealed class ProfilerView : DockPanel
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
+        liveTime.Stop();
         bool gaveUp = viewing.Cancel();
         gaveUp |= filtering.Cancel();
         gaveUp |= detailing.Cancel();
@@ -274,6 +368,8 @@ public sealed class ProfilerView : DockPanel
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
+        FollowLiveTime();
+        ShowLiveTime();
         if (owed)
         {
             owed = false;

@@ -92,14 +92,25 @@ public static class JvmRecordingLifecycle
     public static string Name(string id)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        return IsId(id) ? Prefix + id : throw new ArgumentException("A recording id is ASCII letters, digits, '-' and '_' only.", nameof(id));
+    }
+
+    /// <summary>Whether a name is one <see cref="Name"/> makes.</summary>
+    public static bool IsName(string? name) =>
+        name is not null && name.StartsWith(Prefix, StringComparison.Ordinal) && IsId(name.AsSpan(Prefix.Length));
+
+    private const string Prefix = "wayfarer-";
+
+    private static bool IsId(ReadOnlySpan<char> id)
+    {
         foreach (char c in id)
         {
-            if (c is not ((>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9') or '-' or '_'))
+            if (!char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_'))
             {
-                throw new ArgumentException("A recording id is ASCII letters, digits, '-' and '_' only.", nameof(id));
+                return false;
             }
         }
-        return "wayfarer-" + id;
+        return id.Length > 0;
     }
 
     /// <summary>Whether the recording accepts no further action.</summary>

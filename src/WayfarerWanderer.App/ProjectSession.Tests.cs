@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using WayfarerWanderer.Jvm;
+using WayfarerWanderer.Jvm.Profiling;
 
 namespace WayfarerWanderer.App;
 
@@ -121,34 +122,56 @@ public sealed partial class ProjectSession
 
     /// <summary>Runs the tests <paramref name="selector"/> selects, reporting each suite's cases through
     /// <paramref name="onProgress"/> as its report lands (and in the Tests window), and the whole run at the end.</summary>
-    public async Task<TestRunResult> RunTestsAsync(
+    public Task<TestRunResult> RunTestsAsync(
         TestSelector selector,
         Action<IReadOnlyList<JunitCase>>? onProgress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        RunTestsAsync(selector, onProgress, null, cancellationToken);
+
+    /// <summary>Runs tests, with the profiler in their one JVM where <paramref name="profile"/> says how much it samples.</summary>
+    private async Task<TestRunResult> RunTestsAsync(
+        TestSelector selector,
+        Action<IReadOnlyList<JunitCase>>? onProgress,
+        ProfilerReservation? profile,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(selector);
         WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(cancellationToken);
+        if (profile is not null && JvmProfilingLaunch.WhyNotTests(snapshot, selector) is { } refused)
+        {
+            throw new ProfilerFailure(refused + ".");
+        }
         TestInvocation invocation = new(Path.Combine(Root, ".wayfarer", "test-results"), Root, selector,
             [.. snapshot.Modules.Select(module => (module.Id, module.Root))]);
         invocation.Prepare();
-        JvmBuildRequest request = invocation.BuildRequest();
-        // A module's tests alone: a Gradle root project's `test --tests X` would otherwise run in every subproject, and
-        // fail in each where the filter matches nothing.
-        request = request with { Module = request.Module.Length == 0 ? request.Module : JvmBuild.ModuleOnly(snapshot, request.Module) };
         CancellationTokenSource running = BeginOperation(cancellationToken);
-        testRunActive = true;
-        LastTestSelector = selector;
-        OnUi(() => TestWindow.Reset());
         ProcessResult process;
         bool cancelled = false;
+        ProfiledTests? profiled = null;
         Task<ProcessResult>? buildTask = null;
         try
         {
+            if (profile is not null)
+            {
+                profiled = ProfileTests(snapshot, selector, profile.Preset);
+            }
+            JvmBuildRequest request = invocation.BuildRequest(profiling: profiled?.JvmArguments);
+            // A module's tests alone: a Gradle root project's `test --tests X` would otherwise run in every subproject, and
+            // fail in each where the filter matches nothing.
+            request = request with { Module = request.Module.Length == 0 ? request.Module : JvmBuild.ModuleOnly(snapshot, request.Module) };
+            testRunActive = true;
+            LastTestSelector = selector;
+            OnUi(() => TestWindow.Reset());
+            // A profiled run's build is ended by its recording's end, so the recording is written while its JVM runs.
             buildTask = build.RunAsync(
                 snapshot,
                 request,
                 output => OnUi(() => BuildWindow.Append(output.Line)),
-                running.Token);
+                profiled?.Build.Token ?? running.Token);
+            if (profiled is not null)
+            {
+                FollowProfiled(profiled, buildTask, profile!);
+            }
             IReadOnlyList<JunitCase> progress = [];
             while (!buildTask.IsCompleted)
             {
@@ -181,6 +204,11 @@ public sealed partial class ProjectSession
                 IReadOnlyList<JunitCase> shown = available;
                 OnUi(() => TestWindow.ShowProgress(shown));
             }
+            if (profiled is not null && running.IsCancellationRequested)
+            {
+                await EndProfiledAsync(profiled, running.Token);
+                running.Token.ThrowIfCancellationRequested();
+            }
             process = await buildTask;
         }
         catch (OperationCanceledException)
@@ -190,18 +218,32 @@ public sealed partial class ProjectSession
         }
         finally
         {
-            // The build is awaited to its end before the operation is released, cancelled or not, so nothing is
-            // left running (or writing reports) under the next command.
-            if (buildTask is not null)
+            try
             {
-                try { await buildTask; } catch (Exception) { }
+                if (profiled is not null)
+                {
+                    await EndProfiledAsync(profiled, running.Token);
+                }
+                // The build is awaited to its end before the operation is released, cancelled or not, so nothing is
+                // left running (or writing reports) under the next command. A profiled one had its limit above.
+                else if (buildTask is not null)
+                {
+                    try { await buildTask; } catch (Exception) { }
+                }
+                if (cancelled)
+                {
+                    PublishTestResult(invocation.Complete(-1, wasCancelled: true));
+                }
             }
-            if (cancelled)
+            finally
             {
-                PublishTestResult(invocation.Complete(-1, wasCancelled: true));
+                if (buildTask is null or { IsCompleted: true })
+                {
+                    profiled?.Build.Dispose();
+                }
+                testRunActive = false;
+                EndOperation(running);
             }
-            testRunActive = false;
-            EndOperation(running);
         }
         TestRunResult result = invocation.Complete(process.ExitCode, cancelled);
         PublishTestResult(result);

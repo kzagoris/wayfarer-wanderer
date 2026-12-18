@@ -98,6 +98,10 @@ public sealed partial class JvmDebugSession : IAsyncDisposable
     /// <summary>The target's exit code, once it has ended on its own.</summary>
     public int? ExitCode { get; private set; }
 
+    /// <summary>The process id of the JVM this session launched, while it runs; null for one it attached to, whose JDWP
+    /// socket does not say which process answers it.</summary>
+    public int? LocalProcessId => target is { Exited.IsCompleted: false } launched ? launched.ProcessId : null;
+
     /// <summary>Whether this session attached to an already-running JVM over JDWP rather than launching one.</summary>
     public bool IsAttached { get; private set; }
 

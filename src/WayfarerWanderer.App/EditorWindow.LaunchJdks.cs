@@ -44,7 +44,9 @@ public sealed partial class EditorWindow
 
     /// <summary>Run: saves modified files, then runs the current main class on its saved configuration's JDK, or shows the
     /// banner when that JDK is missing.</summary>
-    public async Task RunCurrentAsync()
+    public Task RunCurrentAsync() => RunCurrentAsync(LaunchMode.Run);
+
+    private async Task RunCurrentAsync(LaunchMode mode)
     {
         if (Session is not { } session || await CurrentLaunchAsync() is not { } configuration)
         {
@@ -67,14 +69,26 @@ public sealed partial class EditorWindow
             BuildTool.AppendError(unsaved);
             return;
         }
-        await RunLaunchAsync(session, configuration);
+        await RunLaunchAsync(session, configuration, mode);
     }
 
-    private async Task RunLaunchAsync(ProjectSession session, JvmLaunchConfiguration configuration)
+    private async Task RunLaunchAsync(ProjectSession session, JvmLaunchConfiguration configuration, LaunchMode mode)
     {
         string startWindow = RunStartWindow(session, configuration);
         ToolDock.ShowBehind(startWindow);
-        ProcessResult result = await session.RunAsync(configuration);
+        ProcessResult? result = null;
+        if (mode == LaunchMode.Profile)
+        {
+            await ProfileOrSayAsync(async () => result = await session.ProfileAsync(configuration));
+        }
+        else
+        {
+            result = await session.RunAsync(configuration);
+        }
+        if (result is null)
+        {
+            return;
+        }
         if (startWindow != ToolWindowIds.Build && result.ExitCode != 0 && result.Output.Count > 0)
         {
             ToolDock.ShowBehind(ToolWindowIds.Build);

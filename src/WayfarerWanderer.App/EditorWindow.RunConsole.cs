@@ -13,7 +13,9 @@ namespace WayfarerWanderer.App;
 public sealed partial class EditorWindow
 {
     /// <summary>How the last program was started, so Rerun starts it so again: null before any.</summary>
-    private bool? lastLaunchDebugs;
+    private LaunchMode? lastLaunch;
+
+    internal LaunchMode? LastLaunch => lastLaunch;
 
     private RunToolWindow? runTool;
 
@@ -84,28 +86,53 @@ public sealed partial class EditorWindow
     {
         Actions.Add(new EditorAction(EditorActions.Pause, "Pause Program", () => Session is { IsDebugging: true, IsPaused: false },
             () => UnawaitedWork.Observe(Session!.PauseAsync())));
-        Actions.Add(new EditorAction(EditorActions.Rerun, "Rerun", () => Session is not null && lastLaunchDebugs is not null,
+        Actions.Add(new EditorAction(EditorActions.Rerun, "Rerun", () => Session is not null && lastLaunch is not null,
             () => UnawaitedWork.Observe(RerunAsync())));
     }
 
-    /// <summary>Rerun: the running program stopped, then started again as it was, run or debugged.</summary>
+    /// <summary>Rerun: the running program stopped, then started again as it was: run, debugged or profiled.</summary>
     private async Task RerunAsync()
     {
-        if (Session is not { } session || lastLaunchDebugs is not { } debugs) return;
+        if (Session is not { } session || lastLaunch is not { } mode) return;
         if (!session.IsTrusted)
         {
-            await EnsureTrustedAndRunAsync(debugs ? "debug" : "run", debugs ? "Debug" : "Run", () =>
-            {
-                if (debugs) DebugCurrent();
-                else RunCurrent();
-            });
+            await EnsureTrustedAndRunAsync(VerbOf(mode), mode.ToString(), () => StartCurrent(mode));
             return;
         }
         if (session.IsRunning) await session.CancelAsync();
         if (Session != session) return;
-        if (debugs) DebugCurrent();
-        else RunCurrent();
+        if (session.IsProfiledWorkRunning)
+        {
+            StatusText = "The profiled program did not stop, so it was not started again.";
+            return;
+        }
+        StartCurrent(mode);
     }
+
+    /// <summary>Starts the current launch target as the toolbar's Run, Debug or Profile does.</summary>
+    private void StartCurrent(LaunchMode mode)
+    {
+        switch (mode)
+        {
+            case LaunchMode.Debug:
+                DebugCurrent();
+                break;
+            case LaunchMode.Profile:
+                ProfileCurrent();
+                break;
+            default:
+                RunCurrent();
+                break;
+        }
+    }
+
+    /// <summary>What a mode does, as the trust question says it.</summary>
+    private static string VerbOf(LaunchMode mode) => mode switch
+    {
+        LaunchMode.Debug => "debug",
+        LaunchMode.Profile => "profile",
+        _ => "run",
+    };
 
     /// <summary>The session's own events: a stop marks its line, and running on takes the mark away.</summary>
     private void FollowDebugSession(ProjectSession session)

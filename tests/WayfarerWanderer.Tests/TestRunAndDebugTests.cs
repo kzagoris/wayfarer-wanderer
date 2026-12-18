@@ -872,7 +872,7 @@ public sealed class TestRunAndDebugTests
             Assert.Equal(GutterAnswer.Taken, answer);
             Assert.NotNull(window.RunMarkMenu);
             string[] headers = [.. window.RunMarkMenu!.Items.OfType<MenuItem>().Select(item => item.Header?.ToString() ?? string.Empty)];
-            Assert.Equal(["Run 'AppTest.greets()'", "Debug 'AppTest.greets()'"], headers);
+            Assert.Equal(["Run 'AppTest.greets()'", "Debug 'AppTest.greets()'", "Profile 'AppTest.greets()'"], headers);
 
             // Run/Debug at the caret names the test method it stands in.
             window.Editor.GoTo(new TextPosition(10, 0));

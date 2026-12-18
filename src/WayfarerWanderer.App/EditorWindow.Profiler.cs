@@ -7,7 +7,6 @@ using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Docking;
 using WayfarerWanderer.App.Shell.Navigation;
 using WayfarerWanderer.App.Shell.Profiling;
-using WayfarerWanderer.App.Shell.State;
 using WayfarerWanderer.App.Shell.ToolWindows;
 using WayfarerWanderer.Jvm;
 using WayfarerWanderer.Jvm.Profiling;
@@ -40,6 +39,7 @@ public sealed partial class EditorWindow
         {
             Words = ["Open Profile Snapshot", "jfr"],
         });
+        AddProfileActions();
         Closed += (_, _) =>
         {
             readingProfile.Cancel();
@@ -52,6 +52,9 @@ public sealed partial class EditorWindow
         ProfilerView view = new() { RecordingsFolder = OwnedRecordings };
         view.OpenSnapshotRequested += (_, _) => UnawaitedWork.Observe(OpenProfileSnapshotAsync());
         view.SnapshotChosen += (_, path) => UnawaitedWork.Observe(OpenProfileSnapshotAsync(path));
+        view.RecordingActionRequested += (_, action) => UnawaitedWork.Observe(ActOnRecordingAsync(action));
+        view.ShowLive(LiveRecording.Of(Session?.Profiling));
+        profilerMade = view;
         view.OpenMethodRequested += (_, request) => UnawaitedWork.Observe(OpenProfiledAsync(request));
         return view;
     }
@@ -103,7 +106,7 @@ public sealed partial class EditorWindow
 
     /// <summary>The folder of the recordings Wayfarer made for the open project, once it has made one.</summary>
     private string? OwnedRecordings() =>
-        Session is { } open && EditorApplication.State is { } state ? Snapshots.FindOwned(ProjectState.FolderOf(state.Root, open.Root)) : null;
+        Session is { } open ? Snapshots.FindOwned(open.ProfilerState) : null;
 
     /// <summary>Opens a profiled method's source at its line. The newest method asked for is the one opened, and none is
     /// once another folder is open.</summary>

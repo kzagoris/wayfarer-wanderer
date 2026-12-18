@@ -234,11 +234,20 @@ public sealed partial class EditorWindow
     {
         ContextMenu menu = new();
         MenuItem run = new() { Header = $"Run '{mark.Label}'" };
-        run.Click += (_, _) => RunOrDebugMark(mark, debug: false);
+        run.Click += (_, _) => StartMark(mark, LaunchMode.Run);
         MenuItem debug = new() { Header = $"Debug '{mark.Label}'" };
-        debug.Click += (_, _) => RunOrDebugMark(mark, debug: true);
+        debug.Click += (_, _) => StartMark(mark, LaunchMode.Debug);
+        MenuItem profile = new() { Header = $"Profile '{mark.Label}'" };
+        profile.Click += (_, _) => StartMark(mark, LaunchMode.Profile);
+        if ((WhyNotProfile() ?? (Session?.Snapshot is { } snapshot ? WhyNotProfileTarget(snapshot, TargetForMark(snapshot, mark)) : null)) is { } refused)
+        {
+            profile.IsEnabled = false;
+            ToolTip.SetTip(profile, refused);
+            ToolTip.SetShowOnDisabled(profile, true);
+        }
         menu.Items.Add(run);
         menu.Items.Add(debug);
+        menu.Items.Add(profile);
         menu.Closed += (_, _) => RunMarkMenu = null;
         RunMarkMenu = menu;
         menu.PlacementTarget = Editor;
@@ -490,7 +499,7 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        RunOrDebugTarget(debug: false, new TestCaretTarget(selector, null, selector.Module, null));
+        StartTarget(LaunchMode.Run, new TestCaretTarget(selector, null, selector.Module, null));
     }
 
     /// <summary>Rerun Failed Tests: every method that failed in the last run, as one multi-target selector per module.</summary>
@@ -517,7 +526,7 @@ public sealed partial class EditorWindow
                 .GroupBy(test => (test.ClassName, MethodName: test.BaseMethodName))
                 .Select(each => new TestTarget(each.Key.ClassName, each.Key.MethodName))];
             TestSelector selector = TestSelector.ForTargets(snapshot.BuildSystem, only.Key, targets);
-            await RunOrDebugTargetAsync(debug: false, new TestCaretTarget(selector, null, only.Key, null));
+            await StartTargetAsync(LaunchMode.Run, new TestCaretTarget(selector, null, only.Key, null));
             return;
         }
         List<JunitCase> combined = [];
@@ -534,7 +543,7 @@ public sealed partial class EditorWindow
             lastSelector = selector;
             try
             {
-                await RunOrDebugTargetAsync(debug: false, new TestCaretTarget(selector, null, group.Key, null));
+                await StartTargetAsync(LaunchMode.Run, new TestCaretTarget(selector, null, group.Key, null));
             }
             catch (OperationCanceledException)
             {
@@ -569,7 +578,7 @@ public sealed partial class EditorWindow
             return;
         }
         TestSelector selector = TestSelector.ForModule(snapshot.BuildSystem, string.Empty);
-        RunOrDebugTarget(debug: false, new TestCaretTarget(selector, null, string.Empty, null));
+        StartTarget(LaunchMode.Run, new TestCaretTarget(selector, null, string.Empty, null));
     }
 
     private void StopTestsNow()
@@ -698,28 +707,28 @@ public sealed partial class EditorWindow
             () => Diffs.ForFile("Actual", diff, mine, null, ("Expected", "Actual"), leftPath, rightPath, null)));
     }
 
-    private void RunOrDebugMark(RunMark mark, bool debug)
+    private void StartMark(RunMark mark, LaunchMode mode)
     {
         if (Session?.Snapshot is not { } snapshot)
         {
             return;
         }
         TestCaretTarget? target = TargetForMark(snapshot, mark);
-        RunOrDebugTarget(debug, target);
+        StartTarget(mode, target);
     }
 
-    private void RunOrDebugTarget(bool debug, TestCaretTarget? target)
+    private void StartTarget(LaunchMode mode, TestCaretTarget? target)
     {
         if (Session is { IsTrusted: false })
         {
-            UnawaitedWork.Observe(EnsureTrustedAndRunAsync(debug ? "debug tests" : "run tests",
-                debug ? "Debug Tests" : "Run Tests", () => RunOrDebugTarget(debug, target)));
+            UnawaitedWork.Observe(EnsureTrustedAndRunAsync(VerbOf(mode) + " tests",
+                $"{mode} Tests", () => StartTarget(mode, target)));
             return;
         }
-        UnawaitedWork.Observe(RunOrDebugTargetAsync(debug, target));
+        UnawaitedWork.Observe(StartTargetAsync(mode, target));
     }
 
-    private async Task RunOrDebugTargetAsync(bool debug, TestCaretTarget? target)
+    private async Task StartTargetAsync(LaunchMode mode, TestCaretTarget? target)
     {
         if (Session is not { } session || session.Snapshot is not { } snapshot || target is null)
         {
@@ -734,7 +743,7 @@ public sealed partial class EditorWindow
         }
         if (target.MainClass is { } mainClass)
         {
-            await RunMainTargetAsync(session, snapshot, target, mainClass, debug);
+            await RunMainTargetAsync(session, snapshot, target, mainClass, mode);
             return;
         }
         if (snapshot.BuildSystem == JvmBuildSystem.Idea)
@@ -742,10 +751,14 @@ public sealed partial class EditorWindow
             StatusText = "IntelliJ projects have no Maven or Gradle JUnit runner";
             return;
         }
-        ToolDock.ShowBehind(debug ? ToolWindowIds.Debug : ToolWindowIds.Tests);
-        if (debug)
+        ToolDock.ShowBehind(mode == LaunchMode.Debug ? ToolWindowIds.Debug : ToolWindowIds.Tests);
+        if (mode == LaunchMode.Debug)
         {
             await session.DebugTestAsync(target.Selector!);
+        }
+        else if (mode == LaunchMode.Profile)
+        {
+            await ProfileOrSayAsync(() => session.ProfileTestsAsync(target.Selector!));
         }
         else
         {
@@ -753,9 +766,9 @@ public sealed partial class EditorWindow
         }
     }
 
-    /// <summary>Runs (or debugs) a <c>main</c> target: the saved configuration for its class, else one made for it
+    /// <summary>Runs (or debugs, or profiles) a <c>main</c> target: the saved configuration for its class, else one made for it
     /// named as IntelliJ names it (the class's own name) and saved.</summary>
-    private async Task RunMainTargetAsync(ProjectSession session, WorkspaceSnapshot snapshot, TestCaretTarget target, string mainClass, bool debug)
+    private async Task RunMainTargetAsync(ProjectSession session, WorkspaceSnapshot snapshot, TestCaretTarget target, string mainClass, LaunchMode mode)
     {
         JvmModule? module = snapshot.Module(target.ModuleId)
             ?? snapshot.Modules.FirstOrDefault(candidate => candidate.MainClasses.Any(main => main.ClassName == mainClass));
@@ -782,17 +795,16 @@ public sealed partial class EditorWindow
             }
             return;
         }
-        if (debug)
+        lastLaunch = mode;
+        if (mode == LaunchMode.Debug)
         {
-            lastLaunchDebugs = true;
             ToolDock.ShowBehind(ToolWindowIds.Debug);
             DebugTool.Console.Reset();
             await session.DebugAsync(configuration);
         }
         else
         {
-            lastLaunchDebugs = false;
-            await RunLaunchAsync(session, configuration);
+            await RunLaunchAsync(session, configuration, mode);
         }
     }
 

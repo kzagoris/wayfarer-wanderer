@@ -171,6 +171,8 @@ public sealed class ProgramConsole : DockPanel, IJvmProgramHost
 
         public Task<int> Exited => exited.Task;
 
+        public int? ProcessId => id;
+
         public void Adopted(int processId)
         {
             id = processId;
@@ -196,7 +198,14 @@ public sealed class ProgramConsole : DockPanel, IJvmProgramHost
         public async ValueTask DisposeAsync()
         {
             Stop();
-            await exited.Task.ConfigureAwait(false);
+            try
+            {
+                await exited.Task.WaitAsync(IJvmProgram.EndLimit).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                throw IJvmProgram.DidNotEnd(id);
+            }
         }
     }
 }

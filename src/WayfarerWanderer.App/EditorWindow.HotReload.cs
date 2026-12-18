@@ -110,7 +110,7 @@ public sealed partial class EditorWindow
             }
             javaHome = JdkEnvironment.Current.ResolveLaunchHome(module, configuration);
         }
-        lastLaunchDebugs = false;
+        lastLaunch = LaunchMode.Run;
         ShowHotReload("⚡ Starting…");
         try
         {

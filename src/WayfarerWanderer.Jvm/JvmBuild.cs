@@ -191,14 +191,16 @@ public sealed class GradleJvmBuildAdapter : JvmBuildAdapter
 
     protected override IReadOnlyList<string> Arguments(JvmBuildRequest request)
     {
-        string task = request.Module switch
-        {
-            "" or "." => request.Task,
-            ":" => ":" + request.Task.TrimStart(':'),
-            _ => $":{request.Module.Trim(':').Replace('\\', ':').Replace('/', ':')}:{request.Task.TrimStart(':')}",
-        };
-        return [task, "--console=plain", .. request.AdditionalArguments];
+        return [TaskPath(request.Module, request.Task), "--console=plain", .. request.AdditionalArguments];
     }
+
+    /// <summary>A module's task as Gradle names it: by its whole path, or by its name alone for the whole project.</summary>
+    internal static string TaskPath(string module, string task) => module switch
+    {
+        "" or "." => task,
+        ":" => ":" + task.TrimStart(':'),
+        _ => $":{module.Trim(':').Replace('\\', ':').Replace('/', ':')}:{task.TrimStart(':')}",
+    };
 }
 
 public sealed class IdeaJvmBuildAdapter : IJvmBuildAdapter

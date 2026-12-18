@@ -889,6 +889,9 @@ public sealed partial class WayfarerTools
         EditorActions.DebugAttach,
         EditorActions.Rerun,
         EditorActions.RunWithHotReload,
+        AppActions.Profile,
+        AppActions.ProfileHere,
+        AppActions.AttachProfiler,
         AppActions.NewTerminalSession,
         AppActions.ShowTerminal,
     };

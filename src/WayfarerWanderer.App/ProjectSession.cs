@@ -4,6 +4,7 @@ using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.State;
 using WayfarerWanderer.App.Shell.Vcs;
 using WayfarerWanderer.Jvm;
+using WayfarerWanderer.Jvm.Profiling;
 
 namespace WayfarerWanderer.App;
 
@@ -13,7 +14,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
     private CancellationTokenSource? operation;
     private Task? disposal;
     private readonly WorkspaceImportSession importer;
-    private readonly JvmBuild build = new();
+    private readonly JvmBuild build;
     private readonly JvmLaunch launch = new();
     private readonly LaunchConfigurationStore launches;
 
@@ -29,8 +30,9 @@ public sealed partial class ProjectSession : IAsyncDisposable
     }
 
     internal ProjectSession(string root, Func<BuildToolWindow> buildWindow, Func<TestToolWindow> testWindow, Func<DebugToolWindow> debugWindow,
-        Func<RunToolWindow>? runWindow = null)
+        Func<RunToolWindow>? runWindow = null, IWorkspaceImporter? evaluates = null, JvmBuild? builds = null)
     {
+        build = builds ?? new JvmBuild();
         Root = Path.GetFullPath(root);
         this.runWindow = runWindow;
         this.buildWindow = buildWindow;
@@ -48,7 +50,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
         GitKept = new KeptFile<GitKept>(cacheFile is null
             ? null : Path.Combine(Path.GetDirectoryName(cacheFile)!, "git-kept.json"), () => new GitKept());
         CommitMessages = new CommitMessages(GitKept);
-        importer = new WorkspaceImportSession(cacheFile: cacheFile);
+        importer = new WorkspaceImportSession(evaluates, cacheFile);
         importer.InputsChanged += () => IdeErrors.Observe(ReimportAsync());
         // Every import leaves a line in the log as it starts and as it ends, whatever ended it, and the window hears both.
         importer.Started += generation =>
@@ -148,6 +150,9 @@ public sealed partial class ProjectSession : IAsyncDisposable
     public RunToolWindow? RunWindow => runWindow?.Invoke();
 
     public ILaunchConfigurationStore Launches => launches;
+
+    /// <summary>The configuration saved for a main class, for what is asked again and again (a button's state).</summary>
+    internal JvmLaunchConfiguration? SavedLaunch(string module, string mainClass) => launches.Find(module, mainClass);
 
     public bool IsRunning => operation is not null;
 
@@ -305,11 +310,22 @@ public sealed partial class ProjectSession : IAsyncDisposable
     /// <summary>The UI inspector agent attached to the currently running program, if any.</summary>
     internal JvmUiInspector? ActiveRunInspector { get; private set; }
 
-    public async Task<ProcessResult> RunAsync(
+    public Task<ProcessResult> RunAsync(
         JvmLaunchConfiguration configuration,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        RunAsync(configuration, null, cancellationToken);
+
+    /// <summary>Runs a configuration, with the profiler where <paramref name="profile"/> says how much it samples.</summary>
+    private async Task<ProcessResult> RunAsync(
+        JvmLaunchConfiguration configuration,
+        ProfilerReservation? profile,
+        CancellationToken cancellationToken)
     {
         WorkspaceSnapshot snapshot = await SnapshotForWorkAsync(cancellationToken);
+        if (profile is not null && JvmProfilingLaunch.WhyNot(snapshot, configuration) is { } refused)
+        {
+            throw new ProfilerFailure(refused + ".");
+        }
         CancellationTokenSource running = BeginOperation(cancellationToken);
         System.Diagnostics.Stopwatch elapsed = System.Diagnostics.Stopwatch.StartNew();
         JvmUiInspector? inspector = null;
@@ -331,12 +347,47 @@ public sealed partial class ProjectSession : IAsyncDisposable
                 });
             }
             JvmLaunchConfiguration effective = configuration;
+            string? agent = null;
             if (configuration.BuildTask.Length == 0
                 && await PrepareUiInspectorAsync(snapshot, configuration, running.Token) is { } preparedInspector)
             {
                 inspector = preparedInspector.Inspector;
-                effective = configuration with { VmOptions = [preparedInspector.AgentArg, .. configuration.VmOptions] };
+                agent = preparedInspector.AgentArg;
                 ActiveRunInspector = inspector;
+                if (profile is null)
+                {
+                    effective = configuration with { VmOptions = [agent, .. configuration.VmOptions] };
+                }
+            }
+            if (profile is not null)
+            {
+                JcmdClient jcmd = ProfilerTool(snapshot, configuration.Module);
+                JvmProfilingRecording recording = JvmProfilingRecording.New(ProfilerState, SimpleName(configuration.MainClass), profile.Preset);
+                JvmProfilingPlan plan = await WaitWithStopLimitAsync(
+                    JvmProfilingLaunch.PrepareAsync(snapshot, configuration, recording, agent,
+                        output => OnUi(() => BuildWindow.Append(output.Line)), build, running.Token),
+                    running.Token,
+                    ProfileStopLimit,
+                    "The profiled program did not stop in time, and may still be running.");
+                running.Token.ThrowIfCancellationRequested();
+                try
+                {
+                    buildFinished = true;
+                    if (buildsFirst)
+                    {
+                        elapsed.Stop();
+                        OnUi(() =>
+                        {
+                            BuildWindow.Append($"Build succeeded in {FormatElapsed(elapsed.Elapsed)}.");
+                            BuildEnded?.Invoke(true);
+                        });
+                    }
+                    return await FollowProfiledAsync(plan, jcmd, recording, configuration, profile, running.Token);
+                }
+                finally
+                {
+                    plan.Handoff?.Delete();
+                }
             }
             if (RunWindow is null)
             {
@@ -374,6 +425,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
             }
             System.Diagnostics.Stopwatch time = System.Diagnostics.Stopwatch.StartNew();
             await using IJvmProgram program = await RunWindow.Console.StartAsync(start, running.Token);
+            runningProgram = (configuration.MainClass, JvmProfilingLaunch.Direct(snapshot, configuration) ? program.ProcessId : null);
             int exitCode = await program.Exited.WaitAsync(running.Token);
             return new ProcessResult(exitCode, [], time.Elapsed);
         }
@@ -388,6 +440,17 @@ public sealed partial class ProjectSession : IAsyncDisposable
         catch (UntrustedFolderException)
         {
             throw;
+        }
+        catch (ProfilerFailure) when (profile is not null)
+        {
+            // The program was not started: the profiler's window says why.
+            throw;
+        }
+        catch (TimeoutException stuck) when (buildFinished)
+        {
+            // The program, and not its build, did not end.
+            OnUi(() => BuildWindow.AppendError(stuck.Message));
+            return new ProcessResult(1, [new ProcessOutput(ProcessOutputStream.StandardError, stuck.Message)], elapsed.Elapsed);
         }
         catch (Exception error)
         {
@@ -405,6 +468,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
         }
         finally
         {
+            runningProgram = null;
             try
             {
                 if (ReferenceEquals(ActiveRunInspector, inspector))
@@ -469,6 +533,40 @@ public sealed partial class ProjectSession : IAsyncDisposable
             pending.Cancel();
         }
         if (debugWork is { } cleanup) await cleanup;
+        // A profiled program's recording is written before the program is ended. Wait slightly past ProfileStopLimit so
+        // an abandoned preparation releases its operation and reservation slots before Stop returns.
+        if (profileWork is { } profiled && !await EndsAsync(profiled, ProfileStopLimit + TimeSpan.FromMilliseconds(200)))
+        {
+            if (current is not null)
+            {
+                Interlocked.CompareExchange(ref operation, null, current);
+            }
+            AbandonPendingProfilerReservation();
+            OnUi(() => BuildWindow.AppendError("The profiled program did not stop in time, and may still be running."));
+        }
+    }
+
+    private async Task<T> WaitWithStopLimitAsync<T>(Task<T> task, CancellationToken cancel, TimeSpan limit, string timedOutMessage)
+    {
+        if (!cancel.CanBeCanceled)
+        {
+            return await task;
+        }
+        TaskCompletionSource cancelled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using (cancel.Register(() => cancelled.TrySetResult()))
+        {
+            if (await Task.WhenAny(task, cancelled.Task) == task)
+            {
+                return await task;
+            }
+        }
+        if (await Task.WhenAny(task, Task.Delay(limit)) == task)
+        {
+            return await task;
+        }
+        _ = task.ContinueWith(failed => _ = failed.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+        OnUi(() => BuildWindow.AppendError(timedOutMessage));
+        throw new OperationCanceledException(cancel);
     }
 
     public void Trust() => WorkspaceTrust.Trust(Root);
@@ -482,6 +580,8 @@ public sealed partial class ProjectSession : IAsyncDisposable
         await importer.CancelAsync(FolderClosed);
         await lifetime.CancelAsync();
         await CancelAsync(FolderClosed);
+        // One attached to goes on running, its recording ended.
+        if (Profiling is { } live) await live.DisposeAsync();
         // The window lets its folder go: a project host that serves no other window's folder ends with it.
         importer.Dispose();
         await ProjectHosts.ReleaseAsync(Root);

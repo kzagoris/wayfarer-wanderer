@@ -323,7 +323,7 @@ public sealed partial class EditorWindow : Window
         ComposePreviewer.Restart();
         findTool?.Reset();
         CloseInlineDiff();
-        lastLaunchDebugs = null;
+        lastLaunch = null;
         ProjectSession opened = new(root, () => BuildTool, () => TestsTool, () => DebugTool, () => RunTool);
         opened.DebuggerSettingsProvider = () => SettingsKept.Value;
         Session = opened;
@@ -355,6 +355,7 @@ public sealed partial class EditorWindow : Window
         Explorer.Load(root, opened.Snapshot);
         FollowInExplorer();
         FollowDebugSession(opened);
+        FollowProfiling(opened);
         BindSoundCues(opened);
         FollowFxmlBuilds(opened);
         // A build file changed and the folder was imported again: the tree shows the new model, or the kept one stale.
@@ -663,7 +664,7 @@ public sealed partial class EditorWindow : Window
             WhyNot = WhyNotTests,
             TitleNow = () => RunTestsTitleNow(debug: false),
         });
-        Actions.Add(new EditorAction(EditorActions.DebugTests, "Debug Tests", () => Session is { IsRunning: false }, () => RunOrDebugTarget(true, ResolveCaretTarget()))
+        Actions.Add(new EditorAction(EditorActions.DebugTests, "Debug Tests", () => Session is { IsRunning: false }, () => StartTarget(LaunchMode.Debug, ResolveCaretTarget()))
         {
             WhyNot = WhyNotTests,
             TitleNow = () => RunTestsTitleNow(debug: true),
@@ -701,7 +702,7 @@ public sealed partial class EditorWindow : Window
 
     /// <summary>Run Tests: the test method or class at the caret, the Explorer's chosen file, package or module, a
     /// file's <c>main</c>, else the active module's tests (see <see cref="ResolveCaretTarget"/>).</summary>
-    private void TestCurrent() => RunOrDebugTarget(debug: false, ResolveCaretTarget());
+    private void TestCurrent() => StartTarget(LaunchMode.Run, ResolveCaretTarget());
 
     private void RunCurrent()
     {
@@ -727,7 +728,7 @@ public sealed partial class EditorWindow : Window
         // A launch that compiles first shows Build until the program starts; a build tool's own run (Gradle's
         // wayfarerRun) compiles and runs in the Run window's console directly.
         ToolDock.ShowBehind(RunStartWindow(session, launch));
-        lastLaunchDebugs = false;
+        lastLaunch = LaunchMode.Run;
         UnawaitedWork.Observe(RunCurrentAsync());
     }
 }

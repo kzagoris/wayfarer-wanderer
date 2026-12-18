@@ -18,7 +18,7 @@ namespace WayfarerWanderer.App;
 /// <summary>The toolbar, which is the window's title bar too, as Passenger's and IntelliJ IDEA's new UI have it: at its
 /// left the main menu (<see cref="MainMenuPlace"/>), the project's widget (its recent projects, New, Open, Clone and
 /// Close Project) and Git's (the branch, and what Git does next); at its right the run configuration's widget, Build,
-/// Run, Debug and Stop, Find Action, Project Structure and Settings, then the window's own buttons. On Windows and macOS the window extends
+/// Run, Debug, Profile and Stop, Find Action, Project Structure and Settings, then the window's own buttons. On Windows and macOS the window extends
 /// into its frame and the bar's empty space moves it (Windows told which part is which by roles, so its snap, double
 /// click and window menu work on it); on Linux the system's title bar stays above it. The bar's names and buttons follow
 /// what the window can do as IDEA's toolbars do, looked at again a few times a second.</summary>
@@ -104,6 +104,7 @@ public sealed partial class EditorWindow
                 ActionButton(EditorActions.Build, IconKeys.Build, "Build project"),
                 ActionButton(EditorActions.Run, IconKeys.Run, "Run", StyleClasses.ToolbarRun),
                 ActionButton(EditorActions.Debug, IconKeys.Debug, "Debug"),
+                ActionButton(AppActions.Profile, IconKeys.Profile, "Profile"),
                 ActionButton(EditorActions.Stop, IconKeys.Stop, "Stop", StyleClasses.ToolbarStop),
                 new Border { Classes = { StyleClasses.ToolbarRule } },
                 ActionButton(AppActions.FindAction, IconKeys.Search, "Find action"),

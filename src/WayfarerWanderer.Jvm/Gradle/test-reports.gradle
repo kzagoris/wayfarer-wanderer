@@ -3,6 +3,18 @@ def reportsRoot = new File(System.getProperty('wayfarer.testReports'))
 // When the caller runs tests under the debugger it supplies the loopback JDWP port it chose:
 // the test worker starts suspended there, in one fork, waiting for it to attach.
 def testDebugPort = System.getProperty('wayfarer.testDebugPort')
+// When the caller profiles tests it supplies the JVM options that record them, URL-safe Base64 of a JSON list, and the
+// path in the build tree of the one test task they are for: another the build runs first would write the same recording.
+def encodedJvmArgs = System.getProperty('wayfarer.testJvmArgs')
+def testJvmArgs = encodedJvmArgs ? new groovy.json.JsonSlurper().parseText(new String(Base64.urlDecoder.decode(encodedJvmArgs), 'UTF-8')) : null
+def testTask = System.getProperty('wayfarer.testTask')
+// ':lib:core' for a project of an included build, whose own path is ':core': Gradle 8.3's buildTreePath, an internal
+// identity path before it.
+def treePath = { project ->
+    try { return project.buildTreePath } catch (ignored) { }
+    try { return project.identityPath.toString() } catch (ignored) { }
+    project.path
+}
 gradle.beforeProject { project ->
     project.tasks.withType(org.gradle.api.tasks.testing.Test).configureEach { task ->
         def taskDirectory = task.path.substring(1).replace(':', '/')
@@ -20,6 +32,14 @@ gradle.beforeProject { project ->
                 suspend = true
             }
             task.maxParallelForks = 1
+        }
+        if (testJvmArgs && (treePath(project) == ':' ? '' : treePath(project)) + ':' + task.name == testTask) {
+            // As the task starts, after the build script has set its own options and forks: one JVM writes the recording.
+            task.doFirst { org.gradle.api.tasks.testing.Test t ->
+                t.jvmArgs(testJvmArgs)
+                t.maxParallelForks = 1
+                t.forkEvery = 0
+            }
         }
     }
 }
