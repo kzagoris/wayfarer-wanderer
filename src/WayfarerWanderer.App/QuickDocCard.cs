@@ -35,10 +35,14 @@ public sealed class QuickDocCard
     private const int WrapSignatureThreshold = 36;
     private const int InlinePillMaxLength = 42;
 
-    /// <summary>The documentation's words' size and their lines' height, fixed so a line with a code chip on it is no
-    /// taller than one without.</summary>
-    private const double DocFontSize = 13;
-    private const double DocLineHeight = 20;
+    /// <summary>The footer's buttons' square: room around their icons, so the two stand apart and are easy to hit.</summary>
+    private const double FooterButton = 22;
+
+    /// <summary>The documentation's words' size, a touch under the signature's (the editor's), so a bigger editor font
+    /// grows the words with it; and their lines' height, fixed so a line with a code chip on it is no taller than one
+    /// without.</summary>
+    private double DocFontSize => Math.Max(13, editor.FontSize - 1);
+    private double DocLineHeight => Math.Round(DocFontSize * 1.55);
 
     private static Cursor? handCursor;
 
@@ -83,7 +87,7 @@ public sealed class QuickDocCard
         footerBar = new Border
         {
             BorderThickness = new Thickness(0, 1, 0, 0),
-            Padding = new Thickness(Gaps.Wide, Gaps.Small),
+            Padding = new Thickness(Gaps.Wide, Gaps.Tight, Gaps.Small, Gaps.Tight),
             IsVisible = false,
             [DockPanel.DockProperty] = Dock.Bottom,
         };
@@ -644,12 +648,29 @@ public sealed class QuickDocCard
             StackPanel body = new()
             {
                 Spacing = Gaps.Normal,
-                Margin = new Thickness(Gaps.Wide, Gaps.Normal, Gaps.Wide, Gaps.Normal),
-                // The tag sections' labels share one column, so Params, Returns and Throws start their text together.
-                [Grid.IsSharedSizeScopeProperty] = true,
+                // Wider on the right, so the scrollbar stays clear of the words.
+                Margin = new Thickness(Gaps.Wide, Gaps.Normal, Gaps.Wide + Gaps.Small, Gaps.Normal + Gaps.Tight),
             };
+            StackPanel? tags = null;
             foreach (QuickDocBlock block in doc.Body)
             {
+                // Params, Returns, Throws and the like that follow one another share one box, apart from the prose.
+                if (block is QuickDocTagSection section)
+                {
+                    if (tags is null)
+                    {
+                        tags = new StackPanel
+                        {
+                            Spacing = Gaps.Tight,
+                            // Their labels share one column, so their text starts together.
+                            [Grid.IsSharedSizeScopeProperty] = true,
+                        };
+                        body.Children.Add(TagBox(tags));
+                    }
+                    tags.Children.Add(BuildTagSection(section));
+                    continue;
+                }
+                tags = null;
                 if (BuildBlock(block) is { } control)
                 {
                     body.Children.Add(control);
@@ -755,18 +776,19 @@ public sealed class QuickDocCard
             Height = 14,
             VerticalAlignment = VerticalAlignment.Center,
         };
+        // Quiet, so the signature under it leads.
         icon.Bind(PathIcon.DataProperty, icon.GetResourceObservable(IconKeys.Package));
-        icon.Bind(TemplatedControl.ForegroundProperty, icon.GetResourceObservable(TokenKeys.Link));
+        icon.Bind(TemplatedControl.ForegroundProperty, icon.GetResourceObservable(TokenKeys.TextMuted));
 
         SelectableTextBlock name = new()
         {
             Text = owner,
             FontFamily = editor.FontFamily,
-            FontSize = Math.Max(11.5, editor.FontSize - 0.5),
+            FontSize = Math.Max(11.5, editor.FontSize - 1.5),
             TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        name.Bind(TextElement.ForegroundProperty, name.GetResourceObservable(TokenKeys.Link));
+        name.Bind(TextElement.ForegroundProperty, name.GetResourceObservable(TokenKeys.TextMuted));
 
         return new DockPanel
         {
@@ -934,12 +956,14 @@ public sealed class QuickDocCard
             ColumnSpacing = Gaps.Normal,
         };
 
-        // The label's line as tall as the text's beside it, so their baselines meet.
+        // The label's line as tall as the text's beside it, so their baselines meet; bold, without its colon, as a
+        // heading for its column.
         TextBlock label = new()
         {
-            Text = section.Label,
+            Text = section.Label.TrimEnd(':'),
             VerticalAlignment = VerticalAlignment.Top,
             FontSize = DocFontSize,
+            FontWeight = FontWeight.SemiBold,
             LineHeight = DocLineHeight,
         };
         label.Bind(TextElement.ForegroundProperty, label.GetResourceObservable(TokenKeys.TextMuted));
@@ -965,6 +989,20 @@ public sealed class QuickDocCard
         }
         grid.Children.Add(items);
         return grid;
+    }
+
+    /// <summary>The box the tag sections share: a faint wash of the text's colour, which shows on any popup's ground.</summary>
+    private static Border TagBox(Control sections)
+    {
+        Border box = new()
+        {
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(Gaps.Wide, Gaps.Small),
+            Margin = new Thickness(0, Gaps.Hair, 0, 0),
+            Child = sections,
+        };
+        box.Bind(Border.BackgroundProperty, box.GetResourceObservable(TokenKeys.Hover));
+        return box;
     }
 
     private Control BuildRichText(IReadOnlyList<QuickDocInline> inlines, int headingLevel = 0)
@@ -1001,7 +1039,7 @@ public sealed class QuickDocCard
         StackPanel actions = new()
         {
             Orientation = Orientation.Horizontal,
-            Spacing = Gaps.Hair,
+            Spacing = Gaps.Tight,
             VerticalAlignment = VerticalAlignment.Center,
             [Grid.ColumnProperty] = 1,
         };
@@ -1015,12 +1053,14 @@ public sealed class QuickDocCard
             });
             go.Focusable = true;
             go.Classes.Add(StyleClasses.Small);
+            go.Width = go.Height = FooterButton;
             actions.Children.Add(go);
         }
 
         Button copy = ToolButtons.Of(IconKeys.Copy, "Copy Documentation", CopyToClipboard);
         copy.Focusable = true;
         copy.Classes.Add(StyleClasses.Small);
+        copy.Width = copy.Height = FooterButton;
         actions.Children.Add(copy);
 
         if (!string.IsNullOrWhiteSpace(label))
@@ -1032,7 +1072,7 @@ public sealed class QuickDocCard
                 VerticalAlignment = VerticalAlignment.Center,
             };
             icon.Bind(PathIcon.DataProperty, icon.GetResourceObservable(IconKeys.Explorer));
-            icon.Bind(TemplatedControl.ForegroundProperty, icon.GetResourceObservable(TokenKeys.Link));
+            icon.Bind(TemplatedControl.ForegroundProperty, icon.GetResourceObservable(TokenKeys.TextMuted));
 
             Control labelControl;
             if (sourceUri is not null)
@@ -1140,7 +1180,7 @@ public sealed class QuickDocCard
     private sealed class RichDocText : SelectableTextBlock
     {
         /// <summary>Code's size beside the words: a touch smaller, as monospace runs large.</summary>
-        private const double CodeSize = DocFontSize - 1;
+        private double CodeSize => FontSize - 1;
 
         private readonly FontFamily codeFont;
         private readonly Action<Uri> openLink;
@@ -1250,7 +1290,7 @@ public sealed class QuickDocCard
                     Text = code,
                     FontFamily = codeFont,
                     FontSize = CodeSize,
-                    LineHeight = DocLineHeight - 3,
+                    LineHeight = LineHeight - 3,
                     FontWeight = bold ? FontWeight.SemiBold : FontWeight.Normal,
                     FontStyle = italic ? FontStyle.Italic : FontStyle.Normal,
                     VerticalAlignment = VerticalAlignment.Center,

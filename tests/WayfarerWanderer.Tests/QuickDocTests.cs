@@ -63,6 +63,27 @@ public sealed class QuickDocTests
     }
 
     [Fact]
+    public void ReadsTheTypeJdtLinksInThrowsAsTheItemsName()
+    {
+        QuickDoc doc = QuickDocParser.Parse("""
+            ```java
+            boolean java.sql.ResultSet.next() throws SQLException
+            ```
+
+            Moves the cursor forward one row.
+
+             *  **Throws:**
+                *  [SQLException](jdt://contents/java.sql/java.sql/SQLException.class) - if a database access error occurs
+            """, "java");
+
+        QuickDocTagSection throws = Assert.IsType<QuickDocTagSection>(doc.Body[^1]);
+        Assert.Equal("Throws:", throws.Label);
+        QuickDocTagItem item = Assert.Single(throws.Items);
+        Assert.Equal("SQLException", item.Name);
+        Assert.Equal("if a database access error occurs", QuickDocInline.JoinPlain(item.Description));
+    }
+
+    [Fact]
     public void ExtractsOwnerFromJdtLocalsFieldsConstructorsAndKotlinPackageFences()
     {
         Assert.Equal(("example.Probe.run()", "int max"), QuickDocParser.ExtractHeader("int max - example.Probe.run()", "java"));

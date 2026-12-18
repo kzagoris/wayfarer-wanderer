@@ -727,14 +727,16 @@ public static partial class QuickDocParser
     {
         if (extractName)
         {
-            // Match `**name** desc`, `` `name` desc ``, or `name - desc` / `name desc`.
+            // Match `**name** desc`, `` `name` desc ``, `[name](target) - desc` (JDT links a thrown type), or
+            // `name - desc` / `name desc`.
             Match named = NamedTagItem().Match(text);
             if (named.Success)
             {
                 string name = (named.Groups[1].Success ? named.Groups[1].Value
                     : named.Groups[2].Success ? named.Groups[2].Value
-                    : named.Groups[3].Value).Trim();
-                string desc = named.Groups[4].Value.Trim();
+                    : named.Groups[3].Success ? named.Groups[3].Value.Trim('`')
+                    : named.Groups[4].Value).Trim();
+                string desc = named.Groups[5].Value.Trim();
                 if (desc.StartsWith('-') || desc.StartsWith('–') || desc.StartsWith('—'))
                 {
                     desc = desc[1..].TrimStart();
@@ -1189,7 +1191,7 @@ public static partial class QuickDocParser
     [GeneratedRegex(@"^(?:\*\*|__)?([A-Za-z][A-Za-z ]{1,28}):(?:\*\*|__)?\s+(.+)$")]
     private static partial Regex InlineTagLine();
 
-    [GeneratedRegex(@"^(?:\*\*([^*]+?)\*\*|`([^`]+?)`|([A-Za-z_$][\w$.<>]*))(?:\s+|$)(.*)$")]
+    [GeneratedRegex(@"^(?:\*\*([^*]+?)\*\*|`([^`]+?)`|\[([^\]\n]+)\]\([^)\s]*\)|([A-Za-z_$][\w$.<>]*))(?:\s+|$)(.*)$")]
     private static partial Regex NamedTagItem();
 
     [GeneratedRegex(@"^(\s*)[*-]\s+(.+)$")]
