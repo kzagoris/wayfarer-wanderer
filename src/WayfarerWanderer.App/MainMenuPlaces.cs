@@ -239,6 +239,8 @@ public static class MainMenuPlaces
         [EditorActions.StopTests] = [new("Tests", 1, 0)],
 
         [AppActions.NewTerminalSession] = [new("Tools", 0, 0)],
+        [AppActions.ShowProfiler] = [new("Tools", 1, 0)],
+        [AppActions.OpenProfileSnapshot] = [new("Tools", 1, 1), new("Run", 0, 12)],
 
         // Git: sharing, shelving, the file's changes, the repository itself.
         [AppActions.Commit] = [new("Git", 0, 0)],

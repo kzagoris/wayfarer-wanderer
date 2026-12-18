@@ -42,14 +42,29 @@ public static class ProfilingBudgets
     /// <summary>The most distinct stacks a JFR read keeps.</summary>
     public const int MaxStacks = 1_000_000;
 
+    /// <summary>The most entries all the stacks of a JFR read hold together: a million stacks of 4,096 frames each would
+    /// pass any memory long before <see cref="MaxStacks"/> did.</summary>
+    public const long MaxStackFrames = 32_000_000;
+
+    /// <summary>The most bytes the recording reader's output may come to.</summary>
+    public const long MaxProtocolBytes = 1L << 30;
+
+    /// <summary>The most characters in one line of that output.</summary>
+    public const int MaxProtocolLine = 1 << 20;
+
     /// <summary>The most samples a JFR read keeps.</summary>
     public const int MaxSamples = 5_000_000;
 
-    /// <summary>The most events a JFR read keeps.</summary>
+    /// <summary>The most rows a JFR read keeps beside its samples: generic events, collections, pauses, heap sizes,
+    /// threads and lost-sample records, all counted together.</summary>
     public const int MaxEvents = 2_000_000;
 
     /// <summary>The most interned strings a JFR or HPROF read keeps.</summary>
     public const int MaxStrings = 1_000_000;
+
+    /// <summary>The most nodes any derived call tree, allocation tree, back-trace tree or merged-callee tree may create.
+    /// Prevents a shared stack table fanned out across thousands of threads or allocation types from exhausting memory.</summary>
+    public const int MaxAggregateNodes = 500_000;
 
     /// <summary>The bytes a graph of <paramref name="objects"/> and <paramref name="edges"/> needs, headroom included.
     /// A product or a sum that does not fit in a <see cref="long"/> is <see cref="long.MaxValue"/>, so a huge dump is

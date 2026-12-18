@@ -465,6 +465,7 @@ public sealed partial class EditorWindow : Window
         AddLocalHistory();
         AddStructureWindow();
         AddHierarchyWindow();
+        AddProfiler();
         ToolDock.Add(new ToolWindow(ToolWindowIds.Find, "Find", IconKeys.Search, MakeFindTool, ToolAnchor.BottomLeft) { Action = AppActions.ShowFind, ActionTitle = "Find Tool Window" });
         ToolDock.Add(new ToolWindow(ToolWindowIds.Problems, "Problems", IconKeys.Problems, MakeProblemsTool, ToolAnchor.BottomLeft)
         {
