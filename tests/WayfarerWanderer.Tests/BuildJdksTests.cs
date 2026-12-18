@@ -74,6 +74,7 @@ public sealed class BuildJdksTests : IDisposable
         File.WriteAllText(Path.Combine(project, "gradlew.bat"), string.Empty);
         File.WriteAllText(Path.Combine(project, "mvnw"), string.Empty);
         File.WriteAllText(Path.Combine(project, "mvnw.cmd"), string.Empty);
+        TestFolders.MakeExecutable(Path.Combine(project, "gradlew"), Path.Combine(project, "mvnw"));
         JvmBuildRequest request = new(project, ".", "build", []);
 
         ProcessStartInfo gradle = new GradleJvmBuildAdapter { Registry = registry }.Command(request);
@@ -91,6 +92,36 @@ public sealed class BuildJdksTests : IDisposable
 
         JdkRegistry empty = new(null, () => [], Path.Combine(root, "no-intellij"));
         Assert.Equal(["build", "--console=plain"], new GradleJvmBuildAdapter { Registry = empty }.Command(request).ArgumentList);
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public void AWrapperKeptWithoutItsExecutableBitIsRunBySh()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows runs gradlew.bat and mvnw.cmd, which need no executable bit");
+        string project = Directory.CreateDirectory(Path.Combine(root, "cloned")).FullName;
+        string gradlew = Path.Combine(project, "gradlew");
+        string mvnw = Path.Combine(project, "mvnw");
+        File.WriteAllText(gradlew, "#!/bin/sh\n");
+        File.WriteAllText(mvnw, "#!/bin/sh\n");
+        File.SetUnixFileMode(gradlew, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+        File.SetUnixFileMode(mvnw, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+        JdkRegistry empty = new(null, () => [], Path.Combine(root, "no-intellij"));
+        JvmBuildRequest request = new(project, ".", "build", []);
+
+        ProcessStartInfo gradle = new GradleJvmBuildAdapter { Registry = empty }.Command(request);
+        Assert.Equal("/bin/sh", gradle.FileName);
+        Assert.Equal([gradlew, "build", "--console=plain"], gradle.ArgumentList);
+        ProcessStartInfo maven = new MavenJvmBuildAdapter { Registry = empty }.Command(request);
+        Assert.Equal("/bin/sh", maven.FileName);
+        Assert.Equal(mvnw, maven.ArgumentList[0]);
+        // The mode stays as the clone has it.
+        Assert.Equal(UnixFileMode.None, File.GetUnixFileMode(gradlew) & UnixFileMode.UserExecute);
+
+        TestFolders.MakeExecutable(gradlew);
+        ProcessStartInfo direct = new GradleJvmBuildAdapter { Registry = empty }.Command(request);
+        Assert.Equal(gradlew, direct.FileName);
+        Assert.Equal(["build", "--console=plain"], direct.ArgumentList);
     }
 
     private static Jdk Jdk(string name, string home, string version, string vendor) =>

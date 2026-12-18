@@ -49,6 +49,11 @@ final class GradleEvaluator {
     private static final Pattern FAILED_PROJECT = Pattern.compile("(?:configuring|evaluating) project '(:[^']+)'");
 
     Protocol.WorkspaceResult evaluate(Path root, Protocol.ImportParams params, Host.Context context) {
+        // A wrapper that names a Gradle too old is refused before its distribution is fetched.
+        GradleVersion named = wrapperVersion(root);
+        if (named != null) {
+            refuseOld(named);
+        }
         Protocol.Jvm daemonJvm = ImportJvms.forGradle(root, params);
         ProjectConnection connection = connections.computeIfAbsent(root, folder -> connect(folder, params));
         CancellationTokenSource cancel = GradleConnector.newCancellationTokenSource();
@@ -66,10 +71,7 @@ final class GradleEvaluator {
             reports.listenTo(asked);
             BuildEnvironment environment = asked.get();
             GradleVersion version = GradleVersion.version(environment.getGradle().getGradleVersion());
-            if (version.getBaseVersion().compareTo(MINIMUM) < 0) {
-                throw new Problems.Problem("Gradle " + version.getVersion() + " is older than " + MINIMUM.getVersion()
-                        + ", which Wayfarer imports. Update the wrapper with 'gradle wrapper --gradle-version " + MINIMUM.getVersion() + "' or later.");
-            }
+            refuseOld(version);
             Protocol.Jvm importJvm = Jvms.at(environment.getJava().getJavaHome().toPath());
             List<String> arguments = new ArrayList<>(List.of("--init-script", initScript().toString()));
             // The IDE's JDKs, so a toolchain resolves to one Gradle's own detection would miss.
@@ -146,6 +148,32 @@ final class GradleEvaluator {
                     : new Problems.Problem(say(root, failure), new Protocol.Failure(Protocol.MISSING_JDK, jdk));
         } finally {
             closeQuietly(output);
+        }
+    }
+
+    private static void refuseOld(GradleVersion version) {
+        if (version.getBaseVersion().compareTo(MINIMUM) < 0) {
+            throw new Problems.Problem("Gradle " + version.getVersion() + " is older than " + MINIMUM.getVersion()
+                    + ", which Wayfarer imports. Update the wrapper with 'gradle wrapper --gradle-version " + MINIMUM.getVersion() + "' or later.");
+        }
+    }
+
+    private static final Pattern DISTRIBUTION = Pattern.compile("gradle-(\\d+(?:\\.\\d+)*(?:-[A-Za-z0-9.-]+?)?)-(?:bin|all)\\.zip$");
+
+    /**
+     * The Gradle the wrapper's distributionUrl names (gradle-8.4-bin.zip, gradle-9.0.0-rc-1-all.zip); null where there is no
+     * wrapper or its URL names no version, as a company mirror's may not.
+     */
+    static GradleVersion wrapperVersion(Path root) {
+        String url = properties(root.resolve("gradle").resolve("wrapper").resolve("gradle-wrapper.properties")).getProperty("distributionUrl");
+        Matcher named = url == null ? null : DISTRIBUTION.matcher(url.strip());
+        if (named == null || !named.find()) {
+            return null;
+        }
+        try {
+            return GradleVersion.version(named.group(1));
+        } catch (IllegalArgumentException unreadable) {
+            return null;
         }
     }
 

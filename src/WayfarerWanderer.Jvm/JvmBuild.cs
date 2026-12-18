@@ -69,9 +69,31 @@ public abstract class JvmBuildAdapter : IJvmBuildAdapter
         {
             throw new FileNotFoundException($"The {BuildSystem} wrapper is missing. Configure an explicit build tool before running.", wrapper);
         }
-        ProcessStartInfo start = ChildProcesses.Command(wrapper, [.. JdkArguments(request.WorkspaceRoot, Registry), .. Arguments(request)], request.WorkspaceRoot);
+        string[] arguments = [.. JdkArguments(request.WorkspaceRoot, Registry), .. Arguments(request)];
+        ProcessStartInfo start = Executable(wrapper)
+            ? ChildProcesses.Command(wrapper, arguments, request.WorkspaceRoot)
+            : ChildProcesses.Command("/bin/sh", [wrapper, .. arguments], request.WorkspaceRoot);
         Configure(start, request.WorkspaceRoot);
         return start;
+    }
+
+    /// <summary>Whether the wrapper can be started itself: on Windows always, elsewhere where it has an executable bit. A
+    /// clone whose wrapper git keeps without one (mode 100644) has it run by <c>sh</c>, as <c>sh ./gradlew</c> would,
+    /// leaving the file's mode as the repository has it.</summary>
+    private static bool Executable(string wrapper)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return true;
+        }
+        try
+        {
+            return (File.GetUnixFileMode(wrapper) & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) != 0;
+        }
+        catch (Exception unreadable) when (unreadable is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
     }
 
     protected abstract IReadOnlyList<string> Arguments(JvmBuildRequest request);

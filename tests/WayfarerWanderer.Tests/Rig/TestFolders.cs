@@ -94,6 +94,20 @@ internal static class TestFolders
         }
     }
 
+    /// <summary>Gives files their owner's executable bit, as a wrapper script has it in a checkout; Windows has none to give.
+    /// A wrapper without it is run through <c>sh</c>, which a test of the wrapper's own command does not expect.</summary>
+    public static void MakeExecutable(params string[] files)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        foreach (string file in files)
+        {
+            File.SetUnixFileMode(file, File.GetUnixFileMode(file) | UnixFileMode.UserExecute);
+        }
+    }
+
     private static void DeleteWaiting(string path)
     {
         TimeSpan limit = Longest * TestRun.CleanupScale;

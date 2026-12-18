@@ -26,6 +26,7 @@ public sealed class ProjectBuildTasksTests : IDisposable
         {
             File.WriteAllText(Path.Combine(root, wrapper), string.Empty);
         }
+        TestFolders.MakeExecutable(Path.Combine(root, "mvnw"), Path.Combine(root, "gradlew"));
         (string task, IReadOnlyList<string> arguments) = ProjectBuildTasks.Of(kind, system)!.Value;
         JvmBuildRequest request = new(root, ".", task, arguments);
         JdkRegistry none = new(null, () => [], Path.Combine(root, "no-intellij"));

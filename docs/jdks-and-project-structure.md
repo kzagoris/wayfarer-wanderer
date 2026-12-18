@@ -151,7 +151,9 @@ Resolution, for the project and for each module:
 
 1. **The build's own declaration wins.**
    - Gradle: a `toolchain.languageVersion` (and vendor). `gradle/gradle-daemon-jvm.properties` picks the daemon JVM
-     through the same order.
+     through the same order. Without it, the daemon runs on the project's JDK, else `JAVA_HOME`, else the tooling JVM.
+     When the wrapper's Gradle can't run on that JDK (Gradle 8.4 on Java 27; `ImportJvms.runsGradle` holds Gradle's
+     compatibility matrix), the daemon gets the newest JDK it can run on, as IntelliJ picks a Gradle JVM.
    - Maven: only a `maven-toolchains-plugin` `<jdk>` requirement. `maven.compiler.release` is a language level, not a
      JDK requirement: `release=17` compiles fine on JDK 21, so it never makes a JDK missing.
    - IntelliJ: the `jdkName`. When the table lacks that name, the release the name carries is the feature asked for

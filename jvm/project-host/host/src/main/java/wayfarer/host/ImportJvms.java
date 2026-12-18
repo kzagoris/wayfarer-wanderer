@@ -5,8 +5,10 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import org.gradle.util.GradleVersion;
 
 /** The JDK a build tool runs on during import, recorded as the snapshot's import toolchain. */
 final class ImportJvms {
@@ -26,7 +28,8 @@ final class ImportJvms {
     /**
      * The JVM the Gradle daemon runs on: the version gradle/gradle-daemon-jvm.properties asks for; else none, where
      * gradle.properties names org.gradle.java.home (Gradle honours it itself); else the JDK the workspace records, else
-     * JAVA_HOME, as the wrapper on the command line would take it; else the host's own JVM.
+     * JAVA_HOME, as the wrapper on the command line would take it; else the host's own JVM. One of those that the wrapper's
+     * Gradle does not run on gives way to the newest JDK known that it does ({@link #runningGradle}).
      */
     static Protocol.Jvm forGradle(Path root, Protocol.ImportParams params) {
         Properties criteria = GradleEvaluator.properties(root.resolve("gradle").resolve("gradle-daemon-jvm.properties"));
@@ -52,11 +55,64 @@ final class ImportJvms {
             return null;
         }
         Protocol.Jvm recorded = usable(params.jdk());
-        if (recorded != null) {
-            return recorded;
-        }
         Protocol.Jvm environment = usable(System.getenv("JAVA_HOME"));
-        return environment != null ? environment : Jvms.current();
+        Protocol.Jvm taken = recorded != null ? recorded : environment != null ? environment : Jvms.current();
+        return runningGradle(taken, GradleEvaluator.wrapperVersion(root), candidates(params));
+    }
+
+    /**
+     * Each Java release from 17 and the first Gradle that runs on it, as Gradle's compatibility matrix has it
+     * (docs.gradle.org/current/userguide/compatibility.html). Java 8 to 16 run every Gradle 8 and no Gradle 9. Held apart,
+     * so a Maven or IntelliJ import never loads Gradle's classes.
+     */
+    private static final class GradleJavas {
+        private GradleJavas() {
+        }
+
+        static final Map<Integer, GradleVersion> FIRST_GRADLE = Map.ofEntries(
+                Map.entry(17, GradleVersion.version("7.3")), Map.entry(18, GradleVersion.version("7.5")),
+                Map.entry(19, GradleVersion.version("7.6")), Map.entry(20, GradleVersion.version("8.3")),
+                Map.entry(21, GradleVersion.version("8.5")), Map.entry(22, GradleVersion.version("8.8")),
+                Map.entry(23, GradleVersion.version("8.10")), Map.entry(24, GradleVersion.version("8.14")),
+                Map.entry(25, GradleVersion.version("9.1.0")), Map.entry(26, GradleVersion.version("9.4.0")),
+                Map.entry(27, GradleVersion.version("9.8.0")));
+
+        static final GradleVersion GRADLE_9 = GradleVersion.version("9.0");
+    }
+
+    /** Whether Gradle {@code gradle} is known to run on Java {@code feature}; a Java newer than the matrix is not known to. */
+    static boolean runsGradle(int feature, GradleVersion gradle) {
+        GradleVersion base = gradle.getBaseVersion();
+        if (feature >= 8 && feature < 17) {
+            return base.compareTo(GradleJavas.GRADLE_9) < 0;
+        }
+        GradleVersion first = GradleJavas.FIRST_GRADLE.get(feature);
+        return first != null && base.compareTo(first) >= 0;
+    }
+
+    /**
+     * The JVM to run Gradle {@code gradle} on: {@code taken} where it runs it, else the newest of {@code candidates} that
+     * does (Gradle 8.4 on JDK 21 where JAVA_HOME is 27, as IntelliJ picks a Gradle JVM), else {@code taken} all the same.
+     * A Gradle whose version is not known keeps {@code taken}.
+     */
+    static Protocol.Jvm runningGradle(Protocol.Jvm taken, GradleVersion gradle, List<Protocol.Jvm> candidates) {
+        if (gradle == null || taken.feature() == null || runsGradle(taken.feature(), gradle)) {
+            return taken;
+        }
+        Protocol.Jvm best = null;
+        for (Protocol.Jvm candidate : candidates) {
+            if (candidate.feature() != null && runsGradle(candidate.feature(), gradle) && (best == null
+                    || candidate.feature() > best.feature()
+                    || candidate.feature().equals(best.feature()) && compareVersions(candidate.version(), best.version()) > 0)) {
+                best = candidate;
+            }
+        }
+        if (best == null) {
+            return taken;
+        }
+        System.err.println("wayfarer gradle: Gradle " + gradle.getVersion() + " does not run on Java " + taken.feature()
+                + " (" + taken.home() + "), so it runs on Java " + best.feature() + " (" + best.home() + ")");
+        return best;
     }
 
     /** A JDK home that has a java to run and a release file that says its version; null otherwise. */

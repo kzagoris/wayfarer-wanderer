@@ -63,6 +63,7 @@ public sealed class GeneratedSourcesTests : IDisposable
 
         Write("mvnw", "");
         Write("mvnw.cmd", "");
+        TestFolders.MakeExecutable(Path.Combine(root, "mvnw"));
         string[] Arguments(string module, string task, params string[] more) => [.. new MavenJvmBuildAdapter { Registry = new JdkRegistry(null, () => [], root) }
             .Command(snapshot, new JvmBuildRequest(root, module, task, more)).ArgumentList];
         Assert.Equal(["-pl", "gwt", "-am", "test-compile"], Arguments("gwt", "classes"));
