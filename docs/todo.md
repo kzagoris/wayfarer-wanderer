@@ -7,6 +7,10 @@ Work left for later, each with what it needs.
 - **A rename Git cannot see.** A file moved with plain `mv` outside Wayfarer, and not staged, is a new untracked file to
   Git, so Show History, Show History for Selection and Compare with Revision are greyed for it ("not tracked by Git").
   A move made in Wayfarer, or with `git mv`, is followed.
+- **A staged rename with `status.renames=false`.** Wayfarer's status follows the person's `status.renames`, so with it
+  off a file moved with `git mv` and not committed reads as one deleted and one added: Show History, Show History for
+  Selection and Compare with Revision are greyed for it as not committed yet. Turning renames on for that read alone would
+  make the Commit window disagree with `git status`, so it was left.
 - **Get from Branch or Tag lists the current branch,** as Wayfarer's did before; upstream leaves it out of that list.
 - **No keys.** No keymap binds Show History, Show History for Selection, Compare with Branch or Tag or Compare with
   Revision (IntelliJ IDEA's and Rider's have none), so none is bound.

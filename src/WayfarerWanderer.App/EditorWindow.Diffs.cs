@@ -153,9 +153,9 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>A version of a file beside the file as it is now: <paramref name="revision"/>'s text of it at
-    /// <paramref name="then"/> (where it was in that version), else at <paramref name="origin"/> (where the last commit has a
-    /// file renamed since), the right side the file's own text, open in a tab or not. A file <paramref name="added"/> since
-    /// that version, which has none of it, is beside an empty side.</summary>
+    /// <paramref name="origin"/> first where given (where the last commit has a file renamed since), else at
+    /// <paramref name="then"/> (where it was in that version), the right side the file's own text, open in a tab or not. A
+    /// file <paramref name="added"/> since that version, which has none of it, is beside an empty side.</summary>
     public async Task<DiffWindow?> CompareWithAsync(string path, string revision, string version, string then, string? origin = null, bool added = false)
     {
         if (Vcs.Repository is null)
@@ -163,12 +163,13 @@ public sealed partial class EditorWindow
             StatusText = Vcs.NoRepository;
             return null;
         }
-        FileVersion? was = await Vcs.VersionAsync(revision, then, path);
-        if (was is null && origin is not null && !PathNames.Same(origin, then))
+        // A rename not committed yet is the file's: a file the version has under the new name is another file.
+        FileVersion? was = null;
+        if (origin is not null && !PathNames.Same(origin, then) && await Vcs.VersionAsync(revision, origin, path) is { } old)
         {
-            was = await Vcs.VersionAsync(revision, origin, path);
-            then = origin;
+            (was, then) = (old, origin);
         }
+        was ??= await Vcs.VersionAsync(revision, then, path);
         if ((was is null && added ? string.Empty : was?.Text) is not { } theirs)
         {
             StatusText = was is null ? $"{Path.GetFileName(then)} is not in {version}" : $"{Path.GetFileName(then)} is binary in {version}, so it has no lines to compare";

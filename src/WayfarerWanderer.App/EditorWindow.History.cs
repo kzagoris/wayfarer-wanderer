@@ -1,11 +1,11 @@
 // From Passenger d2808f43b src/Passenger.App/MainWindow.History.cs, MIT (notices/Passenger/LICENSE): English literals in
 // place of Words, RevisionsPopup and HistoryRevisionsPopup in place of ChoicePopup, and Get from Branch's action left in
-// EditorWindow.GetFromBranch.cs. A file Git does not track, or a repository with no commits, greys the actions with the
-// reason where upstream opens an empty history; a popup or tab whose reading ends after the person moved on stays shut.
+// EditorWindow.GetFromBranch.cs. A file Git does not track or ignores, one in a submodule, or a repository with no commits,
+// greys the actions with the reason where upstream opens an empty history; a popup or tab whose reading ends after the
+// person moved on, or a selection's whose text or selection changed meanwhile, stays shut.
 using System.Globalization;
 using Avalonia.Controls;
 using Passenger.Core;
-using Passenger.Editor;
 using Passenger.Text;
 using Passenger.Vcs;
 using WayfarerWanderer.App.Shell;
@@ -35,8 +35,11 @@ public sealed partial class EditorWindow
             fileOnly: false, tracked: true, ["Commits", "File History"]);
         Actions.Registry.Add(new IdeAction(A.ShowHistoryForSelection, "Show History for Selection…", "Git", c =>
         {
-            (int first, int last) = SelectedLines(c.Editor);
-            IdeErrors.Observe(ShowSelectionHistoryAsync(SourcePath!, first, last));
+            // The text the lines are counted in is taken with them, as the person may type on while Git is read.
+            TextSnapshot text = c.Editor.Document.Snapshot;
+            Selection chosen = c.Editor.Selections.Primary;
+            (int first, int last) = SelectedLines(text, chosen);
+            IdeErrors.Observe(ShowSelectionHistoryAsync(SourcePath!, first, last, text, chosen));
         })
         {
             WhyNot = _ => WhyNotHistory(Editor.IsVisible ? SourcePath : null, explorer: false, fileOnly: true, tracked: true),
@@ -58,8 +61,8 @@ public sealed partial class EditorWindow
         : Editor.IsVisible ? SourcePath : null;
 
     /// <summary>Why a history or version action cannot run on <paramref name="path"/>: no folder, repository, file or row, a
-    /// path outside the repository, no commit yet, or (<paramref name="tracked"/>, for what reads a file's history) a file
-    /// Git does not track or has not committed yet.</summary>
+    /// path outside the repository or inside a submodule, no commit yet, or (<paramref name="tracked"/>, for what reads a
+    /// file's history) a file Git does not track, ignores or has not committed yet.</summary>
     private string? WhyNotHistory(string? path, bool explorer, bool fileOnly, bool tracked)
     {
         if (Session is null)
@@ -83,6 +86,11 @@ public sealed partial class EditorWindow
         {
             return "The repository has no commits yet";
         }
+        // The repository has a submodule's commit alone, never its files, as the last status read the submodules.
+        if (Vcs.Submodules.FirstOrDefault(s => PathNames.IsUnder(path, s)) is { } submodule)
+        {
+            return $"{name} is in the submodule {PathNames.Relative(submodule, repository.Root) ?? Path.GetFileName(submodule)}, whose history is its own";
+        }
         if (!tracked)
         {
             return null;
@@ -91,14 +99,17 @@ public sealed partial class EditorWindow
         {
             return $"{name} is not tracked by Git, so it has no history";
         }
+        // Git's status lists an ignored file only where it does not track it: one tracked keeps its history.
+        if (Vcs.IsIgnored(path))
+        {
+            return $"{name} is ignored by Git, so it has no history";
+        }
         return Vcs.Changes.Any(c => c.Kind is ChangeKind.Added && PathNames.Same(c.Path, path)) ? $"{name} is not committed yet, so it has no history" : null;
     }
 
-    /// <summary>The lines a selection covers (the caret's alone with none), less the line it ends at the start of.</summary>
-    private static (int First, int Last) SelectedLines(CodeEditor editor)
+    /// <summary>The lines a selection covers in a text (the caret's alone with none), less the line it ends at the start of.</summary>
+    private static (int First, int Last) SelectedLines(TextSnapshot text, Selection primary)
     {
-        Selection primary = editor.Selections.Primary;
-        TextSnapshot text = editor.Document.Snapshot;
         TextPosition start = text.GetPosition(primary.Start);
         TextPosition end = text.GetPosition(primary.End);
         return (start.Line, end.Line > start.Line && end.Column == 0 ? end.Line - 1 : end.Line);
@@ -127,11 +138,20 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>Show History for Selection: the commits from HEAD that changed a file's lines (from 0, as the editor has
-    /// them), in a tab of the Git window.</summary>
-    public async Task<GitLogView?> ShowSelectionHistoryAsync(string path, int first, int last)
+    /// them now), in a tab of the Git window.</summary>
+    public Task<GitLogView?> ShowSelectionHistoryAsync(string path, int first, int last) =>
+        ShowSelectionHistoryAsync(path, first, last, TextHeld(path), null);
+
+    /// <summary>Show History for Selection over the lines of <paramref name="text"/> (an open file's, else the file's on
+    /// disk), as <paramref name="chosen"/> (the editor's selection, where it asks) covers them. Where the text or the
+    /// selection changed before Git answered, the lines no longer name what the person chose: nothing opens and nothing
+    /// is said.</summary>
+    private async Task<GitLogView?> ShowSelectionHistoryAsync(string path, int first, int last, TextSnapshot? text, Selection? chosen)
     {
         var asked = Asked();
-        if (await ScopeOrSayAsync(path, (first, last)) is not { } scope || !StillAsked(asked))
+        bool Unchanged() => StillAsked(asked) && (text is null || ReferenceEquals(TextHeld(path), text))
+            && (chosen is not { } was || (Editor.Selections.Primary.Anchor, Editor.Selections.Primary.Caret) == (was.Anchor, was.Caret));
+        if (await ScopeOrSayAsync(path, (first, last), text, Unchanged) is not { } scope || !Unchanged())
         {
             return null;
         }
@@ -141,24 +161,33 @@ public sealed partial class EditorWindow
         return GitWindow.ShowHistory(scope, first == last ? $"{file}, line {Line(first)}" : $"{file}, lines {Line(first)}–{Line(last)}");
     }
 
-    /// <summary>The history to read for a path, or null with the reason why there is none in the status bar.</summary>
-    private async Task<HistoryScope?> ScopeOrSayAsync(string path, (int First, int Last)? lines)
+    /// <summary>The history to read for a path, or null with the reason why there is none in the status bar, while
+    /// <paramref name="still"/> holds.</summary>
+    private async Task<HistoryScope?> ScopeOrSayAsync(string path, (int First, int Last)? lines, TextSnapshot? text = null, Func<bool>? still = null)
     {
         try
         {
-            return await HistoryScopeAsync(path, lines);
+            return await HistoryScopeAsync(path, lines, text);
         }
         catch (InvalidOperationException none)
         {
-            StatusText = none.Message;
+            if (still?.Invoke() != false)
+            {
+                StatusText = none.Message;
+            }
             return null;
         }
     }
 
+    /// <summary>The text of a file open in the window, or null where it is not open or holds no text.</summary>
+    private TextSnapshot? TextHeld(string path) =>
+        documents.TryGetValue(PathNames.Canonical(path), out OpenDocument? open) && open.HoldsText ? open.Text.Snapshot : null;
+
     /// <summary>What Show History reads for a path, the window's and an agent's alike: a file or a folder, or a file's
-    /// lines (from 0, in its text as the editor has it, unsaved changes and all) as the last commit numbers them. Where
-    /// Git has no history to show, an <see cref="InvalidOperationException"/> says why.</summary>
-    public async Task<HistoryScope> HistoryScopeAsync(string path, (int First, int Last)? lines = null)
+    /// lines (from 0, in its text as the editor has it, unsaved changes and all, or in <paramref name="text"/> where given)
+    /// as the last commit numbers them. Where Git has no history to show, an <see cref="InvalidOperationException"/> says
+    /// why.</summary>
+    public async Task<HistoryScope> HistoryScopeAsync(string path, (int First, int Last)? lines = null, TextSnapshot? text = null)
     {
         VcsController vcs = Vcs;
         if (vcs.Repository is not { } repository)
@@ -188,11 +217,12 @@ public sealed partial class EditorWindow
         {
             throw new InvalidOperationException($"{name} is not in the last commit, so none of its lines are committed yet");
         }
-        FileDiff? diff = documents.TryGetValue(path, out OpenDocument? open) && open.HoldsText ? await vcs.DiffAsync(open) : null;
+        FileDiff? diff = text is not null ? await BackgroundWork.Run(() => FileDiff.Compare(head, text))
+            : documents.TryGetValue(path, out OpenDocument? open) && open.HoldsText ? await vcs.DiffAsync(open) : null;
         if (diff is null && ReadText(path) is { } saved)
         {
-            TextSnapshot text = new TextDocument(saved).Snapshot;
-            diff = await BackgroundWork.Run(() => FileDiff.Compare(head, text));
+            TextSnapshot onDisk = new TextDocument(saved).Snapshot;
+            diff = await BackgroundWork.Run(() => FileDiff.Compare(head, onDisk));
         }
         (int First, int Last)? committed = diff is null ? (Math.Min(chosen.First, chosen.Last), Math.Max(chosen.First, chosen.Last)) : diff.HeadLines(chosen.First, chosen.Last);
         if (committed is not { } range)

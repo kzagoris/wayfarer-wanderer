@@ -94,9 +94,16 @@ public sealed partial class EditorWindow
             {
                 return Told(false, $"{Path.GetFileName(path)} is a symbolic link here: Get from Branch takes a text file's version alone");
             }
-            FileVersion? was = await vcs.VersionAsync(at.Hash, then, path);
-            // A file renamed since the last commit is found in the version under the name that commit has it by.
-            if (was is null && vcs.Origin(PathNames.Canonical(path)) is { } origin && !PathNames.Same(origin, then))
+            // A file renamed since the last commit is found in the version under the name that commit has it by, before its
+            // new name, where a file of the version may be another file. A name given for the version is tried first.
+            string? origin = vcs.Origin(PathNames.Canonical(path)) is { } before && !PathNames.Same(before, path) ? before : null;
+            FileVersion? was = null;
+            if (origin is not null && PathNames.Same(Path.GetFullPath(then, repository.Root), path) && await vcs.VersionAsync(at.Hash, origin, path) is { } old)
+            {
+                (was, then) = (old, origin);
+            }
+            was ??= await vcs.VersionAsync(at.Hash, then, path);
+            if (was is null && origin is not null && !PathNames.Same(origin, then))
             {
                 (was, then) = (await vcs.VersionAsync(at.Hash, origin, path), origin);
             }

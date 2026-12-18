@@ -11,6 +11,7 @@ using WayfarerWanderer.App;
 using WayfarerWanderer.App.Mcp;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Explorer;
+using WayfarerWanderer.App.Shell.Navigation;
 using WayfarerWanderer.App.Shell.Settings;
 using WayfarerWanderer.App.Shell.ToolWindows;
 using WayfarerWanderer.App.Shell.Vcs;
@@ -67,6 +68,8 @@ public sealed class FileHistoryTests : IDisposable
     public async Task AFilesHistoryFollowsItsRenamesAndComparesWithTheNamesItHad()
     {
         string three = RenamedTwiceAndStaged();
+        // The current branch is listed first, though "other" sorts before it.
+        Git("branch", "-m", "work");
         EditorWindow window = await OpenAsync();
         try
         {
@@ -98,7 +101,7 @@ public sealed class FileHistoryTests : IDisposable
             Close(window, first);
 
             RevisionsPopup branches = (await window.ShowCompareWithBranchAsync(three))!;
-            Assert.Equal(["main", "other"], branches.Rows.Select(b => b.Name));
+            Assert.Equal(["work", "other"], branches.Rows.Select(b => b.Name));
             Assert.Equal("Current branch", RevisionsPopup.KindOf(branches.Rows[0]));
             branches.Choose();
             DiffView head = await DiffAsync(window);
@@ -169,6 +172,18 @@ public sealed class FileHistoryTests : IDisposable
             await tab.LoadAsync();
             Assert.Equal(["change l4", "add note"], tab.Rows.Select(r => r.Commit.Subject));
 
+            // Selected forwards from l1 to the start of L4, which leaves L4 out: l1 and l3, the deleted l2 between them.
+            TextSnapshot now = text.Snapshot;
+            window.Editor.Selections = SelectionSet.Single(new Selection(now.GetLineStart(2) + 1, now.GetLineStart(4)));
+            Assert.Null(window.Actions.Registry.Run(A.ShowHistoryForSelection, window.Actions.Registry.Context()));
+            await Wait.UntilAsync(() => window.GitWindow.Titles[^1] == "Note.txt, lines 3–4");
+            Assert.Equal((0, 2), (((GitLogView)window.GitWindow.Shown).Scope!.FirstLine, ((GitLogView)window.GitWindow.Shown).Scope!.LastLine));
+            // Selected backwards from the end of l5 to inside L4.
+            window.Editor.Selections = SelectionSet.Single(new Selection(now.GetLine(5).End, now.GetLineStart(4) + 1));
+            Assert.Null(window.Actions.Registry.Run(A.ShowHistoryForSelection, window.Actions.Registry.Context()));
+            await Wait.UntilAsync(() => window.GitWindow.Titles[^1] == "Note.txt, lines 5–6");
+            Assert.Equal((3, 4), (((GitLogView)window.GitWindow.Shown).Scope!.FirstLine, ((GitLogView)window.GitWindow.Shown).Scope!.LastLine));
+
             HistoryScope part = await window.HistoryScopeAsync(note, (0, 3));
             Assert.Equal((0, 2), (part.FirstLine, part.LastLine));
             Assert.Null(await window.ShowSelectionHistoryAsync(note, 0, 1));
@@ -185,9 +200,14 @@ public sealed class FileHistoryTests : IDisposable
     [AvaloniaFact]
     public async Task CrlfFilesAndSavedChangesMapTheirLinesToo()
     {
+        // Each line beside w2 changed since, so a line off by one shows another history.
         string crlf = Write("Windows.txt", "w1\r\nw2\r\nw3\r\n");
         Git("add", ".");
         Git("commit", "-q", "-m", "add crlf");
+        Write("Windows.txt", "W1\r\nw2\r\nw3\r\n");
+        Git("commit", "-q", "-am", "change w1");
+        Write("Windows.txt", "W1\r\nw2\r\nW3\r\n");
+        Git("commit", "-q", "-am", "change w3");
         string saved = Write("Saved.txt", Lines("s1", "s2"));
         Git("add", ".");
         Git("commit", "-q", "-m", "add saved");
@@ -202,7 +222,10 @@ public sealed class FileHistoryTests : IDisposable
             Assert.Equal((1, 2), (open.FirstLine, open.LastLine));
             GitLogView tab = (await window.ShowSelectionHistoryAsync(crlf, 3, 3))!;
             await tab.LoadAsync();
-            Assert.Equal(["add crlf"], tab.Rows.Select(r => r.Commit.Subject));
+            Assert.Equal(["change w3", "add crlf"], tab.Rows.Select(r => r.Commit.Subject));
+            GitLogView w2 = (await window.ShowSelectionHistoryAsync(crlf, 2, 2))!;
+            await w2.LoadAsync();
+            Assert.Equal(["add crlf"], w2.Rows.Select(r => r.Commit.Subject));
 
             HistoryScope closed = await window.HistoryScopeAsync(saved, (2, 2));
             Assert.Equal((1, 1), (closed.FirstLine, closed.LastLine));
@@ -236,8 +259,12 @@ public sealed class FileHistoryTests : IDisposable
         try
         {
             Assert.Null(window.Vcs.Branch);
-            Assert.Null(await window.CompareWithAsync(added, "refs/heads/older", "older", added));
-            Assert.Equal("Added.java is not in older", window.StatusText);
+            window.OpenSource(added);
+            RevisionsPopup lacking = (await window.ShowCompareWithBranchAsync(added))!;
+            lacking.Selected = lacking.Rows.Single(b => b.Name == "older");
+            lacking.Choose();
+            await Wait.UntilAsync(() => window.StatusText == "Added.java is not in older");
+            Assert.Empty(window.DiffWindows);
 
             window.OpenSource(Path.Combine(root, "Main.java"));
             RevisionsPopup branches = (await window.ShowCompareWithBranchAsync(Path.Combine(root, "Main.java")))!;
@@ -390,6 +417,18 @@ public sealed class FileHistoryTests : IDisposable
             string relative = $"{Folder}/{Three}";
             CallToolResult file = await McpWindowTests.CallAsync(agent, McpTools.VcsLog, new() { ["path"] = relative });
             Assert.Equal(["rename to two", "change one", "add one"], Subjects(McpWindowTests.Json(file)));
+            // Each commit says what agents already read of it, the file under the name it had then.
+            JsonElement renamed = McpWindowTests.Json(file)[0];
+            Assert.Equal(["hash", "subject", "author", "date", "refs", "changes", "more"], renamed.EnumerateObject().Select(p => p.Name));
+            Assert.Equal(["path", "kind", "from", "files", "staged"], renamed.GetProperty("changes")[0].EnumerateObject().Select(p => p.Name));
+            Assert.Equal(($"{Folder}/{Two}", "renamed", $"{Folder}/{One}"), (renamed.GetProperty("changes")[0].GetProperty("path").GetString(),
+                renamed.GetProperty("changes")[0].GetProperty("kind").GetString(), renamed.GetProperty("changes")[0].GetProperty("from").GetString()));
+            // The editor's line 2 is the first commit's "class One {", reached across both renames.
+            CallToolResult first = await McpWindowTests.CallAsync(agent, McpTools.VcsLog, new() { ["path"] = relative, ["startLine"] = 2, ["endLine"] = 2 });
+            Assert.Equal(["add one"], Subjects(McpWindowTests.Json(first)));
+            // The unsaved line alone is not committed, and is refused saying so.
+            CallToolResult unsaved = await McpWindowTests.Refused(agent, McpTools.VcsLog, new() { ["path"] = relative, ["startLine"] = 1, ["endLine"] = 1 });
+            Assert.Contains("The lines chosen are not committed yet", McpWindowTests.Text(unsaved), StringComparison.Ordinal);
             // The editor's line 3 is the last commit's line 2, "  int changed;".
             CallToolResult line = await McpWindowTests.CallAsync(agent, McpTools.VcsLog, new() { ["path"] = relative, ["startLine"] = 3, ["endLine"] = 3 });
             Assert.Equal(["change one"], Subjects(McpWindowTests.Json(line)));
@@ -402,6 +441,235 @@ public sealed class FileHistoryTests : IDisposable
         }
 
         static IReadOnlyList<string> Subjects(JsonElement commits) => [.. commits.EnumerateArray().Select(c => c.GetProperty("subject").GetString()!)];
+    }
+
+    /// <summary>Run from Find Action with the Explorer's row having had the keys, each action acts on that row, though the
+    /// popup closing gives the keys to the editor and its file before the action runs.</summary>
+    [AvaloniaFact]
+    public async Task FromFindActionTheExplorersRowIsWhatTheActionsActOn()
+    {
+        string other = Write("Other.java", Lines("class Other {}"));
+        Git("add", ".");
+        Git("commit", "-q", "-m", "add other");
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            window.ToolDock.Show(ToolWindowIds.Explorer);
+            window.UpdateLayout();
+            window.OpenSource(Path.Combine(root, "Main.java"));
+            ExplorerNode row = window.Explorer.Tree.Rows.Single(r => r.Name == "Other.java");
+            window.Explorer.RowList.SelectedItem = row;
+
+            Run(A.ShowHistory);
+            await Wait.UntilAsync(() => window.GitWindow.Titles.LastOrDefault() is "Other.java" or "Main.java");
+            Assert.True(PathNames.Same(other, ((GitLogView)window.GitWindow.Shown).Scope!.Path));
+            Run(A.CompareWithRevision);
+            await Wait.UntilAsync(() => window.SearchShown is HistoryRevisionsPopup);
+            Assert.Equal(["add other"], ((HistoryRevisionsPopup)window.SearchShown!).Rows.Select(r => r.Commit.Subject));
+            ((HistoryRevisionsPopup)window.SearchShown!).GiveUp();
+            Run(A.CompareWithBranch);
+            await Wait.UntilAsync(() => window.SearchShown is RevisionsPopup);
+            Assert.Equal("Compare Other.java with Branch or Tag", ((RevisionsPopup)window.SearchShown!).Title);
+            ((RevisionsPopup)window.SearchShown!).GiveUp();
+            Run(A.GetFromBranch);
+            await Wait.UntilAsync(() => window.SearchShown is RevisionsPopup);
+            Assert.Equal("Get Other.java from Branch or Tag", ((RevisionsPopup)window.SearchShown!).Title);
+            ((RevisionsPopup)window.SearchShown!).GiveUp();
+        }
+        finally
+        {
+            Closed(window);
+        }
+
+        // The row takes the keys, as a click on it gives them, and Find Action is chosen from there.
+        void Run(string id)
+        {
+            window.Explorer.RowList.ScrollIntoView(window.Explorer.Selected!);
+            window.UpdateLayout();
+            Assert.True(window.Explorer.RowList.ContainerFromItem(window.Explorer.Selected!)!.Focus());
+            ActionPopup find = window.ShowFindAction(window.Actions.Registry.All.Single(a => a.Id == id).Title);
+            find.Selected = find.Rows.Single(a => a.Id == id);
+            find.Choose();
+        }
+    }
+
+    /// <summary>A file renamed with git mv and not committed is found in a branch under the name the last commit has it by,
+    /// before a file of the branch that only shares its new name: Compare with Branch shows, and Get from Branch takes, the
+    /// file's own version.</summary>
+    [AvaloniaFact]
+    public async Task AStagedRenameIsFoundInABranchUnderItsOldNameFirst()
+    {
+        Write("A.java", Lines("class A {}"));
+        string b = Write("B.java", Lines("class Unrelated {}"));
+        Git("add", ".");
+        Git("commit", "-q", "-m", "add a and b");
+        Git("branch", "older");
+        Git("rm", "-q", "B.java");
+        Git("commit", "-q", "-m", "remove b");
+        Git("mv", "A.java", "B.java");
+        Write("B.java", Lines("class A {}", "// mine"));
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            await Wait.UntilAsync(() => window.Vcs.Origin(PathNames.Canonical(b)) is not null);
+            window.OpenSource(b);
+            RevisionsPopup compare = (await window.ShowCompareWithBranchAsync(b))!;
+            compare.Selected = compare.Rows.Single(r => r.Name == "older");
+            compare.Choose();
+            DiffView older = await DiffAsync(window);
+            Assert.Equal(Lines("class A {}"), older.Left.Document.Snapshot.ToString());
+            Close(window, older);
+
+            RevisionsPopup get = (await window.ShowGetFromBranchAsync(b))!;
+            get.Selected = get.Rows.Single(r => r.Name == "older");
+            get.Choose();
+            await Wait.UntilAsync(() => window.GetFromQuestion is not null);
+            window.GetFromQuestion!.Close(true);
+            await Wait.UntilAsync(() => File.ReadAllText(b) != Lines("class A {}", "// mine"));
+            Assert.Equal(Lines("class A {}"), File.ReadAllText(b));
+        }
+        finally
+        {
+            Closed(window);
+        }
+    }
+
+    /// <summary>A file added as a copy of another, the other kept, begins there: its history does not go on into the
+    /// commits of the file it was copied from, in the Git window or vcs_log, while a rename is still followed.</summary>
+    [AvaloniaFact]
+    public async Task AFilesHistoryStopsWhereItWasCopied()
+    {
+        Write("A.txt", Lines("ok"));
+        Git("add", ".");
+        Git("commit", "-q", "-m", "add a");
+        string copy = Write("B.txt", Lines("ok"));
+        Git("add", ".");
+        Git("commit", "-q", "-m", "add b");
+        EditorWindow window = await OpenAsync();
+        window.AgentsUnattended = true;
+        try
+        {
+            GitLogView tab = (await window.ShowHistoryAsync(copy))!;
+            await tab.LoadAsync();
+            Assert.Equal(["add b"], tab.Rows.Select(r => r.Commit.Subject));
+            Assert.Equal(ChangeKind.Added, Assert.Single(Assert.Single(await window.Vcs.Repository!.HistoryAsync(tab.Scope!)).Changes).Kind);
+            await using McpClient agent = await McpWindowTests.ConnectAsync(window);
+            JsonElement log = McpWindowTests.Json(await McpWindowTests.CallAsync(agent, McpTools.VcsLog, new() { ["path"] = "B.txt" }));
+            Assert.Equal(["add b"], log.EnumerateArray().Select(c => c.GetProperty("subject").GetString()));
+        }
+        finally
+        {
+            Closed(window);
+        }
+    }
+
+    /// <summary>With rename detection turned off in the repository, a selection's history still crosses a committed
+    /// rename to the commit that added its line.</summary>
+    [AvaloniaFact]
+    public async Task ASelectionsHistoryCrossesARenameWithRenameDetectionOff()
+    {
+        Write("Old.txt", Lines("one", "two"));
+        Git("add", ".");
+        Git("commit", "-q", "-m", "add old");
+        Git("mv", "Old.txt", "New.txt");
+        Git("commit", "-q", "-m", "rename to new");
+        Git("config", "diff.renames", "false");
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            GitLogView tab = (await window.ShowSelectionHistoryAsync(Path.Combine(root, "New.txt"), 1, 1))!;
+            await tab.LoadAsync();
+            Assert.Equal(["add old"], tab.Rows.Select(r => r.Commit.Subject));
+        }
+        finally
+        {
+            Closed(window);
+        }
+    }
+
+    /// <summary>The text or the selection changed while a selection's history is read: no tab opens and nothing is said,
+    /// as the lines read no longer name what the person has chosen.</summary>
+    [AvaloniaFact]
+    public async Task ASelectionChangedWhileItsHistoryIsReadShowsNothing()
+    {
+        string note = Write("Note.txt", Lines("l1", "l2", "l3"));
+        Git("add", ".");
+        Git("commit", "-q", "-m", "add note");
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            window.OpenSource(note);
+            int tabs = window.GitWindow.Titles.Count;
+            window.Editor.GoTo(new TextPosition(2, 0));
+            Assert.Null(window.Actions.Registry.Run(A.ShowHistoryForSelection, window.Actions.Registry.Context()));
+            Replace(window.Editor, 0, 0, "new\n");
+            // The new line alone would be refused as not committed, were the caret not moved off it meanwhile.
+            window.Editor.GoTo(new TextPosition(0, 0));
+            Assert.Null(window.Actions.Registry.Run(A.ShowHistoryForSelection, window.Actions.Registry.Context()));
+            window.Editor.GoTo(new TextPosition(1, 0));
+            Assert.Null(window.Actions.Registry.Run(A.ShowHistoryForSelection, window.Actions.Registry.Context()));
+            window.Editor.GoTo(new TextPosition(3, 0));
+            // The last, left alone, opens its tab: those before it have ended by then.
+            Assert.Null(window.Actions.Registry.Run(A.ShowHistoryForSelection, window.Actions.Registry.Context()));
+            await Wait.UntilAsync(() => window.GitWindow.Titles.Count > tabs);
+            await Wait.ForAsync(TimeSpan.FromMilliseconds(300), "a history read late would open its tab meanwhile");
+            Assert.Equal(["Note.txt, line 4"], window.GitWindow.Titles.Skip(tabs));
+            Assert.Equal((2, 2), (((GitLogView)window.GitWindow.Shown).Scope!.FirstLine, ((GitLogView)window.GitWindow.Shown).Scope!.LastLine));
+            Assert.NotEqual("The lines chosen are not committed yet", window.StatusText);
+        }
+        finally
+        {
+            Closed(window);
+        }
+    }
+
+    /// <summary>A file Git ignores and does not track has the actions that read its history greyed with the reason, and a
+    /// file in a submodule every one; a tracked file that an ignore rule matches keeps its history.</summary>
+    [AvaloniaFact]
+    public async Task IgnoredFilesAndASubmodulesFilesAreGreyedWithTheReason()
+    {
+        Write(".gitignore", Lines("*.log"));
+        string kept = Write("Kept.log", Lines("kept"));
+        Git("add", "-f", ".");
+        Git("commit", "-q", "-m", "add kept");
+        string ignored = Write("Build.log", Lines("built"));
+        string lib = Path.Combine(root, "lib");
+        Directory.CreateDirectory(lib);
+        Init(lib);
+        string inner = Path.Combine(lib, "Inner.java");
+        File.WriteAllText(inner, "class Inner {}\n");
+        GitIn(lib, "add", ".");
+        GitIn(lib, "commit", "-q", "-m", "inner");
+        Write(".gitmodules", "[submodule \"lib\"]\n\tpath = lib\n\turl = ./lib\n");
+        Git("add", ".gitmodules", "lib");
+        Git("commit", "-q", "-m", "add lib");
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            await Wait.UntilAsync(() => window.Vcs.Submodules.Count == 1);
+            string[] ids = [A.ShowHistory, A.ShowHistoryForSelection, A.CompareWithRevision, A.CompareWithBranch, A.GetFromBranch];
+            window.OpenSource(ignored);
+            foreach (string id in ids[..3])
+            {
+                Assert.Equal("Build.log is ignored by Git, so it has no history", window.Actions.Registry.WhyNot(id, window.Actions.Registry.Context()));
+            }
+            // Like a file Git does not track, it can be compared with a branch that has it.
+            Assert.Null(window.Actions.Registry.WhyNot(A.CompareWithBranch, window.Actions.Registry.Context()));
+            window.OpenSource(inner);
+            foreach (string id in ids)
+            {
+                Assert.Equal("Inner.java is in the submodule lib, whose history is its own", window.Actions.Registry.WhyNot(id, window.Actions.Registry.Context()));
+            }
+            window.OpenSource(kept);
+            foreach (string id in ids)
+            {
+                Assert.Null(window.Actions.Registry.WhyNot(id, window.Actions.Registry.Context()));
+            }
+        }
+        finally
+        {
+            Closed(window);
+        }
     }
 
     /// <summary>"Ärger One.java" in a folder with a space: added, changed, renamed to Two and committed, then renamed to

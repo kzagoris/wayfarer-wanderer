@@ -568,6 +568,10 @@ public sealed class VcsController : IDisposable
         return ReadAsync(atOnce: gitMoved);
     }
 
+    /// <summary>Whether git ignored the path, or a folder over it, at the last status read: a file it does not track, as
+    /// status lists no tracked file as ignored.</summary>
+    public bool IsIgnored(string path) => git is { } repository && Ignores(repository, path);
+
     /// <summary>Whether git ignored the path, or a folder over it, at the last status read.</summary>
     private bool Ignores(Git repository, string path)
     {

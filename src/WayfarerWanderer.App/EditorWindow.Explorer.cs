@@ -12,6 +12,7 @@ using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 using Passenger.Core;
 using Passenger.Editor;
 using Passenger.Text;
@@ -263,9 +264,11 @@ public sealed partial class EditorWindow
             InEditor = true,
         });
 
-    /// <summary>Whether an action asked for here acts on the Explorer's rows: its menu asks, or its rows have the keys.</summary>
+    /// <summary>Whether an action asked for here acts on the Explorer's rows: its menu asks, or its rows had the keys as it
+    /// was asked. What has them now does not count: Find Action's popup gives them to the editor before its action runs.</summary>
     private bool InExplorer(ActionContext context) =>
-        context.ToolWindow?.Id == ToolWindowIds.Explorer || context.Focused is not TextBox && Explorer.RowList.IsKeyboardFocusWithin;
+        context.ToolWindow?.Id == ToolWindowIds.Explorer
+        || KeysAt(context) is { } keys and not TextBox && (keys == Explorer.RowList || Explorer.RowList.IsVisualAncestorOf(keys));
 
     /// <summary>The Explorer's row an action acts on: the one chosen while its menu asks or its rows have the keys.</summary>
     private ExplorerNode? RowOf(ActionContext context) => InExplorer(context) ? Explorer.Selected : null;

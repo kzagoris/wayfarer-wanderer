@@ -1488,26 +1488,41 @@ public sealed partial class Git
     }
 
     /// <summary>Show History's commits from HEAD, newest first, at most this many, each with what it did there: a file's
-    /// followed through its renames (--follow), a folder's, or those that changed a file's lines (-L), renames followed
-    /// too. Empty where git has none: a file it does not track, lines past the end of the last commit's.</summary>
+    /// followed through its renames (--follow) but not past where it was copied, a folder's, or those that changed a file's
+    /// lines (-L), renames followed too. Empty where git has none: a file it does not track, lines past the end of the last
+    /// commit's.</summary>
     public async Task<IReadOnlyList<HistoryCommit>> HistoryAsync(HistoryScope scope, int most = 2000)
     {
         string relative = Relative(scope.From ?? scope.Path);
         string count = string.Create(CultureInfo.InvariantCulture, $"--max-count={most}");
         if (scope.IsLines)
         {
-            // -L takes no pathspec: its file is whatever follows the range. The prefixes are set, whatever diff.noprefix says.
-            return await HistoriesAsync(["-c", "core.quotePath=false", "log", string.Create(CultureInfo.InvariantCulture, $"-L{scope.FirstLine + 1},{scope.LastLine + 1}:{relative}"),
+            // -L takes no pathspec: its file is whatever follows the range. The prefixes are set, whatever diff.noprefix says,
+            // and so are renames (-M), which diff.renames=false would turn off: the lines' history would end at a rename.
+            return await HistoriesAsync(["-c", "core.quotePath=false", "log", "-M", string.Create(CultureInfo.InvariantCulture, $"-L{scope.FirstLine + 1},{scope.LastLine + 1}:{relative}"),
                 "--no-color", "--src-prefix=a/", "--dst-prefix=b/", HistoryFormat, count, "HEAD"], PatchFile);
         }
-        // Literal: a name with brackets or a star is that file alone, never a pattern.
-        return await HistoriesAsync(["--literal-pathspecs", "log", .. scope.IsFolder ? Array.Empty<string>() : ["--follow"],
-            "--name-status", "-z", "-M", HistoryFormat, count, "HEAD", "--", relative], NameStatus);
+        if (scope.IsFolder)
+        {
+            // Literal: a name with brackets or a star is that file alone, never a pattern.
+            return await HistoriesAsync(["--literal-pathspecs", "log", "--name-status", "-z", "-M", HistoryFormat, count, "HEAD", "--", relative], NameStatus);
+        }
+        // --follow takes a copy (C, the file copied from kept) as a rename and goes on into the other file's commits. The
+        // file began at its copy: the history ends there, the copy an addition.
+        List<HistoryCommit> followed = await HistoriesAsync(["--literal-pathspecs", "log", "--follow", "--name-status", "-z", "-M", HistoryFormat, count, "HEAD", "--", relative],
+            output => NameStatus(output, copyAdds: true));
+        int copied = followed.FindIndex(h => h.Changes.Any(c => c is { Kind: ChangeKind.Added, From: not null }));
+        if (copied >= 0)
+        {
+            followed[copied] = followed[copied] with { Changes = [.. followed[copied].Changes.Select(c => c.From is null ? c : c with { From = null })] };
+            followed.RemoveRange(copied + 1, followed.Count - copied - 1);
+        }
+        return followed;
     }
 
     /// <summary>A history's commits as git lists them, read and parsed off the caller's thread; none when git fails.</summary>
-    private Task<IReadOnlyList<HistoryCommit>> HistoriesAsync(string[] arguments, Func<string, List<FileChange>> changes) =>
-        BackgroundWork.Run<IReadOnlyList<HistoryCommit>>(async () =>
+    private Task<List<HistoryCommit>> HistoriesAsync(string[] arguments, Func<string, List<FileChange>> changes) =>
+        BackgroundWork.Run(async () =>
         {
             using GitOutput log = await OutputOfAsync(Root, arguments);
             return log.Succeeded ? Histories(log.Bytes, changes) : [];
@@ -1529,8 +1544,11 @@ public sealed partial class Git
         return commits;
     }
 
-    /// <summary>Files as --name-status -z lists them: a status, then the path, or a rename's or copy's two.</summary>
-    private List<FileChange> NameStatus(string output)
+    /// <summary>Files as --name-status -z lists them: a status, then the path, or a rename's or copy's two. A copy is a
+    /// rename, or with <paramref name="copyAdds"/> the file added, From still naming what it was copied from.</summary>
+    private List<FileChange> NameStatus(string output) => NameStatus(output, copyAdds: false);
+
+    private List<FileChange> NameStatus(string output, bool copyAdds)
     {
         DiskNames names = new(Root);
         string Full(string relative) => names.Full(relative);
@@ -1547,7 +1565,7 @@ public sealed partial class Git
             switch (status[0])
             {
                 case 'R' or 'C' when i + 2 < parts.Length:
-                    changes.Add(new FileChange(Full(parts[i + 2]), ChangeKind.Renamed, Full(parts[i + 1])));
+                    changes.Add(new FileChange(Full(parts[i + 2]), status[0] == 'C' && copyAdds ? ChangeKind.Added : ChangeKind.Renamed, Full(parts[i + 1])));
                     i += 2;
                     break;
                 case 'A':
