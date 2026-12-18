@@ -4,10 +4,14 @@ namespace WayfarerWanderer.Jvm.Profiling;
 /// histogram only; the file caps and the frame, stack, sample, event and string caps bound a streaming read.</summary>
 public static class ProfilingBudgets
 {
-    /// <summary>Bytes kept for one object in the in-memory graph (the node, and room beside it).</summary>
-    public const int BytesPerObject = 96;
+    /// <summary>Bytes one object takes at the most while its heap is read and analysed: 24 for the object itself (address,
+    /// type, size, where its edges start), 16 for its shortest path, 8 for its retained size, 20 for its place in the
+    /// dominator tree (its parent, its children's place and listing, the span of the walk), which the graph keeps, and 30
+    /// for what finding the types' retained sizes works with beside them, with a little over.</summary>
+    public const int BytesPerObject = 104;
 
-    /// <summary>Bytes kept for one edge in the in-memory graph.</summary>
+    /// <summary>Bytes one edge takes at the most while its heap is read and analysed: its target and the field that holds it,
+    /// the target again where weak references are left out, and the edge turned around.</summary>
     public const int BytesPerEdge = 16;
 
     /// <summary>Bytes reserved above the object graph for an HPROF's class, string and load-class tables. Counted
@@ -61,6 +65,26 @@ public static class ProfilingBudgets
 
     /// <summary>The most interned strings a JFR or HPROF read keeps.</summary>
     public const int MaxStrings = 1_000_000;
+
+    /// <summary>The most classes an HPROF read keeps.</summary>
+    public const int MaxHprofClasses = 500_000;
+
+    /// <summary>The most fields, static ones among them, all the classes of an HPROF together may declare.</summary>
+    public const int MaxHprofFields = 4_000_000;
+
+    /// <summary>The most fields the instances of all the classes of an HPROF may come to, what each class inherits counted
+    /// again for it: past it a dump is a histogram only.</summary>
+    public const int MaxHprofInheritedFields = 16_000_000;
+
+    /// <summary>The most GC roots an HPROF read keeps.</summary>
+    public const int MaxHprofRoots = 2_000_000;
+
+    /// <summary>The most superclasses above a class of an HPROF: a longer chain is a cycle, or no class of a JVM's.</summary>
+    public const int MaxHprofInheritance = 1_024;
+
+    /// <summary>The most bytes the dynamic candidate and undo buffers inside retained-size analysis may occupy before a dump
+    /// falls back cleanly to histogram-only mode.</summary>
+    public const long MaxTogetherWorkingBytes = 128L * 1024 * 1024;
 
     /// <summary>The most nodes any derived call tree, allocation tree, back-trace tree or merged-callee tree may create.
     /// Prevents a shared stack table fanned out across thousands of threads or allocation types from exhausting memory.</summary>

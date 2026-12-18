@@ -217,7 +217,7 @@ public sealed class ProfilerViewTests
         try
         {
             await SettleAsync(view, window);
-            ComboBox metric = Assert.Single(view.GetVisualDescendants().OfType<ComboBox>());
+            ComboBox metric = Assert.Single(view.GetVisualDescendants().OfType<ComboBox>(), box => AutomationProperties.GetName(box) == "Metric");
             Assert.Equal(["Execution Samples", "Allocated Bytes"], metric.Items.Select(item => item!.ToString()));
             Assert.Contains("Execution Samples", Texts(metric));
 

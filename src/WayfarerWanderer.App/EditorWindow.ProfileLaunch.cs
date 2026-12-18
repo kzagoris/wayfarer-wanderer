@@ -39,6 +39,150 @@ public sealed partial class EditorWindow
             WhyNot = WhyNotAttachProfiler,
             Words = ["Attach Profiler to Process", "jcmd"],
         });
+        Actions.Add(new EditorAction(AppActions.MemorySnapshot, "Get Memory Snapshot", () => WhyNotMemorySnapshot() is null,
+            () => UnawaitedWork.Observe(TakeMemorySnapshotAsync()))
+        {
+            WhyNot = WhyNotMemorySnapshot,
+            Words = ["Heap Dump", "hprof", "Memory"],
+        });
+    }
+
+    /// <summary>The memory snapshot being taken, to stop it by.</summary>
+    private CancellationTokenSource? takingHeap;
+
+    /// <summary>The heap dump being read: the newest one asked for.</summary>
+    private readonly LatestWork readingHeap = new();
+
+    private string? WhyNotMemorySnapshot() =>
+        Session is not { } session ? Refusals.NoFolder
+        : takingHeap is not null ? "A memory snapshot is being taken already"
+        : session.WhyNotMemorySnapshot;
+
+    /// <summary>Get Memory Snapshot: the running program's heap dumped, read and shown in the profiler's Memory page, which
+    /// says meanwhile that the program stands still.</summary>
+    internal async Task TakeMemorySnapshotAsync()
+    {
+        if (Session is not { } session || WhyNotMemorySnapshot() is not null)
+        {
+            StatusText = (WhyNotMemorySnapshot() ?? Refusals.NoFolder) + ".";
+            return;
+        }
+        MemoryView view = Profiler.Memory;
+        readingHeap.Cancel();
+        using CancellationTokenSource mine = new();
+        takingHeap = mine;
+        Profiler.ShowPage(ProfilerPage.Memory);
+        ToolDock.Show(ToolWindowIds.Profiler);
+        view.ShowBusy("Taking a memory snapshot. " + JvmHeapCapture.Notice);
+        view.OfferSnapshot(WhyNotMemorySnapshot());
+        string? failed = null;
+        try
+        {
+            Progress<string> told = new(words =>
+            {
+                if (takingHeap == mine && Session == session && !mine.IsCancellationRequested)
+                {
+                    view.ShowBusy(words);
+                }
+            });
+            MemorySnapshot taken = await session.TakeMemorySnapshotAsync(view.Policy, told, mine.Token);
+            if (!closing && Session == session && !mine.IsCancellationRequested)
+            {
+                view.Add(taken);
+            }
+            else
+            {
+                taken.LetGo("The memory snapshot was cancelled or its workspace was replaced.");
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Stopped, or the folder was closed.
+        }
+        catch (Exception error) when (error is ProfilerFailure or ProfilerFileMisread or IOException or UnauthorizedAccessException or InvalidOperationException or Win32Exception)
+        {
+            failed = error.Message;
+        }
+        finally
+        {
+            if (takingHeap == mine)
+            {
+                takingHeap = null;
+            }
+        }
+        if (JvmHeapCapture.CleanupWarningFor(session.ProfilerState) is { } cleanupWarning)
+        {
+            failed = failed is null ? cleanupWarning : $"{failed} {cleanupWarning}";
+        }
+        if (closing || Session != session)
+        {
+            return;
+        }
+        view.ShowBusy(failed, over: true);
+        StatusText = failed ?? StatusText;
+        view.OfferSnapshot(WhyNotMemorySnapshot());
+    }
+
+    /// <summary>Opens a heap dump in the profiler's Memory page; with no path, asks for one. It needs no folder open and none
+    /// trusted, for nothing is run. Of two opened one after the other the later is shown.</summary>
+    public async Task OpenHeapDumpAsync(string? path = null)
+    {
+        path ??= await PickSnapshotAsync("Open Heap Dump", HeapDumps);
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+        MemoryView view = Profiler.Memory;
+        Profiler.ShowPage(ProfilerPage.Memory);
+        ToolDock.Show(ToolWindowIds.Profiler);
+        if (takingHeap is not null)
+        {
+            StatusText = "A memory snapshot is being taken. Open the heap dump once it is done, or cancel it first.";
+            return;
+        }
+        string file = path;
+        view.ShowBusy($"Reading {Path.GetFileName(file)}…");
+        HeapReferencePolicy policy = view.Policy;
+        long asked = ++heapReads;
+        Progress<HprofReadProgress> told = new(progress =>
+        {
+            if (asked == heapReads && readingHeap.IsRunning)
+            {
+                view.ShowBusy($"{Path.GetFileName(file)}: {progress.Text}");
+            }
+        });
+        await readingHeap.Start<(MemorySnapshot? Snapshot, string? Failure)>(async cancel =>
+        {
+            try
+            {
+                return (await HprofReader.ReadAsync(file, policy, told, cancel), null);
+            }
+            catch (Exception error) when (error is ProfilerFileMisread or ProfilerFailure or IOException or UnauthorizedAccessException)
+            {
+                return (null, error.Message);
+            }
+        }, come =>
+        {
+            view.ShowBusy(come.Failure, over: true);
+            if (come.Snapshot is { } snapshot)
+            {
+                view.Add(snapshot);
+                return;
+            }
+            StatusText = come.Failure!;
+        });
+    }
+
+    private long heapReads;
+
+    /// <summary>Cancel on the Memory page: what is being read is given up, and what is being taken is stopped.</summary>
+    private void CancelMemoryWork()
+    {
+        if (readingHeap.Cancel())
+        {
+            profilerMade?.Memory.ShowBusy(null);
+        }
+        takingHeap?.Cancel();
     }
 
     private string? WhyNotAttachProfiler() =>

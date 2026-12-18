@@ -37,13 +37,15 @@ public sealed partial class EditorWindow
         Actions.Add(new EditorAction(AppActions.OpenProfileSnapshot, "Open Snapshot…", () => true,
             () => UnawaitedWork.Observe(OpenProfileSnapshotAsync()))
         {
-            Words = ["Open Profile Snapshot", "jfr"],
+            Words = ["Open Profile Snapshot", "Open Heap Dump", "jfr", "hprof"],
         });
         AddProfileActions();
         Closed += (_, _) =>
         {
             readingProfile.Cancel();
             openingProfiled.Cancel();
+            CancelMemoryWork();
+            profilerMade?.Memory.Clear();
         };
     }
 
@@ -55,30 +57,49 @@ public sealed partial class EditorWindow
         view.RecordingActionRequested += (_, action) => UnawaitedWork.Observe(ActOnRecordingAsync(action));
         view.ShowLive(LiveRecording.Of(Session?.Profiling));
         profilerMade = view;
+        view.Memory.SnapshotRequested += (_, _) => UnawaitedWork.Observe(TakeMemorySnapshotAsync());
+        view.Memory.OpenRequested += (_, _) => UnawaitedWork.Observe(OpenHeapDumpAsync());
+        view.Memory.CancelRequested += (_, _) => CancelMemoryWork();
+        view.Memory.ClassOpenRequested += (_, name) => UnawaitedWork.Observe(
+            OpenProfiledAsync(new ProfileOpenRequest(new JvmMethodId(0, name, "<init>", "()V"), null), "class"));
+        view.Memory.OfferSnapshot(WhyNotMemorySnapshot());
+        if (Session is { } current)
+        {
+            JvmHeapCapture.CleanupFolderLeftovers(current.ProfilerState);
+            if (JvmHeapCapture.CleanupWarningFor(current.ProfilerState) is { } warning)
+            {
+                view.Memory.ShowBusy(warning, over: true);
+            }
+        }
         view.OpenMethodRequested += (_, request) => UnawaitedWork.Observe(OpenProfiledAsync(request));
         return view;
     }
 
-    /// <summary>Opens a <c>.jfr</c> recording. With no path, asks for one. A folder need not be open, and the file is
-    /// never trimmed: it is the person's own. Of two opened one after the other the later is shown, however long either
+    /// <summary>Opens a <c>.jfr</c> recording, or a heap dump in the Memory page (<see cref="OpenHeapDumpAsync"/>). With no
+    /// path, asks for one. A folder need not be open, and the file is never trimmed: it is the person's own. Of two opened one after the other the later is shown, however long either
     /// takes to read, and what went wrong with the earlier is not said.</summary>
     public async Task OpenProfileSnapshotAsync(string? path = null)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
-            IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-            {
-                Title = "Open Snapshot",
-                SuggestedStartLocation = Session is null ? null : await StorageProvider.TryGetFolderFromPathAsync(Session.Root),
-                FileTypeFilter = [new FilePickerFileType("JFR recording") { Patterns = ["*.jfr"] }, FilePickerFileTypes.All],
-            });
-            path = files.FirstOrDefault()?.TryGetLocalPath();
+            path = await PickSnapshotAsync("Open Snapshot", new FilePickerFileType("Recordings and heap dumps") { Patterns = ["*.jfr", "*.hprof"] });
             if (string.IsNullOrWhiteSpace(path))
             {
                 return;
             }
         }
         string file = path;
+        // A heap dump by its name, or by what is in it, whatever it is called.
+        if (file.EndsWith(".hprof", StringComparison.OrdinalIgnoreCase)
+            || (!file.EndsWith(".jfr", StringComparison.OrdinalIgnoreCase) && await Task.Run(() => HprofReader.IsHeapDump(file))))
+        {
+            await OpenHeapDumpAsync(file);
+            return;
+        }
+        if (Profiler.Page == ProfilerPage.Memory)
+        {
+            Profiler.ShowPage(ProfilerPage.CallTree);
+        }
         Func<string, CancellationToken, Task<JvmProfileSnapshot>> read = ReadProfile;
         Profiler.ShowProgress($"Reading {Path.GetFileName(file)}…");
         ToolDock.Show(ToolWindowIds.Profiler);
@@ -104,13 +125,28 @@ public sealed partial class EditorWindow
         });
     }
 
+    private static readonly FilePickerFileType HeapDumps = new("Java heap dump") { Patterns = ["*.hprof"] };
+
+    /// <summary>Asks for a file to open; null where none was chosen.</summary>
+    private async Task<string?> PickSnapshotAsync(string title, FilePickerFileType kind)
+    {
+        IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = title,
+            SuggestedStartLocation = Session is null ? null : await StorageProvider.TryGetFolderFromPathAsync(Session.Root),
+            FileTypeFilter = [kind, FilePickerFileTypes.All],
+        });
+        return files.FirstOrDefault()?.TryGetLocalPath();
+    }
+
     /// <summary>The folder of the recordings Wayfarer made for the open project, once it has made one.</summary>
     private string? OwnedRecordings() =>
         Session is { } open ? Snapshots.FindOwned(open.ProfilerState) : null;
 
     /// <summary>Opens a profiled method's source at its line. The newest method asked for is the one opened, and none is
     /// once another folder is open.</summary>
-    internal Task OpenProfiledAsync(ProfileOpenRequest request)
+    /// <param name="what">What it is said to be where its source is not found.</param>
+    internal Task OpenProfiledAsync(ProfileOpenRequest request, string what = "method")
     {
         if ((request.Location ?? (request.Method is { } method
             ? new JvmExecutionLocation(method, JvmExecutionLocation.UnknownLine, JvmExecutionLocation.UnknownBytecode, null)
@@ -120,7 +156,7 @@ public sealed partial class EditorWindow
         }
         if (Session is not { } asked)
         {
-            StatusText = "Open a folder to jump to this method's source.";
+            StatusText = $"Open a folder to jump to this {what}'s source.";
             return Task.CompletedTask;
         }
         WorkspaceSnapshot? workspace = asked.Snapshot;
@@ -136,11 +172,11 @@ public sealed partial class EditorWindow
                 }
                 if (hit is null)
                 {
-                    StatusText = "No source file was found for this method.";
+                    StatusText = $"No source file was found for this {what}.";
                 }
                 else if (hit.Ambiguous)
                 {
-                    ChooseProfiled(hit, asked);
+                    ChooseProfiled(hit, asked, what);
                 }
                 else
                 {
@@ -150,9 +186,9 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>Asks which of the files a method may be in to open, in a menu over the profiler.</summary>
-    private void ChooseProfiled(JvmSourceHit hit, ProjectSession asked)
+    private void ChooseProfiled(JvmSourceHit hit, ProjectSession asked, string what)
     {
-        StatusText = $"This method may be in any of {hit.Candidates.Count} files.";
+        StatusText = $"This {what} may be in any of {hit.Candidates.Count} files.";
         ContextMenu menu = new()
         {
             ItemsSource = hit.Candidates.Select(candidate => ListMenus.Item(Path.GetRelativePath(asked.Root, candidate.Path), () =>

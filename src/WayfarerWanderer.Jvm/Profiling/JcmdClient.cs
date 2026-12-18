@@ -18,6 +18,9 @@ public sealed class JcmdClient(string executable, IChildProcessRunner? runner = 
     /// <summary>How long a JVM has to start, dump or stop a recording.</summary>
     internal TimeSpan CommandLimit { get; init; } = TimeSpan.FromSeconds(60);
 
+    /// <summary>How long a JVM has to write its whole heap to a file, which takes as long as the heap is large.</summary>
+    internal TimeSpan HeapDumpLimit { get; init; } = TimeSpan.FromMinutes(10);
+
     private readonly IChildProcessRunner runner = runner ?? new ChildProcessRunner();
 
     public string Executable { get; } = executable;
@@ -122,6 +125,29 @@ public sealed class JcmdClient(string executable, IChildProcessRunner? runner = 
         return told.ExitCode == 0 && told.Output.Any(line => line.Stream == ProcessOutputStream.StandardOutput
             && line.Line.StartsWith("Recording ", StringComparison.Ordinal)
             && line.Line.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains("name=" + name));
+    }
+
+    /// <summary>Has a JVM write its live heap to <paramref name="path"/>, a file that is not there yet. The JVM collects all its
+    /// garbage and stands still until the file is written. Ended before it answered, it may still be writing.</summary>
+    /// <exception cref="ProfilerFailure">It did not, and why.</exception>
+    public async Task HeapDumpAsync(int pid, string path, CancellationToken cancel = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pid);
+        const string failed = "The memory snapshot could not be taken";
+        ProcessResult told = await RunAsync([pid.ToString(CultureInfo.InvariantCulture), "GC.heap_dump", JfrOptions.CommandArgument(path)], HeapDumpLimit, cancel).ConfigureAwait(false);
+        string said = string.Join('\n', told.Output.Select(line => line.Line));
+        if (told.ExitCode != 0 || !said.Contains("Heap dump file created", StringComparison.Ordinal))
+        {
+            string why = said.Contains("Unknown diagnostic command", StringComparison.OrdinalIgnoreCase) ? $"The Java runtime of process {pid} cannot write heap dumps."
+                : said.Contains("No space left on device", StringComparison.OrdinalIgnoreCase) || said.Contains("not enough space", StringComparison.OrdinalIgnoreCase)
+                    ? $"There is not enough free space on the disk for '{path}'."
+                : WhyNot(pid, said) ?? Said(told);
+            throw new ProfilerFailure($"{failed}. {why}".TrimEnd());
+        }
+        if (new FileInfo(path) is not { Exists: true, Length: > 0 })
+        {
+            throw new ProfilerFailure($"{failed}: the program said it wrote '{path}', which is not there.");
+        }
     }
 
     /// <summary>jcmd takes the id 0 for every JVM of the machine, and a name is a word of its command.</summary>

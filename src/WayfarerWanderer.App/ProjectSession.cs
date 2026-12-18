@@ -582,6 +582,8 @@ public sealed partial class ProjectSession : IAsyncDisposable
         await CancelAsync(FolderClosed);
         // One attached to goes on running, its recording ended.
         if (Profiling is { } live) await live.DisposeAsync();
+        if (memoryWork is { } memory) await EndsAsync(memory, BuildStopLimit);
+        RetryHeapDumpCleanup();
         // The window lets its folder go: a project host that serves no other window's folder ends with it.
         importer.Dispose();
         await ProjectHosts.ReleaseAsync(Root);

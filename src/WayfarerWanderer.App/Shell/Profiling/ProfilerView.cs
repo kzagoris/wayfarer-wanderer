@@ -1,6 +1,6 @@
 // From Passenger ebfb2ddc0514 src/Passenger.App/Profiling/ProfilerView.cs, MIT (notices/Passenger/LICENSE): the
 // profiler's bar, timeline and tabs. Call Tree, Hot Spots (back traces and merged callees), Flame Graph,
-// Allocations, GC, Events and Snapshots. Whatever adds samples up is done off the UI thread on what was asked as it was
+// Allocations, GC, Events, Memory and Snapshots. Whatever adds samples up is done off the UI thread on what was asked as it was
 // asked, and the newest ask gives up the one still running. A tab is filled as it is first looked at.
 using System.Globalization;
 using Avalonia;
@@ -26,6 +26,7 @@ public enum ProfilerPage
     Allocations,
     Gc,
     Events,
+    Memory,
     Snapshots,
 }
 
@@ -58,7 +59,7 @@ public sealed class ProfilerView : DockPanel
 
     private const int MostDetails = 32;
 
-    private const string Nothing = "Open a .jfr recording to look at it.";
+    private const string Nothing = "Open a .jfr recording to look at it. Heap dumps (.hprof) open in Memory.";
 
     private readonly Button open = new() { Content = "Open Snapshot…" };
     private readonly ComboBox metric = new() { VerticalAlignment = VerticalAlignment.Center };
@@ -95,6 +96,7 @@ public sealed class ProfilerView : DockPanel
     private readonly ListBox eventRows = WordsRow.List("Events");
     private readonly TextBlock eventNotice = new() { Margin = new Thickness(Gaps.Normal, Gaps.Tight), Classes = { StyleClasses.Muted }, IsVisible = false };
     private readonly ListBox snapshots;
+    private readonly MemoryView memory = new();
     private readonly TextBlock noSnapshots = new() { Text = "No recordings yet.", Classes = { StyleClasses.Muted }, Margin = new Thickness(Gaps.Normal), IsVisible = false };
     private readonly TextBlock notice = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
     private readonly Dictionary<ProfilerPage, Control> pages = [];
@@ -166,6 +168,7 @@ public sealed class ProfilerView : DockPanel
             (ProfilerPage.Allocations, "Allocations", new PaneSplit(allocations, Titled("Back Traces", allocationTraces.List), "*,4,*")),
             (ProfilerPage.Gc, "GC", Under(gcSummary, new PaneSplit(Titled("Collections", collections), Titled("Phases", phases), "*,4,*"))),
             (ProfilerPage.Events, "Events", new PaneSplit(Under(eventFilter, eventTypes), Under(eventNotice, eventRows), "*,4,2*")),
+            (ProfilerPage.Memory, "Memory", memory),
             (ProfilerPage.Snapshots, "Snapshots", Under(noSnapshots, snapshots)),
         })
         {
@@ -211,6 +214,9 @@ public sealed class ProfilerView : DockPanel
 
     /// <summary>Runs before a view is worked out. A test holds the first one here until a later ask gives it up.</summary>
     internal Func<CancellationToken, Task>? SliceGate { get; set; }
+
+    /// <summary>The Memory page: heaps, which are apart from the recording shown.</summary>
+    public MemoryView Memory => memory;
 
     public ProfilerPage Page { get; private set; } = ProfilerPage.CallTree;
 
@@ -260,7 +266,6 @@ public sealed class ProfilerView : DockPanel
         recursion.IsChecked = whole.RecursionFolded;
         metric.ItemsSource = whole.Available.Select(series => new MetricChoice(series.Kind)).ToArray();
         metric.SelectedItem = whole.Metric is { } kind ? new MetricChoice(kind) : null;
-        metric.IsVisible = whole.Available.Count > 0;
         applying = false;
         Update();
     }
@@ -336,9 +341,14 @@ public sealed class ProfilerView : DockPanel
         tabs.Choice = page;
         foreach ((ProfilerPage key, Control view) in pages)
         {
-            view.IsVisible = key == page && (shown is not null || page == ProfilerPage.Snapshots);
+            view.IsVisible = key == page && (shown is not null || !OfRecording(page));
         }
-        notice.IsVisible = shown is null && page != ProfilerPage.Snapshots;
+        notice.IsVisible = shown is null && OfRecording(page);
+        // The recording's own controls say nothing of a heap.
+        bool heap = page == ProfilerPage.Memory;
+        timeline.IsVisible = !heap;
+        metric.IsVisible = !heap && whole is { Available.Count: > 0 };
+        libraries.IsVisible = recursion.IsVisible = !heap;
         if (page == ProfilerPage.Snapshots)
         {
             FillSnapshots();
@@ -348,6 +358,9 @@ public sealed class ProfilerView : DockPanel
             Fill(page);
         }
     }
+
+    /// <summary>Whether a tab shows the recording open, rather than heaps or the recordings there are.</summary>
+    private static bool OfRecording(ProfilerPage page) => page is not (ProfilerPage.Memory or ProfilerPage.Snapshots);
 
     /// <summary>Shows an interval, in milliseconds from the recording's start.</summary>
     public void SelectInterval(long fromMs, long toMs) => timeline.SelectInterval(fromMs, toMs);
@@ -384,6 +397,7 @@ public sealed class ProfilerView : DockPanel
         {
             await busy.Idle;
         }
+        await memory.Idle;
     }
 
     /// <summary>Takes another recording, or none, in place of the one there was, with nothing of that one left to come.</summary>
@@ -409,7 +423,6 @@ public sealed class ProfilerView : DockPanel
         filled.Clear();
         notice.Text = why;
         Say(why);
-        metric.IsVisible = false;
         timeline.Show(null);
         flame.Show(null, flame.Kind);
         ShowPage(Page);

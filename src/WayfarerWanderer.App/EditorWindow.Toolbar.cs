@@ -259,6 +259,7 @@ public sealed partial class EditorWindow
         }
         TrimmedTip.Set(RunConfigWidget, gradleRun?.Task ?? launch?.MainClass ?? "Run configuration");
         FollowActionButtons();
+        profilerMade?.Memory.OfferSnapshot(WhyNotMemorySnapshot());
     }
 
     /// <summary>The buttons bound to the window's actions, the toolbar's, greyed as their actions are, each tip saying why

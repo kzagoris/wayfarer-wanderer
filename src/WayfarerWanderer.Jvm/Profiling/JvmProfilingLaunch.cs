@@ -40,12 +40,15 @@ internal static class JfrOptions
     /// its own, in quotes or not.</summary>
     public static string CommandValue(string path) => Value(path, ' ');
 
-    private static string Value(string path, char delimiter)
+    /// <summary>A path as an argument of a jcmd command that takes it without a name, where an equals sign would end one.</summary>
+    public static string CommandArgument(string path) => Value(path, '=', "The Java runtime");
+
+    private static string Value(string path, char delimiter, string who = "Flight Recorder")
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
         if (path.Any(char.IsControl))
         {
-            throw new ProfilerFailure("Flight Recorder cannot use a path that holds a line break or another control character: "
+            throw new ProfilerFailure($"{who} cannot use a path that holds a line break or another control character: "
                 + string.Concat(path.Select(c => char.IsControl(c) ? '?' : c)));
         }
         // A value quoted that need not be is the same value.
@@ -54,10 +57,10 @@ internal static class JfrOptions
             return path;
         }
         char quote = !path.Contains('"') ? '"' : !path.Contains('\'') ? '\''
-            : throw new ProfilerFailure($"Flight Recorder cannot use a path that holds both kinds of quotes: {path}");
+            : throw new ProfilerFailure($"{who} cannot use a path that holds both kinds of quotes: {path}");
         // A quote after a backslash does not end the value.
         return path[^1] != '\\' ? $"{quote}{path}{quote}"
-            : throw new ProfilerFailure($"Flight Recorder cannot use a path that ends in a backslash: {path}");
+            : throw new ProfilerFailure($"{who} cannot use a path that ends in a backslash: {path}");
     }
 }
 

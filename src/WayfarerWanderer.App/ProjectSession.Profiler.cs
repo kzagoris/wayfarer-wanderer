@@ -1,3 +1,4 @@
+using Avalonia.Threading;
 using Passenger.Core;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.State;
@@ -212,6 +213,93 @@ public sealed partial class ProjectSession
         {
             ReleaseProfiler(mine);
         }
+    }
+
+    /// <summary>The memory snapshot being taken, once one was.</summary>
+    private Task? memoryWork;
+
+    /// <summary>How a memory snapshot is taken; a test gives one that asks no JVM.</summary>
+    internal Func<JcmdClient, IProgress<string>?, JvmHeapCapture>? HeapCapture { get; set; }
+
+    /// <summary>Whether a memory snapshot is being taken.</summary>
+    public bool IsTakingMemorySnapshot => memoryWork is { IsCompleted: false };
+
+    /// <summary>The program a memory snapshot is taken of: the one being profiled, else the one debugged, else the one Run
+    /// started. Its process id is null where a build tool started it; null where none of them runs on this machine.</summary>
+    private (int? ProcessId, string? MainClass, string Target)? LiveProgram()
+    {
+        if (Profiling is { IsReady: true, ProcessId: { } recorded } live && (IsProfiling || (live.Ownership == JvmRecordingOwnership.Launched && !live.HasProgramExited)))
+        {
+            return (recorded, null, live.Target);
+        }
+        if (debugger?.LocalProcessId is { } debugged)
+        {
+            return (debugged, null, $"Debugged program ({debugged})");
+        }
+        return runningProgram is not { } running ? null
+            : (running.ProcessId, running.MainClass, SimpleName(running.MainClass) + (running.ProcessId is { } id ? $" ({id})" : ""));
+    }
+
+    /// <summary>Why no memory snapshot can be taken now, or null.</summary>
+    public string? WhyNotMemorySnapshot =>
+        !IsTrusted ? Refusals.Untrusted
+        : IsTakingMemorySnapshot ? "A memory snapshot is being taken already"
+        : LiveProgram() is not { } program ? "No Java program started here is running"
+        : IsPaused && debugger?.LocalProcessId is var held && (held is null || held == program.ProcessId) ? "The debugger holds the program paused: resume it first"
+        : null;
+
+    /// <summary>Takes a memory snapshot of the program running here. It collects all its garbage and stands still meanwhile.</summary>
+    /// <exception cref="ProfilerFailure">None could be taken, and why.</exception>
+    public Task<MemorySnapshot> TakeMemorySnapshotAsync(HeapReferencePolicy policy = HeapReferencePolicy.StrongOnly, IProgress<string>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        WorkspaceTrust.Check(Root);
+        if (WhyNotMemorySnapshot is { } why)
+        {
+            throw new ProfilerFailure(why + ".");
+        }
+        (int? processId, string? mainClass, string target) = LiveProgram()!.Value;
+        Task<MemorySnapshot> work = TakeAsync();
+        memoryWork = Task.WhenAny(work);
+        ProfilingChanged?.Invoke();
+        return work;
+
+        async Task<MemorySnapshot> TakeAsync()
+        {
+            using CancellationTokenSource taking = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellationToken);
+            try
+            {
+                JcmdClient jcmd = ProfilerTool(Snapshot, null);
+                if (processId is null)
+                {
+                    processId = ActiveAmong(await jcmd.ListLocalJvmsAsync(taking.Token), null, mainClass)
+                        ?? throw new ProfilerFailure($"The process of '{mainClass}' was not found: it is still being compiled, or it is running more than once.");
+                    target = $"{target} ({processId})";
+                }
+                RefusePaused(processId);
+                return await (HeapCapture?.Invoke(jcmd, progress) ?? new JvmHeapCapture(jcmd, ProfilerState) { Progress = progress })
+                    .TakeAsync(processId.Value, target, policy, taking.Token);
+            }
+            finally
+            {
+                // Once this has ended, as IsTakingMemorySnapshot then says.
+                Dispatcher.UIThread.Post(() => ProfilingChanged?.Invoke());
+            }
+        }
+    }
+
+    /// <summary>Retries deferred temporary heap-dump deletions for this session and surfaces a persistent warning if any
+    /// file still cannot be removed on teardown.</summary>
+    internal string? RetryHeapDumpCleanup()
+    {
+        JvmHeapCapture.CleanupFolderLeftovers(ProfilerState);
+        if (JvmHeapCapture.CleanupWarningFor(ProfilerState) is { } warning)
+        {
+            PassengerLog.Write(warning);
+            OnUi(() => BuildWindow.AppendError(warning));
+            return warning;
+        }
+        return null;
     }
 
     /// <summary>Get Snapshot: the file written; the recording goes on.</summary>
