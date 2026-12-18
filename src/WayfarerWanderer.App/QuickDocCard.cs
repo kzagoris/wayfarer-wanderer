@@ -1305,7 +1305,9 @@ public sealed class QuickDocCard
                     Child = label,
                 };
                 pill.Bind(Border.BackgroundProperty, pill.GetResourceObservable(TokenKeys.Hover));
-                Inlines!.Add(new InlineUIContainer(pill) { BaselineAlignment = BaselineAlignment.Center });
+                // On the words' baseline, by its own word's: centred, its monospace word sat above the words beside it.
+                TextBlock.SetBaselineOffset(pill, label.TextLayout.Baseline);
+                Inlines!.Add(new InlineUIContainer(pill) { BaselineAlignment = BaselineAlignment.Baseline });
                 shown.Append('\uFFFC');
                 return;
             }
