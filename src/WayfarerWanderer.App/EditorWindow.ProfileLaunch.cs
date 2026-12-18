@@ -224,6 +224,20 @@ public sealed partial class EditorWindow
         ResolveCaretTarget() is { } target
         && (target.MainClass is not null || (target.Selector is { } selector && JvmProfilingLaunch.WhyNotTests(selector) is null)) ? target : null;
 
+    /// <summary>Starts a profiled main-class launch for an agent through <see cref="ProjectSession"/> and keeps toolbar and tool windows synced.</summary>
+    internal Task<ProcessResult> StartProfileForAgentAsync(ProjectSession session, JvmLaunchConfiguration configuration,
+        JvmProfilingPreset preset, CancellationToken cancel = default)
+    {
+        UiThread.Check();
+        ToolDock.ShowBehind(ToolWindowIds.Profiler);
+        lastLaunch = LaunchMode.Profile;
+        RunTool.Console.Reset();
+        Task<ProcessResult> running = session.ProfileAsync(configuration, preset, cancel);
+        UpdateToolbar();
+        _ = running.ContinueWith(_ => UiThread.Post(UpdateToolbar), TaskScheduler.Default);
+        return running;
+    }
+
     private void ProfileCurrent()
     {
         if (Session is { IsTrusted: false })

@@ -58,7 +58,7 @@ public sealed class JcmdClient(string executable, IChildProcessRunner? runner = 
         ProcessResult listed = await RunAsync(["-l"], ListLimit, cancel).ConfigureAwait(false);
         if (listed.ExitCode != 0)
         {
-            throw new ProfilerFailure("The running Java programs could not be listed. " + Said(listed));
+            throw new ProfilerFailure($"The running Java programs could not be listed (jcmd exited with code {listed.ExitCode}).");
         }
         return ParseList(listed.Output.Where(line => line.Stream == ProcessOutputStream.StandardOutput).Select(line => line.Line));
     }

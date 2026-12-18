@@ -103,11 +103,11 @@ public sealed partial class ProjectSession
         {
             if (profilerReserved is not null)
             {
-                throw new ProfilerFailure("The profiler is starting already.");
+                throw new ProfilerFailure("The profiler is starting already.") { IsSafeForAgent = true };
             }
             if (IsProfiling)
             {
-                throw new ProfilerFailure($"'{Profiling!.Target}' is being profiled. Stop profiling it first.");
+                throw new ProfilerFailure($"'{Profiling!.Target}' is being profiled. Stop profiling it first.") { IsSafeForAgent = true };
             }
             profilerReserved = mine;
         }
@@ -215,14 +215,99 @@ public sealed partial class ProjectSession
         }
     }
 
-    /// <summary>The memory snapshot being taken, once one was.</summary>
+    /// <summary>Starts a recording in the Java program currently running or being debugged in this workspace, requiring a
+    /// verified workspace-owned process ID and never scanning <c>jcmd -l</c> to guess among external JVMs. The program goes on
+    /// running whatever becomes of the recording.</summary>
+    /// <exception cref="ProfilerFailure">No workspace program with a verified PID is running, it is paused in the debugger,
+    /// or another recording is under way.</exception>
+    public async Task<JvmProfilingSession> AttachProfilerToActiveAsync(JvmProfilingPreset preset = JvmProfilingPreset.Default,
+        CancellationToken cancellationToken = default)
+    {
+        WorkspaceTrust.Check(Root);
+        ProfilerReservation mine = ReserveProfiler(preset);
+        try
+        {
+            using CancellationTokenSource starting = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellationToken);
+            (int processId, string target) = TryGetVerifiedActiveWorkspaceJvm(out string? refusal)
+                ?? throw new ProfilerFailure(refusal!) { IsSafeForAgent = true };
+            RefusePaused(processId);
+            JvmProfilingSession attached = await JvmProfilingSession.AttachAsync(ProfilerTool(Snapshot, null), processId,
+                target, preset, ProfilerState, starting.Token);
+            bool handedOff = false;
+            try
+            {
+                if (lifetime.IsCancellationRequested)
+                {
+                    throw new OperationCanceledException();
+                }
+                if (TryGetVerifiedActiveWorkspaceJvm(out string? changedRefusal) is not { ProcessId: var currentPid } || currentPid != processId)
+                {
+                    throw new ProfilerFailure(changedRefusal ?? "The workspace's active Java program changed or ended while attaching.") { IsSafeForAgent = true };
+                }
+                RefusePaused(processId);
+                Follow(attached, mine);
+                handedOff = true;
+                return attached;
+            }
+            finally
+            {
+                if (!handedOff)
+                {
+                    await attached.DisposeAsync();
+                }
+            }
+        }
+        finally
+        {
+            ReleaseProfiler(mine);
+        }
+    }
+
+    /// <summary>Returns the verified workspace-owned JVM PID for the active Debug, direct Run, or launched profiling session.
+    /// Never scans OS processes by class name.</summary>
+    private (int ProcessId, string Target)? TryGetVerifiedActiveWorkspaceJvm(out string? refusal)
+    {
+        refusal = null;
+        if (debugger?.LocalProcessId is { } debugged)
+        {
+            return (debugged, "Debugged program");
+        }
+        if (runningProgram is { } running)
+        {
+            if (running.ProcessId is { } direct)
+            {
+                return (direct, SimpleName(running.MainClass));
+            }
+            refusal = $"Cannot attach to '{running.MainClass}': it was started through a build tool without a verified workspace-owned process ID. "
+                + "Launch it directly as a main class configuration or under Debug so its PID can be verified.";
+            return null;
+        }
+        if (Profiling is { Ownership: JvmRecordingOwnership.Launched, HasProgramExited: false, ProcessId: { } recorded } live)
+        {
+            return (recorded, live.Target);
+        }
+        refusal = "No Java program started in this workspace is running to attach to.";
+        return null;
+    }
+
+    /// <summary>The completion signal for the memory snapshot currently in flight, without retaining the completed
+    /// <see cref="MemorySnapshot"/> graph.</summary>
     private Task? memoryWork;
 
     /// <summary>How a memory snapshot is taken; a test gives one that asks no JVM.</summary>
     internal Func<JcmdClient, IProgress<string>?, JvmHeapCapture>? HeapCapture { get; set; }
 
     /// <summary>Whether a memory snapshot is being taken.</summary>
-    public bool IsTakingMemorySnapshot => memoryWork is { IsCompleted: false };
+    public bool IsTakingMemorySnapshot
+    {
+        get
+        {
+            lock (profilerGate)
+            {
+                return memoryWork is { IsCompleted: false };
+            }
+        }
+    }
 
     /// <summary>The program a memory snapshot is taken of: the one being profiled, else the one debugged, else the one Run
     /// started. Its process id is null where a build tool started it; null where none of them runs on this machine.</summary>
@@ -256,13 +341,74 @@ public sealed partial class ProjectSession
         WorkspaceTrust.Check(Root);
         if (WhyNotMemorySnapshot is { } why)
         {
-            throw new ProfilerFailure(why + ".");
+            throw new ProfilerFailure(why + ".") { IsPaused = IsPaused && debugger?.LocalProcessId is var held && (held is null || held == LiveProgram()?.ProcessId) };
         }
         (int? processId, string? mainClass, string target) = LiveProgram()!.Value;
-        Task<MemorySnapshot> work = TakeAsync();
-        memoryWork = Task.WhenAny(work);
-        ProfilingChanged?.Invoke();
-        return work;
+        return RunMemorySnapshotAsync(expectedSession: null, processId, mainClass, target, policy, progress, cancellationToken);
+    }
+
+    /// <summary>Takes a memory snapshot bound strictly to <paramref name="expectedSession"/> and its verified
+    /// <paramref name="expectedPid"/>. Refuses if the active recording has been replaced, terminated, or paused in the debugger.</summary>
+    internal Task<MemorySnapshot> TakeMemorySnapshotForSessionAsync(
+        JvmProfilingSession expectedSession,
+        int expectedPid,
+        HeapReferencePolicy policy = HeapReferencePolicy.StrongOnly,
+        IProgress<string>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(expectedSession);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(expectedPid);
+        WorkspaceTrust.Check(Root);
+        ValidateExpectedSession(expectedSession, expectedPid);
+        return RunMemorySnapshotAsync(expectedSession, expectedPid, null, expectedSession.Target, policy, progress, cancellationToken);
+    }
+
+    private void ValidateExpectedSession(JvmProfilingSession expectedSession, int expectedPid)
+    {
+        if (!ReferenceEquals(Profiling, expectedSession))
+        {
+            throw new ProfilerFailure("The profiling session was replaced before the memory snapshot could be taken.") { IsSafeForAgent = true };
+        }
+        if (expectedSession.HasProgramExited)
+        {
+            throw new ProfilerFailure("The program ended before its memory snapshot could be taken.") { IsSafeForAgent = true };
+        }
+        if (JvmRecordingLifecycle.IsTerminal(expectedSession.State))
+        {
+            throw new ProfilerFailure("The profiling session ended before the memory snapshot could be taken.") { IsSafeForAgent = true };
+        }
+        if (expectedSession.ProcessId != expectedPid)
+        {
+            throw new ProfilerFailure("The profiling session process ID changed before the memory snapshot could be taken.") { IsSafeForAgent = true };
+        }
+        if (!expectedSession.IsReady)
+        {
+            throw new ProfilerFailure("The JVM was not ready for a memory snapshot.") { IsSafeForAgent = true };
+        }
+        RefusePaused(expectedPid, allowUnboundDebugger: true);
+    }
+
+    private Task<MemorySnapshot> RunMemorySnapshotAsync(
+        JvmProfilingSession? expectedSession,
+        int? processId,
+        string? mainClass,
+        string target,
+        HeapReferencePolicy policy,
+        IProgress<string>? progress,
+        CancellationToken cancellationToken)
+    {
+        TaskCompletionSource memoryDone = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task tracking = memoryDone.Task;
+        lock (profilerGate)
+        {
+            if (memoryWork is { IsCompleted: false })
+            {
+                throw new ProfilerFailure("A memory snapshot is being taken already.") { IsSafeForAgent = true };
+            }
+            memoryWork = tracking;
+        }
+        OnUi(() => ProfilingChanged?.Invoke());
+        return TakeAsync();
 
         async Task<MemorySnapshot> TakeAsync()
         {
@@ -270,18 +416,38 @@ public sealed partial class ProjectSession
             try
             {
                 JcmdClient jcmd = ProfilerTool(Snapshot, null);
-                if (processId is null)
+                if (expectedSession is not null)
                 {
-                    processId = ActiveAmong(await jcmd.ListLocalJvmsAsync(taking.Token), null, mainClass)
-                        ?? throw new ProfilerFailure($"The process of '{mainClass}' was not found: it is still being compiled, or it is running more than once.");
-                    target = $"{target} ({processId})";
+                    ValidateExpectedSession(expectedSession, processId!.Value);
                 }
-                RefusePaused(processId);
-                return await (HeapCapture?.Invoke(jcmd, progress) ?? new JvmHeapCapture(jcmd, ProfilerState) { Progress = progress })
-                    .TakeAsync(processId.Value, target, policy, taking.Token);
+                else
+                {
+                    if (processId is null)
+                    {
+                        processId = ActiveAmong(await jcmd.ListLocalJvmsAsync(taking.Token), null, mainClass)
+                            ?? throw new ProfilerFailure($"The process of '{mainClass}' was not found: it is still being compiled, or it is running more than once.");
+                        target = $"{target} ({processId})";
+                    }
+                    RefusePaused(processId);
+                }
+                JvmHeapCapture capture = HeapCapture?.Invoke(jcmd, progress) ?? new JvmHeapCapture(jcmd, ProfilerState) { Progress = progress };
+                if (expectedSession is not null)
+                {
+                    // Revalidate immediately before asking jcmd to dump the heap.
+                    ValidateExpectedSession(expectedSession, processId!.Value);
+                }
+                return await capture.TakeAsync(processId!.Value, target, policy, taking.Token);
             }
             finally
             {
+                lock (profilerGate)
+                {
+                    if (ReferenceEquals(memoryWork, tracking))
+                    {
+                        memoryWork = null;
+                    }
+                }
+                memoryDone.TrySetResult();
                 // Once this has ended, as IsTakingMemorySnapshot then says.
                 Dispatcher.UIThread.Post(() => ProfilingChanged?.Invoke());
             }
@@ -325,11 +491,11 @@ public sealed partial class ProjectSession
     }
 
     /// <summary>A JVM the debugger holds paused answers no jcmd.</summary>
-    private void RefusePaused(int? processId)
+    private void RefusePaused(int? processId, bool allowUnboundDebugger = false)
     {
-        if (processId is not null && IsPaused && debugger?.LocalProcessId == processId)
+        if (processId is not null && IsPaused && (debugger?.LocalProcessId == processId || (allowUnboundDebugger && debugger?.LocalProcessId is null)))
         {
-            throw new ProfilerFailure("The debugger holds this program paused. Resume it first.");
+            throw new ProfilerFailure("The debugger holds this program paused. Resume it first.") { IsPaused = true, IsSafeForAgent = true };
         }
     }
 

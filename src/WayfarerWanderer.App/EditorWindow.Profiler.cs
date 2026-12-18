@@ -225,6 +225,23 @@ public sealed partial class EditorWindow
         }
     }
 
+    /// <summary>Optional test hook to supply a custom <see cref="JvmMethodSourceResolver"/> for MCP profiling.</summary>
+    internal Func<ProjectSession, JvmMethodSourceResolver>? ProfileSourceResolverFactory { get; set; }
+
+    /// <summary>Creates a source resolver for profiled methods in <paramref name="session"/>, using its source roots and
+    /// falling back to trusted language servers when running.</summary>
+    internal JvmMethodSourceResolver CreateProfileSourceResolver(ProjectSession session)
+    {
+        if (ProfileSourceResolverFactory is { } factory)
+        {
+            return factory(session);
+        }
+        WorkspaceSnapshot? workspace = session.Snapshot;
+        string root = session.Root;
+        JvmLanguageClient[] clients = session.IsTrusted ? [.. languageClients.Values] : [];
+        return new JvmMethodSourceResolver(workspace, root, (query, stop) => ProfileSymbolsAsync(clients, root, query, stop));
+    }
+
     /// <summary>The symbols the language servers running as the method was asked for have for a name.</summary>
     private static async Task<IReadOnlyList<JvmSymbolHit>> ProfileSymbolsAsync(JvmLanguageClient[] clients, string root, string query, CancellationToken cancel)
     {

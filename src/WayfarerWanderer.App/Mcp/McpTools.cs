@@ -49,6 +49,7 @@ public static class McpTools
     public const string Open = "open";
     public const string Outline = "outline";
     public const string Output = "output";
+    public const string Profile = "profile";
     public const string ProjectStructure = "project_structure";
     public const string Refactor = "refactor";
     public const string Rename = "rename";
@@ -87,6 +88,7 @@ public static class McpTools
         (Build, [AppActions.Build, EditorActions.BuildModule, EditorActions.Rebuild, EditorActions.Clean, EditorActions.Package]),
         (Run, [AppActions.RunProgram]),
         (DebugStart, [AppActions.Debug]),
+        (Profile, [AppActions.Profile, AppActions.AttachProfiler, AppActions.ProfileHere, AppActions.MemorySnapshot]),
         (Stop, [AppActions.Stop]),
         (SaveAll, [AppActions.SaveAll]),
         (Format, [AppActions.Reformat]),
@@ -124,6 +126,7 @@ public static class McpTools
         [Run] = Refusals.Untrusted,
         [DebugStart] = Refusals.Untrusted,
         [DebugAttach] = Refusals.Untrusted,
+        [Profile] = Refusals.Untrusted,
         [TestsRun] = Refusals.Untrusted,
         [HotReload] = Refusals.Untrusted,
         [TerminalRun] = Refusals.Untrusted,

@@ -391,6 +391,7 @@ public sealed class McpBuildTests
                 (McpTools.Build, []),
                 (McpTools.Run, []),
                 (McpTools.DebugStart, []),
+                (McpTools.Profile, []),
                 (McpTools.TestsRun, []),
                 (McpTools.HotReload, []),
                 (McpTools.TerminalRun, new() { ["command"] = "echo should-not-run" }),
@@ -407,11 +408,11 @@ public sealed class McpBuildTests
             CallToolResult buildActionRefused = await McpWindowTests.Refused(agent, McpTools.IdeAction, new() { ["action"] = EditorActions.ExecuteBuildTask });
             Assert.Contains(Refusals.Untrusted, McpWindowTests.Text(buildActionRefused), StringComparison.Ordinal);
 
-            // Nor does the profiler start the folder's program, or attach to another's, for an agent.
-            foreach (string action in new[] { AppActions.Profile, AppActions.ProfileHere, AppActions.AttachProfiler })
+            // Profiling actions are covered by the profile tool, so ide_action refuses them naming profile without prompting.
+            foreach (string action in new[] { AppActions.Profile, AppActions.ProfileHere, AppActions.AttachProfiler, AppActions.MemorySnapshot })
             {
                 CallToolResult profileRefused = await McpWindowTests.Refused(agent, McpTools.IdeAction, new() { ["action"] = action });
-                Assert.Contains(Refusals.Untrusted, McpWindowTests.Text(profileRefused), StringComparison.Ordinal);
+                Assert.Equal(WayfarerTools.CoveredBy(action, McpTools.Profile), McpWindowTests.Text(profileRefused));
             }
         }
         finally

@@ -8,6 +8,13 @@ public sealed class ProfilerFailure(string why, Exception? inner = null) : Inval
 {
     /// <summary>Why, in English, for the window and the log.</summary>
     public string Why { get; } = why;
+
+    /// <summary>Whether the failure occurred because the debugger holds the target JVM paused.</summary>
+    public bool IsPaused { get; init; }
+
+    /// <summary>Whether <see cref="Why"/> is a Wayfarer-authored precondition message free of raw external process
+    /// output, heap addresses, or command lines, and safe to return verbatim to an MCP agent.</summary>
+    public bool IsSafeForAgent { get; init; }
 }
 
 /// <summary>A wait of the profiler's past its limit. Caught where a <see cref="TimeoutException"/> is.</summary>

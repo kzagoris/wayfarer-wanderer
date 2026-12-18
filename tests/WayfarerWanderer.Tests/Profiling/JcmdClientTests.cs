@@ -197,6 +197,17 @@ public sealed class JcmdClientTests
         }
     }
 
+    [Fact]
+    public async Task ListFailureDoesNotForwardRawProcessListOutput()
+    {
+        JcmdClient jcmd = Answering(1, "4312 com.example.SecretApp --token=topsecret", "9999 /opt/private.jar");
+        ProfilerFailure failure = await Assert.ThrowsAsync<ProfilerFailure>(() => jcmd.ListLocalJvmsAsync(Cancel));
+        Assert.Contains("could not be listed", failure.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("SecretApp", failure.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("topsecret", failure.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("private.jar", failure.Message, StringComparison.Ordinal);
+    }
+
     private static JcmdClient Answering(int code, params string[] lines) => new("jcmd", new Recording(code, lines));
 
     private sealed class Recording(int code, string[] lines) : IChildProcessRunner

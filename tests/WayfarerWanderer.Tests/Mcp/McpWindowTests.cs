@@ -132,7 +132,7 @@ public class McpWindowTests
                 McpTools.Edit, McpTools.Rename, McpTools.Format, McpTools.ApplyCodeAction, McpTools.Refactor, McpTools.ReplaceInFiles,
                 McpTools.Build, McpTools.Run, McpTools.TestsRun, McpTools.HotReload,
                 McpTools.BreakpointSet, McpTools.DebugStart, McpTools.DebugAttach, McpTools.DebugEvaluate, McpTools.DebugInput,
-                McpTools.LibraryAdd, McpTools.ProjectStructure, McpTools.LocalHistoryRevert,
+                McpTools.LibraryAdd, McpTools.Profile, McpTools.ProjectStructure, McpTools.LocalHistoryRevert,
                 McpTools.VcsCommit, McpTools.VcsCheckout, McpTools.VcsStash, McpTools.VcsResolve,
                 McpTools.TerminalRun, McpTools.SettingsSet, McpTools.IdeAction,
                 McpTools.AppClick, McpTools.AppType, McpTools.AppKey, McpTools.AppScroll];
@@ -171,6 +171,7 @@ public class McpWindowTests
             AssertHasParameters(tools, McpTools.LibraryAdd, "coordinates", "module", "scope", "transitive", "sources", "javadoc");
             AssertHasParameters(tools, McpTools.ProjectStructure, "action", "jdk", "languageLevel", "path", "module", "kind", "library", "scope");
             AssertHasParameters(tools, McpTools.DebugAttach, "port", "host", "waitSeconds");
+            AssertHasParameters(tools, McpTools.Profile, "configuration", "arguments", "seconds", "top", "memory", "attach", "preset");
 
             CallToolResult text = await CallAsync(agent, McpTools.EditorText, new() { ["path"] = "Main.java" });
             Assert.Equal("     1\tclass Main {}", Text(text));
