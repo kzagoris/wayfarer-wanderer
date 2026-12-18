@@ -555,7 +555,33 @@ public sealed partial class EditorWindow
     /// caret's, or a signpost's declaration): jumping straight there with one target, or listing them in
     /// the Find tool window with several. Where <paramref name="expectedCaret"/> is given the caret must
     /// still stand there.</summary>
-    public async Task GoToImplementationAtAsync(string path, TextPosition at, string symbolLabel, int? expectedCaret = null)
+    public Task GoToImplementationAtAsync(string path, TextPosition at, string symbolLabel, int? expectedCaret = null) =>
+        GoToPlacesAsync(path, expectedCaret, new PlacesSought(
+            cancel => ImplementationsAsync(path, at, cancel),
+            ResolveLocationsForUiAsync,
+            () => Language(path) is null ? $"Nothing to go to: {Path.GetFileName(path)} has no implementations Wayfarer can find"
+                : SemanticAvailable() ? "No implementations found at the caret"
+                : "Implementations are found once the folder is trusted and its project read",
+            "No implementations found at the caret",
+            $"implementations of '{symbolLabel}'",
+            count => $"Found {Plural.Of(count, "implementation")} of '{symbolLabel}'"));
+
+    /// <summary>What a go-to of several places asks and says (<see cref="GoToPlacesAsync"/>): <see cref="Find"/> the places
+    /// as the server gives them (null where it cannot be asked), <see cref="Resolve"/> them to files on disk, and the words:
+    /// <see cref="NoneFound"/> where the server found none, <see cref="NoneResolved"/> where none was in a file to open, the
+    /// Find window's title for several and the status line's count of them.</summary>
+    private sealed record PlacesSought(
+        Func<CancellationToken, Task<IReadOnlyList<JvmLocation>?>> Find,
+        Func<IReadOnlyList<JvmLocation>, CancellationToken, Task<List<(string Path, TextPosition At, int EndLine, int EndColumn)>>> Resolve,
+        Func<string> NoneFound,
+        string NoneResolved,
+        string Listed,
+        Func<int, string> Found);
+
+    /// <summary>Goes to the places <paramref name="sought"/> finds from a file: straight there with one, else each listed in
+    /// the Find tool window and the first gone to; the status line says when there are none. An answer that comes once the
+    /// file, its text, the folder or (where <paramref name="expectedCaret"/> is given) the caret has changed is dropped.</summary>
+    private async Task GoToPlacesAsync(string path, int? expectedCaret, PlacesSought sought)
     {
         long generation = WorkspaceGeneration;
         TextDocument text = Editor.Document;
@@ -564,26 +590,24 @@ public sealed partial class EditorWindow
             && ReferenceEquals(text.Snapshot, snapshot)
             && (expectedCaret is null || Editor.Selections.Primary.Caret == expectedCaret.Value);
 
-        IReadOnlyList<JvmLocation>? found = await ImplementationsAsync(path, at, semanticLifetime.Token);
+        IReadOnlyList<JvmLocation>? found = await sought.Find(semanticLifetime.Token);
         if (!StillSame())
         {
             return;
         }
         if (found is null || found.Count == 0)
         {
-            StatusText = Language(path) is null ? $"Nothing to go to: {Path.GetFileName(path)} has no implementations Wayfarer can find"
-                : SemanticAvailable() ? "No implementations found at the caret"
-                : "Implementations are found once the folder is trusted and its project read";
+            StatusText = sought.NoneFound();
             return;
         }
-        List<(string Path, TextPosition At, int EndLine, int EndColumn)> resolved = await ResolveLocationsForUiAsync(found, semanticLifetime.Token);
+        List<(string Path, TextPosition At, int EndLine, int EndColumn)> resolved = await sought.Resolve(found, semanticLifetime.Token);
         if (!StillSame())
         {
             return;
         }
         if (resolved.Count == 0)
         {
-            StatusText = "No implementations found at the caret";
+            StatusText = sought.NoneResolved;
             return;
         }
         if (resolved.Count == 1)
@@ -596,10 +620,10 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        FindTool.ShowUsages($"implementations of '{symbolLabel}'", rows, Session?.Root);
+        FindTool.ShowUsages(sought.Listed, rows, Session?.Root);
         ToolDock.Show(ToolWindowIds.Find);
         NavigateTo(resolved[0].Path, resolved[0].At);
-        StatusText = $"Found {Plural.Of(resolved.Count, "implementation")} of '{symbolLabel}'";
+        StatusText = sought.Found(resolved.Count);
     }
 
     private async Task<IReadOnlyList<JvmLocation>?> ReferencesAsync(string path, TextPosition at, bool includeDeclaration, CancellationToken cancel)

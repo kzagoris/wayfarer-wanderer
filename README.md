@@ -46,7 +46,10 @@ IntelliJ IDEA and [OpenIDEA](https://openidea.sh/en) aim to cover dozens of lang
 Java and Kotlin files are handled by their own language servers: Eclipse JDT LS for Java and
 `kotlin-lsp` for Kotlin. In Maven and Gradle projects, Wayfarer compiles Kotlin sources using the project's wrapper
 so Java code can resolve Kotlin declarations, letting you jump between languages with
-<kbd>Ctrl</kbd>+<kbd>B</kbd>, find usages, or jump to implementations. Format Java and Kotlin selections or whole files through **Code › Reformat Code**
+<kbd>Ctrl</kbd>+<kbd>B</kbd>, find usages, or jump to implementations. **Navigate › Go to Type Declaration**
+(<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>), **Base Symbols** (<kbd>Ctrl</kbd>+<kbd>U</kbd>) and **Derived Symbols**
+(<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>B</kbd>) follow a class or method to what it extends or overrides, or to what extends
+or overrides it, across both languages and into library sources: one place is opened, several are listed. Format Java and Kotlin selections or whole files through **Code › Reformat Code**
 (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>L</kbd> in the IntelliJ keymap) or automatically on save, respecting `.editorconfig` and a bundled IntelliJ
 default profile for Java. **Settings › Editor › Code Style** chooses that profile: IntelliJ IDEA's style (the default),
 Eclipse's built-in style, or an Eclipse formatter XML file you pick (Settings takes its full path; one written into

@@ -2,6 +2,24 @@
 
 Work left for later, each with what it needs.
 
+## Type Declaration, Base and Derived Symbols: what Item 4 left out (2026-12-18)
+
+- **Kotlin places with no source.** kotlin-lsp gives a JDK type as `jrt:///…/String.class`, and a library without a
+  sources jar as a compiled class; Wayfarer has no reader for either, so such a place is left out and, when it is the only
+  one, the status bar says the place is only in compiled classes. Java's `Object` as a Kotlin type's base is lost the same way,
+  and so, on some runs, is `kotlin.String`, which kotlin-lsp then gives as `kotlin-stdlib.jar!/kotlin/kotlin.kotlin_builtins`
+  though the sources jar lies beside it.
+- **Go to Declaration into Kotlin library sources.** Go to Type Declaration and Base Symbols open kotlin-lsp's
+  `jar:///…-sources.jar!/…` places (written read-only under Wayfarer's state folder); Go to Declaration and Go to
+  Implementation do not handle `jar:` yet.
+- **The type of a Java method.** JDT LS never answers `typeDefinition` on a method or a primitive, so Go to Type
+  Declaration says so instead of going to the return type as IntelliJ does. The return type could be read from the hover
+  card and found by name, which is the text search the item ruled out.
+- **Keys VS Code's and Emacs's keymaps lack.** VS Code's binds no Base Symbols and Emacs's leaves Derived Symbols unbound,
+  as upstream's do; Find Action and the menus reach both.
+- **Focus back on the editor after a list.** Upstream returns focus to the editor when the Find window shows several
+  places from a key; Wayfarer's shared way of going to several places (Go to Implementation's) has no such step.
+
 ## File history: what Item 3 left out (2026-12-18)
 
 - **A rename Git cannot see.** A file moved with plain `mv` outside Wayfarer, and not staged, is a new untracked file to

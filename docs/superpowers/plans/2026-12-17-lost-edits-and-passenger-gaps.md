@@ -1,6 +1,6 @@
 # Lost edits, and the next Passenger gaps
 
-**Status:** Items 1–3 are implemented (Items 1 and 2 on 2026-12-17, Item 3 on 2026-12-18); Item 4 is planned, not started.
+**Status:** All four items are implemented (Items 1 and 2 on 2026-12-17, Items 3 and 4 on 2026-12-18).
 
 Items 0–7 of `2026-12-11-passenger-gaps.md` are done but for what `docs/todo.md` records. This plan takes four of the things
 a recheck on 2026-12-17 put first: one loss of work, then three features whose code is largely in the repository already.
@@ -181,6 +181,37 @@ symbol was not tried.
    and Kotlin: `typeDefinition`, `implementation`, and `prepareTypeHierarchy` with its supertypes. The open question is
    whether `prepareTypeHierarchy` on a method gives the methods it overrides. JDT LS's 1.21.0 release notes say it has
    method hierarchy; for kotlin-lsp nothing was found either way. Write what comes back here before building on it.
+
+   **Found (2026-12-18),** with JDT LS 1.64.0 and kotlin-lsp 271.3588.0 started as Wayfarer starts them, on the Maven fixture
+   with `example.shapes` added: `Shape` and `Polygon` in Java (library), `Square` and `RoundedSquare` in Kotlin (library),
+   `Tile` in Java (app) extending `Square`, and `describe()` beside `describe(String)`.
+   - *JDT LS, `typeDefinition`:* on a class, the class itself; on a variable of a Kotlin type, the class bridge's
+     `jdt://…/Square.class` at 0:0; on a `String` variable, the JDK's `String.class`. On a method's declaration or call, and
+     on a primitive variable, it never answers (waited 3 minutes).
+   - *JDT LS, `prepareTypeHierarchy`:* on a type, the type; on a method, the **containing type** with `data.method` and
+     `method_name`: a method hierarchy. Its supertypes and subtypes are the types declaring that method, at the method;
+     a type that only passes it on comes as kind 21 (Null). Overloads are told apart (`describe(String)` gives
+     `Shape.describe(String)` alone). Type supertypes include `java.lang.Object`; bridge classes come at 0:0 and can be
+     walked through (`Square` → `Polygon`). On a variable, nothing.
+   - *JDT LS, `implementation`:* on `Shape`, `Polygon`, `Tile` and the bridge's `Square` and `RoundedSquare`; at a call of
+     `describe()` it also lists `Polygon.describe` (a base) and `Square` twice. `documentSymbol` works on `jdt://` too,
+     with names like `describe(String)`.
+   - *kotlin-lsp, `typeDefinition`:* on a method, its return type; on `Double` or `String`, the standard library's source
+     as `jar:///…/kotlin-stdlib-2.2.20-sources.jar!/…/String.kt`, though on other runs `kotlin.String` came as the compiled
+     `kotlin-stdlib-2.2.20.jar!/kotlin/kotlin.kotlin_builtins`; on a parameter of a Java type, the Java source; on a JDK
+     type, `jrt:///…/String.class`, which has no source.
+   - *kotlin-lsp, `prepareTypeHierarchy`:* always the type, also on a method (no method hierarchy), and at a call the
+     **enclosing class** rather than the method called's. Supertypes: `Square` → `Polygon` (no `Any`), `Polygon` →
+     `Object` (`jrt:`) and `Shape`. Subtypes: `Square` → `RoundedSquare` and `Tile`, across into Java.
+   - *kotlin-lsp, `implementation`:* on `Square.area`, `RoundedSquare.area` and `Tile.area`; at `shape.describe(…)`, the
+     Java and Kotlin overrides; on `describe(prefix)`'s declaration, nothing. `documentSymbol` gives `describe` with the
+     detail `(String): String`, and nothing for Java files.
+
+   So: a method's bases come from JDT LS's method hierarchy and, in Kotlin, from each base type's outline matched by name
+   and parameters; Derived Symbols on a Java method uses the method hierarchy rather than `implementation`, which lists a
+   base at a call. A call is first taken to its declaration (`definition`), so kotlin-lsp's hierarchy is the method's own
+   class. Go to Type Declaration on a Java method or primitive is said rather than asked; any other unanswered ask is
+   given 20 s.
 2. **Client** (`JvmLanguageClient`): declare `typeDefinition` (with `linkSupport`) at `initialize`, read `HasTypeDefinition`
    there and in `Registered`, and add `TypeDefinitionAsync` beside `ImplementationAsync`.
 3. **One way to go to several places.** `GoToImplementationAtAsync` (`EditorWindow.Usages.cs:558`) already does it: one

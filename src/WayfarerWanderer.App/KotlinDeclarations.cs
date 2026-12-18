@@ -11,8 +11,9 @@ namespace WayfarerWanderer.App;
 internal static partial class KotlinDeclarations
 {
     /// <summary>What a search of a Kotlin file came to: the place of the declaration's name, or none there, or
-    /// <see cref="Doubtful"/> of them each fitting the call.</summary>
-    internal sealed record Found(TextPosition? At, IReadOnlyList<int> Doubtful)
+    /// <see cref="Doubtful"/> of them each fitting the call (their lines, from 1), each name's place in
+    /// <see cref="DoubtfulAt"/>.</summary>
+    internal sealed record Found(TextPosition? At, IReadOnlyList<int> Doubtful, IReadOnlyList<TextPosition>? DoubtfulAt = null)
     {
         public static readonly Found None = new(null, []);
     }
@@ -113,7 +114,9 @@ internal static partial class KotlinDeclarations
             {
                 fitting = [.. fitting.Where(f => f.Types.Zip(parameters).All(pair => SameType(pair.Second, pair.First)))];
             }
-            return fitting.Count == 1 ? Place(text, fitting[0].At) : new Found(null, [.. (fitting.Count > 1 ? fitting : functions).Select(f => LineOf(text, f.At) + 1)]);
+            List<(int At, List<string> Types)> doubtful = fitting.Count > 1 ? fitting : functions;
+            return fitting.Count == 1 ? Place(text, fitting[0].At)
+                : new Found(null, [.. doubtful.Select(f => LineOf(text, f.At) + 1)], [.. doubtful.Select(f => Place(text, f.At).At!.Value)]);
         }
 
         // A property, by its own name or its getter's or setter's (getName, isReady, setName).
@@ -127,7 +130,7 @@ internal static partial class KotlinDeclarations
         {
             0 => Found.None,
             1 => Place(text, properties[0]),
-            _ => new Found(null, [.. properties.Select(p => LineOf(text, p) + 1)]),
+            _ => new Found(null, [.. properties.Select(p => LineOf(text, p) + 1)], [.. properties.Select(p => Place(text, p).At!.Value)]),
         };
     }
 
@@ -183,7 +186,7 @@ internal static partial class KotlinDeclarations
 
     /// <summary>A type's bare name: no package, type arguments, nullability or annotations (<c>java.util.List&lt;String&gt;</c>
     /// as List, <c>String?</c> as String).</summary>
-    private static string Bare(string type)
+    internal static string Bare(string type)
     {
         string plain = Annotation().Replace(type, " ").Trim();
         int arguments = plain.IndexOf('<');

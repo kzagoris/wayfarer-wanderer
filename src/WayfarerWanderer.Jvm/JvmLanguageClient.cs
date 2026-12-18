@@ -57,11 +57,11 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     /// the language-session tests' server, answering through <see cref="InMemoryLanguageTransport"/>.</summary>
     internal static JvmLanguageClient Attach(ILanguageTransport transport, string language, string root, WorkspaceSnapshot? snapshot = null,
         IEnumerable<string>? commands = null, bool hasSignatureHelp = true, bool hasCodeActions = true,
-        JavaFormatterSelection? formatterChoice = null, bool ready = true)
+        JavaFormatterSelection? formatterChoice = null, bool ready = true, bool hasTypeDefinition = true)
     {
         JvmLanguageClient client = new(transport, null, false, null, root, language, snapshot, formatterChoice)
         {
-            HasHover = true, HasReferences = true, HasImplementation = true, HasTypeHierarchy = true, HasCallHierarchy = true, HasFoldingRanges = true,
+            HasHover = true, HasReferences = true, HasImplementation = true, HasTypeDefinition = hasTypeDefinition, HasTypeHierarchy = true, HasCallHierarchy = true, HasFoldingRanges = true,
             HasDocumentHighlights = true, HasSelectionRange = true,
             Formats = true, FormatsRanges = true, HasInlayHints = true, ResolvesInlayHints = true, HasSignatureHelp = hasSignatureHelp,
             HasCodeActions = hasCodeActions,
@@ -128,6 +128,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
                         documentHighlight = new { dynamicRegistration = false },
                         selectionRange = new { dynamicRegistration = false },
                         implementation = new { dynamicRegistration = false, linkSupport = true },
+                        typeDefinition = new { dynamicRegistration = false, linkSupport = true },
                         foldingRange = new { dynamicRegistration = false },
                         typeHierarchy = new { dynamicRegistration = false },
                         callHierarchy = new { dynamicRegistration = false },
@@ -150,6 +151,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             client.HasDocumentHighlights = Offered(capabilities, "documentHighlightProvider");
             client.HasSelectionRange = Offered(capabilities, "selectionRangeProvider");
             client.HasImplementation = Offered(capabilities, "implementationProvider");
+            client.HasTypeDefinition = Offered(capabilities, "typeDefinitionProvider");
             client.HasFoldingRanges = Offered(capabilities, "foldingRangeProvider");
             client.HasTypeHierarchy = Offered(capabilities, "typeHierarchyProvider");
             client.HasCallHierarchy = Offered(capabilities, "callHierarchyProvider");
@@ -298,6 +300,9 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     /// <summary>Whether the server finds implementations (<c>textDocument/implementation</c>).</summary>
     public bool HasImplementation { get; private set; }
 
+    /// <summary>Whether the server finds the declaration of a symbol's type (<c>textDocument/typeDefinition</c>).</summary>
+    public bool HasTypeDefinition { get; private set; }
+
     /// <summary>Whether the server highlights a symbol's uses in its file (<c>textDocument/documentHighlight</c>).</summary>
     public bool HasDocumentHighlights { get; private set; }
 
@@ -357,6 +362,7 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             else if (method.ValueEquals("textDocument/rangeFormatting")) FormatsRanges = on;
             else if (method.ValueEquals("textDocument/references")) HasReferences = on;
             else if (method.ValueEquals("textDocument/implementation")) HasImplementation = on;
+            else if (method.ValueEquals("textDocument/typeDefinition")) HasTypeDefinition = on;
             else if (method.ValueEquals("textDocument/foldingRange")) HasFoldingRanges = on;
             else if (method.ValueEquals("textDocument/prepareTypeHierarchy")) HasTypeHierarchy = on;
             else if (method.ValueEquals("textDocument/prepareCallHierarchy")) HasCallHierarchy = on;
@@ -595,6 +601,18 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
     public async Task<IReadOnlyList<JvmLocation>> ImplementationAsync(string path, int line, int column, CancellationToken cancel)
     {
         JsonElement answer = await RequestAsync("textDocument/implementation", new
+        {
+            textDocument = new { uri = new Uri(path).AbsoluteUri },
+            position = new { line, character = column },
+        }, cancel).ConfigureAwait(false);
+        return JvmNavigation.ParseLocations(answer);
+    }
+
+    /// <summary>Where the type of the symbol at 0-based <paramref name="line"/>:<paramref name="column"/> is declared
+    /// (<c>textDocument/typeDefinition</c>).</summary>
+    public async Task<IReadOnlyList<JvmLocation>> TypeDefinitionAsync(string path, int line, int column, CancellationToken cancel)
+    {
+        JsonElement answer = await RequestAsync("textDocument/typeDefinition", new
         {
             textDocument = new { uri = new Uri(path).AbsoluteUri },
             position = new { line, character = column },

@@ -153,18 +153,61 @@ public sealed class JvmLanguageSession : IAsyncDisposable
         {
             return null;
         }
-        string hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(jdtUri)))[..12];
         string fileName = "Class";
         if (Uri.TryCreate(jdtUri, UriKind.Absolute, out Uri? parsed))
         {
             string segment = Path.GetFileNameWithoutExtension(Uri.UnescapeDataString(parsed.AbsolutePath));
             if (segment.Length > 0)
             {
-                fileName = string.Concat(segment.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+                fileName = segment;
             }
         }
+        return WrittenReadOnly(jdtUri, fileName + ".java", source);
+    }
+
+    /// <summary>The source file a <c>jar:</c> address names in an archive on this machine (kotlin-lsp's places in a library's
+    /// or the Kotlin standard library's <c>-sources.jar</c>), written read-only where the JDK's classes are, so the editor
+    /// can open it; null for any other address, a compiled class, or an entry the archive lacks.</summary>
+    public string? MaterializeJarSource(string jarUri)
+    {
+        int bang = jarUri.IndexOf("!/", StringComparison.Ordinal);
+        if (!jarUri.StartsWith("jar:", StringComparison.OrdinalIgnoreCase) || bang < 0)
+        {
+            return null;
+        }
+        string entryName = Uri.UnescapeDataString(jarUri[(bang + 2)..]);
+        string archive = Uri.UnescapeDataString(jarUri[4..bang]);
+        archive = archive.StartsWith("file:", StringComparison.OrdinalIgnoreCase) ? archive[5..] : archive;
+        string bare = archive.TrimStart('/');
+        archive = bare.Length > 1 && bare[1] == ':' ? bare : "/" + bare;
+        if (Path.GetExtension(entryName) is not (".kt" or ".java" or ".kts") || Path.GetExtension(archive) is not (".jar" or ".zip") || !File.Exists(archive))
+        {
+            return null;
+        }
+        try
+        {
+            using System.IO.Compression.ZipArchive zip = System.IO.Compression.ZipFile.OpenRead(archive);
+            if (zip.GetEntry(entryName) is not { } entry)
+            {
+                return null;
+            }
+            using StreamReader reader = new(entry.Open());
+            return WrittenReadOnly(jarUri, Path.GetFileName(entryName), reader.ReadToEnd());
+        }
+        catch (InvalidDataException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>A class's or library file's source written read-only to a folder of its own under the user's own
+    /// <see cref="jdtSources"/>, named by its address, and its path.</summary>
+    private string WrittenReadOnly(string address, string fileName, string source)
+    {
+        string hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(address)))[..12];
+        string safe = string.Concat(fileName.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
         string cacheDir = UserTemporary.Own(Path.Combine(PathNames.Canonical(UserTemporary.Own(jdtSources)), hash));
-        string target = Path.Combine(cacheDir, fileName + ".java");
+        string target = Path.Combine(cacheDir, safe);
         if (File.Exists(target))
         {
             File.SetAttributes(target, FileAttributes.Normal);
@@ -194,6 +237,14 @@ public sealed class JvmLanguageSession : IAsyncDisposable
     {
         JvmLanguageClient client = await clientFor(path, cancel).ConfigureAwait(false);
         return await client.ImplementationAsync(path, line, column, cancel).ConfigureAwait(false);
+    }
+
+    /// <summary>Where the type of the symbol at 0-based <paramref name="line"/>:<paramref name="column"/> is declared, as
+    /// locations stand.</summary>
+    public async Task<IReadOnlyList<JvmLocation>> TypeDefinitionsAsync(string path, int line, int column, CancellationToken cancel)
+    {
+        JvmLanguageClient client = await clientFor(path, cancel).ConfigureAwait(false);
+        return await client.TypeDefinitionAsync(path, line, column, cancel).ConfigureAwait(false);
     }
 
     /// <summary>The uses of the symbol at 0-based <paramref name="line"/>:<paramref name="column"/> its server

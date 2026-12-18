@@ -100,6 +100,7 @@ public sealed partial class EditorWindow : Window
         AddSwitcher();
         AddDeclarations();
         AddUsages();
+        AddRelatedSymbols();
         AddSelectionActions();
         AddSignposts();
         AddQuickDocumentation();

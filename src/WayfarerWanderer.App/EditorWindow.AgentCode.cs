@@ -265,11 +265,30 @@ public sealed partial class EditorWindow
     /// one declaration fits.</summary>
     private async Task<(string Path, TextPosition At)?> KotlinDeclarationAsync((string Package, string Class) named, string card, CancellationToken cancel)
     {
+        (string Member, IReadOnlyList<string>? Parameters)? member = KotlinDeclarations.MemberInCard(card);
+        if (await KotlinFoundAsync(named, member?.Member, member?.Parameters, cancel) is not { } found)
+        {
+            return null;
+        }
+        if (found.Found.At is { } place)
+        {
+            return (found.Path, place);
+        }
+        throw new InvalidOperationException($"{member?.Member} is declared in Kotlin in {found.Path} more than once, at lines {string.Join(", ", found.Found.Doubtful)}, "
+            + "and which one the call reaches is not certain from its parameters: outline lists them, symbol_info at the call says its parameters' types");
+    }
+
+    /// <summary>The first Kotlin file of the folder's Kotlin source roots that declares the class the Kotlin compiler made
+    /// (<see cref="KotlinDeclarationAsync"/>), with <paramref name="member"/> of it whose Java parameters are
+    /// <paramref name="parameters"/> (the class itself where <paramref name="member"/> is null), and what the search of it
+    /// found: the one declaration, or those in doubt. Null where no file declares it.</summary>
+    private async Task<(string Path, KotlinDeclarations.Found Found)?> KotlinFoundAsync((string Package, string Class) named, string? member,
+        IReadOnlyList<string>? parameters, CancellationToken cancel)
+    {
         if (Session?.Snapshot is not { } snapshot)
         {
             return null;
         }
-        (string Member, IReadOnlyList<string>? Parameters)? member = KotlinDeclarations.MemberInCard(card);
         string folder = named.Package.Replace('.', Path.DirectorySeparatorChar);
         foreach (JvmSourceRoot root in snapshot.Modules.SelectMany(m => m.SourceRoots).Where(r => r.Kind is JvmSourceKind.MainKotlin or JvmSourceKind.TestKotlin))
         {
@@ -289,15 +308,10 @@ public sealed partial class EditorWindow
                     continue;
                 }
                 string text = OpenText(file)?.ToString() ?? await File.ReadAllTextAsync(file, cancel);
-                KotlinDeclarations.Found found = KotlinDeclarations.In(text, named.Class, member?.Member, member?.Parameters);
-                if (found.At is { } place)
+                KotlinDeclarations.Found found = KotlinDeclarations.In(text, named.Class, member, parameters);
+                if (found.At is not null || found.Doubtful.Count > 0)
                 {
-                    return (file, place);
-                }
-                if (found.Doubtful.Count > 0)
-                {
-                    throw new InvalidOperationException($"{member?.Member} is declared in Kotlin in {file} more than once, at lines {string.Join(", ", found.Doubtful)}, "
-                        + "and which one the call reaches is not certain from its parameters: outline lists them, symbol_info at the call says its parameters' types");
+                    return (file, found);
                 }
             }
         }
