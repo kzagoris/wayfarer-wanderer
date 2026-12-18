@@ -154,6 +154,11 @@ Resolution, for the project and for each module:
      through the same order. Without it, the daemon runs on the project's JDK, else `JAVA_HOME`, else the tooling JVM.
      When the wrapper's Gradle can't run on that JDK (Gradle 8.4 on Java 27; `ImportJvms.runsGradle` holds Gradle's
      compatibility matrix), the daemon gets the newest JDK it can run on, as IntelliJ picks a Gradle JVM.
+   - Maven and Gradle alike: when nothing chose the build tool's JDK (no project JDK, no `JAVA_HOME`, no daemon
+     criteria) and its modules compile for an older release of 17 or later, the build tool and those modules move to
+     that release's newest JDK where one is installed (`ImportJvms.forRelease`). An annotation processor such as an old
+     Lombok breaks on a JDK newer than it knows, though compiling for 21 on JDK 27 is otherwise fine. A release before 17
+     is left alone, as its JDK may be too old for the build's plugins.
    - Maven: only a `maven-toolchains-plugin` `<jdk>` requirement. `maven.compiler.release` is a language level, not a
      JDK requirement: `release=17` compiles fine on JDK 21, so it never makes a JDK missing.
    - IntelliJ: the `jdkName`. When the table lacks that name, the release the name carries is the feature asked for

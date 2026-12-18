@@ -8,6 +8,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.function.IntPredicate;
 import org.gradle.util.GradleVersion;
 
 /** The JDK a build tool runs on during import, recorded as the snapshot's import toolchain. */
@@ -23,6 +24,91 @@ final class ImportJvms {
         }
         Protocol.Jvm environment = usable(System.getenv("JAVA_HOME"));
         return environment != null ? environment : Jvms.current();
+    }
+
+    /** The oldest release whose JDK a build compiling for it is moved to ({@link #forRelease}). */
+    static final int LEAST_MATCHED_RELEASE = 17;
+
+    /**
+     * Whether nothing chose the JDK the build tool ran on, so it took the host's own JVM: no JDK the workspace records, no
+     * JAVA_HOME and, for Gradle, no gradle-daemon-jvm.properties version or org.gradle.java.home.
+     */
+    static boolean nothingChose(Path root, Protocol.ImportParams params, boolean gradle) {
+        if (usable(params.jdk()) != null || usable(System.getenv("JAVA_HOME")) != null) {
+            return false;
+        }
+        if (!gradle) {
+            return true;
+        }
+        String wanted = GradleEvaluator.properties(root.resolve("gradle").resolve("gradle-daemon-jvm.properties")).getProperty("toolchainVersion");
+        return (wanted == null || wanted.isBlank())
+                && GradleEvaluator.properties(root.resolve("gradle.properties")).getProperty("org.gradle.java.home") == null;
+    }
+
+    /**
+     * The result with its build tool moved to a JDK of the release its modules compile for, where it ran on a newer JDK
+     * that nothing chose: Maven or Gradle on Java 27 compiles for 21 with an annotation processor (Lombok) that knows no 27,
+     * while the build passes on a JDK 21. The release is the newest the modules that compile on the build tool's own JDK ask
+     * for, from {@value #LEAST_MATCHED_RELEASE} on, as an older one's JDK may be too old for the build's plugins; its newest
+     * JDK known that {@code runs} the build tool is taken, and where there is none the result stands. Each module, run and
+     * source set that took the old JDK takes the new one, so the editor reads the release's own JDK as well.
+     */
+    static Protocol.WorkspaceResult forRelease(Protocol.WorkspaceResult result, Protocol.ImportParams params, IntPredicate runs) {
+        Protocol.Jvm old = result.importJvm();
+        if (old == null || old.feature() == null) {
+            return result;
+        }
+        int release = 0;
+        for (Protocol.BuildTarget target : result.targets()) {
+            Protocol.JvmEnvironment compile = target.jvmBuildTarget();
+            if (compile != null && compile.required() == null && compile.javaVersion() != null && samePath(compile.javaHome(), old.home())) {
+                release = Math.max(release, compile.javaVersion());
+            }
+        }
+        if (release < LEAST_MATCHED_RELEASE || release >= old.feature() || !runs.test(release)) {
+            return result;
+        }
+        Protocol.Jvm best = null;
+        for (Protocol.Jvm candidate : candidates(params)) {
+            if (candidate.feature() != null && candidate.feature() == release
+                    && (best == null || compareVersions(candidate.version(), best.version()) > 0)) {
+                best = candidate;
+            }
+        }
+        if (best == null) {
+            return result;
+        }
+        System.err.println("wayfarer import: the build compiles for Java " + release + ", so it runs on " + best.home()
+                + " rather than " + old.home() + " (Java " + old.feature() + ")");
+        List<Protocol.BuildTarget> targets = new ArrayList<>();
+        for (Protocol.BuildTarget t : result.targets()) {
+            List<Protocol.SourceSet> sets = null;
+            if (t.sourceSets() != null) {
+                sets = new ArrayList<>();
+                for (Protocol.SourceSet s : t.sourceSets()) {
+                    sets.add(new Protocol.SourceSet(s.id(), s.name(), s.test(), s.sources(), s.outputs(), s.dependencyModules(), s.compiler(),
+                            moved(s.jdk(), old, best), s.languages(), s.generators()));
+                }
+            }
+            targets.add(new Protocol.BuildTarget(t.id(), t.displayName(), t.baseDirectory(), t.languageIds(), moved(t.jvmBuildTarget(), old, best),
+                    moved(t.runEnvironment(), old, best), sets, t.tasks(), t.mainClasses(), t.activeProfiles(), t.absentLibraries(), t.problem(),
+                    t.siblings()));
+        }
+        return new Protocol.WorkspaceResult(result.generation(), result.root(), result.buildSystem(), result.buildFile(), best, targets,
+                result.buildInputs(), result.outputRoot());
+    }
+
+    /** An environment on {@code from}'s home put on {@code to}'s; any other as it is. */
+    private static Protocol.JvmEnvironment moved(Protocol.JvmEnvironment environment, Protocol.Jvm from, Protocol.Jvm to) {
+        if (environment == null || !samePath(environment.javaHome(), from.home())) {
+            return environment;
+        }
+        return new Protocol.JvmEnvironment(to.home(), environment.javaVersion(), environment.vendor() == null ? null : to.vendor(),
+                environment.required());
+    }
+
+    private static boolean samePath(String a, String b) {
+        return a != null && b != null && Path.of(a).toAbsolutePath().normalize().equals(Path.of(b).toAbsolutePath().normalize());
     }
 
     /**

@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.IntPredicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.gradle.tooling.BuildActionExecuter;
@@ -175,6 +176,12 @@ final class GradleEvaluator {
         } catch (IllegalArgumentException unreadable) {
             return null;
         }
+    }
+
+    /** Whether the wrapper's Gradle runs on a Java release; on none where the wrapper names no version. */
+    static IntPredicate wrapperRunsOn(Path root) {
+        GradleVersion version = wrapperVersion(root);
+        return release -> version != null && ImportJvms.runsGradle(release, version);
     }
 
     /** The project of the root build whose script failed; null where the failure names none (the settings, the root's own). */

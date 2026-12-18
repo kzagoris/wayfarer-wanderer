@@ -7,7 +7,8 @@ import java.util.List;
 /**
  * Finds which build tool owns a workspace and asks its evaluator for the model: Maven where there is a pom.xml, else
  * Gradle where there is a settings or build script, else an IntelliJ module where the folder holds its .iml. Each
- * module's JDK requirement is then settled against the IDE's table ({@link ImportJvms#settle}).
+ * module's JDK requirement is then settled against the IDE's table ({@link ImportJvms#settle}). A Maven or Gradle build that
+ * ran on the host's own JVM, nothing choosing another, moves to a JDK of the release it compiles for ({@link ImportJvms#forRelease}).
  */
 public final class Workspaces {
     private final MavenEvaluator maven = new MavenEvaluator();
@@ -24,11 +25,19 @@ public final class Workspaces {
         }
         if (Files.isRegularFile(folder.resolve("pom.xml"))) {
             context.partial(new Protocol.StepTaken(new Protocol.ImportStep("Reading the Maven build", null, null)));
-            return ImportJvms.settle(maven.evaluate(folder, params, context), params);
+            Protocol.WorkspaceResult evaluated = maven.evaluate(folder, params, context);
+            if (ImportJvms.nothingChose(folder, params, false)) {
+                evaluated = ImportJvms.forRelease(evaluated, params, release -> true);
+            }
+            return ImportJvms.settle(evaluated, params);
         }
         for (String name : new String[] {"settings.gradle.kts", "settings.gradle", "build.gradle.kts", "build.gradle"}) {
             if (Files.isRegularFile(folder.resolve(name))) {
-                return ImportJvms.settle(gradle.evaluate(folder, params, context), params);
+                Protocol.WorkspaceResult evaluated = gradle.evaluate(folder, params, context);
+                if (ImportJvms.nothingChose(folder, params, true)) {
+                    evaluated = ImportJvms.forRelease(evaluated, params, GradleEvaluator.wrapperRunsOn(folder));
+                }
+                return ImportJvms.settle(evaluated, params);
             }
         }
         if (IdeaEvaluator.owns(folder)) {
