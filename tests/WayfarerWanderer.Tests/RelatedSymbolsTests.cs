@@ -170,7 +170,10 @@ public sealed class RelatedSymbolsTests
         Shapes files = WriteShapes(root);
         EditorWindow window = await OpenedAsync(root, files.Square);
         TaskCompletionSource<JsonElement?> late = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<JsonElement?> lateSource = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        const string Base = "jdt://contents/lib.jar/lib/Base.class";
         bool asked = false;
+        bool askedSource = false;
         try
         {
             TestLanguageSession.Install(window, root, responder: ShapesServer(files, (method, _) =>
@@ -184,11 +187,43 @@ public sealed class RelatedSymbolsTests
             }));
             window.Editor.GoTo(new TextPosition(0, 8));
             window.StatusText = null;
-            Assert.True(window.Actions.TryExecute(AppActions.BaseSymbols));
+            Task going = window.GoToBaseSymbolsAsync();
             await Wait.UntilAsync(() => asked);
             window.Editor.GoTo(new TextPosition(1, 20));
             late.TrySetResult(Items(Item("Polygon", 5, files.Polygon, 0, 15)));
-            await Wait.ForAsync(TimeSpan.FromMilliseconds(300), "a late answer would have gone to Polygon by now");
+            await going;
+            Assert.True(PathNames.Same(files.Square, window.SourcePath!));
+            Assert.Equal(new TextPosition(1, 20), window.Editor.CaretPosition);
+            Assert.Null(window.StatusText);
+
+            // The same where the server has answered and the place is still being read out of a library's class.
+            TestLanguageSession.Install(window, root, responder: ShapesServer(files, (method, _) =>
+            {
+                switch (method)
+                {
+                    case "typeHierarchy/supertypes":
+                        return Task.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new[]
+                        {
+                            new
+                            {
+                                name = "Base", kind = 5, uri = Base,
+                                range = new { start = new { line = 3, character = 13 }, end = new { line = 3, character = 17 } },
+                                selectionRange = new { start = new { line = 3, character = 13 }, end = new { line = 3, character = 17 } },
+                            },
+                        }));
+                    case "java/classFileContents":
+                        askedSource = true;
+                        return lateSource.Task;
+                    default:
+                        return null;
+                }
+            }));
+            window.Editor.GoTo(new TextPosition(0, 8));
+            going = window.GoToBaseSymbolsAsync();
+            await Wait.UntilAsync(() => askedSource);
+            window.Editor.GoTo(new TextPosition(1, 20));
+            lateSource.TrySetResult(JsonSerializer.SerializeToElement("package lib;\n\npublic class Base {\n}\n"));
+            await going;
             Assert.True(PathNames.Same(files.Square, window.SourcePath!));
             Assert.Equal(new TextPosition(1, 20), window.Editor.CaretPosition);
             Assert.Null(window.StatusText);
@@ -196,6 +231,7 @@ public sealed class RelatedSymbolsTests
         finally
         {
             late.TrySetResult(null);
+            lateSource.TrySetResult(null);
             Closed(window, root);
         }
     }
@@ -295,18 +331,14 @@ public sealed class RelatedSymbolsTests
                 override fun put(value: String) {}
                 override fun take(a: String) {}
             }
+            class Carton : Box<Int, Int>() {
+                override fun put(value: String) {}
+            }
 
             """.Replace("\r\n", "\n", StringComparison.Ordinal));
         EditorWindow window = await OpenedAsync(root, box);
         try
         {
-            static object Symbol(string name, string detail, int kind, int line, int column, params object[] children) => new
-            {
-                name, detail, kind,
-                range = new { start = new { line, character = column }, end = new { line, character = column + name.Length } },
-                selectionRange = new { start = new { line, character = column }, end = new { line, character = column + name.Length } },
-                children,
-            };
             JsonElement outline = JsonSerializer.SerializeToElement(new[]
             {
                 Symbol("Box", "", 5, 0, 11,
@@ -322,7 +354,8 @@ public sealed class RelatedSymbolsTests
                 "typeHierarchy/supertypes" when ItemName(request) == "Crate" => Items(Item("Box", 5, box, 0, 11)),
                 "typeHierarchy/supertypes" => Items(),
                 "textDocument/documentSymbol" => outline,
-                "textDocument/implementation" => TestLanguageSession.Locations((box, 7, 17, 7, 20), (box, 1, 13, 1, 16)),
+                // As kotlin-lsp: the method itself among its implementations.
+                "textDocument/implementation" => TestLanguageSession.Locations((box, 7, 17, 7, 20), (box, 1, 13, 1, 16), (box, 11, 17, 11, 20)),
                 _ => null,
             }));
 
@@ -337,10 +370,12 @@ public sealed class RelatedSymbolsTests
             await Wait.UntilAsync(() => window.StatusText == "Found 2 base symbols of 'take'", now: () => window.StatusText ?? "");
             Assert.Equal([3, 4], window.FindTool.Matches.Select(m => m.Line));
 
-            // A method's derived ones are its implementations, the method itself left out.
+            // A method's derived ones are its implementations, every one, the method itself left out.
             window.Editor.GoTo(new TextPosition(1, 14));
             Assert.True(window.Actions.TryExecute(AppActions.DerivedSymbols));
-            await Wait.UntilAsync(() => window.Editor.CaretPosition == new TextPosition(7, 17), now: () => $"{window.Editor.CaretPosition} {window.StatusText}");
+            await Wait.UntilAsync(() => window.StatusText == "Found 2 derived symbols of 'put'", now: () => window.StatusText ?? "");
+            Assert.Equal([(7, 17), (11, 17)], window.FindTool.Matches.Select(m => (m.Line, m.Column)));
+            Assert.DoesNotContain(window.FindTool.Matches, m => m.Line == 1);
         }
         finally
         {
@@ -356,11 +391,11 @@ public sealed class RelatedSymbolsTests
         string use = Path.Combine(root, "Use.java");
         File.WriteAllText(use, "class Use {\n    void run(Shape shape) {\n        double total = shape.area();\n    }\n}\n");
         EditorWindow window = await OpenedAsync(root, use);
-        TimeSpan limit = EditorWindow.TypeDeclarationLimit;
+        TimeSpan limit = EditorWindow.RelatedLimit;
         TaskCompletionSource<JsonElement?> never = new(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
-            TestLanguageSession.Install(window, root, responder: (method, request, _) =>
+            InMemoryLanguageTransport transport = TestLanguageSession.Install(window, root, responder: (method, request, token) =>
             {
                 int line = request.GetProperty("params").TryGetProperty("position", out JsonElement position) ? position.GetProperty("line").GetInt32() : -1;
                 int column = line >= 0 ? position.GetProperty("character").GetInt32() : -1;
@@ -369,7 +404,7 @@ public sealed class RelatedSymbolsTests
                 {
                     "textDocument/prepareTypeHierarchy" when onArea => Task.FromResult<JsonElement?>(Items(Item("Shape", 11, files.Shape, 1, 11, method: "area"))),
                     "textDocument/typeDefinition" when onShape => Task.FromResult<JsonElement?>(TestLanguageSession.Locations((files.Shape, 0, 10, 0, 15))),
-                    "textDocument/typeDefinition" => never.Task,
+                    "textDocument/typeDefinition" => never.Task.WaitAsync(token),
                     // As JDT LS: a primitive's type is never answered, its hover card is.
                     "textDocument/hover" when onTotal && column == 15 => Task.FromResult<JsonElement?>(TestLanguageSession.Json("""{"contents":[{"language":"java","value":"double total"}]}""")),
                     _ => Task.FromResult<JsonElement?>(null),
@@ -393,14 +428,16 @@ public sealed class RelatedSymbolsTests
             await Wait.UntilAsync(() => window.StatusText == "'total' is a double, a primitive type, which has no declaration", now: () => window.StatusText ?? "");
 
             // A server that never answers, with no hover card to tell a primitive by, is waited for so long, then said.
-            EditorWindow.TypeDeclarationLimit = TimeSpan.FromMilliseconds(200);
+            EditorWindow.RelatedLimit = TimeSpan.FromMilliseconds(200);
             window.Editor.GoTo(new TextPosition(2, 17));
             Assert.True(window.Actions.TryExecute(AppActions.GoToTypeDeclaration));
             await Wait.UntilAsync(() => window.StatusText == "The Java language server did not say where the type of 'total' is declared", now: () => window.StatusText ?? "");
+            // The ask is given up on at the server too.
+            await Wait.UntilAsync(() => transport.Sent.Any(m => m.TryGetProperty("method", out JsonElement named) && named.GetString() == "$/cancelRequest"));
         }
         finally
         {
-            EditorWindow.TypeDeclarationLimit = limit;
+            EditorWindow.RelatedLimit = limit;
             never.TrySetResult(null);
             Closed(window, root);
         }
@@ -413,6 +450,18 @@ public sealed class RelatedSymbolsTests
         Shapes files = WriteShapes(root);
         string notes = Path.Combine(root, "notes.txt");
         File.WriteAllText(notes, "nothing to go to\n");
+        EditorWindow empty = EditorApplication.CreateWindow(null);
+        empty.Show();
+        try
+        {
+            // No file open: each is greyed, saying so.
+            Assert.All([AppActions.GoToTypeDeclaration, AppActions.BaseSymbols, AppActions.DerivedSymbols],
+                id => Assert.Equal(Refusals.NoFile, empty.Actions.Registry.WhyNot(id, empty.Actions.Registry.Context())));
+        }
+        finally
+        {
+            empty.Close();
+        }
         EditorWindow window = await OpenedAsync(root, notes);
         try
         {
@@ -454,6 +503,280 @@ public sealed class RelatedSymbolsTests
         }
     }
 
+    /// <summary>An outline symbol as kotlin-lsp or JDT LS gives it: name, detail, kind, its name's place, its children.</summary>
+    private static object Symbol(string name, string detail, int kind, int line, int column, params object[] children) => new
+    {
+        name, detail, kind,
+        range = new { start = new { line, character = column }, end = new { line, character = column + name.Length } },
+        selectionRange = new { start = new { line, character = column }, end = new { line, character = column + name.Length } },
+        children,
+    };
+
+    private static int Line(JsonElement request) =>
+        request.GetProperty("params").TryGetProperty("position", out JsonElement position) ? position.GetProperty("line").GetInt32() : -1;
+
+    private static string Asked(JsonElement request) => request.GetProperty("params").TryGetProperty("textDocument", out JsonElement document)
+        ? new Uri(document.GetProperty("uri").GetString()!).LocalPath : string.Empty;
+
+    [AvaloniaFact]
+    public async Task APropertyAFunctionAndAnArrayAreToldApart()
+    {
+        string root = TestFolders.Create("wayfarer-related-kinds-");
+        string box = Path.Combine(root, "Box.kt");
+        string shelf = Path.Combine(root, "Shelf.java");
+        File.WriteAllText(box, "open class Box : Shelf() {\n    open val size: String = \"\"\n    open fun size(value: String) {}\n}\n"
+            + "class Crate : Box() {\n    override fun size(value: String) {}\n    override val size: String = \"c\"\n}\n");
+        File.WriteAllText(shelf, "public class Shelf {\n    public void size(String[] values) {}\n}\n");
+        EditorWindow window = await OpenedAsync(root, box);
+        try
+        {
+            JsonElement boxOutline = JsonSerializer.SerializeToElement(new[]
+            {
+                Symbol("Box", "", 5, 0, 11, Symbol("size", ": String", 7, 1, 13), Symbol("size", "(String): Unit", 12, 2, 13)),
+                Symbol("Crate", "", 5, 4, 6, Symbol("size", "(String): Unit", 12, 5, 17), Symbol("size", ": String", 7, 6, 17)),
+            });
+            JsonElement shelfOutline = JsonSerializer.SerializeToElement(new[] { Symbol("Shelf", "", 5, 0, 13, Symbol("size(String[])", "void", 6, 1, 16)) });
+            TestLanguageSession.Install(window, root, language: "kotlin", responder: (method, request, _) => Task.FromResult<JsonElement?>(method switch
+            {
+                "textDocument/prepareTypeHierarchy" => Prepared("Crate", 5, box, 4, 6),
+                "typeHierarchy/supertypes" => ItemName(request) switch
+                {
+                    "Crate" => Items(Item("Box", 5, box, 0, 11)),
+                    "Box" => Items(Item("Shelf", 5, shelf, 0, 13)),
+                    _ => Items(),
+                },
+                "textDocument/documentSymbol" => PathNames.Same(Asked(request), shelf) ? shelfOutline : boxOutline,
+                _ => null,
+            }));
+
+            // The function's base is the function of its parameters: not the property, nor the one taking an array.
+            window.Editor.GoTo(new TextPosition(5, 18));
+            Assert.True(window.Actions.TryExecute(AppActions.BaseSymbols));
+            await Wait.UntilAsync(() => window.Editor.CaretPosition == new TextPosition(2, 13), now: () => $"{window.Editor.CaretPosition} {window.StatusText}");
+
+            // The property's base is the property.
+            window.Editor.GoTo(new TextPosition(6, 18));
+            window.StatusText = null;
+            await window.GoToBaseSymbolsAsync();
+            Assert.Equal(new TextPosition(1, 13), window.Editor.CaretPosition);
+            Assert.Null(window.StatusText);
+        }
+        finally
+        {
+            Closed(window, root);
+        }
+    }
+
+    [Fact]
+    public void AFunctionTypesArrowClosesNoBracket()
+    {
+        IReadOnlyList<string>? Parameters(string detail) =>
+            RelatedSymbols.MemberAt(JsonSerializer.SerializeToElement(new[] { Symbol("run", detail, 12, 0, 4) }), 0, 4)?.Parameters;
+        Assert.Equal(["(String) -> Unit", "Int"], Parameters("((String) -> Unit, Int): Unit"));
+        Assert.Equal(["Map<String, List<Int>>", "((Int) -> Unit)?"], Parameters("(Map<String, List<Int>>, ((Int) -> Unit)?): Unit"));
+        Assert.Equal(["Map<String, (Int) -> Unit>", "suspend (String) -> Int"], Parameters("(Map<String, (Int) -> Unit>, suspend (String) -> Int): Unit"));
+        Assert.Equal(["() -> Unit"], Parameters("(() -> Unit): Unit"));
+        Assert.Empty(Parameters("(): Unit")!);
+        // Told apart by the function types they take.
+        RelatedSymbols.Member sought = new(0, 0, ["(String) -> Unit", "Int"]);
+        Assert.Equal([1], RelatedSymbols.Overloads([new(1, 0, ["(String) -> Unit", "Int"]), new(2, 0, ["(Int) -> Unit", "Int"])], sought).Select(m => m.Line));
+    }
+
+    [AvaloniaFact]
+    public async Task ACallIntoALibraryIsRefusedRatherThanAnsweredForTheTypeTheCallIsIn()
+    {
+        string root = TestFolders.Create("wayfarer-related-library-");
+        string use = Path.Combine(root, "Use.kt");
+        string parent = Path.Combine(root, "Parent.kt");
+        File.WriteAllText(use, "class Use : Parent() {\n    fun go(other: Other) = other.describe()\n}\n");
+        File.WriteAllText(parent, "open class Parent {\n    open fun describe(): String = \"\"\n}\n");
+        EditorWindow window = await OpenedAsync(root, use);
+        try
+        {
+            // As kotlin-lsp: the call's declaration is in a library's sources jar, and the hierarchy at the call is the class
+            // the call is in, whose parent has a describe of its own.
+            JsonElement library = TestLanguageSession.Json("""
+                [ { "uri": "jar:///nowhere/other-sources.jar!/lib/Other.kt", "range": { "start": { "line": 2, "character": 8 }, "end": { "line": 2, "character": 16 } } } ]
+                """);
+            TestLanguageSession.Install(window, root, language: "kotlin", responder: (method, request, _) => Task.FromResult<JsonElement?>(method switch
+            {
+                "textDocument/definition" => library,
+                "textDocument/prepareTypeHierarchy" => Prepared("Use", 5, use, 0, 6),
+                "typeHierarchy/supertypes" when ItemName(request) == "Use" => Items(Item("Parent", 5, parent, 0, 11)),
+                "typeHierarchy/supertypes" => Items(),
+                "textDocument/documentSymbol" => PathNames.Same(Asked(request), parent)
+                    ? JsonSerializer.SerializeToElement(new[] { Symbol("Parent", "", 5, 0, 11, Symbol("describe", "(): String", 12, 1, 13)) })
+                    : JsonSerializer.SerializeToElement(new[] { Symbol("Use", "", 5, 0, 6, Symbol("go", "(Other): String", 12, 1, 8)) }),
+                "textDocument/implementation" => TestLanguageSession.Locations((parent, 1, 13, 1, 21)),
+                _ => null,
+            }));
+            window.Editor.GoTo(new TextPosition(1, 34));
+            window.StatusText = null;
+            await window.GoToBaseSymbolsAsync();
+            Assert.Equal("Base Symbols cannot start from 'describe' here: it is declared in Other.kt, outside the project's sources, which the Kotlin language server is not asked from",
+                window.StatusText);
+            Assert.True(PathNames.Same(use, window.SourcePath!));
+            window.StatusText = null;
+            await window.GoToDerivedSymbolsAsync();
+            Assert.Equal("Derived Symbols cannot start from 'describe' here: it is declared in Other.kt, outside the project's sources, which the Kotlin language server is not asked from",
+                window.StatusText);
+            Assert.True(PathNames.Same(use, window.SourcePath!));
+        }
+        finally
+        {
+            Closed(window, root);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task APlaceAtTheTopOfALibrarysClassItsOutlineDoesNotShowIsLeftOutSayingWhy()
+    {
+        string root = TestFolders.Create("wayfarer-related-top-");
+        Shapes files = WriteShapes(root);
+        EditorWindow window = await OpenedAsync(root, files.Square);
+        const string Base = "jdt://contents/lib.jar/lib/Base.class";
+        try
+        {
+            // JDT LS's method hierarchy gives a library's class at its top; its outline has no area.
+            TestLanguageSession.Install(window, root, responder: (method, request, _) => Task.FromResult<JsonElement?>(method switch
+            {
+                "textDocument/prepareTypeHierarchy" => Items(Item("Square", 5, files.Square, 1, 18, method: "area")),
+                "typeHierarchy/supertypes" when ItemName(request) == "Square" => JsonSerializer.SerializeToElement(new[]
+                {
+                    new Dictionary<string, object?>
+                    {
+                        ["name"] = "Base", ["kind"] = 5, ["uri"] = Base,
+                        ["range"] = new { start = new { line = 0, character = 0 }, end = new { line = 0, character = 0 } },
+                        ["selectionRange"] = new { start = new { line = 0, character = 0 }, end = new { line = 0, character = 0 } },
+                        ["data"] = new { method_name = "area" },
+                    },
+                }),
+                "typeHierarchy/supertypes" => Items(),
+                "java/classFileContents" => JsonSerializer.SerializeToElement("package lib;\n\npublic class Base {\n}\n"),
+                "textDocument/documentSymbol" when request.GetProperty("params").GetProperty("textDocument").GetProperty("uri").GetString() == Base
+                    => JsonSerializer.SerializeToElement(new[] { Symbol("Base", "", 5, 2, 13) }),
+                _ => null,
+            }));
+            window.Editor.GoTo(new TextPosition(1, 20));
+            window.StatusText = null;
+            await window.GoToBaseSymbolsAsync();
+            Assert.True(PathNames.Same(files.Square, window.SourcePath!));
+            Assert.Equal(new TextPosition(1, 20), window.Editor.CaretPosition);
+            Assert.Equal("No base symbol of 'area' to go to: the outline of Base's source does not show area", window.StatusText);
+        }
+        finally
+        {
+            Closed(window, root);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task EveryAskOfAnActionSharesOneDeadlineAndIsCancelledAtIt()
+    {
+        string root = TestFolders.Create("wayfarer-related-deadline-");
+        Shapes files = WriteShapes(root);
+        EditorWindow window = await OpenedAsync(root, files.Square);
+        TimeSpan limit = EditorWindow.RelatedLimit;
+        TaskCompletionSource<JsonElement?> never = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            // A hierarchy whose walk never ends: each base asked for comes, but the third level never does.
+            Func<string, JsonElement, CancellationToken, Task<JsonElement?>> shapes = ShapesServer(files);
+            InMemoryLanguageTransport transport = TestLanguageSession.Install(window, root, responder: (method, request, token) =>
+                method == "typeHierarchy/supertypes" && ItemName(request) == "Polygon" ? never.Task.WaitAsync(token) : shapes(method, request, token));
+            EditorWindow.RelatedLimit = TimeSpan.FromMilliseconds(300);
+            window.Editor.GoTo(new TextPosition(0, 8));
+            window.StatusText = null;
+            Task going = window.GoToBaseSymbolsAsync();
+            await Wait.UntilAsync(() => going.IsCompleted, now: () => window.StatusText ?? "", limit: TimeSpan.FromSeconds(10));
+            await going;
+            Assert.Equal("The Java language server did not give the bases of 'Square' in time", window.StatusText);
+            Assert.Contains(transport.Sent, m => m.TryGetProperty("method", out JsonElement named) && named.GetString() == "$/cancelRequest");
+        }
+        finally
+        {
+            EditorWindow.RelatedLimit = limit;
+            never.TrySetResult(null);
+            Closed(window, root);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task AJavaServerStillStartingIsSaidWhereAKotlinMethodsBasesAreJavas()
+    {
+        string root = TestFolders.Create("wayfarer-related-both-");
+        string crate = Path.Combine(root, "Crate.kt");
+        string shelf = Path.Combine(root, "Shelf.java");
+        File.WriteAllText(crate, "class Crate : Shelf() {\n    override fun size(value: String) {}\n}\n");
+        File.WriteAllText(shelf, "public class Shelf {\n    public void size(String value) {}\n}\n");
+        EditorWindow window = await OpenedAsync(root, crate);
+        try
+        {
+            // kotlin-lsp, ready, gives Shelf as Crate's base; JDT LS, still importing, outlines nothing yet.
+            JvmLanguageClient kotlin = JvmLanguageClient.Attach(new InMemoryLanguageTransport
+            {
+                Responder = (method, request, _) => Task.FromResult<JsonElement?>(method switch
+                {
+                    "textDocument/prepareTypeHierarchy" => Prepared("Crate", 5, crate, 0, 6),
+                    "typeHierarchy/supertypes" when ItemName(request) == "Crate" => Items(Item("Shelf", 5, shelf, 0, 13)),
+                    "typeHierarchy/supertypes" => Items(),
+                    "textDocument/documentSymbol" => JsonSerializer.SerializeToElement(new[]
+                    {
+                        Symbol("Crate", "", 5, 0, 6, Symbol("size", "(String): Unit", 12, 1, 17)),
+                    }),
+                    _ => null,
+                }),
+            }, "kotlin", root);
+            JvmLanguageClient java = JvmLanguageClient.Attach(new InMemoryLanguageTransport(), "java", root, ready: false);
+            window.LanguageSession = new JvmLanguageSession(root, EditorWindow.JdtSources, null,
+                (path, _) => Task.FromResult(path.EndsWith(".kt", StringComparison.Ordinal) ? kotlin : java),
+                language => language == "kotlin" ? kotlin : java,
+                path => window.SentSourceFor(path));
+            window.Editor.GoTo(new TextPosition(1, 18));
+            window.StatusText = null;
+            await window.GoToBaseSymbolsAsync();
+            Assert.Equal("The Java language server is still starting or reading the project: try again once it is ready", window.StatusText);
+        }
+        finally
+        {
+            Closed(window, root);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task AJavaMethodNamedAsItsClassIsAMethod()
+    {
+        string root = TestFolders.Create("wayfarer-related-named-");
+        Shapes files = WriteShapes(root);
+        string named = Path.Combine(root, "Named.java");
+        File.WriteAllText(named, "class Named extends Polygon {\n    public void Named() {}\n}\n");
+        EditorWindow window = await OpenedAsync(root, named);
+        try
+        {
+            // JDT LS's method hierarchy of the method Named: Polygon passes it on, Shape declares it.
+            TestLanguageSession.Install(window, root, responder: (method, request, _) => Task.FromResult<JsonElement?>(method switch
+            {
+                "textDocument/prepareTypeHierarchy" => Items(Item("Named", 5, named, 1, 16, method: "Named")),
+                "typeHierarchy/supertypes" => ItemName(request) switch
+                {
+                    "Named" => Items(Item("Polygon", 21, files.Polygon, 0, 15, method: "Named")),
+                    "Polygon" => Items(Item("Shape", 11, files.Shape, 1, 11, method: "Named")),
+                    _ => Items(),
+                },
+                _ => null,
+            }));
+            window.Editor.GoTo(new TextPosition(1, 18));
+            window.StatusText = null;
+            await window.GoToBaseSymbolsAsync();
+            Assert.True(PathNames.Same(files.Shape, window.SourcePath!), window.StatusText);
+            Assert.Equal(new TextPosition(1, 11), window.Editor.CaretPosition);
+        }
+        finally
+        {
+            Closed(window, root);
+        }
+    }
+
     /// <summary>Each case of the plan's step 1, asked of JDT LS and kotlin-lsp as Wayfarer starts them on the Maven fixture:
     /// a class, an interface, an overriding method and a variable in Java and in Kotlin, an overloaded method, and Java's
     /// Tile deriving from Kotlin's Square, which derives from Java's Polygon. Each place is file:line:column from 1.</summary>
@@ -486,10 +809,11 @@ public sealed class RelatedSymbolsTests
             await Wait.UntilAsync(() => window.LanguageSession.KotlinRefresh.IsCompleted, limit: TimeSpan.FromMinutes(3));
 
             List<string> wrong = [];
+            // In the order given: nearest first.
             async Task Expect(string id, string file, int line, string word, params string[] expected)
             {
                 string[] found = await GoAsync(window, id, file, line, word);
-                if (!found.Order(StringComparer.Ordinal).SequenceEqual(expected.Order(StringComparer.Ordinal)))
+                if (!found.SequenceEqual(expected))
                 {
                     wrong.Add($"{id} at {Path.GetFileName(file)}:{line} '{word}': expected [{string.Join(", ", expected)}], found [{string.Join(", ", found)}]");
                 }
@@ -498,12 +822,12 @@ public sealed class RelatedSymbolsTests
             // Java: a class's bases through the Kotlin class between them, Object (only Polygon's own) left out.
             await Expect(AppActions.BaseSymbols, tile, 2, "Tile", "Square.kt:3:12", "Polygon.java:3:23", "Shape.java:3:18");
             await Expect(AppActions.BaseSymbols, tile, 8, "area", "Square.kt:4:18", "Shape.java:4:12");
-            await Expect(AppActions.DerivedSymbols, shape, 2, "Shape", "Polygon.java:3:23", "Square.kt:3:12", "Tile.java:3:14", "Square.kt:14:7");
-            await Expect(AppActions.DerivedSymbols, shape, 3, "area", "Square.kt:4:18", "Tile.java:9:19", "Square.kt:15:18");
+            await Expect(AppActions.DerivedSymbols, shape, 2, "Shape", "Polygon.java:3:23", "Square.kt:3:12", "Square.kt:14:7", "Tile.java:3:14");
+            await Expect(AppActions.DerivedSymbols, shape, 3, "area", "Square.kt:4:18", "Square.kt:15:18", "Tile.java:9:19");
             // An overload's own base, not its namesake's.
             await Expect(AppActions.BaseSymbols, polygon, 9, "describe", "Shape.java:8:12");
             await Expect(AppActions.GoToTypeDeclaration, tile, 9, "plain", "Square.kt:3:12");
-            await Expect(AppActions.GoToTypeDeclaration, tile, 10, "name", "String.java");
+            await Expect(AppActions.GoToTypeDeclaration, tile, 10, "name", "String.java@String");
             await Expect(AppActions.GoToTypeDeclaration, tile, 11, "total", "'total' is a double, a primitive type, which has no declaration");
             await Expect(AppActions.GoToTypeDeclaration, tile, 8, "area",
                 "The Java language server gives no type declaration for the method 'area': Go to Type Declaration takes a variable, parameter, field or expression");
@@ -519,11 +843,15 @@ public sealed class RelatedSymbolsTests
             await Expect(AppActions.DerivedSymbols, square, 16, "describe", "Polygon.java:10:19", "Square.kt:8:18");
             await Expect(AppActions.GoToTypeDeclaration, square, 16, "shape", "Shape.java:3:18");
             // kotlin-lsp gives kotlin.String in the standard library's sources jar on some runs and in its compiled
-            // kotlin_builtins on others; the first opens, the second is said, and neither is anything else.
+            // kotlin_builtins on others: the first is read out of the jar and opened at the class, the second is said.
+            string textLine = File.ReadAllLines(square)[8];
+            IReadOnlyList<JvmLocation> given = await window.LanguageSession.TypeDefinitionsAsync(square, 8, textLine.IndexOf("text", StringComparison.Ordinal) + 1, Cancel);
             string[] text = await GoAsync(window, AppActions.GoToTypeDeclaration, square, 8, "text");
-            if (text is not (["String.kt"] or ["The type declarations of 'text' are only in compiled classes, which have no source to show"]))
+            string[] expectedText = given is [{ Uri: { } uri }] && uri.StartsWith("jar:", StringComparison.Ordinal) && uri.Contains("-sources.jar!/", StringComparison.Ordinal)
+                ? ["String.kt@String"] : ["The type declarations of 'text' are only in compiled classes, which have no source to show"];
+            if (!text.SequenceEqual(expectedText))
             {
-                wrong.Add($"Go to Type Declaration at Square.kt:8 'text': found [{string.Join(", ", text)}]");
+                wrong.Add($"Go to Type Declaration at Square.kt:8 'text' (given {string.Join(", ", given.Select(g => g.Uri))}): expected [{string.Join(", ", expectedText)}], found [{string.Join(", ", text)}]");
             }
             Assert.True(wrong.Count == 0, string.Join("\n", wrong));
         }
@@ -545,8 +873,8 @@ public sealed class RelatedSymbolsTests
     }
 
     /// <summary>Runs an action on the first <paramref name="word"/> of a line (from 0) and says where it went: the Find window's
-    /// places where it listed several, the status line where it said why not, else the place gone to; a library's class read
-    /// out by its file's name alone.</summary>
+    /// places where it listed several, the status line where it said why not, else the place gone to; a place in a library's
+    /// class read out by its file's name and the name it stands on (<c>String.java@String</c>), whose lines differ by JDK.</summary>
     private static async Task<string[]> GoAsync(EditorWindow window, string id, string file, int line, string word)
     {
         window.OpenSource(file);
@@ -558,7 +886,16 @@ public sealed class RelatedSymbolsTests
         Assert.True(window.Actions.TryExecute(id));
         await Wait.UntilAsync(() => window.StatusText is not null || (window.SourcePath, window.Editor.CaretPosition) != before,
             $"{id} at {Path.GetFileName(file)}:{line} '{word}'", limit: TimeSpan.FromMinutes(2));
-        string Named(string path, int at, int from) => PathNames.IsUnder(path, EditorWindow.JdtSources) ? Path.GetFileName(path) : $"{Path.GetFileName(path)}:{at + 1}:{from + 1}";
+        string Named(string path, int at, int from)
+        {
+            if (!PathNames.IsUnder(path, EditorWindow.JdtSources))
+            {
+                return $"{Path.GetFileName(path)}:{at + 1}:{from + 1}";
+            }
+            string[] lines = File.ReadAllLines(path);
+            string there = at < lines.Length && from < lines[at].Length ? lines[at][from..] : string.Empty;
+            return $"{Path.GetFileName(path)}@{new string([.. there.TakeWhile(c => char.IsLetterOrDigit(c) || c == '_')])}";
+        }
         return window.StatusText is { } said && said.StartsWith("Found ", StringComparison.Ordinal)
             ? [.. window.FindTool.Matches.Select(m => Named(m.Path, m.Line, m.Column))]
             : window.StatusText is { } why ? [why]

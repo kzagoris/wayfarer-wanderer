@@ -336,7 +336,8 @@ public sealed partial class EditorWindow
 
     /// <summary>The package and class a <c>jdt://contents/…/package/Class.class?…</c> address names, else null. The path of
     /// a class that says its source file names that instead (<c>Greeting.kt</c>), and the class is only in the query:
-    /// <c>…&lt;package(Class.class</c>.</summary>
+    /// <c>…&lt;package(Class.class</c>. A nested class keeps its enclosing ones' names (<c>Outer$Inner</c>), so the one
+    /// nested is found rather than the class around it.</summary>
     internal static (string Package, string Class)? KotlinClassOf(string jdtUri)
     {
         if (!Uri.TryCreate(jdtUri, UriKind.Absolute, out Uri? address))
@@ -350,9 +351,7 @@ public sealed partial class EditorWindow
         {
             return null;
         }
-        string name = file[..^".class".Length];
-        int inner = name.IndexOf('$');
-        return (parts[^2] is "(default package)" ? string.Empty : parts[^2], inner < 0 ? name : name[..inner]);
+        return (parts[^2] is "(default package)" ? string.Empty : parts[^2], file[..^".class".Length]);
     }
 
     /// <summary>A file's outline as its server gives it, in the file's order.</summary>

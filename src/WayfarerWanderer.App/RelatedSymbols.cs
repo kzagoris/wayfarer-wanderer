@@ -42,8 +42,9 @@ internal static class RelatedSymbols
     private static (string, int, int) Key(JvmHierarchyItem item) =>
         (item.LocalPath is { } local ? PathNames.Canonical(local) : item.Uri, item.Line, item.Column);
 
-    /// <summary>Whether the type hierarchy's type is the symbol named at the caret rather than the type its member is in.</summary>
-    public static bool IsType(JvmHierarchyItem type, string name) => name.Length > 0 && Bare(type.Name) == name;
+    /// <summary>Whether the type hierarchy's type is the symbol named at the caret rather than the type its member is in: a
+    /// method's hierarchy is never a type's, however its method is named (a Java method named as its class).</summary>
+    public static bool IsType(JvmHierarchyItem type, string name) => name.Length > 0 && Bare(type.Name) == name && !IsMethods(type);
 
     /// <summary>A name without its type parameters or parameters, as the caret's word is.</summary>
     public static string Bare(string name) => name.Split('<', '(')[0].Trim();
@@ -70,7 +71,7 @@ internal static class RelatedSymbols
         TypeIn(outline, line, column, typeName) is { } found && found.TryGetProperty("children", out JsonElement children) && children.ValueKind == JsonValueKind.Array
             ? [.. children.EnumerateArray()
                 .Where(c => Kind(c) is MethodKind or FunctionKind or PropertyKind && Bare(Text(c, "name")) == name)
-                .Select(c => new Member(At(c).Line, At(c).Column, ParametersOf(c)))]
+                .Select(c => MemberOf(c, At(c).Line, At(c).Column))]
             : [];
 
     /// <summary>Where an outline names the type <paramref name="typeName"/>: the one at <paramref name="line"/>:
@@ -92,20 +93,33 @@ internal static class RelatedSymbols
         List<JsonElement> all = [];
         Collect(outline, all, members: true);
         return all.FirstOrDefault(m => Kind(m) is MethodKind or FunctionKind or PropertyKind && At(m) == (line, column)) is { ValueKind: JsonValueKind.Object } found
-            ? new Member(line, column, ParametersOf(found)) : null;
+            ? MemberOf(found, line, column) : null;
     }
 
-    /// <summary>A member of a type at its name's place, with its parameters' types (null for a property, or where unsaid).</summary>
-    public sealed record Member(int Line, int Column, IReadOnlyList<string>? Parameters);
+    /// <summary>Whether an outline declares any symbol, a type's or a member's, whose name starts at
+    /// <paramref name="line"/>:<paramref name="column"/>.</summary>
+    public static bool Declares(JsonElement outline, int line, int column)
+    {
+        List<JsonElement> all = [];
+        Collect(outline, all, members: true);
+        return all.Any(s => At(s) == (line, column));
+    }
 
-    /// <summary>The candidates that a member with <paramref name="parameters"/> overrides or is overridden by: those of as many
-    /// parameters whose types are its own (a Java type matched with its Kotlin one, a type parameter with any). Where the
-    /// types leave more than one, each stays: they are listed, not chosen among. Where its parameters are unknown, every
-    /// one of its name.</summary>
-    public static IReadOnlyList<Member> Overloads(IReadOnlyList<Member> candidates, IReadOnlyList<string>? parameters) =>
-        parameters is null ? candidates
-        : [.. candidates.Where(c => c.Parameters is null
-            || (c.Parameters.Count == parameters.Count && c.Parameters.Zip(parameters).All(pair => SameType(pair.First, pair.Second))))];
+    private static Member MemberOf(JsonElement symbol, int line, int column) =>
+        Kind(symbol) == PropertyKind ? new Member(line, column, null, Property: true) : new Member(line, column, ParametersOf(symbol));
+
+    /// <summary>A member of a type at its name's place: a function with its parameters' types (null where unsaid), or a
+    /// property.</summary>
+    public sealed record Member(int Line, int Column, IReadOnlyList<string>? Parameters, bool Property = false);
+
+    /// <summary>The candidates that <paramref name="sought"/> overrides or is overridden by: a property's properties, and a
+    /// function's functions of as many parameters whose types are its own (a Java type matched with its Kotlin one, a type
+    /// parameter with any, an array never with one value). Where the types leave more than one, each stays: they are listed,
+    /// not chosen among; and so are those whose parameters are unsaid. Where nothing is known of it, every one of its name.</summary>
+    public static IReadOnlyList<Member> Overloads(IReadOnlyList<Member> candidates, Member? sought) =>
+        sought is null ? candidates
+        : [.. candidates.Where(c => c.Property == sought.Property && (sought.Parameters is null || c.Parameters is null
+            || (c.Parameters.Count == sought.Parameters.Count && c.Parameters.Zip(sought.Parameters).All(pair => SameType(pair.First, pair.Second)))))];
 
     /// <summary>Whether two parameters' types are one, each in Java or in Kotlin.</summary>
     private static bool SameType(string one, string other) =>
@@ -127,6 +141,11 @@ internal static class RelatedSymbols
         for (int at = 0; at < listed.Length; at++)
         {
             char c = listed[at];
+            // The arrow of a function type ((String) -> Unit) closes nothing.
+            if (c == '>' && at > 0 && listed[at - 1] == '-')
+            {
+                continue;
+            }
             if (c is '(' or '<' or '[')
             {
                 depth++;

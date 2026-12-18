@@ -562,7 +562,7 @@ public sealed partial class EditorWindow
             () => Language(path) is null ? $"Nothing to go to: {Path.GetFileName(path)} has no implementations Wayfarer can find"
                 : SemanticAvailable() ? "No implementations found at the caret"
                 : "Implementations are found once the folder is trusted and its project read",
-            "No implementations found at the caret",
+            () => "No implementations found at the caret",
             $"implementations of '{symbolLabel}'",
             count => $"Found {Plural.Of(count, "implementation")} of '{symbolLabel}'"));
 
@@ -574,7 +574,7 @@ public sealed partial class EditorWindow
         Func<CancellationToken, Task<IReadOnlyList<JvmLocation>?>> Find,
         Func<IReadOnlyList<JvmLocation>, CancellationToken, Task<List<(string Path, TextPosition At, int EndLine, int EndColumn)>>> Resolve,
         Func<string> NoneFound,
-        string NoneResolved,
+        Func<string> NoneResolved,
         string Listed,
         Func<int, string> Found);
 
@@ -607,7 +607,7 @@ public sealed partial class EditorWindow
         }
         if (resolved.Count == 0)
         {
-            StatusText = sought.NoneResolved;
+            StatusText = sought.NoneResolved();
             return;
         }
         if (resolved.Count == 1)

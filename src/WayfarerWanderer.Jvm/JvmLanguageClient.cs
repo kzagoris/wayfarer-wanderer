@@ -562,6 +562,13 @@ public sealed partial class JvmLanguageClient : IAsyncDisposable
             if (language == "kotlin" && !IsReady && UsefulKotlinAnswer(method, result)) MarkKotlinReady();
             return result;
         }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested && !HasExited)
+        {
+            // The server is told too, so an ask given up on stops taking its time.
+            _ = NotifyAsync("$/cancelRequest", new { id }, CancellationToken.None)
+                .ContinueWith(sent => _ = sent.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+            throw;
+        }
         finally { pending.TryRemove(id, out _); }
     }
 

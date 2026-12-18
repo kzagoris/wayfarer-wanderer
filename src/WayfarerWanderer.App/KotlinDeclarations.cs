@@ -59,14 +59,16 @@ internal static partial class KotlinDeclarations
     /// <summary>Where <paramref name="text"/> (a Kotlin file's) declares <paramref name="member"/> of the class
     /// <paramref name="className"/> the compiler made of it, whose Java parameters are <paramref name="parameters"/> (null
     /// for a field): its functions of that name (a receiver counts as the first parameter, as Java calls it), else its
-    /// properties (a getter's or setter's too); with no member, the class itself. One that fits is the answer; where more
+    /// properties (a getter's or setter's too); with no member, the class itself. A nested class (<c>Outer$Inner</c>) is
+    /// found in each class enclosing it in turn, and none where one of them is not. One that fits is the answer; where more
     /// than one fits and the parameters' types tell none apart, each is <see cref="Found.Doubtful"/>.</summary>
     internal static Found In(string text, string className, string? member, IReadOnlyList<string>? parameters)
     {
         string masked = Masked(text);
         int[] depths = Depths(masked);
-        bool facade = className.EndsWith("Kt", StringComparison.Ordinal);
-        (int Start, int End)? body = facade ? null : BodyOf(masked, depths, className);
+        string[] nested = className.Split('$');
+        bool facade = nested.Length == 1 && className.EndsWith("Kt", StringComparison.Ordinal);
+        (int Start, int End, int Name)? body = facade ? null : BodyOf(masked, depths, nested);
         if (!facade && body is null)
         {
             return Found.None;
@@ -77,7 +79,7 @@ internal static partial class KotlinDeclarations
         bool Inside(int at) => body is not { } range ? depths[at] == 0 : at > range.Start && at < range.End && depths[at] >= depth;
         if (member is null)
         {
-            return body is { } declared ? Place(text, ClassName(masked, className, declared.Start)) : Found.None;
+            return body is { } declared ? Place(text, declared.Name) : Found.None;
         }
 
         List<(int At, List<string> Types)> functions = [];
@@ -148,47 +150,64 @@ internal static partial class KotlinDeclarations
     }
 
     /// <summary>Whether a Java parameter's type is a Kotlin one's as the compiler maps it (int is Int, String[] is
-    /// Array&lt;String&gt;, Object is Any): their bare names compared, their packages, type arguments and nullability left
-    /// out; a type parameter (one capital letter) fits any.</summary>
+    /// Array&lt;String&gt;, String... is a vararg of String, Object is Any): their bare names compared, their packages, type
+    /// arguments and nullability left out; a type parameter (one capital letter) fits any. An array or vararg never fits
+    /// one value.</summary>
     internal static bool SameType(string java, string kotlin)
     {
         string j = Bare(java);
         string k = Bare(kotlin);
-        if (j.Length == 1 && char.IsUpper(j[0]) || k.Length == 1 && char.IsUpper(k[0]))
+        bool vararg = k.StartsWith(Vararg, StringComparison.Ordinal);
+        k = vararg ? k[Vararg.Length..] : k;
+        bool array = j.EndsWith("[]", StringComparison.Ordinal) || j.EndsWith("...", StringComparison.Ordinal);
+        string element = array ? j.TrimEnd('.').TrimEnd(']').TrimEnd('[') : j;
+        static bool TypeParameter(string type) => type.Length == 1 && char.IsUpper(type[0]);
+        if (vararg)
+        {
+            return array && (TypeParameter(element) || TypeParameter(k) || k == Mapped(element));
+        }
+        if (TypeParameter(j) || TypeParameter(k))
         {
             return true;
         }
-        bool array = j.EndsWith("[]", StringComparison.Ordinal) || j.EndsWith("...", StringComparison.Ordinal);
-        string element = array ? j.TrimEnd('.').TrimEnd(']').TrimEnd('[') : j;
-        string mapped = element switch
-        {
-            "int" or "Integer" => "Int",
-            "long" => "Long",
-            "short" => "Short",
-            "byte" => "Byte",
-            "char" or "Character" => "Char",
-            "boolean" => "Boolean",
-            "double" => "Double",
-            "float" => "Float",
-            "void" => "Unit",
-            "Object" => "Any",
-            "CharSequence" => "CharSequence",
-            _ => element,
-        };
+        string mapped = Mapped(element);
         if (array)
         {
             return element is "int" or "long" or "short" or "byte" or "char" or "boolean" or "double" or "float"
                 ? k == mapped + "Array"
-                : k == "Array" || k == mapped;
+                : k == "Array";
         }
         return k == mapped || k == "Mutable" + mapped || mapped == "Mutable" + k;
     }
 
+    /// <summary>A Java type's Kotlin name, where the compiler maps it (int is Int, Object is Any).</summary>
+    private static string Mapped(string element) => element switch
+    {
+        "int" or "Integer" => "Int",
+        "long" => "Long",
+        "short" => "Short",
+        "byte" => "Byte",
+        "char" or "Character" => "Char",
+        "boolean" => "Boolean",
+        "double" => "Double",
+        "float" => "Float",
+        "void" => "Unit",
+        "Object" => "Any",
+        _ => element,
+    };
+
+    /// <summary>What a Kotlin vararg parameter's type is written with, so it is told from one value.</summary>
+    internal const string Vararg = "vararg ";
+
     /// <summary>A type's bare name: no package, type arguments, nullability or annotations (<c>java.util.List&lt;String&gt;</c>
-    /// as List, <c>String?</c> as String).</summary>
+    /// as List, <c>String?</c> as String); a vararg's kept as one.</summary>
     internal static string Bare(string type)
     {
         string plain = Annotation().Replace(type, " ").Trim();
+        if (plain.StartsWith(Vararg, StringComparison.Ordinal))
+        {
+            return Vararg + Bare(plain[Vararg.Length..]);
+        }
         int arguments = plain.IndexOf('<');
         string suffix = plain.EndsWith("[]", StringComparison.Ordinal) ? "[]" : plain.EndsWith("...", StringComparison.Ordinal) ? "..." : string.Empty;
         string named = (arguments >= 0 ? plain[..arguments] : plain[..^suffix.Length]).TrimEnd('?', ' ');
@@ -196,43 +215,66 @@ internal static partial class KotlinDeclarations
         return (dot >= 0 ? named[(dot + 1)..] : named) + suffix;
     }
 
-    /// <summary>A Kotlin parameter's type: what follows its name's colon, up to a default value.</summary>
+    /// <summary>A Kotlin parameter's type: what follows its name's colon, up to a default value; a vararg's marked so.</summary>
     private static string KotlinType(string parameter)
     {
         int colon = parameter.IndexOf(':');
         string type = colon < 0 ? parameter : parameter[(colon + 1)..];
         int value = TopLevel(type, '=').FirstOrDefault() is { } before ? before.Length : type.Length;
-        return type[..value].Trim();
+        bool vararg = colon > 0 && parameter[..colon].Split((char[])[' ', '\t', '\n'], StringSplitOptions.RemoveEmptyEntries).Contains("vararg");
+        return (vararg ? Vararg : string.Empty) + type[..value].Trim();
     }
 
-    /// <summary>The span of the body of the class, object or interface named <paramref name="className"/>, its braces'
-    /// offsets, where the text declares one at the top level; else null.</summary>
-    private static (int Start, int End)? BodyOf(string masked, int[] depths, string className)
+    /// <summary>The span of the body of the class, object or interface <paramref name="nested"/> names, its braces' offsets,
+    /// and its name's offset: the first name's at the top level, each next one's directly in the one before it (an unnamed
+    /// companion object as Companion, an interface's DefaultImpls as the interface); null where one of them is not there.</summary>
+    private static (int Start, int End, int Name)? BodyOf(string masked, int[] depths, string[] nested)
     {
-        foreach (Match declared in ClassDeclaration().Matches(masked))
+        (int Start, int End, int Name)? found = null;
+        foreach (string className in nested)
         {
-            if (declared.Groups["name"].Value != className || depths[declared.Index] != 0)
+            if (found is not null && className == "DefaultImpls")
             {
                 continue;
             }
-            int open = masked.IndexOf('{', declared.Index);
-            // A class with no body (class Prefix(val v: Int)) has nothing in it to declare, but is itself declared: the
-            // next brace is then another declaration's.
-            if (open < 0 || depths[open] != 0 || LaterDeclaration().IsMatch(masked[(declared.Index + declared.Length)..open]))
+            // A class with no body nests nothing.
+            if (found is { } bare && bare.Start == bare.End)
             {
-                return (declared.Index, declared.Index);
+                return null;
             }
-            int close = Closing(masked, open);
-            return (open, close < 0 ? masked.Length : close);
+            int depth = found is { } within ? depths[within.Start] + 1 : 0;
+            (int From, int To) range = found is { } inside ? (inside.Start, inside.End) : (-1, masked.Length);
+            found = null;
+            IEnumerable<(int At, int End, string Name, int NameAt)> declarations = ClassDeclaration().Matches(masked)
+                .Select(m => (m.Index, m.Index + m.Length, m.Groups["name"].Value, m.Groups["name"].Index));
+            if (className == "Companion")
+            {
+                declarations = declarations.Concat(Companion().Matches(masked).Select(m => (m.Index, m.Index + m.Length, "Companion", m.Groups["object"].Index)));
+            }
+            foreach ((int at, int end, string name, int nameAt) in declarations)
+            {
+                if (name != className || at <= range.From || at >= range.To || depths[at] != depth)
+                {
+                    continue;
+                }
+                int open = masked.IndexOf('{', at);
+                // A class with no body (class Prefix(val v: Int)) has nothing in it to declare, but is itself declared: the
+                // next brace is then another declaration's.
+                if (open < 0 || depths[open] != depth || LaterDeclaration().IsMatch(masked[end..open]))
+                {
+                    found = (at, at, nameAt);
+                    break;
+                }
+                int close = Closing(masked, open);
+                found = (open, close < 0 ? masked.Length : close, nameAt);
+                break;
+            }
+            if (found is null)
+            {
+                return null;
+            }
         }
-        return null;
-    }
-
-    /// <summary>The offset of the class's name in its declaration before <paramref name="before"/>.</summary>
-    private static int ClassName(string masked, string className, int before)
-    {
-        Match? last = ClassDeclaration().Matches(masked).LastOrDefault(m => m.Index <= before && m.Groups["name"].Value == className);
-        return last?.Groups["name"].Index ?? before;
+        return found;
     }
 
     private static Found Place(string text, int offset) => new(new TextPosition(LineOf(text, offset), offset - LineStart(text, offset)), []);
@@ -411,6 +453,10 @@ internal static partial class KotlinDeclarations
 
     [GeneratedRegex(@"\b(?:class|object|interface)\s+(?<name>[\w$]+)\b")]
     private static partial Regex ClassDeclaration();
+
+    /// <summary>A companion object of no name of its own, which Java sees as Companion.</summary>
+    [GeneratedRegex(@"\bcompanion\s+(?<object>object)\b(?![ \t]*[\w$`])")]
+    private static partial Regex Companion();
 
     [GeneratedRegex(@"\b(?:fun|class|object|interface|typealias)\b")]
     private static partial Regex LaterDeclaration();

@@ -37,6 +37,49 @@ public sealed class JvmLanguageSessionTests : IDisposable
             _ => null), transport);
     }
 
+    /// <summary>A sources jar with <paramref name="entries"/>, each its name and text.</summary>
+    private string SourcesJar(params (string Name, string Text)[] entries)
+    {
+        string jar = Path.Combine(root, "library-sources.jar");
+        using System.IO.Compression.ZipArchive zip = System.IO.Compression.ZipFile.Open(jar, System.IO.Compression.ZipArchiveMode.Create);
+        foreach ((string name, string text) in entries)
+        {
+            using StreamWriter writer = new(zip.CreateEntry(name).Open());
+            writer.Write(text);
+        }
+        return jar;
+    }
+
+    [Fact]
+    public async Task ManyAsksForOneLibrarySourceAtOnceEachGetItWholeAndReadOnly()
+    {
+        string text = string.Concat(Enumerable.Range(0, 20_000).Select(i => $"fun f{i}() = {i}\n"));
+        string jar = SourcesJar(("lib/Shapes.kt", text));
+        (JvmLanguageSession session, _) = Create();
+        string uri = $"jar://{new Uri(jar).AbsolutePath}!/lib/Shapes.kt";
+
+        string?[] written = await Task.WhenAll(Enumerable.Range(0, 40).Select(_ => Task.Run(() => session.MaterializeJarSourceAsync(uri, CancellationToken.None))));
+
+        string path = Assert.Single(written.Distinct())!;
+        Assert.Equal(text, File.ReadAllText(path));
+        Assert.True(File.GetAttributes(path).HasFlag(FileAttributes.ReadOnly));
+        // Nothing half-written is left beside it, and the next ask takes the file as it is.
+        Assert.Equal(["Shapes.kt"], Directory.GetFiles(Path.GetDirectoryName(path)!).Select(Path.GetFileName));
+        DateTime before = File.GetLastWriteTimeUtc(path);
+        Assert.Equal(path, await session.MaterializeJarSourceAsync(uri, CancellationToken.None));
+        Assert.Equal(before, File.GetLastWriteTimeUtc(path));
+    }
+
+    [Fact]
+    public async Task ALibrarySourceLargerThanTheBoundIsRefusedSayingSo()
+    {
+        string jar = SourcesJar(("lib/Big.kt", new string('x', (int)JvmLanguageSession.MostJarSource + 1)));
+        (JvmLanguageSession session, _) = Create();
+        InvalidOperationException refused = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => session.MaterializeJarSourceAsync($"jar://{new Uri(jar).AbsolutePath}!/lib/Big.kt", CancellationToken.None));
+        Assert.Equal("Big.kt in library-sources.jar is 16 MB, larger than the 16 MB a library's source is read out to", refused.Message);
+    }
+
     [Fact]
     public async Task ADeclarationIntoAJdtClassIsMaterializedThroughTheJavaServer()
     {

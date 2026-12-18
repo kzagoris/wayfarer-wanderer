@@ -10,7 +10,7 @@ Work left for later, each with what it needs.
   and so, on some runs, is `kotlin.String`, which kotlin-lsp then gives as `kotlin-stdlib.jar!/kotlin/kotlin.kotlin_builtins`
   though the sources jar lies beside it.
 - **Go to Declaration into Kotlin library sources.** Go to Type Declaration and Base Symbols open kotlin-lsp's
-  `jar:///…-sources.jar!/…` places (written read-only under Wayfarer's state folder); Go to Declaration and Go to
+  `jar:///…-sources.jar!/…` places (written read-only under the user's temporary folder, as the JDK's class sources are); Go to Declaration and Go to
   Implementation do not handle `jar:` yet.
 - **The type of a Java method.** JDT LS never answers `typeDefinition` on a method or a primitive, so Go to Type
   Declaration says so instead of going to the return type as IntelliJ does. The return type could be read from the hover

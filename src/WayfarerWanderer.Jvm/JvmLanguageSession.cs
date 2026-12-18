@@ -165,15 +165,19 @@ public sealed class JvmLanguageSession : IAsyncDisposable
         return WrittenReadOnly(jdtUri, fileName + ".java", source);
     }
 
+    /// <summary>The largest source file <see cref="MaterializeJarSourceAsync"/> reads out of an archive, uncompressed.</summary>
+    public const long MostJarSource = 16 * 1024 * 1024;
+
     /// <summary>The source file a <c>jar:</c> address names in an archive on this machine (kotlin-lsp's places in a library's
-    /// or the Kotlin standard library's <c>-sources.jar</c>), written read-only where the JDK's classes are, so the editor
-    /// can open it; null for any other address, a compiled class, or an entry the archive lacks.</summary>
-    public string? MaterializeJarSource(string jarUri)
+    /// or the Kotlin standard library's <c>-sources.jar</c>), read off the caller's thread and written read-only where the
+    /// JDK's classes are (<see cref="WrittenReadOnly"/>), so the editor can open it; null for any other address, a compiled
+    /// class, or an entry the archive lacks. An entry larger than <see cref="MostJarSource"/> is refused, saying so.</summary>
+    public Task<string?> MaterializeJarSourceAsync(string jarUri, CancellationToken cancel)
     {
         int bang = jarUri.IndexOf("!/", StringComparison.Ordinal);
         if (!jarUri.StartsWith("jar:", StringComparison.OrdinalIgnoreCase) || bang < 0)
         {
-            return null;
+            return Task.FromResult<string?>(null);
         }
         string entryName = Uri.UnescapeDataString(jarUri[(bang + 2)..]);
         string archive = Uri.UnescapeDataString(jarUri[4..bang]);
@@ -182,39 +186,88 @@ public sealed class JvmLanguageSession : IAsyncDisposable
         archive = bare.Length > 1 && bare[1] == ':' ? bare : "/" + bare;
         if (Path.GetExtension(entryName) is not (".kt" or ".java" or ".kts") || Path.GetExtension(archive) is not (".jar" or ".zip") || !File.Exists(archive))
         {
-            return null;
+            return Task.FromResult<string?>(null);
         }
-        try
+        return Task.Run(async () =>
         {
-            using System.IO.Compression.ZipArchive zip = System.IO.Compression.ZipFile.OpenRead(archive);
-            if (zip.GetEntry(entryName) is not { } entry)
+            try
+            {
+                using System.IO.Compression.ZipArchive zip = System.IO.Compression.ZipFile.OpenRead(archive);
+                if (zip.GetEntry(entryName) is not { } entry)
+                {
+                    return null;
+                }
+                if (entry.Length > MostJarSource)
+                {
+                    throw new InvalidOperationException($"{Path.GetFileName(entryName)} in {Path.GetFileName(archive)} is {entry.Length / (1024 * 1024)} MB, "
+                        + $"larger than the {MostJarSource / (1024 * 1024)} MB a library's source is read out to");
+                }
+                using StreamReader reader = new(entry.Open());
+                return WrittenReadOnly(jarUri, Path.GetFileName(entryName), await reader.ReadToEndAsync(cancel).ConfigureAwait(false));
+            }
+            catch (InvalidDataException)
             {
                 return null;
             }
-            using StreamReader reader = new(entry.Open());
-            return WrittenReadOnly(jarUri, Path.GetFileName(entryName), reader.ReadToEnd());
-        }
-        catch (InvalidDataException)
-        {
-            return null;
-        }
+        }, cancel);
     }
 
     /// <summary>A class's or library file's source written read-only to a folder of its own under the user's own
-    /// <see cref="jdtSources"/>, named by its address, and its path.</summary>
+    /// <see cref="jdtSources"/> (in the user's temporary folder), named by its address, and its path. A file already there
+    /// with that source is taken as it is; any other is written whole beside it and moved into place, so another window or
+    /// ask writing the same file at once never sees it partly written or writable, and whichever is first wins.</summary>
     private string WrittenReadOnly(string address, string fileName, string source)
     {
         string hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(address)))[..12];
         string safe = string.Concat(fileName.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
         string cacheDir = UserTemporary.Own(Path.Combine(PathNames.Canonical(UserTemporary.Own(jdtSources)), hash));
         string target = Path.Combine(cacheDir, safe);
-        if (File.Exists(target))
+        if (Holds(target, source))
         {
-            File.SetAttributes(target, FileAttributes.Normal);
+            return target;
         }
-        File.WriteAllText(target, source);
-        File.SetAttributes(target, FileAttributes.ReadOnly);
+        string written = Path.Combine(cacheDir, $".{safe}.{Guid.NewGuid():N}.tmp");
+        try
+        {
+            File.WriteAllText(written, source);
+            File.SetAttributes(written, FileAttributes.ReadOnly);
+            try
+            {
+                File.Move(written, target, overwrite: false);
+            }
+            catch (IOException) when (File.Exists(target))
+            {
+                // Another got there first: its file is whole, and if it holds this source it is this one's too.
+                if (!Holds(target, source))
+                {
+                    // One written before (a source since changed): Windows replaces no read-only file.
+                    File.SetAttributes(target, FileAttributes.Normal);
+                    File.Move(written, target, overwrite: true);
+                }
+            }
+        }
+        finally
+        {
+            if (File.Exists(written))
+            {
+                File.SetAttributes(written, FileAttributes.Normal);
+                File.Delete(written);
+            }
+        }
         return target;
+    }
+
+    /// <summary>Whether a file is there, read-only, with exactly <paramref name="source"/>.</summary>
+    private static bool Holds(string path, string source)
+    {
+        try
+        {
+            return File.Exists(path) && File.GetAttributes(path).HasFlag(FileAttributes.ReadOnly) && File.ReadAllText(path) == source;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
     }
 
     // ---- references, implementations, hierarchy -----------------------------------------------------

@@ -152,7 +152,7 @@ public class McpPartsTests
     public void AJdtAddressNamesItsClass()
     {
         Assert.Equal(("example", "GreetingKt"), EditorWindow.KotlinClassOf("jdt://contents/classes/example/GreetingKt.class?=library/%3Cexample(GreetingKt.class"));
-        Assert.Equal(("example", "Outer"), EditorWindow.KotlinClassOf("jdt://contents/library.jar/example/Outer$Inner.class"));
+        Assert.Equal(("example", "Outer$Inner"), EditorWindow.KotlinClassOf("jdt://contents/library.jar/example/Outer$Inner.class"));
         Assert.Equal(("example", "GreetingKt"), EditorWindow.KotlinClassOf("jdt://contents/0/example/Greeting.kt?=app.main/C:%5C/classes%5C/0%3Cexample%28GreetingKt.class"));
         Assert.Null(EditorWindow.KotlinClassOf("file:///tmp/Main.java"));
     }
@@ -238,6 +238,59 @@ public class McpPartsTests
         // None of that name: none, never the file's first line.
         Assert.Equal(KotlinDeclarations.Found.None, KotlinDeclarations.In(text, "GreetingKt", "missing", ["String"]));
         Assert.Equal(KotlinDeclarations.Found.None, KotlinDeclarations.In(text, "GreetingKt", "open", []));
+    }
+
+    [Fact]
+    public void ANestedClassIsFoundInEachClassAroundItAndNeverAsTheClassAroundIt()
+    {
+        string text = """
+            package example
+
+            class Outer {
+                fun size(): Int = 0
+                class Inner {
+                    fun size(): Int = 1
+                    inner class Deeper
+                }
+                companion object {
+                    fun make(): Outer = Outer()
+                }
+            }
+
+            interface Named {
+                fun name(): String = "named"
+            }
+            """;
+        string[] lines = text.Split('\n');
+        string Line(KotlinDeclarations.Found found) => found.At is { } at ? lines[at.Line].Trim() + "@" + at.Column : "none";
+        Assert.Equal("class Inner {@10", Line(KotlinDeclarations.In(text, "Outer$Inner", null, null)));
+        Assert.Equal("fun size(): Int = 1@12", Line(KotlinDeclarations.In(text, "Outer$Inner", "size", [])));
+        Assert.Equal("inner class Deeper@20", Line(KotlinDeclarations.In(text, "Outer$Inner$Deeper", null, null)));
+        Assert.Equal("fun make(): Outer = Outer()@12", Line(KotlinDeclarations.In(text, "Outer$Companion", "make", [])));
+        Assert.Equal("fun name(): String = \"named\"@8", Line(KotlinDeclarations.In(text, "Named$DefaultImpls", "name", ["Named"])));
+        // What is not there is not found, rather than the class around it.
+        Assert.Equal(KotlinDeclarations.Found.None, KotlinDeclarations.In(text, "Outer$Missing", null, null));
+        Assert.Equal(KotlinDeclarations.Found.None, KotlinDeclarations.In(text, "Outer$1", "size", []));
+        Assert.Equal(KotlinDeclarations.Found.None, KotlinDeclarations.In(text, "Inner", null, null));
+    }
+
+    [Fact]
+    public void AnArrayOrVarargIsToldFromOneValue()
+    {
+        Assert.False(KotlinDeclarations.SameType("String[]", "String"));
+        Assert.False(KotlinDeclarations.SameType("String...", "kotlin.String"));
+        Assert.True(KotlinDeclarations.SameType("String[]", "Array<String>"));
+        Assert.True(KotlinDeclarations.SameType("String...", "vararg String"));
+        Assert.True(KotlinDeclarations.SameType("int...", "vararg Int"));
+        Assert.True(KotlinDeclarations.SameType("int[]", "IntArray"));
+        Assert.False(KotlinDeclarations.SameType("String", "vararg String"));
+        Assert.False(KotlinDeclarations.SameType("int", "IntArray"));
+        string text = """
+            fun join(vararg parts: String) = parts.joinToString()
+            fun join(part: String) = part
+            """;
+        Assert.Equal(0, KotlinDeclarations.In(text, "TextKt", "join", ["String[]"]).At?.Line);
+        Assert.Equal(1, KotlinDeclarations.In(text, "TextKt", "join", ["String"]).At?.Line);
     }
 
     [Theory]
