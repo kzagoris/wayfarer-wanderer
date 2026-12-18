@@ -346,6 +346,15 @@ is no completion, navigation or error checking in them, and they do not fold.
 for lines that match nothing or only tracked files. `.gitattributes` files get completion, cards, and syntax
 colouring. The project tree's Git menu has **Add to .gitignore** and **Go to Ignoring Line**.
 
+### File history
+
+**Show History** opens a file's or folder's commits in a tab of the Git window, following a file through its renames,
+committed or not. **Show History for Selection** lists the commits that changed the lines you selected, matched to the last
+commit's lines even with unsaved edits above them. **Compare with Revision** opens one of the file's commits beside your
+version, under the name the file had then, and **Compare with Branch or Tag** does the same for a branch or tag. They are in
+the Git menu, the editor's right-click menu and the project tree's Git menu, where they act on the file or folder chosen.
+Coding agents get the same history from `vcs_log`.
+
 ### JUnit tests, gutter run icons, and the Tests window
 
 JUnit tests run through your project's Maven or Gradle build. Each run writes to a fresh report directory

@@ -9,7 +9,8 @@ using WayfarerWanderer.App.Shell.Navigation;
 
 namespace WayfarerWanderer.App.Shell.Vcs;
 
-/// <summary>The branches and tags to choose one of (Get from Branch or Tag…): local branches, then the remotes', then tags,
+/// <summary>The branches and tags to choose one of (Get from Branch or Tag…, Compare with Branch or Tag…): local branches,
+/// the current one first, then the remotes', then tags,
 /// each by its name with what it is beside it, narrowed as words are typed; Enter or a double-click takes the one chosen,
 /// Escape gives up.</summary>
 public sealed class RevisionsPopup : SearchPopup<BranchInfo>
@@ -19,7 +20,8 @@ public sealed class RevisionsPopup : SearchPopup<BranchInfo>
     public RevisionsPopup(string title, IReadOnlyList<BranchInfo> refs)
         : base(title, "Search branches and tags", PopupFrame.Medium)
     {
-        this.refs = [.. refs.OrderBy(r => r.Kind switch { RefKind.Local => 0, RefKind.Remote => 1, _ => 2 }).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase)];
+        this.refs = [.. refs.OrderBy(r => r.Kind switch { RefKind.Local => 0, RefKind.Remote => 1, _ => 2 }).ThenBy(r => !r.IsCurrent)
+            .ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase)];
         QueryChanged();
     }
 

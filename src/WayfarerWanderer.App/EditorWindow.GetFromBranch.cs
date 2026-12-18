@@ -1,6 +1,8 @@
 // From Passenger 914d39e52 src/Passenger.App/MainWindow.GetFromBranch.cs, MIT (notices/Passenger/LICENSE): English literals
 // in place of Words. Wayfarer has no global Undo, so the files are asked about before they take the version (what is
 // unsaved saved first, a file the version has none of moved to the Trash), where upstream records one Undo command.
+// As upstream's d2808f43b: a file renamed since the last commit is read under its old name, and the action takes the
+// Explorer's chosen file as Show History does (EditorWindow.History.cs).
 using Passenger.Core;
 using Passenger.Text;
 using Passenger.Vcs;
@@ -16,9 +18,9 @@ public sealed partial class EditorWindow
     public ConfirmDialog? GetFromQuestion { get; private set; }
 
     private void AddGetFromBranch() =>
-        Actions.Registry.Add(new IdeAction(AppActions.GetFromBranch, "Get from Branch or Tag…", "Git", _ => IdeErrors.Observe(ShowGetFromBranchAsync(SourcePath!)))
+        Actions.Registry.Add(new IdeAction(AppActions.GetFromBranch, "Get from Branch or Tag…", "Git", c => IdeErrors.Observe(ShowGetFromBranchAsync(HistoryTarget(c, fileOnly: true)!)))
         {
-            WhyNot = _ => WhyNotGit(onFile: true, remote: false, null),
+            WhyNot = c => WhyNotHistory(HistoryTarget(c, fileOnly: true), InExplorer(c), fileOnly: true, tracked: false),
             Words = ["Branch", "Tag", "Version", "Revision"],
         });
 
@@ -32,8 +34,9 @@ public sealed partial class EditorWindow
             StatusText = vcs.NoRepository;
             return null;
         }
+        var asked = Asked();
         (IReadOnlyList<BranchInfo> branches, _) = await vcs.BranchTreeAsync();
-        if (vcs != Vcs)
+        if (!StillAsked(asked))
         {
             return null;
         }
@@ -84,13 +87,19 @@ public sealed partial class EditorWindow
         List<string> deletes = [];
         // The files git itself says the commit has none of (added since, tracked or not), which alone may go to the Trash.
         HashSet<string>? absent = null;
-        foreach ((string path, string then) in files)
+        foreach ((string path, string named) in files)
         {
+            string then = named;
             if (new FileInfo(path).LinkTarget is not null)
             {
                 return Told(false, $"{Path.GetFileName(path)} is a symbolic link here: Get from Branch takes a text file's version alone");
             }
             FileVersion? was = await vcs.VersionAsync(at.Hash, then, path);
+            // A file renamed since the last commit is found in the version under the name that commit has it by.
+            if (was is null && vcs.Origin(PathNames.Canonical(path)) is { } origin && !PathNames.Same(origin, then))
+            {
+                (was, then) = (await vcs.VersionAsync(at.Hash, origin, path), origin);
+            }
             if (was is not null && await vcs.IsLinkAtAsync(at.Hash, then))
             {
                 return Told(false, $"{Path.GetFileName(path)} is a symbolic link in {version}: Get from Branch takes a text file's version alone");

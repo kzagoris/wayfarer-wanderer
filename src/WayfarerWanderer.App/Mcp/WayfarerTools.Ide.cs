@@ -223,8 +223,8 @@ public sealed partial class WayfarerTools
     [McpServerTool(Name = McpTools.VcsLog, Title = "The history", ReadOnly = true), Description(
         "The newest commits of every branch, remote, tag and HEAD (count of them, at most 500), with their branches and tags, " +
         "their author and date. With path, the commits from HEAD that changed that file (followed through renames) or folder; " +
-        "with startLine and endLine too, those that changed those lines. before, a commit an answer listed, reads on: the " +
-        "commits after it in the same history, in the same order. An answer past its room says the before that reads on.")]
+        "with startLine and endLine too (as editor_text numbers them, unsaved changes and all), those that changed those lines. " +
+        "before, a commit an answer listed, reads on: the commits after it in the same history, in the same order. An answer past its room says the before that reads on.")]
     public Task<CallToolResult> VcsLog(int count = 20, string? path = null, int? startLine = null, int? endLine = null,
         string? before = null, CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
@@ -281,10 +281,10 @@ public sealed partial class WayfarerTools
                     $"{Relative(full)} has {Plural.Of(fileLines.Length, "line")}: endLine {lastAsked + 1} is past its end"));
             }
         }
+        // Read now, so a rename made a moment ago is followed to where the last commit has the file; the lines are the
+        // editor's, unsaved changes and all, as Show History for Selection takes them.
         await window.Vcs.RefreshAsync();
-        HistoryScope scope = lines is (int from, int to)
-            ? new HistoryScope(full, IsFolder: false, FirstLine: from, LastLine: to)
-            : new HistoryScope(full, IsFolder: isFolder);
+        HistoryScope scope = await window.HistoryScopeAsync(full, lines);
         IReadOnlyList<HistoryCommit> history = After(await repository.HistoryAsync(scope, await ReadingAsync(["HEAD"])), h => h.Commit.Hash);
         List<VcsCommit> historyPage = [.. history.Select(h =>
         {

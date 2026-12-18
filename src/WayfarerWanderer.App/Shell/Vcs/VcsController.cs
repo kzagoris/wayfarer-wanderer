@@ -193,6 +193,10 @@ public sealed class VcsController : IDisposable
     /// <summary>The branch checked out, or null on a detached head or outside a working tree.</summary>
     public string? Branch { get; private set; }
 
+    /// <summary>Whether HEAD names no commit yet (a new repository, an orphan branch), as the last read found it: there is
+    /// no history from it to show.</summary>
+    public bool HasNoCommits => git is not null && textsRead && textsOf is null;
+
     /// <summary>The upstream the branch tracks as git shortens it (origin/main), as the last status read it; null where it
     /// tracks none.</summary>
     public string? Upstream { get; private set; }

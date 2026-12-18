@@ -2,6 +2,15 @@
 
 Work left for later, each with what it needs.
 
+## File history: what Item 3 left out (2026-12-18)
+
+- **A rename Git cannot see.** A file moved with plain `mv` outside Wayfarer, and not staged, is a new untracked file to
+  Git, so Show History, Show History for Selection and Compare with Revision are greyed for it ("not tracked by Git").
+  A move made in Wayfarer, or with `git mv`, is followed.
+- **Get from Branch or Tag lists the current branch,** as Wayfarer's did before; upstream leaves it out of that list.
+- **No keys.** No keymap binds Show History, Show History for Selection, Compare with Branch or Tag or Compare with
+  Revision (IntelliJ IDEA's and Rider's have none), so none is bound.
+
 ## Kotlin server: give it Wayfarer's model (2026-12-17)
 
 **Status:** decided, not started; after 0.6.2. Wayfarer imports a build, then kotlin-lsp imports it again. Its `json` build

@@ -355,7 +355,10 @@ public sealed partial class EditorWindow
         }
         if (node.Path is { } versioned && Vcs.Repository?.IsInside(versioned) == true)
         {
-            items.AddRange([new Separator(), Sub("Git", Item(A.AddToGitIgnore), Item(A.GoToIgnoringLine))]);
+            Control[] versions = node.Kind == NodeKind.File
+                ? [Item(A.CompareWithRevision), Item(A.CompareWithBranch), Item(A.GetFromBranch), new Separator(), Item(A.ShowHistory), new Separator()]
+                : [Item(A.ShowHistory), new Separator()];
+            items.AddRange([new Separator(), Sub("Git", [.. versions, Item(A.AddToGitIgnore), Item(A.GoToIgnoringLine)])]);
         }
         return items;
 

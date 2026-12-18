@@ -113,6 +113,7 @@ public sealed partial class EditorWindow
         AddWorktrees();
         AddStashes();
         AddGetFromBranch();
+        AddHistoryActions();
         // Back from another program, the open files take what it changed on disk, and Git is read again.
         Activated += (_, _) =>
         {
