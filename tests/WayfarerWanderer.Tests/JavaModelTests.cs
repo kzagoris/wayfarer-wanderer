@@ -14,7 +14,7 @@ public sealed class JavaModelTests
     /// <summary>A project on disk and the snapshot an import of it would give, made by hand: no build tool runs.</summary>
     private sealed class Made : IAsyncDisposable
     {
-        private static readonly JvmToolchain Jdk = new(JdkEnvironment.Current.FindTooling().Home, 21, null);
+        public static readonly JvmToolchain Jdk = new(JdkEnvironment.Current.FindTooling().Home, 21, null);
 
         public string Root { get; } = TestFolders.Create("wayfarer java model ");
 
@@ -210,7 +210,8 @@ public sealed class JavaModelTests
         await using Made made = new();
         string jar = Path.Combine(made.State, "plain-lib-1.2.jar");
         File.Copy(await JarAsync(made, "plain", "package lib;\n\npublic class Plain { }\n", sources: false), jar);
-        Jdk other = JdkEnvironment.Current.All().OrderByDescending(jdk => jdk.Feature).First();
+        // Another JDK than the one every module of Made has (the tooling JVM, which may be the newest).
+        Jdk other = JdkEnvironment.Current.All().Where(jdk => !PathNames.Same(jdk.Home, Made.Jdk.Home!)).OrderByDescending(jdk => jdk.Feature).First();
         foreach (string module in new[] { "required", "given", "left" })
         {
             made.Write($"{module}/src/main/java/module-info.java", $"module {module} {{\n    // requires not.this;\n    requires transitive plain.lib;\n}}\n");

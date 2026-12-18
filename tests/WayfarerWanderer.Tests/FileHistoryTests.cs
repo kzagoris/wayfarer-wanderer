@@ -715,6 +715,9 @@ public sealed class FileHistoryTests : IDisposable
         await window.OpenWorkspaceAsync(folder ?? root, TestContext.Current.CancellationToken);
         window.SettingsKept.Update(s => s with { OpenDiffsIn = DiffPlace.Window });
         window.UpdateLayout();
+        // These folders have no build, so their import fails; the status bar says so once that is posted, and would
+        // otherwise say it over what a test waits to read there.
+        await Wait.UntilAsync(() => window.ImportShown is null && window.ImportBanner.IsVisible);
         if (repository)
         {
             await Wait.UntilAsync(() => window.Vcs.Repository is not null);

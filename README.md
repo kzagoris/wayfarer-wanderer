@@ -652,6 +652,8 @@ list only when no one sees it.
   `[ExpectsIdeError("words of it")]` says the test means it to, and any test fails where something it started still
   holds its folder.
 - **A hang** ends the run after ten minutes in which no test began or ended, naming the test (`tests.runsettings`).
+- **The JDK.** Without `JAVA_HOME`, a run sets it to the newest JDK installed that the bundled Gradle runs on (Java 26
+  for Gradle 9.7.1), so a newer system JDK fails no Gradle import. A `JAVA_HOME` you give is kept.
 
 ### Editor themes and publish check
 

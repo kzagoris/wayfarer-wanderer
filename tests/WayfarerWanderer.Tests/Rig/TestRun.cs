@@ -52,6 +52,7 @@ internal static class TestRun
         // Git for Windows' own configuration turns a checkout's lines to "\r\n", which no test asks for.
         File.WriteAllText(git, "[core]\n\tautocrlf = false\n");
         Environment.SetEnvironmentVariable("GIT_CONFIG_GLOBAL", git);
+        PickJavaHome();
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
         {
             held.Dispose();
@@ -60,6 +61,31 @@ internal static class TestRun
     }
 
     private static string StateOf(string root) => Path.Combine(root, "state");
+
+    /// <summary>The newest Java the Gradle of the fixtures and the project host (<see cref="Jvm.ProjectGenerator.GradleVersion"/>)
+    /// runs on: Gradle 9.7.1 fails on Java 27 ("Unsupported class file major version 71",
+    /// docs/validation/jvm-backends.md).</summary>
+    private const int GradleRunsOnAtMost = 26;
+
+    /// <summary>Without JAVA_HOME, Gradle runs on the java on PATH, as the wrapper would (ImportJvms.forGradle), and a system
+    /// JDK newer than Gradle runs on fails every Gradle import: so a run without JAVA_HOME takes the newest JDK installed that
+    /// Gradle runs on, where there is one. A JAVA_HOME given is the run's.</summary>
+    private static void PickJavaHome()
+    {
+        if (Environment.GetEnvironmentVariable("JAVA_HOME") is { Length: > 0 })
+        {
+            return;
+        }
+        Jvm.ToolingJvm? newest = Jvm.JdkScanner.Installed()
+            .Select(home => Jvm.JdkRelease.At(home))
+            .OfType<Jvm.ToolingJvm>()
+            .Where(jvm => jvm.Feature is >= Jvm.JdkEnvironment.Minimum and <= GradleRunsOnAtMost)
+            .MaxBy(jvm => jvm.Feature);
+        if (newest is not null)
+        {
+            Environment.SetEnvironmentVariable("JAVA_HOME", newest.Home);
+        }
+    }
 
     /// <summary>Removes the folders of runs that were killed: those whose lock nothing holds. The lock and not the process id
     /// says so, as a run of another user, or in a container sharing the temporary folder, may not be seen from here, and one
