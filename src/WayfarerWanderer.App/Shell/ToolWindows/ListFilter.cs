@@ -1,6 +1,7 @@
 // From Passenger 018932bc src/Passenger.App/ToolWindows/ListFilter.cs, MIT (notices/Passenger/LICENSE): Enter's act given
 // by the caller, as Wayfarer's ListKeys has no Enter of its own to run; the late-landing filter (the Explorer's) keeps its
-// own keys and takes only the words typed on its rows (TypedOn).
+// own keys and takes only the words typed on its rows (TypedOn). The overload over several lists is cherry-picked
+// behaviour from Passenger PR #3264 (the filter narrows whichever list is shown), adapted to that same Enter act.
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -10,14 +11,23 @@ namespace WayfarerWanderer.App.Shell.ToolWindows;
 /// <summary>A tool window's filter over the list it narrows, one piece in every tool window. Down gives the list the keys on
 /// its chosen row, else the first it offers; Enter does that and then what the list's Enter does; Escape empties it and
 /// gives the list back its keys (on its chosen row, else its first). Words typed on the list go on in the filter, which
-/// takes the keys.</summary>
+/// takes the keys. One filter may narrow whichever of several lists is showing.</summary>
 public static class ListFilter
 {
     /// <summary>Gives <paramref name="filter"/> its keys over <paramref name="list"/>: <paramref name="first"/> the row the
     /// keys go to where none is chosen (else the first row), <paramref name="enter"/> what the list's Enter does on its
     /// chosen row.</summary>
-    public static void Over(TextBox filter, ListBox list, Func<object?>? first = null, Action? enter = null)
+    public static void Over(TextBox filter, ListBox list, Func<object?>? first = null, Action? enter = null) =>
+        Over(filter, [list], () => list, first, enter);
+
+    /// <summary>As <see cref="Over(TextBox, ListBox, Func{object?}?, Action?)"/>, for a filter over whichever of
+    /// <paramref name="lists"/> <paramref name="shown"/> says it narrows now. Words typed on any of the lists go on in
+    /// the filter.</summary>
+    public static void Over(TextBox filter, IReadOnlyList<ListBox> lists, Func<ListBox> shown, Func<object?>? first = null, Action? enter = null)
     {
+        ArgumentNullException.ThrowIfNull(filter);
+        ArgumentNullException.ThrowIfNull(lists);
+        ArgumentNullException.ThrowIfNull(shown);
         filter.AddHandler(InputElement.KeyDownEvent, (_, e) =>
         {
             if (e.KeyModifiers != KeyModifiers.None)
@@ -26,12 +36,16 @@ public static class ListFilter
             }
             switch (e.Key)
             {
-                case Key.Down or Key.Enter when list.ItemCount > 0:
-                    e.Handled = true;
-                    Take(list, first);
-                    if (e.Key == Key.Enter)
+                case Key.Down or Key.Enter:
+                    ListBox list = shown();
+                    if (list.ItemCount > 0)
                     {
-                        enter?.Invoke();
+                        e.Handled = true;
+                        Take(list, first);
+                        if (e.Key == Key.Enter)
+                        {
+                            enter?.Invoke();
+                        }
                     }
                     break;
                 case Key.Escape when filter.Text is { Length: > 0 }:
@@ -42,13 +56,16 @@ public static class ListFilter
                     {
                         if (filter.IsKeyboardFocusWithin)
                         {
-                            ListKeys.Hold(list, chooseFirst: true);
+                            ListKeys.Hold(shown(), chooseFirst: true);
                         }
                     });
                     break;
             }
         }, RoutingStrategies.Tunnel);
-        TypedOn(filter, list);
+        foreach (ListBox list in lists)
+        {
+            TypedOn(filter, list);
+        }
     }
 
     /// <summary>Words typed on <paramref name="list"/> go on in <paramref name="filter"/>, which takes the keys.</summary>

@@ -1,6 +1,7 @@
 // From Passenger d97d75a0f src/Passenger.App/SearchBox.cs, MIT (notices/Passenger/LICENSE).
 // Cut: FilterMenu, a list's Sort and Filter inside the field, which Wayfarer has no copy of. Taken from v0.5.2
 // (914d39e52): FindingIn and TakeKeys, by which Find gives a tool window's filter the keys; left at the stamp otherwise.
+// Rename names that filter anew where one field narrows another list, in English literals.
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -38,8 +39,19 @@ public static class SearchBox
     public static TextBox Finding(string name)
     {
         TextBox box = Of(name);
-        ActionTips.SetWords(box, AppActions.Find, keys => keys is null ? name : $"{keys} to filter", _ => "Filter");
+        Rename(box, name);
         return box;
+    }
+
+    /// <summary>A filter of Find's keys (<see cref="Finding"/>) named anew where it filters another list: its name, and
+    /// its placeholder ("⌘F to filter", or <paramref name="name"/> while no key runs Find; "Filter" where those words
+    /// would end in an ellipsis).</summary>
+    public static void Rename(TextBox filter, string name)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        AutomationProperties.SetName(filter, name);
+        ActionTips.SetWords(filter, AppActions.Find, keys => keys is null ? name : $"{keys} to filter", _ => "Filter");
     }
 
     public static TextBox Searching(string name)
