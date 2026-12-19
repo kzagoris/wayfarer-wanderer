@@ -1,7 +1,11 @@
+using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.LogicalTree;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Passenger.Core;
 using Passenger.Text;
 using WayfarerWanderer.App;
@@ -394,6 +398,147 @@ public sealed class FindInFilesTests : IDisposable
             File.Delete(link);
             TestFolders.Delete(outside);
         }
+    }
+
+    [Fact]
+    public async Task CountAsyncCountsPastHundredThousandMatchesRespectsWithinAndTracksStopped()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string first = Path.Combine(root, "count-a.txt");
+        string second = Path.Combine(root, "count-b.txt");
+        string open = Path.Combine(root, "open.txt");
+        string timedOut = Path.Combine(root, "timed-out.txt");
+        File.WriteAllText(first, new string('!', 60_000));
+        File.WriteAllText(second, new string('!', 50_000));
+        File.WriteAllText(timedOut, "hold-marker");
+        string outside = TestFolders.Create("wayfarer-count-outside-");
+        string target = Path.Combine(outside, "Outside.txt");
+        File.WriteAllText(target, new string('!', 1_000));
+        string link = Path.Combine(root, "docs", "Outside.txt");
+        bool linked = false;
+        try
+        {
+            File.CreateSymbolicLink(link, target);
+            linked = true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // Systems without symlink rights skip the link check.
+        }
+        try
+        {
+            string[] paths = linked ? [first, second, open, link] : [first, second, open];
+            MatchCounts counted = await FileSearch.CountAsync(paths, new SearchQuery("!"),
+                path => path == open ? TextSnapshot.From(new string('!', 5_000)) : null,
+                cancel, within: PathNames.Canonical(root));
+            Assert.Equal(115_000, counted.TotalMatches);
+            Assert.Equal([60_000, 50_000, 5_000], counted.Files.Select(f => f.Matches));
+            Assert.Empty(counted.Stopped);
+
+            using IDisposable held = TextSearch.HoldPastLimit("hold-marker");
+            MatchCounts stopped = await FileSearch.CountAsync([timedOut], new SearchQuery("hold-marker", Regex: true), _ => null, cancel);
+            Assert.Equal([timedOut], stopped.Stopped);
+            Assert.Empty(stopped.Replaceable);
+        }
+        finally
+        {
+            if (linked) File.Delete(link);
+            TestFolders.Delete(outside);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task ReplaceAllReplacesOverHundredThousandMatchesAcrossBatchesAndRespectsStampsAndUndo()
+    {
+        string f1 = Path.Combine(root, "batch1.txt");
+        string f2 = Path.Combine(root, "batch2.txt");
+        string f3 = Path.Combine(root, "batch3.txt");
+        string openPath = Path.Combine(root, "batch-open.txt");
+        File.WriteAllText(f1, new string('!', 35_000));
+        File.WriteAllText(f2, new string('!', 35_000));
+        File.WriteAllText(f3, new string('!', 20_000));
+        File.WriteAllText(openPath, new string('!', 15_000));
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            window.ReplaceBatchLimit = 2;
+            window.OpenSource(openPath);
+            FindInFilesPopup popup = window.ShowFindInFiles(replace: true)!;
+            popup.ScopeKind = SearchScopeKind.Project;
+            popup.FileMask = "*.txt";
+            popup.Text = "!";
+            popup.Replacement = "?";
+            await Searched(popup);
+
+            popup.RequestReplace();
+            await Wait.UntilAsync(() => window.Asking is not null, now: () => window.StatusText ?? "no prompt");
+            Control prompt = window.Asking!;
+            string promptText = string.Join(" ", prompt.GetVisualDescendants().Concat(prompt.GetLogicalDescendants()).Distinct().OfType<TextBlock>().Select(t => t.Text));
+            Assert.Contains("105,000 matches in 4 files", promptText, StringComparison.Ordinal);
+            Button replaceAll = prompt.GetVisualDescendants().Concat(prompt.GetLogicalDescendants()).Distinct().OfType<Button>().Single(b => Equals(b.Content, "Replace All"));
+            replaceAll.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+            await Wait.UntilAsync(() => window.StatusText == "Replaced 105,000 matches in 4 files", now: () => window.StatusText ?? "no status");
+            Assert.Equal(new string('?', 35_000), File.ReadAllText(f1));
+            Assert.Equal(new string('?', 35_000), File.ReadAllText(f2));
+            Assert.Equal(new string('?', 20_000), File.ReadAllText(f3));
+            Assert.Equal(new string('?', 15_000), window.FindOpenDocument(openPath)!.Snapshot.ToString());
+
+            // Global Undo reverts every batch as one command.
+            Assert.True(window.UndoThere(false));
+            await Wait.UntilAsync(() => window.Asking is not null);
+            Button undo = window.Asking!.GetVisualDescendants().Concat(window.Asking!.GetLogicalDescendants()).Distinct().OfType<Button>().Single(b => Equals(b.Content, "Undo"));
+            undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Wait.UntilAsync(() => window.StatusText == "Undone: Replace in Files", now: () => window.StatusText ?? "no status");
+            Assert.Equal(new string('!', 35_000), File.ReadAllText(f1));
+            Assert.Equal(new string('!', 35_000), File.ReadAllText(f2));
+            Assert.Equal(new string('!', 20_000), File.ReadAllText(f3));
+            Assert.Equal(new string('!', 15_000), window.FindOpenDocument(openPath)!.Snapshot.ToString());
+
+            // File-stamp mismatch in batch 0 refuses that file while batch 1 still proceeds.
+            string s1 = Path.Combine(root, "stamp1.txt");
+            string s2 = Path.Combine(root, "stamp2.txt");
+            string s3 = Path.Combine(root, "stamp3.txt");
+            File.WriteAllText(s3, "OLD");
+            File.WriteAllText(s1, "OLD");
+            File.WriteAllText(s2, "OLD");
+            window.ReplaceBatchLimit = 1;
+            int preparedCount = 0;
+            window.AgentReplacementPrepared = () =>
+            {
+                if (++preparedCount == 1)
+                {
+                    File.WriteAllText(s1, "CHANGED_ON_DISK");
+                    File.WriteAllText(s3, "OLD OLD");
+                }
+                return Task.CompletedTask;
+            };
+            string status = await window.ReplaceInFilesAsync(new SearchQuery("OLD"), "NEW", [new FileMatches(s1, 1), new FileMatches(s2, 1), new FileMatches(s3, 1)]);
+            Assert.Contains("Replaced 1 match in 1 file", status, StringComparison.Ordinal);
+            Assert.Contains("stamp1.txt (edited while it was searched)", status, StringComparison.Ordinal);
+            Assert.Equal("CHANGED_ON_DISK", File.ReadAllText(s1));
+            Assert.Equal("NEW", File.ReadAllText(s2));
+            Assert.Contains("stamp3.txt (edited while it was searched)", status, StringComparison.Ordinal);
+            Assert.Equal("OLD OLD", File.ReadAllText(s3));
+        }
+        finally
+        {
+            window.AgentReplacementPrepared = null;
+            window.Close();
+        }
+    }
+
+    [Fact]
+    public void PlanRefusesOverlongRegexExpansionOnClosedFileBeforeAllocating()
+    {
+        string huge = Path.Combine(root, "expand.txt");
+        File.WriteAllText(huge, new string('a', 20_000));
+        SearchPattern pattern = SearchPattern.For(new SearchQuery("a", Regex: true), TextSearch.Apart);
+        FileSearch.Replacing plan = FileSearch.Plan(huge, null, pattern, "$_", needEdits: false, TestContext.Current.CancellationToken);
+        Assert.NotNull(plan.Why);
+        Assert.Contains("more than", plan.Why, StringComparison.Ordinal);
+        Assert.Null(plan.After);
+        Assert.Empty(plan.Edits);
     }
 
     [AvaloniaFact]

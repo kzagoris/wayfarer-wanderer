@@ -351,6 +351,9 @@ public sealed class ExplorerActionsTests : IDisposable
             await CarryAsync(E.Delete, deleting, stop: true);
             Assert.Equal(stopped, window.Explorer.Said);
             Assert.Equal("guide", File.ReadAllText(guide));
+            Assert.NotNull(window.FindOpenDocument(guide));
+            Assert.Contains(window.EditorTabs.Tabs, t => t.Document.Path == guide);
+            Assert.Equal(notes, window.SourcePath);
             Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(trash, "info")));
             Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(trash, "files")));
             FocusRows();
@@ -455,7 +458,9 @@ public sealed class ExplorerActionsTests : IDisposable
             Trash.Folder = bin;
             MadeFolders.BeforeCarryAsync = cancel => release.Task.WaitAsync(cancel);
             string docs = Path.Combine(root, "docs");
+            string guide = Path.Combine(docs, "guide.md");
             string readme = Path.Combine(root, "README.md");
+            window.OpenSource(guide);
             Task<bool> deleting = window.DeleteAsync([docs, readme]);
             Assert.False(deleting.IsCompleted);
             if (close)
@@ -468,11 +473,15 @@ public sealed class ExplorerActionsTests : IDisposable
                 await window.OpenWorkspaceAsync(TestFolders.Create(), TestContext.Current.CancellationToken);
             }
             Assert.False(await Wait.ForTaskAsync(deleting, TimeSpan.FromSeconds(10)));
-            Assert.Equal("# guide", File.ReadAllText(Path.Combine(docs, "guide.md")));
+            Assert.Equal("# guide", File.ReadAllText(guide));
             Assert.True(File.Exists(readme));
             Assert.Empty(Directory.EnumerateFileSystemEntries(bin));
             Assert.Null(window.Actions.Registry.Work.Of(MadeFolders.Carrying));
             Assert.DoesNotContain("docs", window.Explorer.Said ?? string.Empty, StringComparison.Ordinal);
+            if (!close)
+            {
+                Assert.Null(window.FindOpenDocument(guide));
+            }
         }
         finally
         {
@@ -480,6 +489,183 @@ public sealed class ExplorerActionsTests : IDisposable
             release.TrySetResult();
             if (window.IsVisible) window.Close();
             Trash.Folder = trash;
+            TestFolders.Delete(bin);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task StoppedCrossDiskDeleteRestoresCleanActiveTabWithOrderPinAndCaret()
+    {
+        OtherDrive.Needed();
+        string bin = OtherDrive.Create("carry-pin-");
+        string docs = Path.Combine(root, "docs");
+        string guide = Path.Combine(docs, "guide.md");
+        string readme = Path.Combine(root, "README.md");
+        Trash.Folder = bin;
+        EditorWindow window = await OpenAsync();
+        TaskCompletionSource reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            window.OpenSource(readme);
+            window.OpenSource(guide);
+            window.EditorTabs.Pin(window.EditorTabs.Active!, true);
+            window.Editor.Select(new TextRange(4, 0));
+            int expectedIndex = window.EditorTabs.IndexOf(window.EditorTabs.Active!);
+            MadeFolders.BeforeCarryAsync = cancel =>
+            {
+                reached.TrySetResult();
+                return release.Task.WaitAsync(cancel);
+            };
+            Task<bool> deleting = window.DeleteAsync([docs]);
+            await Wait.ForTaskAsync(reached.Task, TimeSpan.FromSeconds(10));
+            Assert.Null(window.FindOpenDocument(guide));
+            Assert.True(window.Actions.TryExecute(A.Stop));
+            Assert.False(await Wait.ForTaskAsync(deleting, TimeSpan.FromSeconds(10)));
+            Assert.Equal(guide, window.SourcePath);
+            Assert.True(window.EditorTabs.IsPinned(window.EditorTabs.Active!));
+            Assert.Equal(expectedIndex, window.EditorTabs.IndexOf(window.EditorTabs.Active!));
+            Assert.Equal(4, window.Editor.Selections.Primary.Caret);
+        }
+        finally
+        {
+            MadeFolders.BeforeCarryAsync = null;
+            release.TrySetResult();
+            window.Close();
+            TestFolders.Delete(bin);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task StoppedCrossDiskDeleteRespectsInterveningTabChangesAndManualReopen()
+    {
+        OtherDrive.Needed();
+        string bin = OtherDrive.Create("carry-intervene-");
+        string docs = Path.Combine(root, "docs");
+        string guide = Path.Combine(docs, "guide.md");
+        string readme = Path.Combine(root, "README.md");
+        string main = Path.Combine(root, "app", "src", "main", "java", "demo", "Main.java");
+        Trash.Folder = bin;
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            // Opening another file during carry keeps it active and restores guide behind it.
+            window.OpenSource(readme);
+            window.OpenSource(guide);
+            TaskCompletionSource reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            MadeFolders.BeforeCarryAsync = cancel =>
+            {
+                reached.TrySetResult();
+                return release.Task.WaitAsync(cancel);
+            };
+            Task<bool> deleting = window.DeleteAsync([docs]);
+            await Wait.ForTaskAsync(reached.Task, TimeSpan.FromSeconds(10));
+            window.OpenSource(main);
+            Assert.True(window.Actions.TryExecute(A.Stop));
+            release.TrySetResult();
+            Assert.False(await Wait.ForTaskAsync(deleting, TimeSpan.FromSeconds(10)));
+            Assert.Equal(main, window.SourcePath);
+            Assert.Single(window.EditorTabs.Tabs, t => t.Document.Path == guide);
+
+            // Manually reopening guide during carry does not duplicate its tab or overwrite its caret on Stop.
+            window.OpenSource(guide);
+            reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            MadeFolders.BeforeCarryAsync = cancel =>
+            {
+                reached.TrySetResult();
+                return release.Task.WaitAsync(cancel);
+            };
+            deleting = window.DeleteAsync([docs]);
+            await Wait.ForTaskAsync(reached.Task, TimeSpan.FromSeconds(10));
+            window.OpenSource(guide);
+            window.Editor.Select(new TextRange(3, 0));
+            Assert.True(window.Actions.TryExecute(A.Stop));
+            release.TrySetResult();
+            Assert.False(await Wait.ForTaskAsync(deleting, TimeSpan.FromSeconds(10)));
+            Assert.Equal(guide, window.SourcePath);
+            Assert.Single(window.EditorTabs.Tabs, t => t.Document.Path == guide);
+            Assert.Equal(3, window.Editor.Selections.Primary.Caret);
+        }
+        finally
+        {
+            MadeFolders.BeforeCarryAsync = null;
+            window.Close();
+            TestFolders.Delete(bin);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task StoppedCrossDiskDeleteRestoresSurvivingRestingSplitAndCollapsedSplit()
+    {
+        OtherDrive.Needed();
+        string bin = OtherDrive.Create("carry-splits-");
+        string docs = Path.Combine(root, "docs");
+        string guide = Path.Combine(docs, "guide.md");
+        string readme = Path.Combine(root, "README.md");
+        string other = Path.Combine(docs, "other.md");
+        Write("docs/other.md", "# other");
+        Trash.Folder = bin;
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            // Resting split keeps guide.md active alongside readme.md.
+            window.OpenSource(readme);
+            window.OpenSource(guide);
+            window.SplitGroup(window.Splits.Active, window.EditorTabs.Active!, Avalonia.Layout.Orientation.Horizontal);
+            EditorGroup right = window.Splits.Active;
+            window.OpenSource(readme);
+            window.StepSplit(-1);
+            EditorGroup left = window.Splits.Active;
+            Assert.NotSame(left, right);
+            window.OpenSource(guide);
+            window.StepSplit(1); // right is active (readme); left is resting (readme, guide active)
+            Assert.Equal(guide, left.Tabs.Active?.Path);
+            TaskCompletionSource reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            MadeFolders.BeforeCarryAsync = cancel =>
+            {
+                reached.TrySetResult();
+                return release.Task.WaitAsync(cancel);
+            };
+            Task<bool> deleting = window.DeleteAsync([docs]);
+            await Wait.ForTaskAsync(reached.Task, TimeSpan.FromSeconds(10));
+            Assert.Equal(readme, left.Tabs.Active?.Path);
+            Assert.True(window.Actions.TryExecute(A.Stop));
+            release.TrySetResult();
+            Assert.False(await Wait.ForTaskAsync(deleting, TimeSpan.FromSeconds(10)));
+            Assert.Equal(readme, window.SourcePath);
+            Assert.Equal(guide, left.Tabs.Active?.Path);
+            Assert.Single(left.Tabs.Tabs, t => t.Document.Path == guide);
+
+            // Split whose only tab is inside docs collapses during carry; stopping restores it into the active split.
+            window.Unsplit(window.Splits.Active, all: true);
+            window.CloseAllTabs();
+            window.OpenSource(readme);
+            window.OpenSource(other);
+            window.SplitGroup(window.Splits.Active, window.EditorTabs.Active!, Avalonia.Layout.Orientation.Horizontal);
+            window.MoveToOpposite(window.Splits.Groups[0], window.Splits.Groups[0].Tabs.Tabs.Single(t => t.Document.Path == other).Document);
+            Assert.True(window.Splits.IsSplit);
+            reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            MadeFolders.BeforeCarryAsync = cancel =>
+            {
+                reached.TrySetResult();
+                return release.Task.WaitAsync(cancel);
+            };
+            deleting = window.DeleteAsync([docs]);
+            await Wait.ForTaskAsync(reached.Task, TimeSpan.FromSeconds(10));
+            Assert.False(window.Splits.IsSplit);
+            Assert.True(window.Actions.TryExecute(A.Stop));
+            release.TrySetResult();
+            Assert.False(await Wait.ForTaskAsync(deleting, TimeSpan.FromSeconds(10)));
+            Assert.Single(window.EditorTabs.Tabs, t => t.Document.Path == other);
+        }
+        finally
+        {
+            MadeFolders.BeforeCarryAsync = null;
+            window.Close();
             TestFolders.Delete(bin);
         }
     }

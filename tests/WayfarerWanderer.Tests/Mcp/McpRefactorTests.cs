@@ -366,13 +366,17 @@ public sealed class McpRefactorTests
             string dense = Path.Combine(folder, "dense.txt");
             string original = new('!', 110_000);
             File.WriteAllText(dense, original);
-            CallToolResult refused = await McpWindowTests.CallAsync(agent, McpTools.ReplaceInFiles, new()
+            CallToolResult denseReplaced = await McpWindowTests.CallAsync(agent, McpTools.ReplaceInFiles, new()
             {
                 ["text"] = "!",
                 ["replacement"] = "?",
             });
-            Assert.Contains("100,000", McpWindowTests.Text(refused), StringComparison.Ordinal);
-            Assert.Equal(original, File.ReadAllText(dense));
+            Assert.Contains("110,000", McpWindowTests.Text(denseReplaced), StringComparison.Ordinal);
+            Assert.Equal(personFile, window.SourcePath);
+            Assert.Equal(personCaret, window.Editor.CaretPosition);
+            Assert.Equal(new string('?', 110_000), File.ReadAllText(dense));
+            OpenDoc(window, dense).Document.Undo();
+            Assert.Equal(original, OpenDoc(window, dense).Document.Snapshot.ToString());
 
             CallToolResult replaced = await McpWindowTests.CallAsync(agent, McpTools.ReplaceInFiles, new()
             {
@@ -439,6 +443,65 @@ public sealed class McpRefactorTests
         }
         finally
         {
+            window.Close();
+            WorkspaceTrust.TakeBack(first);
+            WorkspaceTrust.TakeBack(second);
+            TestFolders.Delete(first);
+            TestFolders.Delete(second);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task MultiBatchMcpReplacementStopsWhenWorkspaceChangesBetweenBatches()
+    {
+        string first = TestFolders.Create("wayfarer-mcp-batch-before-");
+        string second = TestFolders.Create("wayfarer-mcp-batch-after-");
+        string[] files = [.. Enumerable.Range(0, 5).Select(i => Path.Combine(first, $"File{i}.java"))];
+        foreach (string path in files)
+        {
+            File.WriteAllText(path, $"class {Path.GetFileNameWithoutExtension(path)} {{ String value = \"OLD_TOKEN\"; }}\n");
+        }
+        string person = Path.Combine(first, "Person.java");
+        File.WriteAllText(person, "class Person {}\n");
+        string otherMain = Path.Combine(second, "Main.java");
+        File.WriteAllText(otherMain, "class Main {}\n");
+        EditorWindow window = await OpenedAsync(first, person);
+        try
+        {
+            window.ReplaceBatchLimit = 2;
+            await using McpClient agent = await McpWindowTests.ConnectAsync(window);
+            TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            int prepared = 0;
+            window.AgentReplacementPrepared = async () =>
+            {
+                if (++prepared == 2)
+                {
+                    entered.TrySetResult();
+                    await release.Task;
+                }
+            };
+            Task<CallToolResult> replacing = McpWindowTests.Refused(agent, McpTools.ReplaceInFiles, new()
+            {
+                ["text"] = "OLD_TOKEN",
+                ["replacement"] = "NEW_TOKEN",
+            });
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+            // Batch 0 modified exactly 2 files in memory behind the active tab before Batch 1 was prepared.
+            Assert.Equal(2, files.Count(p => window.FindOpenDocument(p)?.Snapshot.ToString().Contains("NEW_TOKEN", StringComparison.Ordinal) == true));
+            await window.OpenWorkspaceAsync(second, Cancel);
+            release.TrySetResult();
+
+            CallToolResult result = await replacing;
+            Assert.True(result.IsError == true);
+            // MCP saves touched documents only after ReplaceInFilesCountsAsync completes, so a mid-replace folder switch leaves disk untouched.
+            Assert.All(files, p => Assert.Contains("OLD_TOKEN", File.ReadAllText(p), StringComparison.Ordinal));
+            window.OpenSource(otherMain);
+            Assert.False(window.UndoThere(false));
+        }
+        finally
+        {
+            window.AgentReplacementPrepared = null;
             window.Close();
             WorkspaceTrust.TakeBack(first);
             WorkspaceTrust.TakeBack(second);

@@ -22,4 +22,15 @@ public sealed class FileBytesSearch(SearchPattern pattern, MatchFilter? filter)
         Decoded++;
         return (file.Text, TextSearch.FindAll(file.Text, pattern, limit));
     }
+
+    /// <summary>Counts matches in a file's bytes without allocating a match list; null where its bytes hold no match or are binary.</summary>
+    public (int Count, bool Stopped)? Count(ReadOnlySpan<byte> bytes, Func<FileEncoding?> configured, CancellationToken cancellation = default)
+    {
+        if ((filter is not null && !filter.MayMatch(bytes, ref chars)) || FileText.FromBytes(bytes, null, configured) is not { } file)
+        {
+            return null;
+        }
+        Decoded++;
+        return TextSearch.CountAll(file.Text, pattern, cancellation);
+    }
 }

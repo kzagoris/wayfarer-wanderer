@@ -102,6 +102,47 @@ public sealed record FilesFound(IReadOnlyList<SearchMatch> Matches, IReadOnlyLis
     }
 }
 
+/// <summary>One file's match count, without retaining individual match positions or line text.</summary>
+public sealed record FileMatches(string Path, int Matches);
+
+/// <summary>Per-file match counts across a scope, and the files where a regex ran too long.</summary>
+public sealed record MatchCounts(IReadOnlyList<FileMatches> Files, IReadOnlyList<string> Stopped)
+{
+    public static readonly MatchCounts None = new([], []);
+
+    public FileSearch.SearchWork Work { get; init; }
+
+    public long TotalMatches => Files.Sum(static f => (long)f.Matches);
+
+    public IReadOnlyList<FileMatches> Replaceable => Stopped.Count == 0 ? Files : [.. Files.Where(f => !Stopped.Contains(f.Path, PathNames.Comparer))];
+
+    public string? StoppedIn(Func<string, string> name) =>
+        Stopped.Count == 0 ? null : Refusals.RegexStoppedIn(string.Join(", ", Stopped.Select(name)));
+
+    public static MatchCounts From(FilesFound found)
+    {
+        List<FileMatches> files = [];
+        Dictionary<string, int> byPath = new(PathNames.Comparer);
+        foreach (SearchMatch match in found.Replaceable)
+        {
+            if (byPath.TryGetValue(match.Path, out int index))
+            {
+                files[index] = files[index] with { Matches = files[index].Matches + 1 };
+            }
+            else
+            {
+                byPath.Add(match.Path, files.Count);
+                files.Add(new FileMatches(match.Path, 1));
+            }
+        }
+        return new MatchCounts(files, found.Stopped) { Work = found.Work };
+    }
+
+    public static string Said(IReadOnlyCollection<FileMatches> files) => Said(files.Sum(static f => (long)f.Matches), files.Count);
+
+    public static string Said(long matches, int files) => $"{Plural.Of(matches, "match", "matches")} in {Plural.Of(files, "file")}";
+}
+
 /// <summary>Where Find in Files looks: the whole project folder, one module, a directory, or a named scope (open files,
 /// the file shown, the files viewed lately).</summary>
 public enum SearchScopeKind
@@ -204,9 +245,10 @@ public static class FileSearch
     /// <summary>The most matches listed.</summary>
     public const int MostMatches = TextSearch.MaxMatches;
 
-    // Replacement needs every location. Discover one extra to refuse a partial operation before any write.
-    internal const int ReplacementProbe = 100_001;
-    internal const string TooManyReplacements = "Nothing replaced. More than 100,000 matches found. Narrow the search and try again.";
+    // Replacement plans and writes run in bounded batches.
+    internal const int ReplaceBatchFiles = 32;
+    internal const long ReplaceBatchBytes = 8 * 1024 * 1024;
+    internal const int DenseEditThreshold = 2_000;
 
     internal const int LargestFile = 4 * 1024 * 1024;
 
@@ -244,11 +286,23 @@ public static class FileSearch
     /// finished. Both the snapshot lookup and the ordered progress callback run off the UI thread.</summary>
     public static Task<FilesFound> FindAsync(IEnumerable<string> files, SearchQuery query, Func<string, TextSnapshot?> open,
         CancellationToken cancellation, int most = MostMatches, Action<IReadOnlyList<SearchMatch>>? came = null,
-        bool summed = true, bool lines = true, string? within = null) => BackgroundWork.Run(() =>
+        bool summed = true, bool lines = true, string? within = null) =>
+        ScanAsync(files, query, open, cancellation, most, came, summed, lines, within, false, FilesFound.None,
+            static (found, work) => found.Result(work));
+
+    /// <summary>Counts matches per file without retaining individual match locations or line text.</summary>
+    public static Task<MatchCounts> CountAsync(IEnumerable<string> files, SearchQuery query, Func<string, TextSnapshot?> open,
+        CancellationToken cancellation, bool summed = true, string? within = null) =>
+        ScanAsync(files, query, open, cancellation, MostMatches, null, summed, false, within, true, MatchCounts.None,
+            static (found, work) => found.Counts(work));
+
+    private static Task<T> ScanAsync<T>(IEnumerable<string> files, SearchQuery query, Func<string, TextSnapshot?> open,
+        CancellationToken cancellation, int most, Action<IReadOnlyList<SearchMatch>>? came, bool summed, bool lines,
+        string? within, bool countOnly, T empty, Func<InOrder, SearchWork, T> finish) => BackgroundWork.Run(() =>
     {
         if (query.IsEmpty || most <= 0 || Problem(query) is not null)
         {
-            return FilesFound.None;
+            return empty;
         }
         SearchPattern pattern = SearchPattern.For(query, TextSearch.Apart);
         MatchFilter? filter = MatchFilter.For(query);
@@ -265,12 +319,12 @@ public static class FileSearch
         }
         if (listed.Count == 0)
         {
-            return FilesFound.None;
+            return empty;
         }
         // Limit speculative reads and decoded results behind a slow file, even on many-core hosts.
         int workers = most > MostMatches ? 1 : Math.Min(listed.Count, Math.Min(16, 2 * Environment.ProcessorCount));
         int[] slots = [.. Enumerable.Range(0, workers)];
-        Reader[] readers = [.. slots.Select(_ => new Reader(new FileBytesSearch(pattern, filter), filter, most, lines, cancellation))];
+        Reader[] readers = [.. slots.Select(_ => new Reader(new FileBytesSearch(pattern, filter), filter, most, lines, cancellation, countOnly))];
         InOrder found = new(listed, most, came);
         int next = -1;
         int end = 0;
@@ -309,7 +363,7 @@ public static class FileSearch
                 }
             }
             cancellation.ThrowIfCancellationRequested();
-            return found.Result(readers.Aggregate(default(SearchWork), (work, reader) => work + reader.Work));
+            return finish(found, readers.Aggregate(default(SearchWork), (work, reader) => work + reader.Work));
         }
         finally
         {
@@ -328,13 +382,13 @@ public static class FileSearch
     }
 
     /// <summary>One file's search: its matches (null for none, as most files hold), and whether a regex ran too long there.</summary>
-    private readonly record struct Searched(List<SearchMatch>? Matches, bool Stopped)
+    private readonly record struct Searched(List<SearchMatch>? Matches, bool Stopped, int Count = 0)
     {
         public static readonly Searched Nothing = new(null, false);
     }
 
     /// <summary>One worker's reading: its buffer of bytes and its look at them, kept from file to file, and what it read.</summary>
-    private sealed class Reader(FileBytesSearch bytes, MatchFilter? filter, int most, bool lines, CancellationToken cancellation)
+    private sealed class Reader(FileBytesSearch bytes, MatchFilter? filter, int most, bool lines, CancellationToken cancellation, bool countOnly)
     {
         /// <summary>What most files fit in, the worker's own; a larger file is read into one lent for it alone.</summary>
         private readonly byte[] buffer = Spare.Lend(64 * 1024);
@@ -354,6 +408,11 @@ public static class FileSearch
         {
             if (open(path) is { } shown)
             {
+                if (countOnly)
+                {
+                    (int count, bool stopped) = TextSearch.CountAll(shown, pattern, cancellation);
+                    return new Searched(null, stopped, count);
+                }
                 SearchResult found = TextSearch.FindAll(shown, pattern, most);
                 List<SearchMatch>? matches = found.Matches.Count == 0 ? null : new(found.Matches.Count);
                 int previous = -1;
@@ -379,7 +438,16 @@ public static class FileSearch
             }
             try
             {
-                if (Bytes(path, summed) is not { } file || bytes.Search(file.Span, () => EditorConfig.For(path).Charset, most) is not { } text)
+                if (Bytes(path, summed) is not { } file)
+                {
+                    return Searched.Nothing;
+                }
+                if (countOnly)
+                {
+                    (int count, bool stopped) = bytes.Count(file.Span, () => EditorConfig.For(path).Charset, cancellation) ?? default;
+                    return new Searched(null, stopped, count);
+                }
+                if (bytes.Search(file.Span, () => EditorConfig.For(path).Charset, most) is not { } text)
                 {
                     return Searched.Nothing;
                 }
@@ -507,6 +575,7 @@ public static class FileSearch
         private readonly Lock gate = new();
         private readonly Dictionary<int, Searched> pending = [];
         private readonly List<SearchMatch> found = [];
+        private readonly List<FileMatches> counts = [];
         private readonly List<string> stopped = [];
         private int taken;
         private volatile bool full;
@@ -530,6 +599,10 @@ public static class FileSearch
                     {
                         stopped.Add(paths[taken]);
                     }
+                    else if (searched.Count > 0)
+                    {
+                        counts.Add(new FileMatches(paths[taken], searched.Count));
+                    }
                     taken++;
                     full = found.Count >= most;
                 }
@@ -539,6 +612,8 @@ public static class FileSearch
                 }
             }
         }
+
+        public MatchCounts Counts(SearchWork work) => new(counts, stopped) { Work = work };
 
         public FilesFound Result(SearchWork work) => new(found, stopped) { CutShort = full, Work = work };
     }
@@ -576,18 +651,41 @@ public static class FileSearch
     public sealed record Replacing(string Path, TextSnapshot? Searched, IReadOnlyList<TextEdit> Edits, FileText? Closed, string? After, string? Why)
     {
         public FileStamp? Read { get; init; }
+
+        public int MatchCount { get; init; }
     }
 
     /// <summary>Replaces every match in a file, an open one's text as the editor has it (<paramref name="open"/>), else its
     /// own read from disk, a regex's groups ($1, ${name}) filled in from each match; a file whose search a regex ran too
     /// long in is left, never replaced in part, as is one whose replaced text would be too long.</summary>
-    public static Replacing Plan(string path, TextSnapshot? open, SearchPattern pattern, string replacement)
+    public static Replacing Plan(string path, TextSnapshot? open, SearchPattern pattern, string replacement,
+        bool needEdits = true, CancellationToken cancellation = default)
     {
+        cancellation.ThrowIfCancellationRequested();
         if (open is not null)
         {
             SearchResult found = TextSearch.FindAll(open, pattern, int.MaxValue);
-            string? why = Unreplaced(found, replacement);
-            return new Replacing(path, open, why is null ? found.Replacements(replacement) : [], null, null, why);
+            cancellation.ThrowIfCancellationRequested();
+            if (Unreplaced(found, replacement) is { } why)
+            {
+                return new Replacing(path, open, [], null, null, why);
+            }
+            if (found.Matches.Count == 0)
+            {
+                return new Replacing(path, open, [], null, null, null);
+            }
+            IReadOnlyList<TextEdit> edits;
+            if (found.Matches.Count <= DenseEditThreshold)
+            {
+                edits = found.Replacements(replacement);
+            }
+            else
+            {
+                string before = open.ToString();
+                string after = found.ApplyAll(before, replacement);
+                edits = CoalescedEdit(before, after, found.Matches);
+            }
+            return new Replacing(path, open, edits, null, null, null) { MatchCount = found.Matches.Count };
         }
         try
         {
@@ -597,15 +695,39 @@ public static class FileSearch
             {
                 return new Replacing(path, null, [], null, null, null);
             }
+            cancellation.ThrowIfCancellationRequested();
             SearchResult found = TextSearch.FindAll(file.Text, pattern, int.MaxValue);
-            IReadOnlyList<TextEdit> edits = found.Replacements(replacement);
-            return Unreplaced(found, replacement) is { } why ? new Replacing(path, null, [], null, null, why)
-                : new Replacing(path, null, edits, file, Applied(file.Text, edits), null) { Read = read };
+            cancellation.ThrowIfCancellationRequested();
+            if (Unreplaced(found, replacement) is { } why)
+            {
+                return new Replacing(path, null, [], null, null, why);
+            }
+            if (found.Matches.Count == 0)
+            {
+                return new Replacing(path, null, [], file, file.Text, null) { Read = read, MatchCount = 0 };
+            }
+            string after = found.ApplyAll(file.Text, replacement);
+            IReadOnlyList<TextEdit> edits = !needEdits ? []
+                : found.Matches.Count <= DenseEditThreshold ? found.Replacements(replacement)
+                : CoalescedEdit(file.Text, after, found.Matches);
+            return new Replacing(path, null, edits, file, after, null) { Read = read, MatchCount = found.Matches.Count };
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             return new Replacing(path, null, [], null, null, Refusal(error));
         }
+    }
+
+    private static IReadOnlyList<TextEdit> CoalescedEdit(string before, string after, IReadOnlyList<TextRange> matches)
+    {
+        if (after == before)
+        {
+            return [];
+        }
+        int firstStart = matches[0].Start;
+        int lastEnd = matches[^1].End;
+        int tail = before.Length - lastEnd;
+        return [new TextEdit(firstStart, lastEnd - firstStart, after[firstStart..(after.Length - tail)])];
     }
 
     /// <summary>Writes a closed file's replaced text in its own encoding: null when the replace leaves it as it was, else
@@ -644,22 +766,4 @@ public static class FileSearch
         FileNotFoundException or DirectoryNotFoundException => "gone",
         _ => error.Message,
     };
-
-    private static string Applied(string text, IReadOnlyList<TextEdit> edits)
-    {
-        if (edits.Count == 0)
-        {
-            return text;
-        }
-        StringBuilder replaced = new(text.Length);
-        int at = 0;
-        foreach (TextEdit edit in edits)
-        {
-            replaced.Append(text, at, edit.Start - at);
-            replaced.Append(edit.Text);
-            at = edit.End;
-        }
-        replaced.Append(text, at, text.Length - at);
-        return replaced.ToString();
-    }
 }

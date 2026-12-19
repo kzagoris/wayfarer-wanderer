@@ -861,21 +861,232 @@ public sealed partial class EditorWindow
     private bool UnsavedUnder(string path) =>
         documents.Values.Any(open => PathNames.Within(open.Path, path) && (open.IsModified || !open.Landing.IsCompleted));
 
-    private async Task<Trashed?> ToTrashAsync(string path)
+    private sealed record ClosedCarryTab(string Path, WeakReference<Shell.Editors.EditorGroup> Group, int Index,
+        SelectionSet Selections, Vector Scroll, bool Pinned, bool WasGroupActive, bool WasWindowActive);
+
+    private sealed record CarryTabState(IReadOnlyList<ClosedCarryTab> Tabs,
+        WeakReference<Shell.Editors.EditorGroup> PostForgetGroup,
+        string? PostForgetSourcePath,
+        int? PostForgetSourceVersion,
+        IReadOnlyList<string> PostForgetActiveGroupTabs,
+        IReadOnlyList<(WeakReference<Shell.Editors.EditorGroup> Group, string? ActivePath)> PostForgetRestingActives);
+
+    private IReadOnlyList<ClosedCarryTab> SnapshotCarryTabs(string path)
+    {
+        splits.Active.Tabs.Keep(Editor);
+        foreach (Shell.Editors.EditorGroup group in splits.Groups)
+        {
+            if (group != splits.Active && group.Resting is { } resting)
+            {
+                group.Tabs.Keep(resting);
+            }
+        }
+        string full = Path.GetFullPath(path);
+        List<ClosedCarryTab> snapshot = [];
+        foreach (Shell.Editors.EditorGroup group in splits.Groups)
+        {
+            IReadOnlyList<Shell.Editors.EditorTab> tabs = group.Tabs.Tabs;
+            for (int i = 0; i < tabs.Count; i++)
+            {
+                Shell.Editors.EditorTab tab = tabs[i];
+                if (tab.Document.IsReleaseNotes || !PathNames.Within(tab.Document.Path, full))
+                {
+                    continue;
+                }
+                (SelectionSet selections, Vector scroll) = group.Tabs.ViewOf(tab.Document);
+                bool wasGroupActive = group.Tabs.Active == tab.Document;
+                bool wasWindowActive = group == splits.Active && SourcePath is not null && PathNames.Same(SourcePath, tab.Document.Path);
+                snapshot.Add(new ClosedCarryTab(tab.Document.Path, new WeakReference<Shell.Editors.EditorGroup>(group),
+                    i, selections, scroll, tab.IsPinned, wasGroupActive, wasWindowActive));
+            }
+        }
+        return snapshot;
+    }
+
+    private CarryTabState CapturePostForgetState(IReadOnlyList<ClosedCarryTab> closed)
+    {
+        int? sourceVersion = SourcePath is { } p && documents.TryGetValue(p, out Shell.Workspace.OpenDocument? activeDoc)
+            ? activeDoc.Document.Version
+            : null;
+        List<string> activeGroupTabs = [.. splits.Active.Tabs.Tabs.Select(t => t.Document.Path)];
+        List<(WeakReference<Shell.Editors.EditorGroup> Group, string? ActivePath)> restingActives = [];
+        foreach (Shell.Editors.EditorGroup group in splits.Groups)
+        {
+            if (group != splits.Active)
+            {
+                restingActives.Add((new WeakReference<Shell.Editors.EditorGroup>(group), group.Tabs.Active?.Path));
+            }
+        }
+        return new CarryTabState(closed, new WeakReference<Shell.Editors.EditorGroup>(splits.Active),
+            SourcePath, sourceVersion, activeGroupTabs, restingActives);
+    }
+
+    private void RestoreCarryTabs(CarryTabState state)
+    {
+        UiThread.Check();
+        bool groupChanged = !state.PostForgetGroup.TryGetTarget(out Shell.Editors.EditorGroup? postGroup)
+            || !splits.Groups.Contains(postGroup) || splits.Active != postGroup;
+        bool sourceChanged = !SamePathOrBothNull(SourcePath, state.PostForgetSourcePath);
+        bool fallbackEdited = state.PostForgetSourcePath is { } p && state.PostForgetSourceVersion is { } v
+            && documents.TryGetValue(p, out Shell.Workspace.OpenDocument? fallbackDoc) && fallbackDoc.Document.Version != v;
+        bool tabStripChanged = !ActiveGroupTabsMatch(state.PostForgetActiveGroupTabs);
+        bool userIntervened = groupChanged || sourceChanged || fallbackEdited || tabStripChanged;
+
+        HashSet<string> openedDuringCarry = new(documents.Keys.Where(path => HasTab(documents[path])), PathNames.Comparer);
+        ClosedCarryTab? toActivate = null;
+        ClosedCarryTab? firstRestoredInActive = null;
+        List<(Shell.Editors.EditorGroup Group, Shell.Workspace.OpenDocument Document)> restingToShow = [];
+
+        foreach (ClosedCarryTab tab in state.Tabs)
+        {
+            if (openedDuringCarry.Contains(tab.Path) || !File.Exists(tab.Path))
+            {
+                continue;
+            }
+            Shell.Editors.EditorGroup targetGroup = tab.Group.TryGetTarget(out Shell.Editors.EditorGroup? orig) && splits.Groups.Contains(orig)
+                ? orig
+                : splits.Active;
+            if (!documents.TryGetValue(tab.Path, out Shell.Workspace.OpenDocument? doc))
+            {
+                FileText? file;
+                try
+                {
+                    file = FileText.Load(tab.Path);
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+                {
+                    continue;
+                }
+                if (file is null)
+                {
+                    continue;
+                }
+                doc = new Shell.Workspace.OpenDocument(tab.Path, new TextDocument(file.Text), file);
+                documents[tab.Path] = doc;
+                FileOpened(doc);
+                doc.Decorations = Decorated(doc.Document);
+                ApplyKnownDiagnostics(doc);
+                DocumentOpened(doc);
+                EnsureLanguageServerStarted(tab.Path);
+            }
+            if (!targetGroup.Tabs.Has(doc))
+            {
+                targetGroup.Tabs.Add(doc, tab.Index, tab.Pinned);
+                targetGroup.Tabs.Remember(doc, tab.Selections.Clamp(doc.Text.Snapshot.Length), tab.Scroll);
+                targetGroup.Tabs.TabStrip.IsVisible = true;
+            }
+            if (targetGroup == splits.Active && firstRestoredInActive is null)
+            {
+                firstRestoredInActive = tab;
+            }
+            if (tab.WasWindowActive)
+            {
+                toActivate = tab;
+            }
+            if (targetGroup != splits.Active && tab.WasGroupActive && RestingActiveUnchanged(state.PostForgetRestingActives, targetGroup))
+            {
+                restingToShow.Add((targetGroup, doc));
+            }
+        }
+
+        foreach ((Shell.Editors.EditorGroup group, Shell.Workspace.OpenDocument doc) in restingToShow)
+        {
+            if (splits.Groups.Contains(group) && group != splits.Active && group.Tabs.Has(doc))
+            {
+                ShowResting(group, doc);
+            }
+        }
+        if (!userIntervened && toActivate is not null)
+        {
+            Shell.Editors.EditorGroup target = toActivate.Group.TryGetTarget(out Shell.Editors.EditorGroup? orig) && splits.Groups.Contains(orig)
+                ? orig
+                : splits.Active;
+            if (target != splits.Active)
+            {
+                WorkIn(target);
+            }
+            if (documents.TryGetValue(toActivate.Path, out Shell.Workspace.OpenDocument? doc) && target.Tabs.Has(doc))
+            {
+                OpenSource(toActivate.Path);
+            }
+        }
+        else if (SourcePath is null && splits.Active.Tabs.Tabs.Count > 0)
+        {
+            ClosedCarryTab? fallback = toActivate ?? firstRestoredInActive;
+            string path = fallback is not null && documents.TryGetValue(fallback.Path, out Shell.Workspace.OpenDocument? doc) && splits.Active.Tabs.Has(doc)
+                ? fallback.Path
+                : splits.Active.Tabs.Tabs[0].Document.Path;
+            OpenSource(path);
+        }
+
+        static bool SamePathOrBothNull(string? a, string? b) =>
+            a is null ? b is null : b is not null && PathNames.Same(a, b);
+
+        bool ActiveGroupTabsMatch(IReadOnlyList<string> expected)
+        {
+            IReadOnlyList<Shell.Editors.EditorTab> current = splits.Active.Tabs.Tabs;
+            if (current.Count != expected.Count)
+            {
+                return false;
+            }
+            for (int i = 0; i < current.Count; i++)
+            {
+                if (!PathNames.Same(current[i].Document.Path, expected[i]))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        static bool RestingActiveUnchanged(IReadOnlyList<(WeakReference<Shell.Editors.EditorGroup> Group, string? ActivePath)> actives,
+            Shell.Editors.EditorGroup group)
+        {
+            foreach ((WeakReference<Shell.Editors.EditorGroup> weak, string? expected) in actives)
+            {
+                if (weak.TryGetTarget(out Shell.Editors.EditorGroup? candidate) && ReferenceEquals(candidate, group))
+                {
+                    return SamePathOrBothNull(group.Tabs.Active?.Path, expected);
+                }
+            }
+            return false;
+        }
+    }
+
+    private async Task<Trashed?> ToTrashAsync(string path, long generation)
     {
         CaptureForHistory(path);
         bool carrying = false;
-        Trashed? went = await Trash.MoveAsync(path, () =>
+        CarryTabState? closedTabs = null;
+        Trashed? went;
+        try
         {
-            // A save must not recreate the source folder while its contents are on their way.
-            if (UnsavedUnder(path))
+            went = await Trash.MoveAsync(path, () =>
             {
-                throw new IOException("Save or close the files with unsaved changes first");
+                // A save must not recreate the source folder while its contents are on their way.
+                if (UnsavedUnder(path))
+                {
+                    throw new IOException("Save or close the files with unsaved changes first");
+                }
+                if (TrashBusy is { } busy)
+                {
+                    throw new IOException(busy);
+                }
+                IReadOnlyList<ClosedCarryTab> beforeForget = SnapshotCarryTabs(path);
+                carrying = true;
+                Forget(path);
+                closedTabs = CapturePostForgetState(beforeForget);
+                return CarryFolder($"Moving {Path.GetFileName(path)} to the Trash: copying it to another disk…");
+            });
+        }
+        catch (Exception error) when (error is OperationCanceledException or IOException or UnauthorizedAccessException)
+        {
+            if (carrying && closedTabs is { Tabs.Count: > 0 } && error is not FolderNotCarriedException && !LeftExplorer(generation))
+            {
+                RestoreCarryTabs(closedTabs);
             }
-            carrying = true;
-            Forget(path);
-            return CarryFolder($"Moving {Path.GetFileName(path)} to the Trash: copying it to another disk…");
-        });
+            throw;
+        }
         if (!carrying)
         {
             Forget(path);
@@ -921,7 +1132,7 @@ public sealed partial class EditorWindow
         {
             try
             {
-                if (await ToTrashAsync(path) is { } went)
+                if (await ToTrashAsync(path, generation) is { } went)
                 {
                     trashed.Add(went);
                 }
@@ -993,7 +1204,7 @@ public sealed partial class EditorWindow
             }
             try
             {
-                if (await ToTrashAsync(path) is { } went)
+                if (await ToTrashAsync(path, generation) is { } went)
                 {
                     again.Add(went);
                 }

@@ -201,6 +201,42 @@ public static partial class TextSearch
         }
     }
 
+    /// <summary>Counts every match of a pattern in a snapshot without allocating a match list.</summary>
+    public static (int Count, bool Stopped) CountAll(TextSnapshot snapshot, SearchPattern pattern, CancellationToken cancellation = default)
+    {
+        if (pattern.Literal)
+        {
+            return CountBlocks(snapshot, pattern, cancellation);
+        }
+        Lines lines = Lines.Of(snapshot);
+        try
+        {
+            return CountFound(lines.Text, pattern, cancellation);
+        }
+        finally
+        {
+            Lines.Keep(lines);
+        }
+    }
+
+    /// <summary>Counts every match of a pattern in a text without allocating a match list.</summary>
+    public static (int Count, bool Stopped) CountAll(string text, SearchPattern pattern, CancellationToken cancellation = default)
+    {
+        if (pattern.Literal || !text.Contains("\r\n", StringComparison.Ordinal))
+        {
+            return CountFound(text, pattern, cancellation);
+        }
+        Lines lines = Lines.Of(text);
+        try
+        {
+            return CountFound(lines.Text, pattern, cancellation);
+        }
+        finally
+        {
+            Lines.Keep(lines);
+        }
+    }
+
     /// <summary>A plain query's matches, each as long as its text, found a block at a time in a window from the shared pool
     /// that holds what Words' lookarounds read either side of the block's (<see cref="Behind"/> before, a character
     /// after) and its last match's end: one a block's end cuts, or one the window's end took for a word's, is found
@@ -247,6 +283,50 @@ public static partial class TextSearch
         return matches.Result(truncated: false) with { Crlf = crlf };
     }
 
+    private static (int Count, bool Stopped) CountBlocks(TextSnapshot snapshot, SearchPattern pattern, CancellationToken cancellation)
+    {
+        int length = snapshot.Length;
+        int needle = pattern.Length;
+        char[] window = ArrayPool<char>.Shared.Rent(Math.Min(length, Math.Max(1 << 14, 2 * (needle + Behind))));
+        int block = window.Length >= length ? length : Math.Max(1, window.Length - needle - Behind);
+        int count = 0;
+        try
+        {
+            int next = 0;
+            for (int start = 0; start < length; start += block)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                int end = Math.Min(start + block, length);
+                if (next >= end)
+                {
+                    continue;
+                }
+                int from = Math.Max(start - Behind, 0);
+                Span<char> read = window.AsSpan(0, Math.Min(end + needle, length) - from);
+                snapshot.CopyTo(from, read);
+                foreach (ValueMatch match in pattern.Regex.EnumerateMatches(read, Math.Max(start, next) - from))
+                {
+                    int at = from + match.Index;
+                    if (at >= end)
+                    {
+                        break;
+                    }
+                    count++;
+                    if ((count & 1023) == 0)
+                    {
+                        cancellation.ThrowIfCancellationRequested();
+                    }
+                    next = at + match.Length;
+                }
+            }
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(window);
+        }
+        return (count, false);
+    }
+
     /// <summary>Every match of a pattern in a text read as lines, each placed in the text itself past the '\r's
     /// <paramref name="returns"/> says were left out before it; a regex's search stopping past its time.</summary>
     private static SearchResult Found(ReadOnlySpan<char> text, ReadOnlySpan<int> returns, SearchPattern pattern, Kept matches, FoundText? found, bool crlf)
@@ -276,6 +356,33 @@ public static partial class TextSearch
             return SearchResult.TimedOut(matches.Result(truncated: true), found, crlf);
         }
         return matches.Result(truncated: false) with { Found = found, Crlf = crlf };
+    }
+
+    private static (int Count, bool Stopped) CountFound(ReadOnlySpan<char> text, SearchPattern pattern, CancellationToken cancellation)
+    {
+        int count = 0;
+        long started = Stopwatch.GetTimestamp();
+        try
+        {
+            StopIfHeld(pattern.Regex.ToString(), string.Empty);
+            foreach (ValueMatch _ in pattern.Regex.EnumerateMatches(text))
+            {
+                count++;
+                if ((count & 1023) == 0)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                }
+                if (pattern.Within is { } within && Stopwatch.GetElapsedTime(started) > within)
+                {
+                    return (count, true);
+                }
+            }
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return (count, true);
+        }
+        return (count, false);
     }
 
     /// <summary>The matches a search keeps, found in order, at most a limit of them: the first, or about a place (near)
@@ -1430,6 +1537,28 @@ public sealed record SearchResult(IReadOnlyList<TextRange> Matches, bool Truncat
             edits[i] = new TextEdit(match.Start, match.Length, replacing?.Make(Before + i, match) ?? plain);
         }
         return edits;
+    }
+
+    /// <summary>Replaces every match in <paramref name="text"/> in one pass without allocating per-match edits.</summary>
+    public string ApplyAll(string text, string replacement)
+    {
+        if (Matches.Count == 0)
+        {
+            return text;
+        }
+        ReplacementText? replacing = Found is null ? null : new(Found, replacement, Crlf);
+        string plain = Plain(replacement);
+        StringBuilder replaced = new(text.Length);
+        int at = 0;
+        for (int i = 0; i < Matches.Count; i++)
+        {
+            TextRange match = Matches[i];
+            replaced.Append(text, at, match.Start - at);
+            replaced.Append(replacing?.Make(Before + i, match) ?? plain);
+            at = match.End;
+        }
+        replaced.Append(text, at, text.Length - at);
+        return replaced.ToString();
     }
 
     /// <summary>The first match at or after <paramref name="offset"/>, wrapping to the first.</summary>

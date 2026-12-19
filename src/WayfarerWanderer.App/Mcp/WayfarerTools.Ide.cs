@@ -75,21 +75,17 @@ public sealed partial class WayfarerTools
         CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
         (SearchQuery query, SearchScope asked) = await BuildSearchAsync(text, matchCase, wholeWords, regex, scope, module, project, directory, recursive, mask, cancel);
-        (FilesFound found, IReadOnlyList<string> unreached) = Reached(await window.SearchFilesAsync(query, asked, cancel, FileSearch.ReplacementProbe), changes: true);
-        if (found.CutShort)
-        {
-            return FileSearch.TooManyReplacements;
-        }
+        (MatchCounts counted, IReadOnlyList<string> unreached) = Reached(await window.CountMatchesAsync(query, asked, cancel), changes: true);
         string? outside = unreached.Count == 0 ? null : $"not replaced (outside open folder): {string.Join(", ", unreached.Select(Relative))}";
-        IReadOnlyList<SearchMatch> replaceable = found.Replaceable;
+        IReadOnlyList<FileMatches> replaceable = counted.Replaceable;
         if (replaceable.Count == 0)
         {
-            return found.StoppedIn(Relative) is { } stopped ? $"Nothing was replaced: {stopped}"
+            return counted.StoppedIn(Relative) is { } stopped ? $"Nothing was replaced: {stopped}"
                 : outside is not null ? $"Nothing was replaced: {outside}"
                 : "Nothing matches, so nothing was replaced";
         }
-        (IReadOnlyList<SearchMatch> replaced, IReadOnlyList<string> changedFiles, IReadOnlyList<string> converted, IReadOnlyList<(string Path, string Why)> refused) =
-            await window.ReplaceInFilesDetailedAsync(query, replacement ?? string.Empty, replaceable, cancel, openClosedForAgent: true);
+        (long replacedMatches, IReadOnlyList<string> changedFiles, IReadOnlyList<string> converted, IReadOnlyList<(string Path, string Why)> refused) =
+            await window.ReplaceInFilesCountsAsync(query, replacement ?? string.Empty, replaceable, cancel, openClosedForAgent: true);
         List<string> notes = [.. converted];
         if (outside is not null)
         {
@@ -98,7 +94,7 @@ public sealed partial class WayfarerTools
         // Save modified open files that were touched by this replacement.
         foreach (string changedPath in changedFiles)
         {
-            if (window.FindOpenDocument(changedPath) is not null && window.OpenFiles().Any(f => PathNames.Same(f.Path, changedPath) && f.Modified))
+            if (window.FindOpenDocument(changedPath) is { IsModified: true })
             {
                 Shell.Workspace.OpenDocument open = window.OpenDocumentBehind(changedPath);
                 (string? saveRefused, string? saveConverted) = window.SaveDocumentForAgent(open);
@@ -116,12 +112,12 @@ public sealed partial class WayfarerTools
         {
             notes.Add("not replaced: " + string.Join(", ", refused.Select(r => $"{Relative(r.Path)} ({r.Why})")));
         }
-        if (replaced.Count == 0)
+        if (replacedMatches == 0 || changedFiles.Count == 0)
         {
             throw new InvalidOperationException($"Nothing was replaced; {string.Join("; ", notes)}");
         }
-        string files = AgentAnswers.Named([.. replaced.Select(m => m.Path).Distinct(PathNames.Comparer).Select(Relative)], "file", "vcs_status lists them");
-        string summary = $"Replaced {FilesFound.Said(replaced)}: {files}";
+        string files = AgentAnswers.Named([.. changedFiles.Select(Relative)], "file", "vcs_status lists them");
+        string summary = $"Replaced {MatchCounts.Said(replacedMatches, changedFiles.Count)}: {files}";
         return notes.Count == 0 ? summary : $"{summary}; {string.Join("; ", notes)}";
     });
 
@@ -165,10 +161,7 @@ public sealed partial class WayfarerTools
         return (query, asked);
     }
 
-    /// <summary>A search's matches in the files the agent may read or change (<see cref="AgentReach"/>), by where each file is
-    /// (canonical): one the person has open outside the folder (the open files', current file's and recent files' scopes
-    /// search those), one a module's folder outside it holds, or one a link in it leads out to, is none of the agent's.</summary>
-    private (FilesFound Kept, IReadOnlyList<string> LeftOut) Reached(FilesFound searched, bool changes)
+    private Func<string, bool> AllowedPaths(bool changes)
     {
         string? folder = window.Folder;
         Dictionary<string, bool> allowed = new(StringComparer.Ordinal);
@@ -181,11 +174,31 @@ public sealed partial class WayfarerTools
             }
             return may;
         }
+        return Allows;
+    }
+
+    /// <summary>A search's matches in the files the agent may read or change (<see cref="AgentReach"/>), by where each file is
+    /// (canonical): one the person has open outside the folder (the open files', current file's and recent files' scopes
+    /// search those), one a module's folder outside it holds, or one a link in it leads out to, is none of the agent's.</summary>
+    private (FilesFound Kept, IReadOnlyList<string> LeftOut) Reached(FilesFound searched, bool changes)
+    {
+        Func<string, bool> Allows = AllowedPaths(changes);
         List<string> leftOut = [.. searched.Matches.Select(m => m.Path).Concat(searched.Stopped).Distinct(PathNames.Comparer).Where(p => !Allows(p))];
         return (searched with
         {
             Matches = [.. searched.Matches.Where(m => Allows(m.Path))],
             Stopped = [.. searched.Stopped.Where(Allows)],
+        }, leftOut);
+    }
+
+    private (MatchCounts Kept, IReadOnlyList<string> LeftOut) Reached(MatchCounts counted, bool changes)
+    {
+        Func<string, bool> Allows = AllowedPaths(changes);
+        List<string> leftOut = [.. counted.Files.Select(f => f.Path).Concat(counted.Stopped).Distinct(PathNames.Comparer).Where(p => !Allows(p))];
+        return (counted with
+        {
+            Files = [.. counted.Files.Where(f => Allows(f.Path))],
+            Stopped = [.. counted.Stopped.Where(Allows)],
         }, leftOut);
     }
 
