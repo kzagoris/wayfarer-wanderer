@@ -215,9 +215,9 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        bool shown = ReferenceEquals(Editor.Document, document.Text);
+        bool shown = EditorShowing(document.Text) is not null;
         var view = EditorTabs.ViewOf(document);
-        SelectionSet carets = shown ? Editor.Selections : view.Selections;
+        SelectionSet carets = CaretsIn(document);
         if (TextEditing.Saving(document.Text.Snapshot.ToString(), carets, trimTrailing: false, final, convertTo: null,
                 document.Text.LineEnding) is not { } plan)
         {

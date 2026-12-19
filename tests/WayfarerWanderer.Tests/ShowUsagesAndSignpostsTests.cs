@@ -460,7 +460,7 @@ public sealed class ShowUsagesAndSignpostsTests
     }
 
     [AvaloniaFact]
-    public async Task SignpostsSeeWhatARestingSplitShowsOfTheSameFile()
+    public async Task SignpostsSeeWhatAnotherSplitShowsOfTheSameFile()
     {
         TimeSpan delay = EditorWindow.SignpostDelay;
         EditorWindow.SignpostDelay = TimeSpan.FromMilliseconds(30);
@@ -517,11 +517,11 @@ public sealed class ShowUsagesAndSignpostsTests
             Assert.DoesNotContain(window.Editor.RowsAbove, row =>
                 window.Editor.Document.Snapshot.GetLineFromOffset(row.Offset) == bottomLine);
 
-            // The same file beside itself: scrolling the resting split to the bottom brings its
+            // The same file beside itself: scrolling the other split to the bottom brings its
             // declaration into sight, and its row is counted with the rest.
             Assert.True(window.RunFromMenu(A.SplitRight));
-            CodeEditor resting = Assert.IsType<CodeEditor>(window.Splits.Groups[0].Resting);
-            resting.ScrollTo(new Avalonia.Vector(0, 100000));
+            CodeEditor other = window.Splits.Groups[0].Editor;
+            other.ScrollTo(new Avalonia.Vector(0, 100000));
             await Wait.UntilAsync(() => window.Editor.RowsAbove.Any(row =>
                 window.Editor.Document.Snapshot.GetLineFromOffset(row.Offset) == bottomLine
                 && row.Words.All(word => word.Text != "…")));

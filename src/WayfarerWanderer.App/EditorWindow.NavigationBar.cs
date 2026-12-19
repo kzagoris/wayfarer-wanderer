@@ -1,5 +1,5 @@
-// From Passenger 494009d7 src/Passenger.App/MainWindow.NavigationBar.cs, MIT (notices/Passenger/LICENSE): one bar over
-// Wayfarer's one editor (in whichever split is worked in), fed the outline the status bar's path asks the Java and Kotlin servers for; without a screen
+// From Passenger 494009d7 src/Passenger.App/MainWindow.NavigationBar.cs, MIT (notices/Passenger/LICENSE): each split's
+// bar fed the outline the status bar's path asks the Java and Kotlin servers for; without a screen
 // reader's words.
 using Avalonia;
 using Avalonia.Controls;
@@ -17,16 +17,15 @@ namespace WayfarerWanderer.App;
 /// in the Project window; and Jump to Navigation Bar, which gives the bar the keys.</summary>
 public sealed partial class EditorWindow
 {
-    /// <summary>The bar over the editor.</summary>
-    public NavigationBar NavigationBar { get; private set; } = null!;
+    /// <summary>The bar over the editor worked in.</summary>
+    public NavigationBar NavigationBar => splits.Active.NavigationBar;
 
-    /// <summary>The splits, the first group's tab strip with the navigation and find bars docked over the editor, which the
-    /// dock's centre holds; the bars and the editor move to whichever split is worked in.</summary>
+    /// <summary>The splits, each with its tab strip and the navigation and find bars docked over its editor, which the dock's
+    /// centre holds.</summary>
     private Control EditorWithBar()
     {
         AddEditorTabs();
-        NavigationBar = new NavigationBar(Editor) { IsOn = SettingsKept.Value.ShowNavigationBar };
-        NavigationBar.ListAsked += (_, list) => ShowNavigationList(list);
+        splits.ForEachGroup(group => group.NavigationBar.ListAsked += (_, list) => ShowNavigationList(list));
         Actions.Registry.Add(new IdeAction(A.JumpToNavigationBar, "Jump to Navigation Bar", NavigateGroup, _ => JumpToNavigationBar())
         {
             WhyNot = _ => SourcePath is null || !Editor.IsVisible ? "No file is open"
@@ -35,10 +34,7 @@ public sealed partial class EditorWindow
                     : null,
             Words = ["Breadcrumbs", "Navigation Bar", "Focus Breadcrumbs"],
         });
-        DockPanel.SetDock(NavigationBar.Bar, Dock.Top);
-        DockPanel.SetDock(FindBar, Dock.Top);
-        editorCenter = EditorArea();
-        Furnish(splits.Active);
+        AddDesigners();
         return splits.Surface;
     }
 
@@ -49,8 +45,10 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        NavigationBar.IsOn = settings.ShowNavigationBar;
-        RestingBarsFollow();
+        foreach (EditorGroup group in splits.Groups)
+        {
+            group.NavigationBar.IsOn = settings.ShowNavigationBar;
+        }
         ShowBreadcrumbs();
     }
 

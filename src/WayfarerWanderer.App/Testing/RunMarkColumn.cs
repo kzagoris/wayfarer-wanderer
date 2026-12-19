@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Input;
 using Avalonia.Media;
 using Passenger.Editor;
+using Passenger.Text;
 using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App.Testing;
@@ -59,6 +60,7 @@ public sealed class RunMarkColumn(
     private static readonly TimeSpan TypingPause = TimeSpan.FromMilliseconds(350);
 
     private Debounce? typingAgain;
+    private TextDocument? followed;
 
     /// <summary>The marks of the file shown as it was last scanned, by line from zero.</summary>
     public IReadOnlyList<RunMark> Marks { get; private set; } = [];
@@ -110,6 +112,22 @@ public sealed class RunMarkColumn(
             Changed?.Invoke(this, EventArgs.Empty);
         }
     }
+
+    /// <summary>The file shown changed: its text's typing followed in place of the last one's (null for none), and its marks
+    /// read now.</summary>
+    public void Follow(TextDocument? text)
+    {
+        if (!ReferenceEquals(text, followed))
+        {
+            followed?.Changed -= OnTyped;
+            typingAgain?.Stop();
+            followed = text;
+            text?.Changed += OnTyped;
+        }
+        Rescan();
+    }
+
+    private void OnTyped(object? sender, DocumentChangedEventArgs e) => TypingChanged();
 
     /// <summary>Typing in the shown file: scan it again once the pause reaches <see cref="TypingPause"/>.</summary>
     public void TypingChanged() =>

@@ -47,7 +47,8 @@ public sealed partial class EditorWindow
             StatusText = $"{What} is available once the folder is trusted and its project read";
             return;
         }
-        Selection selected = Editor.Selections.Primary;
+        CodeEditor editor = Editor;
+        Selection selected = editor.Selections.Primary;
         TextRange? lines = selected.IsEmpty ? null : Reformatting.Lines(document.Snapshot, selected.Range);
         IReadOnlyDictionary<string, object> options = Reformatting.Options(file.Indentation.Options, file.Conventions);
         string? was = StatusText;
@@ -57,7 +58,7 @@ public sealed partial class EditorWindow
             (ChangeTracker asked, JsonElement answer, TextRange? within, string? note, string? fallback) = await AskFormatAsync(path, language, document, lines, options, semanticLifetime.Token);
             using (asked)
             {
-                if (SourcePath != path || !ReferenceEquals(Editor.Document, document))
+                if (SourcePath != path || !Shows(editor, document))
                 {
                     StatusText = was;
                     return;
@@ -184,9 +185,9 @@ public sealed partial class EditorWindow
         {
             return $"{refusal}: the code it changes was edited meanwhile";
         }
-        bool shown = ReferenceEquals(Editor.Document, document);
+        bool shown = EditorShowing(document) is not null;
         var view = EditorTabs.ViewOf(file);
-        SelectionSet before = shown ? Editor.Selections : view.Selections;
+        SelectionSet before = CaretsIn(file);
         SelectionSet after = TextEditing.MapThrough(before, mapped);
         document.BreakUndoGroup();
         document.Edit(mapped, before, after);

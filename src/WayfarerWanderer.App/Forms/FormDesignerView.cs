@@ -59,8 +59,7 @@ public sealed class FormDesignerView
     /// the line.</summary>
     private const double LineBar = 8;
 
-    private readonly CodeEditor editor;
-    private readonly Visual surface;
+    private CodeEditor editor;
     private readonly DragGesture<FormCarried> gesture;
     private readonly DragGesture<FormSpanDrag> spanGesture;
     private readonly DragGesture<FormCellsDrag> cellsGesture;
@@ -81,16 +80,13 @@ public sealed class FormDesignerView
 
     /// <param name="editor">The editor whose text and caret the designer edits and follows.</param>
     /// <param name="canvas">The preview pane the canvas is.</param>
-    /// <param name="surface">What the drags' points are measured on: the panel holding the sides and the canvas, which the
-    /// window puts <see cref="Overlay"/> over.</param>
-    public FormDesignerView(CodeEditor editor, DesignerPreviewPane canvas, Visual surface)
+    public FormDesignerView(CodeEditor editor, DesignerPreviewPane canvas)
     {
         this.editor = editor;
-        this.surface = surface;
         Canvas = canvas;
-        gesture = new DragGesture<FormCarried>(surface, Overlay, PlaceAt, DropCarried);
+        gesture = new DragGesture<FormCarried>(Overlay, Overlay, PlaceAt, DropCarried);
         gesture.DraggingChanged += (_, drag) => IsDragging = drag.Dragging;
-        spanGesture = new DragGesture<FormSpanDrag>(surface, Overlay, SpanZoneAt, DropSpan);
+        spanGesture = new DragGesture<FormSpanDrag>(Overlay, Overlay, SpanZoneAt, DropSpan);
         spanGesture.DraggingChanged += (_, drag) =>
         {
             IsDragging = drag.Dragging;
@@ -101,7 +97,7 @@ public sealed class FormDesignerView
             }
         };
 
-        cellsGesture = new DragGesture<FormCellsDrag>(surface, Overlay, CellsZoneAt, DropCells);
+        cellsGesture = new DragGesture<FormCellsDrag>(Overlay, Overlay, CellsZoneAt, DropCells);
         cellsGesture.DraggingChanged += (_, drag) =>
         {
             IsDragging = drag.Dragging;
@@ -218,21 +214,6 @@ public sealed class FormDesignerView
                 e.Pointer.Capture(null);
             }
         }, RoutingStrategies.Tunnel, handledEventsToo: true);
-        if (surface is InputElement keys)
-        {
-            // Escape lets go of a drag begun anywhere on the designer (the canvas takes no focus to hear it itself).
-            keys.AddHandler(InputElement.KeyDownEvent, (_, e) =>
-            {
-                if (e.Key == Key.Escape && IsDragging)
-                {
-                    gesture.Cancel();
-                    spanGesture.Cancel();
-                    cellsGesture.Cancel();
-                    pressedAlone = null;
-                    e.Handled = true;
-                }
-            }, RoutingStrategies.Tunnel);
-        }
 
         // The chosen grid child's span handles, over the canvas and the captions (a layer added later goes under).
         canvas.AddLayer(Handles);
@@ -311,7 +292,38 @@ public sealed class FormDesignerView
                 Inspector.Show(selected);
             }
         };
-        editor.SelectionChanged += (_, _) => FollowCaret();
+        editor.SelectionChanged += OnCaretMoved;
+    }
+
+    /// <summary>Follows another editor's caret, and edits through it, in place of the last one's: that of the split the
+    /// designer stands in.</summary>
+    public void Attach(CodeEditor next)
+    {
+        ArgumentNullException.ThrowIfNull(next);
+        if (ReferenceEquals(next, editor))
+        {
+            return;
+        }
+        Follow(null);
+        editor.SelectionChanged -= OnCaretMoved;
+        editor = next;
+        editor.SelectionChanged += OnCaretMoved;
+    }
+
+    private void OnCaretMoved(object? sender, EventArgs e) => FollowCaret();
+
+    /// <summary>Escape lets go of a drag begun anywhere on the designer (the canvas takes no focus to hear it itself): the
+    /// split's whole surface hears it while the designer stands there.</summary>
+    internal void OnSurfaceKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && IsDragging)
+        {
+            gesture.Cancel();
+            spanGesture.Cancel();
+            cellsGesture.Cancel();
+            pressedAlone = null;
+            e.Handled = true;
+        }
     }
 
     /// <summary>The Palette, top left.</summary>
@@ -372,7 +384,8 @@ public sealed class FormDesignerView
     /// go on. Where none is given they are not deleted.</summary>
     public Func<string, string, Task<bool>>? ConfirmDelete { get; set; }
 
-    /// <summary>The layer lighting up where a drag would drop, which the window puts over the surface.</summary>
+    /// <summary>The layer lighting up where a drag would drop, which the window puts over the surface holding the sides and
+    /// the canvas, and what the drags' points are measured on.</summary>
     public DropOverlay Overlay { get; } = new();
 
     /// <summary>The followed text as last read, or null while Design is not shown.</summary>
@@ -1078,7 +1091,7 @@ public sealed class FormDesignerView
     private (FormNode Node, (int Row, int Column, int RowSpan, int ColumnSpan) Range, Rect Zone, bool Refused)? SpanAt(FormSpanDrag drag, Point at)
     {
         if (Model is not { } model || model.NodeNamedAt(drag.Node.NameStart) is not { Parent: { } grid } node || !FormTextEdits.IsGrid(grid)
-            || BoxOf(grid) is not { } gridBox || surface.TranslatePoint(at, Canvas) is not { } inCanvas)
+            || BoxOf(grid) is not { } gridBox || Overlay.TranslatePoint(at, Canvas) is not { } inCanvas)
         {
             return null;
         }
@@ -1121,8 +1134,8 @@ public sealed class FormDesignerView
     {
         // Off the strip counts, as far as the canvas goes: a release over the palette or outside the designer moves nothing.
         if (Model is not { } model || CaptionedGrid is not { } grid || !SameGrid(drag.Grid, grid)
-            || surface.TranslatePoint(at, Canvas) is not { } inCanvas || !new Rect(Canvas.Bounds.Size).Contains(inCanvas)
-            || surface.TranslatePoint(at, Captions) is not { } inCaptions || Captions.GapAt(drag.Rows, inCaptions) is not { } gap
+            || Overlay.TranslatePoint(at, Canvas) is not { } inCanvas || !new Rect(Canvas.Bounds.Size).Contains(inCanvas)
+            || Overlay.TranslatePoint(at, Captions) is not { } inCaptions || Captions.GapAt(drag.Rows, inCaptions) is not { } gap
             || Captions.GapLine(drag.Rows, gap, LineBar) is not { } line)
         {
             return null;
@@ -1209,7 +1222,7 @@ public sealed class FormDesignerView
     private FormDropTarget? TreeTargetAt(Point at, FormNode? moving, string carried)
     {
         TreeList rows = Tree.List;
-        if (!rows.IsEffectivelyVisible || surface.TranslatePoint(at, rows) is not { } inRows || !new Rect(rows.Bounds.Size).Contains(inRows))
+        if (!rows.IsEffectivelyVisible || Overlay.TranslatePoint(at, rows) is not { } inRows || !new Rect(rows.Bounds.Size).Contains(inRows))
         {
             return null;
         }
@@ -1240,7 +1253,7 @@ public sealed class FormDesignerView
     private FormDropTarget? CanvasTargetAt(Point at, FormNode? moving, string carried)
     {
         DesignerPreviewPane pane = Canvas;
-        if (!pane.IsEffectivelyVisible || surface.TranslatePoint(at, pane) is not { } inPane || pane.DesignPointAt(inPane) is not { } design)
+        if (!pane.IsEffectivelyVisible || Overlay.TranslatePoint(at, pane) is not { } inPane || pane.DesignPointAt(inPane) is not { } design)
         {
             return null;
         }
@@ -1306,7 +1319,7 @@ public sealed class FormDesignerView
 
     /// <summary>A rectangle of a control in the surface's coordinates.</summary>
     private Rect Surface(Visual of, Rect rect) =>
-        of.TranslatePoint(rect.TopLeft, surface) is { } topLeft ? new Rect(topLeft, rect.Size) : rect;
+        of.TranslatePoint(rect.TopLeft, Overlay) is { } topLeft ? new Rect(topLeft, rect.Size) : rect;
 
     /// <summary>The frame's box of a node, in the design's units, or null where the frame has none.</summary>
     private Rect? BoxOf(FormNode node) =>

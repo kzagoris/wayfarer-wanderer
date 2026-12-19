@@ -535,13 +535,13 @@ public sealed class PreviewsAndExplorerTests : IDisposable
                 Assert.Equal(["0.6.1", "0.6.0"], first.WhatsNewShown!.Versions);
                 Assert.Equal("0.6.1", updatedState.Updates.Value.NotesShown);
 
-                // Splitting with What's New open shows a resting preview cleanly when moving focus.
+                // Splitting with What's New open keeps its page in its own split when moving focus.
                 first.OpenSource(main);
                 first.SplitGroup(first.Splits.Active, first.EditorTabs.Tabs.First(t => t.Document.IsReleaseNotes).Document, Avalonia.Layout.Orientation.Horizontal);
                 Assert.NotNull(first.WhatsNewShown);
                 first.StepSplit(-1);
                 Assert.True(first.Editor.IsVisible);
-                Assert.Contains(first.Splits.Groups, g => g.RestingPreview is ReleaseNotesView);
+                Assert.Contains(first.Splits.Groups, g => g.ReleaseNotes.Content is ReleaseNotesView);
             }
             finally
             {

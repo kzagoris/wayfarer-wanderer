@@ -17,7 +17,12 @@ namespace WayfarerWanderer.App;
 /// problems there above the documentation (<see cref="ProblemsAt"/>).</summary>
 public sealed partial class EditorWindow
 {
-    private QuickDocCard? quickDocCard;
+    private QuickDocCard? quickDocCard
+    {
+        get => Cards.Documentation;
+        set => Cards.Documentation = value;
+    }
+
     private CancellationTokenSource? quickDocAsk;
     private (string Path, TextPosition Position)? quickDocTarget;
 
@@ -50,37 +55,53 @@ public sealed partial class EditorWindow
             Words = ["Quick Info", "Documentation", "Hover", "Javadoc", "KDoc"],
         });
 
-        Editor.Hovered += (_, e) =>
+        splits.ForEachEditor(editor =>
         {
-            if (e.Hint is not null)
+            editor.Hovered += (_, e) =>
             {
-                CloseQuickDoc();
-                return;
-            }
-            if (e.Annotation is { } annotation)
-            {
-                if (annotation.Look is LineAnnotationLook.Error or LineAnnotationLook.Warning && !(quickDocCard is { IsOpen: true, IsSticky: true }))
+                if (editor != Editor)
                 {
-                    ShowLineProblems(annotation.Line, e.Point);
+                    return;
                 }
-                return;
-            }
-            if (Session?.IsPaused == true && FrameShown() is not null)
+                if (e.Hint is not null)
+                {
+                    CloseQuickDoc();
+                    return;
+                }
+                if (e.Annotation is { } annotation)
+                {
+                    if (annotation.Look is LineAnnotationLook.Error or LineAnnotationLook.Warning && !(quickDocCard is { IsOpen: true, IsSticky: true }))
+                    {
+                        ShowLineProblems(annotation.Line, e.Point);
+                    }
+                    return;
+                }
+                if (Session?.IsPaused == true && FrameShown() is not null)
+                {
+                    return;
+                }
+                if (completing is not null || completionPopup?.IsOpen == true)
+                {
+                    return;
+                }
+                if (quickDocCard is { IsOpen: true, IsSticky: true })
+                {
+                    return;
+                }
+                IdeErrors.Observe(ShowQuickDocAtAsync(e.Offset, e.Point, sticky: false, startServer: false));
+            };
+            editor.HoverEnded += (_, _) =>
             {
-                return;
-            }
-            if (completing is not null || completionPopup?.IsOpen == true)
-            {
-                return;
-            }
-            if (quickDocCard is { IsOpen: true, IsSticky: true })
-            {
-                return;
-            }
-            IdeErrors.Observe(ShowQuickDocAtAsync(e.Offset, e.Point, sticky: false, startServer: false));
-        };
+                if (editor == Editor && quickDocCard is not { IsSticky: true })
+                {
+                    quickDocAsk?.Cancel();
+                    quickDocAsk = null;
+                    quickDocCard?.ScheduleClose(TimeSpan.FromMilliseconds(300));
+                }
+            };
+        });
 
-        Editor.SelectionChanged += (_, _) =>
+        CaretsMoved += () =>
         {
             if (quickDocCard is { IsOpen: true, IsSticky: true } && quickDocOfCaret is { } of
                 && (!ReferenceEquals(Editor.Document.Snapshot, of.Text)
@@ -88,16 +109,6 @@ public sealed partial class EditorWindow
             {
                 quickDocOfCaret = null;
                 CloseQuickDoc();
-            }
-        };
-
-        Editor.HoverEnded += (_, _) =>
-        {
-            if (quickDocCard is not { IsSticky: true })
-            {
-                quickDocAsk?.Cancel();
-                quickDocAsk = null;
-                quickDocCard?.ScheduleClose(TimeSpan.FromMilliseconds(300));
             }
         };
 
@@ -154,7 +165,8 @@ public sealed partial class EditorWindow
         quickDocAsk?.Cancel();
         CancellationTokenSource ask = CancellationTokenSource.CreateLinkedTokenSource(semanticLifetime.Token);
         quickDocAsk = ask;
-        TextDocument document = Editor.Document;
+        CodeEditor editor = Editor;
+        TextDocument document = editor.Document;
         try
         {
             if (SourcePath is not { } path || !Editor.IsVisible)
@@ -176,7 +188,7 @@ public sealed partial class EditorWindow
                 // The server could not say what is there; what is wrong there still shows.
                 markdown = null;
             }
-            if (ask.IsCancellationRequested || SourcePath != path || !ReferenceEquals(Editor.Document, document)
+            if (ask.IsCancellationRequested || SourcePath != path || !Shows(editor, document)
                 || !ReferenceEquals(document.Snapshot, snapshot)
                 // The caret at which documentation was asked may have left its word while the server answered.
                 || CaretLeftWord(sticky, word)
@@ -201,7 +213,7 @@ public sealed partial class EditorWindow
                 QuickDoc parsed = QuickDocParser.Parse(markdown ?? string.Empty, language);
                 return (parsed, parsed.IsEmpty ? null : QuickDocFooter(parsed, module));
             }, ask.Token);
-            if (ask.IsCancellationRequested || SourcePath != path || !ReferenceEquals(Editor.Document, document)
+            if (ask.IsCancellationRequested || SourcePath != path || !Shows(editor, document)
                 || !ReferenceEquals(document.Snapshot, snapshot) || CaretLeftWord(sticky, word)
                 || (doc.IsEmpty && problems.Count == 0))
             {

@@ -1,5 +1,5 @@
 // From Passenger 494009d7 src/Passenger.App/MainWindow.ActiveEditor.cs and MainWindow.Settings.cs's ApplyTo, MIT
-// (notices/Passenger/LICENSE): over Wayfarer's one editor, each file's soft wrap and whitespace kept with its view. Taken from
+// (notices/Passenger/LICENSE): over each split's editor, each file's soft wrap and whitespace kept with its view. Taken from
 // 12fd7db14: a diff's and a merge's panes take the editor's settings (TakeLookOfCode) and Soft-Wrap turns theirs.
 using Avalonia.Threading;
 using Passenger.Editor;
@@ -33,7 +33,11 @@ public sealed partial class EditorWindow
             SettingsKept.PreviewChanged -= EditorLookChanged;
             Themes.FontsChanged -= EditorLookChanged;
         };
-        Editor.ZoomRequested += (_, points) => Zoom(SettingsKept.Value.CodeSize() + points);
+        splits.ForEachEditor(editor =>
+        {
+            Look(editor, SettingsKept.Effective);
+            editor.ZoomRequested += (_, points) => Zoom(SettingsKept.Value.CodeSize() + points);
+        });
 
         Actions.Registry.Add(new IdeAction(A.SoftWrap, "Soft-Wrap", EditorGroup, context =>
         {
@@ -49,7 +53,6 @@ public sealed partial class EditorWindow
             }
             Shown view = ShownView!;
             view.SoftWrap = !view.SoftWrap;
-            Editor.SoftWrap = view.SoftWrap;
             FollowViewInSplits();
         })
         {
@@ -61,7 +64,6 @@ public sealed partial class EditorWindow
         {
             Shown view = ShownView!;
             view.ShowWhitespaces = !view.ShowWhitespaces;
-            Editor.ShowWhitespaces = view.ShowWhitespaces;
             FollowViewInSplits();
         })
         {
@@ -108,14 +110,11 @@ public sealed partial class EditorWindow
         AppSettings? before = editorLook;
         editorLook = next;
         bool hinted = ShowsHints;
-        Look(Editor, next);
-        // The other splits' editors look as the one worked in does.
-        if (splits is not null)
+        foreach (Shell.Editors.EditorGroup group in splits.Groups)
         {
-            foreach (CodeEditor resting in RestingEditors)
-            {
-                Look(resting, next);
-            }
+            Look(group.Editor, next);
+            group.Editor.InvalidateMeasure();
+            group.Editor.InvalidateVisual();
         }
         foreach ((CodeEditor pane, Action<CodeEditor, AppSettings> apply) in paneSettings)
         {
@@ -137,8 +136,6 @@ public sealed partial class EditorWindow
             FollowEditorTabs(next);
             FollowToolDock(next);
         }
-        Editor.InvalidateMeasure();
-        Editor.InvalidateVisual();
     }
 
     /// <summary>An editor's look as Settings gives it: its font, spacing, line numbers, braces, tags, hints, wheel and
@@ -210,23 +207,18 @@ public sealed partial class EditorWindow
                 view.ShowWhitespaces = next.ShowWhitespaces;
             }
         }
-        if (ShownView is { } current)
-        {
-            Editor.SoftWrap = current.SoftWrap;
-            Editor.ShowWhitespaces = current.ShowWhitespaces;
-        }
         FollowViewInSplits();
     }
 
-    /// <summary>The other splits' editors wrap and show whitespace as their file now does.</summary>
+    /// <summary>Every split's editor wraps and shows whitespace as its file now does.</summary>
     private void FollowViewInSplits()
     {
-        foreach (CodeEditor resting in RestingEditors)
+        foreach (Shell.Editors.EditorGroup group in splits.Groups)
         {
-            if (shown.GetValueOrDefault(resting.Document) is { } view)
+            if (shown.GetValueOrDefault(group.Editor.Document) is { } view)
             {
-                resting.SoftWrap = view.SoftWrap;
-                resting.ShowWhitespaces = view.ShowWhitespaces;
+                group.Editor.SoftWrap = view.SoftWrap;
+                group.Editor.ShowWhitespaces = view.ShowWhitespaces;
             }
         }
     }

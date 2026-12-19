@@ -1,7 +1,7 @@
 // After Passenger 72f86ac4 MainWindow.ContextMenus.cs (MIT, notices/Passenger/LICENSE): the editor's
 // right-click menu for what is under the click (the caret goes there first, unless the click is in the
 // selection), built from the window's actions with the keymap's shortcuts, items that cannot run disabled;
-// and the menu key (Shift+F10) opening it at the caret. A split's resting editor switches its group active
+// and the menu key (Shift+F10) opening it at the caret. An editor of a split not worked in has its group worked in
 // first, as a press on it does.
 using Avalonia;
 using Avalonia.Controls;
@@ -22,7 +22,7 @@ public sealed partial class EditorWindow
 
     private void AddContextMenus()
     {
-        Editor.ContextMenuRequested += (_, at) => ShowEditorMenu(Editor, at);
+        splits.ForEachEditor(editor => editor.ContextMenuRequested += (_, at) => ShowEditorMenu(editor, at));
         Actions.Registry.Add(new IdeAction(A.ShowContextMenu, "Show Context Menu", "Editor", context => ShowFocusedContextMenu(context))
         {
             WhyNot = _ => Editor.IsVisible ? null : Refusals.NoFile,
@@ -44,21 +44,16 @@ public sealed partial class EditorWindow
         }
     }
 
-    /// <summary>The editor's menu: what can run read from where the menu opened, before it takes the keys. A
-    /// resting split editor's group is made active first, so its file is the one the items act on.</summary>
+    /// <summary>The editor's menu: what can run read from where the menu opened, before it takes the keys. An
+    /// editor of a split not worked in has its group worked in first, so its file is the one the items act on.</summary>
     private void ShowEditorMenu(CodeEditor editor, Point? at)
     {
         if (editor != Editor)
         {
-            Shell.Editors.EditorGroup? group = splits.Groups.FirstOrDefault(g => g.Resting == editor);
-            if (group is null)
+            if (splits.Groups.FirstOrDefault(g => g.Editor == editor) is not { } group)
             {
                 return;
             }
-            // Work in its group (the editor, its bars and its file move there, at the carets the resting
-            // editor was left at — the click's, where it was a click), then open the menu at the place asked,
-            // in the editor now active there: the point is in the resting editor's own coordinates, which the
-            // editor worked in shares (same text, scroll and gutter), so it stands at the click there too.
             WorkIn(group);
             Editor.Focus();
         }

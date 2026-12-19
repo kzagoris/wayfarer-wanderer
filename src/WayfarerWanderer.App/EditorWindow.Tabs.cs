@@ -40,8 +40,6 @@ public sealed partial class EditorWindow
 
     private void AddEditorTabs()
     {
-        splits = new EditorSplits(NewGroup());
-
         // Run from the terminal too, as its shells are tabs of their own.
         Actions.Registry.Add(new IdeAction(A.NextTab, "Next Tab", TabsGroup, c => StepTab(c, 1)) { WhyNot = c => WhyNotStepTab(c, NeedsOpenTab), FromTerminal = true });
         Actions.Registry.Add(new IdeAction(A.PreviousTab, "Previous Tab", TabsGroup, c => StepTab(c, -1)) { WhyNot = c => WhyNotStepTab(c, NeedsOpenTab), FromTerminal = true });
@@ -198,13 +196,13 @@ public sealed partial class EditorWindow
             return false;
         }
         bool worked = group == splits.Active;
-        tabs.Keep(worked ? Editor : group.Resting ?? Editor);
+        tabs.Keep(group.Editor);
         int index = tabs.IndexOf(document);
         bool pinned = tabs.IsPinned(document);
         (SelectionSet selections, Vector scroll) = tabs.ViewOf(document);
         TextPosition caret = document.Text.Snapshot.GetPosition(Math.Min(selections.Primary.Caret, document.Text.Snapshot.Length));
         bool wasShown = worked && SourcePath is not null && PathNames.Same(SourcePath, document.Path);
-        bool restingShown = !worked && tabs.Active == document;
+        bool shownInBack = !worked && tabs.Active == document;
         OpenDocument? next = tabs.Remove(document);
         // A diff editing it keeps it open, and closes it as the diff closes; so does a leave under way.
         if (!elsewhere && !heldFiles.ContainsKey(document) && !KeepForLeave(document))
@@ -234,9 +232,9 @@ public sealed partial class EditorWindow
                 ClearEditor();
             }
         }
-        else if (restingShown && next is not null)
+        else if (shownInBack && next is not null)
         {
-            ShowResting(group, next);
+            ShowIn(group, next);
         }
         return true;
     }
@@ -348,14 +346,15 @@ public sealed partial class EditorWindow
     /// <summary>Leaves the editor empty once its last tab closes or its folder closes.</summary>
     private void ClearEditor()
     {
-        HideReleaseNotes();
+        EditorGroup group = splits.Active;
+        HideReleaseNotes(group);
         Editor.Document = new TextDocument();
         Editor.Highlighter = null;
         Editor.IsVisible = false;
-        FollowFindBar();
         SourcePath = null;
         followed = null;
-        ShowBlameOf(null);
+        group.Blame.Show(null);
+        group.Breakpoints.Select(null);
         Title = Session is { } session
             ? $"Wayfarer Wanderer - {Path.GetFileName(Path.TrimEndingDirectorySeparator(session.Root))}"
             : "Wayfarer Wanderer";
@@ -399,8 +398,7 @@ public sealed partial class EditorWindow
         }
         if (keptShown is not null)
         {
-            EditorTabs.Show(keptShown);
-            ShowReleaseNotes(keptShown);
+            ShowIn(splits.Active, keptShown);
             SourcePath = keptShown.Path;
         }
         else if (SourcePath is not null)
@@ -458,8 +456,8 @@ public sealed partial class EditorWindow
             StatusText = $"{document.Name} was not opened in a new window: {refused}";
             return;
         }
-        TextPosition caret = document == ShownFile
-            ? Editor.CaretPosition
+        TextPosition caret = EditorShowing(document.Text) is { } showing
+            ? showing.CaretPosition
             : document.Text.Snapshot.GetPosition(Math.Min(
                 splits.Groups.Select(g => g.Tabs.Has(document) ? g.Tabs.ViewOf(document).Selections.Primary.Caret : (int?)null).FirstOrDefault(c => c is not null) ?? document.Text.Snapshot.Length,
                 document.Text.Snapshot.Length));

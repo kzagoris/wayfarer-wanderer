@@ -1,5 +1,5 @@
-// From Passenger 494009d7 src/Passenger.App/Editors/NavigationBar.cs, MIT (notices/Passenger/LICENSE): over Wayfarer's one
-// editor rather than each group's; its outline is the one the status bar's path asks the Java and Kotlin servers for
+// From Passenger 494009d7 src/Passenger.App/Editors/NavigationBar.cs, MIT (notices/Passenger/LICENSE): its outline
+// is the one the status bar's path asks the Java and Kotlin servers for
 // (EditorWindow.Breadcrumbs) rather than a file's own parse; without a screen reader's words, which Wayfarer has no
 // announcer for yet.
 using Avalonia;
@@ -26,7 +26,7 @@ public sealed record NavigationList(string Title, IReadOnlyList<SymbolRow> Rows,
 /// something in it, a narrow editor shortening its parts, the outermost going first (<see cref="PathCrumbs"/>); for a file
 /// that will have one (<see cref="Show"/>'s outlinable), shown at once with the file's name in its place, so the outline
 /// coming moves no line of the code under it. Left and Right move along it, Down opens a part's list as Enter and Space do,
-/// Escape gives the editor the keys back. A group not worked in shows a still copy of it (<see cref="Still"/>).</summary>
+/// Escape gives the editor the keys back.</summary>
 public sealed class NavigationBar
 {
     /// <summary>What a screen reader calls the bar.</summary>
@@ -186,46 +186,6 @@ public sealed class NavigationBar
         waiting.IsVisible = !HasOutline;
     }
 
-    /// <summary>A still copy of the bar for a group not worked in: what the bar would show for a file with these rows
-    /// (null where none are known yet) at a caret, on the same ground and at the same height, so the code under it stands
-    /// where it does as the bar comes and goes with the editor; nothing in it takes the pointer or the keys. Null where the
-    /// bar would not show.</summary>
-    public Border? Still(string shown, IReadOnlyList<SymbolRow>? rows, TextPosition caret, bool willOutline)
-    {
-        bool has = rows is { Count: > 0 };
-        if (!on || (!has && !willOutline))
-        {
-            return null;
-        }
-        PathCrumbs held = new() { VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true, Margin = crumbs.Margin, IsHitTestVisible = false };
-        TextBlock name = Waiting();
-        name.Text = System.IO.Path.GetFileName(shown);
-        name.IsVisible = !has;
-        held.Children.Add(new TextBlock { IsVisible = false });
-        held.Children.Add(name);
-        if (has)
-        {
-            Outline<SymbolRow> from = OutlineOf(rows!);
-            (int[] at, int? lists) = Where(from, caret);
-            List<Part> heldParts = [];
-            Lay(from, at, lists, shown, i =>
-            {
-                while (heldParts.Count <= i)
-                {
-                    Part made = new();
-                    made.Button.Focusable = false;
-                    held.Children.Add(made.Mark);
-                    held.Children.Add(made.Button);
-                    heldParts.Add(made);
-                }
-                return heldParts[i];
-            }, heldParts);
-        }
-        Border still = ToolBars.OfEditor(held);
-        AutomationProperties.SetName(still, Said);
-        return still;
-    }
-
     /// <summary>The file's name where the path will be, in a part's type and place.</summary>
     private static TextBlock Waiting()
     {
@@ -286,7 +246,7 @@ public sealed class NavigationBar
         pathAt = at;
         path = [.. at.Select(i => outline.Rows[i])];
         listed = lists;
-        Lay(outline, at, lists, file, PartAt, parts);
+        Lay();
 
         bool Same(int[] rows)
         {
@@ -301,21 +261,21 @@ public sealed class NavigationBar
         }
     }
 
-    /// <summary>Lays a path out in a bar's parts: the rows holding the caret, outermost first, and the mark listing what
+    /// <summary>Lays the path out in the bar's parts: the rows holding the caret, outermost first, and the mark listing what
     /// the innermost holds where it shows one; the parts past them hidden.</summary>
-    private static void Lay(Outline<SymbolRow> from, int[] at, int? lists, string? file, Func<int, Part> partAt, List<Part> laid)
+    private void Lay()
     {
-        for (int i = 0; i < at.Length; i++)
+        for (int i = 0; i < pathAt.Length; i++)
         {
-            partAt(i).ShowRow(from.Rows[at[i]], ListTitle(file, from, from.ParentOf(at[i])), first: i == 0);
+            PartAt(i).ShowRow(path[i], ListTitle(file, outline, outline.ParentOf(pathAt[i])), first: i == 0);
         }
-        if (lists is { } parent)
+        if (listed is { } parent)
         {
-            partAt(at.Length).ShowMore(ListTitle(file, from, parent), after: at.Length > 0);
+            PartAt(pathAt.Length).ShowMore(ListTitle(file, outline, parent), after: pathAt.Length > 0);
         }
-        for (int i = at.Length + (lists is null ? 0 : 1); i < laid.Count; i++)
+        for (int i = pathAt.Length + (listed is null ? 0 : 1); i < parts.Count; i++)
         {
-            laid[i].Hide();
+            parts[i].Hide();
         }
     }
 

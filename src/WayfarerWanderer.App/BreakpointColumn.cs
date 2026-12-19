@@ -7,10 +7,19 @@ using Passenger.Editor;
 
 namespace WayfarerWanderer.App;
 
-public sealed class BreakpointColumn(Action<int> clickLine) : IGutterColumn
+/// <summary>The window's breakpoints and the line its debugger stopped on, which every split's
+/// <see cref="BreakpointColumn"/> draws for its own file.</summary>
+public sealed class BreakpointMarks
 {
     public Breakpoints Model { get; private set; } = new();
     internal Action<LineBreakpoint>? Edit { get; set; }
+
+    internal string? ExecutionPath { get; private set; }
+    internal int ExecutionLine { get; private set; } = -1;
+
+    /// <summary>A breakpoint was set, changed or removed, or the line stopped on moved.</summary>
+    public event EventHandler? Changed;
+
     internal void Bind(Breakpoints model)
     {
         Model.Redraw -= Refresh;
@@ -19,28 +28,41 @@ public sealed class BreakpointColumn(Action<int> clickLine) : IGutterColumn
         Refresh();
     }
 
-    private void Refresh() => Changed?.Invoke(this, EventArgs.Empty);
-    private string? selectedPath = "";
-    private string? executionPath;
-    private int executionLine = -1;
-
-    internal void Select(string path)
-    {
-        selectedPath = path;
-        Changed?.Invoke(this, EventArgs.Empty);
-    }
-
     /// <summary>The line the debugger stopped on (0-based), marked by an arrow while its source shows; null takes it away.</summary>
     internal void MarkExecution(string? path, int line)
     {
-        executionPath = path;
-        executionLine = path is null ? -1 : line;
-        Changed?.Invoke(this, EventArgs.Empty);
+        ExecutionPath = path;
+        ExecutionLine = path is null ? -1 : line;
+        Refresh();
+    }
+
+    internal void Reset()
+    {
+        Model.Flush();
+        ExecutionPath = null;
+        ExecutionLine = -1;
+        Bind(new());
+    }
+
+    private void Refresh() => Changed?.Invoke(this, EventArgs.Empty);
+}
+
+/// <summary>A split's gutter column of breakpoints: those of the file its editor shows, and the line stopped on there.</summary>
+public sealed class BreakpointColumn(BreakpointMarks marks, Action<int> clickLine) : IGutterColumn
+{
+    public Breakpoints Model => marks.Model;
+    private string? selectedPath = "";
+    private EventHandler? changed;
+
+    internal void Select(string? path)
+    {
+        selectedPath = path;
+        changed?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>The line marked as the one stopped on in the source shown, or -1.</summary>
-    public int ExecutionLine => executionPath is not null && selectedPath is not null &&
-        Passenger.Core.PathNames.Same(executionPath, selectedPath) ? executionLine : -1;
+    public int ExecutionLine => marks.ExecutionPath is { } stopped && selectedPath is not null &&
+        Passenger.Core.PathNames.Same(stopped, selectedPath) ? marks.ExecutionLine : -1;
 
     internal LineBreakpoint? At(int line) => selectedPath == null ? null : Model.In(selectedPath).FirstOrDefault(p => p.Shown == line);
     internal void Set(string path, int line)
@@ -55,15 +77,21 @@ public sealed class BreakpointColumn(Action<int> clickLine) : IGutterColumn
         return true;
     }
 
-    internal void Reset()
+    /// <summary>The window's breakpoints changed, or the file shown did.</summary>
+    public event EventHandler? Changed
     {
-        Model.Flush();
-        selectedPath = executionPath = null;
-        executionLine = -1;
-        Bind(new());
+        add
+        {
+            changed += value;
+            marks.Changed += value;
+        }
+        remove
+        {
+            changed -= value;
+            marks.Changed -= value;
+        }
     }
 
-    public event EventHandler? Changed;
     public bool IsMarked(int line) => At(line) != null;
 
     internal void Toggle(int line)
@@ -75,15 +103,7 @@ public sealed class BreakpointColumn(Action<int> clickLine) : IGutterColumn
 
     public double Width(GutterFont font) => font.LineHeight;
 
-    public void Draw(GutterFrame frame) => Draw(frame, LinesOf(selectedPath), ExecutionLine);
-
-    /// <summary>The breakpoints and the stopped-on line of the file a split's editor shows while another split has the
-    /// keys, drawn as this column draws the file shown (a press passes: the split takes the keys first).</summary>
-    internal IGutterColumn Of(Func<string?> path) => new Resting(this, path);
-
-    private IEnumerable<LineBreakpoint> LinesOf(string? path) => path == null ? [] : Model.In(path);
-
-    private int ExecutionIn(string? path) => executionPath is not null && path is not null && Passenger.Core.PathNames.Same(executionPath, path) ? executionLine : -1;
+    public void Draw(GutterFrame frame) => Draw(frame, selectedPath == null ? [] : Model.In(selectedPath), ExecutionLine);
 
     private static void Draw(GutterFrame frame, IEnumerable<LineBreakpoint> lines, int execution)
     {
@@ -134,10 +154,10 @@ public sealed class BreakpointColumn(Action<int> clickLine) : IGutterColumn
     }
 
     /// <summary>The breakpoints' lines washed red, and the line the debugger stopped on blue over them, as IntelliJ shows them.</summary>
-    public void Tint(LineTints tints) => Tint(tints, LinesOf(selectedPath), ExecutionLine);
-
-    private static void Tint(LineTints tints, IEnumerable<LineBreakpoint> lines, int execution)
+    public void Tint(LineTints tints)
     {
+        IEnumerable<LineBreakpoint> lines = selectedPath == null ? [] : Model.In(selectedPath);
+        int execution = ExecutionLine;
         foreach (int line in lines.Where(p => p.Enabled && !p.Muted).Select(p => p.Shown))
         {
             if (line >= tints.First && line <= tints.Last) tints.Line(line, tints.Brush(TokenKeys.Editor_BreakpointLine));
@@ -149,7 +169,7 @@ public sealed class BreakpointColumn(Action<int> clickLine) : IGutterColumn
     {
         if (press.OnStrip && At(press.Click.Line) is { } point)
         {
-            if (press.Click.Context) { Edit?.Invoke(point); return GutterAnswer.Taken; }
+            if (press.Click.Context) { marks.Edit?.Invoke(point); return GutterAnswer.Taken; }
             if (press.Click.Modifiers.HasFlag(KeyModifiers.Control))
             {
                 point.Enabled = !point.Enabled;
@@ -163,23 +183,5 @@ public sealed class BreakpointColumn(Action<int> clickLine) : IGutterColumn
 
         clickLine(press.Click.Line);
         return GutterAnswer.Taken;
-    }
-
-    /// <summary>One file's breakpoints, followed as the column's change.</summary>
-    private sealed class Resting(BreakpointColumn column, Func<string?> path) : IGutterColumn
-    {
-        public event EventHandler? Changed
-        {
-            add => column.Changed += value;
-            remove => column.Changed -= value;
-        }
-
-        public double Width(GutterFont font) => font.LineHeight;
-
-        public void Draw(GutterFrame frame) => BreakpointColumn.Draw(frame, column.LinesOf(path()), column.ExecutionIn(path()));
-
-        public void Tint(LineTints tints) => BreakpointColumn.Tint(tints, column.LinesOf(path()), column.ExecutionIn(path()));
-
-        public GutterAnswer Press(GutterPress press) => GutterAnswer.Passed;
     }
 }

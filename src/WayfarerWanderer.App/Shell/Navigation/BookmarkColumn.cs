@@ -7,7 +7,7 @@ using Passenger.Editor;
 namespace WayfarerWanderer.App.Shell.Navigation;
 
 /// <summary>The gutter's bookmarks, left of the line numbers: a ribbon on each line the editor's decorations bookmark, a
-/// numbered one's digit in its place, read for the lines on screen. A press on it is the gutter's. A resting split's editor
+/// numbered one's digit in its place, read for the lines on screen. A press on it is the gutter's. Each split's editor
 /// has one of its own, reading the same decorations, which every editor of a file shares. The light bulb of fixes at the
 /// caret's line stands over its strip.</summary>
 public sealed class BookmarkColumn(CodeEditor editor) : IGutterColumn

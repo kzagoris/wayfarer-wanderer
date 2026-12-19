@@ -605,8 +605,10 @@ public sealed class RegionsAndRelatedTests : IDisposable
         }
     }
 
-    [AvaloniaFact]
-    public async Task GoToTestDropsALateAnswerWhenAnotherFileIsShown()
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GoToTestDropsALateAnswerWhenTheFileOrSplitChanges(bool split)
     {
         EditorWindow window = await OpenWindowAsync(folderA);
         try
@@ -626,11 +628,18 @@ public sealed class RegionsAndRelatedTests : IDisposable
             Assert.Null(window.Actions.Registry.Run(A.GoToTest));
             await Until(() => entered.Task.IsCompleted, "the by-name scan to be held");
             Assert.NotNull(window.LastGoToTest);
-            window.OpenSource(other);
+            if (split)
+            {
+                Assert.True(window.RunFromMenu(A.SplitRight));
+            }
+            else
+            {
+                window.OpenSource(other);
+            }
             gate.SetResult();
             await window.LastGoToTest!.WaitAsync(TestContext.Current.CancellationToken);
             Pump();
-            Assert.True(PathNames.Same(window.SourcePath ?? "", other));
+            Assert.True(PathNames.Same(window.SourcePath ?? "", split ? main : other));
         }
         finally
         {

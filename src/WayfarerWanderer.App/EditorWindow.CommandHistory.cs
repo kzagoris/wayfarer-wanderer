@@ -378,9 +378,9 @@ public sealed partial class EditorWindow
             {
                 return false;
             }
-            if (ReferenceEquals(Editor.Document, doc.Text))
+            if (EditorShowing(doc.Text) is { } showing)
             {
-                Editor.TryExecute(again ? Passenger.Editor.EditorActions.Redo : Passenger.Editor.EditorActions.Undo);
+                showing.TryExecute(again ? Passenger.Editor.EditorActions.Redo : Passenger.Editor.EditorActions.Undo);
             }
             else if (again)
             {
@@ -436,9 +436,9 @@ public sealed partial class EditorWindow
                 {
                     if (put.Stepped)
                     {
-                        if (ReferenceEquals(Editor.Document, doc.Text))
+                        if (EditorShowing(doc.Text) is { } showing)
                         {
-                            Editor.TryExecute(redo ? Passenger.Editor.EditorActions.Undo : Passenger.Editor.EditorActions.Redo);
+                            showing.TryExecute(redo ? Passenger.Editor.EditorActions.Undo : Passenger.Editor.EditorActions.Redo);
                         }
                         else if (redo)
                         {

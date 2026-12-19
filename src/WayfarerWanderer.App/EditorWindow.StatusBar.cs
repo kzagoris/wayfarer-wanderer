@@ -166,14 +166,14 @@ public sealed partial class EditorWindow
         encodingButton.Click += (_, _) => Actions.TryExecute(A.FileEncoding);
         indentButton.Click += (_, _) => Actions.TryExecute(A.FileIndentation);
         readOnlyButton.Click += (_, _) => IdeErrors.Observe(MakeWritableAsync());
-        Editor.SelectionChanged += (_, _) =>
+        CaretsMoved += () =>
         {
             ShowCaret();
-        ShowProblemsWidget();
+            ShowProblemsWidget();
             ShowBreadcrumbs();
             StructureFollowCaret();
         };
-        Editor.AddHandler(CodeEditor.TypingRefusedEvent, (_, _) => StatusText = Editor.ReadOnlyWhy?.Shown);
+        splits.ForEachEditor(editor => editor.AddHandler(CodeEditor.TypingRefusedEvent, (_, _) => StatusText = editor.ReadOnlyWhy?.Shown));
         Actions.Registry.Work.Changed += (_, change) =>
         {
             statusWorking.IsVisible = Actions.Registry.Work.Latest is not null;
@@ -192,23 +192,7 @@ public sealed partial class EditorWindow
     private void FileOpened(OpenDocument document)
     {
         document.Text.IsReadOnly = document.IsReleaseNotes || FileText.IsReadOnly(document.Path);
-        document.StorageChanged += (_, _) =>
-        {
-            if (ShownFile == document)
-            {
-                FileShown();
-            }
-            RefreshSplitGuides();
-        };
-
-        void RefreshSplitGuides()
-        {
-            foreach (CodeEditor resting in RestingEditors.Where(r => ReferenceEquals(r.Document, document.Document)))
-            {
-                resting.SetGuideSource(LanguageOf.ForPath(document.Path).Blocks, document.Conventions["max_line_length"]);
-            }
-        }
-        document.PathChanged += (_, _) => RefreshSplitGuides();
+        document.StorageChanged += (_, _) => FollowInGroups(document);
         document.WriteFailed += (_, why) => StatusText = why;
         // An .editorconfig saved here: every open file reads what it says again.
         document.Saved += (_, _) =>
@@ -238,19 +222,12 @@ public sealed partial class EditorWindow
             FileIndent indent = document.Indentation;
             indentText.Text = indent.Shown;
             ToolTip.SetTip(indentButton, indent.Tip(LanguageOf.ForPath(document.Path).Name));
-            Editor.Indent = indent.Options;
-            Editor.SetGuideSource(LanguageOf.ForPath(document.Path).Blocks, document.Conventions["max_line_length"]);
-            Editor.IsReadOnly = document.IsReadOnly;
-            Editor.ReadOnlyWhy = document.IsReadOnly ? $"{document.Name} is read-only: click the lock in the status bar to make it writable" : null;
         }
         else
         {
             indentText.Text = string.Empty;
-            Editor.SetGuideSource(BlockReading.None, null);
-            Editor.IsReadOnly = false;
-            Editor.ReadOnlyWhy = null;
         }
-        FollowFindBar();
+        FollowStorage(splits.Active);
         readOnlyButton.IsVisible = document?.IsReadOnly == true;
         ToolTip.SetTip(readOnlyButton, document is { IsReadOnly: true } ? $"{document.Name} is read-only. Click to make it writable" : null);
         shownCaret = default;
@@ -268,6 +245,27 @@ public sealed partial class EditorWindow
         LightBulbFollowFile();
         DiagnosticsFollowFile();
         RunMarksFollowFile();
+    }
+
+    /// <summary>A group's editor indents as its file does, with its guides, and keeps from changes one that is read-only, as
+    /// the find bar over it does.</summary>
+    private void FollowStorage(Shell.Editors.EditorGroup group)
+    {
+        CodeEditor editor = group.Editor;
+        if (FileIn(group) is { } document)
+        {
+            editor.Indent = document.Indentation.Options;
+            editor.SetGuideSource(LanguageOf.ForPath(document.Path).Blocks, document.Conventions["max_line_length"]);
+            editor.IsReadOnly = document.IsReadOnly;
+            editor.ReadOnlyWhy = document.IsReadOnly ? $"{document.Name} is read-only: click the lock in the status bar to make it writable" : null;
+        }
+        else
+        {
+            editor.SetGuideSource(BlockReading.None, null);
+            editor.IsReadOnly = false;
+            editor.ReadOnlyWhy = null;
+        }
+        FollowFindBar(group);
     }
 
     /// <summary>The caret's line and column, the carets there are, or what is selected; nothing with no file shown.</summary>
@@ -410,7 +408,7 @@ public sealed partial class EditorWindow
         }
         document.Text.IsReadOnly = FileText.IsReadOnly(document.Path);
         StatusText = document.IsReadOnly ? $"{document.Name} is still read-only" : $"{document.Name} is writable now";
-        FileShown();
+        FollowInGroups(document);
     }
 
     /// <summary>The status bar's count of notices whose card was closed while what they tell of still holds; a click shows

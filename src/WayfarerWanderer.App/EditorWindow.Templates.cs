@@ -40,7 +40,7 @@ public sealed partial class EditorWindow
                 : null,
             Words = ["Surround"],
         });
-        Editor.AddHandler(KeyDownEvent, OnTemplateTab, RoutingStrategies.Tunnel);
+        splits.ForEachEditor(editor => editor.AddHandler(KeyDownEvent, OnTemplateTab, RoutingStrategies.Tunnel));
     }
 
     /// <summary>Tab after a live template's shortcut, or after a postfix template's name following its

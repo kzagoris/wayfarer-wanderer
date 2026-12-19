@@ -177,7 +177,7 @@ public sealed partial class EditorWindow
     /// <summary>The caret moved off the lines typed on, or out of the block typed in: what waited there shows, as typing
     /// elsewhere has paused. When the move is part of a caret edit (e.g. Enter splitting <c>{}</c>), syncs the held lines
     /// to where the carets landed instead of cancelling the hold.</summary>
-    private void AddEditedLineHold() => Editor.SelectionChanged += (_, _) =>
+    private void AddEditedLineHold() => CaretsMoved += () =>
     {
         if (Editor.IsEditingAtCarets)
         {

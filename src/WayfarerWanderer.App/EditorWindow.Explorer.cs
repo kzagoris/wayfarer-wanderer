@@ -869,17 +869,13 @@ public sealed partial class EditorWindow
         string? PostForgetSourcePath,
         int? PostForgetSourceVersion,
         IReadOnlyList<string> PostForgetActiveGroupTabs,
-        IReadOnlyList<(WeakReference<Shell.Editors.EditorGroup> Group, string? ActivePath)> PostForgetRestingActives);
+        IReadOnlyList<(WeakReference<Shell.Editors.EditorGroup> Group, string? ActivePath)> PostForgetOtherActives);
 
     private IReadOnlyList<ClosedCarryTab> SnapshotCarryTabs(string path)
     {
-        splits.Active.Tabs.Keep(Editor);
         foreach (Shell.Editors.EditorGroup group in splits.Groups)
         {
-            if (group != splits.Active && group.Resting is { } resting)
-            {
-                group.Tabs.Keep(resting);
-            }
+            group.Tabs.Keep(group.Editor);
         }
         string full = Path.GetFullPath(path);
         List<ClosedCarryTab> snapshot = [];
@@ -909,16 +905,16 @@ public sealed partial class EditorWindow
             ? activeDoc.Document.Version
             : null;
         List<string> activeGroupTabs = [.. splits.Active.Tabs.Tabs.Select(t => t.Document.Path)];
-        List<(WeakReference<Shell.Editors.EditorGroup> Group, string? ActivePath)> restingActives = [];
+        List<(WeakReference<Shell.Editors.EditorGroup> Group, string? ActivePath)> otherActives = [];
         foreach (Shell.Editors.EditorGroup group in splits.Groups)
         {
             if (group != splits.Active)
             {
-                restingActives.Add((new WeakReference<Shell.Editors.EditorGroup>(group), group.Tabs.Active?.Path));
+                otherActives.Add((new WeakReference<Shell.Editors.EditorGroup>(group), group.Tabs.Active?.Path));
             }
         }
         return new CarryTabState(closed, new WeakReference<Shell.Editors.EditorGroup>(splits.Active),
-            SourcePath, sourceVersion, activeGroupTabs, restingActives);
+            SourcePath, sourceVersion, activeGroupTabs, otherActives);
     }
 
     private void RestoreCarryTabs(CarryTabState state)
@@ -935,7 +931,7 @@ public sealed partial class EditorWindow
         HashSet<string> openedDuringCarry = new(documents.Keys.Where(path => HasTab(documents[path])), PathNames.Comparer);
         ClosedCarryTab? toActivate = null;
         ClosedCarryTab? firstRestoredInActive = null;
-        List<(Shell.Editors.EditorGroup Group, Shell.Workspace.OpenDocument Document)> restingToShow = [];
+        List<(Shell.Editors.EditorGroup Group, Shell.Workspace.OpenDocument Document)> othersToShow = [];
 
         foreach (ClosedCarryTab tab in state.Tabs)
         {
@@ -983,17 +979,17 @@ public sealed partial class EditorWindow
             {
                 toActivate = tab;
             }
-            if (targetGroup != splits.Active && tab.WasGroupActive && RestingActiveUnchanged(state.PostForgetRestingActives, targetGroup))
+            if (targetGroup != splits.Active && tab.WasGroupActive && OtherActiveUnchanged(state.PostForgetOtherActives, targetGroup))
             {
-                restingToShow.Add((targetGroup, doc));
+                othersToShow.Add((targetGroup, doc));
             }
         }
 
-        foreach ((Shell.Editors.EditorGroup group, Shell.Workspace.OpenDocument doc) in restingToShow)
+        foreach ((Shell.Editors.EditorGroup group, Shell.Workspace.OpenDocument doc) in othersToShow)
         {
             if (splits.Groups.Contains(group) && group != splits.Active && group.Tabs.Has(doc))
             {
-                ShowResting(group, doc);
+                ShowIn(group, doc);
             }
         }
         if (!userIntervened && toActivate is not null)
@@ -1039,7 +1035,7 @@ public sealed partial class EditorWindow
             return true;
         }
 
-        static bool RestingActiveUnchanged(IReadOnlyList<(WeakReference<Shell.Editors.EditorGroup> Group, string? ActivePath)> actives,
+        static bool OtherActiveUnchanged(IReadOnlyList<(WeakReference<Shell.Editors.EditorGroup> Group, string? ActivePath)> actives,
             Shell.Editors.EditorGroup group)
         {
             foreach ((WeakReference<Shell.Editors.EditorGroup> weak, string? expected) in actives)
@@ -1547,7 +1543,16 @@ public sealed partial class EditorWindow
                 SourcePath = now;
                 Title = $"Wayfarer Wanderer - {now}";
             }
+            foreach (Shell.Editors.EditorGroup group in splits.Groups.Where(g => g.Tabs.Active?.Path == now))
+            {
+                group.Breakpoints.Select(now);
+                if (group != splits.Active)
+                {
+                    FollowInBack(group);
+                }
+            }
         }
+        DesignersFollowFile();
         // Its bookmarks, its folds and its Local History follow it.
         Session?.Bookmarks.Move(from, to);
         KeptFolds.Move(from, to);
@@ -1569,7 +1574,7 @@ public sealed partial class EditorWindow
             {
                 gone.Add(closed);
                 heldFiles.Remove(closed);
-                TakeFromRestingGroups(closed);
+                TakeFromOtherGroups(closed);
                 Shell.Workspace.OpenDocument? candidate = EditorTabs.Remove(closed);
                 if (wasShown)
                 {

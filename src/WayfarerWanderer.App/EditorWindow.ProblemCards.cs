@@ -27,7 +27,7 @@ public sealed partial class EditorWindow
             WhyNot = _ => SourcePath is null || !Editor.IsVisible ? "No file is open" : null,
             Words = ["Previous Problem", "Previous Error", "Previous Warning", "Diagnostics"],
         });
-        Editor.SelectionChanged += (_, _) =>
+        CaretsMoved += () =>
         {
             if (problemCaret is { } at && Editor.Selections.Primary.Caret != at)
             {

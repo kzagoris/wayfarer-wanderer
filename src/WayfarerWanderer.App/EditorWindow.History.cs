@@ -6,6 +6,7 @@
 using System.Globalization;
 using Avalonia.Controls;
 using Passenger.Core;
+using Passenger.Editor;
 using Passenger.Text;
 using Passenger.Vcs;
 using WayfarerWanderer.App.Shell;
@@ -149,8 +150,9 @@ public sealed partial class EditorWindow
     private async Task<GitLogView?> ShowSelectionHistoryAsync(string path, int first, int last, TextSnapshot? text, Selection? chosen)
     {
         var asked = Asked();
+        CodeEditor editor = Editor;
         bool Unchanged() => StillAsked(asked) && (text is null || ReferenceEquals(TextHeld(path), text))
-            && (chosen is not { } was || (Editor.Selections.Primary.Anchor, Editor.Selections.Primary.Caret) == (was.Anchor, was.Caret));
+            && (chosen is not { } was || ReferenceEquals(Editor, editor) && (Editor.Selections.Primary.Anchor, Editor.Selections.Primary.Caret) == (was.Anchor, was.Caret));
         if (await ScopeOrSayAsync(path, (first, last), text, Unchanged) is not { } scope || !Unchanged())
         {
             return null;

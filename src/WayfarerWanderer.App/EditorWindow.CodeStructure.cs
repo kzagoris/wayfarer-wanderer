@@ -176,9 +176,10 @@ public sealed partial class EditorWindow
     /// one chosen from a list at the caret, innermost first.</summary>
     private void UnwrapAtCaret()
     {
-        TextDocument document = Editor.Document;
+        CodeEditor editor = Editor;
+        TextDocument document = editor.Document;
         TextSnapshot snapshot = document.Snapshot;
-        int caret = Editor.Selections.Primary.Caret;
+        int caret = editor.Selections.Primary.Caret;
         IReadOnlyList<CodeStructure.UnwrapChoice> choices = CodeStructure.UnwrapChoices(ShownText, caret, Semicolons, KotlinFile);
         if (choices.Count == 0)
         {
@@ -187,7 +188,7 @@ public sealed partial class EditorWindow
         }
         void Take(CodeStructure.UnwrapChoice choice)
         {
-            if (!ReferenceEquals(Editor.Document, document) || !ReferenceEquals(document.Snapshot, snapshot))
+            if (!Shows(editor, document) || !ReferenceEquals(document.Snapshot, snapshot))
             {
                 return;
             }
@@ -218,8 +219,9 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        TextSnapshot snapshot = Editor.Document.Snapshot;
-        List<(int First, int Last)> runs = TextEditing.TouchedRuns(snapshot, Editor.Selections);
+        CodeEditor editor = Editor;
+        TextSnapshot snapshot = editor.Document.Snapshot;
+        List<(int First, int Last)> runs = TextEditing.TouchedRuns(snapshot, editor.Selections);
         if (runs.Count == 0)
         {
             return;
@@ -249,7 +251,7 @@ public sealed partial class EditorWindow
                         await AskFormatAsync(path, language, document, within, options, semanticLifetime.Token);
                     using (asked)
                     {
-                        if (SourcePath != path || !ReferenceEquals(Editor.Document, document))
+                        if (SourcePath != path || !Shows(editor, document))
                         {
                             StatusText = was;
                             return;
@@ -273,7 +275,7 @@ public sealed partial class EditorWindow
                         StatusText = error is NotSupportedException ? error.Message : $"Auto-Indent Lines failed: {error.Message}";
                         return;
                     }
-                    if (SourcePath != path || !ReferenceEquals(Editor.Document, document))
+                    if (SourcePath != path || !Shows(editor, document))
                     {
                         StatusText = was;
                         return;
@@ -417,6 +419,8 @@ public sealed partial class EditorWindow
         {
             return;
         }
+        var editor = Editor;
+        var document = editor.Document;
         string? found = ExistingTestPartners(path).FirstOrDefault();
         if (found is null)
         {
@@ -425,7 +429,7 @@ public sealed partial class EditorWindow
                 await gate();
             }
             found = (await BackgroundWork.Run(() => TestPartnersByName(path))).FirstOrDefault();
-            if (SourcePath != path)
+            if (SourcePath != path || !Shows(editor, document))
             {
                 // Another file is shown now: the partner was for the one it was asked on.
                 return;

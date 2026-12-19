@@ -95,7 +95,8 @@ public sealed partial class EditorWindow
             {
                 return;
             }
-            TextDocument document = Editor.Document;
+            CodeEditor editor = Editor;
+            TextDocument document = editor.Document;
             string text = document.Snapshot.ToString();
             int caret = Editor.Selections.Primary.Caret;
             if (assist.Spot(text, caret) is not { } spot)
@@ -109,7 +110,7 @@ public sealed partial class EditorWindow
             IReadOnlyList<AssistItem> items = await assist.ItemsAsync(path, text, caret, token);
             token.ThrowIfCancellationRequested();
             // The answer is for the spot asked about; typing that grew it keeps it, anything else drops it.
-            if (SourcePath != path || !ReferenceEquals(Editor.Document, document)
+            if (SourcePath != path || !Shows(editor, document)
                 || assist.Spot(document.Snapshot.ToString(), Editor.Selections.Primary.Caret)?.Start != spot.Start)
             {
                 return;

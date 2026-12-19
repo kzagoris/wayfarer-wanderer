@@ -23,11 +23,6 @@ namespace WayfarerWanderer.App;
 /// asked.</summary>
 public sealed partial class EditorWindow
 {
-    private readonly ContentControl releaseNotesHost = new() { IsVisible = false };
-
-    /// <summary>The document whose release notes view is currently hosted in <see cref="releaseNotesHost"/>.</summary>
-    private OpenDocument? hostedReleaseNotes;
-
     /// <summary>The notes the window shows: this build's, by the version it is, unless others are given (a test's), whose
     /// folder's files are then shown as notes (<see cref="ReleaseNotes.Give"/>).</summary>
     public ReleaseNotes Notes
@@ -53,7 +48,7 @@ public sealed partial class EditorWindow
     private Task<string?>? showingWhatsNew;
 
     /// <summary>The rendered What's New page while its tab is shown, else null.</summary>
-    public ReleaseNotesView? WhatsNewShown => releaseNotesHost.IsVisible ? releaseNotesHost.Content as ReleaseNotesView : null;
+    public ReleaseNotesView? WhatsNewShown => splits.Active.ReleaseNotes is { IsVisible: true } host ? host.Content as ReleaseNotesView : null;
 
     private void AddWhatsNew()
     {
@@ -84,26 +79,26 @@ public sealed partial class EditorWindow
         return new ReleaseNotesView(notes, text, BrowseReleaseNotes);
     }
 
-    /// <summary>Shows a release notes document rendered in the editor's place, hiding the text editor.</summary>
-    private void ShowReleaseNotes(OpenDocument document)
+    /// <summary>Shows a release notes document rendered in a group's editor's place, hiding the text editor.</summary>
+    private void ShowReleaseNotes(EditorGroup group, OpenDocument document)
     {
-        Editor.IsVisible = false;
-        Editor.Document = new TextDocument();
-        Editor.Highlighter = null;
-        if (hostedReleaseNotes != document || releaseNotesHost.Content is not ReleaseNotesView)
+        group.Editor.IsVisible = false;
+        group.Editor.Document = new TextDocument();
+        group.Editor.Highlighter = null;
+        if (group.NotesShown != document)
         {
-            releaseNotesHost.Content = CreateReleaseNotesView(document);
-            hostedReleaseNotes = document;
+            group.ReleaseNotes.Content = CreateReleaseNotesView(document);
+            group.NotesShown = document;
         }
-        releaseNotesHost.IsVisible = true;
+        group.ReleaseNotes.IsVisible = true;
     }
 
-    /// <summary>Hides any release notes page in the editor's place.</summary>
-    private void HideReleaseNotes()
+    /// <summary>Hides any release notes page in a group's editor's place.</summary>
+    private static void HideReleaseNotes(EditorGroup group)
     {
-        releaseNotesHost.IsVisible = false;
-        releaseNotesHost.Content = null;
-        hostedReleaseNotes = null;
+        group.ReleaseNotes.IsVisible = false;
+        group.ReleaseNotes.Content = null;
+        group.NotesShown = null;
     }
 
     /// <summary>Gives focus to what shows the active tab: the rendered release notes page when one is shown, else the editor.</summary>

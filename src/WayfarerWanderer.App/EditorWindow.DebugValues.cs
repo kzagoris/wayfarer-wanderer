@@ -16,7 +16,12 @@ namespace WayfarerWanderer.App;
 /// the lines of the stopped method.</summary>
 public sealed partial class EditorWindow
 {
-    private ValueCard? valueCard;
+    private ValueCard? valueCard
+    {
+        get => Cards.Value;
+        set => Cards.Value = value;
+    }
+
     private TextDocument? annotated;
 
     /// <summary>The values each method's frame showed at the last stop in it, and those that stop's step changed, by the
@@ -50,19 +55,30 @@ public sealed partial class EditorWindow
     private void FollowDebugValues()
     {
         // A hint's own card says what is under the pointer on a hint (EditorWindow.HintCard).
-        Editor.Hovered += (_, e) =>
+        splits.ForEachEditor(editor =>
         {
-            if (e.Hint is null) UnawaitedWork.Observe(HoverValueAsync(e.Offset));
-        };
-        Editor.HoverEnded += (_, _) =>
-        {
-            int hover = ++hovers;
-            // A moment to reach the card from the word.
-            DispatcherTimer.RunOnce(() =>
+            editor.Hovered += (_, e) =>
             {
-                if (hover == hovers && valueCard is { IsOpen: true, IsSticky: false, IsPointerOver: false }) valueCard.Close();
-            }, TimeSpan.FromMilliseconds(400));
-        };
+                if (editor == Editor && e.Hint is null) UnawaitedWork.Observe(HoverValueAsync(e.Offset));
+            };
+            editor.HoverEnded += (_, _) =>
+            {
+                if (editor != Editor) return;
+                int hover = ++hovers;
+                // A moment to reach the card from the word.
+                DispatcherTimer.RunOnce(() =>
+                {
+                    if (hover == hovers && valueCard is { IsOpen: true, IsSticky: false, IsPointerOver: false }) valueCard.Close();
+                }, TimeSpan.FromMilliseconds(400));
+            };
+        });
+    }
+
+    /// <summary>The value card gone, with any value a hover still waits for.</summary>
+    private void CloseValueCard()
+    {
+        hovers++;
+        valueCard?.Close();
     }
 
     private void AddDebugValueActions()
@@ -125,8 +141,9 @@ public sealed partial class EditorWindow
     private async Task QuickEvaluateAsync()
     {
         if (DebugTool.Session is not { } session || DebugTool.SelectedFrame is not { } frame || ExpressionAtCaret() is not { } expression) return;
-        TextSnapshot text = Editor.Document.Snapshot;
-        Selection primary = Editor.Selections.Primary;
+        CodeEditor editor = Editor;
+        TextSnapshot text = editor.Document.Snapshot;
+        Selection primary = editor.Selections.Primary;
         int start = primary.IsEmpty ? Math.Max(0, JavaDebugText.ExpressionStart(text, primary.Caret)) : primary.Start;
         JvmDebugVariable value;
         try
@@ -137,7 +154,7 @@ public sealed partial class EditorWindow
         {
             value = new JvmDebugVariable(expression, $"Cannot evaluate: {error.Message}", "", 0);
         }
-        if (Editor.Document.Snapshot != text || DebugTool.SelectedFrame != frame) return;
+        if (editor != Editor || editor.Document.Snapshot != text || DebugTool.SelectedFrame != frame) return;
         ShowValue(session, expression, value, start, sticky: true);
     }
 

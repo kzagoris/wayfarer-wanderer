@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Passenger.Editor;
 using Passenger.Text;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.Jvm;
@@ -31,7 +32,7 @@ public sealed partial class EditorWindow
             WhyNot = _ => WhyNotShrinkSelection(),
             Words = ["Contract Selection", "Shrink Word"],
         });
-        Editor.SelectionChanged += (_, _) =>
+        CaretsMoved += () =>
         {
             if (!applyingSelectionStep)
             {
@@ -104,7 +105,8 @@ public sealed partial class EditorWindow
         {
             SelectionFollowFile();
             SyncSelectionHistory();
-            TextDocument document = Editor.Document;
+            CodeEditor editor = Editor;
+            TextDocument document = editor.Document;
             TextSnapshot snapshot = document.Snapshot;
             SelectionSet before = Editor.Selections;
             IReadOnlyList<JvmSelectionRange?>? ranges = null;
@@ -124,7 +126,7 @@ public sealed partial class EditorWindow
                     ranges = null;
                 }
             }
-            if (!ReferenceEquals(Editor.Document, document) || !ReferenceEquals(document.Snapshot, snapshot)
+            if (!Shows(editor, document) || !ReferenceEquals(document.Snapshot, snapshot)
                 || !Editor.Selections.SameAs(before))
             {
                 return;

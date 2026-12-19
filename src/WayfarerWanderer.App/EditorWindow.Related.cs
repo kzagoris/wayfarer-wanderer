@@ -62,10 +62,12 @@ public sealed partial class EditorWindow
             StatusText = "No file is open";
             return;
         }
+        var editor = Editor;
+        var document = editor.Document;
         string path = shown.Path;
         string text = shown.Text.Snapshot.ToString();
         (IReadOnlyList<string> partners, string? none) = await RelatedPartnersAsync(path, text);
-        if (SourcePath != path)
+        if (SourcePath != path || !Shows(editor, document))
         {
             // Another file is shown now: the partners were for the one it was asked on.
             return;
@@ -83,7 +85,7 @@ public sealed partial class EditorWindow
         RelatedPopup popup = new(partners, Session?.Root);
         ShowSearch(popup, popup, chosen =>
         {
-            if (chosen is not null)
+            if (chosen is not null && Shows(editor, document))
             {
                 NavigateTo(chosen, new TextPosition(0, 0));
             }

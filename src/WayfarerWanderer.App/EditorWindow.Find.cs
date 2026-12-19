@@ -20,8 +20,8 @@ namespace WayfarerWanderer.App;
 /// its scrollback and screen; Replace greys there, saying why.</summary>
 public sealed partial class EditorWindow
 {
-    /// <summary>The bar over the editor.</summary>
-    public FindBar FindBar { get; } = new();
+    /// <summary>The bar over the editor worked in.</summary>
+    public FindBar FindBar => splits.Active.FindBar;
 
     /// <summary>Every action whose keys are Find's, wherever they are pressed: routed to the view with the keys
     /// (a tool window's filter, a console, a diff's side, else the editor).</summary>
@@ -112,15 +112,14 @@ public sealed partial class EditorWindow
         }, RoutingStrategies.Bubble, handledEventsToo: true);
 
         // Escape with nothing of the editor's own to do (no popup, no extra carets) closes the bar over it.
-        Editor.AddHandler(KeyDownEvent, (_, e) =>
+        splits.ForEachGroup(group => group.Editor.AddHandler(KeyDownEvent, (_, e) =>
         {
-            if (!e.Handled && FindBar.IsVisible && keys.ActionFor(new Shortcut(Keystroke.From(e))) == Passenger.Editor.EditorActions.Escape)
+            if (!e.Handled && group.FindBar.IsVisible && keys.ActionFor(new Shortcut(Keystroke.From(e))) == Passenger.Editor.EditorActions.Escape)
             {
-                FindBar.Close();
+                group.FindBar.Close();
                 e.Handled = true;
             }
-        }, RoutingStrategies.Bubble);
-
+        }, RoutingStrategies.Bubble));
     }
 
     /// <summary>What last had the keys outside a menu.</summary>
@@ -215,7 +214,7 @@ public sealed partial class EditorWindow
     {
         if (FindBar.Attached != Editor.Document)
         {
-            FollowFindBar();
+            FollowFindBar(splits.Active);
         }
         return FindBar;
     }
@@ -223,16 +222,18 @@ public sealed partial class EditorWindow
     /// <summary>Why the bar finds in nothing: no file is shown.</summary>
     private string? WhyNoFindBar() => Editor.IsVisible ? null : Refusals.NoFile;
 
-    /// <summary>The bar follows the file shown, its replace row greyed where the file is read-only; with none shown it closes.</summary>
-    private void FollowFindBar()
+    /// <summary>A group's bar follows the file its editor shows, its replace row greyed where the file is read-only; with none
+    /// shown it closes.</summary>
+    private static void FollowFindBar(EditorGroup group)
     {
-        if (Editor.IsVisible)
+        CodeEditor editor = group.Editor;
+        if (editor.IsVisible)
         {
-            FindBar.Attach(Editor, Editor.IsReadOnly ? Editor.ReadOnlyWhy?.Shown ?? "The file is read-only" : null);
+            group.FindBar.Attach(editor, editor.IsReadOnly ? editor.ReadOnlyWhy?.Shown ?? "The file is read-only" : null);
         }
         else
         {
-            FindBar.Detach();
+            group.FindBar.Detach();
         }
     }
 }

@@ -4,6 +4,7 @@ using Passenger.Editor;
 using WayfarerWanderer.App.Compose;
 using WayfarerWanderer.App.Previews;
 using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.App.Shell.Editors;
 using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App;
@@ -46,7 +47,7 @@ public sealed partial class EditorWindow
     public ComposePreviewPane ComposePreview { get; private set; } = null!;
 
     /// <summary>A Kotlin file's <c>Code | Split</c>, at the tab strip's end, where it has previews.</summary>
-    public Segments<ComposeViewMode> ComposeModes { get; } = new();
+    public Segments<ComposeViewMode> ComposeModes => splits.Active.Tools.ComposeModes;
 
     /// <summary>How Kotlin files with previews are shown in this window.</summary>
     public ComposeViewMode ComposeMode => composeMode;
@@ -61,20 +62,13 @@ public sealed partial class EditorWindow
         ComposePreviewModel.Changed += (_, _) => OutlineCaretPreview();
         ComposePreviewer.Replied += (_, reply) => ComposePreviewModel.Receive(reply);
         ComposePreviewer.Stopped += (_, why) => ComposePreviewModel.Stopped(why);
-        designerLayout.AddPreview(ComposePreview);
+        composeGroup.Layout.AddPreview(ComposePreview);
         composeBuild = new Debounce(ComposeBuildPause, () =>
         {
             BuildComposePreviews(composeBuildPath);
             return Task.CompletedTask;
         });
 
-        ComposeModes.Add(ComposeViewMode.Code, "Code", "ComposeCode");
-        ToolTip.SetTip(ComposeModes.Add(ComposeViewMode.Split, "Split", "ComposeSplit"), "The code beside its @Preview functions, drawn");
-        ComposeModes.Chosen += (_, mode) => ChooseComposeMode(mode);
-        ComposeModes.IsVisible = false;
-        EditorTabs.Tools.Children.Insert(EditorTabs.Tools.Children.IndexOf(FormModes) + 1, ComposeModes);
-
-        Editor.SelectionChanged += (_, _) => OutlineCaretPreview();
         Closed += (_, _) =>
         {
             composeBuild.Stop();
@@ -98,9 +92,22 @@ public sealed partial class EditorWindow
     /// <summary>Whether a path is a Kotlin file's.</summary>
     private static bool IsKotlin(string? path) => path is not null && Path.GetExtension(path).Equals(".kt", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Whether the file shown has top-level <c>@Preview</c> functions (or its previews already show).</summary>
-    private bool HasComposePreviews(string? path)
+    /// <summary>The Compose previews taken from the split that had them to another's surface.</summary>
+    private void HandComposePreviewTo(EditorGroup group)
     {
+        if (group == composeGroup)
+        {
+            return;
+        }
+        composeGroup.Layout.RemovePreview(ComposePreview);
+        composeGroup = group;
+        group.Layout.AddPreview(ComposePreview);
+    }
+
+    /// <summary>Whether a split's file has top-level <c>@Preview</c> functions (or its previews already show).</summary>
+    private bool HasComposePreviews(EditorGroup group)
+    {
+        string? path = DesignedPath(group);
         if (!IsKotlin(path))
         {
             return false;
@@ -109,25 +116,23 @@ public sealed partial class EditorWindow
         {
             return true;
         }
-        string text = Editor.Document.Snapshot.ToString();
+        string text = group.Editor.Document.Snapshot.ToString();
         return ComposePreviews.MayHavePreviews(text) && ComposePreviews.Scan(text, path!).Previews.Count > 0;
     }
 
-    /// <summary>The file shown changed: a Kotlin file's modes and previews follow it. <paramref name="shown"/> says whether
-    /// its previews are beside it now.</summary>
-    private void ComposeFollowsFile(string? path, bool previewed, bool shown)
+    /// <summary>The Compose previews follow the file of the split they stand in; null where no split shows them.</summary>
+    private void ComposeFollowsFile(EditorGroup? group)
     {
-        ComposeModes.IsVisible = previewed;
-        ComposeModes.Choice = composeMode;
-        ComposePreview.IsVisible = shown;
-        if (!shown)
+        ComposePreview.IsVisible = group is not null;
+        if (group is null)
         {
             ComposePreviewModel.Follow(null, null);
             ComposePreview.Outlined = null;
             return;
         }
+        string? path = DesignedPath(group);
         bool followed = ComposePreviewModel.Path == path;
-        ComposePreviewModel.Follow(Editor.Document, path);
+        ComposePreviewModel.Follow(group.Editor.Document, path);
         if (!followed)
         {
             ComposePreviewModel.DrawNow();
@@ -264,6 +269,7 @@ public sealed partial class EditorWindow
     /// <summary>A click on a card: the caret to its <c>@Preview</c>, the keys to the editor.</summary>
     private void GoToComposePreview(ComposePreviewCard card)
     {
+        WorkIn(composeGroup);
         Passenger.Text.TextSnapshot text = Editor.Document.Snapshot;
         Editor.GoTo(text.GetPosition(Math.Clamp(card.Preview.Start, 0, text.Length)));
         ComposePreview.Outlined = card;
@@ -273,10 +279,10 @@ public sealed partial class EditorWindow
     /// <summary>The card whose preview holds the caret is outlined.</summary>
     private void OutlineCaretPreview()
     {
-        if (ComposePreview is not { IsVisible: true } || ComposePreviewModel.Path != SourcePath)
+        if (ComposePreview is not { IsVisible: true } || ComposePreviewModel.Path != PathIn(composeGroup))
         {
             return;
         }
-        ComposePreview.Outlined = ComposePreviewModel.CardHolding(Editor.Selections.Primary.Caret);
+        ComposePreview.Outlined = ComposePreviewModel.CardHolding(composeGroup.Editor.Selections.Primary.Caret);
     }
 }

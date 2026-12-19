@@ -8,6 +8,7 @@ using Passenger.Text;
 using Passenger.Core;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Docking;
+using WayfarerWanderer.App.Shell.Editors;
 using WayfarerWanderer.App.Shell.Explorer;
 using WayfarerWanderer.App.Shell.State;
 using WayfarerWanderer.Jvm;
@@ -19,8 +20,16 @@ public sealed partial class EditorWindow : Window
     private int workspaceRequest;
     /// <summary>The keymap in force (Settings' Keymap page), which the editor and the window's actions follow.</summary>
     private Keymap keys = AppActions.Keymap();
-    public CodeEditor Editor { get; } = new();
-    public BreakpointColumn Breakpoints { get; }
+
+    /// <summary>The editor of the split worked in, one of its own for as long as the split stands: another as another split
+    /// is worked in, so what outlives a press, a key or an answer waited for keeps the editor it began with.</summary>
+    public CodeEditor Editor => splits.Active.Editor;
+
+    /// <summary>The breakpoints column of the split worked in.</summary>
+    public BreakpointColumn Breakpoints => splits.Active.Breakpoints;
+
+    /// <summary>The window's breakpoints, which every split's column draws.</summary>
+    private readonly BreakpointMarks breakpointMarks = new();
     public EditorActions Actions { get; }
     private BuildToolWindow? buildTool;
     private TestToolWindow? testsTool;
@@ -65,20 +74,18 @@ public sealed partial class EditorWindow : Window
     internal EditorWindow(TextDocument? document, Shell.Settings.SettingsStore? settings)
     {
         ownSettings = settings;
+        splits = new EditorSplits(NewGroup());
+        AddEditorHooks();
         Title = "Wayfarer Wanderer";
         Width = 860;
         Height = 540;
         Opened += (_, _) => placementOpened = true;
         AddLeaving();
         RestorePlacement();
-        Editor.Keymap = keys;
         if (document != null)
             Editor.Document = document;
         Editor.IsVisible = document != null;
 
-        Breakpoints = new BreakpointColumn(ToggleClickedLine);
-        RunMarks = new Testing.RunMarkColumn(ShownForRunMarks, OutcomeOfRunMark);
-        AddRunMarks();
         Actions = new EditorActions(() => Editor.IsVisible, ToggleCurrentBreakpoint,
             () => new ActionContext(Editor, FocusManager?.GetFocusedElement()), () => keys);
         AddGutter();
@@ -159,7 +166,7 @@ public sealed partial class EditorWindow : Window
         Closing += (_, _) => KeepPlacement();
         Closing += CloseSession;
         foldCapture.Tick += (_, _) => CapturePendingFolds();
-        Closed += (_, _) => Breakpoints.Model.Flush();
+        Closed += (_, _) => breakpointMarks.Model.Flush();
         Closed += (_, _) => IdeErrors.SayRepeats();
         Closed += (_, _) => foldCapture.Stop();
         Closed += (_, _) => ForgetAllLanguages();
@@ -315,7 +322,7 @@ public sealed partial class EditorWindow : Window
         }
         ForgetLeave();
         ResetSemanticSession();
-        Breakpoints.Reset();
+        ResetBreakpoints();
         jdkExceptions = null;
         ForgetPlaces();
         ResetOpenDocuments(keepReleaseNotes: previous is null);
@@ -334,13 +341,16 @@ public sealed partial class EditorWindow : Window
             TakePersonsLayout(state);
         }
         opened.KeepMarks(KeptStateRoot, HistoryKeeping);
-        Breakpoints.Bind(opened.Breakpoints);
+        breakpointMarks.Bind(opened.Breakpoints);
         BindBookmarks(opened);
         opened.TestOutcomesChanged += () =>
         {
             if (Session == opened)
             {
-                RunMarks.RefreshOutcomes();
+                foreach (EditorGroup group in splits.Groups)
+                {
+                    group.RunMarks.RefreshOutcomes();
+                }
             }
         };
         localHistoryView?.CloseAll();
@@ -713,13 +723,12 @@ public sealed partial class EditorWindow : Window
     private JvmModule? CurrentModule() => OpenFileModule() ?? Session?.Snapshot?.Modules.FirstOrDefault();
 
     /// <summary>The module the open file is in, the innermost where modules nest; null with no file open or outside them.</summary>
-    private JvmModule? OpenFileModule() =>
-        Session?.Snapshot is { } snapshot && SourcePath is { } path
-            ? snapshot.Modules
-                .Where(module => PathNames.IsUnder(path, module.Root))
-                .OrderByDescending(module => module.Root.Length)
-                .FirstOrDefault()
-            : null;
+    private JvmModule? OpenFileModule() => SourcePath is { } path ? ModuleOfFile(path) : null;
+
+    private JvmModule? ModuleOfFile(string path) => Session?.Snapshot?.Modules
+        .Where(module => PathNames.IsUnder(path, module.Root))
+        .OrderByDescending(module => module.Root.Length)
+        .FirstOrDefault();
 
     /// <summary>Run Tests: the test method or class at the caret, the Explorer's chosen file, package or module, a
     /// file's <c>main</c>, else the active module's tests (see <see cref="ResolveCaretTarget"/>).</summary>

@@ -61,9 +61,17 @@ public sealed partial class EditorWindow
     {
         usageCountsOn = SettingsKept.Value.ShowUsageCounts;
         signpostsAgain = new Debounce(SignpostDelay, SignpostsAsync);
-        Editor.ScrollChanged += (_, _) => SignpostsSoon();
-        Editor.FoldsToggled += (_, _) => SignpostsSoon();
-        Editor.RowAbovePressed += (_, press) => ActivateSignpost(press.Word, press.Line);
+        // A split not worked in scrolled or folded shows declarations that may be uncounted too.
+        splits.ForEachGroup(group =>
+        {
+            group.Editor.ScrollChanged += (_, _) => SignpostsSoon();
+            group.Editor.FoldsToggled += (_, _) => SignpostsSoon();
+            group.Editor.RowAbovePressed += (_, press) =>
+            {
+                WorkIn(group);
+                ActivateSignpost(press.Word, press.Line);
+            };
+        });
     }
 
     /// <summary>Whether usage counts over declarations show now.</summary>
@@ -339,17 +347,13 @@ public sealed partial class EditorWindow
 
     /// <summary>The declarations in or near what the editors showing the file show (twenty lines past
     /// either end, a folded line in none), nearest the caret kept in file order for their rows: every
-    /// split showing the file widens what is in sight, the resting splits' ranges with the worked-in one's.</summary>
+    /// split showing the file widens what is in sight.</summary>
     private List<SymbolRow> InSight(List<SymbolRow> declarations, TextDocument document)
     {
         List<(int First, int Last)> runs = [];
-        if (ReferenceEquals(Editor.Document, document))
+        foreach (Shell.Editors.EditorGroup group in splits.Groups.Where(g => ReferenceEquals(g.Editor.Document, document)))
         {
-            Editor.AddLinesShown(SignpostsBeyond, runs);
-        }
-        foreach (CodeEditor resting in RestingEditors.Where(r => ReferenceEquals(r.Document, document)))
-        {
-            resting.AddLinesShown(SignpostsBeyond, runs);
+            group.Editor.AddLinesShown(SignpostsBeyond, runs);
         }
         if (runs.Count == 0)
         {
@@ -357,12 +361,6 @@ public sealed partial class EditorWindow
         }
         return [.. declarations.Where(row => runs.Any(run => row.Position.Line >= run.First && row.Position.Line <= run.Last))];
     }
-
-    /// <summary>A resting split scrolled or folded: the declarations it now shows may be uncounted, so the
-    /// shown file's counts are asked for again once it rests (its editor unsubscribes as the split goes).</summary>
-    private void RestingViewChanged(object? sender, EventArgs e) => SignpostsSoon();
-
-    private void RestingFoldsChanged(object? sender, IReadOnlyList<FoldRegion> folds) => SignpostsSoon();
 
     /// <summary>Rows above the declarations in sight: each worded from its count where counted, saying
     /// nothing yet ("…") where its count is on its way, at its name's offset. A main the launcher starts has
@@ -426,7 +424,7 @@ public sealed partial class EditorWindow
         }
         if (SourcePath is null || !PathNames.Same(data.Path, SourcePath))
         {
-            // Pressed in a resting split showing another file: show its file first, as the press works in its group.
+            // A word of another file than the one shown: its file shown first.
             if (!File.Exists(data.Path))
             {
                 return;

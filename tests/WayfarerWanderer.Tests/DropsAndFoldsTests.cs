@@ -382,7 +382,7 @@ public sealed class DropsAndFoldsTests : IDisposable
     }
 
     [AvaloniaFact]
-    public async Task AFileDroppedOnARestingSplitOpensInThatSplit()
+    public async Task AFileDroppedOnAnotherSplitOpensInThatSplit()
     {
         string main = Write("Main.java", "class Main {\n    void run() {\n    }\n}\n");
         string service = Write("Service.java", "class Service {}\n");
@@ -397,9 +397,9 @@ public sealed class DropsAndFoldsTests : IDisposable
             Assert.True(window.RunFromMenu(AppActions.NextSplit));
             EditorGroup left = window.Splits.Active;
             Assert.NotSame(right, left);
-            Assert.NotNull(right.Resting);
+            Assert.NotSame(right.Editor, window.Editor);
 
-            await DropAsync(window, right.Resting!, helper);
+            await DropAsync(window, right.Editor, helper);
             Assert.Same(right, window.Splits.Active);
             Assert.Equal(helper, window.SourcePath);
             Assert.Contains(right.Tabs.Tabs, t => PathNames.Same(t.Document.Path, helper));

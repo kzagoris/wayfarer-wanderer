@@ -348,7 +348,15 @@ public sealed class EditorTabs
     }
 
     /// <summary>Puts a tab's carets and scroll where they were kept, for when it is shown.</summary>
-    public void Remember(OpenDocument document, SelectionSet selections, Vector scroll = default) => views[document] = (selections, scroll);
+    public void Remember(OpenDocument document, SelectionSet selections, Vector scroll = default)
+    {
+        // A workspace edit can target a hidden tab owned only by another group.
+        // Only the owning strips will receive Remove and release the document.
+        if (Has(document))
+        {
+            views[document] = (selections, scroll);
+        }
+    }
 
     /// <summary>The kept carets and scroll for a tab, or the start of the file for one not yet shown.</summary>
     public (SelectionSet Selections, Vector Scroll) ViewOf(OpenDocument document) =>

@@ -1,5 +1,5 @@
 // From Passenger 72f86ac4 src/Passenger.App/Navigation/SwitcherPopup.cs, MIT (notices/Passenger/LICENSE): a file's row
-// names its path rather than its tab (Wayfarer's one editor shows the files open in turn), and nothing is told a screen
+// names its path rather than its tab (the split worked in shows the file chosen), and nothing is told a screen
 // reader (Wayfarer has no announcer yet).
 using Avalonia;
 using Avalonia.Automation;

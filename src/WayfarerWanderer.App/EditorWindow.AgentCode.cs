@@ -423,9 +423,9 @@ public sealed partial class EditorWindow
             return;
         }
         TextDocument document = open.Text;
-        bool shown = ReferenceEquals(Editor.Document, document);
+        bool shown = EditorShowing(document) is not null;
         (SelectionSet Selections, Avalonia.Vector Scroll) view = EditorTabs.ViewOf(open);
-        SelectionSet before = shown ? Editor.Selections : view.Selections;
+        SelectionSet before = CaretsIn(open);
         SelectionSet after = TextEditing.MapThrough(before, edits);
         document.BreakUndoGroup();
         document.Edit(edits, before, after);

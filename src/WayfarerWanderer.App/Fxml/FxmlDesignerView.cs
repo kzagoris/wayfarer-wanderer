@@ -34,8 +34,7 @@ public sealed class FxmlDesignerView
     /// <summary>How tall the slot bar lit between two children is, in the surface's units.</summary>
     private const double SlotBar = 22;
 
-    private readonly CodeEditor editor;
-    private readonly Visual surface;
+    private CodeEditor editor;
     private readonly DragGesture<FxmlCarried> gesture;
     private TextDocument? document;
     private FxmlNode? selected;
@@ -43,14 +42,11 @@ public sealed class FxmlDesignerView
 
     /// <param name="editor">The editor whose text and caret the designer edits and follows.</param>
     /// <param name="canvas">The preview pane the canvas is.</param>
-    /// <param name="surface">What the drags' points are measured on: the panel holding the left side, the canvas and the
-    /// Inspector, which the window puts <see cref="Overlay"/> over.</param>
-    public FxmlDesignerView(CodeEditor editor, FxmlPreviewPane canvas, Visual surface)
+    public FxmlDesignerView(CodeEditor editor, FxmlPreviewPane canvas)
     {
         this.editor = editor;
-        this.surface = surface;
         Canvas = canvas;
-        gesture = new DragGesture<FxmlCarried>(surface, Overlay, PlaceAt, DropCarried);
+        gesture = new DragGesture<FxmlCarried>(Overlay, Overlay, PlaceAt, DropCarried);
         gesture.DraggingChanged += (_, drag) => IsDragging = drag.Dragging;
 
         // The palette over the tree, sharing the height (the tree a little more), the hairline between them dragged.
@@ -143,8 +139,25 @@ public sealed class FxmlDesignerView
         Tree.DeleteAsked += (_, node) => Delete(node);
         Tree.MoveAsked += (_, asked) => Move(asked.Node, asked.By);
         Inspector.Edited += (_, change) => SetProperty(change.Node, change.Name, change.Value);
-        editor.SelectionChanged += (_, _) => FollowCaret();
+        editor.SelectionChanged += OnCaretMoved;
     }
+
+    /// <summary>Follows another editor's caret, and edits through it, in place of the last one's: that of the split the
+    /// designer stands in.</summary>
+    public void Attach(CodeEditor next)
+    {
+        ArgumentNullException.ThrowIfNull(next);
+        if (ReferenceEquals(next, editor))
+        {
+            return;
+        }
+        Follow(null);
+        editor.SelectionChanged -= OnCaretMoved;
+        editor = next;
+        editor.SelectionChanged += OnCaretMoved;
+    }
+
+    private void OnCaretMoved(object? sender, EventArgs e) => FollowCaret();
 
     /// <summary>The palette, top left.</summary>
     public FxmlPalette Palette { get; } = new();
@@ -164,7 +177,8 @@ public sealed class FxmlDesignerView
     /// <summary>The Inspector, laid out right of the canvas.</summary>
     public DockPanel Right { get; }
 
-    /// <summary>The layer lighting up where a drag would drop, which the window puts over the surface.</summary>
+    /// <summary>The layer lighting up where a drag would drop, which the window puts over the surface holding the left side,
+    /// the canvas and the Inspector, and what the drags' points are measured on.</summary>
     public DropOverlay Overlay { get; } = new();
 
     /// <summary>The followed text as last read, or null while Design is not shown.</summary>
@@ -405,7 +419,7 @@ public sealed class FxmlDesignerView
     private FxmlDropTarget? TreeTargetAt(Point at, string carried)
     {
         TreeList rows = Tree.List;
-        if (!rows.IsEffectivelyVisible || surface.TranslatePoint(at, rows) is not { } inRows || !new Rect(rows.Bounds.Size).Contains(inRows))
+        if (!rows.IsEffectivelyVisible || Overlay.TranslatePoint(at, rows) is not { } inRows || !new Rect(rows.Bounds.Size).Contains(inRows))
         {
             return null;
         }
@@ -435,7 +449,7 @@ public sealed class FxmlDesignerView
     private FxmlDropTarget? CanvasTargetAt(Point at, string carried)
     {
         FxmlPreviewPane pane = Canvas;
-        if (!pane.IsEffectivelyVisible || surface.TranslatePoint(at, pane) is not { } inPane || pane.DesignPointAt(inPane) is not { } design)
+        if (!pane.IsEffectivelyVisible || Overlay.TranslatePoint(at, pane) is not { } inPane || pane.DesignPointAt(inPane) is not { } design)
         {
             return null;
         }
@@ -515,7 +529,7 @@ public sealed class FxmlDesignerView
 
     /// <summary>A rectangle of a control in the surface's coordinates.</summary>
     private Rect Surface(Visual of, Rect rect) =>
-        of.TranslatePoint(rect.TopLeft, surface) is { } topLeft ? new Rect(topLeft, rect.Size) : rect;
+        of.TranslatePoint(rect.TopLeft, Overlay) is { } topLeft ? new Rect(topLeft, rect.Size) : rect;
 
     /// <summary>The frame's box of an element, in the design's units, or null where the frame has none.</summary>
     private Rect? BoxOf(FxmlNode node)

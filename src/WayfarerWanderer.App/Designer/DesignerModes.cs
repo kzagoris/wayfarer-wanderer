@@ -4,14 +4,15 @@ using WayfarerWanderer.App.Shell.State;
 
 namespace WayfarerWanderer.App.Designer;
 
-/// <summary>A designer file's <c>Code | Split | Design</c> segments at the tab strip's end, and the mode chosen, kept for
-/// the folder (<see cref="DesignerViewState"/>): a folder opened again shows its files of that kind as they were last
+/// <summary>A designer file's <c>Code | Split | Design</c> segments, a row of them at each split's tab strip's end
+/// (<see cref="NewSegments"/>), and the one mode chosen for them all, kept for the folder (<see cref="DesignerViewState"/>): a folder opened again shows its files of that kind as they were last
 /// shown, else in the kind's own first mode (FXML's code, a form's designer).</summary>
 public sealed class DesignerModes<TMode>
     where TMode : struct, Enum
 {
     private readonly TMode first;
     private readonly Func<StateDocument<DesignerViewState>?> kept;
+    private readonly (TMode Mode, string Words, string Name, string? Tip)[] offered;
     private string? folder;
     private bool read;
 
@@ -24,19 +25,23 @@ public sealed class DesignerModes<TMode>
         this.first = first;
         this.kept = kept;
         Mode = first;
-        foreach ((TMode mode, string words, string name, string? tip) in segments)
+        offered = [.. segments];
+    }
+
+    /// <summary>A row of the segments for a tab strip's end, shown while a file of the kind shows there.</summary>
+    public Segments<TMode> NewSegments()
+    {
+        Segments<TMode> row = new() { IsVisible = false };
+        foreach ((TMode mode, string words, string name, string? tip) in offered)
         {
-            Avalonia.Controls.Primitives.ToggleButton toggle = Segments.Add(mode, words, name);
+            Avalonia.Controls.Primitives.ToggleButton toggle = row.Add(mode, words, name);
             if (tip is not null)
             {
                 ToolTip.SetTip(toggle, tip);
             }
         }
-        Segments.IsVisible = false;
+        return row;
     }
-
-    /// <summary>The segments, at the tab strip's end while a file of the kind shows.</summary>
-    public Segments<TMode> Segments { get; } = new();
 
     /// <summary>The mode the folder's files of the kind show in.</summary>
     public TMode Mode { get; private set; }

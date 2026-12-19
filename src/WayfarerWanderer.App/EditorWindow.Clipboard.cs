@@ -21,7 +21,7 @@ public sealed partial class EditorWindow
 
     private void AddClipboardHistory()
     {
-        Editor.Copied += (_, copied) => clipboardHistory.Remember(copied.Text, copied.WholeLines);
+        splits.ForEachEditor(editor => editor.Copied += (_, copied) => clipboardHistory.Remember(copied.Text, copied.WholeLines));
         Actions.Registry.Add(new IdeAction(AppActions.PasteFromHistory, "Paste from History…", "Edit", _ => IdeErrors.Observe(ShowPasteHistoryAsync()))
         {
             WhyNot = _ => SourcePath is null || !Editor.IsVisible ? Refusals.NoFile : Editor.IsReadOnly ? Editor.ReadOnlyWhy?.Shown ?? "The file shown is read-only" : null,
@@ -45,14 +45,14 @@ public sealed partial class EditorWindow
         {
             // The clipboard could not be read: the texts copied here are offered all the same.
         }
-        if (!ReferenceEquals(editor.Document, shown) || !editor.IsVisible)
+        if (!Shows(editor, shown) || !editor.IsVisible)
         {
             return null;
         }
         PasteHistoryPopup popup = new(clipboardHistory.Entries.ToList());
         ShowSearch(popup, popup, chosen =>
         {
-            if (chosen is not null && ReferenceEquals(editor.Document, shown))
+            if (chosen is not null && Shows(editor, shown) && editor.IsVisible)
             {
                 if (editor.IsReadOnly)
                 {

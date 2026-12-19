@@ -147,13 +147,13 @@ public sealed partial class EditorWindow
         session.Resumed += () =>
         {
             if (SearchShown is Debugging.ExceptionCard) CloseSearch(focusEditor: true);
-            Breakpoints.MarkExecution(null, 0);
+            breakpointMarks.MarkExecution(null, 0);
             UpdateToolbar();
         };
     }
 
     private void MarkExecution(JvmDebugFrame frame)
     {
-        if (frame.Path is { } path && frame.Line > 0) Breakpoints.MarkExecution(path, frame.Line - 1);
+        if (frame.Path is { } path && frame.Line > 0) breakpointMarks.MarkExecution(path, frame.Line - 1);
     }
 }

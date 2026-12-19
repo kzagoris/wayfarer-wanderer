@@ -1,5 +1,5 @@
-// From Passenger 8a1df7e4 src/Passenger.App/MainWindow.FileProperties.cs, MIT (notices/Passenger/LICENSE): over Wayfarer's
-// one editor, its file the one shown.
+// From Passenger 8a1df7e4 src/Passenger.App/MainWindow.FileProperties.cs, MIT (notices/Passenger/LICENSE): over the
+// editor of the split worked in, its file the one shown.
 using Avalonia.Controls;
 using Passenger.Core;
 using Passenger.Text;
@@ -219,9 +219,9 @@ public sealed partial class EditorWindow
     /// <summary>What answers Reload or Convert in place of the dialog: for tests.</summary>
     public Func<OpenDocument, FileEncoding, string?>? EncodingAnswer { get; set; }
 
-    /// <summary>The carets an undoable change of the file keeps: the editor's while it shows the file.</summary>
+    /// <summary>The carets an undoable change of the file keeps: those of an editor showing the file.</summary>
     private SelectionSet Carets(OpenDocument document) =>
-        ReferenceEquals(Editor.Document, document.Text) ? Editor.Selections : SelectionSet.Single(0);
+        EditorShowing(document.Text)?.Selections ?? SelectionSet.Single(0);
 
     /// <summary>Converts the line separators: the file saved first, then every break made the one chosen and the file
     /// written so.</summary>

@@ -1,5 +1,5 @@
 // From Passenger 8a1df7e4 src/Passenger.App/MainWindow.Switcher.cs, MIT (notices/Passenger/LICENSE): over the files the
-// window has open, which its one editor shows in turn, rather than tab groups; without an agent's input, which Wayfarer
+// window has open, which the split worked in shows, rather than tab groups; without an agent's input, which Wayfarer
 // has none of, and without a screen reader's words.
 using Avalonia.Controls;
 using Avalonia.Input;

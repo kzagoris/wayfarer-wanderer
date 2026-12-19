@@ -50,13 +50,13 @@ public sealed partial class EditorWindow
         Welcome.RemoveRequested += (_, row) => ForgetRecent(row.Path);
         Welcome.RevealRequested += (_, row) => FileManager.Show(this, row.Path);
         Welcome.Show(RecentFolders);
-        Editor.PropertyChanged += (_, e) =>
+        splits.ForEachEditor(editor => editor.PropertyChanged += (_, e) =>
         {
-            if (e.Property == IsVisibleProperty)
+            if (e.Property == IsVisibleProperty && editor == Editor)
             {
                 ShowWelcomeWhenEmpty();
             }
-        };
+        });
         ShowWelcomeWhenEmpty();
         Actions.Add(new EditorAction(AppActions.ShowSettings, "Settings…", () => true, () => ShowSettings()));
         SettingsKept.Changed += SettingsChanged;
@@ -288,7 +288,10 @@ public sealed partial class EditorWindow
                 return;
             }
             keys = AppActions.Keymap();
-            Editor.Keymap = keys;
+            foreach (Shell.Editors.EditorGroup group in splits.Groups)
+            {
+                group.Editor.Keymap = keys;
+            }
             TerminalSettingsChanged(change);
             FollowMainMenu(SettingsKept.Value);
             FollowTitleBar(SettingsKept.Value);

@@ -16,7 +16,12 @@ namespace WayfarerWanderer.App;
 /// never started for it.</summary>
 public sealed partial class EditorWindow
 {
-    private HintCard? hintCard;
+    private HintCard? hintCard
+    {
+        get => Cards.Hint;
+        set => Cards.Hint = value;
+    }
+
     private CancellationTokenSource? hintCardAsk;
 
     /// <summary>The card a hovered hint shows: for tests.</summary>
@@ -24,18 +29,31 @@ public sealed partial class EditorWindow
 
     private void FollowHintCard()
     {
-        Editor.Hovered += (_, e) =>
+        splits.ForEachEditor(editor =>
         {
-            if (e.Hint is { } hint)
+            editor.Hovered += (_, e) =>
             {
-                IdeErrors.Observe(ShowHintCardAsync(hint, e.Point));
-            }
-            else
+                if (editor != Editor)
+                {
+                    return;
+                }
+                if (e.Hint is { } hint)
+                {
+                    IdeErrors.Observe(ShowHintCardAsync(hint, e.Point));
+                }
+                else
+                {
+                    CloseHintCard();
+                }
+            };
+            editor.HoverEnded += (_, _) =>
             {
-                CloseHintCard();
-            }
-        };
-        Editor.HoverEnded += (_, _) => CloseHintCard();
+                if (editor == Editor)
+                {
+                    CloseHintCard();
+                }
+            };
+        });
     }
 
     private void CloseHintCard()

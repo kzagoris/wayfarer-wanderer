@@ -1,6 +1,6 @@
 // From Passenger fcbf2fbb7 src/Passenger.App/MainWindow.Regions.cs, MIT (notices/Passenger/LICENSE): the window's
 // regions in one fixed order, as they stand on the screen, and Next and Previous Region round them - here over
-// Wayfarer's one editor in its splits (each split its own region, worked in as its keys are taken), toolbar, docked
+// the editor splits (each its own region, worked in as its editor takes the keys), toolbar, docked
 // tool windows, the edges' tabs of hidden ones and the status bar, tool windows taking their keys back to where
 // they last had them (ToolWindow.TakeKeys) and the bars to where they last had them here. No announcer: Wayfarer
 // has none yet, so a region entered is not told. English literals in place of Words.

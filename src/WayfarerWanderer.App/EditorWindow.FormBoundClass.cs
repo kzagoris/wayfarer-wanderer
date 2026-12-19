@@ -30,7 +30,7 @@ public sealed partial class EditorWindow
     private (string Path, DateTime At, IReadOnlyList<(string Path, string Text)> Forms)? formsKept;
 
     /// <summary>Class ↗ on a .form tab (its bound class), Form ↗ on a .java tab a form binds (the form).</summary>
-    public Button FormClassButton { get; } = new() { Content = "Class ↗", Classes = { StyleClasses.Caption }, VerticalAlignment = VerticalAlignment.Center, IsVisible = false };
+    public Button FormClassButton => splits.Active.Tools.FormClassButton;
 
     /// <summary>The bound class's side of the form designer, added with the designer.</summary>
     private void AddFormBoundClass()
@@ -38,13 +38,10 @@ public sealed partial class EditorWindow
         FormDesigner.CheckBindingChange = CheckFormBindingChange;
         FormDesigner.BindingChanged += (_, change) => FollowFormBinding(change);
         FormDesigner.CustomCreateChanged += (_, changed) => FollowCustomCreate(changed.Node, changed.On);
-        FormDesigner.BoundFields = model => FormBoundFieldsOf(SourcePath, model.BindToClass);
+        FormDesigner.BoundFields = model => FormBoundFieldsOf(PathIn(formGroup), model.BindToClass);
         FormDesigner.ListenerAsked += (_, node) => IdeErrors.Observe(AskFormListenerAsync(node));
         FormDesigner.FieldAsked += (_, node) => StatusText = CreateFormField(node);
         FormDesigner.MenuFor = FormComponentMenu;
-        FormClassButton.Click += (_, _) => OpenFormCounterpart();
-        ToolTip.SetShowOnDisabled(FormClassButton, true);
-        EditorTabs.Tools.Children.Insert(EditorTabs.Tools.Children.IndexOf(FormModes) + 1, FormClassButton);
 
         Actions.Registry.Add(new IdeAction(A.CreateFormListener, "Create Listener…", "Swing Forms", _ => IdeErrors.Observe(AskFormListenerAsync(FormDesigner.Selected!)))
         {
@@ -480,9 +477,9 @@ public sealed partial class EditorWindow
                 return false;
             }
             SelectionSet after = SelectionSet.Single(edit.Caret);
-            if (ReferenceEquals(open.Document, Editor.Document))
+            if (EditorShowing(open.Document) is { } showing)
             {
-                Editor.ApplyEdits(edit.Edits, after);
+                showing.ApplyEdits(edit.Edits, after);
             }
             else
             {
@@ -528,25 +525,26 @@ public sealed partial class EditorWindow
 
     // Navigation.
 
-    /// <summary>Class ↗ follows the shown .form's bound class; Form ↗ shows on a .java class a form next to it binds (or an
+    /// <summary>A split's Class ↗ follows its .form's bound class; Form ↗ shows on a .java class a form next to it binds (or an
     /// open form does).</summary>
-    private void FormClassButtonFollowsFile(string? path, bool form)
+    private void FormClassButtonFollowsFile(Shell.Editors.EditorGroup group, string? path, bool form)
     {
+        Button button = group.Tools.FormClassButton;
         if (form)
         {
-            FormClassButton.Content = "Class ↗";
-            FormClassButton.IsVisible = true;
-            FxmlControllerState? bound = FormBoundClassOf(path, FormDocumentModel.Parse(Editor.Document.Snapshot.ToString()).BindToClass);
-            FormClassButton.IsEnabled = bound?.Path is not null;
-            ToolTip.SetTip(FormClassButton, bound?.Path is { } source ? $"Open {Path.GetFileName(source)}" : bound?.Why ?? "This form names no bound class");
+            button.Content = "Class ↗";
+            button.IsVisible = true;
+            FxmlControllerState? bound = FormBoundClassOf(path, FormDocumentModel.Parse(group.Editor.Document.Snapshot.ToString()).BindToClass);
+            button.IsEnabled = bound?.Path is not null;
+            ToolTip.SetTip(button, bound?.Path is { } source ? $"Open {Path.GetFileName(source)}" : bound?.Why ?? "This form names no bound class");
             return;
         }
         bool java = path is not null && Path.GetExtension(path).Equals(".java", StringComparison.OrdinalIgnoreCase);
-        string? beside = java ? FormBesides(path!, Editor.Document.Snapshot.ToString()) : null;
-        FormClassButton.Content = "Form ↗";
-        FormClassButton.IsVisible = beside is not null;
-        FormClassButton.IsEnabled = true;
-        ToolTip.SetTip(FormClassButton, beside is null ? null : $"Open {Path.GetFileName(beside)}");
+        string? beside = java ? FormBesides(path!, group.Editor.Document.Snapshot.ToString()) : null;
+        button.Content = "Form ↗";
+        button.IsVisible = beside is not null;
+        button.IsEnabled = true;
+        ToolTip.SetTip(button, beside is null ? null : $"Open {Path.GetFileName(beside)}");
     }
 
     /// <summary>Class ↗: the bound class opened; Form ↗: the form binding the class shown.</summary>

@@ -226,7 +226,7 @@ public sealed partial class EditorWindow
         Unwatch();
         IdeErrors.Observe(Vcs.CloseAsync());
         Explorer.Unload();
-        Breakpoints.Reset();
+        ResetBreakpoints();
         buildTool?.Reset();
         testsTool?.Reset();
         debugTool?.Reset();

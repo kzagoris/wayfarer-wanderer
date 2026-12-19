@@ -1,9 +1,11 @@
+using Avalonia.Interactivity;
 using Passenger.Core;
 using Passenger.Text;
 using WayfarerWanderer.App.Designer;
 using WayfarerWanderer.App.Forms;
 using WayfarerWanderer.App.Previews;
 using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.App.Shell.Editors;
 using WayfarerWanderer.Jvm;
 
 namespace WayfarerWanderer.App;
@@ -51,13 +53,13 @@ public sealed partial class EditorWindow
     public FormDesignerView FormDesigner { get; private set; } = null!;
 
     /// <summary>A .form tab's <c>Code | Split | Design</c>, at the tab strip's end.</summary>
-    public Segments<FormViewMode> FormModes => formModes.Segments;
+    public Segments<FormViewMode> FormModes => splits.Active.Tools.FormModes;
 
     /// <summary>How .form files are shown in this folder.</summary>
     public FormViewMode FormMode => formModes.Mode;
 
-    /// <summary>Whether the form designer shows.</summary>
-    public bool FormDesignShown => FormDesigner is { Left.IsVisible: true };
+    /// <summary>Whether the form designer shows in the split worked in.</summary>
+    public bool FormDesignShown => formGroup == splits.Active && FormDesigner is { Left.IsVisible: true };
 
     /// <summary>The form preview pane in the preview column, the designer's sides round it and its modes.</summary>
     private void AddFormDesigner()
@@ -68,17 +70,11 @@ public sealed partial class EditorWindow
         FormPreviewModel.Changed += (_, _) => OutlineCaretFormElement();
         FormPreviews.Replied += (_, reply) => FormPreviewModel.Receive(reply);
         FormPreviews.Stopped += (_, why) => FormPreviewModel.Stopped(why);
-        designerLayout.AddPreview(FormPreview);
 
-        FormDesigner = new FormDesignerView(Editor, FormPreview, designerLayout.Area);
+        FormDesigner = new FormDesignerView(Editor, FormPreview);
         FormDesigner.Edited += (_, words) => StatusText = words;
         FormDesigner.ConfirmDelete = (title, question) => ConfirmAsync(title, question, "Delete", lasting: false);
-        designerLayout.AddSides(FormDesigner.Left, FormDesigner.Right);
-        designerLayout.AddOverlay(FormDesigner.Overlay);
-
-        FormModes.Chosen += (_, mode) => ChooseFormMode(mode);
-        EditorTabs.Tools.Children.Insert(EditorTabs.Tools.Children.IndexOf(FxmlModes) + 1, FormModes);
-        Editor.SelectionChanged += (_, _) => OutlineCaretFormElement();
+        PlaceFormDesigner();
         AddFormBoundClass();
         Closed += (_, _) =>
         {
@@ -112,41 +108,55 @@ public sealed partial class EditorWindow
         }
     }
 
-    /// <summary>The segments follow the file shown: shown for a .form file, at the folder's mode; whether it shows Split
-    /// or Design.</summary>
-    private (bool Split, bool Design) FormModesFollowFile(bool form)
+    /// <summary>The form preview and the designer's sides and overlay put on their split's surface, which hears the designer's
+    /// keys.</summary>
+    private void PlaceFormDesigner()
     {
-        formModes.Follow(Session?.Root);
-        FormModes.IsVisible = form;
-        FormModes.Choice = formModes.Mode;
-        return (form && formModes.Mode == FormViewMode.Split, form && formModes.Mode == FormViewMode.Design);
+        formGroup.Layout.AddPreview(FormPreview);
+        formGroup.Layout.AddSides(FormDesigner.Left, FormDesigner.Right);
+        formGroup.Layout.AddOverlay(FormDesigner.Overlay);
+        formGroup.Layout.Area.AddHandler(KeyDownEvent, FormDesigner.OnSurfaceKeyDown, RoutingStrategies.Tunnel);
     }
 
-    /// <summary>A .form file's preview and designer follow the file shown (null for none, or one that is not a form).</summary>
-    private void FormFollowsFile(string? path, bool split, bool design)
+    /// <summary>The form designer and its preview taken from the split that had them to another's surface and editor.</summary>
+    private void HandFormDesignerTo(EditorGroup group)
     {
-        bool previewed = split || design;
-        FormPreview.IsVisible = previewed;
+        if (group == formGroup)
+        {
+            return;
+        }
+        formGroup.Layout.RemovePreview(FormPreview);
+        formGroup.Layout.RemoveSides(FormDesigner.Left, FormDesigner.Right, FormDesigner.Overlay);
+        formGroup.Layout.Area.RemoveHandler(KeyDownEvent, FormDesigner.OnSurfaceKeyDown);
+        formGroup = group;
+        FormDesigner.Attach(group.Editor);
+        PlaceFormDesigner();
+    }
+
+    /// <summary>The .form preview and designer follow the file of the split they stand in; null where no split shows them.</summary>
+    private void FormFollowsFile(EditorGroup? group)
+    {
+        bool design = group is not null && formModes.Mode == FormViewMode.Design;
+        FormPreview.IsVisible = group is not null;
         FormPreview.Designing = design;
         FormDesigner.Left.IsVisible = FormDesigner.Right.IsVisible = design;
-        FormDesigner.Follow(design ? Editor.Document : null);
-        if (previewed)
-        {
-            FormPreview.Notice = FormBuildNotice(path);
-            bool followed = FormPreviewModel.Path == path;
-            FormPreviewModel.Follow(Editor.Document, path);
-            if (!followed || (FormPreviewModel.Frame is null && FormPreviewModel.Empty is null && !FormPreviewModel.Typing.IsWaiting && !FormPreviewModel.IsDrawing))
-            {
-                FormPreviewModel.DrawNow();
-            }
-            OutlineCaretFormElement();
-        }
-        else
+        FormDesigner.Follow(design ? group!.Editor.Document : null);
+        if (group is null)
         {
             FormPreview.Notice = null;
             FormPreviewModel.Follow(null, null);
             FormPreview.Outlined = null;
+            return;
         }
+        string? path = DesignedPath(group);
+        FormPreview.Notice = FormBuildNotice(path);
+        bool followed = FormPreviewModel.Path == path;
+        FormPreviewModel.Follow(group.Editor.Document, path);
+        if (!followed || (FormPreviewModel.Frame is null && FormPreviewModel.Empty is null && !FormPreviewModel.Typing.IsWaiting && !FormPreviewModel.IsDrawing))
+        {
+            FormPreviewModel.DrawNow();
+        }
+        OutlineCaretFormElement();
     }
 
     /// <summary>Draws the form preview again where it shows: the folder trusted or read since.</summary>
@@ -276,6 +286,7 @@ public sealed partial class EditorWindow
     /// Component Tree in Design, where the component is chosen).</summary>
     private void GoToFormElement(DesignerElement element)
     {
+        WorkIn(formGroup);
         TextSnapshot text = Editor.Document.Snapshot;
         Editor.GoTo(text.GetPosition(Math.Clamp(element.NameStart, 0, text.Length)));
         FormPreview.Outlined = element;
@@ -290,11 +301,11 @@ public sealed partial class EditorWindow
     /// <summary>The form's preview outlines the component the caret is in.</summary>
     private void OutlineCaretFormElement()
     {
-        if (FormPreview is not { IsVisible: true } || FormPreviewModel.Path != SourcePath)
+        if (FormPreview is not { IsVisible: true } || FormPreviewModel.Path != PathIn(formGroup))
         {
             return;
         }
-        int at = FormPreviewModel.ElementHolding(Editor.Selections.Primary.Caret);
+        int at = FormPreviewModel.ElementHolding(formGroup.Editor.Selections.Primary.Caret);
         FormPreview.Outlined = at >= 0 ? FormPreviewModel.Elements[at] : null;
     }
 }

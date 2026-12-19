@@ -66,7 +66,7 @@ public sealed partial class EditorWindow
             outline = [];
             outlined = null;
         }
-        NavigationBar.Show(path, path is not null && WillOutline(path));
+        NavigationFollowsFile(splits.Active);
         if (switched && text is not null && path is not null)
         {
             if (IsFxml(path))
@@ -77,7 +77,6 @@ public sealed partial class EditorWindow
             {
                 outline = cached.Rows;
                 outlined = path;
-                NavigationBar.ShowOutline(path, outline);
                 if (cached.Version != text.Version && RunningServerFor(path) is not null)
                 {
                     IdeErrors.Observe(OutlineAsync());
@@ -91,6 +90,27 @@ public sealed partial class EditorWindow
         ShowBreadcrumbs();
     }
 
+    /// <summary>A group's navigation bar follows the file its editor shows, with the outline known for it where the bar has
+    /// none yet.</summary>
+    private void NavigationFollowsFile(Shell.Editors.EditorGroup group)
+    {
+        string? path = group.Editor.IsVisible ? PathIn(group) : null;
+        group.NavigationBar.Show(path, path is not null && WillOutline(path));
+        if (path is not null && !group.NavigationBar.HasOutline && KnownOutline(path, group.Editor.Document) is { } rows)
+        {
+            group.NavigationBar.ShowOutline(path, rows);
+        }
+    }
+
+    /// <summary>A file's outline given to the bar of every split showing it.</summary>
+    private void ShowOutlineOf(string path, IReadOnlyList<SymbolRow> rows)
+    {
+        foreach (Shell.Editors.EditorGroup group in splits.Groups)
+        {
+            group.NavigationBar.ShowOutline(path, rows);
+        }
+    }
+
     private void ForgetOutline(TextDocument document) => cachedOutlines.Remove(document);
 
     /// <summary>Whether a file will have an outline for the navigation bar: a .fxml file's is read from its text, a Java or
@@ -99,7 +119,7 @@ public sealed partial class EditorWindow
         IsFxml(path) || Language(path) is not null
             && (languageSessionInjected || Session is { IsTrusted: true } session && PathNames.IsUnder(path, session.Root));
 
-    /// <summary>The outline known for a file's text, for a resting group's bar: a .fxml file's read from it, else the one
+    /// <summary>The outline known for a file's text: a .fxml file's read from it, else the one
     /// its server last gave; null where none is known yet.</summary>
     private IReadOnlyList<SymbolRow>? KnownOutline(string path, TextDocument text) =>
         IsFxml(path) ? FxmlOutline(path, text.Snapshot)
@@ -112,11 +132,14 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        outline = FxmlOutline(path);
+        outline = FxmlOutline(path, Editor.Document.Snapshot);
         outlined = path;
-        NavigationBar.ShowOutline(path, outline);
+        ShowOutlineOf(path, outline);
         ShowBreadcrumbs();
-        ShowFxmlController();
+        foreach (Shell.Editors.EditorGroup group in splits.Groups.Where(g => FileIn(g)?.Path == path))
+        {
+            ShowFxmlController(group);
+        }
     }
 
     private void ClearOutlines() => cachedOutlines.Clear();
@@ -170,13 +193,17 @@ public sealed partial class EditorWindow
             if (document is not null)
             {
                 cachedOutlines[document] = (version, symbols);
-                RestingBarsFollow();
+                // Another split is worked in since: the bars of those showing the file have its outline all the same.
+                if (SourcePath != path)
+                {
+                    ShowOutlineOf(path, symbols);
+                }
             }
             if (asked == outlining && SourcePath == path)
             {
                 outline = symbols;
                 outlined = path;
-                NavigationBar.ShowOutline(path, outline);
+                ShowOutlineOf(path, outline);
                 ShowBreadcrumbs();
                 StructureFollowOutline();
             }

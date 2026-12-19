@@ -26,15 +26,6 @@ public sealed partial class EditorWindow
     private DiffContent? inlineDiff;
     private IDisposable? inlineDiffHold;
 
-    /// <summary>The editor's Git blame column, left of the breakpoints.</summary>
-    private BlameColumn Blame { get; } = new();
-
-    /// <summary>The editor's change bars, at the gutter's right.</summary>
-    private ChangeColumn? changeBars;
-
-    /// <summary>The editor's bookmarks column, whose strip the light bulb stands over.</summary>
-    private Shell.Navigation.BookmarkColumn? bookmarksColumn;
-
     /// <summary>The Conflicts dialog while it is open.</summary>
     public ConflictsDialog? ConflictsWindow => conflictsDialog;
 
@@ -63,6 +54,7 @@ public sealed partial class EditorWindow
         inlineDiffView = null;
         inlineDiffHost.Children.Clear();
         inlineDiffHost.IsVisible = false;
+        (inlineDiffHost.Parent as Panel)?.Children.Remove(inlineDiffHost);
         Editor.IsVisible = ShownFile is { IsReleaseNotes: false } || (SourcePath is null && Editor.Document.Snapshot.Length > 0);
         return hold;
     }
@@ -80,34 +72,30 @@ public sealed partial class EditorWindow
         }
     }
 
-    /// <summary>The gutter's columns: Git blame and the breakpoints at its left, the change bars at its right; a click on a
-    /// change bar shows what the lines were, and one on a blamed line its commit.</summary>
-    private void AddGutter()
+    /// <summary>A click on a change bar of a split's gutter shows what the lines were, one on a blamed line its commit, and one
+    /// on a run mark offers Run and Debug.</summary>
+    private void AddGutter() => splits.ForEachGroup(group =>
     {
-        changeBars = new ChangeColumn(Editor);
-        changeBars.Pressed += (_, pressed) =>
+        group.Changes.Pressed += (_, pressed) =>
         {
-            if (ShownFile is { } document)
+            if (FileIn(group) is { } document)
             {
+                WorkIn(group);
                 IdeErrors.Observe(ShowChangePopupAsync(document, pressed.Change));
             }
         };
-        Blame.Pressed += (_, line) =>
+        group.Blame.Pressed += (_, line) =>
         {
-            if (ShownFile is { } document)
+            if (FileIn(group) is { } document)
             {
                 IdeErrors.Observe(ShowBlamedCommitAsync(document, line));
             }
         };
-        bookmarksColumn = new Shell.Navigation.BookmarkColumn(Editor);
-        Editor.SetGutterColumns([Blame, bookmarksColumn, Breakpoints, RunMarks], [changeBars]);
-    }
+        group.RunMarks.Pressed += (mark, at) => ShowRunMarkMenu(group.Editor, mark, at);
+    });
 
     /// <summary>The open file the editor shows, if any.</summary>
     private OpenDocument? ShownFile => SourcePath is { } path && documents.TryGetValue(path, out OpenDocument? document) ? document : null;
-
-    /// <summary>The blame column follows the file shown.</summary>
-    private void ShowBlameOf(OpenDocument? document) => Blame.Show(document);
 
     // Diffs.
 
@@ -368,6 +356,8 @@ public sealed partial class EditorWindow
             }
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         Editor.IsVisible = false;
+        Grid.SetColumnSpan(inlineDiffHost, 3);
+        splits.Active.Layout.EditorArea.Children.Add(inlineDiffHost);
         inlineDiffHost.IsVisible = true;
         view.Keyed.Focus();
     }

@@ -597,7 +597,7 @@ public sealed class ExplorerActionsTests : IDisposable
     }
 
     [AvaloniaFact]
-    public async Task StoppedCrossDiskDeleteRestoresSurvivingRestingSplitAndCollapsedSplit()
+    public async Task StoppedCrossDiskDeleteRestoresSurvivingOtherSplitAndCollapsedSplit()
     {
         OtherDrive.Needed();
         string bin = OtherDrive.Create("carry-splits-");
@@ -610,7 +610,7 @@ public sealed class ExplorerActionsTests : IDisposable
         EditorWindow window = await OpenAsync();
         try
         {
-            // Resting split keeps guide.md active alongside readme.md.
+            // The other split keeps guide.md active alongside readme.md.
             window.OpenSource(readme);
             window.OpenSource(guide);
             window.SplitGroup(window.Splits.Active, window.EditorTabs.Active!, Avalonia.Layout.Orientation.Horizontal);
@@ -620,7 +620,7 @@ public sealed class ExplorerActionsTests : IDisposable
             EditorGroup left = window.Splits.Active;
             Assert.NotSame(left, right);
             window.OpenSource(guide);
-            window.StepSplit(1); // right is active (readme); left is resting (readme, guide active)
+            window.StepSplit(1); // right is active (readme); left is the other (readme, guide active)
             Assert.Equal(guide, left.Tabs.Active?.Path);
             TaskCompletionSource reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
             TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);

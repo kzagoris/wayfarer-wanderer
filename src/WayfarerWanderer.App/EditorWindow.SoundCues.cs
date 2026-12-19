@@ -1,4 +1,4 @@
-// From Passenger 8a1df7e4 src/Passenger.App/MainWindow.SoundCues.cs, MIT (notices/Passenger/LICENSE): one editor, not many,
+// From Passenger 8a1df7e4 src/Passenger.App/MainWindow.SoundCues.cs, MIT (notices/Passenger/LICENSE): each split's editor,
 // and Wayfarer's build, test run and debugger in place of upstream's; a cue plays through Sounds where a person sees the
 // window, and a headless window keeps only what it would have played.
 using Passenger.Core;
@@ -27,7 +27,7 @@ public sealed partial class EditorWindow
 
     private void AddSoundCues()
     {
-        Editor.SelectionChanged += (_, _) => CueCaretLine();
+        CaretsMoved += CueCaretLine;
     }
 
     /// <summary>A project's builds, test runs and debugger stops cued while it is the window's.</summary>

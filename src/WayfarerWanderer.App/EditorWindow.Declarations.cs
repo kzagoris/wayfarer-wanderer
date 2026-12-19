@@ -46,8 +46,12 @@ public sealed partial class EditorWindow
             Words = ["Go to Definition", "Declaration", "Definition"],
         });
         // A mouse gesture's action (Ctrl+click's), which the editor hands the window with its caret where it was clicked.
-        Editor.ActionRequested += (_, action) => Actions.TryExecute(action);
-        Editor.ClickReach = (action, offset, cancel) => action == AppActions.GoToDeclaration ? ReachAsync(offset, cancel) : Task.FromResult<TextRange?>(null);
+        splits.ForEachEditor(editor =>
+        {
+            editor.ActionRequested += (_, action) => Actions.TryExecute(action);
+            editor.ClickReach = (action, offset, cancel) =>
+                editor == Editor && action == AppActions.GoToDeclaration ? ReachAsync(offset, cancel) : Task.FromResult<TextRange?>(null);
+        });
     }
 
     /// <summary>Go to Declaration at the caret: the server's declaration, else the address there followed, else the status
@@ -58,8 +62,9 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        TextDocument text = Editor.Document;
-        int offset = Editor.Selections.Primary.Caret;
+        CodeEditor editor = Editor;
+        TextDocument text = editor.Document;
+        int offset = editor.Selections.Primary.Caret;
         if (IsFxml(path) && FxmlReferenceAt(path, text.Snapshot.ToString(), offset) is { } reference)
         {
             // A view's fx:controller, fx:id or #handler: the controller's class, field or method.
@@ -90,7 +95,7 @@ public sealed partial class EditorWindow
         if (AssistFor(path) is { } assist && await assist.DeclaredAsync(path, asked, offset, semanticLifetime.Token) is { } files)
         {
             // Dropped where the person moved on meanwhile: another file, an edit, or the caret moved.
-            if (SourcePath == path && ReferenceEquals(Editor.Document, text) && ReferenceEquals(text.Snapshot, asked)
+            if (SourcePath == path && Shows(editor, text) && ReferenceEquals(text.Snapshot, asked)
                 && Editor.Selections.Primary.Caret == offset)
             {
                 GoToDeclaredFiles(path, asked.ToString(), offset, files);
@@ -98,7 +103,7 @@ public sealed partial class EditorWindow
             return;
         }
         (string Path, TextPosition At)? found = await DeclarationAsync(path, Editor.CaretPosition, startServer: true, semanticLifetime.Token);
-        if (SourcePath != path || !ReferenceEquals(Editor.Document, text) || Editor.Selections.Primary.Caret != offset)
+        if (SourcePath != path || !Shows(editor, text) || Editor.Selections.Primary.Caret != offset)
         {
             // The person moved on while the server answered.
             return;

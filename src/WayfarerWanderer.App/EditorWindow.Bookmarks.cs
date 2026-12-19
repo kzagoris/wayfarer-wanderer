@@ -1,5 +1,5 @@
 // From Passenger 914d39e52 src/Passenger.App/MainWindow.Bookmarks.cs, MIT (notices/Passenger/LICENSE): English literals in
-// place of Words; the open files' ribbons set on their shared decorations, which a resting split's editor draws too.
+// place of Words; the open files' ribbons set on their shared decorations, which every split showing it draws.
 using Passenger.Core;
 using Passenger.Text;
 using WayfarerWanderer.App.Shell;
@@ -156,7 +156,7 @@ public sealed partial class EditorWindow
         Session?.Bookmarks.Detach(document.Path);
     }
 
-    /// <summary>Sets a text's ribbons on its decorations, which every editor showing it draws, a resting split's too.</summary>
+    /// <summary>Sets a text's ribbons on its decorations, which every editor showing it draws.</summary>
     private void ShowBookmarks(TextDocument document, string path)
     {
         if (shown.TryGetValue(document, out Shown? held))

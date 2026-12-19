@@ -5,6 +5,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Threading;
 using Passenger.Core;
+using Passenger.Editor;
 using Passenger.Text;
 using WayfarerWanderer.App.Shell.Editors;
 using WayfarerWanderer.App.Shell.Vcs;
@@ -25,7 +26,12 @@ public sealed partial class EditorWindow
     private readonly Dictionary<string, Task<JvmLanguageClient>> startingClients = [];
     private readonly JavaImportCarryOver javaImportCarryOver = new();
     private readonly SemaphoreSlim sourceSync = new(1, 1);
-    private CompletionPopup? completionPopup;
+    private CompletionPopup? completionPopup
+    {
+        get => Cards.Completion;
+        set => Cards.Completion = value;
+    }
+
     private CompletionSession? completing;
     private CancellationTokenSource? completionAsk;
 
@@ -92,14 +98,35 @@ public sealed partial class EditorWindow
             else if (bound is RenameAction or Shell.AppActions.Rename || (bound is null && args.Key == Key.F2 && args.KeyModifiers == KeyModifiers.None))
                 args.Handled = Actions.TryExecute(RenameAction);
         }, RoutingStrategies.Tunnel);
-        Editor.Typed += (_, text) => OnTypedForCompletion(text);
-        Editor.SelectionChanged += (_, _) =>
+        splits.ForEachEditor(editor =>
+        {
+            editor.Typed += (_, text) =>
+            {
+                if (editor == Editor)
+                {
+                    OnTypedForCompletion(text);
+                }
+            };
+            editor.ScrollChanged += (_, _) =>
+            {
+                if (editor == Editor)
+                {
+                    FollowCompletion();
+                }
+            };
+            editor.LostFocus += (_, _) =>
+            {
+                if (!IsActive)
+                {
+                    CloseCompletion();
+                }
+            };
+        });
+        CaretsMoved += () =>
         {
             if (completing is not null) NarrowCompletion();
             FollowInlineRename();
         };
-        Editor.ScrollChanged += (_, _) => FollowCompletion();
-        Editor.LostFocus += (_, _) => { if (!IsActive) CloseCompletion(); };
         Deactivated += (_, _) => CloseCompletion();
     }
 
@@ -648,7 +675,8 @@ public sealed partial class EditorWindow
         {
             if (delay > TimeSpan.Zero) await Task.Delay(delay, token);
             if (SourcePath is not { } path) return;
-            TextDocument document = Editor.Document;
+            CodeEditor editor = Editor;
+            TextDocument document = editor.Document;
             if (!SemanticAvailable())
             {
                 // No server to ask: the live and postfix templates Settings leaves on are offered alone.
@@ -669,7 +697,7 @@ public sealed partial class EditorWindow
                 new { textDocument = DocumentId(path), position = Point(snapshot.GetPosition(caret)), context }, token);
             token.ThrowIfCancellationRequested();
             // The answer is for the word asked about; typing that grew the same word keeps it, anything else drops it.
-            if (SourcePath != path || !ReferenceEquals(Editor.Document, document) || LanguageSession.Running(Language(path)!) != client ||
+            if (SourcePath != path || !Shows(editor, document) || LanguageSession.Running(Language(path)!) != client ||
                 CompletionModel.WordStart(document.Snapshot, Editor.Selections.Primary.Caret) != wordStart)
                 return;
             var parsed = CompletionModel.Parse(result, out bool incomplete);
@@ -747,6 +775,7 @@ public sealed partial class EditorWindow
     private async Task AcceptCompletionAsync(CompletionChoice choice)
     {
         if (completing is not { } session) return;
+        CodeEditor editor = Editor;
         CloseCompletion();
         if (session.Assist is { } assist)
         {
@@ -765,7 +794,7 @@ public sealed partial class EditorWindow
             }
             catch (Exception error) when (error is OperationCanceledException or InvalidOperationException or IOException) { /* insert it unresolved */ }
         }
-        if (SourcePath != session.Path || !ReferenceEquals(Editor.Document, session.Document)) return;
+        if (SourcePath != session.Path || !Shows(editor, session.Document)) return;
         var snapshot = session.Document.Snapshot;
         int caret = Editor.Selections.Primary.Caret;
         if (caret < session.WordStart || CompletionModel.WordStart(snapshot, caret) != session.WordStart) return;
@@ -821,7 +850,7 @@ public sealed partial class EditorWindow
         }
         if (item.TryGetProperty("command", out JsonElement command) && session.Client is { HasExited: false } client)
             await RunCompletionCommandAsync(session, client, item, command);
-        Editor.Focus();
+        if (ReferenceEquals(Editor, editor)) Editor.Focus();
     }
 
     /// <summary>Runs a suggestion's command, which kotlin-lsp's carry: its item's own edit only takes the text back to what
@@ -833,12 +862,13 @@ public sealed partial class EditorWindow
             named.ValueKind != JsonValueKind.String || named.GetString() is not { Length: > 0 } name || !client.Commands.Contains(name))
             return;
         JsonElement? arguments = command.TryGetProperty("arguments", out JsonElement given) ? given : null;
+        CodeEditor editor = Editor;
         using CancellationTokenSource running = CancellationTokenSource.CreateLinkedTokenSource(semanticLifetime.Token);
         running.CancelAfter(TimeSpan.FromSeconds(10));
         try
         {
             await client.ExecuteCommandAsync(name, arguments,
-                edit => Dispatcher.UIThread.InvokeAsync(() => ApplyCompletionEdit(session, item, edit)).GetTask(), running.Token);
+                edit => Dispatcher.UIThread.InvokeAsync(() => ApplyCompletionEdit(editor, session, item, edit)).GetTask(), running.Token);
         }
         catch (Exception error) when (error is OperationCanceledException or TimeoutException or IOException)
         {
@@ -852,9 +882,9 @@ public sealed partial class EditorWindow
 
     /// <summary>A workspace edit a suggestion's command asks for, applied to the file it was asked in, as one step of Undo;
     /// refused for another file, or where the text is no longer what the server last read.</summary>
-    private bool ApplyCompletionEdit(CompletionSession session, JsonElement item, JsonElement edit)
+    private bool ApplyCompletionEdit(CodeEditor editor, CompletionSession session, JsonElement item, JsonElement edit)
     {
-        if (SourcePath != session.Path || !ReferenceEquals(Editor.Document, session.Document) || Session?.Snapshot is not { } snapshot ||
+        if (SourcePath != session.Path || !Shows(editor, session.Document) || Session?.Snapshot is not { } snapshot ||
             !sentSources.TryGetValue(session.Path, out var sent) || sent.Text.ToString() != session.Document.Snapshot.ToString())
             return false;
         Dictionary<string, JsonElement> files = JvmSemanticEdits.Documents(edit, snapshot.Root, path => sentSources.TryGetValue(path, out var known) ? known.Version : null);

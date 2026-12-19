@@ -13,6 +13,7 @@ using Passenger.Text;
 using WayfarerWanderer.App;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Editors;
+using WayfarerWanderer.App.Shell.Settings;
 using WayfarerWanderer.App.Shell.Workspace;
 
 namespace WayfarerWanderer.Tests;
@@ -47,7 +48,7 @@ public sealed class EditorSplitTests : IDisposable
     }
 
     [AvaloniaFact]
-    public async Task SplitRightAndDownOpenTheFileBesideItsGroupAndTheEditorMovesThere()
+    public async Task SplitRightAndDownOpenTheFileInANewGroupAndFocusItsEditor()
     {
         EditorWindow window = await OpenAsync();
         try
@@ -66,15 +67,17 @@ public sealed class EditorSplitTests : IDisposable
             EditorGroup right = window.Splits.Active;
             Assert.NotSame(first, right);
             Assert.Same(right, window.Splits.Groups[1]);
-            // The window's editor, its find and navigation bars stand in the new group; the first shows its file at rest.
-            Assert.True(right.Body.IsVisualAncestorOf(window.Editor));
-            Assert.Same(right.Dock, window.FindBar.Parent);
-            Assert.Same(right.Dock, window.NavigationBar.Bar.Parent);
-            Assert.Null(right.Resting);
-            CodeEditor resting = Assert.IsType<CodeEditor>(first.Resting);
-            Assert.True(first.Body.IsVisualAncestorOf(resting));
-            Assert.True(resting.IsReadOnly);
-            Assert.False(resting.Focusable);
+            // The window's editor and bars are the new group's own; the first keeps its editor, as live as it was.
+            Assert.Same(right.Editor, window.Editor);
+            Assert.Same(right.FindBar, window.FindBar);
+            Assert.Same(right.NavigationBar, window.NavigationBar);
+            Assert.True(right.Body.IsVisualAncestorOf(right.Editor));
+            Assert.NotSame(first.Editor, right.Editor);
+            Assert.True(first.Body.IsVisualAncestorOf(first.Editor));
+            Assert.True(first.Editor.IsVisible);
+            Assert.False(first.Editor.IsReadOnly);
+            Assert.True(first.Editor.Focusable);
+            Assert.Same(window.FindOpenDocument(main), first.Editor.Document);
             Assert.Equal(main, window.SourcePath);
             Assert.Same(first.Tabs.Active, right.Tabs.Active);
             Assert.True(right.IsCurrent);
@@ -86,7 +89,8 @@ public sealed class EditorSplitTests : IDisposable
             EditorSplits.SplitNode down = Assert.IsType<EditorSplits.SplitNode>(top.Second);
             Assert.Equal(Orientation.Vertical, down.Orientation);
             Assert.Same(window.Splits.Active, window.Splits.Groups[2]);
-            Assert.NotNull(right.Resting);
+            Assert.True(right.Editor.IsVisible);
+            Assert.Equal(3, window.Splits.Groups.Select(g => g.Editor).Distinct().Count());
         }
         finally
         {
@@ -95,7 +99,7 @@ public sealed class EditorSplitTests : IDisposable
     }
 
     [AvaloniaFact]
-    public async Task TheCodeStandsStillAsTheNavigationBarMovesBetweenTheGroups()
+    public async Task EachGroupsNavigationBarFollowsItsOwnFileAndTheCodeStandsStillBetweenThem()
     {
         EditorWindow window = await OpenAsync();
         try
@@ -113,38 +117,40 @@ public sealed class EditorSplitTests : IDisposable
             window.OpenSource(service);
             window.Editor.GoTo(new TextPosition(2, 8));
             await Settled(window, () => window.NavigationBar.Shown.SequenceEqual(["demo", "OrderService"]));
-            Assert.Same(right.Dock, window.NavigationBar.Bar.Parent);
+            Assert.Same(right.NavigationBar, window.NavigationBar);
 
-            // The group left keeps a still bar naming where its caret is, as high as the bar itself.
-            Control still = Assert.IsAssignableFrom<Control>(left.RestingBar);
-            Assert.Same(left.Dock, still.Parent);
-            Assert.Equal(["demo", "Main", "run"], Said(still));
-            Assert.Equal(window.NavigationBar.Bar.Bounds.Height, still.Bounds.Height);
-            double leftTop = FirstLine(Assert.IsType<CodeEditor>(left.Resting));
-            double rightTop = FirstLine(window.Editor);
+            // The group left keeps its own bar, naming where its caret is, as high as the other.
+            Assert.Equal(["demo", "Main", "run()"], left.NavigationBar.Shown);
+            Assert.Equal(right.NavigationBar.Bar.Bounds.Height, left.NavigationBar.Bar.Bounds.Height);
+            double leftTop = FirstLine(left.Editor);
+            double rightTop = FirstLine(right.Editor);
             Assert.Equal(leftTop, rightTop);
 
-            // Worked in the other group, the bar moves and the still copy with it the other way; no line moves.
+            // Worked in the other group, each bar still names its own file's caret; no line moves.
             Assert.True(window.RunFromMenu(AppActions.NextSplit));
             window.UpdateLayout();
-            Assert.Same(left.Dock, window.NavigationBar.Bar.Parent);
-            Assert.Null(left.RestingBar);
-            Assert.Equal(["demo", "OrderService"], Said(Assert.IsAssignableFrom<Control>(right.RestingBar)));
-            Assert.Equal(leftTop, FirstLine(window.Editor));
-            Assert.Equal(rightTop, FirstLine(Assert.IsType<CodeEditor>(right.Resting)));
+            Assert.Same(left.NavigationBar, window.NavigationBar);
+            Assert.Equal(["demo", "Main", "run()"], left.NavigationBar.Shown);
+            Assert.Equal(["demo", "OrderService"], right.NavigationBar.Shown);
+            Assert.Equal(leftTop, FirstLine(left.Editor));
+            Assert.Equal(rightTop, FirstLine(right.Editor));
 
-            // A press on the still bar works in its group.
-            Point on = right.RestingBar!.TranslatePoint(new Point(8, 8), window)!.Value;
+            // A press on another group's bar works in its group.
+            Point on = right.NavigationBar.Bar.TranslatePoint(new Point(right.NavigationBar.Bar.Bounds.Width - 8, 8), window)!.Value;
             window.MouseDown(on, MouseButton.Left);
             window.MouseUp(on, MouseButton.Left);
             Dispatcher.UIThread.RunJobs();
             Assert.Same(right, window.Splits.Active);
 
-            // A file the server has not outlined yet holds the bar's place with its name; turned off, there is no bar.
-            Assert.Equal(["Helper.java"], Said(window.NavigationBar.Still(helper, null, default, willOutline: true)!));
-            window.NavigationBar.IsOn = false;
+            // Turned off, no group has a bar, nor has a split made after.
+            window.SettingsKept.Update(s => s with { ShowNavigationBar = false });
+            Dispatcher.UIThread.RunJobs();
+            Assert.All(window.Splits.Groups, g => Assert.False(g.NavigationBar.Bar.IsVisible));
+            Assert.True(window.RunFromMenu(AppActions.SplitDown));
             Assert.False(window.NavigationBar.Bar.IsVisible);
-            Assert.Null(window.NavigationBar.Still(main, null, default, willOutline: true));
+            window.SettingsKept.Update(s => s with { ShowNavigationBar = true });
+            Dispatcher.UIThread.RunJobs();
+            Assert.All(window.Splits.Groups, g => Assert.True(g.NavigationBar.Bar.IsVisible));
         }
         finally
         {
@@ -156,9 +162,6 @@ public sealed class EditorSplitTests : IDisposable
             window.UpdateLayout();
             return editor.TranslatePoint(editor.PointOf(0), window)!.Value.Y;
         }
-
-        static IReadOnlyList<string> Said(Control bar) =>
-            [.. bar.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible && t.Text is { Length: > 1 }).Select(t => t.Text!)];
     }
 
     private const string MainOutline = """
@@ -189,7 +192,7 @@ public sealed class EditorSplitTests : IDisposable
     }
 
     [AvaloniaFact]
-    public async Task NextAndPreviousSplitMoveTheKeysAndTheEditorBetweenTheGroups()
+    public async Task NextAndPreviousSplitFocusTheGroupsOwnEditor()
     {
         EditorWindow window = await OpenAsync();
         try
@@ -207,23 +210,22 @@ public sealed class EditorSplitTests : IDisposable
             Assert.Same(left, window.Splits.Active);
             Assert.Equal(main, window.SourcePath);
             Assert.Same(left.Tabs, window.EditorTabs);
-            Assert.True(left.Body.IsVisualAncestorOf(window.Editor));
-            // The group left shows its own file at rest, its carets kept.
-            CodeEditor resting = Assert.IsType<CodeEditor>(right.Resting);
-            Assert.Same(window.FindOpenDocument(service), resting.Document);
+            Assert.Same(left.Editor, window.Editor);
+            // The group left shows its own file still, its carets where they were.
+            Assert.Same(window.FindOpenDocument(service), right.Editor.Document);
+            Assert.Equal(10, right.Editor.Selections.Primary.Caret);
             Assert.Equal(10, right.Tabs.ViewOf(right.Tabs.Active!).Selections.Primary.Caret);
 
             Assert.True(window.RunFromMenu(AppActions.PreviousSplit));
             Assert.Same(right, window.Splits.Active);
             Assert.Equal(service, window.SourcePath);
             Assert.Equal(10, window.Editor.Selections.Primary.Caret);
-            Assert.Null(right.Resting);
 
-            // The designers' buttons on the strip follow the group worked in.
+            // Each strip has designers' buttons of its own, the window's those of the group worked in.
             Assert.Same(right.Tabs.Tools, window.FxmlModes.Parent);
             Assert.True(window.RunFromMenu(AppActions.NextSplit));
             Assert.Same(left.Tabs.Tools, window.FxmlModes.Parent);
-            Assert.Empty(right.Tabs.Tools.Children);
+            Assert.NotEmpty(right.Tabs.Tools.Children);
 
             // Move to Opposite Group: the tab leaves its group for the one beside it.
             Assert.True(window.RunFromMenu(AppActions.NextSplit));
@@ -240,7 +242,7 @@ public sealed class EditorSplitTests : IDisposable
     }
 
     [AvaloniaFact]
-    public async Task RightClickingARestingSplitWorksInItAndOpensItsMenuAtTheClick()
+    public async Task RightClickingAnotherSplitWorksInItAndOpensItsMenuAtTheClick()
     {
         EditorWindow window = await OpenAsync();
         try
@@ -250,19 +252,19 @@ public sealed class EditorSplitTests : IDisposable
             Assert.True(window.RunFromMenu(AppActions.SplitRight));
             window.OpenSource(service);
             Assert.Same(left, window.Splits.Groups[0]);
-            CodeEditor resting = Assert.IsType<CodeEditor>(left.Resting);
-            Assert.Same(window.FindOpenDocument(main), resting.Document);
+            CodeEditor other = left.Editor;
+            Assert.Same(window.FindOpenDocument(main), other.Document);
             window.UpdateLayout();
 
-            // A real right press on the resting editor's text (its void run line).
-            TextSnapshot snapshot = resting.Document.Snapshot;
+            // A real right press on the other editor's text (its void run line).
+            TextSnapshot snapshot = other.Document.Snapshot;
             int line = snapshot.GetLineFromOffset(snapshot.ToString().IndexOf("void run", StringComparison.Ordinal));
-            Point inResting = resting.PointOf(snapshot.GetLineStart(line) + 6);
-            Point inWindow = resting.TranslatePoint(inResting, window)!.Value;
+            Point inEditor = other.PointOf(snapshot.GetLineStart(line) + 6);
+            Point inWindow = other.TranslatePoint(inEditor, window)!.Value;
             window.MouseDown(inWindow, MouseButton.Right, RawInputModifiers.None);
             Dispatcher.UIThread.RunJobs();
 
-            // Its group is worked in (the editor and its file there), the caret at the click, menu open.
+            // Its group is worked in (its editor and file the window's), the caret at the click, menu open.
             Assert.Same(left, window.Splits.Active);
             Assert.Equal(main, window.SourcePath);
             Assert.Equal(line, window.Editor.CaretPosition.Line);
@@ -278,6 +280,312 @@ public sealed class EditorSplitTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task EditingAHiddenTabOnlyUpdatesItsOwningStrip()
+    {
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            window.OpenSource(main);
+            OpenDocument hidden = window.ShownDocument!;
+            window.Editor.Selections = SelectionSet.Single(8);
+            EditorGroup left = window.Splits.Active;
+            window.OpenSource(service);
+            Assert.True(window.RunFromMenu(AppActions.SplitRight));
+            Assert.False(window.EditorTabs.Has(hidden));
+            window.ApplyEditsAsOneUndo(hidden, [new TextEdit(0, 0, "//\n")]);
+            Assert.Equal(11, left.Tabs.ViewOf(hidden).Selections.Primary.Caret);
+            Assert.Equal(0, window.EditorTabs.ViewOf(hidden).Selections.Primary.Caret);
+            hidden.Text.Undo();
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task EachGroupKeepsItsOneEditorThroughTabSwitchesAndOtherSplits()
+    {
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            EditorGroup left = window.Splits.Active;
+            CodeEditor leftEditor = left.Editor;
+            Assert.Same(leftEditor, window.Editor);
+            window.OpenSource(main);
+            window.OpenSource(service);
+            Assert.Same(leftEditor, window.Editor);
+
+            Assert.True(window.RunFromMenu(AppActions.SplitRight));
+            EditorGroup right = window.Splits.Active;
+            CodeEditor rightEditor = right.Editor;
+            Control? leftHost = leftEditor.Parent as Control;
+            Control? rightHost = rightEditor.Parent as Control;
+            window.OpenSource(helper);
+            Assert.True(window.RunFromMenu(AppActions.NextSplit));
+            Assert.Same(leftEditor, window.Editor);
+            Assert.True(window.RunFromMenu(AppActions.PreviousTab));
+            Assert.Equal(main, window.SourcePath);
+            Assert.Same(window.FindOpenDocument(helper), rightEditor.Document);
+            Assert.True(window.RunFromMenu(AppActions.SplitDown));
+            CodeEditor bottomEditor = window.Editor;
+            Assert.NotSame(leftEditor, bottomEditor);
+            Assert.True(window.RunFromMenu(AppActions.CloseTab));
+
+            // Neither editor was replaced or moved to another host meanwhile, and both still take the keys.
+            Assert.Same(leftEditor, left.Editor);
+            Assert.Same(rightEditor, right.Editor);
+            Assert.Same(leftHost, leftEditor.Parent);
+            Assert.Same(rightHost, rightEditor.Parent);
+            Assert.True(rightEditor.Focus());
+            Dispatcher.UIThread.RunJobs();
+            Assert.Same(right, window.Splits.Active);
+            Assert.True(leftEditor.Focus());
+            Dispatcher.UIThread.RunJobs();
+            Assert.Same(left, window.Splits.Active);
+            Assert.True(leftEditor.IsFocused);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task AnEditInOneSplitIsUndoneAndRedoneFromTheOther()
+    {
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            window.OpenSource(main);
+            string before = window.Editor.Document.Snapshot.ToString();
+            EditorGroup left = window.Splits.Active;
+            Assert.True(window.RunFromMenu(AppActions.SplitRight));
+            EditorGroup right = window.Splits.Active;
+            right.Editor.Selections = SelectionSet.Single(0);
+            right.Editor.Type("// right\n");
+            string edited = right.Editor.Document.Snapshot.ToString();
+
+            Assert.True(window.RunFromMenu(AppActions.NextSplit));
+            Assert.Same(left.Editor, window.Editor);
+            Assert.True(left.Editor.TryExecute(Passenger.Editor.EditorActions.Undo));
+            Assert.Equal(before, left.Editor.Document.Snapshot.ToString());
+            Assert.Equal(before, right.Editor.Document.Snapshot.ToString());
+            Assert.False(window.ShownDocument!.IsModified);
+
+            Assert.True(window.RunFromMenu(AppActions.NextSplit));
+            Assert.True(right.Editor.TryExecute(Passenger.Editor.EditorActions.Redo));
+            Assert.Equal(edited, left.Editor.Document.Snapshot.ToString());
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task TwoSplitsOfOneFileKeepTheirOwnCaretsAndScrollAsTheKeysGoBetweenThem()
+    {
+        string tall = Write("src/main/java/demo/Tall.java", "class Tall {\n" + string.Concat(Enumerable.Repeat("    // filler\n", 300)) + "}\n");
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            window.OpenSource(main);
+            window.OpenSource(tall);
+            EditorGroup left = window.Splits.Active;
+            Assert.True(window.RunFromMenu(AppActions.SplitRight));
+            EditorGroup right = window.Splits.Active;
+            window.UpdateLayout();
+            left.Editor.Selections = SelectionSet.Single(3);
+            right.Editor.Selections = SelectionSet.Single(2000);
+            left.Editor.ScrollTo(new Vector(0, 200));
+            right.Editor.ScrollTo(new Vector(0, 1600));
+            (int, Vector) wasLeft = View(left.Editor);
+            (int, Vector) wasRight = View(right.Editor);
+            Assert.NotEqual(wasLeft.Item2, wasRight.Item2);
+
+            // Worked in either, both stand as they were left.
+            for (int i = 0; i < 3; i++)
+            {
+                Assert.True(window.RunFromMenu(AppActions.NextSplit));
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                Assert.Equal(wasLeft, View(left.Editor));
+                Assert.Equal(wasRight, View(right.Editor));
+            }
+
+            // Another tab shown in one and the file again: that split's own place, the other's untouched.
+            Assert.Same(left, window.Splits.Active);
+            window.OpenSource(main);
+            window.OpenSource(tall);
+            window.UpdateLayout();
+            Assert.Equal(wasLeft, View(left.Editor));
+            Assert.Equal(wasRight, View(right.Editor));
+
+            // An edit above the other's caret carries it along with its text.
+            left.Editor.Selections = SelectionSet.Single(0);
+            left.Editor.Type("ab");
+            Assert.Equal(2, left.Editor.Selections.Primary.Caret);
+            Assert.Equal(2002, right.Editor.Selections.Primary.Caret);
+        }
+        finally
+        {
+            window.Close();
+        }
+
+        static (int, Vector) View(CodeEditor editor) => (editor.Selections.Primary.Caret, editor.ScrollOffset);
+    }
+
+    [AvaloniaFact]
+    public async Task SettingsAndFoldsReachEverySplitsEditorAndOneMadeLater()
+    {
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            window.OpenSource(main);
+            Assert.True(window.RunFromMenu(AppActions.SplitRight));
+            window.SettingsKept.Update(s => s with { EditorFontSize = 21 });
+            Dispatcher.UIThread.RunJobs();
+            Assert.All(window.Splits.Groups, g => Assert.Equal(21, g.Editor.FontSize));
+            Assert.True(window.RunFromMenu(AppActions.SplitDown));
+            Assert.Equal(3, window.Splits.Groups.Count);
+            Assert.All(window.Splits.Groups, g => Assert.Equal(21, g.Editor.FontSize));
+            Assert.All(window.Splits.Groups, g => Assert.Same(window.Editor.FoldRegions, g.Editor.FoldRegions));
+            Assert.All(window.Splits.Groups, g => Assert.NotNull(g.Editor.Highlighter));
+        }
+        finally
+        {
+            window.SettingsKept.Update(_ => new AppSettings());
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task ASplitThatGoesHoldsNothingItShowedWhileTheFileStaysOpen()
+    {
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            window.OpenSource(main);
+            Assert.True(window.RunFromMenu(AppActions.SplitRight));
+            WeakReference gone = HeldGroup(window);
+            Assert.True(window.RunFromMenu(AppActions.CloseTab));
+            Assert.False(window.Splits.IsSplit);
+            Assert.NotNull(window.FindOpenDocument(main));
+            Assert.Same(window.FindOpenDocument(main), window.Editor.Document);
+            await LetGoAsync(window, gone);
+        }
+        finally
+        {
+            window.Close();
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static WeakReference HeldGroup(EditorWindow window) => new(window.Splits.Active.Editor);
+    }
+
+    [AvaloniaFact]
+    public async Task EachSplitHasItsOwnPreviewOfItsFile()
+    {
+        string guide = Write("guide.md", "# Guide\n\nLeft words.\n");
+        string notes = Write("notes.md", "# Notes\n\nRight words.\n");
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            window.OpenSource(guide);
+            window.ChooseLayout(WayfarerWanderer.App.Shell.State.PaneKind.Markdown, WayfarerWanderer.App.Shell.State.PaneView.Split);
+            EditorGroup left = window.Splits.Active;
+            Assert.True(window.RunFromMenu(AppActions.SplitRight));
+            EditorGroup right = window.Splits.Active;
+            window.OpenSource(notes);
+            await Wait.UntilAsync(() => left.MarkdownPreview.Drawn > 0 && right.MarkdownPreview.Text.Contains("Right words.", StringComparison.Ordinal));
+            Assert.True(left.MarkdownPreview.IsVisible);
+            Assert.True(right.MarkdownPreview.IsVisible);
+            Assert.Contains("Left words.", left.MarkdownPreview.Text, StringComparison.Ordinal);
+
+            // Worked in the other, both previews stay; a Java file there puts only that split's away.
+            Assert.True(window.RunFromMenu(AppActions.NextSplit));
+            Assert.Same(left.MarkdownPreview, window.MarkdownPreview);
+            Assert.True(right.MarkdownPreview.IsVisible);
+            window.OpenSource(main);
+            Assert.False(left.MarkdownPreview.IsVisible);
+            Assert.False(left.Tools.PreviewLayouts.IsVisible);
+            Assert.True(right.MarkdownPreview.IsVisible);
+            Assert.True(right.Tools.PreviewLayouts.IsVisible);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task TheDesignerStandsInTheSplitWorkedInAndOutlivesTheSplitThatHadIt()
+    {
+        string first = Write("first.fxml", "<?import javafx.scene.layout.VBox?>\n<VBox/>\n");
+        string second = Write("second.fxml", "<?import javafx.scene.layout.HBox?>\n<HBox/>\n");
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            window.OpenSource(first);
+            window.ChooseFxmlMode(FxmlViewMode.Design);
+            EditorGroup left = window.Splits.Active;
+            Assert.True(window.RunFromMenu(AppActions.SplitRight));
+            EditorGroup right = window.Splits.Active;
+            window.OpenSource(second);
+            Holds(right, "HBox");
+            // The other split's view shows its code, its modes still offered.
+            Assert.False(left.Layout.SidesShown);
+            Assert.True(left.Tools.FxmlModes.IsVisible);
+
+            Assert.True(window.RunFromMenu(AppActions.NextSplit));
+            Holds(left, "VBox");
+            Assert.False(right.Layout.SidesShown);
+
+            // A Java file worked in leaves the designer on the split that has a view.
+            window.OpenSource(main);
+            Assert.False(window.FxmlDesignShown);
+            Holds(right, "HBox");
+
+            // An edit made in the designer is the file's own text, undone from its editor.
+            Assert.True(window.RunFromMenu(AppActions.NextSplit));
+            string before = right.Editor.Document.Snapshot.ToString();
+            Assert.True(window.FxmlDesigner.SetProperty(window.FxmlDesigner.Model!.Root!, "spacing", "8"));
+            Assert.Contains("spacing=\"8\"", right.Editor.Document.Snapshot.ToString(), StringComparison.Ordinal);
+            Assert.NotNull(right.Editor.Document.Undo());
+            Assert.Equal(before, right.Editor.Document.Snapshot.ToString());
+
+            // The split that has it goes: the designer goes on in the one left.
+            Assert.True(window.RunFromMenu(AppActions.UnsplitAll));
+            Holds(window.Splits.Active, "HBox");
+            Assert.True(window.CloseTab(window.ShownDocument!));
+            Assert.True(window.RunFromMenu(AppActions.SplitRight));
+            window.OpenSource(first);
+            Holds(window.Splits.Active, "VBox");
+            Assert.True(window.CloseTab(window.ShownDocument!));
+            Assert.True(window.RunFromMenu(AppActions.CloseTab));
+            Assert.False(window.Splits.IsSplit);
+            window.OpenSource(first);
+            Holds(window.Splits.Active, "VBox");
+        }
+        finally
+        {
+            window.ChooseFxmlMode(FxmlViewMode.Code);
+            window.Close();
+        }
+
+        void Holds(EditorGroup group, string root)
+        {
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Assert.True(group.Layout.SidesShown);
+            Assert.True(group.Body.IsVisualAncestorOf(window.FxmlDesigner.Left));
+            Assert.True(group.Body.IsVisualAncestorOf(window.FxmlPreview));
+            Assert.Equal(root, window.FxmlDesigner.Model?.Root?.Name);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task OneFileInTwoSplitsIsOneTextAndAnEditInOneShowsInTheOther()
     {
         EditorWindow window = await OpenAsync();
@@ -289,19 +597,19 @@ public sealed class EditorSplitTests : IDisposable
             Assert.True(window.RunFromMenu(AppActions.SplitRight));
             Assert.Same(opened, window.ShownDocument);
             Assert.Single(window.OpenSourcePaths, p => PathNames.Same(p, main));
-            CodeEditor resting = Assert.IsType<CodeEditor>(left.Resting);
-            Assert.Same(opened.Text, resting.Document);
+            CodeEditor other = left.Editor;
+            Assert.Same(opened.Text, other.Document);
             Assert.Same(opened.Text, window.Editor.Document);
 
             window.Editor.Selections = SelectionSet.Single(0);
             window.Editor.Type("// edited\n");
-            Assert.StartsWith("// edited\n", resting.Document.Snapshot.ToString());
+            Assert.StartsWith("// edited\n", other.Document.Snapshot.ToString());
             Assert.True(opened.IsModified);
 
-            // Worked in, the left group's editor shows the edit, and the right one rests on the same text.
+            // Worked in, the left group's editor shows the edit, and the right one is on the same text.
             Assert.True(window.RunFromMenu(AppActions.NextSplit));
             Assert.Same(opened.Text, window.Editor.Document);
-            Assert.Same(opened.Text, window.Splits.Groups[1].Resting!.Document);
+            Assert.Same(opened.Text, window.Splits.Groups[1].Editor.Document);
             Assert.StartsWith("// edited\n", window.Editor.Document.Snapshot.ToString());
         }
         finally
@@ -330,13 +638,13 @@ public sealed class EditorSplitTests : IDisposable
             Assert.True(window.RunFromMenu(AppActions.CloseTab));
             Assert.Equal(2, window.Splits.Groups.Count);
             Assert.DoesNotContain(bottom, window.Splits.Groups);
-            Assert.Null(bottom.Resting);
+            Assert.NotSame(window.FindOpenDocument(service), bottom.Editor.Document);
             Assert.Null(bottom.Dock.Parent);
             Assert.NotNull(window.FindOpenDocument(service));
             Assert.Same(right, window.Splits.Active);
             Assert.True(right.Body.IsVisualAncestorOf(window.Editor));
 
-            // A resting group's tab closed from its strip: its file goes once no other group has a tab of it.
+            // A group's tab closed from its strip: its file goes once no other group has a tab of it.
             Assert.True(window.CloseTab(right, right.Tabs.Tabs.First(t => t.Document.Name == "OrderService.java").Document));
             Assert.Null(window.FindOpenDocument(service));
             Assert.DoesNotContain(window.OpenSourcePaths, p => PathNames.Same(p, service));
@@ -345,7 +653,7 @@ public sealed class EditorSplitTests : IDisposable
             Assert.False(window.Splits.IsSplit);
             Assert.Same(left, window.Splits.Active);
             Assert.True(left.Body.IsVisualAncestorOf(window.Editor));
-            Assert.Null(left.Resting);
+            Assert.Same(left.Editor, window.Editor);
             Assert.Equal(main, window.SourcePath);
             Assert.NotNull(window.FindOpenDocument(main));
 
@@ -380,7 +688,7 @@ public sealed class EditorSplitTests : IDisposable
             Assert.Same(third, window.Splits.Active);
             Assert.Equal(["OrderService.java", "Helper.java", "Main.java"], third.Tabs.Tabs.Select(t => t.Document.Name));
             Assert.True(third.Tabs.IsPinned(third.Tabs.Tabs[0].Document));
-            Assert.Null(second.Resting);
+            Assert.DoesNotContain(second.Editor.Document, new[] { main, service, helper }.Select(p => window.FindOpenDocument(p)));
             Assert.Empty(second.Tabs.Tabs);
 
             Assert.True(window.RunFromMenu(AppActions.SplitRight));
@@ -392,7 +700,7 @@ public sealed class EditorSplitTests : IDisposable
             Assert.True(only.Body.IsVisualAncestorOf(window.Editor));
             Assert.Equal(3, only.Tabs.Tabs.Count);
             Assert.All(new[] { main, service, helper }, path => Assert.NotNull(window.FindOpenDocument(path)));
-            Assert.Null(first.Resting);
+            Assert.Same(only.Editor, window.Editor);
         }
         finally
         {
@@ -524,11 +832,11 @@ public sealed class EditorSplitTests : IDisposable
             EditorGroup left = window.Splits.Active;
             Assert.True(window.RunFromMenu(AppActions.SplitRight));
             window.OpenSource(service);
-            CodeEditor resting = Assert.IsType<CodeEditor>(left.Resting);
-            Assert.Equal(left.Tabs.Active!.Indentation.Options, resting.Indent);
-            Assert.True(resting.Indent.UseTabs);
+            CodeEditor other = left.Editor;
+            Assert.Equal(left.Tabs.Active!.Indentation.Options, other.Indent);
+            Assert.True(other.Indent.UseTabs);
 
-            // A breakpoint set in the resting split's file, not the one shown, redraws its gutter.
+            // A breakpoint set in the other split's file, not the one worked in, redraws its gutter.
             int changes = 0;
             window.Breakpoints.Changed += (_, _) => changes++;
             window.Breakpoints.Set(main, 3);
@@ -538,11 +846,11 @@ public sealed class EditorSplitTests : IDisposable
 
             // Soft-Wrap turned on for the file in one split wraps it in the other.
             Assert.True(window.RunFromMenu(AppActions.NextSplit));
-            Assert.False(window.Splits.Groups[1].Resting!.SoftWrap);
+            Assert.False(window.Splits.Groups[1].Editor.SoftWrap);
             window.OpenSource(service);
             Assert.True(window.RunFromMenu(AppActions.SoftWrap));
             Assert.True(window.Editor.SoftWrap);
-            Assert.True(window.Splits.Groups[1].Resting!.SoftWrap);
+            Assert.True(window.Splits.Groups[1].Editor.SoftWrap);
         }
         finally
         {

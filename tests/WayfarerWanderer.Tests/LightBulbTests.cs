@@ -379,7 +379,7 @@ public sealed class LightBulbTests
     }
 
     [AvaloniaFact]
-    public async Task TheBulbStandsInASplitsEditorAndNotInTheRestingOne()
+    public async Task TheBulbStandsInASplitsEditorAndNotInTheOther()
     {
         (TimeSpan fixes, TimeSpan refactorings) = ShortenPauses();
         string root = TestFolders.Create("wayfarer-light-bulb-split-");
@@ -399,15 +399,15 @@ public sealed class LightBulbTests
             Assert.True(window.RunFromMenu(AppActions.SplitRight));
             Dispatcher.UIThread.RunJobs();
             Assert.True(window.Splits.Groups.Count == 2);
-            CodeEditor resting = Assert.IsType<CodeEditor>(window.Splits.Groups.First(group => group != window.Splits.Active).Resting);
-            Assert.True(resting.IsReadOnly);
+            CodeEditor other = window.Splits.Groups.First(group => group != window.Splits.Active).Editor;
+            Assert.NotSame(other, window.Editor);
 
             // In the split worked in, the bulb stands again — the editor with the keys is there — asking nothing.
             await Wait.UntilAsync(() => window.LightBulbStanding is { Lit: true, Line: 1 });
             Assert.Equal(1, requests);
             Control mark = window.LightBulbStanding!.Value.Mark;
             Assert.True(window.Editor.IsVisualAncestorOf(mark));
-            Assert.False(resting.IsVisualAncestorOf(mark));
+            Assert.False(other.IsVisualAncestorOf(mark));
         }
         finally
         {

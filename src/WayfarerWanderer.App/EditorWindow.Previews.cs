@@ -1,11 +1,13 @@
 // From Passenger 87363144 src/Passenger.App/MainWindow.MarkdownPreview.cs and MainWindow.Preview.cs, MIT
 // (notices/Passenger/LICENSE): English literals; the previews laid out by the designers' layout (DesignerLayout, the preview
-// beside the editor or alone in its place), one preview of each kind for the window (Wayfarer's resting splits show their
-// code), the layouts on segments of the tab strip; no split turned under the editor, and no XAML or form previews.
+// beside the editor or alone in its place), one preview of each kind for each split, the layouts on
+// segments of the tab strip; no split turned under the editor, and no XAML or form previews.
 using Avalonia.Controls;
 using Passenger.Core;
+using Passenger.Editor;
 using Passenger.Text;
 using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.App.Shell.Editors;
 using WayfarerWanderer.App.Shell.Previews;
 using WayfarerWanderer.App.Shell.State;
 using A = WayfarerWanderer.App.Shell.AppActions;
@@ -37,17 +39,17 @@ public sealed partial class EditorWindow
     /// <summary>The layout of each kind where no state is kept at all.</summary>
     private PreviewsState unkeptPreviews = new();
 
-    /// <summary>The window's Markdown preview, beside the editor while a Markdown file shows with one.</summary>
-    public MarkdownPreview MarkdownPreview { get; } = new() { IsVisible = false, MinWidth = 160 };
+    /// <summary>The Markdown preview, beside the editor while a Markdown file shows with one, of the split worked in.</summary>
+    public MarkdownPreview MarkdownPreview => splits.Active.MarkdownPreview;
 
-    /// <summary>The window's SVG picture.</summary>
-    public SvgPreview SvgPreview { get; } = new() { IsVisible = false, MinWidth = 160 };
+    /// <summary>The SVG picture, of the split worked in.</summary>
+    public SvgPreview SvgPreview => splits.Active.SvgPreview;
 
-    /// <summary>The window's HTML page.</summary>
-    public HtmlPreview HtmlPreview { get; } = new() { IsVisible = false, MinWidth = 160 };
+    /// <summary>The HTML page, of the split worked in.</summary>
+    public HtmlPreview HtmlPreview => splits.Active.HtmlPreview;
 
     /// <summary>A previewed file's Editor | Split | Preview, at the tab strip's end while one shows.</summary>
-    public Segments<PaneView> PreviewLayouts { get; } = new();
+    public Segments<PaneView> PreviewLayouts => splits.Active.Tools.PreviewLayouts;
 
     /// <summary>Where the layouts are kept: the application's state, a test's state folder, or nowhere.</summary>
     private StateDocument<PreviewsState>? PreviewsKept =>
@@ -66,83 +68,47 @@ public sealed partial class EditorWindow
         _ => null,
     };
 
-    /// <summary>The preview of a kind.</summary>
-    public FilePreview PreviewOf(PaneKind kind) => kind switch
+    /// <summary>The preview of a kind in the split worked in.</summary>
+    public FilePreview PreviewOf(PaneKind kind) => PreviewOf(splits.Active, kind);
+
+    private static FilePreview PreviewOf(EditorGroup group, PaneKind kind) => kind switch
     {
-        PaneKind.Markdown => MarkdownPreview,
-        PaneKind.Svg => SvgPreview,
-        _ => HtmlPreview,
+        PaneKind.Markdown => group.MarkdownPreview,
+        PaneKind.Svg => group.SvgPreview,
+        _ => group.HtmlPreview,
     };
 
     /// <summary>The preview showing alone in the editor's place, holding the keys; null where none is: as this window last laid
     /// its file out, whatever another window has chosen since.</summary>
-    public FilePreview? PreviewAlone { get; private set; }
+    public FilePreview? PreviewAlone => splits.Active.PreviewAlone;
 
     /// <summary>The file a preview may show: the file shown, while the editor shows it and no diff covers it.</summary>
-    private string? PreviewedPath => Editor.IsVisible && !inlineDiffHost.IsVisible ? SourcePath : null;
+    private string? PreviewedPath => DesignedPath(splits.Active);
 
-    /// <summary>The previews in the editor area's preview column, their layouts' segments on the tab strip, and their actions.</summary>
+    /// <summary>The previews' links, their layouts' segments on each split's tab strip, and their actions.</summary>
     private void AddFilePreviews()
     {
-        foreach (FilePreview preview in (FilePreview[])[MarkdownPreview, SvgPreview, HtmlPreview])
+        splits.ForEachGroup(group =>
         {
-            designerLayout.AddPreview(preview);
-            preview.WebLinkClicked += (_, link) => IdeErrors.Observe(Launcher.LaunchUriAsync(link));
-            preview.FileLinkClicked += (_, path) => IdeErrors.Observe(OpenLinkedFileAsync(path));
-        }
-        // The Markdown preview follows the editor's scroll (its top line at the preview's top), and the editor
-        // follows the preview's scroll back, each guarded while the other is being moved.
-        bool followingPreview = false;
-        Editor.ScrollChanged += (_, _) =>
-        {
-            if (followingPreview || !MarkdownPreview.IsVisible)
+            foreach (FilePreview preview in group.Previews)
             {
-                return;
+                preview.WebLinkClicked += (_, link) => IdeErrors.Observe(Launcher.LaunchUriAsync(link));
+                preview.FileLinkClicked += (_, path) =>
+                {
+                    WorkIn(group);
+                    IdeErrors.Observe(OpenLinkedFileAsync(path));
+                };
             }
-            followingPreview = true;
-            try
+            ScrollTogether(group.Editor, group.MarkdownPreview);
+            group.Tools.PreviewLayouts.Chosen += (_, view) =>
             {
-                MarkdownPreview.SyncToLine(Editor.LinesShown.First);
-            }
-            finally
-            {
-                followingPreview = false;
-            }
-        };
-        MarkdownPreview.Scrolled += (_, _) =>
-        {
-            if (followingPreview || !MarkdownPreview.IsVisible || MarkdownPreview.TopLine() is not { } line)
-            {
-                return;
-            }
-            followingPreview = true;
-            try
-            {
-                // The source line's visual row, not its number times a line's height: wrapped lines take
-                // rows of their own and folded ones none, so the editor is scrolled to where the line
-                // stands (its point's row, with the scroll it already has).
-                TextSnapshot snapshot = Editor.Document.Snapshot;
-                int offset = snapshot.GetLineStart(Math.Clamp(line, 0, Math.Max(0, snapshot.LineCount - 1)));
-                double rowTop = Editor.PointOf(offset).Y + Editor.ScrollOffset.Y;
-                Editor.ScrollTo(new Avalonia.Vector(Editor.ScrollOffset.X, rowTop));
-            }
-            finally
-            {
-                followingPreview = false;
-            }
-        };
-        ToolTip.SetTip(PreviewLayouts.Add(PaneView.Editor, "Editor", "PreviewEditorOnly"), "Editor Only");
-        ToolTip.SetTip(PreviewLayouts.Add(PaneView.Split, "Split", "PreviewEditorAndPreview"), "Editor and Preview");
-        ToolTip.SetTip(PreviewLayouts.Add(PaneView.Preview, "Preview", "PreviewOnly"), "Preview Only");
-        PreviewLayouts.IsVisible = false;
-        PreviewLayouts.Chosen += (_, view) =>
-        {
-            if (KindOf(PreviewedPath) is { } kind)
-            {
-                ChooseLayout(kind, view);
-            }
-        };
-        EditorTabs.Tools.Children.Insert(0, PreviewLayouts);
+                WorkIn(group);
+                if (KindOf(PreviewedPath) is { } kind)
+                {
+                    ChooseLayout(kind, view);
+                }
+            };
+        });
 
         AddPreviewToggle(A.MarkdownPreview, "Markdown Preview", PaneKind.Markdown, 0, ["Preview Markdown"]);
         AddPreviewToggle(A.SvgPreview, "SVG Preview", PaneKind.Svg, 1, ["Preview SVG", "SVG Picture"]);
@@ -150,13 +116,51 @@ public sealed partial class EditorWindow
         AddPreviewLayout(A.EditorOnly, "Editor Only", PaneView.Editor, ["Hide Preview", "Hide Markdown Preview"]);
         AddPreviewLayout(A.EditorAndPreview, "Editor and Preview", PaneView.Split, ["Preview Beside the Editor", "Markdown Preview Beside the Editor"]);
         AddPreviewLayout(A.PreviewOnly, "Preview Only", PaneView.Preview, ["Preview Alone", "Markdown Preview Alone"]);
-        Closed += (_, _) =>
+        Closed += (_, _) => ownPreviews?.Flush();
+    }
+
+    /// <summary>A split's Markdown preview follows its editor's scroll (its top line at the preview's top), and the editor
+    /// follows the preview's scroll back, each guarded while the other is being moved.</summary>
+    private static void ScrollTogether(CodeEditor editor, MarkdownPreview preview)
+    {
+        bool following = false;
+        editor.ScrollChanged += (_, _) =>
         {
-            foreach (PaneKind kind in Enum.GetValues<PaneKind>())
+            if (following || !preview.IsVisible)
             {
-                PreviewOf(kind).Follow(null, null, null);
+                return;
             }
-            ownPreviews?.Flush();
+            following = true;
+            try
+            {
+                preview.SyncToLine(editor.LinesShown.First);
+            }
+            finally
+            {
+                following = false;
+            }
+        };
+        preview.Scrolled += (_, _) =>
+        {
+            if (following || !preview.IsVisible || preview.TopLine() is not { } line)
+            {
+                return;
+            }
+            following = true;
+            try
+            {
+                // The source line's visual row, not its number times a line's height: wrapped lines take
+                // rows of their own and folded ones none, so the editor is scrolled to where the line
+                // stands (its point's row, with the scroll it already has).
+                TextSnapshot snapshot = editor.Document.Snapshot;
+                int offset = snapshot.GetLineStart(Math.Clamp(line, 0, Math.Max(0, snapshot.LineCount - 1)));
+                double rowTop = editor.PointOf(offset).Y + editor.ScrollOffset.Y;
+                editor.ScrollTo(new Avalonia.Vector(editor.ScrollOffset.X, rowTop));
+            }
+            finally
+            {
+                following = false;
+            }
         };
     }
 
@@ -244,30 +248,30 @@ public sealed partial class EditorWindow
         }
     }
 
-    /// <summary>The file shown's preview laid out as its kind's layout says, and the others put away: the columns the
+    /// <summary>A split's file's preview laid out as its kind's layout says, and the others put away: the columns the
     /// designers' layout gives the editor and the preview (rows, stacked under it), or null where the file has no
     /// preview (a designer's file lays them out itself).</summary>
-    private (bool Code, bool Divider, bool Preview, bool Stacked)? PreviewsFollowFile(string? path)
+    private (bool Code, bool Divider, bool Preview, bool Stacked)? PreviewsFollowFile(EditorGroup group, string? path)
     {
         PaneKind? shown = KindOf(path);
-        PreviewLayouts.IsVisible = shown is not null;
+        group.Tools.PreviewLayouts.IsVisible = shown is not null;
         foreach (PaneKind kind in Enum.GetValues<PaneKind>())
         {
-            FilePreview preview = PreviewOf(kind);
+            FilePreview preview = PreviewOf(group, kind);
             bool showing = kind == shown && Previews.Of(kind) != PaneView.Editor;
             preview.IsVisible = showing;
-            preview.Follow(showing ? Editor.Document : null, showing ? path : null, Session?.Root);
+            preview.Follow(showing ? group.Editor.Document : null, showing ? path : null, Session?.Root);
         }
-        PreviewAlone = shown is { } alone && Previews.Of(alone) == PaneView.Preview ? PreviewOf(alone) : null;
+        group.PreviewAlone = shown is { } alone && Previews.Of(alone) == PaneView.Preview ? PreviewOf(group, alone) : null;
         if (shown is not { } previewed)
         {
             return null;
         }
         PaneView view = Previews.Of(previewed);
-        PreviewLayouts.Choice = view == PaneView.Stacked ? PaneView.Split : view;
-        if (view == PaneView.Preview && Editor.IsKeyboardFocusWithin)
+        group.Tools.PreviewLayouts.Choice = view == PaneView.Stacked ? PaneView.Split : view;
+        if (view == PaneView.Preview && group.Editor.IsKeyboardFocusWithin)
         {
-            PreviewOf(previewed).Focus();
+            PreviewOf(group, previewed).Focus();
         }
         return (view != PaneView.Preview, view is PaneView.Split or PaneView.Stacked, view != PaneView.Editor, view == PaneView.Stacked);
     }
@@ -275,6 +279,8 @@ public sealed partial class EditorWindow
     /// <summary>A file a preview's link names, opened in the editor; one not there said in the status bar.</summary>
     private async Task OpenLinkedFileAsync(string path)
     {
+        var editor = Editor;
+        var document = editor.Document;
         int click = ++previewLink;
         int workspace = workspaceRequest;
         string? source = SourcePath;
@@ -295,7 +301,7 @@ public sealed partial class EditorWindow
                 : folder is not null && Directory.Exists(canonical) ? (canonical, true) : (null, false);
         });
         if (click != previewLink || workspace != workspaceRequest || closing || lifetime.IsCancellationRequested
-            || SourcePath != source || folder != Session?.Root)
+            || SourcePath != source || !Shows(editor, document) || folder != Session?.Root)
         {
             return;
         }

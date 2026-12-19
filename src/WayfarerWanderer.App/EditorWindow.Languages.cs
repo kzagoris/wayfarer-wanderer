@@ -15,19 +15,25 @@ public sealed partial class EditorWindow
 {
     private readonly Dictionary<TextDocument, Shown> shown = [];
 
-    /// <summary>Shows a file's text with what the language its path says gives it: a renamed file (Notes.txt to Notes.md)
-    /// takes its new language's.</summary>
-    private void ShowDocument(string path, TextDocument document, SelectionSet? selections = null, Avalonia.Vector scroll = default)
+    /// <summary>Shows a file's text in an editor with what the language its path says gives it: a renamed file (Notes.txt to
+    /// Notes.md) takes its new language's.</summary>
+    private void ShowDocument(CodeEditor editor, string path, TextDocument document, SelectionSet selections, Avalonia.Vector scroll)
     {
         Shown held = Hold(path, document);
-        Editor.Show(document, selections ?? SelectionSet.Single(0), scroll, wrapped: held.SoftWrap, decorated: held.Decorations);
-        Editor.Highlighter = held.Colours;
-        Editor.ShowWhitespaces = held.ShowWhitespaces;
-        Editor.Markup = MarkupOf(held.Language);
-        Editor.LineCommentPrefix = held.Language?.LineComment;
-        Editor.BlockComment = held.Language?.BlockComment;
+        editor.Show(document, selections, scroll, wrapped: held.SoftWrap, decorated: held.Decorations);
+        editor.ShowWhitespaces = held.ShowWhitespaces;
+        Speak(editor, held);
         // Its server folds are asked once SourcePath stands for this file (OpenSource, after the showing): asking
         // here would bind this document to the file shown before it.
+    }
+
+    /// <summary>An editor takes the colours, the markup and the comments of its file's language.</summary>
+    private static void Speak(CodeEditor editor, Shown held)
+    {
+        editor.Highlighter = held.Colours;
+        editor.Markup = MarkupOf(held.Language);
+        editor.LineCommentPrefix = held.Language?.LineComment;
+        editor.BlockComment = held.Language?.BlockComment;
     }
 
     /// <summary>The markup whose tags Enter indents by and typing closes (Settings' Close tags): XML's for XML.</summary>
@@ -39,22 +45,13 @@ public sealed partial class EditorWindow
     /// <summary>The decorations an open text is drawn with, which hold its change bars.</summary>
     private DocumentDecorations? Decorated(TextDocument document) => shown.GetValueOrDefault(document)?.Decorations;
 
-    /// <summary>A renamed file's colours and folds by its new name, when it is the one shown.</summary>
+    /// <summary>A renamed file's colours and folds by its new name, in every split showing it: the old ones are let go of.</summary>
     private void FollowLanguage(string path, TextDocument document)
     {
         Shown held = Hold(path, document);
-        if (ReferenceEquals(Editor.Document, document))
+        foreach (Shell.Editors.EditorGroup group in splits.Groups.Where(g => ReferenceEquals(g.Editor.Document, document)))
         {
-            Editor.Highlighter = held.Colours;
-            Editor.Markup = MarkupOf(held.Language);
-            Editor.LineCommentPrefix = held.Language?.LineComment;
-            Editor.BlockComment = held.Language?.BlockComment;
-        }
-        // Another split showing it takes the new colours: the old ones are let go of.
-        foreach (CodeEditor resting in RestingEditors.Where(r => ReferenceEquals(r.Document, document)))
-        {
-            resting.Highlighter = held.Colours;
-            resting.Markup = MarkupOf(held.Language);
+            Speak(group.Editor, held);
         }
     }
 
@@ -63,21 +60,21 @@ public sealed partial class EditorWindow
     {
         if (shown.Remove(document, out Shown? held))
         {
-            if (ReferenceEquals(Editor.Highlighter, held.Colours))
+            foreach (Shell.Editors.EditorGroup group in splits.Groups.Where(g => ReferenceEquals(g.Editor.Highlighter, held.Colours)))
             {
-                Editor.Highlighter = null;
+                group.Editor.Highlighter = null;
             }
             held.Release();
         }
     }
 
-    /// <summary>Lets go of every file's colours and folds, as the window closes.</summary>
+    /// <summary>Lets go of every split's editor and every file's colours and folds, as the window closes.</summary>
     private void ForgetAllLanguages()
     {
-        Editor.Highlighter = null;
+        designersGone = true;
         foreach (Shell.Editors.EditorGroup group in splits.Groups)
         {
-            Retire(group);
+            group.Release();
         }
         foreach (Shown held in shown.Values)
         {

@@ -63,7 +63,12 @@ public sealed class RefactorPopup : SearchPopup<RefactorChoice>
 /// following the caret inside its parentheses.</summary>
 public sealed partial class EditorWindow
 {
-    private ParameterInfoCard? parameterInfoCard;
+    private ParameterInfoCard? parameterInfoCard
+    {
+        get => Cards.Parameters;
+        set => Cards.Parameters = value;
+    }
+
     private CancellationTokenSource? parameterInfoAsk;
     private CancellationTokenSource? parameterInfoFollow;
     private string? parameterInfoPath;
@@ -116,8 +121,14 @@ public sealed partial class EditorWindow
             Words = ["Signature Help", "Call Signature", "Parameter Hints Popup"],
         });
 
-        Editor.Typed += (_, text) => OnTypedForParameterInfo(text);
-        Editor.SelectionChanged += (_, _) => FollowParameterInfo();
+        splits.ForEachEditor(editor => editor.Typed += (_, text) =>
+        {
+            if (editor == Editor)
+            {
+                OnTypedForParameterInfo(text);
+            }
+        });
+        CaretsMoved += FollowParameterInfo;
         AddHandler(KeyDownEvent, (_, args) =>
         {
             if (ParameterInfoShown is not { } card)
@@ -339,7 +350,8 @@ public sealed partial class EditorWindow
             StatusText = Refusals.NoFile;
             return;
         }
-        TextDocument document = Editor.Document;
+        CodeEditor editor = Editor;
+        TextDocument document = editor.Document;
         TextSnapshot snapshot = document.Snapshot;
         Selection selection = Editor.Selections.Primary;
         int caret = selection.Caret;
@@ -357,7 +369,7 @@ public sealed partial class EditorWindow
                 snapshot.GetPosition(range.Start).Line, snapshot.GetPosition(range.Start).Column,
                 snapshot.GetPosition(range.End).Line, snapshot.GetPosition(range.End).Column,
                 ServerDiagnostics(path, snapshot, ProblemsAt(caret)), RefactorOnlyKinds(normalized), semanticLifetime.Token);
-            if (SourcePath != path || !ReferenceEquals(Editor.Document, document) || !ReferenceEquals(document.Snapshot, snapshot))
+            if (SourcePath != path || !Shows(editor, document) || !ReferenceEquals(document.Snapshot, snapshot))
             {
                 return;
             }
@@ -392,7 +404,8 @@ public sealed partial class EditorWindow
             StatusText = Refusals.NoFile;
             return;
         }
-        TextDocument document = Editor.Document;
+        CodeEditor editor = Editor;
+        TextDocument document = editor.Document;
         TextSnapshot snapshot = document.Snapshot;
         Selection selection = Editor.Selections.Primary;
         int caret = selection.Caret;
@@ -410,7 +423,7 @@ public sealed partial class EditorWindow
                 snapshot.GetPosition(range.Start).Line, snapshot.GetPosition(range.Start).Column,
                 snapshot.GetPosition(range.End).Line, snapshot.GetPosition(range.End).Column,
                 ServerDiagnostics(path, snapshot, ProblemsAt(caret)), ["refactor"], semanticLifetime.Token);
-            if (SourcePath != path || !ReferenceEquals(Editor.Document, document) || !ReferenceEquals(document.Snapshot, snapshot))
+            if (SourcePath != path || !Shows(editor, document) || !ReferenceEquals(document.Snapshot, snapshot))
             {
                 return;
             }
@@ -484,6 +497,7 @@ public sealed partial class EditorWindow
             StatusText = $"{Path.GetFileName(path)} is read-only";
             return;
         }
+        CodeEditor editor = Editor;
         JsonElement? edit = candidate.Edit;
         (string Command, JsonElement? Arguments)? command = candidate.Command;
         List<JsonElement> sources = [];
@@ -609,6 +623,11 @@ public sealed partial class EditorWindow
             return;
         }
         StatusText = candidate.Title;
+        if (!ReferenceEquals(Editor, editor))
+        {
+            // Another split is worked in since: the keys and the new name's rename are not taken from it.
+            return;
+        }
         Editor.Focus();
         if (normalized is "extract_method" or "extract_variable" or "extract_constant" or "extract_field" or "introduce_parameter")
         {
@@ -633,8 +652,7 @@ public sealed partial class EditorWindow
             {
                 return (true, false);
             }
-            SelectionSet viewBefore = PathNames.Same(path, SourcePath ?? string.Empty) && ReferenceEquals(Editor.Document, document)
-                ? Editor.Selections : SelectionSet.Single(0);
+            SelectionSet viewBefore = EditorShowing(document)?.Selections ?? SelectionSet.Single(0);
             document.BreakUndoGroup();
             document.Edit(edits, viewBefore, TextEditing.MapThrough(viewBefore, edits));
             document.BreakUndoGroup();
@@ -835,18 +853,19 @@ public sealed partial class EditorWindow
                 CloseParameterInfo();
                 return;
             }
-            TextDocument document = Editor.Document;
+            CodeEditor editor = Editor;
+            TextDocument document = editor.Document;
             TextSnapshot snapshot = document.Snapshot;
             int caret = Editor.Selections.Primary.Caret;
             await LanguageClientAsync(path, ask.Token);
-            if (ask.IsCancellationRequested || SourcePath != path || !ReferenceEquals(Editor.Document, document)
+            if (ask.IsCancellationRequested || SourcePath != path || !Shows(editor, document)
                 || LanguageSession.SentText(path) is not { } sent || sent.Text != snapshot.ToString())
             {
                 return;
             }
             TextPosition position = snapshot.GetPosition(caret);
             JsonElement? help = await LanguageSession.SignatureHelpAsync(path, position.Line, position.Column, triggerCharacter, isRetrigger, ask.Token);
-            if (ask.IsCancellationRequested || SourcePath != path || !ReferenceEquals(Editor.Document, document))
+            if (ask.IsCancellationRequested || SourcePath != path || !Shows(editor, document))
             {
                 return;
             }

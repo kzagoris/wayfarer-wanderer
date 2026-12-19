@@ -9,6 +9,7 @@ using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Passenger.Core;
+using Passenger.Editor;
 using WayfarerWanderer.App.Debugging;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Navigation;
@@ -55,26 +56,40 @@ public sealed partial class EditorWindow
         Add(A.RemoveAllBreakpoints, "Remove All Breakpoints…", () => IdeErrors.Observe(RemovePointsAsync()), NeedsAny);
         Add(A.BreakpointsExport, "Export Breakpoints…", () => IdeErrors.Observe(TransferPointsAsync(true)), NeedsAny);
         Add(A.BreakpointsImport, "Import Breakpoints…", () => IdeErrors.Observe(TransferPointsAsync(false)));
-        Breakpoints.Edit = EditPoint;
-        Breakpoints.Bind(Model());
-        Editor.GutterHovered += (_, click) =>
+        breakpointMarks.Edit = EditPoint;
+        breakpointMarks.Bind(Model());
+        splits.ForEachGroup(group =>
         {
-            if (Editor.IsOnGutterColumn(Breakpoints, click.Position) && Breakpoints.At(click.Line) is { } point)
+            CodeEditor editor = group.Editor;
+            editor.GutterHovered += (_, click) =>
             {
-                ToolTip.SetTip(Editor, point.Status);
-                ToolTip.SetIsOpen(Editor, true);
-            }
-            else ToolTip.SetTip(Editor, null);
-        };
-        Editor.HoverEnded += (_, _) => ToolTip.SetTip(Editor, null);
-        Editor.AddHandler(KeyDownEvent, (_, e) =>
+                if (editor.IsOnGutterColumn(group.Breakpoints, click.Position) && group.Breakpoints.At(click.Line) is { } point)
+                {
+                    ToolTip.SetTip(editor, point.Status);
+                    ToolTip.SetIsOpen(editor, true);
+                }
+                else ToolTip.SetTip(editor, null);
+            };
+            editor.HoverEnded += (_, _) => ToolTip.SetTip(editor, null);
+            editor.AddHandler(KeyDownEvent, (_, e) =>
+            {
+                if (group == splits.Active && CurrentPoint != null && A.Presses(A.EditBreakpoint, e))
+                {
+                    EditPoint(CurrentPoint);
+                    e.Handled = true;
+                }
+            }, RoutingStrategies.Tunnel);
+        });
+    }
+
+    /// <summary>The folder's breakpoints and its debugger's stop let go of, no split's file having any until one shows.</summary>
+    private void ResetBreakpoints()
+    {
+        breakpointMarks.Reset();
+        foreach (Shell.Editors.EditorGroup group in splits.Groups)
         {
-            if (CurrentPoint != null && A.Presses(A.EditBreakpoint, e))
-            {
-                EditPoint(CurrentPoint);
-                e.Handled = true;
-            }
-        }, RoutingStrategies.Tunnel);
+            group.Breakpoints.Select(null);
+        }
     }
 
     private async Task RemovePointsAsync()
@@ -106,11 +121,13 @@ public sealed partial class EditorWindow
     private async Task ToggleMethodAsync()
     {
         if (SourcePath is not { } path) return;
+        var editor = Editor;
+        var document = editor.Document;
         var caret = Editor.CaretPosition;
         try
         {
             var symbols = await OutlineForAgentAsync(path, _ => { }, CancellationToken.None);
-            if (SourcePath != path) return;
+            if (SourcePath != path || !Shows(editor, document)) return;
             var chain = symbols.Where(s => s.Spans(caret.Line)).OrderBy(s => s.Depth).ToArray();
             var method = chain.LastOrDefault(s => s.Kind is SymbolKind.Method or SymbolKind.Function or SymbolKind.Constructor);
             string type = string.Join('$', chain.Where(s => s.Kind is SymbolKind.Class or SymbolKind.Interface or SymbolKind.Enum)

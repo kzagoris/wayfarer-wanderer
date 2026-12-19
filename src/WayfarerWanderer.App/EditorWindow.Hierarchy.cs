@@ -4,6 +4,7 @@
 // tracking here) and generated code's copies.
 using System.Text.Json;
 using Passenger.Core;
+using Passenger.Editor;
 using Passenger.Text;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Docking;
@@ -159,7 +160,8 @@ public sealed partial class EditorWindow
                 : $"The {what} is read once the project is read"), () => false);
         }
         long generation = WorkspaceGeneration;
-        TextDocument text = Editor.Document;
+        CodeEditor editor = Editor;
+        TextDocument text = editor.Document;
         int caret = Editor.Selections.Primary.Caret;
         TextPosition at = Editor.CaretPosition;
         CancellationToken cancel = semanticLifetime.Token;
@@ -192,7 +194,7 @@ public sealed partial class EditorWindow
             return (null, null, Said($"The {what} could not be read: {error.Message}"), StillAsked);
         }
 
-        bool StillAsked() => WorkspaceGeneration == generation && SourcePath == path && ReferenceEquals(Editor.Document, text)
+        bool StillAsked() => WorkspaceGeneration == generation && SourcePath == path && Shows(editor, text)
             && Editor.Selections.Primary.Caret == caret;
     }
 

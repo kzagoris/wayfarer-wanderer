@@ -66,15 +66,35 @@ public sealed partial class EditorWindow
     /// <summary>The search popup open over the window, if any.</summary>
     public Control? SearchShown => searchLayer.IsVisible ? searchLayer.Children.FirstOrDefault() : null;
 
-    /// <summary>A word chosen in the editor (a double click's), its other places lit.</summary>
-    private WordPlaces? wordPlaces;
+    /// <summary>The cards and lists over one split's editor, each made as it first shows there, and what lights the places of a
+    /// word chosen in it. They go with the editor.</summary>
+    private sealed class EditorCards
+    {
+        public HintCard? Hint { get; set; }
+
+        public ValueCard? Value { get; set; }
+
+        public QuickDocCard? Documentation { get; set; }
+
+        public CompletionPopup? Completion { get; set; }
+
+        public ParameterInfoCard? Parameters { get; set; }
+
+        /// <summary>A word chosen in the editor (a double click's), its other places lit.</summary>
+        public WordPlaces? Places { get; set; }
+    }
+
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<CodeEditor, EditorCards> editorCards = new();
+
+    /// <summary>The cards over the editor worked in.</summary>
+    private EditorCards Cards => editorCards.GetOrCreateValue(Editor);
 
     /// <summary>The files Recent Files lists, the latest first: for tests.</summary>
     public IReadOnlyList<string> RecentFiles => recentFiles;
 
     private void AddNavigation()
     {
-        wordPlaces = new WordPlaces(Editor);
+        splits.ForEachEditor(editor => editorCards.GetOrCreateValue(editor).Places = new WordPlaces(editor));
         AddNavigate(AppActions.Back, "Back", _ => StepPlaces(-1), _ => history.CanBack ? null : "No place to go back to");
         AddNavigate(AppActions.Forward, "Forward", _ => StepPlaces(1), _ => history.CanForward ? null : "No place to go forward to");
         AddNavigate(AppActions.LastEditLocation, "Last Edit Location", _ => StepEdit(-1), _ => history.CanLastEditFrom(Here()) ? null : "No earlier edit location");
@@ -681,9 +701,9 @@ public sealed partial class EditorWindow
         {
             document.Changed += (_, change) =>
             {
-                if (ReferenceEquals(Editor.Document, document))
+                foreach (Shell.Editors.EditorGroup group in splits.Groups.Where(g => ReferenceEquals(g.Editor.Document, document)))
                 {
-                    wordPlaces?.TextChanged();
+                    editorCards.GetOrCreateValue(group.Editor).Places?.TextChanged();
                 }
                 string? now = documents.FirstOrDefault(d => ReferenceEquals(d.Value.Document, document)).Key;
                 if (now is not null && document.IsModified)

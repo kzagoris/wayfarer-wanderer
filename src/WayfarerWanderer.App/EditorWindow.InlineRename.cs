@@ -2,6 +2,7 @@ using System.Text.Json;
 using Avalonia.Input;
 using Avalonia.Threading;
 using Passenger.Core;
+using Passenger.Editor;
 using Passenger.Text;
 using WayfarerWanderer.Jvm;
 
@@ -31,7 +32,8 @@ public sealed partial class EditorWindow
     {
         if (inlineRename is not null || SourcePath is not { } path)
             return;
-        TextDocument document = Editor.Document;
+        CodeEditor editor = Editor;
+        TextDocument document = editor.Document;
         TextSnapshot text = document.Snapshot;
         Selection chosen = Editor.Selections.Primary;
         if (NameAt(text, chosen) is not { } name)
@@ -59,7 +61,7 @@ public sealed partial class EditorWindow
             }
         }
         // Typed over, moved off or shown another file meanwhile: the rename asked for is not the one in front of you.
-        if (lifetime.IsCancellationRequested || inlineRename is not null || SourcePath != path || !ReferenceEquals(Editor.Document, document) ||
+        if (lifetime.IsCancellationRequested || inlineRename is not null || SourcePath != path || !Shows(editor, document) ||
             !ReferenceEquals(document.Snapshot, text) || Editor.Selections.Primary.Anchor != chosen.Anchor || Editor.Selections.Primary.Caret != chosen.Caret)
             return;
         CloseCompletion();

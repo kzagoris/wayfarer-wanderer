@@ -4,9 +4,11 @@ using Avalonia.Controls.Primitives;
 using Avalonia.VisualTree;
 using Avalonia.Threading;
 using Passenger.Core;
+using Passenger.Editor;
 using Passenger.Text;
 using Passenger.Vcs;
 using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.App.Shell.Editors;
 using WayfarerWanderer.App.Shell.Vcs;
 using WayfarerWanderer.App.Shell.Workspace;
 using WayfarerWanderer.App.Testing;
@@ -21,14 +23,12 @@ internal sealed record TestCaretTarget(TestSelector? Selector, string? MainClass
 
 public sealed partial class EditorWindow
 {
-    /// <summary>The gutter run marks beside the breakpoints: beside each test method, test class and <c>main</c> of the
+    /// <summary>The gutter run marks beside the breakpoints of the split worked in: beside each test method, test class and <c>main</c> of the
     /// shown file, coloured as each last ran.</summary>
-    public RunMarkColumn RunMarks { get; }
+    public RunMarkColumn RunMarks => splits.Active.RunMarks;
 
     /// <summary>The run-mark menu last opened, kept for a test to read; null once it closes.</summary>
     internal ContextMenu? RunMarkMenu { get; private set; }
-
-    private TextDocument? runMarkText;
 
     private readonly Dictionary<(string Module, string ClassName, string MethodName), (string Path, int Line, long ModifiedTicks)> resolvedTestCases = [];
 
@@ -181,21 +181,11 @@ public sealed partial class EditorWindow
         }
     }
 
-    /// <summary>Wires the run marks: outcomes recolour them, a press offers Run and Debug, and the shown file's
-    /// typing rescans them after a pause.</summary>
-    private void AddRunMarks()
-    {
-        RunMarks.Pressed += ShowRunMarkMenu;
-    }
-
-    private (string? Path, string? Text, string ModuleId) ShownForRunMarks()
-    {
-        if (!Editor.IsVisible || SourcePath is not { } path)
-        {
-            return (null, null, string.Empty);
-        }
-        return (path, Editor.Document.Snapshot.ToString(), OpenFileModule()?.Id ?? string.Empty);
-    }
+    /// <summary>What a group's run marks are read from: its file's path, text and module.</summary>
+    private (string? Path, string? Text, string ModuleId) ShownForRunMarks(EditorGroup group) =>
+        group.Editor.IsVisible && PathIn(group) is { } path
+            ? (path, group.Editor.Document.Snapshot.ToString(), ModuleOfFile(path)?.Id ?? string.Empty)
+            : (null, null, string.Empty);
 
     /// <summary>Outcome of a mark in the session's latest runs: a method's own, a class's aggregated, a main's none.</summary>
     private TestOutcome? OutcomeOfRunMark(RunMark mark)
@@ -213,24 +203,9 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>The file shown changed: scan its run marks now, and rescan after each typing pause in it.</summary>
-    private void RunMarksFollowFile()
-    {
-        TextDocument? text = Editor.IsVisible && SourcePath is not null ? Editor.Document : null;
-        if (!ReferenceEquals(text, runMarkText))
-        {
-            if (runMarkText is not null)
-            {
-                runMarkText.Changed -= OnRunMarkTextChanged;
-            }
-            runMarkText = text;
-            text?.Changed += OnRunMarkTextChanged;
-        }
-        RunMarks.Rescan();
-    }
+    private void RunMarksFollowFile() => RunMarks.Follow(Editor.IsVisible && SourcePath is not null ? Editor.Document : null);
 
-    private void OnRunMarkTextChanged(object? sender, DocumentChangedEventArgs _) => RunMarks.TypingChanged();
-
-    private void ShowRunMarkMenu(RunMark mark, Point at)
+    private void ShowRunMarkMenu(CodeEditor editor, RunMark mark, Point at)
     {
         ContextMenu menu = new();
         MenuItem run = new() { Header = $"Run '{mark.Label}'" };
@@ -250,10 +225,10 @@ public sealed partial class EditorWindow
         menu.Items.Add(profile);
         menu.Closed += (_, _) => RunMarkMenu = null;
         RunMarkMenu = menu;
-        menu.PlacementTarget = Editor;
+        menu.PlacementTarget = editor;
         menu.PlacementRect = new Rect(at.X, at.Y, 0, 0);
         menu.Placement = PlacementMode.Bottom;
-        menu.Open(Editor);
+        menu.Open(editor);
     }
 
     /// <summary>What Run Tests (or Debug Tests) runs now, resolved as IntelliJ resolves it: the Explorer's chosen file,

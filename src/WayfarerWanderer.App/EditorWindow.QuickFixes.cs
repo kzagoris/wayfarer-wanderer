@@ -243,6 +243,7 @@ public sealed partial class EditorWindow
         CloseCompletion();
         CloseHintCard();
         CloseQuickDoc();
+        CodeEditor editor = Editor;
         if (QuickFixAsk() is not { } ask)
         {
             return;
@@ -258,7 +259,7 @@ public sealed partial class EditorWindow
             StatusText = "No context actions: " + error.Message;
             return;
         }
-        if (SourcePath != path || !ReferenceEquals(Editor.Document, document) || Editor.Selections.Primary.Caret != caret)
+        if (SourcePath != path || !Shows(editor, document) || Editor.Selections.Primary.Caret != caret)
         {
             return;
         }
@@ -327,7 +328,8 @@ public sealed partial class EditorWindow
         {
             return false;
         }
-        TextDocument document = Editor.Document;
+        CodeEditor editor = Editor;
+        TextDocument document = editor.Document;
         bool carriesEdit = fix.WorkspaceEdit is not null || fix.Edits.Count > 0;
         if (carriesEdit && !ReferenceEquals(document.Snapshot, fix.Text))
         {
@@ -351,7 +353,7 @@ public sealed partial class EditorWindow
                 StatusText = $"{fix.Title} could not be worked out: {error.Message}";
                 return false;
             }
-            if (SourcePath != path || !ReferenceEquals(Editor.Document, document))
+            if (SourcePath != path || !Shows(editor, document))
             {
                 StatusText = "The file changed since the fix was offered; ask for it again";
                 return false;

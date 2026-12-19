@@ -10,8 +10,9 @@ namespace WayfarerWanderer.App.Designer;
 /// hairline and its right side; the editor area itself the editor, a hairline and the preview column
 /// (<see cref="AddPreview"/>). <c>Code</c> shows the editor alone, <c>Split</c> the editor beside a preview, and
 /// <c>Design</c> a designer's sides round its canvas, the editor kept but given no width (its text, caret and undo are
-/// the designer's). Each designer adds its own sides and preview, shown while its file is, and lays a drag's overlay over
-/// the whole surface (<see cref="AddOverlay"/>).</summary>
+/// the designer's). Each split has a layout of its own round its editor. A designer, one of its kind for the window, adds its
+/// sides and preview to the layout of the split showing its file, shown while its file is, lays a drag's overlay over
+/// the whole surface (<see cref="AddOverlay"/>), and takes them out again as another split's takes it.</summary>
 public sealed class DesignerLayout
 {
     /// <summary>How wide the designer's sides start.</summary>
@@ -77,6 +78,24 @@ public sealed class DesignerLayout
         EditorArea.Children.Insert(EditorArea.Children.IndexOf(PreviewDivider) + 1 + previews, preview);
         previews++;
         previewControls.Add(preview);
+        if (stacked)
+        {
+            PlaceForStacked();
+        }
+    }
+
+    /// <summary>Takes a preview out, for another layout to have.</summary>
+    public void RemovePreview(Control preview)
+    {
+        ArgumentNullException.ThrowIfNull(preview);
+        if (!previewControls.Remove(preview))
+        {
+            return;
+        }
+        previews--;
+        EditorArea.Children.Remove(preview);
+        Grid.SetRow(preview, 0);
+        Grid.SetColumnSpan(preview, 1);
     }
 
     /// <summary>Adds a designer's two sides, hidden until its file shows in Design, under every overlay.</summary>
@@ -89,6 +108,14 @@ public sealed class DesignerLayout
         Grid.SetColumn(right, 4);
         Area.Children.Insert(0, right);
         Area.Children.Insert(0, left);
+    }
+
+    /// <summary>Takes a designer's sides, and its overlay, out, for another layout to have.</summary>
+    public void RemoveSides(Control left, Control right, Control overlay)
+    {
+        Area.Children.Remove(left);
+        Area.Children.Remove(right);
+        Area.Children.Remove(overlay);
     }
 
     /// <summary>Lays a control over the whole surface (a drag's drop overlay).</summary>

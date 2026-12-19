@@ -415,12 +415,12 @@ public sealed partial class EditorWindow
             {
                 return $"{Path.GetFileName(path)} is read-only";
             }
-            SelectionSet before = ReferenceEquals(Editor.Document, document) ? Editor.Selections : EditorTabs.ViewOf(open).Selections;
+            SelectionSet before = CaretsIn(open);
             SelectionSet after = TextEditing.MapThrough(before, edit.Edits);
             document.BreakUndoGroup();
             document.Edit(edit.Edits, before, after);
             document.BreakUndoGroup();
-            if (!ReferenceEquals(Editor.Document, document))
+            if (EditorShowing(document) is null)
             {
                 EditorTabs.Remember(open, after, EditorTabs.ViewOf(open).Scroll);
             }

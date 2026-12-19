@@ -1,42 +1,122 @@
-// From Passenger 914d39e52 src/Passenger.App/Editors/EditorFrame.cs and EditorArea.cs, MIT (notices/Passenger/LICENSE):
-// the main window's tree of splits and its groups (Split, StepSplit, Unsplit, a group with no tab collapsed, the group
-// worked in); without editor windows, dragged tabs and their drop zones, and without keeping the layout for the next
-// start (Wayfarer opens a folder on no tabs). A group here is a tab strip and a body: the window's one editor, with its
-// navigation bar, find bar and designers, stands in the group worked in, and every other group shows its file in an
-// editor of its own until it is worked in (EditorWindow.Splits).
+// From Passenger 914d39e52 src/Passenger.App/Editors/EditorFrame.cs, EditorArea.cs and EditorGroup.cs, MIT
+// (notices/Passenger/LICENSE): the main window's tree of splits and its groups (Split, StepSplit, Unsplit, a group with no
+// tab collapsed, the group worked in), each group with an editor, a navigation bar, a find bar, a gutter and file previews
+// of its own, and the hooks every editor there is and every one a split makes is given (ForEachEditor); without editor
+// windows, dragged tabs and their drop zones, and without keeping the layout for the next start (Wayfarer opens a folder
+// on no tabs). The window shows files in the groups (EditorWindow.Splits).
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Passenger.Editor;
+using WayfarerWanderer.App.Designer;
+using WayfarerWanderer.App.Shell.Navigation;
+using WayfarerWanderer.App.Shell.Previews;
+using WayfarerWanderer.App.Shell.Vcs;
+using WayfarerWanderer.App.Shell.Workspace;
+using WayfarerWanderer.App.Testing;
 
 namespace WayfarerWanderer.App.Shell.Editors;
 
-/// <summary>One group of tabs among the splits: its strip, and the body under it that shows the file of its active tab.</summary>
+/// <summary>One group of tabs among the splits: its strip, and under it, for as long as the group stands, the one editor
+/// that shows the file of its active tab, with the bars over it, its gutter's columns and its previews. A file open in
+/// several groups is shown by each one's editor over the same text, undo and decorations, at carets and scroll of its
+/// own.</summary>
 public sealed class EditorGroup
 {
-    public EditorGroup(EditorTabs tabs)
+    private bool released;
+
+    public EditorGroup(EditorTabs tabs, BreakpointColumn breakpoints, Func<EditorGroup, RunMarkColumn> runMarks)
     {
+        ArgumentNullException.ThrowIfNull(tabs);
+        ArgumentNullException.ThrowIfNull(breakpoints);
+        ArgumentNullException.ThrowIfNull(runMarks);
         Tabs = tabs;
-        Dock = new EditorDock(tabs) { Children = { tabs.TabStrip, Body } };
+        Breakpoints = breakpoints;
+        Layout = new DesignerLayout(Editor);
+        NavigationBar = new NavigationBar(Editor);
+        Bookmarks = new BookmarkColumn(Editor);
+        Changes = new ChangeColumn(Editor);
+        RunMarks = runMarks(this);
+        Editor.SetGutterColumns([Blame, Bookmarks, Breakpoints, RunMarks], [Changes]);
+        foreach (FilePreview preview in Previews)
+        {
+            Layout.AddPreview(preview);
+        }
+        Grid.SetColumn(ReleaseNotes, 2);
+        Layout.Area.Children.Add(ReleaseNotes);
+        DockPanel.SetDock(NavigationBar.Bar, Avalonia.Controls.Dock.Top);
+        DockPanel.SetDock(FindBar, Avalonia.Controls.Dock.Top);
+        Body.Children.Add(Layout.Area);
+        Dock = new EditorDock(tabs) { Children = { tabs.TabStrip, NavigationBar.Bar, FindBar, Body } };
     }
 
     /// <summary>The group's tab strip, which keeps each tab's carets and scroll.</summary>
     public EditorTabs Tabs { get; }
 
-    /// <summary>The strip docked over the body (and, in the group worked in, the navigation and find bars between them).</summary>
+    /// <summary>The group's editor, the same one whichever of its tabs shows and whichever group is worked in.</summary>
+    public CodeEditor Editor { get; } = new() { IsVisible = false, MinWidth = 160 };
+
+    /// <summary>The strip, the navigation and find bars, and the body under them.</summary>
     public EditorDock Dock { get; }
 
-    /// <summary>Where the group's file shows: the window's editor in the group worked in, else <see cref="Resting"/>.</summary>
+    /// <summary>Where the group's file shows.</summary>
     public Panel Body { get; } = new();
 
-    /// <summary>The editor showing the group's file while another group is worked in; null in the group worked in.</summary>
-    public CodeEditor? Resting { get; set; }
+    /// <summary>The editor laid out with its previews, and with a designer while the group has one.</summary>
+    public DesignerLayout Layout { get; }
 
-    /// <summary>A read-only preview (release notes) showing the group's tab while another group is worked in; null otherwise.</summary>
-    public Control? RestingPreview { get; set; }
+    /// <summary>The bar over the editor naming where its caret is.</summary>
+    public NavigationBar NavigationBar { get; }
 
-    /// <summary>A still copy of the navigation bar over <see cref="Resting"/>, where the bar would show for its file, so
-    /// the code stands where it does as the bar moves to the group worked in; null otherwise.</summary>
-    public Control? RestingBar { get; set; }
+    /// <summary>The find bar over the editor.</summary>
+    public FindBar FindBar { get; } = new();
+
+    /// <summary>The gutter's Git blame.</summary>
+    public BlameColumn Blame { get; } = new();
+
+    /// <summary>The gutter's bookmarks, whose strip the light bulb stands over.</summary>
+    public BookmarkColumn Bookmarks { get; }
+
+    /// <summary>The gutter's breakpoints, those of the group's file.</summary>
+    public BreakpointColumn Breakpoints { get; }
+
+    /// <summary>The gutter's run marks, those of the group's file.</summary>
+    public RunMarkColumn RunMarks { get; }
+
+    /// <summary>The gutter's change bars.</summary>
+    public ChangeColumn Changes { get; }
+
+    /// <summary>The Markdown preview, beside the editor while a Markdown file shows with one.</summary>
+    public MarkdownPreview MarkdownPreview { get; } = new() { IsVisible = false, MinWidth = 160 };
+
+    /// <summary>The SVG picture.</summary>
+    public SvgPreview SvgPreview { get; } = new() { IsVisible = false, MinWidth = 160 };
+
+    /// <summary>The HTML page.</summary>
+    public HtmlPreview HtmlPreview { get; } = new() { IsVisible = false, MinWidth = 160 };
+
+    /// <summary>The group's file previews, one of each kind.</summary>
+    public IReadOnlyList<FilePreview> Previews => [MarkdownPreview, SvgPreview, HtmlPreview];
+
+    /// <summary>The preview showing alone in the editor's place, holding the keys; null where none is: as the window last
+    /// laid the group's file out, whatever another window has chosen since.</summary>
+    public FilePreview? PreviewAlone { get; set; }
+
+    /// <summary>Holds the release notes page shown in the editor's place.</summary>
+    public ContentControl ReleaseNotes { get; } = new() { IsVisible = false };
+
+    /// <summary>The release notes whose page that is, or null.</summary>
+    public OpenDocument? NotesShown { get; set; }
+
+    /// <summary>What the strip offers at its end for the file shown (a preview's layouts, a designer's modes).</summary>
+    public required DesignerTools Tools
+    {
+        get;
+        init
+        {
+            field = value;
+            Tabs.Tools.Children.AddRange(value.All);
+        }
+    }
 
     /// <summary>Whether this is the group the person works in; the others mark their open tab quieter.</summary>
     public bool IsCurrent
@@ -44,13 +124,44 @@ public sealed class EditorGroup
         get => Tabs.IsCurrent;
         set => Tabs.IsCurrent = value;
     }
+
+    /// <summary>Lets go of everything the group shows, as it goes or its window closes: its editor holds no file's text,
+    /// colours or decorations after, and nothing of the window's holds it.</summary>
+    public void Release()
+    {
+        if (released)
+        {
+            return;
+        }
+        released = true;
+        Tabs.Clear();
+        FindBar.Detach();
+        NavigationBar.Show(null);
+        foreach (FilePreview preview in Previews)
+        {
+            preview.IsVisible = false;
+            preview.Follow(null, null, null);
+        }
+        PreviewAlone = null;
+        ReleaseNotes.IsVisible = false;
+        ReleaseNotes.Content = null;
+        NotesShown = null;
+        Blame.Show(null);
+        RunMarks.Follow(null);
+        Editor.IsVisible = false;
+        Editor.Highlighter = null;
+        Editor.SetGutterColumns([], []);
+        Editor.Detach();
+    }
 }
 
 /// <summary>The splits of the editor area: a tree of groups split right and down, drawn into <see cref="Surface"/>, one of
-/// them the group worked in. The window moves tabs and editors; this keeps the tree and its drawing.</summary>
+/// them the group worked in, and the hooks given to each one's editor. The window moves tabs; this keeps the tree and its
+/// drawing.</summary>
 public sealed class EditorSplits
 {
     private readonly ContentControl splits = new();
+    private readonly List<Action<EditorGroup>> hooks = [];
 
     public EditorSplits(EditorGroup first)
     {
@@ -65,7 +176,26 @@ public sealed class EditorSplits
 
     public Node Root { get; private set; }
 
-    /// <summary>The group the person works in, whose tabs the window's tab actions and editor follow.</summary>
+    /// <summary>Runs for every group there is and every one a split makes, as wiring for its events: the hook is kept for
+    /// the window's life, with all it holds, so a question of the groups there are now reads <see cref="Groups"/>.</summary>
+    public void ForEachGroup(Action<EditorGroup> hook)
+    {
+        ArgumentNullException.ThrowIfNull(hook);
+        hooks.Add(hook);
+        foreach (EditorGroup group in Groups)
+        {
+            hook(group);
+        }
+    }
+
+    /// <summary>Runs for every group's editor there is and every one a split makes, as <see cref="ForEachGroup"/> does.</summary>
+    public void ForEachEditor(Action<CodeEditor> hook)
+    {
+        ArgumentNullException.ThrowIfNull(hook);
+        ForEachGroup(group => hook(group.Editor));
+    }
+
+    /// <summary>The group the person works in, whose tabs and editor the window's actions are on.</summary>
     public EditorGroup Active { get; private set; }
 
     /// <summary>Every group, in the tree's order (left to right, top to bottom).</summary>
@@ -82,7 +212,7 @@ public sealed class EditorSplits
     /// <summary>Whether the editor area is split, so Unsplit has something to join.</summary>
     public bool IsSplit => Root is SplitNode;
 
-    /// <summary>Marks a group as the one worked in; the window moves its editor there.</summary>
+    /// <summary>Marks a group as the one worked in.</summary>
     public void SetActive(EditorGroup group)
     {
         if (group == Active || !Groups.Contains(group))
@@ -94,9 +224,16 @@ public sealed class EditorSplits
         group.IsCurrent = true;
     }
 
-    /// <summary>Puts a new group beside one: right of it for <see cref="Orientation.Horizontal"/>, below for vertical.</summary>
+    /// <summary>Puts a new group beside one: right of it for <see cref="Orientation.Horizontal"/>, below for vertical. It is
+    /// wired as every other is.</summary>
     public void Split(EditorGroup beside, EditorGroup created, Orientation orientation)
     {
+        ArgumentNullException.ThrowIfNull(created);
+        foreach (Action<EditorGroup> hook in hooks)
+        {
+            hook(created);
+        }
+        created.IsCurrent = false;
         Root = Root.Replace(beside, leaf => new SplitNode(orientation, leaf, new Leaf(created)));
         Rebuild();
     }

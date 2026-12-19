@@ -102,8 +102,8 @@ public sealed partial class EditorWindow
             ShowLightBulb(false);
             return Task.CompletedTask;
         });
-        Editor.SelectionChanged += (_, _) => LightBulbMoved();
-        Editor.GotFocus += (_, _) => AskLightBulbOnceRested();
+        CaretsMoved += LightBulbMoved;
+        splits.ForEachEditor(editor => editor.GotFocus += (_, _) => AskLightBulbOnceRested());
         Closed += (_, _) => DisposeLightBulb();
     }
 
@@ -316,9 +316,9 @@ public sealed partial class EditorWindow
         if (bulbLine is not null)
         {
             bulbLine = null;
-            if (bulbMark is not null && bookmarksColumn is not null)
+            if (bulbMark is not null)
             {
-                Editor.Stand(bulbMark, bookmarksColumn, null);
+                Editor.Stand(bulbMark, splits.Active.Bookmarks, null);
             }
         }
     }
@@ -435,7 +435,7 @@ public sealed partial class EditorWindow
     /// a line number, over the gutter's own ground so nothing of a bookmark it stands over shows round it.</summary>
     private void ShowLightBulb(bool fixes)
     {
-        if (LightBulbServer() is null || bookmarksColumn is null)
+        if (LightBulbServer() is null)
         {
             return;
         }
@@ -457,7 +457,7 @@ public sealed partial class EditorWindow
             ? (IconKeys.Fix, TokenKeys.Editor_Tracepoint)
             : (IconKeys.Refactoring, TokenKeys.Editor_LineNumber);
         bulbLine = Editor.CaretPosition.Line;
-        Editor.Stand(bulbMark, bookmarksColumn, bulbLine);
+        Editor.Stand(bulbMark, splits.Active.Bookmarks, bulbLine);
     }
 
     /// <summary>The person asked for the list itself, by its key or the bulb: the bulb goes at once with any question of

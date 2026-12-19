@@ -62,7 +62,7 @@ public sealed partial class EditorWindow
             WhyNot = _ => WhyNotStepUsage(),
         });
         usagesRest = new Debounce(UsageHighlightDelay, AskCaretUsagesAsync);
-        Editor.SelectionChanged += (_, _) => UsageSelectionMoved();
+        CaretsMoved += UsageSelectionMoved;
         // Escape takes kept usages away inside the editor: an explicit ask still in flight is given up
         // with them, before the editor hears of the key.
         AddHandler(KeyDownEvent, (_, e) =>
@@ -226,7 +226,8 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        TextDocument document = Editor.Document;
+        CodeEditor editor = Editor;
+        TextDocument document = editor.Document;
         TextSnapshot snapshot = document.Snapshot;
         if (NameAt(snapshot, primary) is not { } name)
         {
@@ -241,7 +242,7 @@ public sealed partial class EditorWindow
             IReadOnlyList<JvmDocumentHighlight> found =
                 await LanguageSession.DocumentHighlightsAsync(path, at.Line, at.Column, asking.Token);
             if (asking.IsCancellationRequested || Editor.UsagesKept || inlineRename is not null
-                || SourcePath != path || !ReferenceEquals(Editor.Document, document)
+                || SourcePath != path || !Shows(editor, document)
                 || !ReferenceEquals(document.Snapshot, snapshot) || Editor.Selections.HasMultiple
                 || NameAt(document.Snapshot, Editor.Selections.Primary) is not { } rested || rested != name)
             {
@@ -290,7 +291,8 @@ public sealed partial class EditorWindow
             StatusText = "Usages are highlighted once the folder is trusted and its project read";
             return;
         }
-        TextDocument document = Editor.Document;
+        CodeEditor editor = Editor;
+        TextDocument document = editor.Document;
         TextSnapshot snapshot = document.Snapshot;
         if (NameAt(snapshot, Editor.Selections.Primary) is not { } name)
         {
@@ -305,7 +307,7 @@ public sealed partial class EditorWindow
             IReadOnlyList<JvmDocumentHighlight> found =
                 await LanguageSession.DocumentHighlightsAsync(path, at.Line, at.Column, asking.Token);
             if (asking.IsCancellationRequested || !ReferenceEquals(explicitHighlightAsk, asking)
-                || SourcePath != path || !ReferenceEquals(Editor.Document, document)
+                || SourcePath != path || !Shows(editor, document)
                 || !ReferenceEquals(document.Snapshot, snapshot))
             {
                 return;
@@ -429,9 +431,10 @@ public sealed partial class EditorWindow
     public async Task<ShowUsagesPopup?> ShowUsagesAtAsync(string path, TextPosition at, string name, int anchorOffset, int? expectedCaret = null)
     {
         long generation = WorkspaceGeneration;
-        TextDocument text = Editor.Document;
+        CodeEditor editor = Editor;
+        TextDocument text = editor.Document;
         TextSnapshot snapshot = text.Snapshot;
-        bool StillSame() => WorkspaceGeneration == generation && SourcePath == path && ReferenceEquals(Editor.Document, text)
+        bool StillSame() => WorkspaceGeneration == generation && SourcePath == path && Shows(editor, text)
             && ReferenceEquals(text.Snapshot, snapshot)
             && (expectedCaret is null || Editor.Selections.Primary.Caret == expectedCaret.Value);
 
@@ -499,12 +502,13 @@ public sealed partial class EditorWindow
             return;
         }
         long generation = WorkspaceGeneration;
-        TextDocument text = Editor.Document;
+        CodeEditor editor = Editor;
+        TextDocument text = editor.Document;
         TextSnapshot snapshot = text.Snapshot;
         int offset = Editor.Selections.Primary.Caret;
         TextPosition at = Editor.CaretPosition;
         string symbolLabel = SymbolWordAt(snapshot, offset) ?? $"{Path.GetFileName(path)}:{at.Line + 1}:{at.Column + 1}";
-        bool StillSame() => WorkspaceGeneration == generation && SourcePath == path && ReferenceEquals(Editor.Document, text)
+        bool StillSame() => WorkspaceGeneration == generation && SourcePath == path && Shows(editor, text)
             && ReferenceEquals(text.Snapshot, snapshot) && Editor.Selections.Primary.Caret == offset;
 
         IReadOnlyList<JvmLocation>? found = await ReferencesExcludingDeclarationAsync(path, at, semanticLifetime.Token);
@@ -584,9 +588,10 @@ public sealed partial class EditorWindow
     private async Task GoToPlacesAsync(string path, int? expectedCaret, PlacesSought sought)
     {
         long generation = WorkspaceGeneration;
-        TextDocument text = Editor.Document;
+        CodeEditor editor = Editor;
+        TextDocument text = editor.Document;
         TextSnapshot snapshot = text.Snapshot;
-        bool StillSame() => WorkspaceGeneration == generation && SourcePath == path && ReferenceEquals(Editor.Document, text)
+        bool StillSame() => WorkspaceGeneration == generation && SourcePath == path && Shows(editor, text)
             && ReferenceEquals(text.Snapshot, snapshot)
             && (expectedCaret is null || Editor.Selections.Primary.Caret == expectedCaret.Value);
 

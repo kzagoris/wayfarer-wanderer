@@ -1,53 +1,54 @@
-// From Passenger 914d39e52 src/Passenger.App/Editors/EditorArea.cs and MainWindow.Tabs.cs, MIT (notices/Passenger/LICENSE):
-// Split Right and Down, Unsplit and Unsplit All, Next and Previous Split and Move to Opposite Group over Wayfarer's one
-// editor. Upstream gives each group an editor of its own; here the window's editor, with everything that follows it (the
-// navigation and find bars, the designers and previews, the gutter's breakpoints, blame and change bars), stands in the
-// group worked in, and every other group shows its file in a resting editor of its own over the same text and
-// decorations, so an edit in one shows in all of them at once.
+// From Passenger 914d39e52 src/Passenger.App/Editors/EditorArea.cs, EditorGroup.cs and MainWindow.Tabs.cs, MIT
+// (notices/Passenger/LICENSE): Split Right and Down, Unsplit and Unsplit All, Next and Previous Split and Move to Opposite
+// Group over the window's groups, each with an editor, bars, gutter and previews of its own for as long as it stands
+// (EditorGroup), hooked up as it is made (AddEditorHooks, EditorSplits.ForEachGroup) and let go of as it goes (Retire). The
+// window's Editor, and what follows its caret and file, is the editor of the group worked in; the FXML, form and Compose
+// designers are one each for the window, handed to the group showing their file (EditorWindow.Fxml). Without editor windows
+// and dragged tabs.
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
-using Avalonia.Threading;
 using Passenger.Editor;
+using Passenger.Text;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Editors;
-using WayfarerWanderer.App.Shell.Previews;
-using WayfarerWanderer.App.Shell.Vcs;
 using WayfarerWanderer.App.Shell.Workspace;
+using WayfarerWanderer.App.Testing;
 using A = WayfarerWanderer.App.Shell.AppActions;
 
 namespace WayfarerWanderer.App;
 
 /// <summary>The editor area's splits (<see cref="EditorSplits"/>): a tab's file opened in a new group right of or below its
 /// own, the keys moved between the groups, a tab moved to the group beside it, and the groups joined again; a group whose
-/// last tab closes goes. The group worked in has the window's <see cref="Editor"/>, and so the find bar, the navigation
-/// bar, the designers, diagnostics, inline rename and the debugger's marks; the others show their file in an editor of
-/// their own until a click or Next Split works in them. A file open in several groups is one <see cref="OpenDocument"/>,
+/// last tab closes goes. Every group shows its file live in its own editor; a press in one, its tab, or Next Split works in
+/// it, which makes its editor the window's <see cref="Editor"/> (what the actions, the status bar, diagnostics, inline
+/// rename and the tool windows are on) and shows nothing anew. A file open in several groups is one
+/// <see cref="OpenDocument"/>, its text, undo, folds and marks theirs alike, its carets and scroll each group's own; it is
 /// let go of with its last tab.</summary>
 public sealed partial class EditorWindow
 {
     private const string NotSplit = "The editor is not split";
 
-    private EditorSplits splits = null!;
-
-    /// <summary>The window's editor, with its bars, designers and previews, which stands in the group worked in.</summary>
-    private Control editorCenter = null!;
-
-    /// <summary>Set while the editor moves to another group, whose tabs it must not keep the carets it leaves into.</summary>
-    private bool switchingGroups;
-
-    /// <summary>Each resting editor's blame column, let go of as the editor is.</summary>
-    private readonly Dictionary<CodeEditor, BlameColumn> restingBlames = [];
+    private readonly EditorSplits splits;
 
     /// <summary>The editor area's splits: for tests.</summary>
     public EditorSplits Splits => splits;
 
-    /// <summary>A group of tabs and its strip's events, made for the first group and for every split.</summary>
+    /// <summary>The carets of the editor worked in moved, a file was shown there at its own, or another split's editor is the
+    /// one worked in: an edit made in it that moves the carets of another split's tells nobody.</summary>
+    private event Action? CaretsMoved;
+
+    /// <summary>A group of tabs with its editor, and its strip's events, made for the first group and for every split.</summary>
     private EditorGroup NewGroup()
     {
         EditorTabs tabs = new() { TabsPlace = SettingsKept.Value.TabsPlace() };
-        EditorGroup group = new(tabs);
+        EditorGroup group = new(tabs, new BreakpointColumn(breakpointMarks, ToggleClickedLine),
+            of => new RunMarkColumn(() => ShownForRunMarks(of), OutcomeOfRunMark))
+        {
+            Tools = NewDesignerTools(),
+        };
+        group.NavigationBar.IsOn = SettingsKept.Value.ShowNavigationBar;
         tabs.TabSelected += (_, document) =>
         {
             WorkIn(group);
@@ -58,31 +59,60 @@ public sealed partial class EditorWindow
         tabs.HiddenTabsAsked += (_, _) => ShowHiddenTabs(group);
         tabs.MenuOpening += (_, opening) => FillTabMenu(group, opening);
         tabs.MaximizeRequested += (_, _) => ToolDock.ToggleHideAll();
-        // A press on another group's text works in that group, the editor moving there with the keys. A
-        // right press is left to the resting editor itself (its caret goes to the click and it asks for its
-        // menu): its menu then works in the group, made active there first.
-        group.Body.AddHandler(PointerPressedEvent, (_, e) =>
+        return group;
+    }
+
+    /// <summary>What every group's editor has before the window's parts hook up theirs: the keys, its group worked in as it
+    /// is pressed or takes the keys, and its carets heard while it is worked in.</summary>
+    private void AddEditorHooks() => splits.ForEachGroup(group =>
+    {
+        group.Editor.Keymap = keys;
+        // Before what is pressed hears of the press, which then falls in the group worked in. A press on the tabs works in
+        // their group only where it chooses one: another group's tab closes without it.
+        foreach (Control pressed in (Control[])[group.Body, group.NavigationBar.Bar, group.FindBar, group.Tabs.Tools])
         {
-            if ((group.Resting is null && group.RestingPreview is null) || group == splits.Active
-                || e.Properties.PointerUpdateKind == PointerUpdateKind.RightButtonPressed)
+            pressed.AddHandler(PointerPressedEvent, (_, _) =>
             {
-                return;
-            }
-            if (group.Resting is not null)
-            {
-                e.Handled = true;
-            }
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (splits.Groups.Contains(group))
+                if (group != splits.Active && splits.Groups.Contains(group))
                 {
                     WorkIn(group);
                     FocusEditor();
                 }
-            });
-        }, RoutingStrategies.Tunnel);
-        return group;
-    }
+            }, RoutingStrategies.Tunnel);
+        }
+        foreach (Control keyed in (Control[])[group.Editor, group.Body, group.NavigationBar.Bar, group.FindBar])
+        {
+            keyed.GotFocus += (_, _) => WorkIn(group);
+        }
+        group.Editor.SelectionChanged += (_, _) =>
+        {
+            if (group == splits.Active)
+            {
+                CaretsMoved?.Invoke();
+            }
+        };
+    });
+
+    /// <summary>The file a group shows: the window's own in the group worked in, else its open tab's.</summary>
+    private string? PathIn(EditorGroup group) => group == splits.Active ? SourcePath : group.Tabs.Active?.Path;
+
+    /// <summary>The open file a group's editor shows; null where it shows none (no tab, release notes, a diff over it).</summary>
+    private OpenDocument? FileIn(EditorGroup group) =>
+        group.Editor.IsVisible && PathIn(group) is { } path ? documents.GetValueOrDefault(path) : null;
+
+    /// <summary>Whether an editor is still the one worked in and shows a text: an answer waited for is for the split it was
+    /// asked in, not for another showing the same file.</summary>
+    private bool Shows(CodeEditor editor, TextDocument document) =>
+        ReferenceEquals(Editor, editor) && ReferenceEquals(editor.Document, document);
+
+    /// <summary>An editor showing a text, the one worked in first; null where no split shows it.</summary>
+    private CodeEditor? EditorShowing(TextDocument document) =>
+        ReferenceEquals(Editor.Document, document) ? Editor
+            : splits.Groups.Select(g => g.Editor).FirstOrDefault(e => ReferenceEquals(e.Document, document));
+
+    /// <summary>An open file's carets: those of an editor showing it, else those its tab was left at.</summary>
+    private SelectionSet CaretsIn(OpenDocument document) =>
+        EditorShowing(document.Document)?.Selections ?? EditorTabs.ViewOf(document).Selections;
 
     private void AddSplitActions()
     {
@@ -126,13 +156,13 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        beside.Tabs.Keep(beside == splits.Active ? Editor : beside.Resting ?? Editor);
-        (Passenger.Text.SelectionSet selections, Avalonia.Vector scroll) = beside.Tabs.ViewOf(document);
+        beside.Tabs.Keep(beside.Editor);
+        (SelectionSet selections, Avalonia.Vector scroll) = beside.Tabs.ViewOf(document);
         EditorGroup created = NewGroup();
         created.Tabs.Add(document, pinned: beside.Tabs.IsPinned(document));
         created.Tabs.Remember(document, selections, scroll);
-        created.Tabs.Show(document);
         splits.Split(beside, created, orientation);
+        ShowIn(created, document);
         WorkIn(created);
         FocusEditor();
     }
@@ -157,26 +187,22 @@ public sealed partial class EditorWindow
             return;
         }
         WorkIn(group);
-        group.Tabs.Keep(Editor);
         foreach (EditorGroup other in splits.Joined(group, all))
         {
-            if (other.Resting is { } resting)
-            {
-                other.Tabs.Keep(resting);
-            }
-            foreach (EditorTab tab in other.Tabs.Tabs.ToList())
+            other.Tabs.Keep(other.Editor);
+            foreach (EditorTab tab in other.Tabs.Tabs)
             {
                 if (!group.Tabs.Has(tab.Document))
                 {
-                    (Passenger.Text.SelectionSet selections, Avalonia.Vector scroll) = other.Tabs.ViewOf(tab.Document);
+                    (SelectionSet selections, Avalonia.Vector scroll) = other.Tabs.ViewOf(tab.Document);
                     group.Tabs.Add(tab.Document, group.Tabs.Tabs.Count, tab.IsPinned);
                     group.Tabs.Remember(tab.Document, selections, scroll);
                 }
             }
-            other.Tabs.Clear();
             Retire(other);
         }
         splits.Join(group, all);
+        DesignersFollowFile();
         if (group.Tabs.Active is not null)
         {
             FocusEditor();
@@ -191,8 +217,8 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        group.Tabs.Keep(group == splits.Active ? Editor : group.Resting ?? Editor);
-        (Passenger.Text.SelectionSet selections, Avalonia.Vector scroll) = group.Tabs.ViewOf(document);
+        group.Tabs.Keep(group.Editor);
+        (SelectionSet selections, Avalonia.Vector scroll) = group.Tabs.ViewOf(document);
         if (!target.Tabs.Has(document))
         {
             target.Tabs.Add(document, pinned: group.Tabs.IsPinned(document));
@@ -204,8 +230,9 @@ public sealed partial class EditorWindow
         FocusEditor();
     }
 
-    /// <summary>Works in a group: the window's editor, its bars, designers and the tab strip's tools move there and show
-    /// its file at the carets it was left at, and the group left shows its own in a resting editor.</summary>
+    /// <summary>Works in a group: its editor, which shows its file already, is the window's from now, so the status bar, the
+    /// title, the tool windows and what follows the caret go over to its file and carets. What was open over the editor
+    /// left closes with it, and the keys follow where that group had them.</summary>
     private void WorkIn(EditorGroup group)
     {
         EditorGroup was = splits.Active;
@@ -213,198 +240,126 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        CloseInlineDiff();
-        was.Tabs.Keep(Editor);
-        if (group.Resting is { } resting)
+        bool keyed = was.Dock.IsKeyboardFocusWithin;
+        if (group.Tabs.Active is { } next)
         {
-            group.Tabs.Keep(resting);
+            Leaving(next.Path);
         }
-        Retire(group);
-        Unfurnish(was);
-        foreach (Control tool in was.Tabs.Tools.Children.ToList())
-        {
-            was.Tabs.Tools.Children.Remove(tool);
-            group.Tabs.Tools.Children.Add(tool);
-        }
+        LeaveEditor();
         splits.SetActive(group);
-        Furnish(group);
-        Rest(was);
-        switchingGroups = true;
-        try
+        if (group.Tabs.Active is { } shown && documents.ContainsValue(shown))
         {
-            if (group.Tabs.Active is { } shown && documents.ContainsKey(shown.Path))
-            {
-                OpenSource(shown.Path);
-            }
-            else if (SourcePath is not null)
-            {
-                ClearEditor();
-            }
+            SourcePath = shown.Path;
+            WorkedOn(shown, opened: false);
         }
-        finally
+        else if (SourcePath is not null)
         {
-            switchingGroups = false;
+            ClearEditor();
+        }
+        CaretsMoved?.Invoke();
+        if (keyed && !group.Dock.IsKeyboardFocusWithin)
+        {
+            FocusEditor();
         }
     }
 
-    /// <summary>The window's editor, with its bars over it, into a group's strip and body.</summary>
-    private void Furnish(EditorGroup group)
+    /// <summary>The editor worked in is left for another split's: its carets kept with its tab, a rename in place ended, and
+    /// the diff, lists, cards, bulb and questions that were its own gone.</summary>
+    private void LeaveEditor()
     {
-        group.Dock.Children.Insert(1, NavigationBar.Bar);
-        group.Dock.Children.Insert(2, FindBar);
-        group.Body.Children.Add(editorCenter);
+        CloseInlineDiff();
+        EditorTabs.Keep(Editor);
+        EndInlineRename(putCaretBack: false);
+        CloseCompletion();
+        CloseParameterInfo();
+        CloseQuickDoc();
+        CloseHintCard();
+        CloseValueCard();
+        DropLightBulb();
+        StopUsageAsk();
+        ClearUsageHighlights();
     }
 
-    private void Unfurnish(EditorGroup group)
+    /// <summary>Shows an open file in a group, worked in or not, at the carets and scroll its tab there was left at: the
+    /// file's text, decorations and colours in the group's editor (release notes rendered in its place), its tab in front
+    /// and its gutter's columns on it. A file its editor shows already stays as it stands.</summary>
+    private void ShowIn(EditorGroup group, OpenDocument document)
     {
-        group.Dock.Children.Remove(NavigationBar.Bar);
-        group.Dock.Children.Remove(FindBar);
-        group.Body.Children.Remove(editorCenter);
-    }
-
-    /// <summary>A group left shows its file in a resting editor of its own (or a rendered release notes view), over the
-    /// same text, decorations and colours, at the carets and scroll it was left at, with the file's breakpoints, blame and
-    /// change bars; it never takes the keys, as a press on it works in its group.</summary>
-    private void Rest(EditorGroup group)
-    {
-        if (group.Tabs.Active is not { } document || group.Resting is not null || group.RestingPreview is not null)
-        {
-            return;
-        }
+        CodeEditor editor = group.Editor;
         if (document.IsReleaseNotes)
         {
-            ShowResting(group, document);
-            return;
+            ShowReleaseNotes(group, document);
         }
-        CodeEditor resting = new() { Focusable = false, IsTabStop = false, Keymap = keys };
-        Look(resting, SettingsKept.Effective);
-        BlameColumn blame = new();
-        restingBlames[resting] = blame;
-        // Its bookmarks are its file's decorations, which the resting editor shares.
-        resting.SetGutterColumns([blame, new Shell.Navigation.BookmarkColumn(resting), Breakpoints.Of(() => group.Tabs.Active?.Path)],
-            [new ChangeColumn(resting)]);
-        resting.ZoomRequested += (_, points) => Zoom(SettingsKept.Value.CodeSize() + points);
-        resting.ContextMenuRequested += (_, at) => ShowEditorMenu(resting, at);
-        resting.RowAbovePressed += (_, press) => ActivateSignpost(press.Word, press.Line);
-        resting.ScrollChanged += RestingViewChanged;
-        resting.FoldsToggled += RestingFoldsChanged;
-        group.Resting = resting;
-        group.Body.Children.Add(resting);
-        ShowResting(group, document);
-    }
-
-    /// <summary>A resting group's editor (or rendered release notes view) shows one of its files at the carets and scroll
-    /// its tab keeps.</summary>
-    private void ShowResting(EditorGroup group, OpenDocument document)
-    {
-        if (document.IsReleaseNotes)
+        else
         {
-            if (group.Resting is { } old)
+            HideReleaseNotes(group);
+            if (group.Tabs.Active != document || !ReferenceEquals(editor.Document, document.Document))
             {
-                group.Tabs.Keep(old);
+                (SelectionSet selections, Avalonia.Vector scroll) = group.Tabs.ViewOf(document);
+                ShowDocument(editor, document.Path, document.Document, selections, scroll);
             }
-            Retire(group);
-            group.Tabs.Show(document);
-            ReleaseNotesView view = CreateReleaseNotesView(document);
-            group.RestingPreview = view;
-            group.Body.Children.Add(view);
-            return;
+            editor.IsVisible = true;
         }
-        if (group.RestingPreview is not null)
-        {
-            Retire(group);
-            group.Tabs.Show(document);
-            Rest(group);
-            return;
-        }
-        if (group.Resting is not { } resting)
-        {
-            return;
-        }
-        group.Tabs.Keep(resting);
         group.Tabs.Show(document);
-        Shown held = Hold(document.Path, document.Document);
-        (Passenger.Text.SelectionSet selections, Avalonia.Vector scroll) = group.Tabs.ViewOf(document);
-        resting.Show(document.Document, selections, scroll, wrapped: held.SoftWrap, decorated: held.Decorations);
-        resting.Highlighter = held.Colours;
-        resting.ShowWhitespaces = held.ShowWhitespaces;
-        resting.Markup = MarkupOf(held.Language);
-        // Indented as the file is (its own wraps' indent and tab width), as the editor worked in is (FileShown).
-        resting.Indent = document.Indentation.Options;
-        resting.SetGuideSource(held.Language!.Blocks, document.Conventions["max_line_length"]);
-        resting.IsReadOnly = true;
-        if (restingBlames.TryGetValue(resting, out BlameColumn? blame))
+        group.Blame.Show(document.IsReleaseNotes ? null : document);
+        group.Breakpoints.Select(document.IsReleaseNotes ? null : document.Path);
+        if (group != splits.Active)
         {
-            blame.Show(document);
+            FollowInBack(group);
+            DesignersFollowFile();
         }
-        ShowRestingBar(group);
     }
 
-    /// <summary>A resting group's still navigation bar, for its file at its caret, where the bar would show for it; a
-    /// press on it works in the group, as one on its text does.</summary>
-    private void ShowRestingBar(EditorGroup group)
+    /// <summary>A group not worked in follows its file, as the file's showing does in the one worked in
+    /// (<see cref="FileShown"/>): how it is stored, the bars over it, its run marks and its preview.</summary>
+    private void FollowInBack(EditorGroup group)
     {
-        if (group.RestingBar is { } was)
-        {
-            group.Dock.Children.Remove(was);
-            group.RestingBar = null;
-        }
-        if (group.Resting is not { } resting || group.Tabs.Active is not { } document)
-        {
-            return;
-        }
-        if (NavigationBar.Still(document.Path, KnownOutline(document.Path, document.Document), resting.CaretPosition, WillOutline(document.Path)) is not { } still)
-        {
-            return;
-        }
-        still.PointerPressed += (_, e) =>
-        {
-            e.Handled = true;
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (splits.Groups.Contains(group) && group != splits.Active)
-                {
-                    WorkIn(group);
-                    Editor.Focus();
-                }
-            });
-        };
-        group.RestingBar = still;
-        group.Dock.Children.Insert(1, still);
+        FollowStorage(group);
+        NavigationFollowsFile(group);
+        group.RunMarks.Follow(FileIn(group)?.Document);
     }
 
-    /// <summary>The resting groups' bars follow the setting and the outlines known.</summary>
-    private void RestingBarsFollow()
+    /// <summary>The window follows the file now worked on, one just opened or shown in the split now worked in: the Project
+    /// window, the switcher, the title, the places gone to and the welcome page.</summary>
+    private void WorkedOn(OpenDocument document, bool opened)
     {
-        foreach (EditorGroup group in splits.Groups.Where(g => g.Resting is not null))
+        if (!document.IsReleaseNotes)
         {
-            ShowRestingBar(group);
+            FollowInExplorer();
+        }
+        SwitcherFollowsFile(document);
+        Title = document.IsReleaseNotes ? $"Wayfarer Wanderer - {document.Title}" : $"Wayfarer Wanderer - {document.Path}";
+        if (!document.IsReleaseNotes)
+        {
+            Visited(document.Path, document.Document, opened);
+        }
+        ShowWelcomeWhenEmpty();
+    }
+
+    /// <summary>Every group showing a file follows how it is stored and whether it is kept from changes now.</summary>
+    private void FollowInGroups(OpenDocument document)
+    {
+        if (ShownFile == document)
+        {
+            FileShown();
+        }
+        else if (splits.Groups.Any(g => g.Tabs.Active == document))
+        {
+            DesignersFollowFile();
+        }
+        foreach (EditorGroup group in splits.Groups.Where(g => g != splits.Active && g.Tabs.Active == document))
+        {
+            FollowInBack(group);
         }
     }
 
-    /// <summary>Lets go of a group's resting editor or preview, which then holds nothing it showed.</summary>
+    /// <summary>Lets go of a group that goes: the designers it had go to the one worked in, and it holds nothing it
+    /// showed.</summary>
     private void Retire(EditorGroup group)
     {
-        if (group.RestingPreview is { } preview)
-        {
-            group.RestingPreview = null;
-            group.Body.Children.Remove(preview);
-        }
-        if (group.Resting is not { } resting)
-        {
-            return;
-        }
-        group.Resting = null;
-        ShowRestingBar(group);
-        resting.ScrollChanged -= RestingViewChanged;
-        resting.FoldsToggled -= RestingFoldsChanged;
-        resting.SetGutterColumns([], []);
-        if (restingBlames.Remove(resting, out BlameColumn? blame))
-        {
-            blame.Show(null);
-        }
-        resting.Detach();
-        group.Body.Children.Remove(resting);
+        HandDesignersOn(group);
+        regionKeys.Remove(group.Dock);
+        group.Release();
     }
 
     /// <summary>A group left with no tab goes, its neighbour taking its room, and the group before it in the area (else the
@@ -424,18 +379,16 @@ public sealed partial class EditorWindow
         }
         Retire(group);
         splits.Remove(group);
+        DesignersFollowFile();
     }
 
     /// <summary>A file's tabs taken from every group but the one worked in (deleted on disk): each such group shows its
     /// next tab, or, left with none, goes.</summary>
-    private void TakeFromRestingGroups(OpenDocument document)
+    private void TakeFromOtherGroups(OpenDocument document)
     {
         foreach (EditorGroup group in splits.Groups.Where(g => g != splits.Active && g.Tabs.Has(document)).ToList())
         {
-            if (group.Resting is { } resting)
-            {
-                group.Tabs.Keep(resting);
-            }
+            group.Tabs.Keep(group.Editor);
             bool showing = group.Tabs.Active == document;
             OpenDocument? next = group.Tabs.Remove(document);
             if (next is null)
@@ -444,7 +397,7 @@ public sealed partial class EditorWindow
             }
             else if (showing)
             {
-                ShowResting(group, next);
+                ShowIn(group, next);
             }
         }
     }
@@ -456,14 +409,10 @@ public sealed partial class EditorWindow
         {
             return;
         }
-        foreach (EditorGroup other in splits.Groups.Where(g => g != splits.Active).ToList())
+        foreach (EditorGroup other in splits.Groups.Where(g => g != splits.Active))
         {
-            other.Tabs.Clear();
             Retire(other);
         }
         splits.Join(splits.Active, all: true);
     }
-
-    /// <summary>The resting editors there are, which follow the editors' look as the window's editor does.</summary>
-    private IEnumerable<CodeEditor> RestingEditors => splits.Groups.Select(g => g.Resting).OfType<CodeEditor>();
 }

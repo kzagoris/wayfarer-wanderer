@@ -38,11 +38,7 @@ public sealed partial class EditorWindow
         // Let go of once the file opened has its tab: the diff's own file, gone to from it, stays open with its Undo.
         using IDisposable? diffed = PutInlineDiffAway();
         path = Path.GetFullPath(path);
-        // Moving to another split, the editor still shows the file of the split it leaves, whose carets that one kept.
-        if (!switchingGroups)
-        {
-            EditorTabs.Keep(Editor);
-        }
+        EditorTabs.Keep(Editor);
         bool opened = !documents.TryGetValue(path, out var source);
         if (opened)
         {
@@ -52,8 +48,7 @@ public sealed partial class EditorWindow
             FileOpened(source);
             if (!source.IsReleaseNotes)
             {
-                ShowDocument(path, source.Document);
-                source.Decorations = Decorated(source.Document);
+                source.Decorations = Hold(path, source.Document).Decorations;
                 ApplyKnownDiagnostics(source);
                 DocumentOpened(source);
             }
@@ -61,46 +56,19 @@ public sealed partial class EditorWindow
         else
         {
             Leaving(path);
-            if (!source!.IsReleaseNotes)
-            {
-                (SelectionSet selections, Avalonia.Vector scroll) = EditorTabs.ViewOf(source);
-                ShowDocument(path, source.Document, selections, scroll);
-            }
         }
-        if (source!.IsReleaseNotes)
-        {
-            ShowReleaseNotes(source);
-        }
-        else
-        {
-            HideReleaseNotes();
-            Editor.IsVisible = true;
-        }
-        EditorTabs.Show(source);
+        ShowIn(splits.Active, source!);
         SourcePath = path;
-        if (!source.IsReleaseNotes)
+        if (!source!.IsReleaseNotes)
         {
             // What folds in it as its server answers, bound to this path and document now both stand.
             if (shown.GetValueOrDefault(source.Document)?.Finder is Shell.Languages.ServerFolds folds)
             {
                 Shell.IdeErrors.Observe(AskServerFoldsAsync(path, source.Document, source.Document.Version, folds));
             }
-            FollowInExplorer();
-            ShowBlameOf(source);
-            Breakpoints.Select(path);
             EnsureLanguageServerStarted(path);
         }
-        else
-        {
-            ShowBlameOf(null);
-        }
-        SwitcherFollowsFile(source);
-        Title = source.IsReleaseNotes ? $"Wayfarer Wanderer - {source.Title}" : $"Wayfarer Wanderer - {path}";
-        if (!source.IsReleaseNotes)
-        {
-            Visited(path, source.Document, opened);
-        }
-        ShowWelcomeWhenEmpty();
+        WorkedOn(source, opened);
     }
 
     private void SaveSource()
