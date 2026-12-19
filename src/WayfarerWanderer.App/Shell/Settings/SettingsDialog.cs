@@ -466,6 +466,9 @@ public sealed partial class SettingsDialog : IdeWindow
         Add(Declared.ShowLineNumbers);
         Add(Declared.ShowNavigationBar);
         Add(Declared.RainbowBraces);
+        Add(Declared.IndentGuides);
+        Add(Declared.ShowRuler);
+        Add(Declared.RulerColumn);
         Add(Declared.CloseTags);
         Add(Declared.TabStepsOverClosers);
         Add(Declared.ParameterInfoOnTyping);

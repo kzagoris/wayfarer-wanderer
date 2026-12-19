@@ -2,6 +2,12 @@
 
 Work left for later, each with what it needs.
 
+## Editor display options (2026-12-19)
+
+The editor now supports indentation guides and the line-length ruler (`24ddc10d3`).
+Relative line numbers (`61b20c4f3`) still need a setting and window wiring. The existing
+Show line numbers toggle switches between On and Off.
+
 ## Type Declaration, Base and Derived Symbols: what Item 4 left out (2026-12-18)
 
 - **Kotlin places with no source.** kotlin-lsp gives a JDK type as `jrt:///…/String.class`, and a library without a

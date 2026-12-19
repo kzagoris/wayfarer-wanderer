@@ -181,6 +181,9 @@ public static partial class ThemeFiles
         ["Syntax.Brace4"] = ThemeTokenKind.Colour,
         ["Syntax.Brace5"] = ThemeTokenKind.Colour,
         ["Syntax.Brace6"] = ThemeTokenKind.Colour,
+        [Passenger.Editor.CodeEditor.IndentGuideToken] = ThemeTokenKind.Colour,
+        [Passenger.Editor.CodeEditor.ActiveIndentGuideToken] = ThemeTokenKind.Colour,
+        [Passenger.Editor.CodeEditor.RulerToken] = ThemeTokenKind.Colour,
         ["SyntaxStyle.Parameter"] = ThemeTokenKind.TextStyle,
     };
 

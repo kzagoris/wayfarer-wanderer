@@ -284,6 +284,14 @@ public static class ThemePalettes
         t["Editor.SmartStepChosen"] = Mix(editor, p.Purple, 0.38);
         t["Editor.SmartStepBorder"] = Legible(p.Purple, [editor], Mark, dark);
         t["Editor.Whitespace"] = G("Editor.Whitespace", Mix(editor, text, 0.2));
+        foreach (string guide in (string[])[Passenger.Editor.CodeEditor.IndentGuideToken,
+            Passenger.Editor.CodeEditor.ActiveIndentGuideToken, Passenger.Editor.CodeEditor.RulerToken])
+        {
+            if (given.TryGetValue(guide, out uint colour))
+            {
+                t[guide] = Over(colour, editor);
+            }
+        }
         t["Editor.SoftWrapSign"] = Mix(editor, text, 0.38);
         t["Editor.LinkUnderline"] = G("Editor.LinkUnderline", p.Blue);
         t["Editor.Bookmark"] = Legible(p.Blue, [gutterGround], Mark, dark);

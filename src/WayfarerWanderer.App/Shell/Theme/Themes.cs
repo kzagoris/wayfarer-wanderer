@@ -1,5 +1,6 @@
-// From Passenger 8a1df7e4 src/Passenger.App/Theme/Themes.cs, MIT (notices/Passenger/LICENSE): C#'s brace levels cut; the
+// From Passenger 8a1df7e4 src/Passenger.App/Theme/Themes.cs, MIT (notices/Passenger/LICENSE): the
 // own theme named for Wayfarer (OwnName, UseChoice), and the application taken in hand where the one laid in is gone.
+// From 24ddc10d3: share the active brace palette with indentation guides.
 // From b924b7597: retain the previous layout until the chosen theme is ready.
 using Avalonia;
 using Avalonia.Controls;
@@ -366,20 +367,13 @@ public static class Themes
         SaidChanged?.Invoke(null, EventArgs.Empty);
     }
 
-    internal static int BraceLevels { get; private set; } = 3;
-
     private static void Lay(Application app, ThemeFile? theme, ThemeFile? scheme, Func<string, byte[]?> backgrounds, Func<string, byte[]?> icons, ThemeLayout? layout)
     {
-        BraceLevels = 3;
-        while (BraceLevels < 6)
+        Passenger.Editor.BraceLevels.InForce = Passenger.Editor.BraceLevels.Given(level =>
         {
-            string key = $"Syntax.Brace{BraceLevels + 1}";
-            if (!(theme is not null && Gives(theme, key) || scheme is not null && Gives(scheme, key)))
-            {
-                break;
-            }
-            BraceLevels++;
-        }
+            string key = $"Syntax.Brace{level}";
+            return theme is not null && Gives(theme, key) || scheme is not null && Gives(scheme, key);
+        });
         // Made before those in force go; the scheme after the theme, so it wins.
         ResourceDictionary[] next = [.. ((ThemeFile?[])[theme, scheme]).OfType<ThemeFile>().Select(ThemeResources.Dictionary)];
         IList<IResourceProvider> merged = app.Resources.MergedDictionaries;

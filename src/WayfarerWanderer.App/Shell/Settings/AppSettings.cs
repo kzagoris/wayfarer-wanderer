@@ -99,6 +99,13 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     /// <summary>Rainbow braces: brackets coloured by how deeply they nest.</summary>
     public bool RainbowBraces { get; init; } = true;
 
+    // From 24ddc10d3. Zero leaves the ruler column to .editorconfig.
+    public Passenger.Editor.GuideStyle IndentGuides { get; init; } = Passenger.Editor.GuideStyle.Levels;
+
+    public bool ShowRuler { get; init; } = true;
+
+    public int RulerColumn { get; init; }
+
     /// <summary>Vim mode: the code editors take keys by Vim's normal and insert modes before the keymap.</summary>
     public bool VimMode { get; init; }
 

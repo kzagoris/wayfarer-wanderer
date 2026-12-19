@@ -165,6 +165,17 @@ public sealed class Language
     /// <summary>VS Code's id for the language, as a theme names a language it colours.</summary>
     public string Id { get; }
 
+    public BlockReading Blocks => Id switch
+    {
+        "plaintext" or "ignore" or "gitattributes" or "properties" => BlockReading.None,
+        "xml" or "html" => BlockReading.Elements,
+        "yaml" => BlockReading.Yaml,
+        "markdown" => BlockReading.Fenced,
+        "java" or "kotlin" or "groovy" or "json" or "graphql" or "css" or "scss" or "less"
+            or "javascript" or "typescript" or "typescriptreact" => BlockReading.Brackets,
+        _ => BlockReading.Indentation,
+    };
+
     /// <summary>The language as the status bar and the tools name it.</summary>
     public string Name { get; }
 

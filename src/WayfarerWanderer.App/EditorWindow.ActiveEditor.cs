@@ -117,9 +117,9 @@ public sealed partial class EditorWindow
                 Look(resting, next);
             }
         }
-        foreach (CodeEditor pane in diffPanes)
+        foreach ((CodeEditor pane, Action<CodeEditor, AppSettings> apply) in paneSettings)
         {
-            LookOfCode(pane, next);
+            apply(pane, next);
         }
         FollowDiagnosticsDelay(next.DiagnosticsDelay);
         FollowEditedLineHold(next.ProblemsHeldUntil, next.EditedLineDiagnosticsDelay);
@@ -163,27 +163,31 @@ public sealed partial class EditorWindow
         editor.LineSpacing = next.EditorLineSpacing;
         editor.Ligatures = next.Ligatures;
         editor.RainbowBraces = next.RainbowBraces;
+        editor.SetGuides(next.IndentGuides, next.ShowRuler ? next.RulerColumn : -1);
         editor.WrapIndent = next.SoftWrapIndent;
         editor.ZoomsWithWheel = next.WheelZoom;
         editor.MiddleClickScrolls = next.MiddleClick == MiddleClick.Autoscroll;
         editor.InvalidateVisual();
     }
 
-    /// <summary>The panes of diffs and merges shown now, which follow the editor's settings.</summary>
-    private readonly HashSet<CodeEditor> diffPanes = [];
+    // From Passenger 24ddc10d3, MainWindow.Settings.cs. Search previews take only indentation guides.
+    private readonly Dictionary<CodeEditor, Action<CodeEditor, AppSettings>> paneSettings = [];
 
-    /// <summary>A diff's or a merge's pane takes the editor's settings for code: now, again each time it is shown, and as they
-    /// change while it is; a turn of the wheel over it zooms every editor.</summary>
     private void TakeLookOfCode(CodeEditor pane)
     {
-        LookOfCode(pane, SettingsKept.Effective);
+        FollowPaneSettings(pane, LookOfCode);
+        pane.ZoomRequested += (_, points) => Zoom(SettingsKept.Value.CodeSize() + points);
+    }
+
+    private void FollowPaneSettings(CodeEditor pane, Action<CodeEditor, AppSettings> apply)
+    {
+        apply(pane, SettingsKept.Effective);
         pane.AttachedToVisualTree += (_, _) =>
         {
-            diffPanes.Add(pane);
-            LookOfCode(pane, SettingsKept.Effective);
+            paneSettings[pane] = apply;
+            apply(pane, SettingsKept.Effective);
         };
-        pane.DetachedFromVisualTree += (_, _) => diffPanes.Remove(pane);
-        pane.ZoomRequested += (_, points) => Zoom(SettingsKept.Value.CodeSize() + points);
+        pane.DetachedFromVisualTree += (_, _) => paneSettings.Remove(pane);
     }
 
     /// <summary>The open files take a change to Settings' soft wrap or whitespace where it changes what Settings says of

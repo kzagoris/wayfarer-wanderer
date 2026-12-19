@@ -14,6 +14,47 @@ namespace WayfarerWanderer.Tests;
 public sealed class EditorSettingsTests
 {
     [AvaloniaFact]
+    public async Task GuidesFollowTheFileAndTheEditorSettings()
+    {
+        string root = TestFolders.Create("wayfarer-guides-");
+        var window = EditorApplication.CreateWindow(null);
+        AppSettings saved = window.SettingsKept.Value;
+        window.Show();
+        try
+        {
+            File.WriteAllText(Path.Combine(root, ".editorconfig"), "root = true\n[*.java]\nmax_line_length = 96\n[*.kt]\nmax_line_length = off\n");
+            window.SettingsKept.Update(s => s with { IndentGuides = GuideStyle.Levels, ShowRuler = true, RulerColumn = 80 });
+            Open("A.java", 96);
+            await Wait.UntilAsync(() => window.Editor.GuideDepthAt(1, 0) is not null);
+            window.SettingsKept.Update(s => s with { IndentGuides = GuideStyle.Off, ShowRuler = false });
+            await Wait.UntilAsync(() => window.Editor.GuideDepthAt(1, 0) is null);
+            Assert.Equal(0, Column());
+            window.SettingsKept.Update(s => s with { ShowRuler = true });
+            Dispatcher.UIThread.RunJobs();
+            Open("B.kt", 0);
+            Open("C.groovy", 80);
+            Open("notes.txt", 0);
+        }
+        finally
+        {
+            window.SettingsKept.Update(_ => saved);
+            window.Close();
+            TestFolders.Delete(root);
+        }
+
+        void Open(string name, int expected)
+        {
+            string path = Path.Combine(root, name);
+            File.WriteAllText(path, "class A {\n    int n;\n}\n");
+            window.OpenSource(path);
+            Assert.Equal(expected, Column());
+        }
+
+        int Column() => (int)typeof(CodeEditor).GetProperty("RulerColumn",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(window.Editor)!;
+    }
+
+    [AvaloniaFact]
     public async Task AnOpenDocumentRefusesAnEditFromAWorkerBeforeChangingItsText()
     {
         TextDocument text = new("unchanged");

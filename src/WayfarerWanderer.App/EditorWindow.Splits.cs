@@ -331,6 +331,7 @@ public sealed partial class EditorWindow
         resting.Markup = MarkupOf(held.Language);
         // Indented as the file is (its own wraps' indent and tab width), as the editor worked in is (FileShown).
         resting.Indent = document.Indentation.Options;
+        resting.SetGuideSource(held.Language!.Blocks, document.Conventions["max_line_length"]);
         resting.IsReadOnly = true;
         if (restingBlames.TryGetValue(resting, out BlameColumn? blame))
         {

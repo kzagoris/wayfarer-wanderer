@@ -3,6 +3,7 @@
 // Taken from v0.5.1: Display scale down to 75%, Fill icons on plain folders, and Console font size (090c561d2). Left at the stamp: the settings for
 // what Wayfarer has not (language, wide layout, signposts and the rest), and the move to Words.
 using Passenger.Core;
+using Passenger.Editor;
 using Passenger.Vcs;
 using D =WayfarerWanderer.App.Shell.Settings.SettingsDialog;
 
@@ -215,6 +216,20 @@ public static class Declared
 
     public static readonly ToggleSetting RainbowBraces = new(s => s.RainbowBraces, (s, v) => s with { RainbowBraces = v },
         new(D.EditorPage, "Rainbow braces", "brackets parentheses colour color nesting"));
+
+    public static readonly ChoiceSetting<GuideStyle> IndentGuides = new(s => s.IndentGuides, (s, v) => s with { IndentGuides = v },
+        [(GuideStyle.Off, "Off"), (GuideStyle.Plain, "Plain"), (GuideStyle.Levels, "Colour by level")],
+        new(D.EditorPage, "Indentation guides", "indent lines nesting blocks rainbow color"));
+
+    public static readonly ToggleSetting ShowRuler = new(s => s.ShowRuler, (s, v) => s with { ShowRuler = v },
+        new(D.EditorPage, "Show line length guide", "ruler right margin column max_line_length"));
+
+    public static readonly NumberSetting RulerColumn = new(s => s.RulerColumn, (s, v) => s with { RulerColumn = (int)v }, 0, 1000, 1,
+        new(D.EditorPage, "Line length", "ruler right margin column max_line_length",
+            "A file’s .editorconfig max_line_length takes precedence. Set 0 to show the guide only when the file specifies a length.")
+        {
+            When = new(s => s.ShowRuler, "Show line length guide is off"),
+        }, "columns");
 
     public static readonly ToggleSetting CloseTags = new(s => s.CloseTags, (s, v) => s with { CloseTags = v },
         new(D.TypingPage, "Close tags on '>' and '</'", "auto close closing end tags markup xml pom maven elements",

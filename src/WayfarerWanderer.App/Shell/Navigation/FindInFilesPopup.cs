@@ -630,6 +630,7 @@ public sealed class FindInFilesPopup : UserControl, IAnswers<SearchMatch?>
         TextDocument shown = new(text.ToString());
         preview.Show(shown, SelectionSet.Single(0), default);
         preview.Highlighter = Highlighters.ForPath(line.Path, shown);
+        preview.SetGuideSource(Languages.Language.ForPath(line.Path).Blocks, null);
         if (line.Line < shown.Snapshot.LineCount)
         {
             int start = shown.Snapshot.GetLineStart(line.Line);

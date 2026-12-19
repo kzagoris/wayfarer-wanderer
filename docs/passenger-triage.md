@@ -19,6 +19,8 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 
 ## 1. Ported & Adapted Milestones
 
+- **Editor guides (`24ddc10d3`, 2026-12-19)** — Connected the vendored renderer to Wayfarer’s languages, editor settings, splits, diff and merge panes, Find in Files previews and theme colours. The ruler respects `max_line_length` in open files. Search previews show indentation guides alone.
+
 - **v0.4.6 → v0.5.3 + post-v0.5.3 (`72f86ac48` → `ebfb2ddc`):** Vendored libraries (`Core`, `Text`, `Editor`, `Dap`, `Terminal`, `Vcs`, `Analyzers`, themes, TextMate grammars), MCP server (Phases 0–4 + v0.5.1 hardening), split editors, bookmarks, Local History, Structure/Hierarchy/Recent Locations, Paste from History, Run Anything, Markdown/HTML/SVG previews, Compare Files, Worktrees & Problems grouping, FindMarks, server folding ranges, action cards & toolbar polish.
 - **Passenger Gaps Items 0–7 (2026-12-11 – 2026-12-12):** GraphQL grammar, full breakpoint model/UI & DAP extensions, stepping actions (Run to Cursor, Smart Step Into, Force steps, Detach, Drop Frame), single-test run/debug + gutter icons + Tests tree window, clickable stack-trace/path console & terminal links, refactorings & Parameter Info card, Extend/Shrink Selection + Highlight Usages + Show Usages + Signposts, split Settings pages, dropped files, kept folds, Next/Previous Region, Open in New Window, Go to Related.
 - **Dec 17–18 Gaps Items 1–4 (`d2808f43b`):** Unsaved-changes prompts on close/project-close/quit/update, syntax colouring for SQL/HTML/CSS/SCSS/Less/JS/TS/TSX/Dockerfile, File History / Compare with Branch / Compare with Revision, Go to Type Declaration / Base Symbols / Derived Symbols.
@@ -69,7 +71,7 @@ Do not bundle these into Passenger sync plans unless the user explicitly asks to
 ## 3. Queued / Deferred for Future Syncs
 
 ### Optional ports reviewed through `873631443`
-- Indentation guides and line-length ruler (`24ddc10d3`), relative line numbers (`61b20c4f3`) and Vim scrolling (`db97ca4fc`) need editor, settings or window wiring. The existing line-number toggle still controls On and Off.
+- Relative line numbers (`61b20c4f3`) and Vim scrolling (`db97ca4fc`) need editor, settings or window wiring. The existing line-number toggle still controls On and Off.
 - Frozen memory table columns (#3309), JVM-aware Refresh Problems (`2a2da6d75`), path trimming and menu chords (`3639bfb3b`, `344332059`, `ea297eeaa`).
 - Rate-limit-resistant update checks (`929484b25`) require a Wayfarer release manifest.
 

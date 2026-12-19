@@ -1,4 +1,4 @@
-// From Passenger 494009d7 src/Passenger.App/Vcs/DiffPanes.cs, MIT (notices/Passenger/LICENSE): each pane coloured by a
+// From Passenger 24ddc10d src/Passenger.App/Vcs/DiffPanes.cs, MIT (notices/Passenger/LICENSE): each pane coloured by a
 // highlighter of its own. Taken from 12fd7db14: the editor's settings for code, and Soft-Wrap as Settings starts it.
 using Avalonia.Controls;
 using WayfarerWanderer.App.Shell.Workspace;
@@ -83,6 +83,7 @@ public sealed class DiffPanes(Func<DiffHighlighting> chosen, Action<DiffHighligh
     {
         Languages.Language language = Languages.Language.ForPath(open?.Path ?? path);
         ThemeLanguages.Follow(pane, language.Id);
+        pane.SetGuideSource(language.Blocks, open?.Conventions["max_line_length"]);
         // Its comment marks too, null where it has none, not the editor's C-style ones.
         pane.LineCommentPrefix = language.LineComment;
         pane.BlockComment = language.BlockComment;

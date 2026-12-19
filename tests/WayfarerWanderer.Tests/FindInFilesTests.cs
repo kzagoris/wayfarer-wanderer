@@ -257,6 +257,29 @@ public sealed class FindInFilesTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task TheSearchPreviewFollowsIndentationGuideChanges()
+    {
+        EditorWindow window = await OpenAsync();
+        var saved = window.SettingsKept.Value;
+        try
+        {
+            window.SettingsKept.Update(s => s with { IndentGuides = Passenger.Editor.GuideStyle.Levels });
+            FindInFilesPopup popup = window.ShowFindInFiles(replace: false)!;
+            popup.ScopeKind = SearchScopeKind.Project;
+            popup.Text = "greeting";
+            await Searched(popup);
+            await Wait.UntilAsync(() => popup.Preview.GuideDepthAt(3, 0) is not null);
+            window.SettingsKept.Update(s => s with { IndentGuides = Passenger.Editor.GuideStyle.Off });
+            await Wait.UntilAsync(() => popup.Preview.GuideDepthAt(3, 0) is null);
+        }
+        finally
+        {
+            window.SettingsKept.Update(_ => saved);
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
     public async Task FindsInTheProjectButNotInBuildOutputAndGoesToTheMatch()
     {
         EditorWindow window = await OpenAsync();

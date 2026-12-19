@@ -85,6 +85,7 @@ public sealed partial class EditorWindow
         FindChoices choices = new(on ?? KeptScope(), Modules(), findDirectories, [RecentlyViewedScope, OpenFilesScope, CurrentFileScope], findMasks, Session.Root);
         FindInFilesPopup popup = new((query, scope, came, cancel) => SearchFilesAsync(query, scope, cancel, FileSearch.MostMatches, came),
             TextOf, replace, SelectedWord(), choices, SettingsKept.Value.Ligatures);
+        FollowPaneSettings(popup.Preview, static (pane, settings) => pane.SetGuides(settings.IndentGuides, -1));
         popup.ScopeChanged += (_, scope) => KeepFindScope(scope, closing: false);
         popup.DetachedFromVisualTree += (_, _) => KeepFindScope(popup.Scope, closing: true);
         popup.ReplaceRequested += (_, asked) => IdeErrors.Observe(ReplaceAllAsync(popup, asked));

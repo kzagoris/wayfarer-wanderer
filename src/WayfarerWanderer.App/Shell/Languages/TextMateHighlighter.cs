@@ -34,9 +34,6 @@ public sealed partial class TextMateHighlighter : IHighlighter, IBraceMatcher, I
     /// <summary>How often a long pass shows what it has read so far.</summary>
     private static readonly TimeSpan ShowEvery = TimeSpan.FromMilliseconds(60);
 
-    private static readonly TokenKind[] BraceColours =
-        [TokenKind.Brace1, TokenKind.Brace2, TokenKind.Brace3, TokenKind.Brace4, TokenKind.Brace5, TokenKind.Brace6];
-
     private readonly TextDocument document;
     private readonly Grammar grammar;
 
@@ -124,7 +121,7 @@ public sealed partial class TextMateHighlighter : IHighlighter, IBraceMatcher, I
                 int b = Math.Min(lineStart + span.End, to);
                 if (b > a)
                 {
-                    TokenKind kind = span.BraceDepth < 0 ? span.Kind : BraceColours[span.BraceDepth % Themes.BraceLevels];
+                    TokenKind kind = span.BraceDepth < 0 ? span.Kind : BraceLevels.Kinds[BraceLevels.Of(span.BraceDepth, BraceLevels.InForce)];
                     spans.Add(new SyntaxSpan(a, b - a, kind));
                 }
             }

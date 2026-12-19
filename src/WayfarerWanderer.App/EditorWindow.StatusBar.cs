@@ -198,7 +198,17 @@ public sealed partial class EditorWindow
             {
                 FileShown();
             }
+            RefreshSplitGuides();
         };
+
+        void RefreshSplitGuides()
+        {
+            foreach (CodeEditor resting in RestingEditors.Where(r => ReferenceEquals(r.Document, document.Document)))
+            {
+                resting.SetGuideSource(LanguageOf.ForPath(document.Path).Blocks, document.Conventions["max_line_length"]);
+            }
+        }
+        document.PathChanged += (_, _) => RefreshSplitGuides();
         document.WriteFailed += (_, why) => StatusText = why;
         // An .editorconfig saved here: every open file reads what it says again.
         document.Saved += (_, _) =>
@@ -229,12 +239,14 @@ public sealed partial class EditorWindow
             indentText.Text = indent.Shown;
             ToolTip.SetTip(indentButton, indent.Tip(LanguageOf.ForPath(document.Path).Name));
             Editor.Indent = indent.Options;
+            Editor.SetGuideSource(LanguageOf.ForPath(document.Path).Blocks, document.Conventions["max_line_length"]);
             Editor.IsReadOnly = document.IsReadOnly;
             Editor.ReadOnlyWhy = document.IsReadOnly ? $"{document.Name} is read-only: click the lock in the status bar to make it writable" : null;
         }
         else
         {
             indentText.Text = string.Empty;
+            Editor.SetGuideSource(BlockReading.None, null);
             Editor.IsReadOnly = false;
             Editor.ReadOnlyWhy = null;
         }
