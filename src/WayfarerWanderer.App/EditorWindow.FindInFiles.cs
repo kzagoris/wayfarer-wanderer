@@ -1,3 +1,4 @@
+// From Passenger 873631443 src/Passenger.App/MainWindow.Search.cs, MIT (notices/Passenger/LICENSE), Find in Files only.
 using Passenger.Core;
 using Passenger.Text;
 using WayfarerWanderer.App.Shell;
@@ -80,7 +81,8 @@ public sealed partial class EditorWindow
             return null;
         }
         FindChoices choices = new(on ?? KeptScope(), Modules(), findDirectories, [RecentlyViewedScope, OpenFilesScope, CurrentFileScope], findMasks, Session.Root);
-        FindInFilesPopup popup = new(SearchFilesAsync, TextOf, replace, SelectedWord(), choices, SettingsKept.Value.Ligatures);
+        FindInFilesPopup popup = new((query, scope, came, cancel) => SearchFilesAsync(query, scope, cancel, FileSearch.MostMatches, came),
+            TextOf, replace, SelectedWord(), choices, SettingsKept.Value.Ligatures);
         popup.ScopeChanged += (_, scope) => KeepFindScope(scope, closing: false);
         popup.DetachedFromVisualTree += (_, _) => KeepFindScope(popup.Scope, closing: true);
         popup.ReplaceRequested += (_, asked) => IdeErrors.Observe(ReplaceAllAsync(popup, asked));
@@ -120,7 +122,15 @@ public sealed partial class EditorWindow
         }
         try
         {
-            return FileText.Load(path) is { } file ? TextSnapshot.From(file.Text) : null;
+            using Stream stream = FileText.OpenRead(path);
+            long length = stream.CanSeek ? stream.Length : -1;
+            if (length is < 0 or > FileSearch.LargestFile)
+            {
+                return null;
+            }
+            byte[] bytes = new byte[length];
+            stream.ReadExactly(bytes);
+            return FileText.FromBytes(bytes, null, () => EditorConfig.For(path).Charset) is { } file ? TextSnapshot.From(file.Text) : null;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -135,40 +145,55 @@ public sealed partial class EditorWindow
         return path => open.GetValueOrDefault(path);
     }
 
-    private Task<FilesFound> SearchFilesAsync(SearchQuery query, SearchScope scope, CancellationToken cancel) =>
-        SearchFilesAsync(query, scope, cancel, FileSearch.MostMatches);
-
-    /// <summary>The matches of a query in the files a scope names, each passing its mask: the folder's, a module's or a
-    /// directory's walked off the window's thread as Go to File walks them, or a named scope's.</summary>
-    internal Task<FilesFound> SearchFilesAsync(SearchQuery query, SearchScope scope, CancellationToken cancel, int most)
+    /// <summary>Snapshot the open files on the UI thread, then resolve the scope and walk on a worker.</summary>
+    internal Task<FilesFound> SearchFilesAsync(SearchQuery query, SearchScope scope, CancellationToken cancel, int most,
+        Action<IReadOnlyList<SearchMatch>>? came = null)
     {
-        string root = Session?.Root ?? string.Empty;
+        if (Session is not { } session)
+        {
+            return Task.FromResult(FilesFound.None);
+        }
+        string root = session.Root;
         FileMask? mask = FileMask.Parse(scope.Mask);
-        IReadOnlyList<string> named = scope.Named switch
-        {
-            RecentlyViewedScope => [.. recentFiles],
-            OpenFilesScope => [.. documents.Where(d => HasTab(d.Value)).Select(d => d.Key)],
-            CurrentFileScope => SourcePath is { } shown ? [shown] : [],
-            _ => [],
-        };
         Func<string, TextSnapshot?> open = OpenTexts();
-        return BackgroundWork.Run(() =>
+        bool Passes(string path) => mask?.Matches(Path.GetFileName(path)) ?? true;
+        if (scope.Kind == SearchScopeKind.Scope)
         {
-            IEnumerable<string> files = scope.Kind switch
+            IReadOnlyList<string> named = scope.Named switch
             {
-                SearchScopeKind.Project => Walked(root),
-                SearchScopeKind.Module when scope.Module is { } module => Walked(module),
-                SearchScopeKind.Directory when scope.Directory is { Length: > 0 } directory && Directory.Exists(directory) =>
-                    scope.Recursive ? Walked(directory) : new DirectoryInfo(directory).EnumerateFiles()
-                        .Where(f => !f.Attributes.HasFlag(FileAttributes.ReparsePoint)).Select(f => f.FullName).Order(StringComparer.OrdinalIgnoreCase),
-                SearchScopeKind.Scope => named,
+                RecentlyViewedScope => [.. recentFiles],
+                OpenFilesScope => [.. documents.Where(d => HasTab(d.Value)).Select(d => d.Key)],
+                CurrentFileScope => SourcePath is { } shown ? [shown] : [],
                 _ => [],
             };
-            return FileSearch.FindAsync(files.Where(f => mask?.Matches(Path.GetFileName(f)) ?? true), query, open, cancel, most);
+            return FileSearch.FindAsync(named.Where(Passes), query, open, cancel, most, came, summed: false, lines: most != FileSearch.ReplacementProbe);
+        }
+        string? selected = scope.Kind switch
+        {
+            SearchScopeKind.Project => root,
+            SearchScopeKind.Module => scope.Module,
+            SearchScopeKind.Directory => scope.Directory,
+            _ => null,
+        };
+        return BackgroundWork.Run(() =>
+        {
+            if (string.IsNullOrWhiteSpace(selected) || !Directory.Exists(selected))
+            {
+                return Task.FromResult(FilesFound.None);
+            }
+            string top = PathNames.Canonical(root);
+            string folder = PathNames.Canonical(selected);
+            // An explicitly chosen external directory is allowed. A link inside the project cannot grant that scope.
+            if (PathNames.Within(Path.GetFullPath(selected), root) && !PathNames.Within(folder, top))
+            {
+                return Task.FromResult(FilesFound.None);
+            }
+            (bool everything, bool source) = FileIndex.Scope(top, folder);
+            bool recursive = scope.Kind != SearchScopeKind.Directory || scope.Recursive;
+            IEnumerable<string> files = FileIndex.Walk(folder, cancel, recursive, everything, source)
+                .Where(Passes).Select(relative => Path.Combine(folder, relative));
+            return FileSearch.FindAsync(files, query, open, cancel, most, came, summed: !everything, lines: most != FileSearch.ReplacementProbe, within: folder);
         }, cancel);
-
-        IEnumerable<string> Walked(string folder) =>
-            FileIndex.Of(folder, cancel).Files.Select(relative => Path.Combine(folder, relative));
     }
 
     /// <summary>Keeps what the popup shows; as it closes, its directory and mask go to the top of those used lately.</summary>
@@ -200,10 +225,34 @@ public sealed partial class EditorWindow
     /// encoding; files refused are named in the status line, and the popup searches again over what is left.</summary>
     private async Task ReplaceAllAsync(FindInFilesPopup popup, (SearchQuery Query, string Replacement, FilesFound Found) asked)
     {
+        int generation = workspaceRequest;
+        SearchScope scope = popup.Scope;
+        bool Current() => generation == workspaceRequest && ReferenceEquals(SearchShown, popup)
+            && popup.Query == asked.Query && scope == popup.Scope && !closing;
         FilesFound found = asked.Found;
         if (found.Matches.Count >= FileSearch.MostMatches)
         {
-            found = await SearchFilesAsync(asked.Query, popup.Scope, CancellationToken.None, int.MaxValue);
+            using CancellationTokenSource scan = CancellationTokenSource.CreateLinkedTokenSource(semanticLifetime.Token);
+            void Stop(object? sender, EventArgs args) => scan.Cancel();
+            popup.DetachedFromVisualTree += Stop;
+            try
+            {
+                found = await SearchFilesAsync(asked.Query, scope, scan.Token, FileSearch.ReplacementProbe);
+            }
+            catch (OperationCanceledException) when (scan.IsCancellationRequested)
+            {
+                return;
+            }
+            finally
+            {
+                popup.DetachedFromVisualTree -= Stop;
+            }
+            if (!Current()) return;
+            if (found.CutShort)
+            {
+                StatusText = FileSearch.TooManyReplacements;
+                return;
+            }
         }
         IReadOnlyList<SearchMatch> replaceable = found.Replaceable;
         if (replaceable.Count == 0)
@@ -213,7 +262,7 @@ public sealed partial class EditorWindow
         }
         string what = FilesFound.Said(replaceable);
         bool yes = await ConfirmAsync("Replace in Files", $"Replace {what} with '{asked.Replacement}'? A closed file is written; an open file's change can be undone in it.", "Replace All");
-        if (yes)
+        if (yes && Current())
         {
             StatusText = await ReplaceInFilesAsync(asked.Query, asked.Replacement, replaceable);
             await popup.SearchAsync();

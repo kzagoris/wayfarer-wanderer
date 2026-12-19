@@ -27,7 +27,11 @@ public sealed class TerminalTab(TerminalSession session, string name, string? in
 
     /// <summary>The folder this tab's shell is in now: the one it last reported (OSC 7) where it reports one,
     /// else <see cref="InitialDirectory"/>.</summary>
-    public string? WorkingDirectory => Session.Screen.WorkingDirectory ?? InitialDirectory;
+    public string? WorkingDirectory => Elsewhere ? null : Session.Screen.WorkingDirectory ?? InitialDirectory;
+
+    // OSC 7 may name a remote host even before the system has identified a foreground ssh process.
+    internal bool RemoteProcess { get; set; }
+    internal bool Elsewhere => Session.Screen.IsElsewhere || RemoteProcess && !Session.Screen.AtOwnPrompt;
 
     public bool IsActive
     {
@@ -118,6 +122,89 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
 
     /// <summary>The folder the active shell last said it is in (OSC 7), as the links finder last forgot for.</summary>
     private string? shellFolder;
+    private bool remoteLinks;
+    private CancellationTokenSource? probing;
+    private long checkedAt;
+
+    // A shell with no prompt marks may return without drawing another line. Keep checking while it is away.
+    private void CheckForeground()
+    {
+        if (ActiveTab is not { } tab || tab.Session.ProcessId is not int pid)
+        {
+            return;
+        }
+        if (tab.Session.Screen.AtOwnPrompt)
+        {
+            tab.RemoteProcess = false;
+            StopChecking();
+            return;
+        }
+        if (probing is null && Stopwatch.GetElapsedTime(checkedAt) >= TimeSpan.FromSeconds(1))
+        {
+            probing = new();
+            IdeErrors.Observe(CheckAsync(tab, pid, probing));
+        }
+    }
+
+    private void StopChecking()
+    {
+        probing?.Cancel();
+        probing = null;
+        checkedAt = 0;
+    }
+
+    private async Task CheckAsync(TerminalTab tab, int pid, CancellationTokenSource check)
+    {
+        try
+        {
+            do
+            {
+                checkedAt = Stopwatch.GetTimestamp();
+                bool? away = await BackgroundWork.Run(() => DotnetProcesses.ElsewhereInFront(pid))
+                    .ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.ForceYielding);
+                if (check.IsCancellationRequested || ActiveTab != tab || tab.Session.ProcessId != pid)
+                {
+                    return;
+                }
+                TerminalScreen screen = tab.Session.Screen;
+                if (away == false && tab.RemoteProcess)
+                {
+                    screen.BackInFront();
+                }
+                tab.RemoteProcess = !screen.AtOwnPrompt && (away ?? tab.RemoteProcess);
+                RefreshFolders();
+                if (!tab.RemoteProcess || screen.MarksOwnPrompts)
+                {
+                    break;
+                }
+                await Task.Delay(TimeSpan.FromSeconds(1), check.Token);
+            }
+            while (!check.IsCancellationRequested);
+        }
+        catch (OperationCanceledException) when (check.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            if (probing == check)
+            {
+                probing = null;
+            }
+            check.Dispose();
+        }
+    }
+
+    private void RefreshFolders()
+    {
+        bool remote = ActiveTab?.Elsewhere == true;
+        string? at = ActiveFolder;
+        if (remote != remoteLinks || at != shellFolder)
+        {
+            remoteLinks = remote;
+            shellFolder = at;
+            Links?.FoldersChanged();
+        }
+    }
 
     /// <summary>The previous links finder's <see cref="ConsoleLinks.Changed"/> handler, unsubscribed when a new finder attaches.</summary>
     private EventHandler? linksChanged;
@@ -136,12 +223,8 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
         shellFolder = null;
         view.Links = line =>
         {
-            string? at = ActiveFolder;
-            if (!string.Equals(at, shellFolder, StringComparison.Ordinal))
-            {
-                shellFolder = at;
-                links.FoldersChanged();
-            }
+            CheckForeground();
+            RefreshFolders();
             return links.ForTerminal(line);
         };
         view.LinkTo = links.LinkForOsc8;
@@ -316,6 +399,7 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
     /// <summary>Ends every shell, with all it started, as the window closes.</summary>
     public Task CloseAllAsync()
     {
+        StopChecking();
         TerminalTab[] closing = [.. tabs];
         tabs.Clear();
         view.Session = null;
@@ -338,14 +422,9 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
         {
             each.IsActive = each == tab;
         }
+        StopChecking();
         view.Session = tab.Session;
-        string? at = tab.WorkingDirectory;
-        if (Links is not null && !string.Equals(at, shellFolder, StringComparison.Ordinal))
-        {
-            shellFolder = at;
-            Links.FoldersChanged();
-            view.InvalidateVisual();
-        }
+        RefreshFolders();
         Avalonia.Automation.AutomationProperties.SetName(view, tab.Name);
         if (focus)
         {
@@ -372,6 +451,10 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
         if (index < 0)
         {
             return;
+        }
+        if (tab.IsActive)
+        {
+            StopChecking();
         }
         tabs.RemoveAt(index);
         IdeErrors.Observe(tab.Session.DisposeAsync().AsTask());

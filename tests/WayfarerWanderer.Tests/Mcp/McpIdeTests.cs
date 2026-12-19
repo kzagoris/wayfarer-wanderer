@@ -434,7 +434,7 @@ public sealed class McpIdeTests
             MethodInfo confirm = typeof(EditorWindow).GetMethod("ConfirmAsync", BindingFlags.Instance | BindingFlags.NonPublic)
                 ?? throw new InvalidOperationException("The editor's confirmation popup is missing");
             Task<bool> confirmation = Assert.IsType<Task<bool>>(confirm.Invoke(
-                window, ["Replace in Files", "Replace 1 match?", "Replace All"]));
+                window, ["Replace in Files", "Replace 1 match?", "Replace All", true]));
             Dispatcher.UIThread.RunJobs();
             Control popup = Assert.IsAssignableFrom<Control>(window.Asking);
             Button affirmative = Assert.Single(popup.GetVisualDescendants().OfType<Button>(), b => b.Content as string == "Replace All");

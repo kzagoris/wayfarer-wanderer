@@ -131,7 +131,7 @@ public sealed class TestToolWindow : UserControl
     {
         IsReadOnly = true,
         ReadOnlyWhy = Refusals.OnlyToRead,
-        ShowLineNumbers = false,
+        LineNumbers = LineNumbering.Off,
         ShowErrorStripe = false,
         SoftWrap = true,
         [Avalonia.Automation.AutomationProperties.NameProperty] = "Test output",

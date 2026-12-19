@@ -862,7 +862,7 @@ public sealed partial class EditorWindow
             (parameterInfoOpen, parameterInfoClose) = CallRange(snapshot, caret);
             parameterInfoPath = path;
             parameterInfoDocument = document;
-            parameterInfoCard.Show(answer, caret);
+            parameterInfoCard.Show(answer, caret, completionTop: completionPopup?.OverlayTop);
         }
         catch (Exception error) when (error is OperationCanceledException or IOException or InvalidOperationException or JsonException or TimeoutException)
         {
@@ -916,7 +916,7 @@ public sealed partial class EditorWindow
                 IdeErrors.Observe(ShowParameterInfoAsync(last.ToString()));
             }
         }
-        else if (last == ')' && ParameterInfoShown is not null)
+        else if (last == ')' && parameterInfoDocument is not null)
         {
             IdeErrors.Observe(ShowParameterInfoAsync(last.ToString(), isRetrigger: true));
         }
@@ -926,7 +926,7 @@ public sealed partial class EditorWindow
     /// moved them), closing the card where the caret is in no call any more.</summary>
     private void RefreshParameterInfoRange()
     {
-        if (ParameterInfoShown is null || SourcePath != parameterInfoPath
+        if (parameterInfoDocument is null || SourcePath != parameterInfoPath
             || !ReferenceEquals(Editor.Document, parameterInfoDocument))
         {
             return;
@@ -948,7 +948,7 @@ public sealed partial class EditorWindow
     /// another document.</summary>
     private void FollowParameterInfo()
     {
-        if (ParameterInfoShown is null)
+        if (parameterInfoDocument is null)
         {
             return;
         }
@@ -972,7 +972,7 @@ public sealed partial class EditorWindow
             {
                 return;
             }
-            if (follow.IsCancellationRequested || ParameterInfoShown is null)
+            if (follow.IsCancellationRequested || parameterInfoDocument is null)
             {
                 return;
             }

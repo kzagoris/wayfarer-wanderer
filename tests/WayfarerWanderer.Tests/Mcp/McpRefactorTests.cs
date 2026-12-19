@@ -363,6 +363,17 @@ public sealed class McpRefactorTests
             window.Editor.GoTo(personCaret);
 
             await using McpClient agent = await McpWindowTests.ConnectAsync(window);
+            string dense = Path.Combine(folder, "dense.txt");
+            string original = new('!', 110_000);
+            File.WriteAllText(dense, original);
+            CallToolResult refused = await McpWindowTests.CallAsync(agent, McpTools.ReplaceInFiles, new()
+            {
+                ["text"] = "!",
+                ["replacement"] = "?",
+            });
+            Assert.Contains("100,000", McpWindowTests.Text(refused), StringComparison.Ordinal);
+            Assert.Equal(original, File.ReadAllText(dense));
+
             CallToolResult replaced = await McpWindowTests.CallAsync(agent, McpTools.ReplaceInFiles, new()
             {
                 ["text"] = "OLD_TOKEN",

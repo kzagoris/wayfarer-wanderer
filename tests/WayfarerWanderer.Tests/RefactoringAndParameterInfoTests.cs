@@ -381,6 +381,37 @@ public sealed class RefactoringAndParameterInfoTests
     }
 
     [AvaloniaFact]
+    public async Task ManyOverloadsKeepTheChosenRowInViewAndGiveCompletionItsSide()
+    {
+        await WithParameterInfoAsync(stringLabels: true, window =>
+        {
+            ParameterInfoCard card = new(window.Editor);
+            var signatures = Enumerable.Range(0, 40).Select(i => new { label = $"call(Type{i} value)" });
+            JsonElement help = JsonSerializer.SerializeToElement(new { signatures, activeSignature = 20 });
+            window.UpdateLayout();
+            card.Show(help, CallSource.IndexOf("1, 2", StringComparison.Ordinal));
+            try
+            {
+                Assert.Contains("call(Type20 value)", card.Text, StringComparison.Ordinal);
+                Assert.DoesNotContain("call(Type0 value)", card.Text, StringComparison.Ordinal);
+                card.Step(12);
+                Assert.Contains("call(Type32 value)", card.Text, StringComparison.Ordinal);
+                card.FollowCompletion(0);
+                Assert.True(card.IsOpen);
+                double below = Canvas.GetTop(card.Frame);
+                card.FollowCompletion(double.MaxValue);
+                Assert.True(card.IsOpen);
+                Assert.True(Canvas.GetTop(card.Frame) + card.Frame.DesiredSize.Height < below);
+            }
+            finally
+            {
+                card.Close();
+            }
+            return Task.CompletedTask;
+        });
+    }
+
+    [AvaloniaFact]
     public async Task ParameterInfoShowsTheActiveParameterInBoldForStringLabelsAndStepsOverloads()
     {
         await WithParameterInfoAsync(stringLabels: true, async window =>

@@ -475,22 +475,29 @@ public sealed partial class EditorWindow : Window
             ExpandAll = () => ProblemsTool.ExpandAll(),
             CollapseAll = () => ProblemsTool.CollapseAll(),
         });
+        // Settings are already in force. Establish their default before interpreting an older saved layout.
+        EventHandler followTheme = (_, _) =>
+        {
+            UseThemeLayout();
+            FollowEditorTabs(SettingsKept.Effective);
+            FollowToolDock(SettingsKept.Effective);
+        };
+        followTheme(null, EventArgs.Empty);
         if (EditorApplication.State is { } state)
         {
             TakePersonsLayout(state);
             ToolDock.LayoutChanged += (_, _) => KeepDock(state);
         }
-        // The theme's layout as the dock's default, laid over what the person has not arranged, now and as it changes.
-        EventHandler followTheme = (_, _) =>
-        {
-            ToolDock.UseDefault(Themes.Layout);
-            FollowEditorTabs(SettingsKept.Effective);
-            FollowToolDock(SettingsKept.Effective);
-        };
-        followTheme(null, EventArgs.Empty);
         Themes.LayoutChanged += followTheme;
-        Closed += (_, _) => Themes.LayoutChanged -= followTheme;
+        Themes.SaidChanged += followTheme;
+        Closed += (_, _) =>
+        {
+            Themes.LayoutChanged -= followTheme;
+            Themes.SaidChanged -= followTheme;
+        };
     }
+
+    private void UseThemeLayout() => ToolDock.UseDefault(Themes.Layout, Themes.LaysChosen);
 
     /// <summary>The tool windows' layout as this window last took the person's or gave its own to it: what it changes from
     /// this is its own change, told apart from what other windows changed meanwhile. Null where its next change is the
@@ -506,6 +513,7 @@ public sealed partial class EditorWindow : Window
             ToolDock.Apply(state.Layout.Value);
         }
         laid = ToolDock.Capture();
+        UseThemeLayout();
     }
 
     /// <summary>The window's change of layout made the person's, which another window takes at its next folder's opening,
@@ -676,8 +684,21 @@ public sealed partial class EditorWindow : Window
         {
             WhyNot = () => SelectedGradleRun() is null ? null : "Gradle task configurations support Run",
         });
-        Actions.Add(new EditorAction(EditorActions.Stop, "Stop", () => Session is { IsRunning: true } or { IsImporting: true }, () =>
-            UnawaitedWork.Observe(Session!.CancelAsync())));
+        bool CanStop() => TrashWork is not null || Session is { IsRunning: true } or { IsImporting: true };
+        Actions.Add(new EditorAction(EditorActions.Stop, "Stop", CanStop, () =>
+        {
+            if (TrashWork is { } copy)
+            {
+                copy.Cancel();
+            }
+            else if (Session is { } session)
+            {
+                UnawaitedWork.Observe(session.CancelAsync());
+            }
+        })
+        {
+            WhyNot = () => CanStop() ? null : "No run, import or Trash move is in progress",
+        });
         AddDebugAndFileActions();
         AddRunAndDebugActions();
         Actions.Add(new EditorAction(EditorActions.NewProject, "New Project…", () => true, () =>

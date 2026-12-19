@@ -52,7 +52,7 @@ public sealed record FirstOnPath(string Folder, string Variable, string Value, s
     /// shell's marks are set up (<see cref="ShellMarks"/>), and before the first prompt <see cref="Again"/> runs once.</summary>
     public static readonly string ZshEnv = $$"""
         # The IDE's terminal: the person's startup files, then the folder the IDE keeps first on the PATH, at the first prompt.
-        if [ -n "${{{ZdotdirVariable}}+x}" ]; then ZDOTDIR=${{ZdotdirVariable}}; else unset ZDOTDIR; fi
+        {{ShellMarks.ZshOwn}}if [ -n "${{{ZdotdirVariable}}+x}" ]; then ZDOTDIR=${{ZdotdirVariable}}; else unset ZDOTDIR; fi
         unset {{ZdotdirVariable}}
         if [ -f "${ZDOTDIR:-$HOME}/.zshenv" ]; then . "${ZDOTDIR:-$HOME}/.zshenv"; fi
         {{ShellMarks.ZshHooks}}__passenger_first() {

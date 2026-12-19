@@ -261,7 +261,7 @@ public sealed class ProblemHoldTests
         TextSnapshot text = document.Snapshot;
         await Wait.UntilAsync(() => highlighter.HasRead(text) || highlighter.Failure is not null);
         Assert.True(highlighter.HasRead(text));
-        IReadOnlyList<CodeBlock> blocks = highlighter.BlocksAround(text, source.IndexOf(at, StringComparison.Ordinal), 2)!;
+        IReadOnlyList<WayfarerWanderer.App.Shell.Languages.CodeBlock> blocks = highlighter.BlocksAround(text, source.IndexOf(at, StringComparison.Ordinal), 2)!;
         (int First, int Last)? held = ProblemHolds.HeldBlock(blocks, text);
         Assert.Equal(first < 0 ? null : (first, last), held);
         Assert.True(highlighter.BracketsClosed(text));

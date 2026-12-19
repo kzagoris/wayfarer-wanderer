@@ -1523,6 +1523,11 @@
         <target state="translated" state-qualifier="leveraged-mt">ਰਿਕਾਰਡ ਨਹੀਂ ਹੋ ਰਿਹਾ: ਇਸ Passenger ਵਿੱਚ ਇਸ ਸਿਸਟਮ ਲਈ ਕੋਈ ਰਿਕਾਰਡਰ ਨਹੀਂ ਹੈ</target>
         <note>The Timeline of step back debugging, a step back's refusal and an agent's answer, where the program debugged was started to record its calls but this build of Passenger has no recorder library for the computer's system and processor (built without Rust's cargo), so it records nothing.</note>
       </trans-unit>
+      <trans-unit id="RecorderNot32Bit">
+        <source>Not recording: Passenger can't record a 32-bit program</source>
+        <target state="translated" state-qualifier="leveraged-mt">ਰਿਕਾਰਡ ਨਹੀਂ ਹੋ ਰਿਹਾ: Passenger 32-ਬਿੱਟ ਪ੍ਰੋਗਰਾਮ ਨੂੰ ਰਿਕਾਰਡ ਨਹੀਂ ਕਰ ਸਕਦਾ</target>
+        <note>The Timeline of step back debugging, a step back's refusal and an agent's answer, where the program debugged runs as a 32-bit one on Windows, whose calls Passenger's recorder, built for 64-bit programs alone, cannot record.</note>
+      </trans-unit>
       <trans-unit id="RecordedUnreadable">
         <source>Not read: it refers to memory that could not be read</source>
         <target state="translated" state-qualifier="leveraged-mt">ਨਹੀਂ ਪੜ੍ਹਿਆ: ਇਹ ਅਜਿਹੀ ਮੈਮੋਰੀ ਦਾ ਹਵਾਲਾ ਦਿੰਦਾ ਹੈ ਜਿਸਨੂੰ ਪੜ੍ਹਿਆ ਨਹੀਂ ਜਾ ਸਕਿਆ</target>
@@ -1857,6 +1862,11 @@
         <source>dbgshim could not take hold of process {process}'s runtime: {why}</source>
         <target state="translated" state-qualifier="leveraged-mt">dbgshim ਪ੍ਰੋਸੈੱਸ {process} ਦੇ ਰਨਟਾਈਮ ਨੂੰ ਫੜ ਨਹੀਂ ਸਕਿਆ: {why}</target>
         <note>Why a launch failed: the debugger could not take hold of the program's runtime; {process} its id, {why} the failure. dbgshim stays as written.</note>
+      </trans-unit>
+      <trans-unit id="DebuggingLibraryRefused">
+        <source>The runtime's debugging library {library} won't load: {why}. A .NET built by Microsoft can be debugged.</source>
+        <target state="translated" state-qualifier="leveraged-mt">ਰਨਟਾਈਮ ਦੀ ਡੀਬੱਗਿੰਗ ਲਾਇਬ੍ਰੇਰੀ {library} ਲੋਡ ਨਹੀਂ ਹੁੰਦੀ: {why}। Microsoft ਵੱਲੋਂ ਬਣਾਏ .NET ਨੂੰ ਡੀਬੱਗ ਕੀਤਾ ਜਾ ਸਕਦਾ ਹੈ।</target>
+        <note>Why debugging failed: the runtime's own debugging library (its DBI or DAC) is refused by the system's loader; {library} its path, {why} the loader's reason as the system words it (undefined symbol: …). A .NET built by Microsoft is offered as one that debugs.</note>
       </trans-unit>
       <trans-unit id="AccessDenied">
         <source>Windows denied the debugger access to the process (E_ACCESSDENIED), as it does to one that is ending or that another debugger has</source>

@@ -34,6 +34,8 @@
         <!-- The consoles' text size until SettingsStore puts the one in force in the application's resources
              (OutputView.UseSize). -->
         <x:Double x:Key="Passenger.ConsoleFontSize">13</x:Double>
+        <!-- The code's size until SettingsStore puts the one in force in the application's resources (CodeFonts.UseSize). -->
+        <x:Double x:Key="Passenger.CodeSize">13</x:Double>
     </Styles.Resources>
 
     <!-- Words are shown as written, a name's underscores too: Passenger gives no access keys, so no control takes an
@@ -143,6 +145,25 @@
     <Style Selector="MenuItem /template/ Border:not(#PART_LayoutRoot)">
         <Setter Property="Margin" Value="{DynamicResource Passenger.MenuShadowRoom}" />
         <Setter Property="BoxShadow" Value="{DynamicResource Passenger.PopupShadow}" />
+    </Style>
+    <!-- A menu whose popup is a window of its own that the desktop draws on no see-through ground (MenuShadow.SeeThrough):
+         its frame alone, with no room round it and no shadow, which would stand there as a black box; a submenu's frame
+         by its item's class, as a class beside :not() on a template's part is matched without it. -->
+    <Style Selector="ContextMenu.solidGround">
+        <Setter Property="Margin" Value="0" />
+    </Style>
+    <Style Selector="ContextMenu.solidGround /template/ Border">
+        <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+    </Style>
+    <Style Selector="MenuFlyoutPresenter.solidGround">
+        <Setter Property="Margin" Value="0" />
+    </Style>
+    <Style Selector="MenuFlyoutPresenter.solidGround /template/ Border#LayoutRoot">
+        <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+    </Style>
+    <Style Selector="MenuItem.solidGround /template/ Border:not(#PART_LayoutRoot)">
+        <Setter Property="Margin" Value="0" />
+        <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
     </Style>
     <!-- A submenu's first item in line with its item: its frame raised by its edge and its list's top margin. -->
     <Style Selector="MenuItem /template/ Popup#PART_Popup">
@@ -410,6 +431,20 @@
     <Style Selector=":is(Border).popup Border.code">
         <Setter Property="BorderThickness" Value="0" />
     </Style>
+    <!-- A call's overloads stepped through (Parameter Info), a row each: the code inset in its row on the editor's ground, so
+         the one chosen shows a chosen row's ground round it beside the chosen mark, its code on the editor's current line
+         laid over that ground, which every colour of the code is read on. -->
+    <Style Selector="Border.overload">
+        <Setter Property="Padding" Value="4" />
+        <Setter Property="CornerRadius" Value="{DynamicResource Passenger.ControlRadius}" />
+    </Style>
+    <Style Selector="Border.codeGround">
+        <Setter Property="Background" Value="{DynamicResource Passenger.Editor.Background}" />
+        <Setter Property="CornerRadius" Value="{DynamicResource Passenger.ControlRadius}" />
+    </Style>
+    <Style Selector="Border.overload.chosen Border.code">
+        <Setter Property="Background" Value="{DynamicResource Passenger.Editor.CurrentLine}" />
+    </Style>
     <!-- Selected text readable in both themes: Fluent's is the system's saturated blue, under black text in light. -->
     <!-- A field's caret blinks as every caret does (Carets), never where the system keeps carets shown. -->
     <!-- Every field one look, a form's, a search's and a tool window's alike: as tall as the buttons and drop-downs beside it
@@ -427,6 +462,7 @@
     </Style>
     <!-- A field of several lines starts its text at its top, not halfway down, and fills the room it is given. -->
     <Style Selector="TextBox[AcceptsReturn=True]">
+        <Setter Property="Padding" Value="{x:Static app:FieldInsets.Lines}" />
         <Setter Property="VerticalContentAlignment" Value="Top" />
         <Setter Property="VerticalAlignment" Value="Stretch" />
     </Style>
@@ -604,8 +640,9 @@
     <Style Selector="MenuItem:selected > app|ShrinkingRow > TextBlock.muted, MenuItem:pointerover > app|ShrinkingRow > TextBlock.muted">
         <Setter Property="Foreground" Value="{DynamicResource Passenger.Menu.SelectedKeys}" />
     </Style>
-    <!-- A call's signature its arguments no longer fit, among those that do (Parameter Info): there to read, set back. -->
-    <Style Selector="Border.unfit">
+    <!-- A call's signature its arguments no longer fit, among those that do (Parameter Info): there to read, its words set
+         back, never its ground, so the one chosen keeps a chosen row's look. -->
+    <Style Selector="Border.unfit > SelectableTextBlock">
         <Setter Property="Opacity" Value="0.5" />
     </Style>
     <!-- What a file in the open folder sets over a setting, under its row in Settings: the setting is not what applies there. -->
@@ -954,6 +991,12 @@
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
+    <!-- A status bar widget that offers a choice (the target framework) says so with a chevron after its words, in their
+         muted colour. -->
+    <Style Selector="Button.statusItem PathIcon.chevron">
+        <Setter Property="Margin" Value="4,0,0,0" />
+        <Setter Property="Foreground" Value="{DynamicResource Passenger.TextMuted}" />
+    </Style>
     <!-- The file's widgets' frames reach into the bar's spacing, so their words stand where the other items' do. -->
     <Style Selector="Button.statusItem.reaching">
         <Setter Property="Margin" Value="-6,0" />
@@ -1220,7 +1263,7 @@
          while it has the keys. -->
     <Style Selector="TextBox.cell">
         <Setter Property="MinHeight" Value="28" />
-        <Setter Property="Padding" Value="8,4" />
+        <Setter Property="Padding" Value="8,0" />
         <Setter Property="FontSize" Value="13" />
         <Setter Property="CornerRadius" Value="0" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -1813,6 +1856,11 @@
     <Style Selector=":is(Control).code">
         <Setter Property="TextElement.FontFamily" Value="{DynamicResource {x:Static editor:CodeFonts.Key}}" />
         <Setter Property="TextElement.FontSize" Value="12" />
+    </Style>
+    <!-- Code shown beside the editor of the code typed there (the completion list's names, a card's code), at the code's
+         size in force as the editor shows it, its rows and its card following. -->
+    <Style Selector=":is(Control).code.atCodeSize">
+        <Setter Property="TextElement.FontSize" Value="{DynamicResource {x:Static editor:CodeFonts.SizeKey}}" />
     </Style>
     <!-- A name that stands out in its row: a group's, or what the row is about; a card's heading. -->
     <Style Selector=":is(TextBlock).strong">

@@ -113,6 +113,9 @@ public sealed partial class ConsoleLinks : IHighlighter
     /// link only frames and compiler messages (and web addresses).</summary>
     public bool FilePaths { get; init; }
 
+    /// <summary>A remote terminal may name web addresses but never files or classes on this machine.</summary>
+    internal Func<bool>? Remote { get; init; }
+
     /// <summary>Where a relative path is looked for, in order: the shell's current folder first, then the open
     /// workspace's root and its modules. Null looks nowhere.</summary>
     public Func<IReadOnlyList<string>>? Folders { get; set; }
@@ -263,7 +266,7 @@ public sealed partial class ConsoleLinks : IHighlighter
         return address.Scheme switch
         {
             "http" or "https" => new WebLink(address),
-            "file" => FilePathOf(address) is { } path ? new ProgramFileLink(path) : null,
+            "file" when Remote?.Invoke() != true => FilePathOf(address) is { } path ? new ProgramFileLink(path) : null,
             _ => null,
         };
     }
@@ -305,12 +308,15 @@ public sealed partial class ConsoleLinks : IHighlighter
     private FoundLink[] Found(string line, Pending pending)
     {
         List<FoundLink> found = [];
-        ClaimStackFrame(line, found, pending);
-        ClaimCompilerMessage(line, found, pending);
-        ClaimExceptionClass(line, found, pending);
-        if (FilePaths)
+        if (Remote?.Invoke() != true)
         {
-            ClaimTerminalPaths(line, found, pending);
+            ClaimStackFrame(line, found, pending);
+            ClaimCompilerMessage(line, found, pending);
+            ClaimExceptionClass(line, found, pending);
+            if (FilePaths)
+            {
+                ClaimTerminalPaths(line, found, pending);
+            }
         }
         ClaimWebAddresses(line, found);
         found.Sort(static (one, other) => one.Start.CompareTo(other.Start));

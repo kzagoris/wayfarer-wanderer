@@ -3,6 +3,8 @@
 // Aspire, Godot, nesting and Local History parts cut, Git's kept to Add to .gitignore and Go to Ignoring Line, Undo kept
 // for a Delete and (from 914d39e52) an Add Existing Item (EditorWindow.ExistingItems.cs), and C#'s Class/Interface made
 // Java's and Kotlin's.
+// Cross-disk Trash adapted from Passenger 873631443 src/Passenger.App/MainWindow.Files.cs and
+// src/Passenger.App/Editors/CommandHistory.cs, MIT (notices/Passenger/LICENSE), using the Explorer's own undo steps.
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -151,7 +153,7 @@ public sealed partial class EditorWindow
         ClipboardAction(E.Copy, "Copy", row => IdeErrors.Observe(HoldAsync(row, cut: false)), Movable, box => box.Copy());
         ClipboardAction(E.Paste, "Paste", row => IdeErrors.Observe(PasteAsync(row)),
             row => row.Into is null ? $"Nothing can be pasted into {row.Name}" : held is null ? NothingHeld : null, box => box.Paste());
-        Row(E.Delete, "Delete…", row => IdeErrors.Observe(DeleteRowsAsync(row)), Movable);
+        Row(E.Delete, "Delete…", row => IdeErrors.Observe(DeleteRowsAsync(row)), row => TrashBusy ?? Movable(row));
         Row(A.Rename, "Rename…", row => AskRename(row.Path!), Movable);
         Row(A.CopyPath, "Copy Path", row => IdeErrors.Observe(CopyPathAsync(row.Path!)), row => row.Path is null ? $"{row.Name} is in no folder on disk" : null);
         Row(A.RevealInFileManager, FileManager.Showing, row => FileManager.Show(this, row.Path!), row => row.Path is null ? $"{row.Name} is in no folder on disk" : null);
@@ -433,12 +435,14 @@ public sealed partial class EditorWindow
         }
     }
 
-    /// <summary>Asks a yes or no in a popup: true once its button is pressed (or Enter), false once it is given up.</summary>
-    private Task<bool> ConfirmAsync(string title, string question, string verb)
+    /// <summary>Asks a yes or no in a popup: Enter cancels a permanent replacement, but accepts an undoable delete.</summary>
+    private Task<bool> ConfirmAsync(string title, string question, string verb, bool lasting = true)
     {
         TaskCompletionSource<bool> answer = new();
-        Button yes = new() { Content = verb, Classes = { "accent" }, IsDefault = true };
-        Button no = new() { Content = "Cancel", IsCancel = true };
+        Button yes = new() { Content = verb, IsDefault = !lasting };
+        Button no = new() { Content = "Cancel", IsCancel = true, IsDefault = lasting };
+        Button primary = lasting ? no : yes;
+        primary.Classes.Add("accent");
         yes.Click += (_, _) => { answer.TrySetResult(true); CloseAsking(); };
         no.Click += (_, _) => { answer.TrySetResult(false); CloseAsking(); };
         Border frame = new()
@@ -461,14 +465,14 @@ public sealed partial class EditorWindow
         {
             if (e.Key is Key.Enter or Key.Escape)
             {
-                answer.TrySetResult(e.Key == Key.Enter);
+                answer.TrySetResult(!lasting && e.Key == Key.Enter);
                 CloseAsking();
                 e.Handled = true;
             }
         }, RoutingStrategies.Tunnel);
         asking.Closed += Closed;
         Ask(frame);
-        yes.Focus();
+        primary.Focus();
         return answer.Task;
 
         void Closed(object? sender, EventArgs e)
@@ -844,6 +848,43 @@ public sealed partial class EditorWindow
 
     // Deleting.
 
+    private Working? TrashWork => Actions.Registry.Work.Of(Shell.Editors.MadeFolders.Carrying);
+
+    private string? TrashBusy => TrashWork is { } work ? ActionWork.Busy(work) : null;
+
+    private Working CarryFolder(string stage) =>
+        Actions.Registry.Work.Begin(Shell.Editors.MadeFolders.Carrying, stage)
+        ?? throw new IOException(TrashBusy);
+
+    private bool LeftExplorer(long generation) => closing || closed || generation != WorkspaceGeneration;
+
+    private bool UnsavedUnder(string path) =>
+        documents.Values.Any(open => PathNames.Within(open.Path, path) && (open.IsModified || !open.Landing.IsCompleted));
+
+    private async Task<Trashed?> ToTrashAsync(string path)
+    {
+        CaptureForHistory(path);
+        bool carrying = false;
+        Trashed? went = await Trash.MoveAsync(path, () =>
+        {
+            // A save must not recreate the source folder while its contents are on their way.
+            if (UnsavedUnder(path))
+            {
+                throw new IOException("Save or close the files with unsaved changes first");
+            }
+            carrying = true;
+            Forget(path);
+            return CarryFolder($"Moving {Path.GetFileName(path)} to the Trash: copying it to another disk…");
+        });
+        if (!carrying)
+        {
+            Forget(path);
+        }
+        return went;
+    }
+
+    private static string StoppedToTrash(string path) => $"Stopped moving {Path.GetFileName(path)} to the Trash: it stays where it was";
+
     /// <summary>The rows an action on a row takes: it, or every row chosen with it, but the folder opened.</summary>
     private IReadOnlyList<ExplorerNode> RowsWith(ExplorerNode row)
     {
@@ -854,8 +895,9 @@ public sealed partial class EditorWindow
     /// <summary>Delete on a row: it, or every row chosen with it, to the Trash once asked, those inside another taken with it.</summary>
     private async Task DeleteRowsAsync(ExplorerNode row)
     {
+        long generation = WorkspaceGeneration;
         IReadOnlyList<string> paths = Outermost([.. RowsWith(row).Select(n => n.Path!)]);
-        if (paths.Count == 0 || !await ConfirmAsync("Delete", DeleteQuestion(paths), "Delete"))
+        if (paths.Count == 0 || !await ConfirmAsync("Delete", DeleteQuestion(paths), "Delete", lasting: false) || LeftExplorer(generation))
         {
             return;
         }
@@ -865,28 +907,39 @@ public sealed partial class EditorWindow
     /// <summary>Moves files and folders to the Trash, closing what of them is open; true once all are gone. Where it is
     /// <paramref name="undoable"/> (a Delete of its own, not a paste's replacing), it is one step of Undo, which brings back
     /// out of the Trash what it moved there, and Redo moves it there again.</summary>
-    public Task<bool> DeleteAsync(IReadOnlyList<string> paths, bool undoable = true)
+    public async Task<bool> DeleteAsync(IReadOnlyList<string> paths, bool undoable = true)
     {
+        long generation = WorkspaceGeneration;
+        if (TrashWork is not null || LeftExplorer(generation))
+        {
+            return false;
+        }
         List<string> gone = [];
         List<string> refused = [];
         List<Trashed> trashed = [];
         foreach (string path in paths)
         {
-            CaptureForHistory(path);
             try
             {
-                if (Trash.Move(path) is { } went)
+                if (await ToTrashAsync(path) is { } went)
                 {
                     trashed.Add(went);
                 }
+                if (LeftExplorer(generation)) return false;
                 gone.Add(path);
-                Forget(path);
+            }
+            catch (OperationCanceledException)
+            {
+                refused.Add(StoppedToTrash(path));
+                break;
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
             {
+                if (LeftExplorer(generation)) return false;
                 refused.Add($"{Path.GetFileName(path)} could not be deleted: {error.Message}");
             }
         }
+        if (LeftExplorer(generation)) return false;
         if (gone.Count > 0)
         {
             CameOrWent(gone);
@@ -896,7 +949,8 @@ public sealed partial class EditorWindow
             Did(new ExplorerStep(trashed, []));
         }
         Explorer.Say(string.Join("; ", [.. gone.Count > 0 ? [$"Deleted {Plural.Listed([.. gone.Select(Path.GetFileName).OfType<string>()])}"] : Array.Empty<string>(), .. refused]));
-        return Task.FromResult(refused.Count == 0);
+        StatusText = Explorer.Said;
+        return refused.Count == 0;
     }
 
     /// <summary>Undo or Redo where the Explorer's rows have the keys or its menu asks: its last step taken back (a Delete's
@@ -908,49 +962,79 @@ public sealed partial class EditorWindow
         {
             return false;
         }
-        ExplorerStep step = (redo ? stepsUndone : stepsDone).Pop();
+        IdeErrors.Observe(UndoInExplorerAsync(redo));
+        return true;
+    }
+
+    private async Task UndoInExplorerAsync(bool redo)
+    {
+        long generation = WorkspaceGeneration;
+        Stack<ExplorerStep> source = redo ? stepsUndone : stepsDone;
+        ExplorerStep step = source.Pop();
         List<string> trashedNow = [];
         List<string> putBack = [];
         List<string> refused = [];
         List<Trashed> again = [];
-        foreach (ExplorerItem item in step.ToTrash.Reverse())
+        // On Stop the unfinished part stays on this stack for a retry. Only completed moves change sides.
+        int remaining = step.PutBack.Count;
+        for (int i = step.ToTrash.Count - 1; i >= 0; i--)
         {
+            ExplorerItem item = step.ToTrash[i];
             string path = item.Path;
             if (!item.StillThere())
             {
                 refused.Add($"{Path.GetFileName(path)} has changed or gone since, so it was left as it is");
                 continue;
             }
-            if (documents.TryGetValue(path, out Shell.Workspace.OpenDocument? open) && open.Text.IsModified)
+            if (UnsavedUnder(path))
             {
                 refused.Add($"{Path.GetFileName(path)} has unsaved changes, so it was left as it is");
                 continue;
             }
             try
             {
-                CaptureForHistory(path);
-                if (Trash.Move(path) is { } went)
+                if (await ToTrashAsync(path) is { } went)
                 {
                     again.Add(went);
                 }
-                Forget(path);
+                if (LeftExplorer(generation)) return;
                 trashedNow.Add(path);
+            }
+            catch (OperationCanceledException)
+            {
+                if (LeftExplorer(generation)) return;
+                source.Push(new ExplorerStep(step.PutBack, [.. step.ToTrash.Take(i + 1)]));
+                refused.Add(StoppedToTrash(path));
+                remaining = 0;
+                break;
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
             {
+                if (LeftExplorer(generation)) return;
                 refused.Add($"{Path.GetFileName(path)} could not be deleted: {error.Message}");
             }
         }
-        foreach (Trashed item in step.PutBack.Reverse())
+        for (int i = remaining - 1; i >= 0; i--)
         {
+            Trashed item = step.PutBack[i];
+            string name = Path.GetFileName(item.From);
             try
             {
-                Trash.PutBack(item);
+                await Trash.PutBackAsync(item, () => CarryFolder($"Putting {name} back from the Trash: copying it from another disk…"));
+                if (LeftExplorer(generation)) return;
                 putBack.Add(item.From);
+            }
+            catch (OperationCanceledException)
+            {
+                if (LeftExplorer(generation)) return;
+                source.Push(new ExplorerStep([.. step.PutBack.Take(i + 1)], []));
+                refused.Add($"Stopped putting {name} back: it stays in the Trash");
+                break;
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
             {
-                refused.Add($"{Path.GetFileName(item.From)} could not be brought back: {error.Message}");
+                if (LeftExplorer(generation)) return;
+                refused.Add($"{name} could not be brought back: {error.Message}");
             }
         }
         if (again.Count > 0 || putBack.Count > 0)
@@ -968,13 +1052,13 @@ public sealed partial class EditorWindow
         static string Names(IEnumerable<string> paths) => Plural.Listed([.. paths.Select(Path.GetFileName).OfType<string>()]);
         Explorer.Say(string.Join("; ", [.. trashedNow.Count > 0 ? [$"Deleted {Names(trashedNow)}"] : Array.Empty<string>(),
             .. putBack.Count > 0 ? [$"Brought {Names(putBack)} back from the {TrashName}"] : Array.Empty<string>(), .. refused]));
-        return true;
+        StatusText = Explorer.Said;
     }
 
     /// <summary>Why Undo or Redo does nothing in the Explorer, or null where it has a step to take back or do again; null
     /// too where it is not the Explorer's, for the editor or text box to say.</summary>
     private string? WhyNotUndoInExplorer(ActionContext context, bool redo) =>
-        !InExplorer(context) ? null : (redo ? stepsUndone : stepsDone).Count == 0 ? $"Nothing to {(redo ? "redo" : "undo")} in the Explorer" : null;
+        !InExplorer(context) ? null : TrashBusy ?? ((redo ? stepsUndone : stepsDone).Count == 0 ? $"Nothing to {(redo ? "redo" : "undo")} in the Explorer" : null);
 
     private static string DeleteQuestion(IReadOnlyList<string> paths) => paths.Count == 1
         ? $"Delete {(Directory.Exists(paths[0]) ? "the folder " : string.Empty)}{Path.GetFileName(paths[0])}{(Directory.Exists(paths[0]) ? " with all it holds" : string.Empty)}? It goes to the {TrashName}."
@@ -1059,6 +1143,7 @@ public sealed partial class EditorWindow
     /// what could not; the last one put is chosen. Answers with where each went.</summary>
     public async Task<IReadOnlyList<string>> PutAsync(IReadOnlyList<string> paths, string into, bool copy)
     {
+        long generation = WorkspaceGeneration;
         into = PathNames.Canonical(into);
         StringComparer names = PathNames.NamesIn(into);
         if (paths.GroupBy(Path.GetFileName, names).FirstOrDefault(g => g.Count() > 1) is { } clash)
@@ -1102,10 +1187,19 @@ public sealed partial class EditorWindow
             }
             else if (Stands(target))
             {
-                if (!await ConfirmAsync("Files Already Exist", $"{name} with the same name already exists in '{Path.GetFileName(into)}'. Replace?", "Replace")
-                    || !await DeleteAsync([target], undoable: false))
+                if (!await ConfirmAsync("Files Already Exist", $"{name} with the same name already exists in '{Path.GetFileName(into)}'. Replace?", "Replace"))
                 {
                     continue;
+                }
+                bool deleted = !LeftExplorer(generation) && await DeleteAsync([target], undoable: false);
+                if (LeftExplorer(generation))
+                {
+                    recording?.Abort();
+                    return put;
+                }
+                if (!deleted)
+                {
+                    break;
                 }
             }
             string? problem = copy ? CopyOnDisk(source, target) : MoveOnDisk(source, target);

@@ -395,7 +395,8 @@ public sealed class ShowUsagesAndSignpostsTests
         int references = 0;
         EditorWindow window = EditorApplication.CreateWindow(null);
         window.Width = 1200;
-        window.Height = 800;
+        // Keep all 21 declarations visible even after the signpost rows take up space.
+        window.Height = 1300;
         window.Show();
         try
         {
@@ -420,7 +421,8 @@ public sealed class ShowUsagesAndSignpostsTests
             // Twenty visible methods (one batch holds sixteen): every one resolves in the same pass,
             // none left standing on "…" for a later scroll or edit.
             await Wait.UntilAsync(() => window.Editor.RowsAbove.Count == 21
-                && window.Editor.RowsAbove.SelectMany(row => row.Words).All(word => word.Text != "…"));
+                && window.Editor.RowsAbove.SelectMany(row => row.Words).All(word => word.Text != "…"),
+                now: () => $"{window.Editor.RowsAbove.Count} rows, {references} reference requests");
             Assert.All(window.Editor.RowsAbove.SelectMany(row => row.Words.Where(w => w.Text.EndsWith("usage", StringComparison.Ordinal) || w.Text.EndsWith("usages", StringComparison.Ordinal))),
                 word => Assert.Equal("no usages", word.Text));
             Assert.True(references >= 20, $"only {references} requests were made");

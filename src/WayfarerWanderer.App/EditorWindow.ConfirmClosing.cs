@@ -217,10 +217,10 @@ public sealed partial class EditorWindow
     /// screen's).</summary>
     public static ConfirmDialog ClosingQuestion(bool quits, string? folder) => quits
         ? new ConfirmDialog($"{QuitWord} {Product.Name}", $"{Product.Name}'s windows close, and the programs, builds and terminals they run end with them.",
-            QuitWord, offersNotAgain: true)
+            QuitWord, offersNotAgain: true, lasting: false)
         : new ConfirmDialog("Close Window", folder is null ? "This window closes."
             : $"The window on {Path.GetFileName(Path.TrimEndingDirectorySeparator(folder))} closes, and the programs, builds and terminals it runs end with it.",
-            CloseWord, offersNotAgain: true);
+            CloseWord, offersNotAgain: true, lasting: false);
 
     /// <summary>Closes the window as the person answered a question of its close, asking nothing more of Confirm before
     /// closing.</summary>

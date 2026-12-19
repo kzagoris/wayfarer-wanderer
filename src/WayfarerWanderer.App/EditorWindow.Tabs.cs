@@ -367,6 +367,9 @@ public sealed partial class EditorWindow
     /// stays open and in front.</summary>
     private void ResetOpenDocuments(bool keepReleaseNotes = false)
     {
+        TrashWork?.Cancel();
+        stepsDone.Clear();
+        stepsUndone.Clear();
         List<OpenDocument> keptNotes = keepReleaseNotes ? [.. documents.Values.Where(d => d.IsReleaseNotes)] : [];
         OpenDocument? keptShown = keepReleaseNotes && ShownFile is { IsReleaseNotes: true } shownNotes ? shownNotes : null;
         JoinSplitsEmptied();

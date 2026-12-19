@@ -38,6 +38,210 @@ public sealed class FindInFilesTests : IDisposable
     }
 
     [Fact]
+    public async Task ParallelReadersPublishOnlyTheOrderedPrefixAndApplyTheLimitOnce()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        using ManualResetEventSlim release = new();
+        using ManualResetEventSlim reachedLaterFile = new();
+        List<SearchMatch> listed = [];
+        TextSnapshot? Open(string path)
+        {
+            if (path == "middle")
+            {
+                release.Wait(cancel);
+            }
+            if (path == "last")
+            {
+                reachedLaterFile.Set();
+            }
+            return TextSnapshot.From(path == "first" ? "hit" : "hit hit");
+        }
+        Task<FilesFound> search = FileSearch.FindAsync(["first", "middle", "first", "last"], new SearchQuery("hit"), Open,
+            cancel, most: 4, came: matches =>
+            {
+                lock (listed)
+                {
+                    listed.AddRange(matches);
+                }
+            });
+        try
+        {
+            await Wait.UntilAsync(() =>
+            {
+                lock (listed)
+                {
+                    return reachedLaterFile.IsSet && listed.Count > 0;
+                }
+            });
+            lock (listed)
+            {
+                Assert.Equal("first", Assert.Single(listed).Path);
+            }
+        }
+        finally
+        {
+            release.Set();
+        }
+        FilesFound found = await search;
+        Assert.True(found.CutShort);
+        Assert.Equal(["first", "middle", "middle", "last"], found.Matches.Select(m => m.Path));
+        Assert.Equal(found.Matches, listed);
+    }
+
+    [Fact]
+    public async Task CancellingAParallelSearchReleasesItsWorkers()
+    {
+        using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        using ManualResetEventSlim held = new();
+        using ManualResetEventSlim reading = new();
+        Task<FilesFound> search = FileSearch.FindAsync(["a", "b"], new SearchQuery("hit"), _ =>
+        {
+            reading.Set();
+            held.Wait(stop.Token);
+            return null;
+        }, stop.Token);
+        try
+        {
+            await Wait.UntilAsync(() => reading.IsSet);
+        }
+        finally
+        {
+            stop.Cancel();
+        }
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => search);
+    }
+
+    [Fact]
+    public async Task CachedSummariesSkipOnlyUnchangedClosedFilesIncludingBinaryFiles()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string text = Path.Combine(root, "docs", "notes.md");
+        string binary = Path.Combine(root, "data.bin");
+        File.WriteAllBytes(binary, [0, 1, 2, 3]);
+        string[] paths = [text, binary];
+        foreach (string path in paths)
+        {
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(-1));
+        }
+        Task<FilesFound> Search(string query) => FileSearch.FindAsync(paths, new SearchQuery(query), _ => null, cancel);
+        FilesFound first = await Search("hello");
+        Assert.Equal(2, first.Work.Read);
+        Assert.Equal(1, first.Work.Decoded);
+        Assert.Equal(text, Assert.Single(first.Matches).Path);
+        FilesFound missed = await Search("needle");
+        Assert.Equal(0, missed.Work.Read);
+        Assert.Equal(2, missed.Work.Passed);
+        Assert.Equal(1, (await Search("h")).Work.Passed);
+        FilesFound unsaved = await FileSearch.FindAsync(paths, new SearchQuery("needle"),
+            path => path == text ? TextSnapshot.From("needle") : null, cancel);
+        Assert.Equal(text, Assert.Single(unsaved.Matches).Path);
+        File.WriteAllText(binary, "needle");
+        Assert.Equal(binary, Assert.Single((await Search("needle")).Matches).Path);
+    }
+
+    [Fact]
+    public async Task RepeatedSearchSkipsNonMatchesAcrossWorkerBatchesAndStillDecodesUnicode()
+    {
+        string[] paths = [.. Enumerable.Range(0, 100).Select(i => Path.Combine(root, $"{i:D3}.txt"))];
+        foreach (string path in paths)
+        {
+            File.WriteAllText(path, "unrelated");
+        }
+        File.WriteAllText(paths[0], "prefix\r\nneedle");
+        File.WriteAllText(paths[^1], "Needle", System.Text.Encoding.Unicode);
+        foreach (string path in paths)
+        {
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(-1));
+        }
+        Task<FilesFound> Search() => FileSearch.FindAsync(paths, new SearchQuery("needle"), _ => null, TestContext.Current.CancellationToken);
+        FilesFound first = await Search();
+        Assert.Equal(paths.Length, first.Work.Read);
+        Assert.Equal(2, first.Work.Decoded);
+        Assert.Equal([paths[0], paths[^1]], first.Matches.Select(m => m.Path));
+        Assert.Equal(1, first.Matches[0].Line);
+        FilesFound repeated = await Search();
+        Assert.Equal(first.Matches, repeated.Matches);
+        Assert.Equal(2, repeated.Work.Read);
+        Assert.Equal(paths.Length - 2, repeated.Work.Passed);
+    }
+
+    [Fact]
+    public async Task SameLengthRewriteInsideTimestampGranularityIsReadAgain()
+    {
+        string path = Path.Combine(root, "recent.txt");
+        File.WriteAllText(path, "before");
+        DateTime stamp = File.GetLastWriteTimeUtc(path);
+        Task<FilesFound> Search() => FileSearch.FindAsync([path], new SearchQuery("second"), _ => null, TestContext.Current.CancellationToken);
+        Assert.Empty((await Search()).Matches);
+        Assert.False(FileSummaries.Kept.Knows(path));
+        File.WriteAllText(path, "second");
+        File.SetLastWriteTimeUtc(path, stamp);
+        Assert.Single((await Search()).Matches);
+    }
+
+    [AvaloniaFact]
+    public async Task PopupPreviewsOrderedProgressKeepsSelectionAndIgnoresLateRows()
+    {
+        SearchScope scope = new(SearchScopeKind.Project, null, null, true, null, null);
+        FindChoices choices = new(scope, [], [], [], [], root);
+        SearchMatch first = new(Path.Combine(root, "first.txt"), 0, 0, 3, "hit");
+        SearchMatch second = first with { Path = Path.Combine(root, "second.txt") };
+        SearchMatch last = first with { Path = Path.Combine(root, "last.txt") };
+        TaskCompletionSource<FilesFound> finish = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Action<IReadOnlyList<SearchMatch>>? report = null;
+        FindInFilesPopup popup = new((_, _, came, token) =>
+        {
+            report = came;
+            return finish.Task.WaitAsync(token);
+        }, _ => TextSnapshot.From("hit"), false, null, choices, false);
+        popup.Text = "hit";
+        Dispatcher.UIThread.RunJobs();
+        Task search = popup.SearchAsync();
+        report!([first, second]);
+        await Wait.UntilAsync(() => popup.Status == "Searching… 2 matches in 2 files");
+        Assert.Equal(first, popup.Selected?.First);
+        Assert.Equal("hit", popup.Preview.Document.Snapshot.ToString());
+        Assert.Empty(popup.Found.Matches);
+        popup.Selected = popup.Lines[1];
+        finish.SetResult(new FilesFound([first, second, last], []));
+        await search;
+        Assert.Equal(second, popup.Selected?.First);
+        Assert.Equal(3, popup.Lines.Count);
+        Assert.Equal("3 matches in 3 files", popup.Status);
+        popup.Text = string.Empty;
+        Dispatcher.UIThread.RunJobs();
+        await popup.SearchAsync();
+        report([last]);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Empty(popup.Lines);
+        Assert.Empty(popup.Status);
+    }
+
+    [AvaloniaFact]
+    public async Task ExplicitlySelectedDependenciesIncludeNestedPackagesWithoutCaching()
+    {
+        Write("node_modules/direct.txt", "nested");
+        Write("node_modules/pkg/node_modules/child.txt", "nested");
+        string folder = Path.Combine(root, "node_modules");
+        string child = PathNames.Canonical(Path.Combine(folder, "pkg", "node_modules", "child.txt"));
+        File.SetLastWriteTimeUtc(child, DateTime.UtcNow.AddMinutes(-1));
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            SearchScope scope = new(SearchScopeKind.Directory, null, folder, true, null, "*.txt");
+            Task<FilesFound> Search(SearchScope where) => window.SearchFilesAsync(new SearchQuery("nested"), where, TestContext.Current.CancellationToken, 100);
+            Assert.Empty((await Search(scope with { Kind = SearchScopeKind.Project })).Matches);
+            Assert.Equal(["direct.txt", "child.txt"], (await Search(scope)).Matches.Select(m => m.Name));
+            Assert.False(FileSummaries.Kept.Knows(child));
+            Assert.Equal("direct.txt", Assert.Single((await Search(scope with { Recursive = false })).Matches).Name);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [Fact]
     public void FileMaskTakesWildcardsAndExclusions()
     {
         FileMask mask = FileMask.Parse("*.java, *.kt, !Test*")!;
@@ -175,6 +379,10 @@ public sealed class FindInFilesTests : IDisposable
         EditorWindow window = await OpenAsync();
         try
         {
+            FilesFound escaped = await FileSearch.FindAsync([link], new SearchQuery("hello"), _ => null,
+                TestContext.Current.CancellationToken, within: PathNames.Canonical(root));
+            Assert.Empty(escaped.Matches);
+            Assert.Equal(0, escaped.Work.Read);
             SearchMatch match = new(link, 0, 27, 5, "class Shared { String s = \"hello\"; }");
             string said = await window.ReplaceInFilesAsync(new SearchQuery("hello"), "bye", [match]);
             Assert.Equal("Nothing replaced; not replaced: Shared.java (a link, or outside the folder where a link leads)", said);
@@ -223,7 +431,7 @@ public sealed class FindInFilesTests : IDisposable
         {
             await popup.SearchAsync();
         }
-        await Wait.UntilAsync(() => popup.Status != "Searching…");
+        await Wait.UntilAsync(() => !popup.Status.StartsWith("Searching…", StringComparison.Ordinal));
     }
 
     private async Task<EditorWindow> OpenAsync()

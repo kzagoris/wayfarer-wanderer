@@ -1,6 +1,5 @@
-// From Passenger 494009d7 src/Passenger.App/Updates/Downloads.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 87363144 src/Passenger.App/Updates/Downloads.cs, MIT (notices/Passenger/LICENSE).
 using System.Security.Cryptography;
-using System.Text;
 using Passenger.Core;
 
 namespace WayfarerWanderer.App.Updates;
@@ -23,7 +22,7 @@ public static partial class Releases
     {
         using MemoryStream text = new();
         await DownloadAsync(file, text, TextLimit, progress: null, cancel).ConfigureAwait(false);
-        return Encoding.UTF8.GetString(text.GetBuffer(), 0, (int)text.Length);
+        return Passenger.Text.FileText.Decoded(text.GetBuffer().AsSpan(0, (int)text.Length));
     }
 
     /// <summary>Downloads a release's file to a path, reporting the percent done, and gives its SHA-256 in lowercase hex. The

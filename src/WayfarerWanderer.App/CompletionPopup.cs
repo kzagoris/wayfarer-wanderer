@@ -105,6 +105,10 @@ public sealed class CompletionPopup
     /// <summary>A suggestion was clicked.</summary>
     public event Action<CompletionChoice>? Chosen;
 
+    internal event Action? PlacementChanged;
+
+    internal double? OverlayTop => IsOpen ? Canvas.GetTop(frame) : null;
+
     public bool IsOpen => frame.IsVisible && frame.Parent is not null;
 
     /// <summary>The suggestions listed, in order: for tests.</summary>
@@ -214,13 +218,19 @@ public sealed class CompletionPopup
         Canvas.SetLeft(frame, left);
         Canvas.SetTop(frame, top);
         placedSize = frame.DesiredSize;
+        PlacementChanged?.Invoke();
         return true;
     }
 
     public void Close()
     {
+        bool wasOpen = IsOpen;
         frame.IsVisible = false;
         (frame.Parent as Panel)?.Children.Remove(frame);
+        if (wasOpen)
+        {
+            PlacementChanged?.Invoke();
+        }
         rows.Children.Clear();
         shown = [];
         selected = -1;

@@ -50,8 +50,9 @@ public sealed partial class EditorWindow
         WayfarerWanderer.App.Shell.ToolWindows.ConsoleLinks links = new()
         {
             FilePaths = filePaths,
+            Remote = () => panel?.ActiveTab?.Elsewhere == true,
             SourceRoots = ConsoleSourceRoots,
-            Folders = () => ConsoleFolders(panel),
+            Folders = () => panel?.ActiveTab?.Elsewhere == true ? [] : ConsoleFolders(panel),
             TrustedFolders = WorkspaceFolders,
             ResolveClass = ResolveConsoleClassAsync,
         };

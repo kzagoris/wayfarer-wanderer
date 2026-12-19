@@ -183,6 +183,21 @@ public sealed class ConsoleLinksUiTests : IDisposable
             Assert.Equal(new TextPosition(0, 0), file.Position);
             Assert.True(found[0].Hidden);
 
+            // The same text from a remote host must not fall back to the local workspace or initial folder.
+            shell.Feed("\x1b]7;file://other.invalid/project\x07");
+            Assert.Null(window.TerminalPanel.ActiveFolder);
+            Assert.Empty(findLinks("sub/only.txt:1".AsSpan()));
+            Assert.Empty(linksFinder.Folders!());
+            Assert.Empty(findLinks(Path.Combine(sub, "only.txt").AsSpan()));
+            Assert.Empty(findLinks("~/only.txt:1".AsSpan()));
+            Assert.Empty(findLinks("    at demo.Main.main(Main.java:3)".AsSpan()));
+            Assert.False(linksFinder.Looking);
+            Assert.Null(window.TerminalPanel.View.LinkTo!(new Uri(Path.Combine(sub, "only.txt")).AbsoluteUri));
+            Assert.IsType<WebLink>(window.TerminalPanel.View.LinkTo!("https://example.com/"));
+            Assert.Empty(findLinks(line.AsSpan()));
+            shell.Feed($"\x1b]7;{new Uri(sub).AbsoluteUri}\x07");
+            await Wait.UntilAsync(() => findLinks(line.AsSpan()).Count == 1);
+
             // A program's own link in the terminal is read through the same finder.
             Assert.IsType<ProgramFileLink>(window.TerminalPanel.View.LinkTo!(new Uri(Path.Combine(sub, "only.txt")).AbsoluteUri));
         }

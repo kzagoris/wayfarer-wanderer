@@ -1,4 +1,4 @@
-// From Passenger 72f86ac4 src/Passenger.App/ActionButtons.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 87363144 src/Passenger.App/ActionButtons.cs, MIT (notices/Passenger/LICENSE).
 using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;
@@ -58,11 +58,16 @@ public static class ActionButtons
             {
                 continue;
             }
-            string? why = actions.WhyNot(id, context);
-            if (button.IsEnabled != (why is null) || !Equals(ToolButtons.WhyGreyed(button), why))
-            {
-                ToolButtons.Grey(button, why, ActionTips.Of(button));
-            }
+            Grey(button, id, actions, context);
+        }
+    }
+
+    private static void Grey(Button button, string id, ActionRegistry actions, ActionContext context)
+    {
+        string? why = actions.WhyNot(id, context);
+        if (button.IsEnabled != (why is null) || !Equals(ToolButtons.WhyGreyed(button), why))
+        {
+            ToolButtons.Grey(button, why, ActionTips.Of(button));
         }
     }
 
@@ -109,6 +114,10 @@ public static class ActionButtons
                 shown.Children.Clear();
                 button.Content = own;
                 shown = null;
+            }
+            if (under is null && Bound.TryGetValue(actions, out var bound) && bound.Contains((button, id)))
+            {
+                Grey(button, id, actions, actions.Context());
             }
         }
         actions.Work.Changed += (_, change) =>

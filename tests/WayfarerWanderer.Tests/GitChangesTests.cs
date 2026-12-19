@@ -1,6 +1,9 @@
 using System.Diagnostics;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.LogicalTree;
 using Passenger.Core;
 using Passenger.Vcs;
 using WayfarerWanderer.App;
@@ -16,6 +19,24 @@ namespace WayfarerWanderer.Tests;
 /// with no remote committing nothing, the branch popup listing a remote's branches, and tags made, moved, pushed and deleted on a remote.</summary>
 public sealed class GitChangesTests : IDisposable
 {
+    [AvaloniaFact]
+    public void EnterCancelsEvenWithTheDestructiveButtonFocused()
+    {
+        ConfirmDialog question = new("Discard Changes", "Discard changes?", "Discard");
+        question.Show();
+        try
+        {
+            Button discard = question.GetLogicalDescendants().OfType<Button>().Single(b => b.Content as string == "Discard");
+            Assert.True(discard.Focus());
+            question.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            Assert.False(question.Answered);
+        }
+        finally
+        {
+            if (question.IsVisible) question.Close();
+        }
+    }
+
     private readonly string root = TestFolders.Create("wayfarer-git-");
     private readonly List<string> others = [];
 
@@ -251,7 +272,9 @@ public sealed class GitChangesTests : IDisposable
             Assert.StartsWith("origin/main has 1 commit main lacks", dialog.WhatItDoes[1]);
             Task forcing = dialog.StartAsync(force: true);
             await Wait.UntilAsync(() => window.ForcePushQuestion is not null);
-            window.ForcePushQuestion!.Close(true);
+            ConfirmDialog force = window.ForcePushQuestion!;
+            Assert.True(force.GetLogicalDescendants().OfType<Button>().Single(b => b.IsCancel).IsDefault);
+            force.Close(true);
             await forcing;
             await showing;
             await Wait.UntilAsync(() => GitIn(remote, "log", "-1", "--format=%s", "main").Trim() == "first, amended");
@@ -286,7 +309,9 @@ public sealed class GitChangesTests : IDisposable
             await Wait.UntilAsync(() => dialog.ForceButton.IsEnabled);
             Task forcing = dialog.StartAsync(force: true);
             await Wait.UntilAsync(() => window.ForcePushQuestion is not null);
-            window.ForcePushQuestion!.Close(true);
+            ConfirmDialog force = window.ForcePushQuestion!;
+            Assert.True(force.GetLogicalDescendants().OfType<Button>().Single(b => b.IsCancel).IsDefault);
+            force.Close(true);
             await forcing;
             await showing;
             Assert.Equal(theirs, GitIn(remote, "rev-parse", "main").Trim());

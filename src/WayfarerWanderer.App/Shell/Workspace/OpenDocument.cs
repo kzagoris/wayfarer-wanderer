@@ -10,8 +10,16 @@ namespace WayfarerWanderer.App.Shell.Workspace;
 
 /// <summary>A file open in the window: its text, how it was read from disk (its encoding, BOM and breaks), and what Git
 /// draws on it, its change bars against the last commit and its blame. A UI-thread object.</summary>
-public sealed partial class OpenDocument(string path, TextDocument text, FileText file)
+public sealed partial class OpenDocument
 {
+    public OpenDocument(string path, TextDocument text, FileText file)
+    {
+        filePath = path;
+        Text = text;
+        Text.HoldToThread();
+        File = file;
+    }
+
     private IReadOnlyList<ChangeMark> changeMarks = [];
     private IReadOnlyList<string?> gutterAnnotations = [];
 
@@ -27,7 +35,7 @@ public sealed partial class OpenDocument(string path, TextDocument text, FileTex
     internal Task<Exception?>? NewestLanding { get; set; }
 
     private DocumentDecorations? decorations;
-    private string filePath = path;
+    private string filePath;
 
     /// <summary>The file's path, which follows a move.</summary>
     public string Path
@@ -46,13 +54,13 @@ public sealed partial class OpenDocument(string path, TextDocument text, FileTex
     /// <summary>Raised when the file's path changes (a rename or move).</summary>
     public event EventHandler? PathChanged;
 
-    public TextDocument Text { get; } = text;
+    public TextDocument Text { get; }
 
     /// <summary>The same text, by the name the window's code knows it by.</summary>
     public TextDocument Document => Text;
 
     /// <summary>The file as last read or written.</summary>
-    public FileText File { get; set; } = file;
+    public FileText File { get; set; }
 
     public Encoding Encoding => File.Encoding;
 

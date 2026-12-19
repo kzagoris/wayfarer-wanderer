@@ -146,7 +146,7 @@ public sealed partial class EditorWindow
     private static void Look(CodeEditor editor, AppSettings next)
     {
         LookOfCode(editor, next);
-        editor.ShowLineNumbers = next.ShowLineNumbers;
+        editor.LineNumbers = next.ShowLineNumbers ? LineNumbering.On : LineNumbering.Off;
         editor.ClosesTags = next.CloseTags;
         editor.TabStepsOverClosers = next.TabStepsOverClosers;
         editor.ShowParameterHints = next.ParameterHints;

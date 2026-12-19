@@ -1,5 +1,6 @@
 // From Passenger 494009d7 src/Passenger.App/Docking/DockHost.cs, MIT (notices/Passenger/LICENSE), without the
 // attached agents' calls.
+// From b924b7597: keep manual placement, visibility and stripe choices across theme changes.
 // Taken from v0.5.1: a place's next tab shown as its window closes, moves or changes mode, and why Maximize is refused.
 // Left at the stamp: the wide layout, the drag gesture's rework, the second hidden place, tool windows in the editor's
 // tabs, and the move to Words.
@@ -94,6 +95,7 @@ public sealed class DockHost : Grid
 
     /// <summary>The theme's default layout, over <see cref="firstPlaces"/>; null for Passenger's own.</summary>
     private ThemeLayout? themed;
+    private bool settled = true;
 
     /// <summary>The sizes the areas were last given, fitted to the frame: a definition no longer its size was dragged.</summary>
     private (double Left, double Right, double Bottom) given;
@@ -255,7 +257,7 @@ public sealed class DockHost : Grid
             {
                 gripFrom = null;
                 e.Pointer.Capture(null);
-                LayoutChanged?.Invoke(this, EventArgs.Empty);
+                Tell();
             }
         };
         Place(peekFrame, 0, 1, rowSpan: 3, columnSpan: 5);
@@ -385,7 +387,7 @@ public sealed class DockHost : Grid
             window.IsShown = false;
             PassActive(window);
             Layout();
-            LayoutChanged?.Invoke(this, EventArgs.Empty);
+            Tell();
         }
     }
 
@@ -485,6 +487,39 @@ public sealed class DockHost : Grid
     /// <summary>A window was moved, shown, hidden or resized: the layout to keep has changed.</summary>
     public event EventHandler? LayoutChanged;
 
+    /// <summary>Track only changes since the last notification. Applying a layout sets the baseline, and a temporary
+    /// peek over the editor counts as hidden, just as in <see cref="Capture"/>.</summary>
+    private void Tell()
+    {
+        DockLayout? defaults = null;
+        foreach (ToolWindow window in windows)
+        {
+            bool shown = window.IsShown && window != peeked;
+            bool closed = window.IsClosed;
+            if (window.Told == (shown, closed))
+            {
+                continue;
+            }
+            DockedWindow standard = (defaults ??= Default()).Windows[window.Id];
+            if (window.Told.Shown != shown)
+            {
+                window.OpenedByHand = !settled || shown != standard.Shown;
+            }
+            if (window.Told.Closed != closed)
+            {
+                window.ClosedByHand = !settled || closed != standard.Closed;
+            }
+            window.Told = (shown, closed);
+        }
+        LayoutChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void Placed(ToolWindow window)
+    {
+        DockedWindow standard = Default().Windows[window.Id];
+        window.PlacedByHand = !settled || (window.Anchor, window.Order, window.Mode) != (standard.Anchor, standard.Order, standard.Mode);
+    }
+
     /// <summary>A floating or windowed tool window's own window opened, before it shows: what the IDE puts in each of its
     /// windows (its keys, its popups) goes into it.</summary>
     public event EventHandler<Window>? WindowOpened;
@@ -508,6 +543,8 @@ public sealed class DockHost : Grid
         window.Order = windows.Count(w => w.Anchor == window.Anchor);
         window.Unserved = WhyUnserved?.Invoke(window);
         windows.Add(window);
+        // Only a saved layout from an older build has unknown choices. A new window follows even a late theme.
+        (window.PlacedByHand, window.OpenedByHand, window.ClosedByHand) = (false, false, false);
         firstPlaces[window.Id] = new DockedWindow(window.Anchor, window.Order, window.OpenAtFirst);
         if (window.ShowAction(this) is { } shows)
         {
@@ -566,26 +603,46 @@ public sealed class DockHost : Grid
         }
         return new DockLayout
         {
-            Windows = places,
+            Windows = places.ToDictionary(p => p.Key, p => p.Value with { PlacedByHand = false, OpenedByHand = false, ClosedByHand = false }),
             LeftWidth = themed?.LeftWidth ?? DefaultLeft,
             RightWidth = themed?.RightWidth ?? DefaultRight,
             BottomHeight = themed?.BottomHeight ?? DefaultBottom,
         };
     }
 
-    /// <summary>Takes a theme's layout as the default (null for Passenger's own), window by window, a change the layout
-    /// kept follows: a window still in the place and the mode the default before gave it goes where the new one puts it,
-    /// and one still open or hidden as that default said opens as the new one says; an area still at that default's size
-    /// takes the new one's, but a window serving nothing in the folder keeps its place. What the person arranged stays as
-    /// they left it, and where nothing was, the whole of the new default is laid as Restore Default Layout lays it.</summary>
-    public void UseDefault(ThemeLayout? layout)
+    /// <summary>Takes a theme's layout as the default (null for Wayfarer's own), a change the layout kept follows window by
+    /// window (<see cref="Follow"/>). While the chosen theme is not there to say its own (<paramref name="known"/>), the
+    /// default stands as it was.</summary>
+    public void UseDefault(ThemeLayout? layout, bool known = true)
     {
-        if (ReferenceEquals(layout, themed))
+        settled = known;
+        if (!known)
         {
             return;
         }
+        if (!ReferenceEquals(layout, themed))
+        {
+            Follow(layout);
+        }
+        // An earlier version kept no word of what was put by hand: what stands elsewhere than this default has it was.
+        DockLayout over = Default();
+        foreach (ToolWindow window in windows)
+        {
+            DockedWindow standard = over.Windows[window.Id];
+            window.PlacedByHand ??= (window.Anchor, window.Mode) != (standard.Anchor, standard.Mode);
+            window.OpenedByHand ??= window.Told.Shown != standard.Shown;
+            window.ClosedByHand ??= window.Told.Closed != standard.Closed;
+        }
+    }
+
+    /// <summary>Lays another default under what the person arranged, which stays as they left it: a window no one moved goes
+    /// where it puts it, one no one opened or hid opens as it says, and an area still at the size the default before gave it
+    /// takes its size; one serving nothing in the folder keeps its place. Where they arranged nothing it is laid whole, as
+    /// Restore Default Layout lays it.</summary>
+    private void Follow(ThemeLayout? layout)
+    {
         DockLayout before = Default();
-        bool unarranged = Stands(before);
+        bool unarranged = windows.All(w => w is { PlacedByHand: false, OpenedByHand: false, ClosedByHand: false }) && Stands(before);
         themed = layout;
         if (unarranged)
         {
@@ -595,32 +652,39 @@ public sealed class DockHost : Grid
         DockLayout now = Capture();
         DockLayout after = Default();
         Dictionary<string, DockedWindow> placed = new(now.Windows);
-        HashSet<string> ownOpen = [];
         // Only the windows serving the folder take the new default; the others keep their places for when they serve.
         foreach (ToolWindow window in Served)
         {
             DockedWindow standing = now.Windows[window.Id];
-            DockedWindow was = before.Windows[window.Id];
             DockedWindow next = after.Windows[window.Id];
-            bool unmoved = (standing.Anchor, standing.Mode) == (was.Anchor, was.Mode);
-            bool ownShown = standing.Shown != was.Shown;
-            if (ownShown && standing.Shown)
-            {
-                ownOpen.Add(window.Id);
-            }
+            // Closed as the default before closed it, it closes or opens as the new one says, unless it shows.
+            bool closed = window.ClosedByHand == false && !standing.Shown ? next.Closed : standing.Closed;
             placed[window.Id] = standing with
             {
-                Anchor = unmoved ? next.Anchor : standing.Anchor,
-                Order = unmoved ? next.Order : standing.Order,
-                Mode = unmoved ? next.Mode : standing.Mode,
-                Shown = !standing.Closed && (ownShown ? standing.Shown : next.Shown),
+                Anchor = window.PlacedByHand == false ? next.Anchor : standing.Anchor,
+                Mode = window.PlacedByHand == false ? next.Mode : standing.Mode,
+                Closed = closed,
+                Shown = !closed && (window.OpenedByHand == false ? next.Shown : standing.Shown),
             };
+        }
+        foreach (IGrouping<ToolAnchor, ToolWindow> place in windows.GroupBy(w => placed[w.Id].Anchor))
+        {
+            // Those that follow stand as the new default has them; each that stays goes back in among them where it stood.
+            List<ToolWindow> there = [.. place.Where(Follows).OrderBy(w => after.Windows[w.Id].Order)];
+            foreach (ToolWindow stays in place.Where(w => !Follows(w)).OrderBy(w => w.Order))
+            {
+                there.Insert(Math.Min(stays.Order, there.Count), stays);
+            }
+            for (int i = 0; i < there.Count; i++)
+            {
+                placed[there[i].Id] = placed[there[i].Id] with { Order = i };
+            }
         }
         // A place the new default and the person both open a window in shows the person's.
         foreach (IGrouping<ToolAnchor, string> place in placed.Where(p => p.Value is { Shown: true, Mode: ToolMode.Docked } && Find(p.Key) is not null)
             .GroupBy(p => p.Value.Anchor, p => p.Key).Where(g => g.Count() > 1).ToList())
         {
-            string kept = place.FirstOrDefault(ownOpen.Contains) ?? place.OrderBy(id => Find(id)!.Unserved is null ? 0 : 1).ThenBy(id => placed[id].Order).First();
+            string kept = place.FirstOrDefault(id => this[id] is { OpenedByHand: not false, Unserved: null }) ?? place.OrderBy(id => Find(id)!.Unserved is null ? 0 : 1).ThenBy(id => placed[id].Order).First();
             foreach (string other in place.Where(id => id != kept))
             {
                 placed[other] = placed[other] with { Shown = false };
@@ -638,6 +702,8 @@ public sealed class DockHost : Grid
                 wideNow.BottomHeight == WideOf(before).BottomHeight ? WideOf(after).BottomHeight : wideNow.BottomHeight) : null,
         });
         LayoutChanged?.Invoke(this, EventArgs.Empty);
+
+        static bool Follows(ToolWindow window) => window is { PlacedByHand: false, Unserved: null };
     }
 
     /// <summary>A layout's sizes in the wide layout: its own, else those it keeps for the other.</summary>
@@ -717,7 +783,7 @@ public sealed class DockHost : Grid
             Float(window, forward);
         }
         Layout();
-        LayoutChanged?.Invoke(this, EventArgs.Empty);
+        Tell();
         if (forward && window.TakesKeysAsShown)
         {
             // A view just put in its place joins the window as the window is laid out.
@@ -790,7 +856,7 @@ public sealed class DockHost : Grid
         hovered = byHover;
         Active = window;
         Layout();
-        LayoutChanged?.Invoke(this, EventArgs.Empty);
+        Tell();
         if (!byHover)
         {
             UpdateLayout();
@@ -992,7 +1058,7 @@ public sealed class DockHost : Grid
         }
         window.IsClosed = !on;
         Layout();
-        LayoutChanged?.Invoke(this, EventArgs.Empty);
+        Tell();
     }
 
     /// <summary>The checklist a stripe opened of its windows at a place, while it is open.</summary>
@@ -1022,7 +1088,7 @@ public sealed class DockHost : Grid
             }
             PassActive(window);
             Layout();
-            LayoutChanged?.Invoke(this, EventArgs.Empty);
+            Tell();
         }
     }
 
@@ -1050,6 +1116,7 @@ public sealed class DockHost : Grid
             Hide(window.Id);
         }
         window.Mode = mode;
+        Placed(window);
         if (beside is not null)
         {
             beside.IsShown = true;
@@ -1060,7 +1127,7 @@ public sealed class DockHost : Grid
         }
         else
         {
-            LayoutChanged?.Invoke(this, EventArgs.Empty);
+            Tell();
         }
     }
 
@@ -1231,7 +1298,7 @@ public sealed class DockHost : Grid
         window.IsShown = false;
         PassActive(window);
         Layout();
-        LayoutChanged?.Invoke(this, EventArgs.Empty);
+        Tell();
     }
 
     public void Toggle(string id)
@@ -1279,6 +1346,7 @@ public sealed class DockHost : Grid
             there[i].Order = i;
         }
         Renumber();
+        Placed(window);
         window.IsShown = false;
         if (beside is not null)
         {
@@ -1291,7 +1359,7 @@ public sealed class DockHost : Grid
         else
         {
             Layout();
-            LayoutChanged?.Invoke(this, EventArgs.Empty);
+            Tell();
         }
     }
 
@@ -1309,6 +1377,9 @@ public sealed class DockHost : Grid
         {
             Mode = w.Mode,
             Closed = w.IsClosed,
+            PlacedByHand = w.PlacedByHand,
+            OpenedByHand = w.OpenedByHand,
+            ClosedByHand = w.ClosedByHand,
             Bounds = (floats.TryGetValue(w, out FloatWindow? open) ? open.Placement : w.WindowBounds) is { } at ? [at.X, at.Y, at.Width, at.Height] : null,
         });
         foreach ((string id, DockedWindow other) in others)
@@ -1342,6 +1413,7 @@ public sealed class DockHost : Grid
                 window.IsShown = placed.Shown;
                 window.Mode = placed.Mode;
                 window.IsClosed = placed.Closed && !placed.Shown;
+                (window.PlacedByHand, window.OpenedByHand, window.ClosedByHand) = (placed.PlacedByHand, placed.OpenedByHand, placed.ClosedByHand);
                 window.WindowBounds = placed.Bounds is [int x, int y, int width, int height] ? new PixelRect(x, y, width, height) : null;
             }
         }
@@ -1352,6 +1424,10 @@ public sealed class DockHost : Grid
             {
                 extra.IsShown = false;
             }
+        }
+        foreach (ToolWindow window in windows)
+        {
+            window.Told = (window.IsShown, window.IsClosed);
         }
         Renumber();
         (double Left, double Right, double Bottom) was = wide ? apart!.Value : (leftWidth, rightWidth, bottomHeight);
@@ -1764,7 +1840,7 @@ public sealed class DockHost : Grid
         divider.Splitter.DragCompleted += (_, _) =>
         {
             Remember();
-            LayoutChanged?.Invoke(this, EventArgs.Empty);
+            Tell();
         };
         return divider;
     }

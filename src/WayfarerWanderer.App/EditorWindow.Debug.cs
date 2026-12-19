@@ -801,7 +801,9 @@ public sealed partial class EditorWindow
         var session = Session;
         Task checks = IsLastWindow ? FinishUpdateCheck() : Task.CompletedTask;
         // Waited for before the close came this far, but for what the system's shutdown saved.
-        Task landings = Task.WhenAll(documents.Values.Select(d => d.Landing));
+        var copy = TrashWork;
+        copy?.Cancel();
+        Task landings = Task.WhenAll(documents.Values.Select(d => d.Landing).Append(copy?.Ended ?? Task.CompletedTask));
         if (session is null && stoppedLanguageClients.IsCompleted && checks.IsCompleted && landings.IsCompleted) return;
         args.Cancel = true;
         closing = true;

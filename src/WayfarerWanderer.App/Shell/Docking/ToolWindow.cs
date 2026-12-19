@@ -1,4 +1,4 @@
-// From Passenger 72f86ac4 src/Passenger.App/Docking/ToolWindow.cs, MIT (notices/Passenger/LICENSE): what it serves is
+// From Passenger b924b7597 src/Passenger.App/Docking/ToolWindow.cs, MIT (notices/Passenger/LICENSE): what it serves is
 // asked of DockHost.WhyUnserved, without ToolWindowServes' kinds of .NET project, and with no agents' calls.
 using Avalonia;
 using Avalonia.Controls;
@@ -238,6 +238,22 @@ public sealed class ToolWindow(string id, string title, string icon, Func<Contro
     /// (<see cref="DockHost.ClosesOffStripe"/>) or unchecked on its stripe's checklist, until it is opened or checked
     /// again.</summary>
     public bool IsClosed { get; internal set; }
+
+    /// <summary>Whether it was put where it stands (its place, its order there, its View Mode) otherwise than by the default
+    /// layout, which then moves it no more (<see cref="DockHost.UseDefault"/>); null where a layout an earlier version kept
+    /// did not say.</summary>
+    public bool? PlacedByHand { get; internal set; }
+
+    /// <summary>Whether it was opened or hidden otherwise than the default layout has it; null as
+    /// <see cref="PlacedByHand"/>.</summary>
+    public bool? OpenedByHand { get; internal set; }
+
+    /// <summary>Whether it was closed off its stripe, or put back on it, otherwise than the default layout has it; null as
+    /// <see cref="PlacedByHand"/>.</summary>
+    public bool? ClosedByHand { get; internal set; }
+
+    /// <summary>Whether it showed and was closed off its stripe as the dock last told of a change.</summary>
+    internal (bool Shown, bool Closed) Told { get; set; }
 
     /// <summary>The name a menu gives a place: "Left Top", "Bottom Right".</summary>
     public static string Name(ToolAnchor anchor) => anchor switch

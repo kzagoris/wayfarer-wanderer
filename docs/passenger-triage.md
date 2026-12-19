@@ -8,8 +8,8 @@ Single source of truth for what has been **ported**, **deferred**, or **intentio
 
 | Field | Value |
 |---|---|
-| Vendored copy (`vendor/passenger.json`) | `ebfb2ddc0514906abea8374f41753f4511570493` |
-| Last full feature/action audit | `d2808f43b` (2026-12-17, v0.5.7 + 13 commits) |
+| Vendored copy (`vendor/passenger.json`) | `873631443bc4a9caeb828b3a589fa985c67ae390` |
+| Last full feature/action audit | `873631443` (2026-12-19, v0.5.8 + 47 commits) |
 | Last targeted audit (Profiler) | `408f52ae8` (2026-12-18) |
 | Recommended sync cadence | Once per minor release or weekly — never reactively every 24–48 hours |
 
@@ -23,6 +23,8 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 - **Passenger Gaps Items 0–7 (2026-12-11 – 2026-12-12):** GraphQL grammar, full breakpoint model/UI & DAP extensions, stepping actions (Run to Cursor, Smart Step Into, Force steps, Detach, Drop Frame), single-test run/debug + gutter icons + Tests tree window, clickable stack-trace/path console & terminal links, refactorings & Parameter Info card, Extend/Shrink Selection + Highlight Usages + Show Usages + Signposts, split Settings pages, dropped files, kept folds, Next/Previous Region, Open in New Window, Go to Related.
 - **Dec 17–18 Gaps Items 1–4 (`d2808f43b`):** Unsaved-changes prompts on close/project-close/quit/update, syntax colouring for SQL/HTML/CSS/SCSS/Less/JS/TS/TSX/Dockerfile, File History / Compare with Branch / Compare with Revision, Go to Type Declaration / Base Symbols / Derived Symbols.
 - **JVM Profiler (`408f52ae8`, 2026-12-18):** Hand-copied reusable Profiler UI/engine pieces into `src/WayfarerWanderer.Jvm/Profiling/` and `src/WayfarerWanderer.App/Shell/Profiling/` with JFR/HPROF JVM backends and MCP `profile` tool. `src/Passenger.Profiler/` stays **un-vendored**.
+- **Dec 19 sync (`873631443`):** Updated the vendor copy, including login-shell retries, executable lookup past broken links, Windows output decoding and UI-thread edit guards. Ported remote terminal path suppression, ordered parallel Find in Files with bounded summaries, cancellable Linux Trash moves, safer destructive confirmations, Markdown folder links, update checksum BOM handling and action button refresh.
+- **Dec 19 shell ports:** Manual tool-window placement across themes, Parameter Info selection and placement alongside completion, opaque menu backgrounds, field sizing, Git ref labels and diff controls.
 
 ---
 
@@ -44,6 +46,10 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 - **Empty-console caret line (`CodeEditor.MarksCaretLine`)** — Wayfarer's Build window is a list and Run/Debug consoles are terminals.
 - **MCP tools tied to excluded .NET/unported features:** `app_binding_errors`, `app_details`, `debug_set_next_statement`, `clones`, `dependencies`, `telemetry`, `godot_editor`, `nuget_*`.
 
+- **Passenger packaging (`2ded72d93`, `64153b125`, `a8cab581a`, `0c92c197c`)** — Wayfarer uses different distribution and signing workflows.
+- **Profiler filter worker (`c00b8bad7`)** — Wayfarer already cancels superseded passes and waits for filtering before opening a selection.
+- **Database tab close tracking (`8e1a3b076`)** — applies to excluded database consoles.
+
 ### Large Subsystems — Declined for Routine Syncs (Require Dedicated User-Requested Plan)
 Do not bundle these into Passenger sync plans unless the user explicitly asks to build one as its own project:
 
@@ -61,12 +67,10 @@ Do not bundle these into Passenger sync plans unless the user explicitly asks to
 
 ## 3. Queued / Deferred for Future Syncs
 
-### Small Upstream Fixes to Pull on Next Vendored Bump
-- `9c96112a3` — login shell read retry where shell rc starts tmux or exits early (merge carefully with Wayfarer's `Load` change).
-- `8a66acc69` — finding programs past a dead symlink on `PATH`.
-- `c08a90db9` — guarding text edits onto the window's UI thread.
-- `b924b7597` — preserving hand-moved tool windows across theme layout changes.
-- `d59755eae` / `f4575cf8c` / `5585be219` — Parameter Info chosen-overload contrast on light themes and scroll stability (#3310).
+### Optional ports reviewed through `873631443`
+- Indentation guides and line-length ruler (`24ddc10d3`), relative line numbers (`61b20c4f3`) and Vim scrolling (`db97ca4fc`) need editor, settings or window wiring. The existing line-number toggle still controls On and Off.
+- Frozen memory table columns (#3309), JVM-aware Refresh Problems (`2a2da6d75`), path trimming and menu chords (`3639bfb3b`, `344332059`, `ea297eeaa`).
+- Rate-limit-resistant update checks (`929484b25`) require a Wayfarer release manifest.
 
 ### Larger Optional Gaps (Tracked in `docs/todo.md`, Build Only When Prioritized)
 - **Vim mode** — engine is vendored; window key ordering and Settings wiring are not done yet.

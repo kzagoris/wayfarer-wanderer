@@ -33,7 +33,7 @@ public sealed partial class CodeEditor
     private long frameNumber;
 
     /// <summary>What the rows drawn last were drawn with, any of which changed draws them all again.</summary>
-    private (Size Size, double Gutter, double ScrollX, bool Focused, Palette? Palette, Metrics Metrics, bool OverGutter, bool Numbers) drawnWith;
+    private (Size Size, double Gutter, double ScrollX, bool Focused, Palette? Palette, Metrics Metrics, bool OverGutter, LineNumbering Numbers) drawnWith;
 
     /// <summary>What the frame being drawn shows: its rows' first and the offsets they span, which lines bear a caret, the
     /// tints, and the look of a focused or unfocused editor.</summary>
@@ -60,12 +60,15 @@ public sealed partial class CodeEditor
     /// <summary>How many rows the editor has drawn, each with its gutter: what a frame records.</summary>
     public long RowsDrawn { get; private set; }
 
-    /// <summary>The rows' layer, the overlay and what the host stands in the gutter, under the scroll bars and the stripe.</summary>
+    /// <summary>The rows' layer, the caret's block's guide and the line length guide below the rows, the overlay and what
+    /// the host stands in the gutter, under the scroll bars and the stripe.</summary>
     private void AddLayers()
     {
         VisualChildren.Insert(0, rowsLayer);
-        VisualChildren.Insert(1, overlay);
-        VisualChildren.Insert(2, standing);
+        VisualChildren.Insert(1, rulerBelow);
+        VisualChildren.Insert(2, activeGuide);
+        VisualChildren.Insert(3, overlay);
+        VisualChildren.Insert(4, standing);
         LogicalChildren.Add(standing);
     }
 
@@ -125,7 +128,7 @@ public sealed partial class CodeEditor
         double lineHeight = metrics.LineHeight;
         TextSnapshot text = document.Snapshot;
         bool focused = IsFocused;
-        (Size, double, double, bool, Palette?, Metrics, bool, bool) drawing = (size, gutter, scroll.X, focused, palette, metrics, overGutter, ShowLineNumbers);
+        (Size, double, double, bool, Palette?, Metrics, bool, LineNumbering) drawing = (size, gutter, scroll.X, focused, palette, metrics, overGutter, lineNumbers);
         bool stale = rowsStale || drawing != drawnWith;
         int hoveredNumberLine = HoveredNumberLine();
         bool moved = frameText is null || scroll.Y != frameScrollY || rowsChanged || hoveredNumberLine != frameHoveredNumberLine;
@@ -185,6 +188,7 @@ public sealed partial class CodeEditor
             frameEnd = Math.Max(frameEnd, past);
         }
         CaretLines(text, frameStart, frameEnd);
+        frameNumberedFrom = NumberedFrom(text);
         frameCaretLineMarked = marksCaretLine && NoneSelected();
         frameFocused = focused;
         frameBraced = MatchedBraces;
@@ -198,9 +202,11 @@ public sealed partial class CodeEditor
             widest = Math.Max(widest, shown[i].Indent + lineViews[i].Width + HintsWidth(GapsOn(shown[i])));
         }
 
+        ReadGuides(text, shown);
         PlaceRows(shown, lineViews, rowsShownAt, stale, now);
         PlaceAbove(text, aboveShown, stale, now);
         rowsLayer.Place(new Rect(0, -scroll.Y, size.Width, size.Height));
+        PlaceGuides(stale);
         overlay.Place(new Rect(size));
         overlay.Redraw();
         PlaceStanding();
@@ -366,6 +372,7 @@ public sealed partial class CodeEditor
         DrawSelections(context, view, gaps, from, y, width, frameFocused);
         DrawHighlights(context, view, gaps, from, y);
         DrawChoices(context, view, gaps, from, y);
+        DrawGuides(context, span);
         if (showWhitespaces)
         {
             DrawWhitespace(context, text, view, gaps, from, y);
@@ -478,7 +485,7 @@ public sealed partial class CodeEditor
 
     /// <summary>What a row is drawn from, mixed into one number: its view, its hints, whether a caret is on it, and every
     /// tint, change, use, bracket, selection, match, choice, link, squiggle, placeholder and annotation on it by where it
-    /// stands on the row; its line's number, and its fold's chevron. The rest a row draws with is the frame's
+    /// stands on the row; the number its line shows, and its fold's chevron. The rest a row draws with is the frame's
     /// (<see cref="drawnWith"/>), whose change draws every row again.</summary>
     private ulong KeyOf(RowSpan span, LineView view)
     {
@@ -617,7 +624,11 @@ public sealed partial class CodeEditor
         {
             key.Add(FoldedAt(line) is not null);
             key.Add(FirstStartingOn(frameText!, line));
+            (int number, bool from) = NumberOf(line, frameNumberedFrom);
+            key.Add(number);
+            key.Add(from);
         }
+        AddGuides(ref key, span);
         return key.Value;
     }
 

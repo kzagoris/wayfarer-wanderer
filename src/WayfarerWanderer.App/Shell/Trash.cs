@@ -1,4 +1,4 @@
-// From Passenger ebfb2ddc src/Passenger.App/Trash.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 873631443 src/Passenger.App/Trash.cs, MIT (notices/Passenger/LICENSE).
 using System.Runtime.InteropServices;
 using Passenger.Core;
 
@@ -30,6 +30,36 @@ public static partial class Trash
         {
             return MoveToMacTrash(path);
         }
+        Trashed claimed = Claimed(path);
+        MoveTo(path, claimed.At);
+        return claimed;
+    }
+
+    /// <summary>As Move, with a stoppable background copy only for a folder that must cross disks.</summary>
+    public static async Task<Trashed?> MoveAsync(string path, Func<Working> carrying)
+    {
+        if (!Carries(path))
+        {
+            return Move(path);
+        }
+        Trashed claimed = OperatingSystem.IsLinux() && Folder is null ? FreedesktopTrash.Claimed(path) : Claimed(path);
+        try
+        {
+            await Editors.MadeFolders.MoveAsync(claimed.From, claimed.At, carrying);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or OperationCanceledException)
+        {
+            ForgetRecord(claimed);
+            throw;
+        }
+        return claimed with { From = path };
+    }
+
+    private static bool Carries(string path) =>
+        (Folder is not null || OperatingSystem.IsLinux()) && new DirectoryInfo(path) is { Exists: true, LinkTarget: null };
+
+    private static Trashed Claimed(string path)
+    {
         string bin = Folder ?? throw new PlatformNotSupportedException("Wayfarer knows no Trash on this system");
         Directory.CreateDirectory(bin);
         string name = Path.GetFileName(path);
@@ -39,7 +69,6 @@ public static partial class Trash
         {
             target = Path.Combine(bin, $"{Path.GetFileNameWithoutExtension(name)} {DateTime.Now:HH-mm-ss-fff}{Path.GetExtension(name)}");
         }
-        MoveTo(path, target);
         return new Trashed(path, target, null);
     }
 
@@ -47,6 +76,26 @@ public static partial class Trash
     /// and lets go of the record the Trash kept of it. An IOException or UnauthorizedAccessException says why not, nothing
     /// moved: something is there now, or the item is no longer in the Trash.</summary>
     public static void PutBack(Trashed trashed)
+    {
+        Returnable(trashed);
+        MoveTo(trashed.At, trashed.From);
+        ForgetRecord(trashed);
+    }
+
+    /// <summary>As PutBack, keeping the item and its record in the Trash if Stop interrupts a copy.</summary>
+    public static async Task PutBackAsync(Trashed trashed, Func<Working> carrying)
+    {
+        if (!Carries(trashed.At))
+        {
+            PutBack(trashed);
+            return;
+        }
+        Returnable(trashed);
+        await Editors.MadeFolders.MoveAsync(trashed.At, trashed.From, carrying);
+        ForgetRecord(trashed);
+    }
+
+    private static void Returnable(Trashed trashed)
     {
         string name = Path.GetFileName(trashed.From);
         if (Stands(trashed.From))
@@ -58,7 +107,10 @@ public static partial class Trash
             throw new IOException($"{name} is no longer in the Trash");
         }
         Directory.CreateDirectory(Path.GetDirectoryName(trashed.From)!);
-        MoveTo(trashed.At, trashed.From);
+    }
+
+    private static void ForgetRecord(Trashed trashed)
+    {
         if (trashed.Record is not { } record)
         {
             return;
@@ -69,7 +121,7 @@ public static partial class Trash
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            // The item is back: a record left names only what the Trash no longer holds.
+            // The item is back or never went.
             IdeLog.Write(IdeLog.Ide, $"The Trash's record of {trashed.From} could not be deleted, {record}: {error.Message}");
         }
     }

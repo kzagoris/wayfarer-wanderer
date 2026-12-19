@@ -11,6 +11,7 @@ using Passenger.Core;
 using Passenger.Text;
 using WayfarerWanderer.App;
 using WayfarerWanderer.App.Shell;
+using WayfarerWanderer.App.Shell.Editors;
 using WayfarerWanderer.App.Shell.Explorer;
 using A = WayfarerWanderer.App.Shell.AppActions;
 using E = Passenger.Editor.EditorActions;
@@ -323,6 +324,176 @@ public sealed class ExplorerActionsTests : IDisposable
 
         bool Kept() => Directory.Exists(went) && Directory.EnumerateFiles(went, "*.trashinfo")
             .Any(r => File.ReadAllText(r).Contains($"\nPath={Path.GetFileName(folder)}/docs\n", StringComparison.Ordinal));
+    }
+
+    [AvaloniaFact]
+    public async Task LinuxCrossDiskDeleteUndoAndRedoStayResponsiveAndCanBeStoppedAndRetried()
+    {
+        OtherDrive.Needed();
+        string folder = OtherDrive.Create("carry-");
+        string docs = Directory.CreateDirectory(Path.Combine(folder, "docs")).FullName;
+        string notes = Path.Combine(folder, "notes.txt");
+        File.WriteAllText(notes, "notes");
+        string guide = Path.Combine(docs, "guide.txt");
+        File.WriteAllText(guide, "guide");
+        Directory.CreateDirectory(OtherDrive.Trash);
+        using IDisposable another = FoldersUp.HeldByAnother(OtherDrive.Trash);
+        EditorWindow window = await OpenAsync(folder);
+        try
+        {
+            Trash.Folder = null;
+            FreedesktopTrash.Home = trash;
+            window.OpenSource(notes);
+            window.OpenSource(guide);
+            const string deleting = "Moving docs to the Trash: copying it to another disk…";
+            const string restoring = "Putting docs back from the Trash: copying it from another disk…";
+            const string stopped = "Stopped moving docs to the Trash: it stays where it was";
+            await CarryAsync(E.Delete, deleting, stop: true);
+            Assert.Equal(stopped, window.Explorer.Said);
+            Assert.Equal("guide", File.ReadAllText(guide));
+            Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(trash, "info")));
+            Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(trash, "files")));
+            FocusRows();
+            Assert.False(window.Actions.TryExecute(E.Undo));
+
+            await CarryAsync(E.Delete, deleting, stop: false);
+            Assert.False(Directory.Exists(docs));
+            string record = Assert.Single(Directory.EnumerateFiles(Path.Combine(trash, "info")));
+            Assert.Contains($"Path={docs}\n", File.ReadAllText(record), StringComparison.Ordinal);
+            await CarryAsync(E.Undo, restoring, stop: true);
+            Assert.Equal("Stopped putting docs back: it stays in the Trash", window.Explorer.Said);
+            Assert.False(Directory.Exists(docs));
+            Assert.True(File.Exists(record));
+            Assert.Equal("guide", File.ReadAllText(Path.Combine(trash, "files", "docs", "guide.txt")));
+
+            await CarryAsync(E.Undo, restoring, stop: false);
+            Assert.False(File.Exists(record));
+            Assert.Equal("guide", File.ReadAllText(guide));
+            await CarryAsync(E.Redo, deleting, stop: true);
+            Assert.Equal(stopped, window.Explorer.Said);
+            Assert.Equal("guide", File.ReadAllText(guide));
+            Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(trash, "info")));
+            await CarryAsync(E.Redo, deleting, stop: false);
+            Assert.False(Directory.Exists(docs));
+            Assert.Single(Directory.EnumerateFiles(Path.Combine(trash, "info")));
+        }
+        finally
+        {
+            MadeFolders.BeforeCarryAsync = null;
+            window.Close();
+            FreedesktopTrash.Home = null;
+            OtherDrive.Forget(folder);
+        }
+
+        void FocusRows()
+        {
+            Choose(window, "notes.txt");
+            window.Explorer.FocusRows();
+        }
+
+        async Task CarryAsync(string action, string stage, bool stop)
+        {
+            TaskCompletionSource<bool> reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            MadeFolders.BeforeCarryAsync = cancel =>
+            {
+                reached.SetResult(Dispatcher.UIThread.CheckAccess());
+                return release.Task.WaitAsync(cancel);
+            };
+            Task<bool>? deletion = null;
+            try
+            {
+                FocusRows();
+                if (action == E.Delete)
+                {
+                    deletion = window.DeleteAsync(stop ? [docs, notes] : [docs]);
+                }
+                else
+                {
+                    Assert.True(window.Actions.TryExecute(action));
+                }
+                Assert.False(await Wait.ForTaskAsync(reached.Task, TimeSpan.FromSeconds(10)));
+                Assert.Equal(stage, window.StatusText);
+                Assert.Null(window.FindOpenDocument(guide));
+                Assert.False(window.Actions.TryExecute(E.Undo));
+                Assert.False(window.Actions.TryExecute(E.Redo));
+                Assert.False(await window.DeleteAsync([notes]));
+                window.Editor.Focus();
+                window.Editor.Selections = SelectionSet.Single(0);
+                string before = window.Editor.Document.Snapshot.ToString();
+                window.KeyTextInput("a");
+                Assert.Equal("a" + before, window.Editor.Document.Snapshot.ToString());
+                Assert.True(window.Actions.TryExecute(EditorActions.SaveSource));
+                if (stop)
+                {
+                    Assert.True(window.Actions.TryExecute(A.Stop));
+                }
+            }
+            finally
+            {
+                release.TrySetResult();
+                await Wait.UntilAsync(() => window.Actions.Registry.Work.Of(MadeFolders.Carrying) is null);
+            }
+            if (deletion is not null)
+            {
+                Assert.Equal(!stop, await deletion);
+            }
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LeavingTheWorkspaceStopsACrossDiskDeleteBeforeTheNextItem(bool close)
+    {
+        OtherDrive.Needed();
+        EditorWindow window = await OpenAsync();
+        string bin = OtherDrive.Create("bin-");
+        TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            Trash.Folder = bin;
+            MadeFolders.BeforeCarryAsync = cancel => release.Task.WaitAsync(cancel);
+            string docs = Path.Combine(root, "docs");
+            string readme = Path.Combine(root, "README.md");
+            Task<bool> deleting = window.DeleteAsync([docs, readme]);
+            Assert.False(deleting.IsCompleted);
+            if (close)
+            {
+                window.Close();
+                await Wait.UntilAsync(() => !window.IsVisible);
+            }
+            else
+            {
+                await window.OpenWorkspaceAsync(TestFolders.Create(), TestContext.Current.CancellationToken);
+            }
+            Assert.False(await Wait.ForTaskAsync(deleting, TimeSpan.FromSeconds(10)));
+            Assert.Equal("# guide", File.ReadAllText(Path.Combine(docs, "guide.md")));
+            Assert.True(File.Exists(readme));
+            Assert.Empty(Directory.EnumerateFileSystemEntries(bin));
+            Assert.Null(window.Actions.Registry.Work.Of(MadeFolders.Carrying));
+            Assert.DoesNotContain("docs", window.Explorer.Said ?? string.Empty, StringComparison.Ordinal);
+        }
+        finally
+        {
+            MadeFolders.BeforeCarryAsync = null;
+            release.TrySetResult();
+            if (window.IsVisible) window.Close();
+            Trash.Folder = trash;
+            TestFolders.Delete(bin);
+        }
+    }
+
+    [Fact]
+    public void StoppedFolderCarryRestoresTheWholeSourceAndRemovesItsTemporaryName()
+    {
+        string docs = Path.Combine(root, "docs");
+        string target = Path.Combine(trash, "docs");
+        string[] before = Directory.GetFileSystemEntries(root).Order().ToArray();
+        Assert.ThrowsAny<OperationCanceledException>(() => FolderMoves.Carry(docs, target, new CancellationToken(canceled: true)));
+        Assert.Equal(before, Directory.GetFileSystemEntries(root).Order());
+        Assert.Equal("# guide", File.ReadAllText(Path.Combine(docs, "guide.md")));
+        Assert.False(Path.Exists(target));
     }
 
     [AvaloniaFact]

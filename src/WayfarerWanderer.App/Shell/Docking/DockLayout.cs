@@ -1,4 +1,4 @@
-// From Passenger 213a9ba5 src/Passenger.App/Docking/DockLayout.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger b924b7597 src/Passenger.App/Docking/DockLayout.cs, MIT (notices/Passenger/LICENSE).
 using System.Text.Json.Nodes;
 using WayfarerWanderer.App.Shell.State;
 
@@ -77,4 +77,15 @@ public sealed record DockedWindow(ToolAnchor Anchor, int Order, bool Shown)
 
     /// <summary>Closed off its stripe, until it is opened again.</summary>
     public bool Closed { get; init; }
+
+    /// <summary>Put where it stands by hand, so no theme's default moves it (<see cref="ToolWindow.PlacedByHand"/>); null as
+    /// an earlier version kept it, which did not say.</summary>
+    public bool? PlacedByHand { get; init; }
+
+    /// <summary>Opened or hidden by hand (<see cref="ToolWindow.OpenedByHand"/>); null as an earlier version kept it.</summary>
+    public bool? OpenedByHand { get; init; }
+
+    /// <summary>Closed off its stripe or put back by hand (<see cref="ToolWindow.ClosedByHand"/>); null as an earlier version
+    /// kept it.</summary>
+    public bool? ClosedByHand { get; init; }
 }

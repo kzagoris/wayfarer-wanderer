@@ -1,4 +1,4 @@
-// From Passenger ebfb2ddc src/Passenger.App/FreedesktopTrash.cs, MIT (notices/Passenger/LICENSE): with the Trash's names,
+// From Passenger 873631443 src/Passenger.App/FreedesktopTrash.cs, MIT (notices/Passenger/LICENSE): with the Trash's names,
 // which upstream keeps in Passenger.Workspace's IgnoredFolders, and the one question whether a path is in a drive's Trash,
 // asked at a mount's top alone where upstream passes over the names wherever they are. An administrator's .Trash is taken
 // only where root or the person owns it, which upstream does not ask.
@@ -38,6 +38,23 @@ public static class FreedesktopTrash
     [SupportedOSPlatform("linux")]
     public static Trashed Move(string path)
     {
+        Trashed claimed = Claimed(path);
+        try
+        {
+            Trash.MoveTo(claimed.From, claimed.At);
+        }
+        catch (Exception refused) when (refused is IOException or UnauthorizedAccessException)
+        {
+            File.Delete(claimed.Record!);
+            throw;
+        }
+        return claimed with { From = path };
+    }
+
+    /// <summary>Reserves the name and writes its record before the move. Resolve only the parent, so a link moves as itself.</summary>
+    [SupportedOSPlatform("linux")]
+    internal static Trashed Claimed(string path)
+    {
         string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
         string home = Home ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Trash");
         string[] mounts = Environment.GetLogicalDrives();
@@ -57,16 +74,7 @@ public static class FreedesktopTrash
             }
         }
         (string target, string record) = claimed ?? Claimed(Make(home), Path.GetFileName(full), full);
-        try
-        {
-            Trash.MoveTo(item, target);
-        }
-        catch (Exception refused) when (refused is IOException or UnauthorizedAccessException)
-        {
-            File.Delete(record);
-            throw;
-        }
-        return new Trashed(path, target, record);
+        return new Trashed(item, target, record);
     }
 
     /// <summary>Whether a folder a walk or a listing meets is a drive's Trash: .Trash or the person's own .Trash-UID at a

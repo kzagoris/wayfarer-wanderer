@@ -1,4 +1,4 @@
-// From Passenger 8a1df7e4 src/Passenger.App/PlainTextView.cs, MIT (notices/Passenger/LICENSE): it answers when it closes,
+// From Passenger 87363144 src/Passenger.App/PlainTextView.cs, MIT (notices/Passenger/LICENSE): it answers when it closes,
 // as Wayfarer's popups do (IAnswers), and takes Escape itself.
 using Avalonia;
 using Avalonia.Automation;
@@ -34,7 +34,7 @@ public sealed class PlainTextView : UserControl, IAnswers<object?>
             IsReadOnly = true,
             ReadOnlyWhy = Refusals.OnlyToRead,
             LineCommentPrefix = null,
-            ShowLineNumbers = false,
+            LineNumbers = LineNumbering.Off,
             ShowErrorStripe = false,
             SoftWrap = true,
             FontSize = TypeRamp.Code,

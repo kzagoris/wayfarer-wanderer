@@ -1,5 +1,6 @@
 // From Passenger 8a1df7e4 src/Passenger.App/Theme/Themes.cs, MIT (notices/Passenger/LICENSE): C#'s brace levels cut; the
 // own theme named for Wayfarer (OwnName, UseChoice), and the application taken in hand where the one laid in is gone.
+// From b924b7597: retain the previous layout until the chosen theme is ready.
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
@@ -132,8 +133,10 @@ public static class Themes
         }
     }
 
-    /// <summary>The default layout the theme in force gives, or null for Passenger's own.</summary>
+    /// <summary>The chosen theme's default layout, or the previous layout until that theme is available.</summary>
     public static ThemeLayout? Layout { get; private set; }
+
+    public static bool LaysChosen => Look is null || read.ContainsKey((false, Look));
 
     /// <summary>The theme in force gave another default layout.</summary>
     public static event EventHandler? LayoutChanged;
@@ -167,7 +170,7 @@ public static class Themes
     /// it names again.</summary>
     public static void Wear(Application app, ThemeFile? theme, ThemeFile? scheme)
     {
-        Lay(app, theme, scheme, _ => null, _ => null);
+        Lay(app, theme, scheme, _ => null, _ => null, theme?.Layout);
         applied = false;
     }
 
@@ -230,7 +233,9 @@ public static class Themes
         Func<string, byte[]?> icons = theme is null || wanted is not { From: { } iconSource } iconShown ? _ => null
             : iconSource == ThemeSource.BuiltIn ? path => BuiltInThemes.Asset(false, iconShown.Name, path)
             : path => KeptThemes.Asset(iconSource, false, iconShown.Name, path);
-        Lay(app, theme, scheme, backgrounds, icons);
+        // High contrast replaces the colours, but the chosen theme still determines the dock layout.
+        ThemeFile? arranged = InHighContrast ? Look is { } chosen ? Kept(false, chosen) ?? Fetched(false, chosen) : null : theme;
+        Lay(app, theme, scheme, backgrounds, icons, LaysChosen ? arranged?.Layout : Layout);
         Say();
     }
 
@@ -363,7 +368,7 @@ public static class Themes
 
     internal static int BraceLevels { get; private set; } = 3;
 
-    private static void Lay(Application app, ThemeFile? theme, ThemeFile? scheme, Func<string, byte[]?> backgrounds, Func<string, byte[]?> icons)
+    private static void Lay(Application app, ThemeFile? theme, ThemeFile? scheme, Func<string, byte[]?> backgrounds, Func<string, byte[]?> icons, ThemeLayout? layout)
     {
         BraceLevels = 3;
         while (BraceLevels < 6)
@@ -412,9 +417,9 @@ public static class Themes
             Fonts = fonts;
             FontsChanged?.Invoke(null, EventArgs.Empty);
         }
-        if (!ReferenceEquals(theme?.Layout, Layout))
+        if (!ReferenceEquals(layout, Layout))
         {
-            Layout = theme?.Layout;
+            Layout = layout;
             LayoutChanged?.Invoke(null, EventArgs.Empty);
         }
     }

@@ -75,7 +75,11 @@ public sealed partial class WayfarerTools
         CancellationToken cancel = default) => OnUi(cancel, async () =>
     {
         (SearchQuery query, SearchScope asked) = await BuildSearchAsync(text, matchCase, wholeWords, regex, scope, module, project, directory, recursive, mask, cancel);
-        (FilesFound found, IReadOnlyList<string> unreached) = Reached(await window.SearchFilesAsync(query, asked, cancel, int.MaxValue), changes: true);
+        (FilesFound found, IReadOnlyList<string> unreached) = Reached(await window.SearchFilesAsync(query, asked, cancel, FileSearch.ReplacementProbe), changes: true);
+        if (found.CutShort)
+        {
+            return FileSearch.TooManyReplacements;
+        }
         string? outside = unreached.Count == 0 ? null : $"not replaced (outside open folder): {string.Join(", ", unreached.Select(Relative))}";
         IReadOnlyList<SearchMatch> replaceable = found.Replaceable;
         if (replaceable.Count == 0)

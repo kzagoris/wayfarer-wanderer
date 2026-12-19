@@ -1,4 +1,4 @@
-// From Passenger 8a1df7e4 src/Passenger.App/ConfirmDialog.cs, MIT (notices/Passenger/LICENSE): the agents' input cut.
+// From Passenger 87363144 src/Passenger.App/ConfirmDialog.cs, MIT (notices/Passenger/LICENSE): the agents' input cut.
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -13,17 +13,28 @@ namespace WayfarerWanderer.App.Shell;
 public sealed class ConfirmDialog : IdeWindow
 {
     private readonly Button confirm;
+    private readonly Button cancel;
     private readonly CheckBox? notAgain;
 
-    public ConfirmDialog(string title, string text, string yes, string no = "Cancel", Control? detail = null, bool offersNotAgain = false)
+    public ConfirmDialog(string title, string text, string yes, string no = "Cancel", Control? detail = null, bool offersNotAgain = false, bool lasting = true)
     {
         Text = text;
         confirm = DialogFooter.Default(yes);
-        confirm.AddHandler(InputElement.KeyDownEvent, (_, e) =>
+        cancel = DialogFooter.Cancel(() => Answer(false), no);
+        confirm.IsDefault = !lasting;
+        cancel.IsDefault = lasting;
+        confirm.Classes.Set(StyleClasses.Primary, !lasting);
+        cancel.Classes.Set(StyleClasses.Primary, lasting);
+        // A focused button handles Enter even when another button is the default.
+        AddHandler(InputElement.KeyDownEvent, (_, e) =>
         {
-            if (!EnterAgrees && e.Key == Key.Enter)
+            if (e.Key == Key.Enter && !confirm.IsDefault)
             {
                 e.Handled = true;
+                if (cancel.IsDefault)
+                {
+                    Answer(false);
+                }
             }
         }, RoutingStrategies.Tunnel);
         confirm.Click += (_, _) => Answer(true);
@@ -35,7 +46,7 @@ public sealed class ConfirmDialog : IdeWindow
             AutomationProperties.SetLabeledBy(box, words);
         }
         DialogFooter.Question(this, title, [words, .. detail is null ? [] : new[] { detail }],
-            DialogFooter.Of(confirm, DialogFooter.Cancel(() => Answer(false), no)), notAgain);
+            DialogFooter.Of(confirm, cancel), notAgain);
     }
 
     /// <summary>What it asks, as its words say it.</summary>
@@ -49,7 +60,13 @@ public sealed class ConfirmDialog : IdeWindow
     public bool EnterAgrees
     {
         get => confirm.IsDefault;
-        init => confirm.IsDefault = value;
+        init
+        {
+            if (!value)
+            {
+                confirm.IsDefault = cancel.IsDefault = false;
+            }
+        }
     }
 
     /// <summary>Why an agent's input may not answer this question, or null when nothing beyond the dialog's own guard applies.</summary>

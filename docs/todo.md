@@ -2,6 +2,15 @@
 
 Work left for later, each with what it needs.
 
+## Passenger sync follow-ups (2026-12-19)
+
+- **Very large replacements.** Replace All in the UI and MCP refuses more than 100,000 matches before editing.
+  To lift that limit, collect counts per file and prepare replacements in bounded batches while preserving
+  the file-stamp checks, confirmation counts and Undo behavior.
+- **Stopped Trash moves.** Cancelling a Linux cross-disk copy restores the original folder. Clean tabs under
+  that folder close before copying so a save cannot recreate it. Restoring those tabs after cancellation
+  would need to respect intervening tab and workspace changes.
+
 ## Type Declaration, Base and Derived Symbols: what Item 4 left out (2026-12-18)
 
 - **Kotlin places with no source.** kotlin-lsp gives a JDK type as `jrt:///…/String.class`, and a library without a

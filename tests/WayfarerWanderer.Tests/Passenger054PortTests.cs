@@ -226,6 +226,14 @@ public sealed class Passenger054PortTests
             ActionButtons.Follow(window.Actions.Registry);
             Assert.True(button.IsEnabled);
             Assert.Null(ToolButtons.WhyGreyed(button));
+
+            using (window.Actions.Registry.Work.Begin("test.followRun", "Building"))
+            {
+                Assert.True(ActionButtons.IsWorking(button));
+                why = "The project has closed";
+            }
+            Assert.False(button.IsEnabled);
+            Assert.Equal(why, ToolButtons.WhyGreyed(button));
         }
         finally
         {

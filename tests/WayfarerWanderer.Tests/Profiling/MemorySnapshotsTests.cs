@@ -271,9 +271,10 @@ public sealed class MemorySnapshotsTests : IDisposable
         {
             if (asked == HeapReferencePolicy.IncludeWeakSoftPhantomFinalizer)
             {
+                // The wait handle can wake before cancellation callbacks run. Report what the worker observed.
+                WaitHandle cancellation = cancel.WaitHandle;
                 startedIncludeWeak.TrySetResult();
-                using CancellationTokenRegistration reg = cancel.Register(() => cancelledIncludeWeak.TrySetResult(true));
-                cancel.WaitHandle.WaitOne();
+                cancelledIncludeWeak.TrySetResult(cancellation.WaitOne(TimeSpan.FromSeconds(30)));
                 cancel.ThrowIfCancellationRequested();
             }
             return snap.ComputePolicy(asked, cancel);
@@ -288,7 +289,7 @@ public sealed class MemorySnapshotsTests : IDisposable
 
             // Start switching to IncludeWeak (blocks on worker), then immediately reverse back to StrongOnly.
             Task includeWeakTask = view.UseAsync(HeapReferencePolicy.IncludeWeakSoftPhantomFinalizer);
-            await startedIncludeWeak.Task.WaitAsync(Cancel);
+            await startedIncludeWeak.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
             await view.UseAsync(HeapReferencePolicy.StrongOnly);
             bool wasCancelled = await cancelledIncludeWeak.Task.WaitAsync(Cancel);
             await includeWeakTask;

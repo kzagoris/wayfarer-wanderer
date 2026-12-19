@@ -14,6 +14,17 @@ namespace WayfarerWanderer.Tests;
 public sealed class EditorSettingsTests
 {
     [AvaloniaFact]
+    public async Task AnOpenDocumentRefusesAnEditFromAWorkerBeforeChangingItsText()
+    {
+        TextDocument text = new("unchanged");
+        _ = new App.Shell.Workspace.OpenDocument("notes.txt", text, new FileText("unchanged", System.Text.Encoding.UTF8, false));
+        TextSnapshot before = text.Snapshot;
+        await Assert.ThrowsAsync<OffThreadChangeException>(() => Task.Run(() =>
+            text.Edit([new TextEdit(0, 0, "unexpected")], SelectionSet.Single(0), SelectionSet.Single(0)), TestContext.Current.CancellationToken));
+        Assert.Same(before, text.Snapshot);
+    }
+
+    [AvaloniaFact]
     public async Task TheEditorFollowsSettingsEditorPageAndEachFileKeepsItsOwnWrap()
     {
         string root = TestFolders.Create("wayfarer-editor-settings-");
@@ -34,7 +45,7 @@ public sealed class EditorSettingsTests
             Dispatcher.UIThread.RunJobs();
             Assert.Equal(17, window.Editor.FontSize);
             Assert.Equal(1.5, window.Editor.LineSpacing);
-            Assert.False(window.Editor.ShowLineNumbers);
+            Assert.Equal(Passenger.Editor.LineNumbering.Off, window.Editor.LineNumbers);
             Assert.False(window.Editor.RainbowBraces);
             Assert.True(window.Editor.Ligatures);
             Assert.False(window.Editor.ClosesTags);

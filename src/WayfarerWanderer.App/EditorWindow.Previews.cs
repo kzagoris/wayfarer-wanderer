@@ -1,4 +1,4 @@
-// From Passenger 914d39e52 src/Passenger.App/MainWindow.MarkdownPreview.cs and MainWindow.Preview.cs, MIT
+// From Passenger 87363144 src/Passenger.App/MainWindow.MarkdownPreview.cs and MainWindow.Preview.cs, MIT
 // (notices/Passenger/LICENSE): English literals; the previews laid out by the designers' layout (DesignerLayout, the preview
 // beside the editor or alone in its place), one preview of each kind for the window (Wayfarer's resting splits show their
 // code), the layouts on segments of the tab strip; no split turned under the editor, and no XAML or form previews.
@@ -88,7 +88,7 @@ public sealed partial class EditorWindow
         {
             designerLayout.AddPreview(preview);
             preview.WebLinkClicked += (_, link) => IdeErrors.Observe(Launcher.LaunchUriAsync(link));
-            preview.FileLinkClicked += (_, path) => OpenLinkedFile(path);
+            preview.FileLinkClicked += (_, path) => IdeErrors.Observe(OpenLinkedFileAsync(path));
         }
         // The Markdown preview follows the editor's scroll (its top line at the preview's top), and the editor
         // follows the preview's scroll back, each guarded while the other is being moved.
@@ -273,13 +273,46 @@ public sealed partial class EditorWindow
     }
 
     /// <summary>A file a preview's link names, opened in the editor; one not there said in the status bar.</summary>
-    private void OpenLinkedFile(string path)
+    private async Task OpenLinkedFileAsync(string path)
     {
-        if (File.Exists(path))
+        int click = ++previewLink;
+        int workspace = workspaceRequest;
+        string? source = SourcePath;
+        string? folder = Session?.Root;
+        CancellationToken lifetime = semanticLifetime.Token;
+        (string? target, bool directory) = await BackgroundWork.Run(() =>
+        {
+            if (lifetime.IsCancellationRequested || !FoundPaths.Askable(path))
+            {
+                return ((string?)null, false);
+            }
+            string canonical = PathNames.Canonical(path);
+            if (folder is not null && !PathNames.Within(canonical, PathNames.Canonical(folder)))
+            {
+                return (null, false);
+            }
+            return File.Exists(canonical) ? (canonical, false)
+                : folder is not null && Directory.Exists(canonical) ? (canonical, true) : (null, false);
+        });
+        if (click != previewLink || workspace != workspaceRequest || closing || lifetime.IsCancellationRequested
+            || SourcePath != source || folder != Session?.Root)
+        {
+            return;
+        }
+        if (directory)
+        {
+            ToolDock.Show(ToolWindowIds.Explorer);
+            ToolDock.UpdateLayout();
+            if (Explorer.Locate(target!))
+            {
+                return;
+            }
+        }
+        else if (target is not null)
         {
             try
             {
-                OpenSource(path);
+                OpenSource(target);
             }
             catch (InvalidDataException)
             {
@@ -289,10 +322,10 @@ public sealed partial class EditorWindow
             {
                 StatusText = $"{Path.GetFileName(path)} could not be opened: {error.Message}";
             }
+            return;
         }
-        else
-        {
-            StatusText = $"{(Session?.Root is { } root ? Path.GetRelativePath(root, path) : path)} is not there";
-        }
+        StatusText = $"{(folder is null ? path : Path.GetRelativePath(folder, path))} is not there";
     }
+
+    private int previewLink;
 }

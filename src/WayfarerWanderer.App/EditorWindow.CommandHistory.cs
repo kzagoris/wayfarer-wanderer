@@ -89,7 +89,7 @@ public sealed partial class EditorWindow
             }
             return;
         }
-        if (!await ConfirmAsync(verb, Question(command, redo), verb))
+        if (!await ConfirmAsync(verb, Question(command, redo), verb, lasting: false))
         {
             if (left)
             {

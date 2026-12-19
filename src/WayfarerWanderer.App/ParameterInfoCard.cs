@@ -29,6 +29,11 @@ public sealed class ParameterInfoCard
     private int shownActive = -1;
     private bool manualOverload;
     private int anchorOffset;
+    private double? completionTop;
+    private TextBlock? chosenRow;
+
+    // Limit both visual creation and the distance between the signature being read and the caret.
+    private const int MostRows = 7;
 
     public ParameterInfoCard(CodeEditor editor)
     {
@@ -51,7 +56,7 @@ public sealed class ParameterInfoCard
     public Border Frame => frame;
 
     /// <summary>What the card says, a line a part: for tests.</summary>
-    public string Text => IsOpen ? string.Join('\n', parts.Children.OfType<TextBlock>().Select(Plain)) : string.Empty;
+    public string Text => IsOpen ? string.Join('\n', parts.Children.OfType<Border>().Select(b => Plain((TextBlock)b.Child!)).Concat(parts.Children.OfType<TextBlock>().Select(Plain))) : string.Empty;
 
     /// <summary>Every overload's label the server answered with.</summary>
     public IReadOnlyList<string> Signatures => [.. signatures.Select(s => s.Label)];
@@ -73,7 +78,7 @@ public sealed class ParameterInfoCard
 
     /// <summary>The bold run's words in the chosen overload: the active parameter as it is drawn.</summary>
     public string? BoldParameterText =>
-        parts.Children.OfType<TextBlock>().ElementAtOrDefault(Math.Clamp(chosen, 0, Math.Max(0, signatures.Count - 1))) is { } row
+        chosenRow is { } row
         && signatures.Count > 0
             ? row.Inlines?.OfType<Run>().FirstOrDefault(run => run.FontWeight == FontWeight.Bold)?.Text
             : null;
@@ -83,7 +88,7 @@ public sealed class ParameterInfoCard
 
     /// <summary>Shows a <c>textDocument/signatureHelp</c> answer anchored at <paramref name="caretOffset"/>,
     /// the overload stepped to kept chosen while the call's overloads are the same.</summary>
-    public void Show(JsonElement help, int caretOffset, bool keepChosen = true)
+    public void Show(JsonElement help, int caretOffset, bool keepChosen = true, double? completionTop = null)
     {
         List<Signature> parsed = Parse(help, out int activeSignature, out int activeParameter);
         if (parsed.Count == 0)
@@ -103,8 +108,8 @@ public sealed class ParameterInfoCard
         {
             manualOverload = false;
         }
+        this.completionTop = completionTop;
         anchorOffset = caretOffset;
-        Render();
         Place();
     }
 
@@ -118,7 +123,6 @@ public sealed class ParameterInfoCard
         }
         chosen = ((chosen + by) % signatures.Count + signatures.Count) % signatures.Count;
         manualOverload = true;
-        Render();
         Place();
     }
 
@@ -126,7 +130,7 @@ public sealed class ParameterInfoCard
     public void PlaceAt(int caretOffset)
     {
         anchorOffset = caretOffset;
-        if (IsOpen)
+        if (signatures.Count > 0)
         {
             Place();
         }
@@ -136,6 +140,7 @@ public sealed class ParameterInfoCard
     {
         frame.IsVisible = false;
         parts.Children.Clear();
+        chosenRow = null;
         signatures = [];
         chosen = 0;
         shownActive = -1;
@@ -143,10 +148,20 @@ public sealed class ParameterInfoCard
         (frame.Parent as Panel)?.Children.Remove(frame);
     }
 
-    private void Render()
+    internal void FollowCompletion(double? top)
+    {
+        completionTop = top;
+        if (signatures.Count > 0)
+        {
+            Place();
+        }
+    }
+
+    private void Render(int count, bool showCount)
     {
         parts.Children.Clear();
-        for (int i = 0; i < signatures.Count; i++)
+        int first = Math.Clamp(chosen - count / 2, 0, signatures.Count - count);
+        for (int i = first; i < first + count; i++)
         {
             Signature signature = signatures[i];
             int active = signature.OwnActive ?? shownActive;
@@ -169,13 +184,18 @@ public sealed class ParameterInfoCard
             {
                 row.Text = signature.Label;
             }
-            if (i == chosen && Tokens.Find(row, TokenKeys.RowSelected) is { } brush)
+            row.TextTrimming = TextTrimming.CharacterEllipsis;
+            Border item = new() { Child = row, BorderThickness = new Thickness(3, 0, 0, 0), Padding = new Thickness(Gaps.Small, 1) };
+            if (i == chosen)
             {
-                row.Background = brush;
+                chosenRow = row;
+                item.Bind(Border.BorderBrushProperty, item.GetResourceObservable(TokenKeys.ChosenMark));
+                item.Bind(Border.BackgroundProperty, item.GetResourceObservable(TokenKeys.RowSelected));
+                row.Bind(TextBlock.ForegroundProperty, row.GetResourceObservable(TokenKeys.Text));
             }
-            parts.Children.Add(row);
+            parts.Children.Add(item);
         }
-        if (signatures.Count > 1)
+        if (showCount && signatures.Count > 1)
         {
             parts.Children.Add(new TextBlock
             {
@@ -189,7 +209,7 @@ public sealed class ParameterInfoCard
     /// inside the editor.</summary>
     private void Place()
     {
-        if (parts.Children.Count == 0 || OverlayLayer.GetOverlayLayer(editor) is not { } layer)
+        if (signatures.Count == 0 || OverlayLayer.GetOverlayLayer(editor) is not { } layer)
         {
             return;
         }
@@ -208,12 +228,28 @@ public sealed class ParameterInfoCard
             return;
         }
         double scale = InterfaceScale.Overlaid(frame);
-        frame.Measure(Size.Infinity);
-        Size size = frame.DesiredSize * scale;
         Size room = TopLevel.GetTopLevel(editor)?.ClientSize ?? layer.Bounds.Size;
-        Canvas.SetLeft(frame, Math.Max(0, Math.Min(below.X, Math.Max(0, room.Width - size.Width))));
-        double aboveY = top.Y - size.Height - Gaps.Hair;
-        Canvas.SetTop(frame, aboveY < 0 ? Math.Min(below.Y, Math.Max(0, room.Height - size.Height)) : aboveY);
+        double above = top.Y - Gaps.Hair;
+        double under = room.Height - below.Y;
+        // Never occupy the list's side of the line. Reduce to the selected signature before waiting.
+        bool? useAbove = completionTop is double y ? y >= top.Y : null;
+        frame.MaxWidth = Math.Min(PopupFrame.Medium, room.Width / scale);
+        for (int count = Math.Min(signatures.Count, MostRows); count >= 0; count--)
+        {
+            Render(Math.Max(1, count), showCount: count > 0);
+            // The overlay has not run another layout pass since the previous row count.
+            frame.InvalidateMeasure();
+            frame.Measure(Size.Infinity);
+            Size size = frame.DesiredSize * scale;
+            bool over = useAbove ?? size.Height <= above;
+            if (size.Height <= (over ? above : under))
+            {
+                Canvas.SetLeft(frame, Math.Clamp(below.X, 0, Math.Max(0, room.Width - size.Width)));
+                Canvas.SetTop(frame, over ? above - size.Height : below.Y);
+                return;
+            }
+        }
+        frame.IsVisible = false;
     }
 
     private (int Start, int End, string Text)? ActiveParameterSegment() =>

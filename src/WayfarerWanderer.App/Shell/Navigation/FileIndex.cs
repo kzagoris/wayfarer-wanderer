@@ -1,3 +1,4 @@
+// From Passenger 873631443 src/Passenger.App/Workspace/FileIndex.cs, MIT (notices/Passenger/LICENSE), adapted for JVM source trees.
 using Passenger.Core;
 using Passenger.Text;
 
@@ -25,21 +26,22 @@ public sealed class FileIndex
         "build", "target", "out", "bin",
     };
 
-    private static bool IsUnderSourceTree(string root, string folder)
+    private static bool Skipped(string name, bool source) => AlwaysSkipped.Contains(name) || (!source && BuildOutputs.Contains(name));
+
+    /// <summary>How the project walk would reach an explicitly selected directory. An excluded directory
+    /// chosen by name is searched whole, including nested dependencies and build output.</summary>
+    internal static (bool Everything, bool Source) Scope(string root, string folder)
     {
-        string relative = Path.GetRelativePath(root, folder);
-        if (relative == ".")
+        bool source = false;
+        foreach (string part in PathNames.Below(folder, root).ToString().Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
         {
-            return false;
-        }
-        foreach (string part in relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (part.Equals("src", StringComparison.OrdinalIgnoreCase))
+            if (Skipped(part, source))
             {
-                return true;
+                return (true, source);
             }
+            source |= part.Equals("src", StringComparison.OrdinalIgnoreCase);
         }
-        return false;
+        return (false, source);
     }
 
     private readonly string[] files;
@@ -59,14 +61,17 @@ public sealed class FileIndex
     public IReadOnlyList<string> Files => files;
 
     /// <summary>The folder's files read now, on the calling thread.</summary>
-    public static FileIndex Of(string root, CancellationToken cancel = default)
+    public static FileIndex Of(string root, CancellationToken cancel = default) => new(root, [.. Walk(root, cancel)]);
+
+    /// <summary>Walk in index order without building fuzzy-search data for Find in Files.</summary>
+    internal static IEnumerable<string> Walk(string root, CancellationToken cancel, bool recursive = true, bool everything = false, bool source = false)
     {
-        List<string> found = [];
-        Stack<string> folders = new([root]);
-        while (folders.Count > 0 && found.Count < Limit)
+        int found = 0;
+        Stack<(string Folder, bool Source)> folders = new([(root, source)]);
+        while (folders.Count > 0 && found < Limit)
         {
             cancel.ThrowIfCancellationRequested();
-            string folder = folders.Pop();
+            (string folder, bool inSource) = folders.Pop();
             IEnumerable<FileSystemInfo> entries;
             try
             {
@@ -76,24 +81,25 @@ public sealed class FileIndex
             {
                 continue;
             }
-            List<string> under = [];
+            List<(string Folder, bool Source)> under = [];
             foreach (FileSystemInfo entry in entries)
             {
+                cancel.ThrowIfCancellationRequested();
                 if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
                 {
                     continue;
                 }
                 if (entry is DirectoryInfo)
                 {
-                    if (!AlwaysSkipped.Contains(entry.Name) && !FreedesktopTrash.IsDriveTrash(entry.FullName)
-                        && (!BuildOutputs.Contains(entry.Name) || IsUnderSourceTree(root, folder)))
+                    if (recursive && !FreedesktopTrash.IsDriveTrash(entry.FullName) && (everything || !Skipped(entry.Name, inSource)))
                     {
-                        under.Add(entry.FullName);
+                        under.Add((entry.FullName, inSource || entry.Name.Equals("src", StringComparison.OrdinalIgnoreCase)));
                     }
                 }
-                else if (found.Count < Limit)
+                else if (found < Limit)
                 {
-                    found.Add(Path.GetRelativePath(root, entry.FullName));
+                    found++;
+                    yield return Path.GetRelativePath(root, entry.FullName);
                 }
             }
             // Walked in name order: the stack takes the last pushed first.
@@ -102,7 +108,6 @@ public sealed class FileIndex
                 folders.Push(under[i]);
             }
         }
-        return new FileIndex(root, [.. found]);
     }
 
     /// <summary>The best matches for a query, best first, as paths from <see cref="Root"/>.</summary>

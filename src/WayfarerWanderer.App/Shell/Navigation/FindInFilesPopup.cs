@@ -1,8 +1,9 @@
-// From Passenger 72f86ac4 src/Passenger.App/Navigation/FindInFilesPopup.cs, MIT (notices/Passenger/LICENSE), without
+// From Passenger 873631443 src/Passenger.App/Navigation/FindInFilesPopup.cs, MIT (notices/Passenger/LICENSE), without
 // the Find window's button and key (Wayfarer's Find tool window takes its results instead), the projects' labels
 // (its scope is a module) and the replace boxes shared with the editor's find bar.
 using Avalonia;
 using Avalonia.Automation;
+using Avalonia.Collections;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Controls.Primitives;
@@ -47,7 +48,7 @@ public sealed class FindInFilesPopup : UserControl, IAnswers<SearchMatch?>
     /// <summary>The key that turns the file mask on and off, its field taking the keys as it turns on.</summary>
     private static readonly Keystroke MaskKey = new(Key.K, KeyModifiers.Alt);
 
-    private readonly Func<SearchQuery, SearchScope, CancellationToken, Task<FilesFound>> search;
+    private readonly Func<SearchQuery, SearchScope, Action<IReadOnlyList<SearchMatch>>, CancellationToken, Task<FilesFound>> search;
     private readonly Func<string, TextSnapshot?> textOf;
     private readonly TextBox query;
     private readonly TextBox? replacement;
@@ -75,7 +76,9 @@ public sealed class FindInFilesPopup : UserControl, IAnswers<SearchMatch?>
     private SearchScopeKind kind;
     private CancellationTokenSource? asking;
     private FilesFound found = FilesFound.None;
-    private IReadOnlyList<SearchLine> lines = [];
+    private AvaloniaList<SearchLine> lines = [];
+    private readonly Debounce counting;
+    private long countedAt;
 
     /// <summary>The query and scope the matches shown were found for.</summary>
     private (SearchQuery Query, SearchScope Scope)? shownFor;
@@ -83,7 +86,7 @@ public sealed class FindInFilesPopup : UserControl, IAnswers<SearchMatch?>
     private Task? searching;
 
     /// <param name="ligatures">Settings' Enable ligatures, which the matched lines and the preview follow.</param>
-    public FindInFilesPopup(Func<SearchQuery, SearchScope, CancellationToken, Task<FilesFound>> search, Func<string, TextSnapshot?> textOf,
+    public FindInFilesPopup(Func<SearchQuery, SearchScope, Action<IReadOnlyList<SearchMatch>>, CancellationToken, Task<FilesFound>> search, Func<string, TextSnapshot?> textOf,
         bool replace, string? initial, FindChoices choices, bool ligatures)
     {
         this.search = search;
@@ -184,6 +187,11 @@ public sealed class FindInFilesPopup : UserControl, IAnswers<SearchMatch?>
             Child = new StackPanel { Children = { top, results, previewFrame } },
         };
         typing = new Debounce(Pause, () => searching = Refresh());
+        counting = new Debounce(Pause, () =>
+        {
+            ShowCount();
+            return Task.CompletedTask;
+        });
         query.TextChanged += (_, _) => Retype();
         foreach (ToggleButton option in new[] { matchCase, words, regex })
         {
@@ -413,6 +421,7 @@ public sealed class FindInFilesPopup : UserControl, IAnswers<SearchMatch?>
     {
         base.OnDetachedFromVisualTree(e);
         typing.Stop();
+        counting.Stop();
         asking?.Cancel();
         (preview.Highlighter as IDisposable)?.Dispose();
     }
@@ -488,7 +497,8 @@ public sealed class FindInFilesPopup : UserControl, IAnswers<SearchMatch?>
         Show(FilesFound.None, "Searching…", null);
         try
         {
-            FilesFound searched = await search(asked, where, cancel.Token);
+            Arrivals arrivals = new(this, cancel);
+            FilesFound searched = await search(asked, where, arrivals.Came, cancel.Token);
             if (cancel.IsCancellationRequested)
             {
                 return;
@@ -500,16 +510,113 @@ public sealed class FindInFilesPopup : UserControl, IAnswers<SearchMatch?>
         }
     }
 
+    /// <summary>The matches a search under way has found so far, the rows for their lines added in their order beneath
+    /// those shown, the first chosen as it comes; nothing once another search began or this one's end is shown.</summary>
+    private void TakeIn(Arrivals arrivals)
+    {
+        List<SearchMatch> come = arrivals.Take();
+        if (arrivals.Search != asking || arrivals.Search.IsCancellationRequested || shownFor is not null || come.Count == 0)
+        {
+            return;
+        }
+        Add(SearchLine.Of(come));
+        if (counting.IsWaiting)
+        {
+            return;
+        }
+        if (countedAt == 0 || System.Diagnostics.Stopwatch.GetElapsedTime(countedAt) >= Pause)
+        {
+            ShowCount();
+        }
+        else
+        {
+            counting.Restart();
+        }
+    }
+
+    /// <summary>While a search goes on, how many matches in how many files it has listed, said as its end says them, a few
+    /// times a second at most; nothing once its end is shown.</summary>
+    private void ShowCount()
+    {
+        if (shownFor is not null || lines.Count == 0 || asking is not { IsCancellationRequested: false })
+        {
+            return;
+        }
+        countedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+        int matches = lines.Sum(line => line.Matches.Count);
+        int files = lines.Select(line => line.Path).Distinct(PathNames.Comparer).Count();
+        status.Text = $"Searching… {Plural.Of(matches, "match", "matches")} in {Plural.Of(files, "file")}";
+    }
+
     private void Show(FilesFound shown, string said, (SearchQuery Query, SearchScope Scope)? of)
     {
+        counting.Stop();
+        countedAt = 0;
         found = shown;
         shownFor = of;
-        lines = SearchLine.Of(shown.Matches);
-        results.ItemsSource = lines;
-        results.SelectedIndex = lines.Count > 0 ? 0 : -1;
+        if (of is null || shown.Matches.Count == 0)
+        {
+            lines = [];
+            results.ItemsSource = lines;
+            ShowPreview();
+        }
+        else
+        {
+            // Progress is a prefix of whole files. Keep the chosen row and append any final batch
+            // that the dispatcher has not picked up yet.
+            Add(SearchLine.Of(shown.Matches).Skip(lines.Count));
+        }
         status.Text = said;
-        ShowPreview();
     }
+
+    private void Add(IEnumerable<SearchLine> more)
+    {
+        bool first = lines.Count == 0;
+        lines.AddRange(more);
+        if (first && lines.Count > 0)
+        {
+            results.SelectedIndex = 0;
+        }
+    }
+
+    /// <summary>The matches a search under way tells of, on its workers' threads in turn, which the window takes in a
+    /// batch at a time as it gets to them.</summary>
+    private sealed class Arrivals(FindInFilesPopup popup, CancellationTokenSource search)
+    {
+        private readonly Lock gate = new();
+        private List<SearchMatch> come = [];
+        private bool posted;
+
+        public CancellationTokenSource Search => search;
+
+        public void Came(IReadOnlyList<SearchMatch> matches)
+        {
+            lock (gate)
+            {
+                come.AddRange(matches);
+                if (posted)
+                {
+                    return;
+                }
+                posted = true;
+            }
+            Dispatcher.UIThread.Post(() => popup.TakeIn(this));
+        }
+
+        public List<SearchMatch> Take()
+        {
+            lock (gate)
+            {
+                List<SearchMatch> taken = come;
+                come = [];
+                posted = false;
+                return taken;
+            }
+        }
+    }
+
+    /// <summary>The code under the rows: the chosen match's file, scrolled to it.</summary>
+    public CodeEditor Preview => preview;
 
     private void ShowPreview()
     {

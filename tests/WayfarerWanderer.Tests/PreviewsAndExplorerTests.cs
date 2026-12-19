@@ -81,9 +81,12 @@ public sealed class PreviewsAndExplorerTests : IDisposable
             Assert.Contains("Some words and a guide.", window.MarkdownPreview.Text, StringComparison.Ordinal);
             MarkdownText linked = window.MarkdownPreview.Blocks.Single(b => b.Links.Any());
             Assert.Equal("guide", linked.Links.Single().Words);
+            linked.Open(new Uri("docs/", UriKind.Relative));
+            await Wait.UntilAsync(() => window.Explorer.Selected?.Path == Path.Combine(root, "docs"));
+            Assert.Equal(readme, window.SourcePath);
             // A link to a file beside it opens that file.
             linked.Open(linked.Links.Single().Target);
-            Assert.Equal(Path.Combine(root, "docs", "guide.md"), window.SourcePath);
+            await Wait.UntilAsync(() => window.SourcePath == Path.Combine(root, "docs", "guide.md"));
             window.OpenSource(readme);
 
             // An edit is drawn once typing pauses.
@@ -643,7 +646,8 @@ public sealed class PreviewsAndExplorerTests : IDisposable
             await Wait.UntilAsync(() => window.MarkdownPreview.Drawn > 0 && window.MarkdownPreview.Blocks.Any());
             string guide = Path.Combine(root, "docs", "guide.md");
             window.OpenSource(guide);
-            Assert.Empty(window.MarkdownPreview.Blocks);
+            // The new page may already have finished. The old page's links must be gone either way.
+            Assert.DoesNotContain(window.MarkdownPreview.Blocks, block => block.Links.Any());
             await Wait.UntilAsync(() => window.MarkdownPreview.Text == "Guide");
 
             // A picture's address is read decoded; a link to a binary file is said, not a crash.
@@ -654,7 +658,7 @@ public sealed class PreviewsAndExplorerTests : IDisposable
             await Wait.UntilAsync(() => window.MarkdownPreview.Pictures.Any());
             MarkdownText linked = window.MarkdownPreview.Blocks.Single(b => b.Links.Any());
             linked.Open(linked.Links.Single().Target);
-            Assert.Equal("data.bin is not text, so it does not open in the editor", window.StatusText);
+            await Wait.UntilAsync(() => window.StatusText == "data.bin is not text, so it does not open in the editor");
             Assert.Equal(guide, window.SourcePath);
 
             // A replace never throws away an open file's unsaved edits.

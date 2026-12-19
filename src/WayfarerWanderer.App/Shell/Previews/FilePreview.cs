@@ -120,7 +120,7 @@ public abstract class FilePreview : Border
             heading?.Invoke(written[1..]);
             return;
         }
-        if (FileOf(written.Split('#')[0]) is { } file)
+        if (FileOf(written.Split('#')[0], forClick: true) is { } file)
         {
             FileLinkClicked?.Invoke(this, file);
         }
@@ -128,7 +128,7 @@ public abstract class FilePreview : Border
 
     /// <summary>The whole path a target written in the file names, from its folder (or from the open folder's root, a slash
     /// first); null for none, or one outside the open folder.</summary>
-    protected string? FileOf(string written)
+    protected string? FileOf(string written, bool forClick = false)
     {
         if (Path is not { } path || written.Length == 0 || written.Contains('\0'))
         {
@@ -138,8 +138,9 @@ public abstract class FilePreview : Border
         {
             string from = written.StartsWith('/') && Root is { } root ? root : System.IO.Path.GetDirectoryName(path)!;
             string file = System.IO.Path.GetFullPath(System.IO.Path.Combine(from, written.TrimStart('/').Replace('/', System.IO.Path.DirectorySeparatorChar)));
-            // Inside the folder by where it leads, its links and junctions followed, not by how it is written.
-            return Root is null || PathNames.Within(file, Root) && PathNames.Within(PathNames.Canonical(file), PathNames.Canonical(Root)) ? file : null;
+            // Clicks resolve links and junctions off the UI thread in OpenLinkedFileAsync. Pictures are read here.
+            return Root is null || PathNames.Within(file, Root)
+                && (forClick || PathNames.Within(PathNames.Canonical(file), PathNames.Canonical(Root))) ? file : null;
         }
         catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
         {

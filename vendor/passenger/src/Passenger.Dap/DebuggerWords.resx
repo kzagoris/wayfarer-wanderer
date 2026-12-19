@@ -1227,6 +1227,10 @@
     <value>Not recording: this Passenger carries no recorder for this system</value>
     <comment>The Timeline of step back debugging, a step back's refusal and an agent's answer, where the program debugged was started to record its calls but this build of Passenger has no recorder library for the computer's system and processor (built without Rust's cargo), so it records nothing.</comment>
   </data>
+  <data name="RecorderNot32Bit" xml:space="preserve">
+    <value>Not recording: Passenger can't record a 32-bit program</value>
+    <comment>The Timeline of step back debugging, a step back's refusal and an agent's answer, where the program debugged runs as a 32-bit one on Windows, whose calls Passenger's recorder, built for 64-bit programs alone, cannot record.</comment>
+  </data>
   <data name="RecordedUnreadable" xml:space="preserve">
     <value>Not read: it refers to memory that could not be read</value>
     <comment>What a recorded moment's row of step back debugging says of a ref, in or out argument, or a ref return, that referred to memory the program could not read as it was called (past the end of a buffer, say), so the recording kept nothing of it.</comment>
@@ -1494,6 +1498,10 @@
   <data name="RuntimeNotHeld" xml:space="preserve">
     <value>dbgshim could not take hold of process {process}'s runtime: {why}</value>
     <comment>Why a launch failed: the debugger could not take hold of the program's runtime; {process} its id, {why} the failure. dbgshim stays as written.</comment>
+  </data>
+  <data name="DebuggingLibraryRefused" xml:space="preserve">
+    <value>The runtime's debugging library {library} won't load: {why}. A .NET built by Microsoft can be debugged.</value>
+    <comment>Why debugging failed: the runtime's own debugging library (its DBI or DAC) is refused by the system's loader; {library} its path, {why} the loader's reason as the system words it (undefined symbol: …). A .NET built by Microsoft is offered as one that debugs.</comment>
   </data>
   <data name="AccessDenied" xml:space="preserve">
     <value>Windows denied the debugger access to the process (E_ACCESSDENIED), as it does to one that is ending or that another debugger has</value>

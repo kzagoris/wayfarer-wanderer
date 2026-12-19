@@ -1,8 +1,7 @@
-// From Passenger 72f86ac4 src/Passenger.App/Workspace/FileSearch.cs and SearchScope.cs, MIT (notices/Passenger/LICENSE).
+// From Passenger 873631443 src/Passenger.App/Workspace/FileSearch.cs and SearchScope.cs, MIT (notices/Passenger/LICENSE).
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
-using Microsoft.Win32.SafeHandles;
 using Passenger.Core;
 using Passenger.Text;
 
@@ -66,6 +65,8 @@ public sealed record SearchLine(IReadOnlyList<SearchMatch> Matches)
 public sealed record FilesFound(IReadOnlyList<SearchMatch> Matches, IReadOnlyList<string> Stopped)
 {
     public static readonly FilesFound None = new([], []);
+
+    public FileSearch.SearchWork Work { get; init; }
 
     /// <summary>The matches Replace in Files replaces: those in the files whose search ended.</summary>
     public IReadOnlyList<SearchMatch> Replaceable => Stopped.Count == 0 ? Matches : [.. Matches.Where(m => !Stopped.Contains(m.Path))];
@@ -203,7 +204,11 @@ public static class FileSearch
     /// <summary>The most matches listed.</summary>
     public const int MostMatches = TextSearch.MaxMatches;
 
-    private const long LargestFile = 4 * 1024 * 1024;
+    // Replacement needs every location. Discover one extra to refuse a partial operation before any write.
+    internal const int ReplacementProbe = 100_001;
+    internal const string TooManyReplacements = "Nothing replaced. More than 100,000 matches found. Narrow the search and try again.";
+
+    internal const int LargestFile = 4 * 1024 * 1024;
 
     /// <summary>Why a file written since it was searched is left as it was.</summary>
     public const string ChangedWhy = "edited while it was searched";
@@ -235,77 +240,314 @@ public static class FileSearch
         }
     }
 
-    /// <summary>The matches in the files given, in their order, at most <paramref name="most"/>, each with its line's text;
-    /// an open file's text (<paramref name="open"/>) is searched as the editor has it.</summary>
+    /// <summary>Searches files concurrently, publishing each file's matches once all its predecessors have
+    /// finished. Both the snapshot lookup and the ordered progress callback run off the UI thread.</summary>
     public static Task<FilesFound> FindAsync(IEnumerable<string> files, SearchQuery query, Func<string, TextSnapshot?> open,
-        CancellationToken cancellation, int most = MostMatches) => BackgroundWork.Run(() =>
+        CancellationToken cancellation, int most = MostMatches, Action<IReadOnlyList<SearchMatch>>? came = null,
+        bool summed = true, bool lines = true, string? within = null) => BackgroundWork.Run(() =>
     {
-        List<SearchMatch> found = [];
-        List<string> stopped = [];
-        if (query.IsEmpty || Problem(query) is not null)
+        if (query.IsEmpty || most <= 0 || Problem(query) is not null)
         {
             return FilesFound.None;
         }
         SearchPattern pattern = SearchPattern.For(query, TextSearch.Apart);
         MatchFilter? filter = MatchFilter.For(query);
-        byte[] bytes = [];
+        FileSummaries.Kept.Searching();
+        List<string> listed = [];
+        HashSet<string> seen = new(PathNames.Comparer);
         foreach (string path in files)
         {
             cancellation.ThrowIfCancellationRequested();
-            TextSnapshot? shown = open(path);
-            if (shown is null && filter is not null && !(ReadBytes(path, ref bytes) is int length && filter.MayMatch(bytes.AsSpan(0, length))))
+            if (seen.Add(path))
             {
-                // A closed file whose bytes hold no match is never read as text.
-                continue;
-            }
-            SearchResult searched;
-            if (shown is not null)
-            {
-                searched = TextSearch.FindAll(shown, pattern, most - found.Count);
-                foreach (TextRange match in searched.Matches)
-                {
-                    TextPosition at = shown.GetPosition(match.Start);
-                    int width = shown.GetLine(at.Line).Length;
-                    found.Add(new SearchMatch(path, at.Line, at.Column, Math.Min(match.Length, Math.Max(0, width - at.Column)), shown.GetLineText(at.Line)));
-                }
-            }
-            else if (Read(path) is { } text)
-            {
-                searched = TextSearch.FindAll(text, pattern, most - found.Count);
-                AddMatches(found, path, text, searched.Matches);
-            }
-            else
-            {
-                continue;
-            }
-            if (searched.Stopped)
-            {
-                stopped.Add(path);
-            }
-            if (found.Count >= most)
-            {
-                break;
+                listed.Add(path);
             }
         }
-        return new FilesFound(found, stopped) { CutShort = found.Count >= most };
-    }, cancellation);
-
-    /// <summary>A closed file's text as the editor reads it; null for one that is binary, too large or unreadable.</summary>
-    private static string? Read(string path)
-    {
+        if (listed.Count == 0)
+        {
+            return FilesFound.None;
+        }
+        // Limit speculative reads and decoded results behind a slow file, even on many-core hosts.
+        int workers = most > MostMatches ? 1 : Math.Min(listed.Count, Math.Min(16, 2 * Environment.ProcessorCount));
+        int[] slots = [.. Enumerable.Range(0, workers)];
+        Reader[] readers = [.. slots.Select(_ => new Reader(new FileBytesSearch(pattern, filter), filter, most, lines, cancellation))];
+        InOrder found = new(listed, most, came);
+        int next = -1;
+        int end = 0;
+        void Work(int slot)
+        {
+            while (!found.Full)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                int index = Interlocked.Increment(ref next);
+                if (index >= end)
+                {
+                    return;
+                }
+                string path = listed[index];
+                // A directory can be replaced by a link after the walk. Never follow it out of the selected tree.
+                Searched result = within is null || PathNames.IsUnder(PathNames.Canonical(path), within)
+                    ? readers[slot].Search(path, open, pattern, summed) : Searched.Nothing;
+                cancellation.ThrowIfCancellationRequested();
+                found.Done(index, result);
+            }
+        }
         try
         {
-            return new FileInfo(path) is { Exists: true, Length: <= LargestFile } ? FileText.Load(path)?.Text : null;
+            using ApartScheduler? scheduler = workers > 1 ? new("Find in Files", workers) : null;
+            while (end < listed.Count && !found.Full)
+            {
+                next = end - 1;
+                end = Math.Min(listed.Count, end + workers * 4);
+                if (scheduler is null)
+                {
+                    Work(0);
+                }
+                else
+                {
+                    scheduler.ForEach(slots, workers, cancellation, Work);
+                }
+            }
+            cancellation.ThrowIfCancellationRequested();
+            return found.Result(readers.Aggregate(default(SearchWork), (work, reader) => work + reader.Work));
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        finally
         {
-            return null;
+            foreach (Reader reader in readers)
+            {
+                reader.GiveBack();
+            }
+        }
+    }, cancellation);
+
+    /// <summary>What a search read of the files: how many it read, their bytes, how many it read as text, and how many it
+    /// passed over unread, their summaries saying they hold no match (<see cref="FileSummaries"/>).</summary>
+    public readonly record struct SearchWork(int Read, long Bytes, int Decoded, int Passed = 0)
+    {
+        public static SearchWork operator +(SearchWork a, SearchWork b) => new(a.Read + b.Read, a.Bytes + b.Bytes, a.Decoded + b.Decoded, a.Passed + b.Passed);
+    }
+
+    /// <summary>One file's search: its matches (null for none, as most files hold), and whether a regex ran too long there.</summary>
+    private readonly record struct Searched(List<SearchMatch>? Matches, bool Stopped)
+    {
+        public static readonly Searched Nothing = new(null, false);
+    }
+
+    /// <summary>One worker's reading: its buffer of bytes and its look at them, kept from file to file, and what it read.</summary>
+    private sealed class Reader(FileBytesSearch bytes, MatchFilter? filter, int most, bool lines, CancellationToken cancellation)
+    {
+        /// <summary>What most files fit in, the worker's own; a larger file is read into one lent for it alone.</summary>
+        private readonly byte[] buffer = Spare.Lend(64 * 1024);
+        private byte[]? larger;
+        private int read;
+        private long size;
+        private int passed;
+
+        public SearchWork Work => new(read, size, bytes.Decoded, passed);
+
+        /// <summary>Its buffer kept for the next search's workers.</summary>
+        public void GiveBack() => Spare.Keep(buffer);
+
+        /// <summary>A file's matches: an open one's as the editor has it, else those of its bytes, read once, or none for one
+        /// its summary passes over; <paramref name="summed"/> false for a file no summary is kept or asked of.</summary>
+        public Searched Search(string path, Func<string, TextSnapshot?> open, SearchPattern pattern, bool summed)
+        {
+            if (open(path) is { } shown)
+            {
+                SearchResult found = TextSearch.FindAll(shown, pattern, most);
+                List<SearchMatch>? matches = found.Matches.Count == 0 ? null : new(found.Matches.Count);
+                int previous = -1;
+                string line = string.Empty;
+                foreach (TextRange match in found.Matches)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    TextPosition at = shown.GetPosition(match.Start);
+                    if (lines && at.Line != previous)
+                    {
+                        line = shown.GetLineText(at.Line);
+                        previous = at.Line;
+                    }
+                    int width = shown.GetLine(at.Line).Length;
+                    matches!.Add(new SearchMatch(path, at.Line, at.Column, Math.Min(match.Length, Math.Max(0, width - at.Column)), line));
+                }
+                return new Searched(matches, found.Stopped);
+            }
+            if (summed && Unchanged(path, binaryOnly: filter is not { AsksSummaries: true }) is { } summary && !MatchFilter.MayHold(filter, summary))
+            {
+                passed++;
+                return Searched.Nothing;
+            }
+            try
+            {
+                if (Bytes(path, summed) is not { } file || bytes.Search(file.Span, () => EditorConfig.For(path).Charset, most) is not { } text)
+                {
+                    return Searched.Nothing;
+                }
+                List<SearchMatch>? each = text.Found.Matches.Count == 0 ? null : new(text.Found.Matches.Count);
+                if (each is not null)
+                {
+                    AddMatches(each, path, text.Text, text.Found.Matches, lines, cancellation);
+                }
+                return new Searched(each, text.Found.Stopped);
+            }
+            finally
+            {
+                if (larger is not null)
+                {
+                    Spare.Keep(larger);
+                    larger = null;
+                }
+            }
+        }
+
+        /// <summary>The summary kept of a closed file as it stands, its stamp asked of the system only where one is kept (and,
+        /// <paramref name="binaryOnly"/>, for a query whose runs no summary can answer, only where it says the file is
+        /// binary); null where none is, it was written since, or a save of it is still landing.</summary>
+        private static FileSummary? Unchanged(string path, bool binaryOnly)
+        {
+            if (!(binaryOnly ? FileSummaries.Kept.KnowsBinary(path) : FileSummaries.Kept.Knows(path)) || FileText.Landed(path) is not null)
+            {
+                return null;
+            }
+            return FileStamp.Of(path) is { } stamp ? FileSummaries.Kept.Of(path, stamp) : null;
+        }
+
+        /// <summary>Read once, including the bytes of a save still landing. Only complete disk reads with a
+        /// pre-read stamp can populate the cache.</summary>
+        private ReadOnlyMemory<byte>? Bytes(string path, bool summed)
+        {
+            try
+            {
+                using Stream file = FileText.OpenRead(path);
+                long sizeOnDisk = file.CanSeek ? file.Length : -1;
+                if (sizeOnDisk is < 0 or > LargestFile)
+                {
+                    return null;
+                }
+                int length = (int)sizeOnDisk;
+                FileStamp? stamp = summed && file is FileStream disk
+                    ? new FileStamp(length, File.GetLastWriteTimeUtc(disk.SafeFileHandle)) : null;
+                byte[] into = length <= buffer.Length ? buffer : larger = Spare.Lend(length);
+                for (int at = 0; at < length;)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    int got = file.Read(into, at, Math.Min(length - at, 64 * 1024));
+                    if (got == 0)
+                    {
+                        return null;
+                    }
+                    at += got;
+                }
+                cancellation.ThrowIfCancellationRequested();
+                if (stamp is { } before && FileSummaries.Kept.Wants(path, before))
+                {
+                    FileSummaries.Kept.Keep(path, before, FileSummary.Of(into.AsSpan(0, length)));
+                }
+                read++;
+                size += length;
+                return into.AsMemory(0, length);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
         }
     }
 
-    /// <summary>Adds the matches in a closed file's text, each on its line as the editor's lines are read (to a '\n', a '\r'
-    /// before it the break's), its column at most the line's length; the lines are walked once, in the matches' order.</summary>
-    private static void AddMatches(List<SearchMatch> found, string path, string text, IReadOnlyList<TextRange> matches)
+    /// <summary>The buffers the workers of a search read files into, kept for the next search's while they hold no more than
+    /// <see cref="Most"/> bytes in all, so a search of a folder of large files makes none anew, as each key typed searches.</summary>
+    private static class Spare
+    {
+        private const long Most = 16 * 1024 * 1024;
+        private static readonly List<byte[]> kept = [];
+        private static long held;
+
+        /// <summary>The smallest buffer kept that holds this many bytes, else one made for them.</summary>
+        public static byte[] Lend(int size)
+        {
+            lock (kept)
+            {
+                int best = -1;
+                for (int i = 0; i < kept.Count; i++)
+                {
+                    if (kept[i].Length >= size && (best < 0 || kept[i].Length < kept[best].Length))
+                    {
+                        best = i;
+                    }
+                }
+                if (best >= 0)
+                {
+                    byte[] buffer = kept[best];
+                    kept[best] = kept[^1];
+                    kept.RemoveAt(kept.Count - 1);
+                    held -= buffer.Length;
+                    return buffer;
+                }
+            }
+            return new byte[size];
+        }
+
+        public static void Keep(byte[] buffer)
+        {
+            lock (kept)
+            {
+                if (held + buffer.Length <= Most)
+                {
+                    kept.Add(buffer);
+                    held += buffer.Length;
+                }
+            }
+        }
+    }
+
+    /// <summary>Only a contiguous prefix is visible to the popup. The limit applies in file order,
+    /// regardless of which worker finished first.</summary>
+    private sealed class InOrder(List<string> paths, int most, Action<IReadOnlyList<SearchMatch>>? came)
+    {
+        private readonly Lock gate = new();
+        private readonly Dictionary<int, Searched> pending = [];
+        private readonly List<SearchMatch> found = [];
+        private readonly List<string> stopped = [];
+        private int taken;
+        private volatile bool full;
+
+        public bool Full => full;
+
+        public void Done(int index, Searched result)
+        {
+            lock (gate)
+            {
+                pending.Add(index, result);
+                int from = found.Count;
+                while (!full && pending.Remove(taken, out Searched searched))
+                {
+                    int room = most - found.Count;
+                    if (searched.Matches is { } matches)
+                    {
+                        found.AddRange(matches.Count <= room ? matches : matches.Take(room));
+                    }
+                    if (searched.Stopped && found.Count < most)
+                    {
+                        stopped.Add(paths[taken]);
+                    }
+                    taken++;
+                    full = found.Count >= most;
+                }
+                if (came is not null && found.Count > from)
+                {
+                    came(found[from..]);
+                }
+            }
+        }
+
+        public FilesFound Result(SearchWork work) => new(found, stopped) { CutShort = full, Work = work };
+    }
+
+    /// <summary>Adds the matches in a closed file's text, each on its line as the editor's lines are read (to a '\n', a
+    /// '\r' before it the break's), its column at most the line's length, with that line's text given <paramref name="lines"/>;
+    /// the lines are walked once, in the matches' order.</summary>
+    private static void AddMatches(List<SearchMatch> found, string path, string text, IReadOnlyList<TextRange> matches,
+        bool lines, CancellationToken cancellation)
     {
         int line = 0;
         int start = 0;
@@ -313,6 +555,7 @@ public static class FileSearch
         string? shown = null;
         foreach (TextRange match in matches)
         {
+            cancellation.ThrowIfCancellationRequested();
             while (next > 0 && next <= match.Start)
             {
                 line++;
@@ -321,43 +564,9 @@ public static class FileSearch
                 shown = null;
             }
             int end = next == 0 ? text.Length : next - 1 > start && text[next - 2] == '\r' ? next - 2 : next - 1;
-            shown ??= text[start..end];
+            shown ??= lines ? text[start..end] : string.Empty;
             int column = Math.Min(match.Start - start, end - start);
             found.Add(new SearchMatch(path, line, column, Math.Min(match.Length, Math.Max(0, end - start - column)), shown));
-        }
-    }
-
-    /// <summary>A closed file's bytes read into the search's buffer, grown as one needs: how many there are, or null for a
-    /// file not there, too large or unreadable.</summary>
-    private static int? ReadBytes(string path, ref byte[] buffer)
-    {
-        try
-        {
-            using SafeFileHandle file = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            long size = RandomAccess.GetLength(file);
-            if (size > LargestFile)
-            {
-                return null;
-            }
-            if (buffer.Length < size)
-            {
-                buffer = new byte[Math.Max(size, Math.Min(LargestFile, buffer.Length * 2L))];
-            }
-            int read = 0;
-            while (read < size)
-            {
-                int got = RandomAccess.Read(file, buffer.AsSpan(read, (int)size - read), read);
-                if (got == 0)
-                {
-                    break;
-                }
-                read += got;
-            }
-            return read;
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            return null;
         }
     }
 

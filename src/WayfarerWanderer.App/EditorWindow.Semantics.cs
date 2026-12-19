@@ -594,6 +594,7 @@ public sealed partial class EditorWindow
     private CompletionPopup NewCompletionPopup()
     {
         CompletionPopup popup = new(Editor);
+        popup.PlacementChanged += () => parameterInfoCard?.FollowCompletion(popup.OverlayTop);
         popup.Chosen += choice => UnawaitedWork.Observe(AcceptCompletionAsync(choice));
         return popup;
     }
