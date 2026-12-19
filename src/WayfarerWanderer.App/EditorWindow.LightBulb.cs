@@ -319,6 +319,9 @@ public sealed partial class EditorWindow
             if (bulbMark is not null)
             {
                 Editor.Stand(bulbMark, splits.Active.Bookmarks, null);
+                // Stand hides the control but leaves it parented. The next request
+                // can belong to a different group's gutter.
+                (bulbMark.Parent as Panel)?.Children.Remove(bulbMark);
             }
         }
     }

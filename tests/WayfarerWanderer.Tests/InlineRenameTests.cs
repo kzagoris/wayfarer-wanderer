@@ -56,6 +56,29 @@ public sealed class InlineRenameTests
     }
 
     [AvaloniaFact]
+    public async Task PendingRenameDoesNotApplyInAnotherSplitOfTheSameFile()
+    {
+        TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await WithTargetAsync(async (window, folder, targetFile, callerFile, renames) =>
+        {
+            window.Editor.Selections = SelectionSet.Single(2);
+            Assert.True(window.RunFromMenu(WayfarerWanderer.App.Shell.AppActions.SplitRight));
+            window.Editor.Selections = SelectionSet.Single(Target.IndexOf("value", StringComparison.Ordinal) + 2);
+            await StartAsync(window);
+            window.KeyTextInput("count");
+            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            await Wait.UntilAsync(() => renames.Count == 1);
+            window.StepSplit(1);
+            int caret = window.Editor.Selections.Primary.Caret;
+            release.SetResult();
+            await Wait.UntilAsync(() => window.Actions.Registry.WhyNot(EditorWindow.RenameAction, window.Actions.Registry.Context()) is null);
+            Assert.Equal(caret, window.Editor.Selections.Primary.Caret);
+            Assert.Equal(Target, File.ReadAllText(targetFile));
+            Assert.Equal(Caller, File.ReadAllText(callerFile));
+        }, release.Task);
+    }
+
+    [AvaloniaFact]
     public async Task EscapePutsTheOldNameBackAndRenamesNothing()
     {
         await WithTargetAsync(async (window, folder, targetFile, callerFile, renames) =>
@@ -113,7 +136,7 @@ public sealed class InlineRenameTests
         await Wait.UntilAsync(() => window.IsRenamingInline);
     }
 
-    private static async Task WithTargetAsync(Func<EditorWindow, string, string, string, List<string>, Task> body)
+    private static async Task WithTargetAsync(Func<EditorWindow, string, string, string, List<string>, Task> body, Task? reply = null)
     {
         string folder = TestFolders.Create("wayfarer-inline-rename-");
         string targetFile = Path.Combine(folder, "Target.java");
@@ -131,13 +154,15 @@ public sealed class InlineRenameTests
             window.OpenSource(targetFile);
             Assert.True(window.Editor.Focus());
             List<string> renames = [];
-            TestLanguageSession.Install(window, folder, responder: (method, request, _) => Task.FromResult<JsonElement?>(method switch
+            TestLanguageSession.Install(window, folder, responder: async (method, request, cancel) =>
             {
-                "textDocument/documentHighlight" => Highlights(window.Editor.Document.Snapshot),
-                "textDocument/rename" => Rename(request.GetProperty("params").GetProperty("newName").GetString()!, renames,
-                    window.Editor.Document.Snapshot, targetFile, callerFile),
-                _ => null,
-            }));
+                if (method == "textDocument/documentHighlight") return Highlights(window.Editor.Document.Snapshot);
+                if (method != "textDocument/rename") return null;
+                var result = Rename(request.GetProperty("params").GetProperty("newName").GetString()!, renames,
+                    window.Editor.Document.Snapshot, targetFile, callerFile);
+                if (reply is not null) await reply.WaitAsync(cancel);
+                return result;
+            });
             await body(window, folder, targetFile, callerFile, renames);
         }
         finally

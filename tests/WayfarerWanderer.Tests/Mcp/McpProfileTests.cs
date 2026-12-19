@@ -766,19 +766,20 @@ public sealed class McpProfileTests
                     .GetSetMethod(nonPublic: true)!
                     .Invoke(session, [recording]);
 
-                WeakReference<MemorySnapshot> weak = await Task.Run(() => CaptureAndDropAsync(session, recording, jvm.Id), Cancel);
+                WeakReference weak = await Task.Run(() => CaptureAndDropAsync(session, recording, jvm.Id), Cancel);
                 // Confirm ProjectSession cleared its completion-only memoryWork tracking field (never retains Task<MemorySnapshot>).
                 FieldInfo memoryWorkField = typeof(ProjectSession).GetField("memoryWork", BindingFlags.Instance | BindingFlags.NonPublic)!;
                 Assert.Null(memoryWorkField.GetValue(session));
                 Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-                for (int i = 0; i < 10 && weak.TryGetTarget(out _); i++)
+                // TryGetTarget can keep its out temporary alive across the collection in a Debug build.
+                for (int i = 0; i < 10 && weak.IsAlive; i++)
                 {
                     GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
                     GC.WaitForPendingFinalizers();
                     GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
                     Avalonia.Threading.Dispatcher.UIThread.RunJobs();
                 }
-                Assert.False(weak.TryGetTarget(out _), "Completed MemorySnapshot must not stay pinned by ProjectSession.memoryWork.");
+                Assert.False(weak.IsAlive, "Completed MemorySnapshot must not stay pinned by ProjectSession.memoryWork.");
             }
             finally
             {
@@ -794,12 +795,12 @@ public sealed class McpProfileTests
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static async Task<WeakReference<MemorySnapshot>> CaptureAndDropAsync(
+    private static async Task<WeakReference> CaptureAndDropAsync(
         ProjectSession session, JvmProfilingSession recording, int pid)
     {
         MemorySnapshot snap = await session.TakeMemorySnapshotForSessionAsync(recording, pid, HeapReferencePolicy.StrongOnly, null, Cancel);
         Assert.True(snap.Objects > 0);
-        return new WeakReference<MemorySnapshot>(snap);
+        return new WeakReference(snap);
     }
 
     [AvaloniaFact]

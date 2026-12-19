@@ -408,6 +408,10 @@ public sealed class LightBulbTests
             Control mark = window.LightBulbStanding!.Value.Mark;
             Assert.True(window.Editor.IsVisualAncestorOf(mark));
             Assert.False(other.IsVisualAncestorOf(mark));
+            window.StepSplit(1);
+            await Wait.UntilAsync(() => window.LightBulbStanding is { Lit: true, Line: 1 });
+            Assert.True(other.IsVisualAncestorOf(window.LightBulbStanding!.Value.Mark));
+            Assert.Equal(1, requests);
         }
         finally
         {

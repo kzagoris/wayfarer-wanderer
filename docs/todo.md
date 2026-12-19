@@ -190,7 +190,7 @@ Files, renames and Explorer moves at their call sites and puts them back whole, 
   opacity and gradients. It names what it leaves out (text, images, filters, masks, patterns, markers, CSS rules). Svg.Skia
   (upstream's) would draw them; it is not a Wayfarer dependency yet. The picture is fitted to the room, not zoomed with
   upstream's `ZoomedPicture` keys.
-- **Previews in resting splits.** A split not worked in shows a previewed file's code (as it does a designer's).
+- **Concurrent designers.** Each window hosts one FXML designer, one form designer and one Compose preview. When two splits need the same designer, the active one takes priority and the other shows code. Markdown, SVG and HTML previews work independently in each split.
 - **Compare with the clipboard.** Compare Files takes two files chosen together or one and a file picked, as upstream;
   IntelliJ's Compare with Clipboard has no action yet.
 - **Add as Link on Windows.** A symbolic link needs Developer Mode or an administrator there; refused otherwise, saying

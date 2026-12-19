@@ -98,6 +98,32 @@ After an `update`, run the tests. Fix any upstream text the scan lists with
 neutral words, editing `vendor/passenger` in place. Add a literal to the test's
 list only when no one sees it.
 
+## Split editor ownership
+
+[`EditorSplits`](../src/WayfarerWanderer.App/Shell/Editors/EditorSplits.cs) owns the split tree and
+its active group. Each leaf owns one `CodeEditor` for its lifetime, along with its tab strip, find and
+navigation bars, gutter columns and file previews. Changing tabs binds a file to that editor. Changing
+focus selects a group and updates window context without rebinding the buffer or moving the editor.
+[`EditorWindow.Splits`](../src/WayfarerWanderer.App/EditorWindow.Splits.cs) coordinates those transitions.
+
+- **Per file.** The window's document map owns one `OpenDocument` per open file. Every view shares its
+  text, undo history, dirty state, highlighting and decorations (including folds). A split adds a tab
+  referencing that document. Closing the last tab ends the document's lifetime with the language server.
+- **Per view.** The live editor owns selections and scroll. `EditorTabs.Keep` saves them before a tab
+  switch. Each strip maps its hidden selections through subsequent edits and drops the entry on removal.
+  When groups join, a tab already present in the surviving group retains its own view.
+- **Per window.** Commands resolve `Editor` through `splits.Active`. Capture the originating editor and
+  document before awaiting a contextual result and check `Shows` on return, alongside any version,
+  workspace and cancellation checks. Two groups can have the same path and document at different carets.
+  Only one designer of each kind runs per window. The active matching group has priority.
+
+Register events once during setup with `ForEachEditor` or `ForEachGroup`. These hooks run immediately
+and for future groups. For one-time updates such as applying settings, iterate `splits.Groups` directly
+to avoid retaining a new hook on every change. `Retire` transfers shared designers and removes focus
+references. `EditorGroup.Release` detaches the group's document, bars, previews and gutters on removal
+or window close. See [EditorSplitTests](../tests/WayfarerWanderer.Tests/EditorSplitTests.cs) for
+interaction, ownership and collection checks.
+
 ## Tests
 
 `dotnet test tests/WayfarerWanderer.Tests` runs everything, headless. For a quicker run while working, leave out the tests

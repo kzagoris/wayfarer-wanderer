@@ -19,6 +19,8 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 
 ## 1. Ported & Adapted Milestones
 
+- **Persistent split editors (2026-12-20)** — Adapted the group ownership, active editor and registration hooks from `EditorArea`, `EditorGroup` and `MainWindow.Settings` at `a14a9c681`. Wayfarer retains its document store, JVM lifecycle and designers. [Ownership and teardown](development.md#split-editor-ownership) cover the merged guides and ruler wiring too. No vendor update or detached windows.
+
 - **Editor guides (`24ddc10d3`, 2026-12-19)** — Connected the vendored renderer to Wayfarer’s languages, editor settings, splits, diff and merge panes, Find in Files previews and theme colours. The ruler respects `max_line_length` in open files. Search previews show indentation guides alone.
 
 - **v0.4.6 → v0.5.3 + post-v0.5.3 (`72f86ac48` → `ebfb2ddc`):** Vendored libraries (`Core`, `Text`, `Editor`, `Dap`, `Terminal`, `Vcs`, `Analyzers`, themes, TextMate grammars), MCP server (Phases 0–4 + v0.5.1 hardening), split editors, bookmarks, Local History, Structure/Hierarchy/Recent Locations, Paste from History, Run Anything, Markdown/HTML/SVG previews, Compare Files, Worktrees & Problems grouping, FindMarks, server folding ranges, action cards & toolbar polish.

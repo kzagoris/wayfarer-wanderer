@@ -942,6 +942,8 @@ public sealed partial class EditorWindow
     /// null when the review was declined.</summary>
     private async Task<IReadOnlyDictionary<string, TextEdit[]>?> RenameSymbolAsync(string path, TextPosition caret, string newName, string? oldName = null)
     {
+        var origin = Editor;
+        var document = origin.Document;
         var token = semanticLifetime.Token;
         var snapshot = Session!.Snapshot;
         string root = Session.Root;
@@ -1050,7 +1052,8 @@ public sealed partial class EditorWindow
         {
             token.ThrowIfCancellationRequested();
             WorkspaceTrust.Check(root);
-            if (!ReferenceEquals(Session?.Snapshot, snapshot) || SourcePath != path || OpenSourcePaths.Count != versions.Count ||
+            if (!ReferenceEquals(Session?.Snapshot, snapshot) || SourcePath != path || !Shows(origin, document) ||
+                OpenSourcePaths.Count != versions.Count ||
                 versions.Any(kv => FindOpenDocument(kv.Key)?.Version != kv.Value))
                 throw new InvalidOperationException("The workspace changed. Request a new preview.");
         }

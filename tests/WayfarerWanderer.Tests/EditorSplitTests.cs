@@ -48,6 +48,155 @@ public sealed class EditorSplitTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task EditorHooksRunOncePerGroupAndConventionsReachEveryVisibleCopy()
+    {
+        string config = Write(".editorconfig", "root = true\n[*.java]\nindent_style = space\nindent_size = 2\nmax_line_length = 96\n");
+        EditorWindow window = await OpenAsync();
+        AppSettings saved = window.SettingsKept.Value;
+        try
+        {
+            window.SettingsKept.Update(s => s with { IndentGuides = GuideStyle.Levels, ShowRuler = true, RulerColumn = 80 });
+            window.OpenSource(main);
+            List<CodeEditor> registered = [];
+            window.Splits.ForEachEditor(registered.Add);
+            Assert.True(window.RunFromMenu(AppActions.SplitRight));
+            Assert.True(window.RunFromMenu(AppActions.SplitDown));
+            window.StepSplit(1);
+            window.StepSplit(-1);
+            Assert.Equal(window.Splits.Groups.Select(g => g.Editor), registered);
+            Assert.Equal(3, registered.Distinct().Count());
+            await Wait.UntilAsync(() => registered.All(e => e.GuideDepthAt(3, 0) is not null));
+            Assert.All(registered, editor => Assert.Equal(96, Column(editor)));
+
+            window.OpenSource(config);
+            window.Editor.Select(new TextRange(0, window.Editor.Document.Snapshot.Length));
+            window.Editor.Type("root = true\n[*.java]\nindent_style = space\nindent_size = 3\nmax_line_length = 72\n");
+            Assert.Null(window.Actions.Registry.Run(AppActions.Save));
+            Assert.All(registered.Take(2), editor => Assert.Equal(72, Column(editor)));
+            Assert.True(window.CloseTab(window.ShownDocument!));
+            Assert.All(registered, editor =>
+            {
+                Assert.Equal(new IndentOptions(3, false, 3), editor.Indent);
+                Assert.Equal(72, Column(editor));
+            });
+            window.SettingsKept.Update(s => s with { IndentGuides = GuideStyle.Off, ShowRuler = false });
+            await Wait.UntilAsync(() => registered.All(e => e.GuideDepthAt(3, 0) is null && Column(e) == 0));
+            Assert.Equal(3, registered.Count);
+        }
+        finally
+        {
+            window.SettingsKept.Update(_ => saved);
+            window.Close();
+        }
+
+        static int Column(CodeEditor editor) => (int)typeof(CodeEditor).GetProperty("RulerColumn",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(editor)!;
+    }
+
+    [AvaloniaFact]
+    public async Task AClickSwitchesFindAndReplaceWithoutLosingTheOtherQuery()
+    {
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            window.OpenSource(main);
+            EditorGroup left = window.Splits.Active;
+            Assert.True(window.RunFromMenu(AppActions.SplitRight));
+            EditorGroup right = window.Splits.Active;
+            window.OpenSource(service);
+            Assert.True(window.Actions.TryExecute(AppActions.Find));
+            right.FindBar.QueryBox.Text = "OrderService";
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            Point at = left.Editor.TranslatePoint(left.Editor.PointOf(8), window)!.Value;
+            window.MouseDown(at, MouseButton.Left);
+            window.MouseUp(at, MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Same(left.Editor, window.Editor);
+            Assert.True(window.Actions.TryExecute(AppActions.Replace));
+            left.FindBar.QueryBox.Text = "run";
+            left.FindBar.ReplaceBox.Text = "start";
+            Dispatcher.UIThread.RunJobs();
+            Assert.Same(left.FindBar, window.FindBar);
+            Assert.True(left.FindBar.ReplaceShown);
+            Assert.Equal("1/1", left.FindBar.CountText);
+            Assert.Equal("OrderService", right.FindBar.QueryBox.Text);
+            Assert.Equal("1/1", right.FindBar.CountText);
+            foreach (var theme in new[] { Avalonia.Styling.ThemeVariant.Light, Avalonia.Styling.ThemeVariant.Dark })
+            {
+                window.RequestedThemeVariant = theme;
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                Assert.All(window.Splits.Groups, group => Assert.Equal(theme, group.Editor.ActualThemeVariant));
+                if (Environment.GetEnvironmentVariable("WAYFARER_TEST_OUTPUT") is { Length: > 0 } folder)
+                {
+                    Directory.CreateDirectory(folder);
+                    using var frame = window.CaptureRenderedFrame();
+                    Assert.NotNull(frame);
+                    frame.Save(Path.Combine(folder, $"split-{theme.Key}.png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+                }
+            }
+
+            left.FindBar.FindControl<Button>("ReplaceAllButton")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Assert.Contains("void start()", left.Editor.Document.Snapshot.ToString(), StringComparison.Ordinal);
+            Assert.False(right.Editor.Document.IsModified);
+            Assert.True(right.Editor.Focus());
+            Assert.Same(right.FindBar, window.FindBar);
+            Assert.Equal("OrderService", window.FindBar.QueryBox.Text);
+            left.Editor.Document.Undo();
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData("java", "Main.java")]
+    [InlineData("kotlin", "Main.kt")]
+    public async Task SplitCompletionSharesOneServerDocumentUntilTheLastTabCloses(string language, string name)
+    {
+        string path = Write(name, "class Example {}\n");
+        EditorWindow window = await OpenAsync();
+        try
+        {
+            var transport = TestLanguageSession.Install(window, root, language,
+                TestLanguageSession.For("textDocument/completion", _ => TestLanguageSession.Json("""[{"label":"Example"}]""")));
+            int Sent(string method) => transport.Sent.Count(m => m.TryGetProperty("method", out var value)
+                && value.GetString() == "textDocument/" + method);
+
+            window.OpenSource(path);
+            OpenDocument document = window.ShownDocument!;
+            Assert.True(window.RunFromMenu(AppActions.SplitRight));
+            Assert.True(window.Actions.TryExecute(EditorWindow.CompleteAction));
+            await Wait.UntilAsync(() => window.Completion.IsOpen);
+            Assert.Equal(1, Sent("didOpen"));
+            window.StepSplit(1);
+            Assert.False(window.Completion.IsOpen);
+            Assert.Same(document, window.ShownDocument);
+            Assert.True(window.Actions.TryExecute(EditorWindow.CompleteAction));
+            await Wait.UntilAsync(() => window.Completion.IsOpen);
+            Assert.Equal(2, Sent("completion"));
+            Assert.Equal(1, Sent("didOpen"));
+            Assert.Equal(0, Sent("didChange"));
+            Assert.True(window.CloseTab(document));
+            Assert.Same(document, window.ShownDocument);
+            Assert.Equal(0, Sent("didClose"));
+            Assert.True(window.CloseTab(document));
+            Assert.Null(window.FindOpenDocument(path));
+            window.OpenSource(path);
+            Assert.True(window.Actions.TryExecute(EditorWindow.CompleteAction));
+            await Wait.UntilAsync(() => Sent("didOpen") == 2);
+            Assert.NotSame(document, window.ShownDocument);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
     public async Task SplitRightAndDownOpenTheFileInANewGroupAndFocusItsEditor()
     {
         EditorWindow window = await OpenAsync();
