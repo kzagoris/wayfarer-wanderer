@@ -173,6 +173,9 @@ public sealed class FxmlPreviewPaneTests : IDisposable
             Assert.Equal("resultLabel", pane.Outlined?.Id);
 
             // Typing above moves the elements with the text before anything is drawn again.
+            // Hold the frame even if the debounce timer fires while layout runs.
+            int asked = stub.Requests.Count;
+            stub.Holding = true;
             text.Edit([new TextEdit(0, 0, "\n\n")], SelectionSet.Single(0), SelectionSet.Single(2));
             window.Editor.GoTo(Position(text, "text=\"Convert\""));
             Settle(window);
@@ -182,9 +185,11 @@ public sealed class FxmlPreviewPaneTests : IDisposable
             Settle(window);
             Assert.Null(pane.Outlined);
 
-            int asked = stub.Requests.Count;
             await PauseAsync(window, () => stub.Requests.Count > asked);
             Assert.Equal(text.Snapshot.ToString(), stub.Requests[^1].Xaml);
+            stub.Holding = false;
+            stub.Answer(stub.Requests[^1].Sequence);
+            Settle(window);
             Assert.Equal(2, window.FxmlPreviewModel.Frames);
             // The new frame's boxes point at the moved text.
             (int line, _) = Where(text.Snapshot.ToString(), "<Button");
@@ -475,7 +480,7 @@ public sealed class FxmlPreviewPaneTests : IDisposable
 
         public bool Nothing { get; set; }
 
-        public bool Holding { get; init; }
+        public bool Holding { get; set; }
 
         public bool Disposed { get; private set; }
 

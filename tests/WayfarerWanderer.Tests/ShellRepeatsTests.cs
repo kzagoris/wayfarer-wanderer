@@ -5,8 +5,13 @@ using WayfarerWanderer.App.Shell;
 
 namespace WayfarerWanderer.Tests;
 
+// Closing a window or cleaning up a test folder flushes the process-wide repeat counter.
+[CollectionDefinition(DisableParallelization = true)]
+public sealed class RenderLogCollection;
+
 /// <summary>What the shell does over and over: the working ring turns again once put back in a window, and a render error
 /// said at every tick is in the log once, then counted.</summary>
+[Collection<RenderLogCollection>]
 public sealed class ShellRepeatsTests
 {
     [AvaloniaFact]
