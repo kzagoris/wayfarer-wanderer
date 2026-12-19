@@ -39,6 +39,20 @@ internal static class Wait
         }
     }
 
+    /// <summary>Wait for a task with the same scaled deadline and UI pumping as a condition.
+    /// Propagate the task's own failure so callers can assert cancellation and domain errors.</summary>
+    public static async Task ForTaskAsync(Task task, TimeSpan limit, [CallerArgumentExpression(nameof(task))] string what = "")
+    {
+        await UntilAsync(() => task.IsCompleted, what, limit: limit);
+        await task;
+    }
+
+    public static async Task<T> ForTaskAsync<T>(Task<T> task, TimeSpan limit, [CallerArgumentExpression(nameof(task))] string what = "")
+    {
+        await ForTaskAsync((Task)task, limit, what);
+        return await task;
+    }
+
     /// <summary>Fails at once where the folder a window opened was not imported, saying why: no language server will answer for
     /// it, and a test that then asks one would wait its minutes out. Opening a folder waits for its import.</summary>
     public static void Imported(EditorWindow window) =>

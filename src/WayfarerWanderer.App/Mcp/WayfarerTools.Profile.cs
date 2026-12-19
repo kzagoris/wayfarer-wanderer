@@ -44,9 +44,6 @@ public sealed partial class WayfarerTools
     /// <summary>Maximum character length of an individual method, type, or source name.</summary>
     internal const int MaxProfileSymbolLength = 300;
 
-    /// <summary>How long to wait for a launched or attached recording to finish writing its file on teardown.</summary>
-    private static readonly TimeSpan ProfileEndLimit = TimeSpan.FromSeconds(60);
-
     /// <summary>How long to wait for a cancelled launch preparation/teardown to release its session slot.</summary>
     private static readonly TimeSpan ProfileCancelLimit = TimeSpan.FromSeconds(15);
 
@@ -103,10 +100,8 @@ public sealed partial class WayfarerTools
 
         List<string> warnings = [];
         JvmProfilingSession? running = null;
-        Task<ProcessResult>? launchedTask = null;
-        Task<string?>? finalizeTask = null;
+        ProfilingCoordinator.Launch? launch = null;
         CancellationTokenSource? launchCts = null;
-        bool ownLaunch = false;
         CapturedHeapSummary? heapSummary = null;
         string? heapNote = null;
         string label;
@@ -116,14 +111,7 @@ public sealed partial class WayfarerTools
         {
             if (attach)
             {
-                try
-                {
-                    running = await session.AttachProfilerToActiveAsync(chosenPreset, cancel);
-                }
-                catch (ProfilerFailure error)
-                {
-                    throw new InvalidOperationException(SanitizeProfileDiagnostic(error), error);
-                }
+                running = await session.AttachProfilerToActiveAsync(chosenPreset, cancel);
                 label = running.Target;
             }
             else
@@ -160,126 +148,70 @@ public sealed partial class WayfarerTools
 
                 AgentCall.Say($"Starting profile of {label}");
                 // Retain launch ownership before starting preparation so cancellation during compilation always tears down cleanly.
-                ownLaunch = true;
                 launchCts = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-                running = await StartAndAwaitSessionAsync(
-                    session,
-                    main!,
-                    chosenPreset,
-                    launchCts.Token,
-                    task => launchedTask = task,
-                    started => running = started,
-                    cancel);
+                launch = window.StartProfileForAgent(session, main!, chosenPreset, launchCts.Token);
+                IdeErrors.Observe(launch.Completion);
+                running = await launch.ReadyAsync(cancel);
             }
 
-            System.Diagnostics.Stopwatch samplingElapsed = System.Diagnostics.Stopwatch.StartNew();
+            EnsureCurrent(session, cancel);
             int? waitSeconds = attach ? (clampedSeconds ?? DefaultAttachSeconds) : clampedSeconds;
-            if (waitSeconds is { } lasting)
+            bool finished = await ProfilingCoordinator.SampleAsync(running, TimeSpan.FromSeconds(waitSeconds ?? MaxUnboundedProfileSeconds),
+                () => AgentCall.Say(waitSeconds is { } lasting
+                    ? string.Create(CultureInfo.InvariantCulture, $"Profiling {label} for {lasting} s")
+                    : $"Profiling {label} until it ends ({MaxUnboundedProfileSeconds / 60} minutes at most)"), cancel);
+            EnsureCurrent(session, cancel);
+            if (!finished && waitSeconds is null)
             {
-                AgentCall.Say(string.Create(CultureInfo.InvariantCulture, $"Profiling {label} for {lasting} s"));
-                Task endedOrExited = Task.WhenAny(running.ProgramExited, running.Ended);
-                await WaitForTaskAsync(endedOrExited, TimeSpan.FromSeconds(lasting), cancel);
-                EnsureCurrent(session, cancel);
-
-                if (memory)
+                hitUnboundedCap = true;
+                warnings.Add($"The program was still running after {MaxUnboundedProfileSeconds} s; profiling was stopped at the limit.");
+            }
+            if (memory)
+            {
+                if (running.ProcessId is not { } verifiedPid)
                 {
-                    if (!ReferenceEquals(session.Profiling, running))
+                    heapNote = "The program ended before its memory snapshot could be taken.";
+                    warnings.Add(heapNote);
+                }
+                else
+                {
+                    AgentCall.Say($"Taking memory snapshot of {label}");
+                    try
                     {
-                        heapNote = "The profiling session was replaced before its memory snapshot could be taken.";
-                        warnings.Add(heapNote);
+                        // Project immediately and drop the MemorySnapshot graph before JFR reading and source resolution.
+                        MemorySnapshot rawHeap = await session.TakeMemorySnapshotForSessionAsync(
+                            running, verifiedPid, HeapReferencePolicy.StrongOnly, null, cancel);
+                        heapSummary = CapturedHeapSummary.From(rawHeap, clampedTop);
+                        if (heapSummary.HistogramOnly && heapSummary.HistogramReason is { } reason)
+                        {
+                            warnings.Add($"Memory snapshot fell back to histogram only: {reason}");
+                        }
                     }
-                    else if (running.HasProgramExited)
+                    catch (ProfilerFailure error) when (error.IsPaused)
                     {
-                        heapNote = "The program ended before its memory snapshot, which is taken once seconds have passed.";
-                        warnings.Add(heapNote);
+                        throw new InvalidOperationException("The debugger holds this program paused. Resume it first.", error);
                     }
-                    else if (JvmRecordingLifecycle.IsTerminal(running.State) || running.Ended.IsCompleted)
+                    catch (Exception error) when (error is ProfilerFileMisread or ProfilerFailure or ProfilerMisread
+                        or IOException or UnauthorizedAccessException or TimeoutException)
                     {
-                        heapNote = "The profiling session ended before its memory snapshot could be taken.";
-                        warnings.Add(heapNote);
+                        string safe = SanitizeProfileDiagnostic(error, DiagnosticArea.Heap);
+                        heapNote = safe;
+                        warnings.Add($"Memory snapshot failed: {safe}");
                     }
-                    else
+                    finally
                     {
-                        // A freshly launched JVM may still be settling before jcmd can attach.
-                        await WaitForReadyAsync(running, TimeSpan.FromSeconds(5), cancel);
-                        EnsureCurrent(session, cancel);
-                        if (!ReferenceEquals(session.Profiling, running))
+                        if (JvmHeapCapture.CleanupWarningFor(session.ProfilerState) is not null)
                         {
-                            heapNote = "The profiling session was replaced before its memory snapshot could be taken.";
-                            warnings.Add(heapNote);
-                        }
-                        else if (running.HasProgramExited)
-                        {
-                            heapNote = "The program ended before its memory snapshot, which is taken once seconds have passed.";
-                            warnings.Add(heapNote);
-                        }
-                        else if (JvmRecordingLifecycle.IsTerminal(running.State) || running.Ended.IsCompleted)
-                        {
-                            heapNote = "The profiling session ended before its memory snapshot could be taken.";
-                            warnings.Add(heapNote);
-                        }
-                        else if (!running.IsReady || running.ProcessId is not { } verifiedPid)
-                        {
-                            heapNote = "The JVM was not ready for a memory snapshot when seconds elapsed.";
-                            warnings.Add(heapNote);
-                        }
-                        else
-                        {
-                            AgentCall.Say($"Taking memory snapshot of {label}");
-                            try
-                            {
-                                // Project immediately and drop the MemorySnapshot graph before JFR reading and source resolution.
-                                MemorySnapshot rawHeap = await session.TakeMemorySnapshotForSessionAsync(
-                                    running, verifiedPid, HeapReferencePolicy.StrongOnly, null, cancel);
-                                heapSummary = CapturedHeapSummary.From(rawHeap, clampedTop);
-                                if (heapSummary.HistogramOnly && heapSummary.HistogramReason is { } reason)
-                                {
-                                    warnings.Add($"Memory snapshot fell back to histogram only: {reason}");
-                                }
-                            }
-                            catch (ProfilerFailure error) when (error.IsPaused)
-                            {
-                                throw new InvalidOperationException("The debugger holds this program paused. Resume it first.", error);
-                            }
-                            catch (Exception error) when (error is ProfilerFileMisread or ProfilerFailure or ProfilerMisread
-                                or IOException or UnauthorizedAccessException or TimeoutException)
-                            {
-                                string safe = SanitizeProfileDiagnostic(error, DiagnosticArea.Heap);
-                                heapNote = safe;
-                                warnings.Add($"Memory snapshot failed: {safe}");
-                            }
-                            finally
-                            {
-                                if (JvmHeapCapture.CleanupWarningFor(session.ProfilerState) is not null)
-                                {
-                                    warnings.Add("Temporary heap dump cleanup could not be completed immediately and will be retried.");
-                                }
-                            }
+                            warnings.Add("Temporary heap dump cleanup could not be completed immediately and will be retried.");
                         }
                     }
                 }
             }
-            else
-            {
-                AgentCall.Say($"Profiling {label} until it ends ({MaxUnboundedProfileSeconds / 60} minutes at most)");
-                Task endedOrExited = Task.WhenAny(running.ProgramExited, running.Ended);
-                bool finished = await WaitForTaskAsync(endedOrExited, TimeSpan.FromSeconds(MaxUnboundedProfileSeconds), cancel);
-                if (!finished)
-                {
-                    hitUnboundedCap = true;
-                    warnings.Add($"The program was still running after {MaxUnboundedProfileSeconds} s; profiling was stopped at the limit.");
-                }
-                EnsureCurrent(session, cancel);
-            }
 
-            samplingElapsed.Stop();
-            double elapsedMs = Math.Max(samplingElapsed.Elapsed.TotalMilliseconds, running.Elapsed.TotalMilliseconds);
-
+            double elapsedMs = running.Elapsed.TotalMilliseconds;
             AgentCall.Say("Stopping profiler and reading snapshot");
-            // Start a single bounded teardown that is never abandoned mid-transition by caller cancellation.
-            finalizeTask = FinalizeRecordingAsync(running, attach);
-            string? snapshotPath = await finalizeTask;
-            cancel.ThrowIfCancellationRequested();
+            string? snapshotPath = await ProfilingCoordinator.FinishAsync(running);
+            EnsureCurrent(session, cancel);
 
             if (running.Problem is { Length: > 0 })
             {
@@ -294,7 +226,7 @@ public sealed partial class WayfarerTools
             }
 
             // Capture resolver inputs on the UI thread, then read the JFR snapshot, resolve sources, and build the bounded DTO off the UI thread.
-            JvmMethodSourceResolver resolver = window.CreateProfileSourceResolver(session);
+            Func<JvmMethodSourceResolver> resolver = window.CaptureProfileSourceResolver(session);
             string workspaceRoot = session.Root;
             CapturedHeapSummary? capturedHeap = heapSummary;
             string? capturedHeapNote = heapNote;
@@ -304,7 +236,7 @@ public sealed partial class WayfarerTools
                 JvmProfileSnapshot snapshot;
                 try
                 {
-                    snapshot = await JfrSnapshotReader.ReadAsync(snapshotPath, cancel).ConfigureAwait(false);
+                    snapshot = await window.AnalyzeRecordingAsync(running, snapshotPath, cancel).ConfigureAwait(false);
                 }
                 catch (Exception error) when (error is ProfilerFileMisread or ProfilerFailure or ProfilerMisread
                     or IOException or UnauthorizedAccessException or TimeoutException)
@@ -313,76 +245,38 @@ public sealed partial class WayfarerTools
                 }
 
                 IReadOnlyList<HotSpot> topSpots = [.. snapshot.HotSpots.Take(clampedTop)];
-                Dictionary<JvmMethodId, string> sources = await ResolveSourcesAsync(resolver, workspaceRoot, topSpots, cancel).ConfigureAwait(false);
+                Dictionary<JvmMethodId, string> sources = await ResolveSourcesAsync(resolver(), workspaceRoot, topSpots, cancel).ConfigureAwait(false);
                 return BuildProfileInfo(snapshot, snapshotPath, clampedTop, sources, capturedHeap, capturedHeapNote, memory, capturedWarnings, elapsedMs);
             }, cancel);
 
             EnsureCurrent(session, cancel);
 
-            if (hitUnboundedCap && !attach && launchedTask is not null)
+            if (hitUnboundedCap && launch is not null)
             {
-                await WaitForTaskAsync(launchedTask, TimeSpan.FromSeconds(10), cancel);
+                await WaitForTaskAsync(launch.Completion, TimeSpan.FromSeconds(10), cancel);
             }
 
             return info;
         }
+        catch (ProfilerFailure error)
+        {
+            throw new InvalidOperationException(SanitizeProfileDiagnostic(error), error);
+        }
         finally
         {
-            if (finalizeTask is not null)
+            if (running is not null && !JvmRecordingLifecycle.IsTerminal(running.State))
             {
-                try
-                {
-                    if (!finalizeTask.IsCompleted)
-                    {
-                        await WaitForTaskAsync(finalizeTask, ProfileEndLimit, CancellationToken.None);
-                    }
-                    if (finalizeTask.IsCompleted)
-                    {
-                        _ = finalizeTask.Exception;
-                        if (running is not null && !JvmRecordingLifecycle.IsTerminal(running.State))
-                        {
-                            await WaitForTaskAsync(running.EndAsync(), ProfileEndLimit, CancellationToken.None);
-                        }
-                    }
-                }
-                catch (Exception)
-                {
-                    // Best-effort wait for the already-started finalizer; never start a conflicting lifecycle call.
-                }
+                await ((Task)running.EndAsync()).ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
             }
-            else if (running is not null && !JvmRecordingLifecycle.IsTerminal(running.State))
+            using (launchCts)
             {
-                try
+                if (launchCts is not null && launch is { Completion.IsCompleted: false })
                 {
-                    await WaitForTaskAsync(running.EndAsync(), ProfileEndLimit, CancellationToken.None);
-                }
-                catch (Exception)
-                {
-                    // Single bounded teardown path; never mask the primary result or exception.
-                }
-            }
-
-            if (launchCts is not null)
-            {
-                try
-                {
-                    if (ownLaunch && launchedTask is { IsCompleted: false })
-                    {
-                        await launchCts.CancelAsync();
-                        bool ended = await WaitForTaskAsync(launchedTask, ProfileCancelLimit, CancellationToken.None);
-                        if (!ended && ReferenceEquals(window.Session, session))
-                        {
-                            await WaitForTaskAsync(session.CancelAsync(), TimeSpan.FromSeconds(10), CancellationToken.None);
-                        }
-                    }
-                }
-                catch (Exception)
-                {
-                    // Best-effort teardown.
-                }
-                finally
-                {
-                    launchCts.Dispose();
+                    // Only cancel this reservation. A replacement workspace command may already be running.
+                    await launchCts.CancelAsync();
+                    // The launch fault is observed separately and must not mask a sanitized diagnostic.
+                    await ((Task)launch.Completion.WaitAsync(ProfileCancelLimit)).ConfigureAwait(
+                        ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
                 }
             }
 
@@ -426,139 +320,6 @@ public sealed partial class WayfarerTools
         int clampedTop = Math.Clamp(top, 1, MaxProfileTop);
         int? clampedSeconds = seconds is { } s ? Math.Clamp(s, 1, MaxProfileSeconds) : null;
         return (clampedTop, clampedSeconds, parsedPreset);
-    }
-
-    private async Task<JvmProfilingSession> StartAndAwaitSessionAsync(
-        ProjectSession session,
-        JvmLaunchConfiguration configuration,
-        JvmProfilingPreset preset,
-        CancellationToken launchToken,
-        Action<Task<ProcessResult>> onLaunched,
-        Action<JvmProfilingSession> onStarted,
-        CancellationToken cancel)
-    {
-        JvmProfilingSession? previous = session.Profiling;
-        TaskCompletionSource<JvmProfilingSession> started = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        void OnChanged()
-        {
-            if (session.Profiling is { } current && !ReferenceEquals(current, previous))
-            {
-                onStarted(current);
-                started.TrySetResult(current);
-            }
-        }
-        session.ProfilingChanged += OnChanged;
-        try
-        {
-            Task<ProcessResult> launched = window.StartProfileForAgentAsync(session, configuration, preset, launchToken);
-            onLaunched(launched);
-            Shell.IdeErrors.Observe(launched);
-            OnChanged();
-            Task first = await Task.WhenAny(started.Task, launched).WaitAsync(cancel);
-            if (ReferenceEquals(first, started.Task))
-            {
-                JvmProfilingSession ready = await started.Task;
-                onStarted(ready);
-                return ready;
-            }
-            // The launch completed before a profiling session was registered (compile error, failed start, or ProfilerFailure).
-            ProcessResult result;
-            try
-            {
-                result = await launched;
-            }
-            catch (ProfilerFailure error)
-            {
-                throw new InvalidOperationException(SanitizeProfileDiagnostic(error), error);
-            }
-            if (started.Task.IsCompleted)
-            {
-                JvmProfilingSession ready = await started.Task;
-                onStarted(ready);
-                return ready;
-            }
-            throw new InvalidOperationException(
-                $"Profiling failed before starting (exit code {result.ExitCode}). Check the Build tool window or run the build tool for compiler diagnostics.");
-        }
-        finally
-        {
-            session.ProfilingChanged -= OnChanged;
-        }
-    }
-
-    private static async Task WaitForReadyAsync(JvmProfilingSession running, TimeSpan limit, CancellationToken cancel)
-    {
-        if (running.IsReady || running.HasProgramExited || JvmRecordingLifecycle.IsTerminal(running.State) || running.Ended.IsCompleted)
-        {
-            return;
-        }
-        TaskCompletionSource done = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        void OnChanged()
-        {
-            if (running.IsReady || running.HasProgramExited || JvmRecordingLifecycle.IsTerminal(running.State) || running.Ended.IsCompleted)
-            {
-                done.TrySetResult();
-            }
-        }
-        running.Changed += OnChanged;
-        try
-        {
-            OnChanged();
-            await WaitForTaskAsync(done.Task, limit, cancel);
-        }
-        finally
-        {
-            running.Changed -= OnChanged;
-        }
-    }
-
-    /// <summary>Stops the active recording in a single bounded pass without letting caller cancellation abandon an
-    /// in-flight lifecycle transition.</summary>
-    private static async Task<string?> FinalizeRecordingAsync(JvmProfilingSession running, bool attach)
-    {
-        if (attach)
-        {
-            if (!running.HasProgramExited && !JvmRecordingLifecycle.IsTerminal(running.State))
-            {
-                Task<string> stopping = running.StopProfilingAsync();
-                try
-                {
-                    if (await WaitForTaskAsync(stopping, ProfileEndLimit, CancellationToken.None))
-                    {
-                        return await stopping;
-                    }
-                    // Timed out: fall back to ownership-aware EndAsync which waits safely for the in-flight transition.
-                    _ = stopping.ContinueWith(static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
-                    return await running.EndAsync();
-                }
-                catch (ProfilerFailure) when (running.HasProgramExited)
-                {
-                    // Fall through to Ended below.
-                }
-                catch (ProfilerFailure error)
-                {
-                    // A failed JFR.dump / JFR.stop restores the lifecycle to Recording; clean up via ownership-aware
-                    // EndAsync before propagating so the attached recording is never left active.
-                    if (!running.HasProgramExited && !JvmRecordingLifecycle.IsTerminal(running.State))
-                    {
-                        try
-                        {
-                            await WaitForTaskAsync(running.EndAsync(), ProfileEndLimit, CancellationToken.None);
-                        }
-                        catch (Exception)
-                        {
-                            // Preserve the primary stop failure.
-                        }
-                    }
-                    throw new InvalidOperationException(SanitizeProfileDiagnostic(error), error);
-                }
-            }
-            return await WaitForTaskAsync(running.Ended, ProfileEndLimit, CancellationToken.None) ? await running.Ended : null;
-        }
-
-        // For launched sessions, EndAsync is the single ownership-aware, bounded teardown path that writes the final
-        // snapshot and stops the launched program without throwing for recording errors or conflicting transitions.
-        return await running.EndAsync();
     }
 
     private static async Task<Dictionary<JvmMethodId, string>> ResolveSourcesAsync(

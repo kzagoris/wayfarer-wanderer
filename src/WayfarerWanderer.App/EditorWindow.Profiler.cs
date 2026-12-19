@@ -49,13 +49,16 @@ public sealed partial class EditorWindow
         };
     }
 
+    private LiveRecording? CurrentRecording() => Session is { } session
+        ? LiveRecording.Of(session.Profiling, session.WhyNotRecordingAction) : null;
+
     private Control MakeProfiler()
     {
         ProfilerView view = new() { RecordingsFolder = OwnedRecordings };
         view.OpenSnapshotRequested += (_, _) => UnawaitedWork.Observe(OpenProfileSnapshotAsync());
         view.SnapshotChosen += (_, path) => UnawaitedWork.Observe(OpenProfileSnapshotAsync(path));
-        view.RecordingActionRequested += (_, action) => UnawaitedWork.Observe(ActOnRecordingAsync(action));
-        view.ShowLive(LiveRecording.Of(Session?.Profiling));
+        view.RecordingActionRequested += (_, action) => Actions.TryExecute(RecordingCommands.Single(command => command.Action == action).Id);
+        view.ShowLive(CurrentRecording());
         profilerMade = view;
         view.Memory.SnapshotRequested += (_, _) => UnawaitedWork.Observe(TakeMemorySnapshotAsync());
         view.Memory.OpenRequested += (_, _) => UnawaitedWork.Observe(OpenHeapDumpAsync());
@@ -78,7 +81,14 @@ public sealed partial class EditorWindow
     /// <summary>Opens a <c>.jfr</c> recording, or a heap dump in the Memory page (<see cref="OpenHeapDumpAsync"/>). With no
     /// path, asks for one. A folder need not be open, and the file is never trimmed: it is the person's own. Of two opened one after the other the later is shown, however long either
     /// takes to read, and what went wrong with the earlier is not said.</summary>
-    public async Task OpenProfileSnapshotAsync(string? path = null)
+    public Task OpenProfileSnapshotAsync(string? path = null) => OpenRecordingAsync(path, null);
+
+    private readonly ProfileAnalysisService profileAnalysis = new();
+
+    internal Task<JvmProfileSnapshot> AnalyzeRecordingAsync(JvmProfilingSession recording, string path, CancellationToken cancel) =>
+        profileAnalysis.ReadAsync(recording, path, ReadProfile, cancel);
+
+    private async Task OpenRecordingAsync(string? path, JvmProfilingSession? recording)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
@@ -107,7 +117,9 @@ public sealed partial class EditorWindow
         {
             try
             {
-                return (await Task.Run(() => read(file, cancel), cancel), null);
+                return (recording is null
+                    ? await Task.Run(() => read(file, cancel), cancel)
+                    : await AnalyzeRecordingAsync(recording, file, cancel), null);
             }
             catch (Exception error) when (error is ProfilerFileMisread or ProfilerFailure or ProfilerMisread or IOException or UnauthorizedAccessException)
             {
@@ -115,6 +127,12 @@ public sealed partial class EditorWindow
             }
         }, come =>
         {
+            if (recording is not null && Session?.Profiling != recording)
+            {
+                // A manual open is independent of the workspace. A final recording belongs to its launch.
+                Profiler.Show(null);
+                return;
+            }
             if (come.Snapshot is { } snapshot)
             {
                 Profiler.Show(snapshot);
@@ -159,11 +177,9 @@ public sealed partial class EditorWindow
             StatusText = $"Open a folder to jump to this {what}'s source.";
             return Task.CompletedTask;
         }
-        WorkspaceSnapshot? workspace = asked.Snapshot;
-        string root = asked.Root;
-        JvmLanguageClient[] clients = asked.IsTrusted ? [.. languageClients.Values] : [];
+        Func<JvmMethodSourceResolver> resolver = CaptureProfileSourceResolver(asked);
         return openingProfiled.Start(
-            cancel => Task.Run(() => new JvmMethodSourceResolver(workspace, root, (query, stop) => ProfileSymbolsAsync(clients, root, query, stop)).ResolveAsync(location, cancel), cancel),
+            cancel => Task.Run(() => resolver().ResolveAsync(location, cancel), cancel),
             hit =>
             {
                 if (Session != asked)
@@ -230,16 +246,16 @@ public sealed partial class EditorWindow
 
     /// <summary>Creates a source resolver for profiled methods in <paramref name="session"/>, using its source roots and
     /// falling back to trusted language servers when running.</summary>
-    internal JvmMethodSourceResolver CreateProfileSourceResolver(ProjectSession session)
+    internal Func<JvmMethodSourceResolver> CaptureProfileSourceResolver(ProjectSession session)
     {
         if (ProfileSourceResolverFactory is { } factory)
         {
-            return factory(session);
+            return () => factory(session);
         }
         WorkspaceSnapshot? workspace = session.Snapshot;
         string root = session.Root;
         JvmLanguageClient[] clients = session.IsTrusted ? [.. languageClients.Values] : [];
-        return new JvmMethodSourceResolver(workspace, root, (query, stop) => ProfileSymbolsAsync(clients, root, query, stop));
+        return () => new JvmMethodSourceResolver(workspace, root, (query, stop) => ProfileSymbolsAsync(clients, root, query, stop));
     }
 
     /// <summary>The symbols the language servers running as the method was asked for have for a name.</summary>

@@ -449,14 +449,16 @@ public sealed class MemorySnapshotsTests : IDisposable
     public async Task HeapCaptureChecksDiskSpaceAndDeletesTempDumpEvenOnFailure()
     {
         string state = Path.Combine(folder, "state");
+        using Process process = Process.GetCurrentProcess();
+        VerifiedJvmTarget target = VerifiedJvmTarget.Recorded(process, "Test (1)", JvmRecordingOwnership.Attached);
         FakeHeapJcmd good = new(Golden);
         JvmHeapCapture lowSpace = new(new JcmdClient("jcmd", good), state) { FreeBytes = _ => 1024 };
-        ProfilerFailure full = await Assert.ThrowsAsync<ProfilerFailure>(() => lowSpace.TakeAsync(Environment.ProcessId, "Test", HeapReferencePolicy.StrongOnly, Cancel));
+        ProfilerFailure full = await Assert.ThrowsAsync<ProfilerFailure>(() => lowSpace.TakeAsync(target, HeapReferencePolicy.StrongOnly, Cancel));
         Assert.Contains("free space", full.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Empty(good.Paths);
 
         JvmHeapCapture capture = new(new JcmdClient("jcmd", good), state) { FreeBytes = _ => 10L * 1024 * 1024 * 1024 };
-        MemorySnapshot taken = await capture.TakeAsync(Environment.ProcessId, "Test (1)", HeapReferencePolicy.StrongOnly, Cancel);
+        MemorySnapshot taken = await capture.TakeAsync(target, HeapReferencePolicy.StrongOnly, Cancel);
         Assert.Equal("Test (1)", taken.Source);
         Assert.False(taken.IsHistogramOnly);
         Assert.True(taken.Objects > 0);
@@ -468,7 +470,7 @@ public sealed class MemorySnapshotsTests : IDisposable
         await File.WriteAllTextAsync(badFile, "not a heap dump", Cancel);
         FakeHeapJcmd bad = new(badFile);
         JvmHeapCapture badCapture = new(new JcmdClient("jcmd", bad), state) { FreeBytes = _ => 10L * 1024 * 1024 * 1024 };
-        await Assert.ThrowsAsync<ProfilerFileMisread>(() => badCapture.TakeAsync(Environment.ProcessId, "Bad (2)", HeapReferencePolicy.StrongOnly, Cancel));
+        await Assert.ThrowsAsync<ProfilerFileMisread>(() => badCapture.TakeAsync(target, HeapReferencePolicy.StrongOnly, Cancel));
         string badDumped = Assert.Single(bad.Paths);
         Assert.False(File.Exists(badDumped));
         Assert.False(Directory.Exists(Path.GetDirectoryName(badDumped)!));
@@ -491,6 +493,8 @@ public sealed class MemorySnapshotsTests : IDisposable
         };
         try
         {
+            using Process process = Process.GetCurrentProcess();
+            VerifiedJvmTarget target = VerifiedJvmTarget.Recorded(process, "Cancelled (1)", JvmRecordingOwnership.Attached);
             FakeHeapJcmd cancellingJcmd = new(Golden) { OnBeforeReturn = cancel.Cancel };
             JvmHeapCapture lockedCapture = new(new JcmdClient("jcmd", cancellingJcmd), state)
             {
@@ -500,7 +504,7 @@ public sealed class MemorySnapshotsTests : IDisposable
                 DeleteRetryDelay = TimeSpan.Zero,
             };
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-                lockedCapture.TakeAsync(Environment.ProcessId, "Cancelled (1)", HeapReferencePolicy.StrongOnly, cancel.Token));
+                lockedCapture.TakeAsync(target, HeapReferencePolicy.StrongOnly, cancel.Token));
 
             string dumpPath = Assert.Single(cancellingJcmd.Paths);
             string dumpFolder = Path.GetDirectoryName(dumpPath)!;
@@ -604,7 +608,8 @@ public sealed class MemorySnapshotsTests : IDisposable
         string state = Path.Combine(folder, "live-state");
         JcmdClient jcmd = JcmdClient.Locate([home]);
         JvmHeapCapture capture = new(jcmd, state);
-        MemorySnapshot snapshot = await capture.TakeAsync(jvm.Id, $"WayfarerHeapProbe ({jvm.Id})", HeapReferencePolicy.StrongOnly, Cancel);
+        VerifiedJvmTarget target = VerifiedJvmTarget.Recorded(jvm, $"WayfarerHeapProbe ({jvm.Id})", JvmRecordingOwnership.Attached);
+        MemorySnapshot snapshot = await capture.TakeAsync(target, HeapReferencePolicy.StrongOnly, Cancel);
 
         Assert.False(snapshot.IsHistogramOnly);
         Assert.True(snapshot.SizesEstimated);

@@ -226,7 +226,9 @@ public sealed class ProfilerLiveUiTests
             int debug = Array.IndexOf(names, "Debug");
             Assert.True(debug >= 0, string.Join(", ", names));
             Assert.Equal("Profile", names[debug + 1]);
-            foreach ((string id, string title) in new[] { (AppActions.Profile, "Profile"), (AppActions.ProfileHere, "Profile at Caret"), (AppActions.AttachProfiler, "Attach Profiler") })
+            foreach ((string id, string title) in new[] { (AppActions.Profile, "Profile"), (AppActions.ProfileHere, "Profile at Caret"), (AppActions.AttachProfiler, "Attach Profiler"),
+                (AppActions.GetProfileSnapshot, "Get Snapshot"), (AppActions.StopProfiling, "Stop Profiling"),
+                (AppActions.StopProfiledProgram, "Stop Program"), (AppActions.DetachProfiler, "Detach Profiler") })
             {
                 IdeAction action = window.Actions.Registry.All.Single(action => action.Id == id);
                 Assert.Equal(Refusals.NoFolder, action.WhyNot(new ActionContext(window.Editor, null)));

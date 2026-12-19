@@ -33,7 +33,9 @@ public sealed class JfrSnapshotReader
         this.jdk = jdk;
         this.limits = limits;
         this.others = others ?? (() => JdkEnvironment.Current.ToolingJvms());
-        this.cacheRoot = cacheRoot ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "wayfarer", "jfr-reader");
+        this.cacheRoot = cacheRoot ?? (Environment.GetEnvironmentVariable("WAYFARER_SETTINGS") is { Length: > 0 } state && Path.IsPathFullyQualified(state)
+            ? Path.Combine(state, "jfr-reader")
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "wayfarer", "jfr-reader"));
     }
 
     /// <summary>Reads <paramref name="path"/> with the tooling JDK.</summary>
@@ -73,7 +75,7 @@ public sealed class JfrSnapshotReader
         ], classes);
         JfrProtocol protocol = new(file.FullName, limits);
         await RunAsync(start, protocol, cancel).ConfigureAwait(false);
-        return JvmProfileSnapshot.From(protocol.Finish(cancel), cancel);
+        return JvmProfileSnapshot.From(protocol.Finish(cancel, JfrChunks.Read(file.FullName, cancel)), cancel);
     }
 
     /// <summary>Runs the reader and gives <paramref name="protocol"/> its output as it comes. However this ends, the process

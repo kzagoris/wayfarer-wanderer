@@ -248,14 +248,12 @@ public sealed class JvmProfilingLaunchTests : IDisposable
     }
 
     [Fact]
-    public void TheProgramRunningHereIsFoundByItsIdOrItsOnlyMainClass()
+    public void OnlyAVerifiedPidMarksAListedJvmAsActive()
     {
         LocalJvmProcess[] found = [new(1, "example.App", ""), new(2, "org.gradle.wrapper.GradleWrapperMain", ""), new(3, "example.Other", ""), new(4, "example.Other", "")];
-        Assert.Equal(1, ProjectSession.ActiveAmong(found, 1, "example.App"));
-        Assert.Null(ProjectSession.ActiveAmong(found, 99, "example.App"));
-        Assert.Equal(1, ProjectSession.ActiveAmong(found, null, "example.App"));
-        Assert.Null(ProjectSession.ActiveAmong(found, null, "example.Other"));
-        Assert.Null(ProjectSession.ActiveAmong(found, null, null));
+        Assert.Equal(1, ProjectSession.ActiveAmong(found, 1));
+        Assert.Null(ProjectSession.ActiveAmong(found, 99));
+        Assert.Null(ProjectSession.ActiveAmong(found, null));
     }
 
     [Fact]

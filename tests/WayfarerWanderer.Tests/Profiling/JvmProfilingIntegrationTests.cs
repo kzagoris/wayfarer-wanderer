@@ -69,11 +69,11 @@ public sealed class JvmProfilingIntegrationTests : IDisposable
         {
             await ReadyAsync(session);
             Assert.Equal(program.ProcessId, session.ProcessId);
-            string snapshot = await session.SnapshotAsync().WaitAsync(Limit, Cancel);
+            string snapshot = await Wait.ForTaskAsync(session.SnapshotAsync(), Limit);
             Assert.Equal(JvmRecordingState.Recording, session.State);
             await HasSamplesAsync(snapshot);
 
-            string last = await session.StopProfilingAsync().WaitAsync(Limit, Cancel);
+            string last = await Wait.ForTaskAsync(session.StopProfilingAsync(), Limit);
             Assert.NotEqual(snapshot, last);
             Assert.Equal(last, await session.Ended);
             Assert.Equal(JvmRecordingState.Stopped, session.State);
@@ -83,7 +83,7 @@ public sealed class JvmProfilingIntegrationTests : IDisposable
             Assert.Equal(2, Directory.GetFiles(Path.GetDirectoryName(last)!, "*.jfr").Length);
 
             Assert.Null(session.WhyNot(JvmRecordingAction.StopProgram));
-            await session.StopProgramAsync().WaitAsync(Limit, Cancel);
+            await Wait.ForTaskAsync(session.StopProgramAsync(), Limit);
             Assert.True(program.Exited.IsCompleted);
             await session.DisposeAsync();
         }
@@ -96,7 +96,7 @@ public sealed class JvmProfilingIntegrationTests : IDisposable
         await using (program)
         {
             await ReadyAsync(session);
-            string? last = await session.StopProgramAsync().WaitAsync(Limit, Cancel);
+            string? last = await Wait.ForTaskAsync(session.StopProgramAsync(), Limit);
             Assert.True(program.Exited.IsCompleted);
             Assert.Equal(JvmRecordingState.ProgramStopped, session.State);
             Assert.Equal(last, Assert.Single(Directory.GetFiles(Path.GetDirectoryName(last)!, "*.jfr")));
@@ -108,13 +108,23 @@ public sealed class JvmProfilingIntegrationTests : IDisposable
     [Fact]
     public async Task AProgramThatEndsByItselfLeavesTheRecordingItWrote()
     {
-        (JvmProfilingSession session, IJvmProgram program) = await LaunchAsync("2500");
-        await using (program)
+        // The helper runs on the tooling JDK, but a recorded application can target an older release.
+        IEnumerable<string> targets = JdkEnvironment.Current.ToolingJvms()
+            .Where(jdk => jdk.Feature is 11 or 17 or 21 or 25 && File.Exists(Path.Combine(jdk.Home, "bin", Tool("jcmd"))))
+            .DistinctBy(jdk => jdk.Feature)
+            .Select(jdk => jdk.Home)
+            .Prepend(home).Distinct();
+        foreach (string target in targets)
         {
-            string? last = await session.Ended.WaitAsync(Limit, Cancel);
-            Assert.Equal(JvmRecordingState.ProgramExited, session.State);
-            Assert.NotNull(last);
-            await HasSamplesAsync(last);
+            (JvmProfilingSession session, IJvmProgram program) = await LaunchAsync(target, "2500");
+            await using (program)
+            await using (session)
+            {
+                string? last = await Wait.ForTaskAsync(session.Ended, Limit);
+                Assert.Equal(JvmRecordingState.ProgramExited, session.State);
+                Assert.True(last is not null, $"{target}: {session.Problem}");
+                await HasSamplesAsync(last);
+            }
         }
     }
 
@@ -130,8 +140,8 @@ public sealed class JvmProfilingIntegrationTests : IDisposable
                 Task<string> snapshot = session.SnapshotAsync();
                 Task<string?> stop = session.StopProgramAsync();
                 await Assert.ThrowsAsync<ProfilerFailure>(session.StopProgramAsync);
-                string? last = await stop.WaitAsync(Limit, Cancel);
-                await Task.WhenAny(snapshot).WaitAsync(Limit, Cancel);
+                string? last = await Wait.ForTaskAsync(stop, Limit);
+                await Wait.ForTaskAsync(Task.WhenAny(snapshot), Limit);
                 Assert.True(snapshot.IsCompletedSuccessfully || snapshot.Exception!.InnerException is ProfilerFailure, snapshot.Exception?.ToString());
                 Assert.Equal(JvmRecordingState.ProgramStopped, session.State);
                 await HasSamplesAsync(last!);
@@ -143,11 +153,11 @@ public sealed class JvmProfilingIntegrationTests : IDisposable
                 await ReadyAsync(session);
                 Task<string> snapshot = session.SnapshotAsync();
                 killed.Stop();
-                await Task.WhenAny(snapshot).WaitAsync(Limit, Cancel);
-                await session.Ended.WaitAsync(Limit, Cancel);
+                await Wait.ForTaskAsync(Task.WhenAny(snapshot), Limit);
+                await Wait.ForTaskAsync(session.Ended, Limit);
                 Assert.Equal(JvmRecordingState.ProgramExited, session.State);
                 Assert.True(snapshot.IsCompletedSuccessfully || snapshot.Exception!.InnerException is ProfilerFailure, snapshot.Exception?.ToString());
-                await session.DisposeAsync().AsTask().WaitAsync(Limit, Cancel);
+                await Wait.ForTaskAsync(session.DisposeAsync().AsTask(), Limit);
             }
         }
     }
@@ -162,26 +172,26 @@ public sealed class JvmProfilingIntegrationTests : IDisposable
         JvmProfilingSession session = await AttachAsync(external);
         Assert.True(session.IsReady);
         Assert.NotNull(session.WhyNot(JvmRecordingAction.StopProgram));
-        await HasSamplesAsync(await session.SnapshotAsync().WaitAsync(Limit, Cancel));
+        await HasSamplesAsync(await Wait.ForTaskAsync(session.SnapshotAsync(), Limit));
         await Assert.ThrowsAsync<ProfilerFailure>(session.StopProgramAsync);
-        await HasSamplesAsync(await session.StopProfilingAsync().WaitAsync(Limit, Cancel));
+        await HasSamplesAsync(await Wait.ForTaskAsync(session.StopProfilingAsync(), Limit));
         Assert.False(external.HasExited);
 
         session = await AttachAsync(external);
-        await session.DetachAsync().WaitAsync(Limit, Cancel);
+        await Wait.ForTaskAsync(session.DetachAsync(), Limit);
         Assert.Equal(JvmRecordingState.Detached, session.State);
         Assert.Null(await session.Ended);
         Assert.False(external.HasExited);
 
         session = await AttachAsync(external);
-        await session.DisposeAsync().AsTask().WaitAsync(Limit, Cancel);
+        await Wait.ForTaskAsync(session.DisposeAsync().AsTask(), Limit);
         Assert.False(external.HasExited);
         ProcessResult left = await new ChildProcessRunner().RunAsync(ChildProcesses.Command(Jcmd.Executable, [external.Id.ToString(), "JFR.check"]), cancellationToken: Cancel);
         Assert.DoesNotContain(left.Output, line => line.Line.Contains("wayfarer-", StringComparison.Ordinal));
 
         session = await AttachAsync(external);
         external.Kill();
-        Assert.Null(await session.Ended.WaitAsync(Limit, Cancel));
+        Assert.Null(await Wait.ForTaskAsync(session.Ended, Limit));
         Assert.Equal(JvmRecordingState.ProgramExited, session.State);
     }
 
@@ -225,8 +235,8 @@ public sealed class JvmProfilingIntegrationTests : IDisposable
             LocalJvmProcess listed = Assert.Single(await Jcmd.ListLocalJvmsAsync(Cancel), process => process.Pid == session.ProcessId);
             Assert.Equal("example.app.App", listed.MainClass);
             using Process jvm = Process.GetProcessById(listed.Pid);
-            await HasSamplesAsync(await session.SnapshotAsync().WaitAsync(Limit, Cancel), "example/app/App");
-            string? last = await session.StopProgramAsync().WaitAsync(Limit, Cancel);
+            await HasSamplesAsync(await Wait.ForTaskAsync(session.SnapshotAsync(), Limit), "example/app/App");
+            string? last = await Wait.ForTaskAsync(session.StopProgramAsync(), Limit);
             await HasSamplesAsync(last!, "example/app/App");
             Assert.True(jvm.HasExited);
             plan.Handoff!.Delete();
@@ -314,7 +324,7 @@ public sealed class JvmProfilingIntegrationTests : IDisposable
             TestSelector selector = new(snapshot.BuildSystem, snapshot.Modules.Single(m => m.Name == "app").Id, "example.app.AppTest", "greets");
             TestRunResult result = await session.ProfileTestsAsync(selector, cancellationToken: Cancel);
             Assert.True(result.Cases.Count == 1, string.Join('\n', builds.Output));
-            Assert.Null(await session.Profiling!.Ended.WaitAsync(Limit, Cancel));
+            Assert.Null(await Wait.ForTaskAsync(session.Profiling!.Ended, Limit));
             Assert.Contains("forkCount", session.Profiling.Problem, StringComparison.Ordinal);
             Assert.False(session.IsRunning);
             Assert.Empty(Directory.GetDirectories(Path.Combine(State, "profiler", "pids")));
@@ -347,15 +357,15 @@ public sealed class JvmProfilingIntegrationTests : IDisposable
             await Assert.ThrowsAsync<ProfilerFailure>(() => session.AttachProfilerAsync(listed[0], cancellationToken: Cancel));
 
             JvmProfilingSession launched = session.Profiling;
-            await session.CancelAsync().WaitAsync(Limit, Cancel);
+            await Wait.ForTaskAsync(session.CancelAsync(), Limit);
             Assert.True(run.IsCompleted);
             Assert.Equal(JvmRecordingState.ProgramStopped, launched.State);
             await HasSamplesAsync((await launched.Ended)!, "example/app/App");
 
             Process external = await StartBusyAsync(home);
             JvmProfilingSession attached = await session.AttachProfilerAsync(new LocalJvmProcess(external.Id, "Busy", ""), JvmProfilingPreset.HighDetail, Cancel);
-            await HasSamplesAsync(await session.SnapshotProfilingAsync().WaitAsync(Limit, Cancel));
-            await session.DisposeAsync().AsTask().WaitAsync(Limit, Cancel);
+            await HasSamplesAsync(await Wait.ForTaskAsync(session.SnapshotProfilingAsync(), Limit));
+            await Wait.ForTaskAsync(session.DisposeAsync().AsTask(), Limit);
             Assert.Equal(JvmRecordingState.Detached, attached.State);
             Assert.False(external.HasExited);
         }
@@ -406,6 +416,13 @@ public sealed class JvmProfilingIntegrationTests : IDisposable
             }
         }
         File.WriteAllText(Path.Combine(folder, source), text);
+        if (fixture == "maven-layouts")
+        {
+            // The import fixture deliberately requests Java 22. Profiling needs only the tooling baseline.
+            string pom = Path.Combine(folder, "app", "pom.xml");
+            File.WriteAllText(pom, File.ReadAllText(pom).Replace("<maven.compiler.release>22</maven.compiler.release>",
+                "<maven.compiler.release>21</maven.compiler.release>", StringComparison.Ordinal));
+        }
         if (fixture == "gradle-layouts")
         {
             // Gradle runs on any JDK here that can run it, and its modules on one that is here, not on the releases the
@@ -435,20 +452,21 @@ public sealed class JvmProfilingIntegrationTests : IDisposable
         {
             string source = Path.Combine(root, "Busy.java");
             File.WriteAllText(source, Busy);
-            ProcessResult compiled = await new ChildProcessRunner().RunAsync(ChildProcesses.Command(Path.Combine(home, "bin", Tool("javac")), ["-d", classes, source]), cancellationToken: Cancel);
+            ProcessResult compiled = await new ChildProcessRunner().RunAsync(ChildProcesses.Command(Path.Combine(home, "bin", Tool("javac")), ["--release", "11", "-d", classes, source]), cancellationToken: Cancel);
             Assert.True(compiled.ExitCode == 0, string.Join('\n', compiled.Output.Select(line => line.Line)));
         }
         return classes;
     }
 
-    private async Task<(JvmProfilingSession Session, IJvmProgram Program)> LaunchAsync(params string[] arguments)
+    private async Task<(JvmProfilingSession Session, IJvmProgram Program)> LaunchAsync(string? runtime = null, params string[] arguments)
     {
+        runtime ??= home;
         string classes = await CompileAsync();
         JvmProfilingRecording recording = JvmProfilingRecording.New(State, "Busy", JvmProfilingPreset.Default);
         ProcessStartInfo java = JvmProfilingLaunch.WithRecording(
-            ChildProcesses.Command(Path.Combine(home, "bin", Tool("java")), ["-cp", classes, "Busy", .. arguments]), recording, null);
+            ChildProcesses.Command(Path.Combine(runtime, "bin", Tool("java")), ["-cp", classes, "Busy", .. arguments]), recording, null);
         IJvmProgram program = await new PipedProgramHost(_ => { }).StartAsync(java, Cancel);
-        return (JvmProfilingSession.Launched(Jcmd, recording, JvmProfiledProgram.Direct(program)), program);
+        return (JvmProfilingSession.Launched(JcmdClient.Locate([runtime]), recording, JvmProfiledProgram.Direct(program)), program);
     }
 
     /// <summary>A Java program no part of Wayfarer started.</summary>

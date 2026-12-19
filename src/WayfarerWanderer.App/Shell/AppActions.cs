@@ -150,6 +150,10 @@ public static class AppActions
 
     // Open a .jfr recording with no program running, and with no folder open. No key of Rider's.
     public const string OpenProfileSnapshot = "app.profiler.openSnapshot";
+    public const string GetProfileSnapshot = "app.profiler.snapshot";
+    public const string StopProfiling = "app.profiler.stop";
+    public const string StopProfiledProgram = "app.profiler.stopProgram";
+    public const string DetachProfiler = "app.profiler.detach";
 
     // Attach the profiler to the program Run or Debug started: no key of Rider's.
     public const string AttachProfiler = "app.profiler.attach";

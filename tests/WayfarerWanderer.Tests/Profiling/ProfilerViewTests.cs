@@ -8,6 +8,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Passenger.Core;
 using WayfarerWanderer.App;
 using WayfarerWanderer.App.Shell;
 using WayfarerWanderer.App.Shell.Profiling;
@@ -758,6 +759,45 @@ public sealed class ProfilerViewTests
         finally
         {
             window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task AFinalRecordingStillBeingReadDoesNotFollowTheWindowToAnotherWorkspace()
+    {
+        string first = TestFolders.Create("wayfarer-recorded-");
+        string second = TestFolders.Create("wayfarer-next-");
+        using StandIns processes = new();
+        EditorWindow window = EditorApplication.CreateWindow(null);
+        TaskCompletionSource<JvmProfileSnapshot> pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        WorkspaceTrust.Trust(first);
+        window.Show();
+        try
+        {
+            await window.OpenWorkspaceAsync(first, Cancel);
+            ProjectSession session = window.Session!;
+            session.ProfilerTool = (_, _) => new ToldJcmd().Client;
+            window.ReadProfile = (_, token) =>
+            {
+                started.TrySetResult();
+                return pending.Task.WaitAsync(token);
+            };
+            await session.AttachProfilerAsync(new LocalJvmProcess(processes.Start().Id, "App", ""), cancellationToken: Cancel);
+            await session.StopProfilingAsync();
+            await Wait.UntilAsync(() => started.Task.IsCompleted, "the final recording read");
+            await window.OpenWorkspaceAsync(second, Cancel);
+            pending.SetResult(Run(10, 2));
+            await Wait.UntilAsync(() => !window.Profiler.Status.StartsWith("Reading", StringComparison.Ordinal));
+            Assert.Null(window.Profiler.Snapshot);
+        }
+        finally
+        {
+            pending.TrySetCanceled(Cancel);
+            window.Close();
+            WorkspaceTrust.TakeBack(first);
+            TestFolders.Delete(first);
+            TestFolders.Delete(second);
         }
     }
 

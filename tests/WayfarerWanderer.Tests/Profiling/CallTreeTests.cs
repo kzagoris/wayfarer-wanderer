@@ -343,6 +343,19 @@ public sealed class CallTreeTests
     }
 
     [Fact]
+    public void AllocationTotalSurvivesTruncatingNewTypes()
+    {
+        ProfileRecording recording = new("small.jfr", false, 0, 0, 0, 0, 0, 0, [], [], [[]],
+            [new(0, 1, 0, ProfileMetricKind.AllocatedBytes, 10, false, false),
+             new(1, 1, 0, ProfileMetricKind.AllocatedBytes, 90, false, false)],
+            ["A", "B"], [true, true], [], [], []);
+        JvmProfileSnapshot capped = JvmProfileSnapshot.From(recording, maxAggregateNodes: 1, Cancel);
+        Assert.True(capped.NodesTruncated);
+        Assert.Equal(100, capped.AllocatedBytes);
+        Assert.Equal(capped.Weight, capped.AllocatedBytes);
+    }
+
+    [Fact]
     public void AggregateNodeBudgetCapsDerivedTreesAndPreservesTotalWeight()
     {
         JvmMethodId m1 = Method("app/A", "f1");

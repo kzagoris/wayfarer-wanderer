@@ -245,6 +245,10 @@ public static class MainMenuPlaces
         [AppActions.ShowProfiler] = [new("Tools", 1, 0)],
         [AppActions.OpenProfileSnapshot] = [new("Tools", 1, 1), new("Run", 0, 15)],
         [AppActions.MemorySnapshot] = [new("Tools", 1, 3), new("Run", 0, 16)],
+        [AppActions.GetProfileSnapshot] = [new("Run", 0, 17)],
+        [AppActions.StopProfiling] = [new("Run", 0, 18)],
+        [AppActions.StopProfiledProgram] = [new("Run", 0, 19)],
+        [AppActions.DetachProfiler] = [new("Run", 0, 20)],
 
         // Git: sharing, shelving, the file's changes, the repository itself.
         [AppActions.Commit] = [new("Git", 0, 0)],

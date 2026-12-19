@@ -94,10 +94,8 @@ public sealed class JvmProfilingSession : IAsyncDisposable
     private Process? jvm;
     private Task following = Task.CompletedTask;
     private Task? disposal;
-    private bool ready;
-
-    /// <summary>The process is the program's for sure: the one started here, or one that has the recording.</summary>
-    private bool owned;
+    private readonly TaskCompletionSource settled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private volatile VerifiedJvmTarget? verified;
     private int files;
 
     /// <summary>The last file written as the program was being stopped, kept whatever became of the stop.</summary>
@@ -149,14 +147,17 @@ public sealed class JvmProfilingSession : IAsyncDisposable
     public int? ProcessId { get; private set; }
 
     /// <summary>Whether the JVM runs and can be asked for a snapshot: not while a build tool still compiles for it.</summary>
-    public bool IsReady
+    public bool IsReady => VerifiedTarget is not null;
+
+    public VerifiedJvmTarget? VerifiedTarget => !HasProgramExited && verified is { IsAlive: true } target ? target : null;
+
+    /// <summary>Wait for the actual JVM, including a build's PID handoff. Short programs may exit first.</summary>
+    public async Task WaitForStartupAsync(CancellationToken cancel)
     {
-        get
+        await Task.WhenAny(settled.Task, ProgramExited, Ended).WaitAsync(cancel).ConfigureAwait(false);
+        if (!HasProgramExited && !Ended.IsCompleted && verified is null)
         {
-            lock (gate)
-            {
-                return ready;
-            }
+            throw new ProfilerFailure("The application JVM could not be verified.") { IsSafeForAgent = true };
         }
     }
 
@@ -184,7 +185,8 @@ public sealed class JvmProfilingSession : IAsyncDisposable
         action == JvmRecordingAction.StopProgram && state == JvmRecordingState.Stopped && Ownership == JvmRecordingOwnership.Launched && IsProgramRunning;
 
     private string? Starting(JvmRecordingAction action) =>
-        !ready && action != JvmRecordingAction.StopProgram && !JvmRecordingLifecycle.IsTerminal(state) ? "The program is still starting." : null;
+        !IsReady && action != JvmRecordingAction.StopProgram && !JvmRecordingLifecycle.IsTerminal(state)
+            ? Problem ?? "The program is still starting." : null;
 
     /// <summary>Done once the recording has ended, however it did, with its last file: null where it left none (a detach, or
     /// a program ended before it wrote one).</summary>
@@ -240,7 +242,8 @@ public sealed class JvmProfilingSession : IAsyncDisposable
             session.released.Dispose();
             throw;
         }
-        session.ready = true;
+        session.verified = VerifiedJvmTarget.Recorded(process, target, JvmRecordingOwnership.Attached);
+        session.settled.TrySetResult();
         session.following = session.FollowAttachedAsync(process);
         return session;
     }
@@ -311,7 +314,7 @@ public sealed class JvmProfilingSession : IAsyncDisposable
             Move(JvmRecordingAction.StopProgram);
             (before, snapshot) = (working, work);
             (working, work) = (done.Task, null);
-            pid = ready ? ProcessId : null;
+            pid = VerifiedTarget?.ProcessId;
         }
         Changed?.Invoke();
         string? file = null;
@@ -551,24 +554,22 @@ public sealed class JvmProfilingSession : IAsyncDisposable
     {
         TaskCompletionSource done = new(TaskCreationOptions.RunContinuationsAsynchronously);
         using CancellationTokenSource mine = new();
-        int pid;
+        VerifiedJvmTarget target;
         lock (gate)
         {
             if (Starting(action) is { } starting)
             {
                 throw new ProfilerFailure(starting);
             }
+            target = VerifiedTarget ?? throw new ProfilerFailure("The target JVM has ended.");
             Move(action);
-            pid = ProcessId!.Value;
             (working, work) = (done.Task, mine);
         }
         Changed?.Invoke();
         try
         {
-            T made = await Task.Run(() => act(pid, mine.Token)).ConfigureAwait(false);
+            T made = await Task.Run(() => act(target.RequireLivePid(), mine.Token)).ConfigureAwait(false);
             Settle(action, JvmRecordingOutcome.Succeeded);
-            // Only the JVM that has the recording does what is asked of it by name.
-            owned = true;
             return made;
         }
         catch (Exception error)
@@ -710,23 +711,31 @@ public sealed class JvmProfilingSession : IAsyncDisposable
         {
             jvm = process;
             ProcessId = id;
-            owned = launched.Handoff is null;
         }
         looked.TrySetResult();
         Task<ProcessObservation> gone = WaitObservationAsync(process, released.Token);
         await Task.WhenAny(gone, Task.Delay(limits.Settling, released.Token)).ConfigureAwait(false);
-        if (!gone.IsCompleted && !owned)
-        {
-            // Asked while it answers: one that hangs later can then still be ended.
-            await Task.WhenAny(gone, ConfirmAsync(id)).ConfigureAwait(false);
-        }
         if (!gone.IsCompleted)
         {
-            lock (gate)
+            bool confirmed = launched.Handoff is null;
+            if (!confirmed)
             {
-                ready = true;
+                Task<bool> check = ConfirmAsync(id);
+                confirmed = await Task.WhenAny(gone, check).ConfigureAwait(false) == check && await check.ConfigureAwait(false);
             }
-            Changed?.Invoke();
+            if (!gone.IsCompleted && !released.IsCancellationRequested)
+            {
+                if (confirmed)
+                {
+                    verified = VerifiedJvmTarget.Recorded(process, Target, Ownership);
+                }
+                else
+                {
+                    Problem ??= $"Process {id} could not be confirmed as the JVM running this recording.";
+                }
+                settled.TrySetResult();
+                Changed?.Invoke();
+            }
         }
         return await gone.ConfigureAwait(false);
     }
@@ -747,24 +756,17 @@ public sealed class JvmProfilingSession : IAsyncDisposable
     /// <summary>Whether the process has the recording, which only the program's JVM has.</summary>
     private async Task<bool> ConfirmAsync(int pid)
     {
-        if (owned)
-        {
-            return true;
-        }
         using CancellationTokenSource limit = new(limits.Answer);
         Task<bool> has = jcmd.HasRecordingAsync(pid, RecordingName, limit.Token);
         Observe(has);
         try
         {
-            if (await has.WaitAsync(limits.Answer + limits.GivenUp).ConfigureAwait(false))
-            {
-                owned = true;
-            }
+            return await has.WaitAsync(limits.Answer + limits.GivenUp).ConfigureAwait(false);
         }
         catch (Exception error) when (Expected(error))
         {
         }
-        return owned;
+        return false;
     }
 
     /// <summary>Waits for the end of a program attached to, as long as it is recorded.</summary>
@@ -871,7 +873,9 @@ public sealed class JvmProfilingSession : IAsyncDisposable
             exited.TrySetResult();
             return;
         }
-        if (!await ConfirmAsync(id).ConfigureAwait(false))
+        // The original process handle is retained, including after Stop Profiling removed its recording.
+        if (program.Handoff is not null && VerifiedTarget is not { Ownership: JvmRecordingOwnership.Launched }
+            && !await ConfirmAsync(id).ConfigureAwait(false))
         {
             throw new ProfilerFailure($"{Target} did not stop. Process {id} could not be confirmed to be it, so it was left running.");
         }
@@ -971,27 +975,7 @@ public sealed class JvmProfilingSession : IAsyncDisposable
     }
 
     /// <summary>Whether a recording ends where its last chunk does: each begins with its mark, its version and its length.</summary>
-    internal static bool IsWhole(string file)
-    {
-        using FileStream stream = new(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        Span<byte> header = stackalloc byte[16];
-        long at = 0;
-        while (at < stream.Length)
-        {
-            stream.Position = at;
-            if (stream.ReadAtLeast(header, header.Length, throwOnEndOfStream: false) < header.Length || !header[..4].SequenceEqual("FLR\0"u8))
-            {
-                return false;
-            }
-            long length = System.Buffers.Binary.BinaryPrimitives.ReadInt64BigEndian(header[8..]);
-            if (length < header.Length || length > stream.Length - at)
-            {
-                return false;
-            }
-            at += length;
-        }
-        return at > 0;
-    }
+    internal static bool IsWhole(string file) => JfrChunks.Read(file, CancellationToken.None).Whole;
 
     private void DropLaunchFile()
     {

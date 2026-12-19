@@ -58,7 +58,7 @@ public sealed class ProfilerReservationTests : IDisposable
         Assert.Null(session.Profiling);
 
         answer.SetResult(null);
-        JvmProfilingSession attached = await attaching.WaitAsync(Limit, Cancel);
+        JvmProfilingSession attached = await Wait.ForTaskAsync(attaching, Limit);
         Assert.Same(attached, session.Profiling);
         Assert.False(session.IsProfilerStarting);
         Assert.True(session.IsRunning);
@@ -84,7 +84,7 @@ public sealed class ProfilerReservationTests : IDisposable
         Assert.Empty(jcmd.Asked);
 
         builds.Fail();
-        await Task.WhenAny(profiling).WaitAsync(Limit, Cancel);
+        await Wait.ForTaskAsync(Task.WhenAny(profiling), Limit);
         Assert.True(profiling.IsCompleted);
         Assert.False(session.IsRunning);
         Assert.False(session.IsProfilerStarting);
@@ -117,7 +117,7 @@ public sealed class ProfilerReservationTests : IDisposable
         await first.StopProfilingAsync().ConfigureAwait(true);
         JvmProfilingSession second = await session.AttachProfilerAsync(jvm, cancellationToken: Cancel);
         Assert.Same(second, session.Profiling);
-        await first.DisposeAsync().AsTask().WaitAsync(Limit, Cancel);
+        await Wait.ForTaskAsync(first.DisposeAsync().AsTask(), Limit);
         int before = told.Count;
         int changes = 0;
         session.ProfilingChanged += () => changes++;
@@ -136,13 +136,13 @@ public sealed class ProfilerReservationTests : IDisposable
         builds.IgnoresCancel = true;
         Task<ProcessResult> profiling = session.ProfileAsync(App, cancellationToken: Cancel);
         await Wait.UntilAsync(() => builds.Asked == 1);
-        await session.CancelAsync().WaitAsync(TimeSpan.FromSeconds(10), Cancel);
+        await Wait.ForTaskAsync(session.CancelAsync(), TimeSpan.FromSeconds(10));
         // Slots must be released immediately after Stop's timeout without waiting for the stuck build to finish.
         await Wait.UntilAsync(() => !session.IsRunning && !session.IsProfilerStarting);
         await Wait.UntilAsync(() => buildWindow.Output.Any(line => line.Contains("did not stop in time", StringComparison.Ordinal)));
         // Completing the stuck build later must not re-occupy or break a subsequent operation.
         builds.Fail();
-        await Task.WhenAny(profiling).WaitAsync(Limit, Cancel);
+        await Wait.ForTaskAsync(Task.WhenAny(profiling), Limit);
         Assert.False(session.IsRunning);
         Assert.False(session.IsProfilerStarting);
     }

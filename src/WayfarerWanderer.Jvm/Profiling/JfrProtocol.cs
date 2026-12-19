@@ -194,9 +194,9 @@ internal sealed class JfrProtocol(string path, JfrReadLimits limits)
         }
     }
 
-    /// <summary>The recording read, its times moved to count from its first event. Output that stopped before its end is a
+    /// <summary>The recording read, its times relative to the first complete chunk, falling back to the earliest event. Output that stopped before its end is a
     /// recording cut off there, or no recording where it holds nothing.</summary>
-    public ProfileRecording Finish(CancellationToken cancel)
+    public ProfileRecording Finish(CancellationToken cancel, JfrChunks chunks = default)
     {
         if (!begun)
         {
@@ -206,7 +206,7 @@ internal sealed class JfrProtocol(string path, JfrReadLimits limits)
         {
             throw new ProfilerFileMisread(CutOff);
         }
-        long origin = Origin();
+        long origin = Origin(chunks.StartNs);
         cancel.ThrowIfCancellationRequested();
         for (int i = 0; i < samples.Count; i++)
         {
@@ -231,7 +231,7 @@ internal sealed class JfrProtocol(string path, JfrReadLimits limits)
             summaries.Add(new JfrEventTypeSummary(build.Type, build.Label, Math.Max(build.Count, build.Rows.Count), build.Duration, build.Rows));
         }
         return new ProfileRecording(path, truncated || !ended, droppedFrames, droppedStacks, droppedSamples, droppedEvents, droppedStrings, untimedLost,
-            [.. threads.Values.OrderBy(thread => thread.JavaThreadId)], frames, stacks, samples, types, estimated, gc, phases, summaries, lost, periods, origins);
+            [.. threads.Values.OrderBy(thread => thread.JavaThreadId)], frames, stacks, samples, types, estimated, gc, phases, summaries, lost, periods, origins, Math.Max(0, chunks.EndNs - origin));
     }
 
     private void Sample(string[] field)
@@ -252,7 +252,8 @@ internal sealed class JfrProtocol(string path, JfrReadLimits limits)
                 "1" => AllocationOrigin.JavaEstimated,
                 _ => AllocationOrigin.JavaSampled,
             };
-        estimated.Add(origin is AllocationOrigin.JavaEstimated or AllocationOrigin.NativeMalloc);
+        // ObjectAllocationSample.weight is an estimate too. Origin still distinguishes overlapping event families.
+        estimated.Add(origin != AllocationOrigin.None);
         origins.Add(origin);
         types.Add(field[10].Length == 0 ? null : Kept(field[10]));
     }
@@ -286,9 +287,9 @@ internal sealed class JfrProtocol(string path, JfrReadLimits limits)
         return stack;
     }
 
-    private long Origin()
+    private long Origin(long? chunkStart)
     {
-        long origin = long.MaxValue;
+        long origin = chunkStart ?? long.MaxValue;
         foreach (ProfileSample sample in samples)
         {
             origin = Math.Min(origin, sample.TimestampNanos);

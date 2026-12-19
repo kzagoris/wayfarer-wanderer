@@ -22,6 +22,15 @@ public sealed class JfrSnapshotReaderTests
     }
 
     [Fact]
+    public async Task QuietEdgesOfTheRecordingAreIncluded()
+    {
+        JvmProfileSnapshot view = await Read("cpu-loop.jfr");
+        // Duration in the golden recording's chunk header, including the time outside its events.
+        Assert.Equal(410_126_200L, view.EndNs);
+        Assert.True(view.Samples.Min(sample => sample.TimestampNanos) > 0);
+    }
+
+    [Fact]
     public async Task CpuSamplesStayApartFromNativeSamples()
     {
         JvmProfileSnapshot snapshot = await Read("cpu-loop.jfr");
@@ -42,6 +51,7 @@ public sealed class JfrSnapshotReaderTests
         JvmProfileSnapshot allocated = snapshot.For(ProfileMetricKind.AllocatedBytes, Cancel);
         Assert.True(allocated.Weight > 0);
         Assert.Equal(ProfileMetricUnit.Bytes, allocated.Series!.Value.Unit);
+        Assert.True(allocated.Series.Value.Quality.IsEstimated);
         Assert.NotEmpty(allocated.Allocations);
         long summed = 0;
         foreach (ProfileSample sample in snapshot.Samples)
@@ -243,7 +253,7 @@ public sealed class JfrSnapshotReaderTests
             Assert.All(twins, twin => Assert.NotEqual(0, twin.ClassLoaderId));
 
             Assert.Equal([("malloc (native)", 4096L), ("java.lang.String", 512L)], snapshot.Allocations.Select(type => (type.TypeName, type.Bytes)));
-            Assert.False(snapshot.Available.Single(series => series.Kind == ProfileMetricKind.AllocatedBytes).Quality.IsEstimated);
+            Assert.True(snapshot.Available.Single(series => series.Kind == ProfileMetricKind.AllocatedBytes).Quality.IsEstimated);
 
             Assert.Equal(
             [

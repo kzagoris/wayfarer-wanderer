@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Passenger.Core;
+using WayfarerWanderer.App;
 using WayfarerWanderer.Jvm;
 using WayfarerWanderer.Jvm.Profiling;
 
@@ -38,6 +39,79 @@ public sealed class JvmProfilingSessionTests : IDisposable
     }
 
     [Fact]
+    public async Task SamplingWaitsForTheVerifiedHandoffAndCanBeCancelledIndependently()
+    {
+        Process jvm = processes.Start();
+        await using JvmProfilingSession session = Launch();
+        using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+        ProfilingCoordinator.Launch launch = new(new TaskCompletionSource<ProcessResult>().Task, Task.FromResult(session));
+        Task<JvmProfilingSession> ready = launch.ReadyAsync(stop.Token);
+        Assert.False(ready.IsCompleted);
+        Says(jvm.Id);
+        Assert.Same(session, await Wait.ForTaskAsync(ready, Limit));
+        Assert.Equal(jvm.Id, session.VerifiedTarget?.ProcessId);
+        Task<bool> sampling = ProfilingCoordinator.SampleAsync(session, Limit, () => { }, stop.Token);
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sampling);
+        Assert.Equal(JvmRecordingState.Recording, session.State);
+        wrapper.SetResult();
+    }
+
+    [Fact]
+    public async Task AStalledBuildHasADeadlineBeforeAnySessionIsPublished()
+    {
+        ProfilingCoordinator.Launch launch = new(new TaskCompletionSource<ProcessResult>().Task, new TaskCompletionSource<JvmProfilingSession>().Task);
+        ProfilerFailure failure = await Assert.ThrowsAsync<ProfilerFailure>(() => launch.ReadyAsync(Cancel, TimeSpan.Zero));
+        Assert.Contains("Timed out", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ReadersOfOneFinalRecordingShareWorkUntilTheLastReaderLeaves()
+    {
+        Process jvm = processes.Start();
+        await using JvmProfilingSession session = await JvmProfilingSession.AttachAsync(jcmd.Client, jvm.Id, "App", JvmProfilingPreset.Default, root, Cancel);
+        ProfileAnalysisService analysis = new();
+        TaskCompletionSource<JvmProfileSnapshot> pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        int reads = 0;
+        Task<JvmProfileSnapshot> Read(string path, CancellationToken token)
+        {
+            Interlocked.Increment(ref reads);
+            return pending.Task.WaitAsync(token);
+        }
+        using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+        Task<JvmProfileSnapshot> view = analysis.ReadAsync(session, "final.jfr", Read, stop.Token);
+        Task<JvmProfileSnapshot> agent = analysis.ReadAsync(session, "final.jfr", Read, Cancel);
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => view);
+        JvmProfileSnapshot snapshot = JvmProfileSnapshot.From(new ProfileRecording("final.jfr", false, 0, 0, 0, 0, 0, 0, [], [], [], [], [], [], [], [], []), Cancel);
+        pending.SetResult(snapshot);
+        Assert.Same(snapshot, await Wait.ForTaskAsync(agent, Limit));
+        Assert.Same(snapshot, await analysis.ReadAsync(session, "final.jfr", Read, Cancel));
+        Assert.Equal(1, reads);
+    }
+
+    [Fact]
+    public async Task LastReaderCancellationStopsAnalysisAndAllowsARetry()
+    {
+        Process jvm = processes.Start();
+        await using JvmProfilingSession session = await JvmProfilingSession.AttachAsync(jcmd.Client, jvm.Id, "App", JvmProfilingPreset.Default, root, Cancel);
+        ProfileAnalysisService analysis = new();
+        using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+        TaskCompletionSource<CancellationToken> started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<JvmProfileSnapshot> waiting = analysis.ReadAsync(session, "final.jfr", (_, token) =>
+        {
+            started.SetResult(token);
+            return new TaskCompletionSource<JvmProfileSnapshot>().Task.WaitAsync(token);
+        }, stop.Token);
+        CancellationToken worker = await Wait.ForTaskAsync(started.Task, Limit);
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Wait.ForTaskAsync(waiting, Limit));
+        Assert.True(worker.IsCancellationRequested);
+        await Assert.ThrowsAsync<ProfilerFileMisread>(() =>
+            analysis.ReadAsync(session, "final.jfr", (_, _) => throw new ProfilerFileMisread("Retried"), Cancel));
+    }
+
+    [Fact]
     public async Task ABuildToolsEndIsNotItsJvmsWhoseRecordingIsTakenOnlyOnceItHasEnded()
     {
         Process jvm = processes.Start();
@@ -54,15 +128,15 @@ public sealed class JvmProfilingSessionTests : IDisposable
         Assert.True(File.Exists(recording.Path));
         Assert.DoesNotContain(Path.GetFileName(recording.Path), Manifest(), StringComparison.Ordinal);
         // It is recorded on.
-        Assert.True(File.Exists(await session.SnapshotAsync().WaitAsync(Limit, Cancel)));
+        Assert.True(File.Exists(await Wait.ForTaskAsync(session.SnapshotAsync(), Limit)));
 
         jvm.Kill();
-        string? last = await session.Ended.WaitAsync(Limit, Cancel);
+        string? last = await Wait.ForTaskAsync(session.Ended, Limit);
         Assert.Equal(JvmRecordingState.ProgramExited, session.State);
         Assert.Equal(ToldJcmd.Whole, File.ReadAllBytes(last!));
         Assert.Contains(Path.GetFileName(last!), Manifest(), StringComparison.Ordinal);
         Assert.Null(session.Problem);
-        await session.DisposeAsync().AsTask().WaitAsync(Limit, Cancel);
+        await Wait.ForTaskAsync(session.DisposeAsync().AsTask(), Limit);
     }
 
     [Fact]
@@ -73,13 +147,13 @@ public sealed class JvmProfilingSessionTests : IDisposable
         Says(jvm.Id);
         await ReadyAsync(session);
         wrapper.SetResult();
-        string? last = await session.StopProgramAsync().WaitAsync(Limit, Cancel);
+        string? last = await Wait.ForTaskAsync(session.StopProgramAsync(), Limit);
         Assert.NotNull(last);
         Assert.Equal(1, stops);
         Assert.True(jvm.HasExited);
         Assert.Equal(JvmRecordingState.ProgramStopped, session.State);
         Assert.Contains("JFR.check name=" + recording.Name, jcmd.Asked);
-        await session.DisposeAsync().AsTask().WaitAsync(Limit, Cancel);
+        await Wait.ForTaskAsync(session.DisposeAsync().AsTask(), Limit);
         Assert.False(session.IsWatching);
     }
 
@@ -90,14 +164,17 @@ public sealed class JvmProfilingSessionTests : IDisposable
         Process other = processes.Start();
         JvmProfilingSession session = Launch();
         Says(other.Id);
-        await ReadyAsync(session);
+        await Wait.UntilAsync(() => session.IsReady || session.Problem is not null, "ownership check");
+        Assert.False(session.IsReady);
+        Assert.NotNull(session.WhyNot(JvmRecordingAction.GetSnapshot));
+        Assert.DoesNotContain(jcmd.Asked, command => command.StartsWith("JFR.dump", StringComparison.Ordinal));
         wrapper.SetResult();
-        ProfilerFailure unsure = await Assert.ThrowsAsync<ProfilerFailure>(() => session.StopProgramAsync().WaitAsync(Limit, Cancel));
+        ProfilerFailure unsure = await Assert.ThrowsAsync<ProfilerFailure>(() => Wait.ForTaskAsync(session.StopProgramAsync(), Limit));
         Assert.Contains("could not be confirmed", unsure.Message, StringComparison.Ordinal);
-        Assert.Null(await session.EndAsync().WaitAsync(Limit, Cancel));
+        Assert.Null(await Wait.ForTaskAsync(session.EndAsync(), Limit));
         Assert.Contains("could not be confirmed", session.Problem, StringComparison.Ordinal);
         Assert.True(JvmRecordingLifecycle.IsTerminal(session.State));
-        await session.DisposeAsync().AsTask().WaitAsync(Limit, Cancel);
+        await Wait.ForTaskAsync(session.DisposeAsync().AsTask(), Limit);
         Assert.False(other.HasExited);
     }
 
@@ -115,13 +192,13 @@ public sealed class JvmProfilingSessionTests : IDisposable
         Assert.Contains("2 JVMs", session.Problem, StringComparison.Ordinal);
         Assert.False(session.IsReady);
         wrapper.SetResult();
-        Assert.Null(await session.Ended.WaitAsync(Limit, Cancel));
+        Assert.Null(await Wait.ForTaskAsync(session.Ended, Limit));
         Assert.False(one.HasExited);
         Assert.False(two.HasExited);
         // Either may be writing it still.
         Assert.True(File.Exists(recording.Path));
         Assert.Empty(jcmd.Asked);
-        await session.DisposeAsync().AsTask().WaitAsync(Limit, Cancel);
+        await Wait.ForTaskAsync(session.DisposeAsync().AsTask(), Limit);
     }
 
     [Fact]
@@ -140,10 +217,10 @@ public sealed class JvmProfilingSessionTests : IDisposable
         two.WaitForExit();
         Assert.False(session.Ended.IsCompleted);
         wrapper.SetResult();
-        Assert.Null(await session.Ended.WaitAsync(Limit, Cancel));
+        Assert.Null(await Wait.ForTaskAsync(session.Ended, Limit));
         Assert.Contains("2 JVMs", session.Problem, StringComparison.Ordinal);
         Assert.False(File.Exists(recording.Path));
-        await session.DisposeAsync().AsTask().WaitAsync(Limit, Cancel);
+        await Wait.ForTaskAsync(session.DisposeAsync().AsTask(), Limit);
     }
 
     [Fact]
@@ -151,9 +228,9 @@ public sealed class JvmProfilingSessionTests : IDisposable
     {
         JvmProfilingSession session = Launch();
         wrapper.SetResult();
-        Assert.Null(await session.Ended.WaitAsync(Limit, Cancel));
+        Assert.Null(await Wait.ForTaskAsync(session.Ended, Limit));
         Assert.Equal("No JVM.", session.Problem);
-        await session.DisposeAsync().AsTask().WaitAsync(Limit, Cancel);
+        await Wait.ForTaskAsync(session.DisposeAsync().AsTask(), Limit);
     }
 
     [Fact]
@@ -168,12 +245,12 @@ public sealed class JvmProfilingSessionTests : IDisposable
         jcmd.Answer = (_, _) => never.Task;
         Task<string> snapshot = session.SnapshotAsync();
         Stopwatch time = Stopwatch.StartNew();
-        await session.DisposeAsync().AsTask().WaitAsync(Limit, Cancel);
+        await Wait.ForTaskAsync(session.DisposeAsync().AsTask(), Limit);
         Assert.True(time.Elapsed < TimeSpan.FromSeconds(10), time.Elapsed.ToString());
         Assert.True(JvmRecordingLifecycle.IsTerminal(session.State));
         Assert.True(session.Ended.IsCompletedSuccessfully);
         never.SetResult(null);
-        await Task.WhenAny(snapshot).WaitAsync(Limit, Cancel);
+        await Wait.ForTaskAsync(Task.WhenAny(snapshot), Limit);
     }
 
     [Fact]
@@ -181,10 +258,10 @@ public sealed class JvmProfilingSessionTests : IDisposable
     {
         // Never seen: its build tool hangs before it starts one.
         JvmProfilingSession session = Launch();
-        Assert.Null(await session.EndAsync().WaitAsync(Limit, Cancel));
+        Assert.Null(await Wait.ForTaskAsync(session.EndAsync(), Limit));
         Assert.Contains("may still be running", session.Problem, StringComparison.Ordinal);
         Assert.Equal(1, stops);
-        await session.DisposeAsync().AsTask().WaitAsync(Limit, Cancel);
+        await Wait.ForTaskAsync(session.DisposeAsync().AsTask(), Limit);
     }
 
     [Theory]
@@ -217,7 +294,7 @@ public sealed class JvmProfilingSessionTests : IDisposable
             return null;
         };
         Exception failure = await Assert.ThrowsAnyAsync<Exception>(() =>
-            JvmProfilingSession.AttachAsync(jcmd.Client, jvm.Id, "App", JvmProfilingPreset.Default, root, Short, person.Token).WaitAsync(Limit, Cancel));
+            Wait.ForTaskAsync(JvmProfilingSession.AttachAsync(jcmd.Client, jvm.Id, "App", JvmProfilingPreset.Default, root, Short, person.Token), Limit));
         if (how == "cancelled")
         {
             Assert.IsAssignableFrom<OperationCanceledException>(failure);
@@ -238,11 +315,11 @@ public sealed class JvmProfilingSessionTests : IDisposable
         Process jvm = processes.Start();
         JvmProfilingSession session = await JvmProfilingSession.AttachAsync(jcmd.Client, jvm.Id, "App", JvmProfilingPreset.Default, root, Short, Cancel);
         Assert.True(session.IsWatching);
-        await session.StopProfilingAsync().WaitAsync(Limit, Cancel);
+        await Wait.ForTaskAsync(session.StopProfilingAsync(), Limit);
         await Wait.UntilAsync(() => !session.IsWatching);
         Assert.False(jvm.HasExited);
         Assert.Equal(JvmRecordingState.Stopped, session.State);
-        await session.DisposeAsync().AsTask().WaitAsync(Limit, Cancel);
+        await Wait.ForTaskAsync(session.DisposeAsync().AsTask(), Limit);
     }
 
     [Fact]
@@ -252,7 +329,7 @@ public sealed class JvmProfilingSessionTests : IDisposable
         // Out of the program's group, so not ended with it, and writing to its output.
         IJvmProgram program = await new PipedProgramHost(_ => { }) { EndLimit = TimeSpan.FromMilliseconds(300) }
             .StartAsync(ChildProcesses.Command("/bin/sh", ["-c", "setsid sleep 4 & sleep 0.2"]), Cancel);
-        await program.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3), Cancel);
+        await Wait.ForTaskAsync(program.DisposeAsync().AsTask(), TimeSpan.FromSeconds(3));
     }
 
     [Fact]
@@ -264,14 +341,14 @@ public sealed class JvmProfilingSessionTests : IDisposable
         await ReadyAsync(session);
 
         // User stops profiling while the daemon-launched JVM keeps running.
-        await session.StopProfilingAsync().WaitAsync(Limit, Cancel);
+        await Wait.ForTaskAsync(session.StopProfilingAsync(), Limit);
         Assert.Equal(JvmRecordingState.Stopped, session.State);
         Assert.False(session.HasProgramExited);
         Assert.False(jvm.HasExited);
 
         // Wrapper disappears, then user clicks Stop / Rerun -> StopLaunchedProgramAsync must terminate the surviving JVM.
         wrapper.TrySetResult();
-        await session.StopLaunchedProgramAsync().WaitAsync(Limit, Cancel);
+        await Wait.ForTaskAsync(session.StopLaunchedProgramAsync(), Limit);
         await Wait.UntilAsync(() => jvm.HasExited);
         Assert.True(session.HasProgramExited);
     }

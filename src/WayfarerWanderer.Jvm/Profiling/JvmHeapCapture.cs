@@ -130,9 +130,10 @@ public sealed class JvmHeapCapture(JcmdClient jcmd, string stateRoot)
 
     /// <summary>Takes a snapshot of a JVM's heap.</summary>
     /// <exception cref="ProfilerFailure">None could be taken, and why.</exception>
-    public async Task<MemorySnapshot> TakeAsync(int pid, string target, HeapReferencePolicy policy, CancellationToken cancel = default)
+    public async Task<MemorySnapshot> TakeAsync(VerifiedJvmTarget target, HeapReferencePolicy policy, CancellationToken cancel = default)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pid);
+        ArgumentNullException.ThrowIfNull(target);
+        int pid = target.RequireLivePid();
         long began = TimeProvider.System.GetTimestamp();
         string? folder = null;
         try
@@ -151,9 +152,9 @@ public sealed class JvmHeapCapture(JcmdClient jcmd, string stateRoot)
                 throw new ProfilerFailure($"The memory snapshot could not be taken: there is no folder to write it in. {error.Message}", error);
             }
             string file = Path.Combine(folder, "heap.hprof");
-            Progress?.Report($"Writing the heap of {target}… {Notice}");
-            await jcmd.HeapDumpAsync(pid, file, cancel).ConfigureAwait(false);
-            MemorySnapshot taken = await HprofReader.ReadAsync(file, target, policy, Progress is { } told ? new Said(told) : null, cancel).ConfigureAwait(false);
+            Progress?.Report($"Writing the heap of {target.Name}… {Notice}");
+            await jcmd.HeapDumpAsync(target.RequireLivePid(), file, cancel).ConfigureAwait(false);
+            MemorySnapshot taken = await HprofReader.ReadAsync(file, target.Name, policy, Progress is { } told ? new Said(told) : null, cancel).ConfigureAwait(false);
             taken.Took = TimeProvider.System.GetElapsedTime(began);
             return taken;
         }

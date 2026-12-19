@@ -19,8 +19,26 @@ public sealed partial class EditorWindow
     /// <summary>Asks for a JVM to attach to; a test may replace the modal dialog.</summary>
     public Func<AttachProfilerDialog, Task<AttachProfilerChoice?>>? AttachProfilerPrompt { get; set; }
 
+    private static readonly (JvmRecordingAction Action, string Id, string Title)[] RecordingCommands =
+    [
+        (JvmRecordingAction.GetSnapshot, AppActions.GetProfileSnapshot, "Get Snapshot"),
+        (JvmRecordingAction.StopProfiling, AppActions.StopProfiling, "Stop Profiling"),
+        (JvmRecordingAction.StopProgram, AppActions.StopProfiledProgram, "Stop Program"),
+        (JvmRecordingAction.Detach, AppActions.DetachProfiler, "Detach Profiler"),
+    ];
+
     private void AddProfileActions()
     {
+        foreach ((JvmRecordingAction action, string id, string title) in RecordingCommands)
+        {
+            string? WhyNot() => Session is not { } session ? Refusals.NoFolder : session.WhyNotRecordingAction(action);
+            Actions.Add(new EditorAction(id, title, () => WhyNot() is null, () => UnawaitedWork.Observe(ActOnRecordingAsync(action)))
+            {
+                WhyNot = WhyNot,
+                Words = ["Profiler", "JFR", "Recording"],
+            });
+        }
+
         Actions.Add(new EditorAction(AppActions.Profile, "Profile", () => WhyNotProfileCurrent() is null, ProfileCurrent)
         {
             WhyNot = WhyNotProfileCurrent,
@@ -225,16 +243,16 @@ public sealed partial class EditorWindow
         && (target.MainClass is not null || (target.Selector is { } selector && JvmProfilingLaunch.WhyNotTests(selector) is null)) ? target : null;
 
     /// <summary>Starts a profiled main-class launch for an agent through <see cref="ProjectSession"/> and keeps toolbar and tool windows synced.</summary>
-    internal Task<ProcessResult> StartProfileForAgentAsync(ProjectSession session, JvmLaunchConfiguration configuration,
+    internal ProfilingCoordinator.Launch StartProfileForAgent(ProjectSession session, JvmLaunchConfiguration configuration,
         JvmProfilingPreset preset, CancellationToken cancel = default)
     {
         UiThread.Check();
         ToolDock.ShowBehind(ToolWindowIds.Profiler);
         lastLaunch = LaunchMode.Profile;
         RunTool.Console.Reset();
-        Task<ProcessResult> running = session.ProfileAsync(configuration, preset, cancel);
+        ProfilingCoordinator.Launch running = session.StartProfile(configuration, preset, cancel);
         UpdateToolbar();
-        _ = running.ContinueWith(_ => UiThread.Post(UpdateToolbar), TaskScheduler.Default);
+        _ = running.Completion.ContinueWith(_ => UiThread.Post(UpdateToolbar), TaskScheduler.Default);
         return running;
     }
 
@@ -343,7 +361,7 @@ public sealed partial class EditorWindow
             {
                 return;
             }
-            Profiler.ShowLive(LiveRecording.Of(session.Profiling));
+            Profiler.ShowLive(CurrentRecording());
             if (session.Profiling is { } recorded && recorded != profilingShown)
             {
                 profilingShown = recorded;
@@ -371,7 +389,7 @@ public sealed partial class EditorWindow
 
             async Task OpenEndedAsync(string path)
             {
-                await OpenProfileSnapshotAsync(path);
+                await OpenRecordingAsync(path, recorded);
                 // Said after it, as opening a recording says its own.
                 if (recorded.Problem is { } problem && Session == session && session.Profiling == recorded && !closing)
                 {

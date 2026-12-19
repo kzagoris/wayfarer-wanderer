@@ -425,7 +425,7 @@ public sealed partial class ProjectSession : IAsyncDisposable
             }
             System.Diagnostics.Stopwatch time = System.Diagnostics.Stopwatch.StartNew();
             await using IJvmProgram program = await RunWindow.Console.StartAsync(start, running.Token);
-            runningProgram = (configuration.MainClass, JvmProfilingLaunch.Direct(snapshot, configuration) ? program.ProcessId : null);
+            TrackProgram(configuration.MainClass, program, JvmProfilingLaunch.Direct(snapshot, configuration));
             int exitCode = await program.Exited.WaitAsync(running.Token);
             return new ProcessResult(exitCode, [], time.Elapsed);
         }

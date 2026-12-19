@@ -244,7 +244,8 @@ public sealed class ProfileRecording
         IReadOnlyList<JfrEventTypeSummary> events,
         IReadOnlyList<LostSamples>? lost = null,
         IReadOnlyList<long>? samplePeriodsNs = null,
-        IReadOnlyList<AllocationOrigin>? sampleAllocationOrigins = null)
+        IReadOnlyList<AllocationOrigin>? sampleAllocationOrigins = null,
+        long durationNs = 0)
     {
         Path = path ?? string.Empty;
         Truncated = truncated;
@@ -271,7 +272,7 @@ public sealed class ProfileRecording
             threadsById[thread.JavaThreadId] = thread;
         }
         libraryFrames = [.. frames.Select(frame => JvmProfiledNames.IsLibraryFrame(frame.Method.BinaryClassName))];
-        EndNs = MeasureEnd();
+        EndNs = Math.Max(NonNegative(durationNs), MeasureEnd());
     }
 
     public string Path { get; }
@@ -315,7 +316,7 @@ public sealed class ProfileRecording
 
     public IReadOnlyList<JfrEventTypeSummary> Events { get; }
 
-    /// <summary>The last moment any sample, collection or event reaches.</summary>
+    /// <summary>Recording duration including quiet edges, at least as long as its events.</summary>
     public long EndNs { get; }
 
     /// <summary>Drops overlapping estimated Java allocation samples (TLAB / live-object) when the recording also has
@@ -332,7 +333,7 @@ public sealed class ProfileRecording
         return !javaSampled || kept.Length == Samples.Count ? this
             : new ProfileRecording(Path, Truncated, DroppedFrames, DroppedStacks, DroppedSamples, DroppedEvents, DroppedStrings, CpuSamplesLost,
                 Threads, Frames, Stacks, [.. kept.Select(i => Samples[i])], [.. kept.Select(TypeAt)], [.. kept.Select(EstimatedAt)], Collections, Pauses, Events,
-                Lost, SamplePeriodsNs.Count == 0 ? null : [.. kept.Select(PeriodAt)], [.. kept.Select(OriginAt)]);
+                Lost, SamplePeriodsNs.Count == 0 ? null : [.. kept.Select(PeriodAt)], [.. kept.Select(OriginAt)], EndNs);
     }
 
     /// <summary>What a thread the recording gave no name is called.</summary>
@@ -450,7 +451,8 @@ public sealed class JvmProfileSnapshot
         else
         {
             (Allocations, allocTruncated) = Allocate(cancel);
-            AllocatedBytes = Allocations.Aggregate(0L, (sum, row) => Saturating(sum, row.Bytes));
+            // A tree budget limits detail, never the measured total.
+            AllocatedBytes = Available.FirstOrDefault(series => series.Kind == ProfileMetricKind.AllocatedBytes).Weight;
         }
         allocationsTruncated = allocTruncated;
         NodesTruncated = treeTruncated || allocTruncated;
@@ -522,7 +524,7 @@ public sealed class JvmProfileSnapshot
 
     public IReadOnlyList<AllocationTypeSummary> Allocations { get; }
 
-    /// <summary>The bytes of <see cref="Allocations"/> added up.</summary>
+    /// <summary>All recorded allocation weights, including types omitted from the tree.</summary>
     public long AllocatedBytes { get; }
 
     public GcSummary Gc { get; }
@@ -676,7 +678,6 @@ public sealed class JvmProfileSnapshot
         long[] biased = new long[KindCount];
         long[] failed = new long[KindCount];
         bool estimated = false;
-        bool firm = false;
         long shortest = long.MaxValue;
         long longest = 0;
         foreach ((int index, ProfileSample sample) in InRange(cancel))
@@ -689,7 +690,6 @@ public sealed class JvmProfileSnapshot
             if (sample.Kind == ProfileMetricKind.AllocatedBytes)
             {
                 estimated |= recording.EstimatedAt(index);
-                firm |= !recording.EstimatedAt(index);
             }
             else if (sample.Kind == ProfileMetricKind.CpuTimeSamples && recording.PeriodAt(index) is > 0 and var period)
             {
@@ -710,7 +710,7 @@ public sealed class JvmProfileSnapshot
             if (seen[kind] || (cpu && lost > 0))
             {
                 available.Add(new ProfileSeries(named, weights[kind],
-                    new ProfileSampleQuality(named == ProfileMetricKind.AllocatedBytes && estimated && !firm, biased[kind], failed[kind], cpu ? lost : 0),
+                    new ProfileSampleQuality(named == ProfileMetricKind.AllocatedBytes && estimated, biased[kind], failed[kind], cpu ? lost : 0),
                     cpu && shortest == longest ? TimeSpan.FromTicks(longest / TimeSpan.NanosecondsPerTick) : null));
             }
         }

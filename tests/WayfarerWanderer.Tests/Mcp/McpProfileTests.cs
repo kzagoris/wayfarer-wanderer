@@ -289,6 +289,28 @@ public sealed class McpProfileTests
         EditorWindow window = await OpenTrustedAsync(folder);
         try
         {
+            int reads = 0;
+            window.ReadProfile = async (path, token) =>
+            {
+                Interlocked.Increment(ref reads);
+                return await JfrSnapshotReader.ReadAsync(path, token);
+            };
+            long ready = 0;
+            long stopping = 0;
+            window.Session!.ProfilingChanged += () =>
+            {
+                if (window.Session?.Profiling is { IsReady: true } live)
+                {
+                    if (ready == 0)
+                    {
+                        ready = Stopwatch.GetTimestamp();
+                    }
+                    if (live.State == JvmRecordingState.StoppingProgram && stopping == 0)
+                    {
+                        stopping = Stopwatch.GetTimestamp();
+                    }
+                }
+            };
             await using McpClient agent = await McpWindowTests.ConnectAsync(window);
             CallToolResult result = await McpWindowTests.CallAsync(agent, McpTools.Profile, new()
             {
@@ -302,6 +324,10 @@ public sealed class McpProfileTests
             string snapshotPath = json.GetProperty("snapshotPath").GetString() ?? string.Empty;
             Assert.True(File.Exists(snapshotPath), $"Expected JFR snapshot file at '{snapshotPath}'");
             Assert.EndsWith(".jfr", snapshotPath, StringComparison.OrdinalIgnoreCase);
+            Assert.True(ready != 0 && stopping > ready);
+            Assert.True(Stopwatch.GetElapsedTime(ready, stopping) >= TimeSpan.FromSeconds(2.8), "Startup consumed the sampling window.");
+            await Wait.UntilAsync(() => window.Profiler.Snapshot is not null, "the shared recording");
+            Assert.Equal(1, Volatile.Read(ref reads));
             Assert.True(json.GetProperty("threads").GetInt32() >= 1);
             Assert.True(json.GetProperty("hotSpots").GetArrayLength() <= 10);
             Assert.True(json.GetProperty("hotPath").GetArrayLength() <= WayfarerTools.MaxHotPathDepth);
@@ -450,14 +476,15 @@ public sealed class McpProfileTests
             }));
 
             // Simulate a build-tool-mediated run where the workspace has no verified JVM PID.
-            FieldInfo runningField = typeof(ProjectSession).GetField("runningProgram", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            runningField.SetValue(session, ("com.example.App", (int?)null));
+            session.TrackProgram("com.example.App", new StubJvmProgram(unrelated.Id), direct: false);
 
             await using McpClient agent = await McpWindowTests.ConnectAsync(window);
             CallToolResult refused = await McpWindowTests.Refused(agent, McpTools.Profile, new() { ["attach"] = true });
             string message = McpWindowTests.Text(refused);
             Assert.Contains("verified workspace-owned process ID", message, StringComparison.OrdinalIgnoreCase);
-            Assert.False(listed, "attach: true must never scan jcmd -l");
+            Assert.NotNull(session.WhyNotMemorySnapshot);
+            await Assert.ThrowsAsync<ProfilerFailure>(() => session.TakeMemorySnapshotAsync(cancellationToken: Cancel));
+            Assert.False(listed, "Neither attach nor heap capture may guess the process by name.");
             Assert.Equal(0, jcmdCalls);
             Assert.DoesNotContain(unrelated.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), message, StringComparison.Ordinal);
             Assert.DoesNotContain("topsecret", message, StringComparison.Ordinal);
@@ -788,15 +815,13 @@ public sealed class McpProfileTests
         try
         {
             ProjectSession firstSession = window.Session!;
-            string cpuFixture = Repo.At("tests", "fixtures", "profiling", "cpu-loop.jfr");
-            byte[] fixtureBytes = await File.ReadAllBytesAsync(cpuFixture, Cancel);
             firstSession.ProfilerTool = (_, _) => new JcmdClient("jcmd", new CallbackRunner(async (start, ct) =>
             {
                 string command = start.ArgumentList.Count > 1 ? start.ArgumentList[1] : "";
                 if (command == "JFR.dump")
                 {
                     string file = start.ArgumentList[3]["filename=".Length..].Trim('"');
-                    await File.WriteAllBytesAsync(file, fixtureBytes, ct);
+                    await File.WriteAllBytesAsync(file, CreateMinimalValidJfrBytes(), ct);
                     return new ProcessResult(0, [new ProcessOutput(ProcessOutputStream.StandardOutput, "Dumped recording.")], TimeSpan.Zero);
                 }
                 if (command == "JFR.stop")
@@ -806,9 +831,14 @@ public sealed class McpProfileTests
                 return new ProcessResult(0, [new ProcessOutput(ProcessOutputStream.StandardOutput, "Started recording 1.")], TimeSpan.Zero);
             }));
 
-            FieldInfo runningField = typeof(ProjectSession).GetField("runningProgram", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            runningField.SetValue(firstSession, ("com.example.App", (int?)jvm.Id));
+            firstSession.TrackProgram("com.example.App", new StubJvmProgram(jvm.Id), direct: true);
 
+            int reads = 0;
+            window.ReadProfile = (file, token) =>
+            {
+                Interlocked.Increment(ref reads);
+                return JfrSnapshotReader.ReadAsync(Repo.At("tests", "fixtures", "profiling", "cpu-loop.jfr"), token);
+            };
             int switched = 0;
             window.ProfileSourceResolverFactory = session => new JvmMethodSourceResolver(
                 null,
@@ -829,6 +859,7 @@ public sealed class McpProfileTests
                 ["seconds"] = 1,
             }, cancellationToken: Cancel).AsTask(), TimeSpan.FromSeconds(30));
 
+            Assert.Equal(1, Volatile.Read(ref reads));
             Assert.Equal(1, Volatile.Read(ref switched));
             Assert.NotSame(firstSession, window.Session);
             Assert.True(result.IsError == true);
@@ -880,8 +911,7 @@ public sealed class McpProfileTests
                 return new ProcessResult(0, [new ProcessOutput(ProcessOutputStream.StandardOutput, "Started recording 1.")], TimeSpan.Zero);
             }));
 
-            FieldInfo runningField = typeof(ProjectSession).GetField("runningProgram", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            runningField.SetValue(session, ("com.example.App", (int?)jvm.Id));
+            session.TrackProgram("com.example.App", new StubJvmProgram(jvm.Id), direct: true);
 
             await using McpClient agent = await McpWindowTests.ConnectAsync(window);
             using CancellationTokenSource callCts = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
@@ -902,7 +932,7 @@ public sealed class McpProfileTests
             Assert.Equal(1, Volatile.Read(ref stopCalls));
             Assert.False(jvm.HasExited);
 
-            // Part 2: Failed JFR.dump restores lifecycle to Recording; FinalizeRecordingAsync must still clean up via EndAsync
+            // Part 2: Failed JFR.dump restores lifecycle to Recording; FinishAsync must still clean up via EndAsync
             // so the attached recording is never orphaned in Recording state.
             int failedDumpStopCalls = 0;
             ToldJcmd failingJcmd = new();
@@ -922,10 +952,7 @@ public sealed class McpProfileTests
                 failingJcmd.Client, jvm.Id, "FailApp", JvmProfilingPreset.Default, state, Cancel);
             try
             {
-                MethodInfo finalizeMethod = typeof(WayfarerTools).GetMethod("FinalizeRecordingAsync", BindingFlags.Static | BindingFlags.NonPublic)!;
-                InvalidOperationException thrown = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                    (Task<string?>)finalizeMethod.Invoke(null, [failingSession, true])!);
-                Assert.Equal("Profiling failed. Check the Profiler tool window for details.", thrown.Message);
+                await Assert.ThrowsAsync<ProfilerFailure>(() => ProfilingCoordinator.FinishAsync(failingSession));
                 Assert.True(JvmRecordingLifecycle.IsTerminal(failingSession.State));
                 Assert.Equal(1, Volatile.Read(ref failedDumpStopCalls));
             }
@@ -957,8 +984,7 @@ public sealed class McpProfileTests
             int stopCalls = 0;
             MethodInfo setPaused = typeof(ProjectSession).GetProperty(nameof(ProjectSession.IsPaused), BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!
                 .GetSetMethod(nonPublic: true)!;
-            FieldInfo runningField = typeof(ProjectSession).GetField("runningProgram", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            runningField.SetValue(session, ("com.example.App", (int?)jvm.Id));
+            session.TrackProgram("com.example.App", new StubJvmProgram(jvm.Id), direct: true);
 
             // Point debugger.LocalProcessId or rely on a paused session where debugger matches the PID:
             // Set paused during JFR.start so the pre-attach RefusePaused passes, AttachAsync succeeds,
@@ -1045,8 +1071,7 @@ public sealed class McpProfileTests
                 return await jcmd.RunAsync(start, cancellationToken: ct);
             }));
 
-            FieldInfo runningField = typeof(ProjectSession).GetField("runningProgram", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            runningField.SetValue(session, ("com.example.ShortApp", (int?)jvm.Id));
+            session.TrackProgram("com.example.ShortApp", new StubJvmProgram(jvm.Id), direct: true);
 
             await using McpClient agent = await McpWindowTests.ConnectAsync(window);
             CallToolResult result = await McpWindowTests.Until(agent.CallToolAsync(McpTools.Profile, new Dictionary<string, object?>
@@ -1144,8 +1169,7 @@ public sealed class McpProfileTests
                 return Task.FromResult<string?>(null);
             };
             session.ProfilerTool = (_, _) => jcmd.Client;
-            FieldInfo runningField = typeof(ProjectSession).GetField("runningProgram", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            runningField.SetValue(session, ("com.example.App", (int?)jvm.Id));
+            session.TrackProgram("com.example.App", new StubJvmProgram(jvm.Id), direct: true);
 
             // 1. Cancel during active profiling sampling wait.
             await using McpClient agent = await McpWindowTests.ConnectAsync(window);
@@ -1183,7 +1207,7 @@ public sealed class McpProfileTests
                 McpTools.Profile,
                 new Dictionary<string, object?> { ["attach"] = true, ["seconds"] = 1, ["memory"] = true },
                 cancellationToken: heapCts.Token).AsTask();
-            await heapStarted.Task.WaitAsync(TimeSpan.FromSeconds(10), Cancel);
+            await Wait.ForTaskAsync(heapStarted.Task, TimeSpan.FromSeconds(10));
             await heapCts.CancelAsync();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => heapCall);
             await Wait.UntilAsync(() => !session.IsProfiling && !session.IsProfilerStarting, "wait for heap capture cancel teardown", limit: TimeSpan.FromSeconds(10));
@@ -1239,12 +1263,12 @@ public sealed class McpProfileTests
                 callCts.Token);
 
             // Cancel AFTER build preparation has genuinely started (not pre-cancelled before startup).
-            await buildStarted.Task.WaitAsync(TimeSpan.FromSeconds(10), Cancel);
+            await Wait.ForTaskAsync(buildStarted.Task, TimeSpan.FromSeconds(10));
             Assert.True(session.IsRunning);
             Assert.True(session.IsProfilerStarting);
             await callCts.CancelAsync();
 
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => profiling.WaitAsync(TimeSpan.FromSeconds(10), Cancel));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Wait.ForTaskAsync(profiling, TimeSpan.FromSeconds(10)));
             Assert.False(session.IsRunning);
             Assert.False(session.IsProfilerStarting);
             Assert.Null(session.Profiling);

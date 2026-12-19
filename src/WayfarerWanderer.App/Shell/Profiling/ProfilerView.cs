@@ -36,13 +36,13 @@ public sealed record LiveRecording(string Target, JvmProfilingPreset Preset, Jvm
 {
     /// <summary>The recording as it stands; null once nothing is left to do with it: it ended, and no program it was of runs
     /// that could be stopped here.</summary>
-    public static LiveRecording? Of(JvmProfilingSession? session)
+    public static LiveRecording? Of(JvmProfilingSession? session, Func<JvmRecordingAction, string?>? whyNot = null)
     {
         if (session is null || session.State is var state && JvmRecordingLifecycle.IsTerminal(state) && session.WhyNot(JvmRecordingAction.StopProgram) is not null)
         {
             return null;
         }
-        return new LiveRecording(session.Target, session.Preset, session.Ownership, state, session.IsReady, () => session.Elapsed, session.WhyNot);
+        return new LiveRecording(session.Target, session.Preset, session.Ownership, state, session.IsReady, () => session.Elapsed, whyNot ?? session.WhyNot);
     }
 }
 
@@ -290,15 +290,24 @@ public sealed class ProfilerView : DockPanel
             JvmRecordingState.Detaching => "Detaching",
             _ => "Recording stopped",
         };
+        RefreshRecordingActions();
+        stopProgram.IsVisible = recording.Ownership == JvmRecordingOwnership.Launched;
+        detach.IsVisible = recording.Ownership == JvmRecordingOwnership.Attached;
+        ShowLiveTime();
+    }
+
+    internal void RefreshRecordingActions()
+    {
+        if (live is not { } recording)
+        {
+            return;
+        }
         foreach ((Button button, JvmRecordingAction action) in LiveButtons)
         {
             string? why = recording.WhyNot(action);
             button.IsEnabled = why is null;
             ToolTip.SetTip(button, why);
         }
-        stopProgram.IsVisible = recording.Ownership == JvmRecordingOwnership.Launched;
-        detach.IsVisible = recording.Ownership == JvmRecordingOwnership.Attached;
-        ShowLiveTime();
     }
 
     internal LiveRecording? Live => live;
@@ -504,6 +513,10 @@ public sealed class ProfilerView : DockPanel
         {
             (string shortest, string longest) = (PeriodText(periods.Shortest), PeriodText(periods.Longest));
             said.Add(shortest == longest ? $"Sampled every {shortest}." : $"Sampled every {shortest} to {longest}.");
+        }
+        if (view.Available.Any(series => series.Kind == ProfileMetricKind.AllocatedBytes && series.Quality.IsEstimated))
+        {
+            said.Add("Allocation sizes are estimates.");
         }
         if (view.Truncated)
         {

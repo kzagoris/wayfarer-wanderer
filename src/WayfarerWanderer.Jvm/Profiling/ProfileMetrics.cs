@@ -146,7 +146,7 @@ public readonly record struct ProfileSampleQuality
         LostCount = lostCount;
     }
 
-    /// <summary>The weight was derived (an older allocation event, a reconstructed byte count).</summary>
+    /// <summary>The weight includes sampled or reconstructed bytes.</summary>
     public bool IsEstimated { get; init; }
 
     /// <summary>Samples the sampler said were biased.</summary>

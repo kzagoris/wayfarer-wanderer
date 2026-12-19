@@ -17,6 +17,8 @@ using Passenger.Core;
 using Passenger.Editor;
 using WayfarerWanderer.App.Shell.ToolWindows;
 using WayfarerWanderer.Jvm.Profiling;
+using static WayfarerWanderer.App.Shell.Profiling.MemoryNavigation;
+using Page = WayfarerWanderer.App.Shell.Profiling.MemoryNavigation.Page;
 
 namespace WayfarerWanderer.App.Shell.Profiling;
 
@@ -211,7 +213,7 @@ public sealed class MemoryView : DockPanel
     private readonly DockPanel objectsPage;
     private readonly DockPanel pathsPage;
     private readonly DockPanel keyPathsPage;
-    private readonly List<Page> trail = [];
+    private readonly MemoryNavigation navigation = new();
 
     /// <summary>The snapshot's tab a person chose last, where the next opens too.</summary>
     private int snapshotTab;
@@ -235,7 +237,7 @@ public sealed class MemoryView : DockPanel
         ReusedRows.Use(snapshotList, SnapshotCells);
         snapshotList.SelectionChanged += (_, _) =>
         {
-            if (snapshotList.SelectedItem is SnapshotRow { Snapshot: var snapshot } && (trail.Count == 0 || trail[0] is not SnapshotPage { Snapshot: var shown } || shown != snapshot))
+            if (snapshotList.SelectedItem is SnapshotRow { Snapshot: var snapshot } && (navigation.Trail.Count == 0 || navigation.Trail[0] is not SnapshotPage { Snapshot: var shown } || shown != snapshot))
             {
                 Go([PageOf(snapshot)]);
             }
@@ -464,7 +466,7 @@ public sealed class MemoryView : DockPanel
     public IReadOnlyList<RetentionPath> KeyPathRows => keyPaths.ItemsSource as IReadOnlyList<RetentionPath> ?? [];
 
     /// <summary>The trail of what was opened, as its crumbs read: "Snapshot #2 › app.Item".</summary>
-    public string Trail => string.Join(" › ", trail.Select(p => p.Crumb));
+    public string Trail => string.Join(" › ", navigation.Trail.Select(p => p.Crumb));
 
     public string Summary => summary.Text ?? string.Empty;
 
@@ -561,7 +563,7 @@ public sealed class MemoryView : DockPanel
             return;
         }
         kept.Remove(snapshot);
-        bool shown = trail.Any(p => p.Holds(snapshot));
+        bool shown = navigation.Trail.Any(p => p.Holds(snapshot));
         snapshots.RemoveAt(at);
         if (snapshots.Count == 0)
         {
@@ -593,13 +595,16 @@ public sealed class MemoryView : DockPanel
     }
 
     /// <summary>Compares the snapshot shown with another, the one taken first as the older, as Compare with…'s menu does.</summary>
-    public Task CompareWithAsync(MemorySnapshot other) => Current is not SnapshotPage { Snapshot: var shown } ? Task.CompletedTask
-        : CompareAsync((shown.Taken, shown.Number).CompareTo((other.Taken, other.Number)) <= 0 ? (shown, other) : (other, shown), ClassMatching.ByLoader, [.. trail]);
+    public Task CompareWithAsync(MemorySnapshot other) => CompareAsync(navigation.CompareWith(other));
 
-    private Task CompareAsync((MemorySnapshot Older, MemorySnapshot Newer) two, ClassMatching matching, IReadOnlyList<Page> from)
+    private Task CompareAsync(ComparisonRequest? request)
     {
+        if (request is null)
+        {
+            return Task.CompletedTask;
+        }
         Begin("Comparing the snapshots…");
-        return opening.Start(cancel => Task.Run(() => new SnapshotComparison(two.Older, two.Newer, matching, cancel), cancel), comparison => Go([.. from, new ComparisonPage(comparison)]));
+        return opening.Start(cancel => Task.Run(() => request.Compare(cancel), cancel), Go);
     }
 
     /// <summary>Counts by another policy: the snapshot shown at once, and those to come. Computes off the UI thread without
@@ -656,7 +661,7 @@ public sealed class MemoryView : DockPanel
         });
     }
 
-    private Page? Current => trail.Count == 0 ? null : trail[^1];
+    private Page? Current => navigation.Current;
 
     private ListBox ShownList => Current switch
     {
@@ -686,8 +691,6 @@ public sealed class MemoryView : DockPanel
         waiting.IsVisible = true;
     }
 
-    private static SnapshotPage PageOf(MemorySnapshot snapshot) => new(snapshot, snapshot.WhyNoObjects is null ? DominatorRow.LevelOf(snapshot.BiggestObjects, snapshot.BiggestCount, 0) : []);
-
     /// <summary>Shows the last page of a trail, the trail's crumbs above it. Work for another page is given up.</summary>
     private void Go(IReadOnlyList<Page> pages)
     {
@@ -696,28 +699,27 @@ public sealed class MemoryView : DockPanel
         filtering.Cancel();
         sorting.Cancel();
         loadingRetention.Cancel();
-        trail.Clear();
-        trail.AddRange(pages);
+        navigation.Go(pages);
         Show(Current);
     }
 
     private void Show(Page? page)
     {
         crumbs.Children.Clear();
-        for (int i = 0; i < trail.Count; i++)
+        for (int i = 0; i < navigation.Trail.Count; i++)
         {
             if (i > 0)
             {
                 crumbs.Children.Add(MutedText.Caption("›"));
             }
-            if (i == trail.Count - 1)
+            if (i == navigation.Trail.Count - 1)
             {
-                crumbs.Children.Add(new TextBlock { Text = trail[i].Crumb, Classes = { StyleClasses.Strong }, VerticalAlignment = VerticalAlignment.Center });
+                crumbs.Children.Add(new TextBlock { Text = navigation.Trail[i].Crumb, Classes = { StyleClasses.Strong }, VerticalAlignment = VerticalAlignment.Center });
                 continue;
             }
             int back = i + 1;
-            Button crumb = new() { Content = trail[i].Crumb, Classes = { StyleClasses.Link }, VerticalAlignment = VerticalAlignment.Center };
-            crumb.Click += (_, _) => Go([.. trail.Take(back)]);
+            Button crumb = new() { Content = navigation.Trail[i].Crumb, Classes = { StyleClasses.Link }, VerticalAlignment = VerticalAlignment.Center };
+            crumb.Click += (_, _) => Go([.. navigation.Trail.Take(back)]);
             crumbs.Children.Add(crumb);
         }
         actions.Children.Clear();
@@ -783,8 +785,8 @@ public sealed class MemoryView : DockPanel
                 if (comparison.HasDuplicates)
                 {
                     CheckBox byName = new() { Content = "Match by class name only", IsChecked = comparison.Matching == ClassMatching.ByBinaryName, VerticalAlignment = VerticalAlignment.Center };
-                    byName.IsCheckedChanged += (_, _) => IdeErrors.Observe(CompareAsync((comparison.Older, comparison.Newer),
-                        byName.IsChecked == true ? ClassMatching.ByBinaryName : ClassMatching.ByLoader, [.. trail.Take(trail.Count - 1)]));
+                    byName.IsCheckedChanged += (_, _) => IdeErrors.Observe(CompareAsync(navigation.Rematch(
+                        byName.IsChecked == true ? ClassMatching.ByBinaryName : ClassMatching.ByLoader)));
                     actions.Children.Add(byName);
                 }
                 foreach ((string title, bool newer, string? why) in new[]
@@ -872,11 +874,11 @@ public sealed class MemoryView : DockPanel
                 Narrow(deltas, deltaOrder, (type, word) => Has(type.Name, word), typesFilter);
                 break;
             case SetPage { Tab: 0 } set:
-                trail[^1] = set with { ObjectsFilter = Filter };
+                navigation.Update(set with { ObjectsFilter = Filter });
                 NarrowObjects(Filter);
                 break;
             case SetPage { Tab: 2 } set:
-                trail[^1] = set with { KeyPathsFilter = Filter };
+                navigation.Update(set with { KeyPathsFilter = Filter });
                 NarrowKeyPaths(Filter);
                 break;
         }
@@ -1135,7 +1137,7 @@ public sealed class MemoryView : DockPanel
     /// a snapshot that has let go of its objects, or a set of none, says so instead.</summary>
     private Task OpenSetAsync(Func<CancellationToken, ObjectSet?> find, int tab)
     {
-        List<Page> from = [.. trail];
+        List<Page> from = [.. navigation.Trail];
         Begin("Finding what keeps them…");
         return opening.Start<(SetPage? Page, string? Why)>(cancel => Task.Run<(SetPage?, string?)>(() =>
         {
@@ -1183,7 +1185,7 @@ public sealed class MemoryView : DockPanel
             if (page.Tab != tab)
             {
                 page = page with { Tab = tab };
-                trail[^1] = page;
+                navigation.Update(page);
             }
             if (tab == 1 && page.Paths is null)
             {
@@ -1209,7 +1211,7 @@ public sealed class MemoryView : DockPanel
                 return;
             }
             pathsLoading.IsVisible = false;
-            trail[^1] = active with { Paths = tree };
+            navigation.Update(active with { Paths = tree });
             if (active.Tab == 1)
             {
                 ShowPaths(tree);
@@ -1238,7 +1240,7 @@ public sealed class MemoryView : DockPanel
             }
             keyPathsLoading.IsVisible = false;
             SetPage updated = active with { Paths = come.tree, KeyPaths = come.list };
-            trail[^1] = updated;
+            navigation.Update(updated);
             keyPathOrder = come.list;
             if (updated.Tab == 2)
             {
@@ -1615,36 +1617,4 @@ public sealed class MemoryView : DockPanel
 
     private static string Took(TimeSpan took) => took.TotalSeconds >= 1 ? took.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture) + " s"
         : Math.Max(1, (long)took.TotalMilliseconds).ToString(CultureInfo.InvariantCulture) + " ms";
-
-    private abstract record Page(string Crumb)
-    {
-        /// <summary>Whether it shows what a snapshot holds.</summary>
-        public abstract bool Holds(MemorySnapshot snapshot);
-    }
-
-    /// <summary>A snapshot's page, with its biggest objects' rows as they were left open.</summary>
-    private sealed record SnapshotPage(MemorySnapshot Snapshot, List<DominatorRow> Biggest) : Page(Snapshot.Name)
-    {
-        public override bool Holds(MemorySnapshot snapshot) => Snapshot == snapshot;
-    }
-
-    private sealed record ComparisonPage(SnapshotComparison Comparison) : Page(Comparison.Title)
-    {
-        public override bool Holds(MemorySnapshot snapshot) => Comparison.Older == snapshot || Comparison.Newer == snapshot;
-    }
-
-    private sealed record SetPage(ObjectSet Set, int Tab) : Page(Set.Title)
-    {
-        /// <summary>Computed lazily when the Shortest Paths to Roots or Key Retention Paths tab is opened.</summary>
-        public RetentionNode? Paths { get; init; }
-
-        public IReadOnlyList<RetentionPath>? KeyPaths { get; init; }
-
-        /// <summary>What the filter holds over its objects, and over its key retention paths.</summary>
-        public string ObjectsFilter { get; init; } = string.Empty;
-
-        public string KeyPathsFilter { get; init; } = string.Empty;
-
-        public override bool Holds(MemorySnapshot snapshot) => Set.Snapshot == snapshot;
-    }
 }
