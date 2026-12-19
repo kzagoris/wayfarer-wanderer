@@ -1,0 +1,96 @@
+---
+name: orchestrate-plan
+description: Orchestrate multi-phase implementation plans in Wayfarer Wanderer using risk-based model routing, a 2–3 hop review loop, mandatory task_cancel on fallback, a 2–3 phase thread cap, and build/test/commit gates. Use when executing a written plan from docs/superpowers/plans/.
+---
+
+# Orchestrate Plan
+
+Execute an approved implementation plan cleanly without 5-hop review churn, zombie delegates, or runaway mega-threads.
+
+## Pre-Flight Checklist
+
+1. **Plan & Execute stay separate.** This skill executes an already-approved plan. If the work is still open-ended discovery or design, run in Plan mode first and write the plan to `docs/superpowers/plans/YYYY-MM-DD-<slug>.md` before starting execution.
+2. **Cap each thread at 2–3 phases max.** Never run 5–7 phases in one orchestrator thread. Stop cleanly after 2–3 committed phases and hand off a fresh thread for the next batch.
+3. **Confirm workspace isolation.** Use an isolated worktree (the T3 project default) so parallel sessions never collide on `artifacts/`, git index, or files.
+4. **Confirm Finish State.** Honor the user's requested finish state (`commit` vs `commit+push`, `fast tests` vs `full suite`). Default when unspecified: commit per phase on the current branch/worktree, fast tests per phase, full suite at the end of the batch, **do not push** unless asked.
+5. **Discover live models once.** Call `orchestrator_capabilities` once at the start of the thread to verify available `providerInstanceId` and exact `model` slugs. Never guess model names or carry typos across runs.
+
+## Risk-Based Model Routing
+
+Route **by technical risk**, not by role. Never assign high-risk code to a weak/cheap implementer hoping a reviewer will rescue it.
+
+| Phase risk | Code characteristics | Implementer | Reviewer (single pass) |
+|---|---|---|---|
+| **High risk** | Concurrency/async races, autosave/persistence, Workspace Trust & path/symlink security, streaming/memory bounds, JDI/DAP/LSP/MCP protocols, binary parsers (JFR/HPROF), core build/import model | Strong model (`claude-opus-5-5` high or `gpt-6.3-astra` high) | Strong adversarial reviewer (`gpt-6.3-astra` medium or high; use the other provider from the implementer when available) |
+| **Low risk / mechanical** | UI wiring, settings pages, boilerplate tests, documentation, mechanical Passenger shell ports | Fast/cost-efficient model (`gemini-helium`, `claude-sonnet-5-5`, `grok-4.7`, or `opencode/muse-ember-1.1-free`) | `gpt-6.3-astra` medium |
+
+**Fallback chains** (only if a model hits quota, rate limit, or error):
+- Strong tier: `claude-opus-5-5` ↔ `gpt-6.3-astra` ↔ `gemini-4-neon`
+- Fast tier: `gemini-helium` ↔ `claude-sonnet-5-5` ↔ `grok-4.7` ↔ `opencode/muse-ember-1.1-free`
+
+## Mandatory `task_cancel` Rule (Zero Zombies)
+
+**Never swap models, start a replacement delegate, or edit files yourself while a stalled or rate-limited delegate is still running.**
+
+Before ANY fallback or takeover:
+1. Call `task_cancel` on the stalled/rate-limited delegate's task ID.
+2. Confirm it is cancelled.
+3. Run `git status` / `git diff` to inspect any partial edits it left behind.
+4. Only then launch the replacement delegate or take over directly.
+
+## 2–3 Hop Phase Loop
+
+Replace the wasteful 5-hop loop (weak impl → review → weak fix → re-review → orchestrator patch) with **2–3 hops**:
+
+### Hop 1 — Implement
+Delegate the phase to the risk-appropriate implementer. **Every implementation prompt MUST include:**
+- Exact plan file path, phase number/section, and out-of-scope boundaries.
+- The **Five Wayfarer Engineering Invariants** verbatim:
+  1. **Canonical path containment & Workspace Trust:** resolve symlinks/canonical paths before containment checks; untrusted folders refuse build/run/debug/profile/test/terminal execution.
+  2. **Async lifecycle & UI-thread safety:** guard save/close/cancel/workspace-switch races with version/generation tokens; marshal UI updates to the Avalonia UI thread; never overwrite external changes silently.
+  3. **Bounded streaming & memory limits:** no unbounded `ReadToEnd()` or unconstrained buffers on process output, binary streams, LSP payloads, or large files.
+  4. **Cancellation & teardown hygiene:** propagate `CancellationToken` through child processes, servers, wrappers, and parsers; leave no open windows or locked handles (`TestsLeaveNothingBehind`).
+  5. **Product & test constraints:** no `"Passenger"` in UI (`NoPassengerInUiTests`); no `Task.Delay`, `Thread.Sleep`, or `Directory.CreateTempSubdirectory` in tests (`BannedSymbols.txt` — use `Wait.UntilAsync`, `Wait.ForAsync`, `TestFolders.Create`); register every user-facing action in `ActionRegistry` + `MainMenuPlaces` with a concrete `WhyNot`.
+- Required verification before returning:
+  - `dotnet build WayfarerWanderer.slnx -c Debug --no-restore` (0 warnings).
+  - Targeted tests for the phase + `NoPassengerInUiTests`.
+- Instruction: **leave changes uncommitted** so the reviewer inspects a clean `git diff`.
+
+### Hop 2 — Single Adversarial Review
+Launch a **new** `delegate_task` reviewer with:
+- The plan section being implemented.
+- Instruction to inspect `git status` and `git diff` (plus new untracked files).
+- Explicit audit against the **Five Wayfarer Engineering Invariants**.
+- Required output format: numbered **Blocking** findings (file:line, failure mode, concrete fix) vs **Non-blocking nits**.
+
+### Hop 3 — Fix & Gate
+- **0 blocking findings:** proceed directly to the phase gate and commit.
+- **1–5 blocking findings (localized bugs/missing checks):** **the orchestrator fixes them directly** (do not spin up another fix child). Only run a focused re-review if a fix changes architecture, trust/security boundaries, or data-loss invariants.
+- **>5 blocking findings or architectural rework:** run one strong-model fix delegate with the numbered findings list, followed by one focused re-review limited to the changed files.
+
+## Phase Gate, Commit & Plan Archival
+
+Before committing each phase:
+1. Build with 0 warnings:
+   ```sh
+   dotnet build WayfarerWanderer.slnx -c Debug --no-restore
+   ```
+2. Run fast tests + touched JVM/window test classes:
+   ```sh
+   dotnet test tests/WayfarerWanderer.Tests -c Debug --no-build --filter "Category!=JVM"
+   dotnet test tests/WayfarerWanderer.Tests -c Debug --no-build --filter "FullyQualifiedName~<TouchedTestClass>"
+   ```
+3. **Zero-tolerance red-test rule:** if any test fails, fix it now (or verify whether a pre-existing failure exists and resolve/track it immediately) — never ignore or normalize chronic failures.
+4. Commit with an imperative subject line, a **blank line**, and concise bullet points.
+
+At the end of the thread's batch (after the final phase):
+1. Run the **full test suite**:
+   ```sh
+   dotnet test tests/WayfarerWanderer.Tests -c Debug --no-build
+   ```
+2. If the entire plan is now complete, update the plan's `**Status:**` to `Implemented`, move it from `docs/superpowers/plans/` to `docs/archive/plans/`, and include that move in the final commit.
+3. Push only if the user's Finish State requested `push`.
+
+## Example Invocation Prompt
+
+> Run `orchestrate-plan` on `docs/superpowers/plans/2026-12-XX-my-feature.md` for phases 0–2. Commit per phase, fast tests per phase, full suite at the end, do not push.

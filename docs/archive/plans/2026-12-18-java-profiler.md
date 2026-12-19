@@ -1,6 +1,6 @@
 # Java & Kotlin Profiler
 
-**Status:** Planned (2026-12-18). Reviewed against Passenger (`408f52ae8`, vendored copy pinned at `ebfb2ddc0514`), Wayfarer (`19c7528`), IntelliJ IDEA Ultimate, OpenIDEA, Eclipse MAT, JDK Mission Control, VisualVM, and async-profiler.
+**Status:** Implemented (Phases 0–4 landed 2026-12-18 in commits `71fe7ac`, `e360914`, `1b8dc1e`, `d6a2a54`, `7a10386`). Reviewed against Passenger (`408f52ae8`, vendored copy pinned at `ebfb2ddc0514`), Wayfarer (`19c7528`), IntelliJ IDEA Ultimate, OpenIDEA, Eclipse MAT, JDK Mission Control, VisualVM, and async-profiler.
 
 **Goal:** Add a built-in JVM profiler to Wayfarer Wanderer that feels like IntelliJ IDEA's daily workflow (offline `.jfr` and `.hprof` analysis, one-click Profile from toolbar and gutter, live attach, flame graph, call tree, method list, timeline, allocations, GC, JFR events, heap dominator/retention analysis, and MCP agent support), built on JDK Flight Recorder (JFR) and HPROF by default across Windows, macOS, and Linux, with zero commercial dependencies.
 

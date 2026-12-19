@@ -330,7 +330,7 @@ guava's 24 are code javac takes and Eclipse's compiler does not.
 dubbo's 538 are types its build generates. Nothing of the server's was left in any of the trees.
 
 Ten repositories, 2026-12-17, on Windows with JDT LS 1.64.0, after the work in
-`docs/superpowers/plans/2026-12-16-exact-build-model.md`, which has the numbers from before it:
+`docs/archive/plans/2026-12-16-exact-build-model.md`, which has the numbers from before it:
 
 | | Errors before / after its build | Build | Import | Server's peak memory |
 | --- | --- | --- | --- | --- |
