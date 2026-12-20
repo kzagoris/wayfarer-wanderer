@@ -1,7 +1,7 @@
-// From Passenger ebfb2ddc0514 src/Passenger.App/Profiling/MemoryView.cs, MIT (notices/Passenger/LICENSE): heap dumps in
+// From Passenger 873631443 src/Passenger.App/Profiling/MemoryView.cs, MIT (notices/Passenger/LICENSE): heap dumps in
 // place of one run's snapshots, so any two compare and each can be a file; the dominator tree browsed (Biggest Objects);
-// weaker references counted or not; a dump only counted by class; plain English words. The filter each list has of its own,
-// the objects found off the UI thread (ObjectsHolding) and the trail that keeps them are upstream's later PR #3264.
+// weaker references counted or not; a dump only counted by class; plain English words; async filtering/sorting via
+// LatestWork (upstream c00b8bad7 declined).
 using System.Collections;
 using System.Collections.ObjectModel;
 using System.Globalization;
@@ -147,6 +147,10 @@ public sealed class MemoryView : DockPanel
 {
     private const double NumberWidth = 104;
 
+    /// <summary>The least a table's first column keeps (a type's name, an object's, a path's), the table scrolling sideways
+    /// where its place is narrower: a row's name is the first thing it shows, at the smallest window too.</summary>
+    public const double NameLeast = 200;
+
     internal const string Estimated = "Sizes are estimated from serialized HPROF payloads.";
     private const string NoneYet = "Get a memory snapshot of the running program, or open a heap dump (.hprof).";
 
@@ -165,7 +169,7 @@ public sealed class MemoryView : DockPanel
     private readonly TextBlock summary = MutedText.CaptionWrapped(string.Empty);
     private readonly TextBlock estimated = MutedText.CaptionWrapped(Estimated);
     private readonly EmptyState waiting = new();
-    private readonly EmptyState noTree = new() { IsVisible = false };
+    private readonly EmptyState noTree = new() { IsVisible = false, Margin = new Thickness(0, ListRow.Height, 0, 0) };
     private readonly TreeRows<DominatorRow> biggestRows = [];
     private readonly TreeList biggest;
     private readonly ListBox types;
@@ -199,20 +203,20 @@ public sealed class MemoryView : DockPanel
     private readonly LatestWork loadingRetention = new();
     private long policyGeneration;
     internal Func<MemorySnapshot, HeapReferencePolicy, CancellationToken, MemorySnapshot.PolicyResult>? ComputePolicyOverride { get; set; }
-    private readonly EmptyState pathsLoading = new("Finding shortest paths to roots…") { IsVisible = false };
-    private readonly EmptyState keyPathsLoading = new("Finding key retention paths…") { IsVisible = false };
+    private readonly EmptyState pathsLoading = new("Finding shortest paths to roots…") { IsVisible = false, Margin = new Thickness(0, ListRow.Height, 0, 0) };
+    private readonly EmptyState keyPathsLoading = new("Finding key retention paths…") { IsVisible = false, Margin = new Thickness(0, ListRow.Height, 0, 0) };
     private const int DefaultAsyncListThreshold = 256;
     internal int AsyncListThreshold { get; set; } = DefaultAsyncListThreshold;
     private readonly ToolTabs.Strip<int> snapshotTabs = new() { Margin = new Thickness(Gaps.Normal, 0, Gaps.Normal, Gaps.Tight), [DockProperty] = Dock.Top };
     private readonly ToolTabs.Strip<int> setTabs = new() { Margin = new Thickness(Gaps.Normal, 0, Gaps.Normal, Gaps.Tight), [DockProperty] = Dock.Top };
-    private readonly DockPanel biggestPage;
-    private readonly DockPanel typePage;
+    private readonly Control biggestPage;
+    private readonly Control typePage;
     private readonly DockPanel snapshotPage;
-    private readonly DockPanel deltaPage;
+    private readonly Control deltaPage;
     private readonly DockPanel setPage;
-    private readonly DockPanel objectsPage;
-    private readonly DockPanel pathsPage;
-    private readonly DockPanel keyPathsPage;
+    private readonly Control objectsPage;
+    private readonly Control pathsPage;
+    private readonly Control keyPathsPage;
     private readonly MemoryNavigation navigation = new();
 
     /// <summary>The snapshot's tab a person chose last, where the next opens too.</summary>
@@ -317,7 +321,7 @@ public sealed class MemoryView : DockPanel
             SourceItem(node.BinaryName),
             ListMenus.Item("Copy Object", () => Copy(biggest, $"{node.Type} {HeapObject.IdOf(node.Address)}")),
         ]);
-        biggestPage = new DockPanel { Children = { biggestTable, new Panel { Children = { biggest, noTree } } } };
+        biggestPage = new Panel { Children = { biggestTable.Across(biggest, NameLeast), noTree } };
 
         ColumnTitles typeTable = ColumnTitles.OfNumbers(("Type", 0), ("Objects", NumberWidth), ("Shallow (est.)", NumberWidth), ("Retained (est.)", NumberWidth + 16));
         types = List("Types", () =>
@@ -396,7 +400,7 @@ public sealed class MemoryView : DockPanel
         });
         paths.ItemsSource = pathRows;
         TreeKeys.Attach<RetentionRow>(paths, Toggle);
-        pathsPage = new DockPanel { Children = { pathTable, new Panel { Children = { paths, pathsLoading } } } };
+        pathsPage = new Panel { Children = { pathTable.Across(paths, NameLeast), pathsLoading } };
 
         ColumnTitles keyTable = ColumnTitles.OfNumbers(("Path", 0), ("Objects", NumberWidth), ("Retained (est.)", NumberWidth + 16));
         keyPaths = List("Key retention paths", () =>
@@ -500,6 +504,10 @@ public sealed class MemoryView : DockPanel
     public ListBox DeltaList => deltas;
 
     public ListBox ObjectList => objects;
+
+    internal TreeList PathList => paths;
+
+    internal ListBox KeyPathList => keyPaths;
 
     /// <summary>The snapshot's tab shown: Biggest Objects (0) or Types (1).</summary>
     public int SnapshotTab => snapshotTabs.HasChoice ? snapshotTabs.Choice : -1;
@@ -1460,13 +1468,15 @@ public sealed class MemoryView : DockPanel
         return list;
     }
 
-    /// <summary>A list under its column titles, with what it says in their place where the filter leaves no row.</summary>
-    private DockPanel Framed(ColumnTitles titles, ListBox list, string none, Control? overlay = null)
+    /// <summary>A list under its column titles, scrolled sideways with them where its place is narrower than its columns,
+    /// with what it says in their rows' place where the filter leaves none, in sight however the table is scrolled.</summary>
+    private Panel Framed(ColumnTitles titles, ListBox list, string none, Control? overlay = null)
     {
-        EmptyState fits = new(none) { IsVisible = false };
+        EmptyState fits = new(none) { IsVisible = false, Margin = new Thickness(0, ListRow.Height, 0, 0) };
         noneFits[list] = fits;
-        Panel body = overlay is null ? new Panel { Children = { list, fits } } : new Panel { Children = { list, fits, overlay } };
-        return new DockPanel { Children = { titles, body } };
+        return overlay is null
+            ? new Panel { Children = { titles.Across(list, NameLeast), fits } }
+            : new Panel { Children = { titles.Across(list, NameLeast), fits, overlay } };
     }
 
     /// <summary>An object of the dominator tree for whichever row the list hands its container: its chevron, its type and its
