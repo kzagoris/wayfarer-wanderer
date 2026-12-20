@@ -61,9 +61,24 @@ public sealed class RunMarkColumn(
 
     private Debounce? typingAgain;
     private TextDocument? followed;
+    private int? activeLine;
 
     /// <summary>The marks of the file shown as it was last scanned, by line from zero.</summary>
     public IReadOnlyList<RunMark> Marks { get; private set; } = [];
+
+    /// <summary>The line (from zero) whose run menu is currently open, kept highlighted until it closes; null when none.</summary>
+    public int? ActiveLine
+    {
+        get => activeLine;
+        set
+        {
+            if (activeLine != value)
+            {
+                activeLine = value;
+                Changed?.Invoke(this, EventArgs.Empty);
+            }
+        }
+    }
 
     /// <summary>Raised when the marks change, or their outcomes do: the editor draws the column again.</summary>
     public event EventHandler? Changed;
@@ -178,6 +193,8 @@ public sealed class RunMarkColumn(
 
     public double Width(GutterFont font) => Marks.Count == 0 ? 0 : font.LineHeight;
 
+    public bool IsInteractive(int line) => MarkAt(line) is not null;
+
     public void Draw(GutterFrame frame)
     {
         foreach (GutterLine line in frame.Lines)
@@ -188,6 +205,12 @@ public sealed class RunMarkColumn(
                 continue;
             }
             double size = Math.Min(9, frame.LineHeight * 0.55);
+            bool highlighted = frame.IsHovered(line.Line) || activeLine == line.Line;
+            if (highlighted)
+            {
+                Rect pill = new(frame.Left + 1, line.Top + 1, Math.Max(0, frame.Width - 2), Math.Max(0, frame.LineHeight - 2));
+                frame.Context.DrawRectangle(frame.Brush(TokenKeys.Hover), null, pill, 4, 4);
+            }
             double x = frame.Left + (frame.Width - size) / 2;
             double y = line.Top + (frame.LineHeight - size) / 2;
             GutterShape key = new(nameof(RunMarkColumn), size);
@@ -200,19 +223,19 @@ public sealed class RunMarkColumn(
                 path.LineTo(new Point(size * 0.85, size / 2));
                 path.EndFigure(true);
             }
-            IBrush brush = frame.Brush(OutcomeToken(mark));
-            frame.DrawShape(play, brush, new Pen(brush, 1), x, y);
+            string token = OutcomeToken(mark, highlighted);
+            frame.DrawShape(play, frame.Brush(token), frame.Pen(token, 1), x, y);
         }
     }
 
-    private string OutcomeToken(RunMark mark) => mark.Kind == RunMarkKind.Main
-        ? TokenKeys.Editor_LineNumber
+    private string OutcomeToken(RunMark mark, bool highlighted) => mark.Kind == RunMarkKind.Main
+        ? (highlighted ? TokenKeys.Accent : TokenKeys.Editor_LineNumber)
         : outcomeOf(mark) switch
         {
             TestOutcome.Passed => TokenKeys.Test_Passed,
             TestOutcome.Failed => TokenKeys.Test_Failed,
             TestOutcome.Skipped => TokenKeys.Test_Skipped,
-            _ => TokenKeys.Editor_LineNumber,
+            _ => highlighted ? TokenKeys.Accent : TokenKeys.Editor_LineNumber,
         };
 
     public GutterAnswer Press(GutterPress press)

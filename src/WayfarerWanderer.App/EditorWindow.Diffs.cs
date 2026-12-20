@@ -91,7 +91,7 @@ public sealed partial class EditorWindow
                 IdeErrors.Observe(ShowBlamedCommitAsync(document, line));
             }
         };
-        group.RunMarks.Pressed += (mark, at) => ShowRunMarkMenu(group.Editor, mark, at);
+        group.RunMarks.Pressed += (mark, at) => ShowRunMarkMenu(group.Editor, group.RunMarks, mark, at);
     });
 
     /// <summary>The open file the editor shows, if any.</summary>

@@ -49,6 +49,10 @@ public interface IGutterColumn
     void Tint(LineTints tints)
     {
     }
+
+    /// <summary>Whether this column's strip beside <paramref name="line"/> (from zero) is interactive: hovering it shows
+    /// a hand cursor and reports <see cref="GutterFrame.IsHovered"/> as true while drawing.</summary>
+    bool IsInteractive(int line) => false;
 }
 
 /// <summary>What a column did with a press on the gutter.</summary>
@@ -114,6 +118,7 @@ public sealed class GutterFrame
     private readonly HashSet<int> covered = [];
     private readonly FrameKept<GutterShape, StreamGeometry> shapes = new();
     private DrawingContext? context;
+    private int hoveredLine = -1;
 
     internal GutterFrame(CodeEditor editor)
     {
@@ -184,6 +189,9 @@ public sealed class GutterFrame
     /// <summary>Text in the editor's font, a scale of its size, in a token's colour, kept from frame to frame.</summary>
     public TextLine Label(string text, string brushKey, double scale = 1, bool bold = false) => editor.GutterLabel(text, brushKey, scale, bold);
 
+    /// <summary>Whether the pointer is currently hovering this column's strip beside <paramref name="line"/> (from zero).</summary>
+    public bool IsHovered(int line) => line == hoveredLine;
+
     /// <summary>Has a line's number give way to what the column draws over it.</summary>
     public void Cover(int line) => covered.Add(line);
 
@@ -204,15 +212,17 @@ public sealed class GutterFrame
         Last = last;
     }
 
-    internal void Strip(double left, double width)
+    internal void Strip(double left, double width, int hoveredLine = -1)
     {
         Left = left;
         Width = width;
+        this.hoveredLine = hoveredLine;
     }
 
     internal void End()
     {
         context = null;
+        hoveredLine = -1;
         lines.Clear();
     }
 

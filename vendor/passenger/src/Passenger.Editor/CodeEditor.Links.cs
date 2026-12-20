@@ -334,7 +334,7 @@ public sealed partial class CodeEditor
         pointed.Release();
         if (pointer is { } at && HoveredLink is null)
         {
-            Cursor = at.X < GutterWidth ? Cursor.Default : IbeamCursor;
+            Cursor = at.X < GutterWidth ? GutterCursorAt(at) : IbeamCursor;
         }
         RedrawChanged();
     }

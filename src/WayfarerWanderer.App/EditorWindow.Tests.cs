@@ -205,7 +205,7 @@ public sealed partial class EditorWindow
     /// <summary>The file shown changed: scan its run marks now, and rescan after each typing pause in it.</summary>
     private void RunMarksFollowFile() => RunMarks.Follow(Editor.IsVisible && SourcePath is not null ? Editor.Document : null);
 
-    private void ShowRunMarkMenu(CodeEditor editor, RunMark mark, Point at)
+    private void ShowRunMarkMenu(CodeEditor editor, RunMarkColumn column, RunMark mark, Point at)
     {
         ContextMenu menu = new();
         MenuItem run = new() { Header = $"Run '{mark.Label}'" };
@@ -223,11 +223,27 @@ public sealed partial class EditorWindow
         menu.Items.Add(run);
         menu.Items.Add(debug);
         menu.Items.Add(profile);
-        menu.Closed += (_, _) => RunMarkMenu = null;
+        column.ActiveLine = mark.Line;
+        menu.Closed += (_, _) =>
+        {
+            if (column.ActiveLine == mark.Line)
+            {
+                column.ActiveLine = null;
+            }
+            if (RunMarkMenu == menu)
+            {
+                RunMarkMenu = null;
+            }
+        };
         RunMarkMenu = menu;
+        Rect anchor = editor.GutterColumnRect(column, mark.Line);
+        if (anchor.Width <= 0 || anchor.Height <= 0)
+        {
+            anchor = new Rect(at.X, at.Y, 1, Math.Max(1, editor.LineHeight));
+        }
         menu.PlacementTarget = editor;
-        menu.PlacementRect = new Rect(at.X, at.Y, 0, 0);
-        menu.Placement = PlacementMode.Bottom;
+        menu.PlacementRect = anchor;
+        menu.Placement = PlacementMode.BottomEdgeAlignedLeft;
         menu.Open(editor);
     }
 
