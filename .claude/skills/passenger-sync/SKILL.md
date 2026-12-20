@@ -66,12 +66,7 @@ Sync Passenger on a fixed cadence (**once per minor release or weekly**), or whe
 
 ## Phase 3 — Verify & Update the Ledger
 
-1. Build with 0 warnings and run tests:
-   ```sh
-   dotnet build WayfarerWanderer.slnx -c Debug --no-restore
-   dotnet test tests/WayfarerWanderer.Tests -c Debug --no-build --filter "FullyQualifiedName~NoPassengerInUiTests"
-   dotnet test tests/WayfarerWanderer.Tests -c Debug --no-build
-   ```
+1. Parallel port contributors run `python3 tools/test.py affected` and add missed classes with `--class`. For a standalone port or the integrated batch, run `python3 tools/test.py full` once. Both commands build with zero warnings and include `NoPassengerInUiTests`. Honor explicit requests for separate suites.
 2. Update [`docs/passenger-triage.md`](../../../docs/passenger-triage.md):
    - Bump `Vendored copy` (if changed) and `Last full feature/action audit` commit + date. Bump `Last commit triage` after every review, including one that ports nothing.
    - Record newly ported items in Section 1, newly declined items (with reasons) in Section 2, and remaining deferred items in Section 3.

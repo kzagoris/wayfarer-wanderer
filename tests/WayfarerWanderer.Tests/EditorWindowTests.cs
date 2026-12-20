@@ -198,6 +198,7 @@ public class EditorWindowTests
         }
     }
 
+    [Trait("Category", "JVM")]
     [AvaloniaFact]
     public async Task OpenWorkspaceConnectsBuildTestRunAndDebugActionsToOneSession()
     {
@@ -251,6 +252,7 @@ public class EditorWindowTests
         }
     }
 
+    [Trait("Category", "JVM")]
     [AvaloniaFact]
     [ExpectsIdeError("Non-readable POM")]
     public async Task AStaleModelTurnsRenameOffKeepsEditsAndARepairTurnsItBackOn()
@@ -304,6 +306,7 @@ public class EditorWindowTests
         }
     }
 
+    [Trait("Category", "JVM")]
     [AvaloniaFact]
     public async Task BuildProjectAndBuildModuleCompileAnIntelliJProjectAndShowOutput()
     {
@@ -457,6 +460,7 @@ public class EditorWindowTests
         }
     }
 
+    [Trait("Category", "JVM")]
     [AvaloniaFact]
     public async Task RunOnGradleProjectShowsRunWindowWithoutBlankingBuildOutput()
     {

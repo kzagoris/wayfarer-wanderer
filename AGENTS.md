@@ -14,24 +14,22 @@ Canonical repository instructions for all coding agents (Claude, Codex, Gemini, 
 Full reference (publish checks, acceptance matrix, test rig internals): [`docs/development.md`](docs/development.md).
 
 ```sh
-# 1. Restore (locked mode against Passenger's nuget.config)
+# Use the runner from a trusted checkout. Each mode restores locked packages and builds Debug.
+python3 tools/test.py affected
+python3 tools/test.py fast --class EditorWindowTests
+python3 tools/test.py full
+
+# For a standalone build only
 dotnet restore WayfarerWanderer.slnx --locked-mode --configfile vendor/passenger/nuget.config
-
-# 2. Build (0 warnings — TreatWarningsAsErrors=true; auto-stages JVM host when missing)
 dotnet build WayfarerWanderer.slnx -c Debug --no-restore
-
-# 3. Fast tests while iterating (skips JVM/LSP + JvmTrustCollection; also name touched classes)
-dotnet test tests/WayfarerWanderer.Tests -c Debug --no-build --filter "Category!=JVM"
-
-# 4. Full test suite (mandatory before push or at the end of multi-phase work)
-dotnet test tests/WayfarerWanderer.Tests -c Debug --no-build
-
-# 5. Stage JVM host & previewers explicitly (once per clean worktree if using -p:WayfarerSkipJvmHost=true)
+# Stage JVM host & previewers explicitly if using -p:WayfarerSkipJvmHost=true
 python3 tools/build-jvm-host.py
 # With JVM helper tests (wrap with xvfb-run on headless Linux for JavaFX):
 python3 tools/build-jvm-host.py --test
 ```
 
+- **Choose one check per step.** Use `affected` while editing. Inspect the selection and add missed classes with repeated `--class`. Use `fast` plus touched JVM/window classes at intermediate phase boundaries. Every mode includes `NoPassengerInUiTests`.
+- **Integrate once.** Parallel contributors run focused checks. The integrator runs `full` once on the combined build before pushing or finishing a multi-phase batch. A passing full run covers fast on the same inputs. Avoid concurrent full runs across worktrees. Honor explicit requests for separate runs or a specific finish state.
 - **Zero-tolerance red-test rule:** If a test is red on `main`, fix it immediately (or `[Skip]` with a tracked `docs/todo.md` entry) before starting new features. Do not leave chronic failures for future sessions to re-diagnose.
 
 ## Vendored Passenger Copy

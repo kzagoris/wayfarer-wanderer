@@ -53,10 +53,13 @@ public sealed class JavaModelTests
         public WorkspaceSnapshot Snapshot(long generation = 1) =>
             new(generation, Root, JvmBuildSystem.Maven, Path.Combine(Root, "pom.xml"), Jdk, [.. Modules]);
 
-        public Task<JvmLanguageClient> StartAsync(string? state = null)
+        public async Task<JvmLanguageClient> StartAsync(string? state = null)
         {
             WorkspaceTrust.Trust(Root);
-            return JvmLanguageClient.StartAsync(Root, "java", TestContext.Current.CancellationToken, Snapshot(), state ?? State);
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
+            JvmLanguageClient client = await JvmLanguageClient.StartAsync(Root, "java", TestContext.Current.CancellationToken, Snapshot(), state ?? State);
+            TestContext.Current.TestOutputHelper?.WriteLine($"JDT LS startup {(long)System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds} ms");
+            return client;
         }
 
         public Dictionary<string, string> Files() => Directory.EnumerateFiles(Root, "*", SearchOption.AllDirectories)

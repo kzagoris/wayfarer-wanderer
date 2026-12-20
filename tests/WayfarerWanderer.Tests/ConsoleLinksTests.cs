@@ -478,13 +478,28 @@ public class ConsoleLinksTests
         };
         links.DirectoryExists = _ => false;
 
+        // Each line needs at most one disk answer. Deliver it as a UI callback so we can
+        // check for rescheduling immediately, without polling once per line.
+        async Task DrawAsync(string line)
+        {
+            TaskCompletionSource<Action> posted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            links.PostToUi = action => posted.TrySetResult(action);
+            _ = links.In(line.AsSpan());
+            if (links.Looking)
+            {
+                Action land = await posted.Task.WaitAsync(TimeSpan.FromSeconds(10) * TestRun.TimeScale,
+                    TestContext.Current.CancellationToken);
+                land();
+            }
+            Assert.Single(links.In(line.AsSpan()));
+            Assert.False(links.Looking, $"Another lookup started for '{line}'");
+        }
+
         const int total = 2100;
         string[] lines = [.. Enumerable.Range(0, total).Select(i => $"/work/File{i}.java:12: error: bad")];
         foreach (string line in lines)
         {
-            _ = links.In(line.AsSpan());
-            await Wait.UntilAsync(() => !links.Looking, $"the saturation lookup for '{line}' to settle");
-            Assert.Single(links.In(line.AsSpan()));
+            await DrawAsync(line);
         }
         // Each distinct candidate was asked exactly once to saturate both caches.
         Assert.Equal(total, Volatile.Read(ref calls));
@@ -494,7 +509,7 @@ public class ConsoleLinksTests
         int afterSaturation = Volatile.Read(ref calls);
         foreach (string line in lines)
         {
-            Assert.Single(await UntilAsync(links, line, found => found.Count == 1));
+            await DrawAsync(line);
         }
         int extra = Volatile.Read(ref calls) - afterSaturation;
         Assert.True(extra <= total, $"redrawing re-asked {extra} candidates, as if answers were forgotten in a loop");

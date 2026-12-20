@@ -11,6 +11,7 @@ namespace WayfarerWanderer.Tests;
 /// folder all the same (its title, Build saying how the import ended) and a banner says why, with Try Again.</summary>
 public class ImportStatusTests
 {
+    [Trait("Category", "JVM")]
     [AvaloniaFact]
     public async Task AnImportThatFailsLeavesTheFolderOpenAndABannerThatSaysWhy()
     {

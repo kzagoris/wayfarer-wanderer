@@ -211,10 +211,54 @@ interaction, ownership and collection checks.
 
 ## Tests
 
-`dotnet test tests/WayfarerWanderer.Tests` runs everything, headless. For a quicker run while working, leave out the tests
-that start JVMs, build tools and language servers with `--filter "Category!=JVM"`, and run everything before a push. That
-also leaves out the window tests in the `JvmTrustCollection`, so name the classes a change touches as well. What the tests
-share is in `Rig/`:
+Choose one command in a trusted checkout. Each runs a locked restore and incremental Debug build, then
+tests the built assembly headlessly. The build stages the JVM helpers when needed. Use a Gradle-compatible
+JDK for the build. The runner needs Python 3.10+ and Git.
+
+| When | Command |
+|---|---|
+| Editing a feature | `python3 tools/test.py affected` |
+| Checking an intermediate phase | `python3 tools/test.py fast --class EditorWindowTests` |
+| Checking the integrated batch or preparing to push | `python3 tools/test.py full` |
+
+`affected` compares the working tree to the merge base with local `main` (override with `--base REF`).
+It includes branch commits, staged edits, unstaged edits and untracked files. It selects edited test classes
+and looks for direct references to changed C# file names in test sources. It adds the fast suite for
+unmapped changes, deletions or an empty selection. This heuristic can miss indirect dependencies.
+Inspect the filter with `--dry-run` and repeat `--class ClassName` for missing coverage.
+Every run requires a pass from `NoPassengerInUiTests` and each explicitly named class.
+Inferred classes must appear in the results. The runner flags any that were entirely skipped.
+
+`fast` combines `Category!=JVM` with the requested classes in one process. Include touched window
+tests because the serialized `JvmTrustCollection` also carries the JVM category. For mixed classes,
+mark tests that start real builds or language servers with `[Trait("Category", "JVM")]`.
+
+Parallel contributors run focused checks. The integrator runs `full` once after combining their changes.
+The runner refuses simultaneous full runs across linked worktrees and simultaneous runs in one checkout.
+Direct `dotnet test` commands bypass those locks. A full run always executes. For one hour a plain
+`fast` can reuse a successful full result in the same checkout when the source files, test output and
+selected tool environment still match. Use `fast --force` for an independent run or after changes to
+external tools, caches or services. A failed test run invalidates reuse.
+
+The latest results for each mode live in `artifacts/test-results/<mode>.trx`. The runner prints elapsed
+time and the five longest cases. Durations overlap where xUnit runs cases concurrently. Run
+`python3 tools/test_runner.py` to check the runner itself in disposable Git repositories.
+
+### JVM startup and isolation
+
+`ProjectHosts` already shares a project host per tooling JVM. The starter matrix runs its builds
+concurrently with a limit of four. Keep these tests in a single process so they can share the host.
+`JavaModelTests.Made` records the duration of each successful Java language client start in the TRX,
+including initialization and model setup. The December 20, 2026 Linux full run recorded 17 such
+starts totaling 55.1 seconds. This excludes later waits for diagnostics and calls outside that helper.
+Keep a private workspace and state directory per fixture.
+Some cases verify the exact projects created on first start, then reopen the same state to verify a
+warm restart. Others deliberately disable the extension before launch. A shared live language server
+would bypass those checks.
+
+### Test rig
+
+What the tests share is in `Rig/`:
 
 - **Their own state.** A run keeps its state, logs, sockets, Git configuration and test folders in
   `wayfarer-run-<process id>-…` under the temporary folder (`TestRun`), never in your own Wayfarer's, and removes it as it
@@ -233,8 +277,7 @@ share is in `Rig/`:
 
 ## Editor themes and publish check
 
-Run `dotnet test tests/WayfarerWanderer.Tests -c Debug --no-build` after the
-locked Debug build. The two Skia renders are written to `artifacts/test-results`
+Run `python3 tools/test.py full`. The two Skia renders are written to `artifacts/test-results`
 or to the directory given by `WAYFARER_TEST_OUTPUT`. The tests compare the
 editor's resolved brushes, including its syntax, diff, VCS and test colours,
 and syntax style strings with the pinned Tokens dictionary. They also resolve

@@ -794,6 +794,7 @@ public sealed class RelatedSymbolsTests
     /// <summary>Each case of the plan's step 1, asked of JDT LS and kotlin-lsp as Wayfarer starts them on the Maven fixture:
     /// a class, an interface, an overriding method and a variable in Java and in Kotlin, an overloaded method, and Java's
     /// Tile deriving from Kotlin's Square, which derives from Java's Polygon. Each place is file:line:column from 1.</summary>
+    [Trait("Category", "JVM")]
     [AvaloniaFact(SkipUnless = nameof(KotlinClassBridgeTests.RunLanguageAcceptance), SkipType = typeof(KotlinClassBridgeTests),
         Skip = "Set WAYFARER_LANGUAGE_ACCEPTANCE=1 and install JDT LS and kotlin-lsp to go to related symbols on the Maven fixture.")]
     public async Task JdtLsAndKotlinLspGoAcrossJavaAndKotlinOnTheMavenFixture()

@@ -157,6 +157,7 @@ public sealed class CompletionTests
         Assert.Equal(15, EditorWindow.CaretAfterCompletion(caret, [new TextEdit(0, 0, "import a.B\n")], Json("""{ "label": "B" }""")).Primary.Caret);
     }
 
+    [Trait("Category", "JVM")]
     [AvaloniaFact(SkipUnless = nameof(KotlinClassBridgeTests.RunLanguageAcceptance), SkipType = typeof(KotlinClassBridgeTests),
         Skip = "Set WAYFARER_LANGUAGE_ACCEPTANCE=1 and install kotlin-lsp to complete Kotlin through the server's command.")]
     public async Task EnterTakesAKotlinSuggestionThroughTheServersCommand()
@@ -208,6 +209,7 @@ public sealed class CompletionTests
         }
     }
 
+    [Trait("Category", "JVM")]
     [AvaloniaFact(SkipUnless = nameof(KotlinClassBridgeTests.RunLanguageAcceptance), SkipType = typeof(KotlinClassBridgeTests),
         Skip = "Set WAYFARER_LANGUAGE_ACCEPTANCE=1 and install JDT LS to complete Java as it is typed.")]
     public async Task TypingInANewIntelliJStarterSuggestsAndInsertsWithImports()
@@ -291,6 +293,7 @@ public sealed class CompletionTests
         }
     }
 
+    [Trait("Category", "JVM")]
     [AvaloniaFact(SkipUnless = nameof(KotlinClassBridgeTests.RunLanguageAcceptance), SkipType = typeof(KotlinClassBridgeTests),
         Skip = "Set WAYFARER_LANGUAGE_ACCEPTANCE=1 and install JDT LS to complete Java after a problem's card offered its fixes.")]
     public async Task SuggestionsStillComeAfterAProblemsCardOfferedItsFixes()
