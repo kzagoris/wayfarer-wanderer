@@ -32,6 +32,10 @@ public sealed class ReleaseNotesView : ScrollViewer
     /// <param name="text">The version's notes as written: the carried file's, or those fetched from its GitHub release.</param>
     /// <param name="browse">Opens a link in the person's browser.</param>
     public ReleaseNotesView(ReleaseNotes notes, string text, Action<Uri> browse)
+        : this(notes, text, browse, ReleaseVideo.Source) { }
+
+    internal ReleaseNotesView(ReleaseNotes notes, string text, Action<Uri> browse,
+        Func<string, string?, string?, Func<CancellationToken, Task<byte[]>>?> videoSource)
     {
         ArgumentNullException.ThrowIfNull(notes);
         Classes.Add(StyleClasses.Notes);
@@ -68,7 +72,7 @@ public sealed class ReleaseNotesView : ScrollViewer
         };
         hero.Children.Add(heading);
         page.Children.Add(hero);
-        bool highlights = AddHighlights(notes.Version);
+        bool highlights = AddHighlights(notes.Version, videoSource);
         if (!highlights)
         {
             heading.Children.Add(new TextBlock { Classes = { StyleClasses.NotesSubtitle }, Text = followed, TextWrapping = TextWrapping.Wrap });
@@ -85,12 +89,12 @@ public sealed class ReleaseNotesView : ScrollViewer
     }
 
     private sealed record Manifest(string Version, Highlight[] Highlights);
-    private sealed record Highlight(string Title, string Description, string Image);
+    private sealed record Highlight(string Title, string Description, string Image, string? Video, string? FramesSha256);
 
     private static Stream? Resource(string name) =>
         typeof(ReleaseNotesView).Assembly.GetManifestResourceStream("Highlights/" + name);
 
-    private bool AddHighlights(string version)
+    private bool AddHighlights(string version, Func<string, string?, string?, Func<CancellationToken, Task<byte[]>>?> videoSource)
     {
         using Stream? source = Resource("highlights.json");
         if (source is null)
@@ -151,14 +155,36 @@ public sealed class ReleaseNotesView : ScrollViewer
                     },
                 },
             };
-            row.SizeChanged += (_, e) =>
+            bool enlarged = false;
+            if (item.Video is not null && videoSource(version, item.Video, item.FramesSha256) is { } load)
             {
-                bool narrow = e.NewSize.Width < 550;
+                frame.Child = null;
+                ScrollViewer viewport = new()
+                {
+                    Content = image,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                };
+                frame.Child = viewport;
+                StackPanel copy = (StackPanel)row.Children[1];
+                copy.Children.Add(new ReleasePlayer(image, item.Title, load, large =>
+                {
+                    enlarged = large;
+                    image.MaxWidth = large ? 720 : 340;
+                    image.Width = large ? 720 : double.NaN;
+                    viewport.HorizontalScrollBarVisibility = large ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
+                    ArrangeRow(row.Bounds.Width);
+                }));
+            }
+            row.SizeChanged += (_, e) => ArrangeRow(e.NewSize.Width);
+            void ArrangeRow(double width)
+            {
+                bool narrow = enlarged || width < 550;
                 DockPanel.SetDock(frame, narrow ? Dock.Top : Dock.Left);
-                frame.Width = narrow ? double.NaN : Math.Min(340, e.NewSize.Width * 0.46);
+                frame.Width = narrow ? double.NaN : Math.Min(340, width * 0.46);
                 frame.Margin = narrow ? new Thickness(0, 0, 0, 10) : new Thickness(0, 0, 24, 0);
                 frame.HorizontalAlignment = HorizontalAlignment.Left;
-            };
+            }
             rows.Children.Add(row);
             rows.Children.Add(new Border { Classes = { StyleClasses.MdRule } });
         }

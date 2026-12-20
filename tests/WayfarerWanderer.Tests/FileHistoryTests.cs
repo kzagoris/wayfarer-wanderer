@@ -52,18 +52,33 @@ public sealed class FileHistoryTests : IDisposable
         {
             return;
         }
-        string path = Write("Route.java", Lines("class Route {", "    int stops;", "}"));
+        string path = Write("Route.java", Lines("class Route {", "    int stops() { return 1; }", "}"));
         Git("add", ".");
         Git("commit", "-qm", "Count stops on a route");
-        Write("Route.java", Lines("class Route {", "    private int stops;", "}"));
+        Write("Route.java", Lines("class Route {", "    private int stops() { return 1; }", "}"));
         Git("commit", "-qam", "Keep the stop count private");
-        Write("Route.java", Lines("class Route {", "    private final int stops = 0;", "}"));
+        Write("Route.java", Lines("class Route {", "    private int stops() { return 0; }", "}"));
         Git("commit", "-qam", "Start with an empty route");
         EditorWindow window = await OpenAsync();
         try
         {
             window.OpenSource(path);
-            GitLogView tab = Assert.IsType<GitLogView>(await window.ShowSelectionHistoryAsync(path, 1, 1));
+            GitLogView tab;
+            if (ReleasePictures.Recording)
+            {
+                window.Width = 1360;
+                window.Editor.Focus();
+                await ReleasePictures.CaptureAsync("git-history-0", window, window.Editor);
+                TextSnapshot text = window.Editor.Document.Snapshot;
+                window.Editor.Selections = SelectionSet.Single(new Selection(text.GetLineStart(1) + 4, text.GetLine(1).End));
+                await ReleasePictures.ChooseAsync("git-history", window, A.ShowHistoryForSelection, "Show History");
+                await Wait.UntilAsync(() => window.GitWindow.Titles[^1] == "Route.java, line 2");
+                tab = Assert.IsType<GitLogView>(window.GitWindow.Shown);
+            }
+            else
+            {
+                tab = Assert.IsType<GitLogView>(await window.ShowSelectionHistoryAsync(path, 1, 1));
+            }
             await tab.LoadAsync();
             Assert.Equal(3, tab.Rows.Count);
             await ReleasePictures.CaptureAsync("git-history", window, tab);

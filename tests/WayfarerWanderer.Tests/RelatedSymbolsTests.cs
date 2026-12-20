@@ -124,8 +124,21 @@ public sealed class RelatedSymbolsTests
         try
         {
             TestLanguageSession.Install(window, root, responder: ShapesServer(files));
+            if (ReleasePictures.Recording)
+            {
+                window.Width = 1360;
+                window.Editor.Focus();
+                await ReleasePictures.CaptureAsync("base-symbols-0", window, window.Editor);
+            }
             window.Editor.GoTo(new TextPosition(0, 8));
-            Assert.True(window.Actions.TryExecute(AppActions.BaseSymbols));
+            if (ReleasePictures.Recording)
+            {
+                await ReleasePictures.ChooseAsync("base-symbols", window, AppActions.BaseSymbols, "Base");
+            }
+            else
+            {
+                Assert.True(window.Actions.TryExecute(AppActions.BaseSymbols));
+            }
             await Wait.UntilAsync(() => window.StatusText == "Found 2 base symbols of 'Square'", now: () => window.StatusText ?? "");
             // The nearest first, and the first gone to as Go to Implementation goes to it.
             Assert.Equal(["Polygon.java", "Shape.java"], window.FindTool.Matches.Select(m => Path.GetFileName(m.Path)));

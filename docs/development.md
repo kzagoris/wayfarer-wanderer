@@ -25,6 +25,41 @@ python3 tools/check-trx.py artifacts/test-results/editorhost.trx \
   WayfarerWanderer.Tests.EditorHostTests.PasteShortcutUsesWindowClipboard
 ```
 
+## What's New media
+
+After the Debug build, run these commands from the repository root with Pillow installed.
+The first command alone regenerates the bundled screenshots and needs no video tools.
+For clips, put FFmpeg with libx264 and ffprobe on PATH.
+
+```sh
+python3 tools/release-media.py --no-build
+python3 tools/test_release_media.py
+python3 tools/release-media.py --videos --no-build
+media="$PWD/artifacts/release-media/0.6.3"
+WAYFARER_VIDEO_PREVIEW="$media" WAYFARER_RELEASE_PICTURES="$media" \
+  dotnet test tests/WayfarerWanderer.Tests -c Debug --no-build \
+  --filter 'FullyQualifiedName~ReleaseVideoTests|FullyQualifiedName~BundledHighlights'
+```
+
+For 0.6.3 inspect both MP4s, the injected previews (`wide.png`, `narrow-video.png`, `enlarged.png`)
+and the bundled page (`overview.png`, `narrow.png`).
+Check the selected method, the caret on Square, the Find Action results and the final Git and Find
+rows. Look for clipped text, notifications and local paths. Quick fixes has only a poster.
+
+The optional `video` field names a silent MP4. Each headless scenario supplies five views,
+two seconds each with four seconds for the result. The generator checks the single H.264
+stream, 720 × 200 dimensions, 8 to 15 second duration and 1 MiB per asset limit.
+It writes the same views to a lossless `.frames.webp` strip. The IDE plays that strip with
+Avalonia on Windows, Linux and macOS. This supports these timed demonstrations only.
+It avoids relying on system H.264 codecs or adding native player binaries and their
+licensing obligations to each installer. FFmpeg and libx264 stay on the generation machine.
+
+The IDE offers playback only when the bundled manifest includes the verified strip's
+`framesSha256` printed by the generator. Leave it out for the unpublished 0.6.3 demos.
+Play requests the strip under the matching GitHub release tag, with a ten-second timeout
+and a digest check before decoding. Offline readers keep the local WebP and text.
+Phase 3 covers publishing the assets, CI verification and reuse outside the IDE.
+
 ## Passenger copy
 
 `vendor/passenger` is an ordinary folder of Wayfarer's history, not a

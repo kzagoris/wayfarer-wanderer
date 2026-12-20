@@ -5,12 +5,14 @@
       "title": "Trace selected lines in Git",
       "description": "Select a method and choose Show History for Selection to see which commits changed it.",
       "scenario": "git-history",
+      "video": "git-history.mp4",
       "image": "git-history.webp"
     },
     {
       "title": "Follow a type to its bases",
       "description": "Place the caret on a Java or Kotlin type and choose Navigate › Base Symbols. The Find window lists multiple matches, nearest first.",
       "scenario": "base-symbols",
+      "video": "base-symbols.mp4",
       "image": "base-symbols.webp"
     },
     {
