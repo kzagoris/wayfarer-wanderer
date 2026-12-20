@@ -146,6 +146,11 @@ jobs:
           sha256sum * > ../SHA256SUMS
           mv ../SHA256SUMS .
           sha256sum -c SHA256SUMS
+      - name: Write the release manifest
+        run: |
+          version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props)
+          python3 -I tools/release-file.py "$version" downloads
+          cat downloads/WayfarerWanderer-release.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: verified-release

@@ -2,6 +2,7 @@
 // Taken from 914d39e52 (#2797, #2804, #2785): Restart to Update answers its click at once (the notice greyed and turning
 // in every window, its stage said, asked again refused); the watch moves to a window left open as the watching one closes;
 // a copy that cannot update itself (a Mac copy translocated or read-only) says why in its notice.
+// Taken from 929484b25 (#3299): manifest-first checks with GitHub API ETag and rate-limit wait persisted in UpdatesState.
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Threading;
@@ -41,6 +42,15 @@ public sealed partial class EditorWindow
     /// portable copy's, a package manager's, or a Mac copy's that would update itself once moved; null for any other.</summary>
     internal static UpdatedElsewhere? UpdatesElsewhere { get; set; }
 
+    /// <summary>Where update checks ask: <see cref="ReleaseFeed.Default"/> unless a test supplies a stand-in.</summary>
+    internal static ReleaseFeed? UpdateFeed { get; set; }
+
+    /// <summary>Clock used for update rate-limit waits and schedules: system time unless a test supplies a fake clock.</summary>
+    internal static TimeProvider UpdateClock { get; set; } = TimeProvider.System;
+
+    /// <summary>State store used by update checks: <see cref="EditorApplication.State"/> unless a test supplies its own.</summary>
+    internal static Shell.State.StateStore? UpdateState { get; set; }
+
     /// <summary>The updater of this copy, null where it cannot update itself: a test's stand-in where it gives one.</summary>
     internal static Updater? Installer
     {
@@ -79,7 +89,11 @@ public sealed partial class EditorWindow
         watching = null;
         restartingTo = null;
         restart = false;
+        maintenanceDue = true;
         UpdatesElsewhere = null;
+        UpdateFeed = null;
+        UpdateClock = TimeProvider.System;
+        UpdateState = null;
     }
 
     /// <summary>The window a check's words land in: the one asked in for Help › Check for Updates while it is open, else the
@@ -145,9 +159,9 @@ public sealed partial class EditorWindow
         }
     }
 
-    private async Task CheckUpdatesAsync(bool automatic, bool force = false)
+    internal async Task CheckUpdatesAsync(bool automatic, bool force = false)
     {
-        if (EditorApplication.State is not { } state || Ending.IsCancellationRequested)
+        if ((UpdateState ?? EditorApplication.State) is not { } state || Ending.IsCancellationRequested)
             return;
         var schedule = new UpdateSchedule(state.Root);
         if (checking)
@@ -155,8 +169,9 @@ public sealed partial class EditorWindow
             if (!automatic) Reporter(automatic).StatusText = "An update check is already running.";
             return;
         }
+        TimeProvider clock = UpdateClock;
         bool enabled = SettingsKept.Value.CheckForUpdates;
-        bool due = !automatic || enabled && (force || schedule.IsDue(DateTime.UtcNow));
+        bool due = !automatic || enabled && (force || schedule.IsDue(clock.GetUtcNow().UtcDateTime));
         if (!due && !maintenanceDue) return;
         if (!automatic) Reporter(automatic).StatusText = "Checking for updates…";
         var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -203,21 +218,38 @@ public sealed partial class EditorWindow
             }
             cancel.ThrowIfCancellationRequested();
             if (!due) return;
-            ReleaseAnswer answer = await Releases.AskAsync(ReleaseFeed.Default, OwnVersion.Shown, cancel);
+            ReleaseFeed feed = UpdateFeed ?? ReleaseFeed.Default;
+            GitHubListing kept = state.Updates.Value.GitHub ?? GitHubListing.None;
+            ReleaseCheck check = await BackgroundWork.Run(() => Releases.AskAsync(feed, OwnVersion.Shown, kept, clock, cancel));
             cancel.ThrowIfCancellationRequested();
+            if (check.Kept != kept)
+            {
+                state.Updates.Set(state.Updates.Value with { GitHub = check.Kept });
+            }
+            ReleaseAnswer answer = check.Answer;
             bool answered = answer is not ReleaseAnswer.Failed;
             if (answer is ReleaseAnswer.Newer offered) available = offered.Release;
             else if (answer is ReleaseAnswer.Current && installer?.Ready is null) available = null;
-            string message = answer.Said;
+            string logLine = answer.Said;
+            string message = answer is ReleaseAnswer.Failed failed ? $"Could not check for updates: {failed.Reason}" : answer.Said;
             // A portable copy, or a package manager's, says what puts the release in its place.
             if (answer is ReleaseAnswer.Newer && installer is null && UpdatesElsewhere is { } leftElsewhere)
+            {
                 message += $" {leftElsewhere.Why}";
+                logLine = message;
+            }
             else if (answer is ReleaseAnswer.Newer newer && installer is not null && (!automatic || SettingsKept.Value.CheckForUpdates))
             {
                 if (installer.Ready == newer.Release.Version)
+                {
                     message = ReadyMessage(newer.Release);
+                    logLine = message;
+                }
                 else if (await installer.ElsewhereAsync(cancel) is { } elsewhere)
+                {
                     message += $" {elsewhere.Why}";
+                    logLine = message;
+                }
                 else
                 {
                     // The download's progress in the update widget, where the restart it ends in appears.
@@ -238,6 +270,7 @@ public sealed partial class EditorWindow
                         UpdateOutcome outcome = await installer.DownloadAsync(newer.Release, ((IProgress<int>)progress).Report, cancel);
                         answered = outcome is not UpdateOutcome.Failed;
                         message = outcome is UpdateOutcome.Ready ? ReadyMessage(newer.Release) : outcome.Said;
+                        logLine = message;
                     }
                     finally
                     {
@@ -248,7 +281,7 @@ public sealed partial class EditorWindow
             }
             cancel.ThrowIfCancellationRequested();
             await schedule.RecordAsync(answered, cancel);
-            IdeErrors.Write(message);
+            IdeErrors.Write(logLine);
             // A release ready to install is the update widget's to show: the status line says so only when asked.
             if (!automatic || answer is ReleaseAnswer.Newer && installer?.Ready is null)
                 Reporter(automatic).StatusText = message;

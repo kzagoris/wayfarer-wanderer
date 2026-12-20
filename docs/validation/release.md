@@ -60,6 +60,13 @@ workflow's `macos-15` job provides.
 
 To publish, add release notes in `docs/releases/X.Y.Z.md`, match
 `Directory.Build.props` to that version, and tag the commit `vX.Y.Z`.
-Dispatch Release from that tag with target `all` and publish enabled. For notes
-written from git history, retries and checking the published downloads, follow
-the [wayfarer-release skill](../../.claude/skills/wayfarer-release/SKILL.md).
+Dispatch Release from that tag with target `all` and publish enabled. After
+verifying the packaged files and writing `SHA256SUMS`, the `assemble` job runs
+`tools/release-file.py` to write `WayfarerWanderer-release.json` (format `1`:
+release tag, each asset name and byte size including `SHA256SUMS`, and the
+newest security release up to that version from `docs/releases/`). Update checks
+read that manifest through `releases/latest/download/WayfarerWanderer-release.json`
+without counting against GitHub's API rate limit, falling back to the API only
+when the manifest is missing or unreadable. For notes written from git history,
+retries and checking the published downloads, follow the
+[wayfarer-release skill](../../.claude/skills/wayfarer-release/SKILL.md).

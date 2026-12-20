@@ -53,8 +53,9 @@ Bring `README.md` up to the release before it is tagged, in the `wayfarer-copy` 
 
 - **Version:** the "Latest release" line under the banner and the sentence above the Download table name `X.Y.Z` and
   link `docs/releases/X.Y.Z.md`; the tag link is `releases/tag/vX.Y.Z`. Set `version` in `site/data/product.yaml` too.
-- **Downloads:** the table lists every public file the Verify step names except the nupkg, feed and `SHA256SUMS`. The
-  links use `releases/latest/download/<file>`, so they change only when a file is added, renamed or dropped.
+- **Downloads:** the table lists every public file the Verify step names except the nupkg, feed, `SHA256SUMS` and
+  `WayfarerWanderer-release.json`. The links use `releases/latest/download/<file>`, so they change only when a file is
+  added, renamed or dropped.
 - **Features:** a notes heading whose change a user would look for (a tool window, a dialog, a new kind of project)
   gets a Features section or a sentence in an existing one. Fix any sentence or FAQ answer the release makes stale (a
   "planned" that shipped, a list of starters or platforms). The same goes for `site/layouts/home.html`.
@@ -94,7 +95,9 @@ python tools/package-release.py --rid linux-x64 --output artifacts/rel-linux/Way
 Collect the public files in one new folder: from `rel-win` the installer, `-portable.zip`, the `-full.nupkg` and
 `releases.win-x64.json`; from `rel-linux` the AppImage and archive; and the macOS DMG and ZIP from
 `gh run download "$run_id" -n package-osx-arm64 -D "$dir"`. Check that `releases.win-x64.json` names the nupkg with its
-SHA-256 and this version, write `sha256sum * > SHA256SUMS`, then publish:
+SHA-256 and this version, write `sha256sum * > SHA256SUMS`, write the release manifest with
+`python3 -I tools/release-file.py "$version" "$dir"` (after `SHA256SUMS`, so the manifest lists `SHA256SUMS` and
+`SHA256SUMS` leaves the manifest out), then publish:
 
 ```sh
 gh release create "v$version" "$dir"/* --verify-tag --title "Wayfarer Wanderer $version" --notes-file "docs/releases/$version.md"
@@ -121,10 +124,11 @@ gh release view "v$version" --json isDraft,isPrerelease,isLatest,url,body
 ```
 
 Done means the release is published as latest, not a draft or prerelease; every line of `SHA256SUMS` checks; the files
-are exactly the installer, portable and Velopack set that the assemble job lists
+are exactly the installer, portable, Velopack and manifest set that the assemble job produces
 (`WayfarerWanderer-windows-x64.exe`, `-windows-x64-portable.zip`, `-macos-arm64.dmg`, `-macos-arm64.zip`,
-`-linux-x64.AppImage`, `-linux-x64.tar.gz`, `WayfarerWanderer-X.Y.Z-win-x64-full.nupkg`, `releases.win-x64.json`, `SHA256SUMS`); and the
-body matches the notes file. The in-app updater reads these names (`src/WayfarerWanderer.App/Updates/Releases.cs`), so a
+`-linux-x64.AppImage`, `-linux-x64.tar.gz`, `WayfarerWanderer-X.Y.Z-win-x64-full.nupkg`, `releases.win-x64.json`,
+`SHA256SUMS`, `WayfarerWanderer-release.json`); and the body matches the notes file. The in-app updater reads
+`WayfarerWanderer-release.json` first and uses these names (`src/WayfarerWanderer.App/Updates/Releases.cs`), so a
 missing one breaks updates for that platform. Report the release URL.
 
 ## Site

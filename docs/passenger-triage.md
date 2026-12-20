@@ -23,6 +23,8 @@ Use [`.claude/skills/passenger-sync/SKILL.md`](../.claude/skills/passenger-sync/
 
 - **Path trimming & menu chords (`3639bfb3b`, `344332059`, `ea297eeaa`, 2026-12-20)** — Ported `PathTrimming.LastNames`, `FittingWords`, and `ListMenus` chord/mouse shortcuts through `ActionRegistry.ShowKeys`. Replaced `PathSegmentEllipsis` across shell and dialog path labels, added `ListRow.BesideText(path: true)` for Conflicts, switched Remotes and ThemePicker sources onto `PathTrimming.LastNames`, and left out declined NuGet, Godot and Code Clones callers.
 
+- **Rate-limit-resistant update checks (`929484b25`, 2026-12-20)** — Update checks now read `WayfarerWanderer-release.json` from `releases/latest/download/` first (written by `tools/release-file.py` in `.github/workflows/release.yml` after `SHA256SUMS`), falling back to GitHub's API only when the manifest is missing or unreadable, with ETag/304 caching and `Retry-After` / rate-limit reset backoff persisted in `UpdatesState`.
+
 - **Persistent split editors (2026-12-20)** — Adapted the group ownership, active editor and registration hooks from `EditorArea`, `EditorGroup` and `MainWindow.Settings` at `a14a9c681`. Wayfarer retains its document store, JVM lifecycle and designers. [Ownership and teardown](development.md#split-editor-ownership) cover the merged guides and ruler wiring too. No vendor update or detached windows.
 
 - **Editor guides (`24ddc10d3`, 2026-12-19)** — Connected the vendored renderer to Wayfarer’s languages, editor settings, splits, diff and merge panes, Find in Files previews and theme colours. The ruler respects `max_line_length` in open files. Search previews show indentation guides alone.
@@ -79,7 +81,6 @@ Do not bundle these into Passenger sync plans unless the user explicitly asks to
 ### Optional ports reviewed through `873631443`
 - Relative line numbers (`61b20c4f3`) and Vim scrolling (`db97ca4fc`) need editor, settings or window wiring. The existing line-number toggle still controls On and Off.
 - JVM-aware Refresh Problems (`2a2da6d75`).
-- Rate-limit-resistant update checks (`929484b25`) require a Wayfarer release manifest.
 
 ### Larger Optional Gaps (Tracked in `docs/todo.md`, Build Only When Prioritized)
 - **Vim mode** — engine is vendored; window key ordering and Settings wiring are not done yet.
